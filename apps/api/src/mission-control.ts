@@ -47,7 +47,7 @@ export type DevelopmentObservationStatus = Readonly<{
 
 export interface SelectedObservationSource {
   observe(signal?: AbortSignal): Promise<Readonly<{
-    status: "unavailable";
+    status: LiveObservationStatus["status"];
     reason: string;
     selectedCapability: LiveObservationStatus["selectedCapability"];
     fakeFallback: DevelopmentObservationStatus;
@@ -252,6 +252,21 @@ export class LocalMissionControlService implements MissionControlService {
     authentication: MissionControlView["authentication"],
   ): Promise<MissionControlView> {
     await this.#initialize();
+    if (
+      this.#liveStatus.status !== "available"
+      || this.#liveStatus.selectedCapability === null
+    ) {
+      const mates = this.#latestResult?.mates
+        ?? await this.#repository.loadSeededMates(LOCAL_MISSION_CONTROL_SCOPE.organizationId);
+      return projectMissionControl(
+        mates,
+        this.#latestResult,
+        authentication,
+        this.#liveStatus,
+        this.#developmentStatus,
+      );
+    }
+
     const factualObservation = toFactualObservation(observation);
     const result = await this.#flow.run({
       organizationId: LOCAL_MISSION_CONTROL_SCOPE.organizationId,
@@ -295,7 +310,11 @@ export class LocalMissionControlService implements MissionControlService {
       const availability = await this.#liveObservationSource.observe();
       this.#liveStatus = Object.freeze({
         status: availability.status,
-        label: "LIVE OBSERVATION UNAVAILABLE",
+        label: availability.status === "available"
+          ? "GENUINE PHYSICAL OBSERVATION"
+          : availability.status === "unverified"
+            ? "LIVE OBSERVATION UNVERIFIED"
+            : "LIVE OBSERVATION UNAVAILABLE",
         reason: availability.reason,
         selectedCapability: availability.selectedCapability,
       });

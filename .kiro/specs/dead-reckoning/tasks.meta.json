@@ -346,6 +346,16 @@
         "executionId": "a95eeca5-38d3-42d6-824c-57d81a7957d3",
         "chatSessionId": "sess_993bab5c-939a-42bd-a558-080092221cec",
         "timestamp": 1793665869527
+      },
+      {
+        "executionId": "20ff2fc0-7db1-4029-8d86-d2fb5d2b9c48",
+        "chatSessionId": "sess_993bab5c-939a-42bd-a558-080092221cec",
+        "timestamp": 1793672064838
+      },
+      {
+        "executionId": "20ff2fc0-7db1-4029-8d86-d2fb5d2b9c48",
+        "chatSessionId": "sess_993bab5c-939a-42bd-a558-080092221cec",
+        "timestamp": 1793672259546
       }
     ],
     "5.4 Implement explicit fallback and incomplete behavior": [
@@ -618,6 +628,13 @@
         "executionId": "a95eeca5-38d3-42d6-824c-57d81a7957d3",
         "chatSessionId": "sess_993bab5c-939a-42bd-a558-080092221cec",
         "timestamp": 1793665859530
+      }
+    ],
+    "5. Connect one validated real Observation source": [
+      {
+        "executionId": "20ff2fc0-7db1-4029-8d86-d2fb5d2b9c48",
+        "chatSessionId": "sess_993bab5c-939a-42bd-a558-080092221cec",
+        "timestamp": 1793672259653
       }
     ]
   }

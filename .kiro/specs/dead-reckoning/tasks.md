@@ -85,7 +85,7 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
 - [ ] 4. Checkpoint - Ensure the first character experience works
   - Ensure all tests pass, ask the user if questions arise.
 
-- [ ] 5. Connect one validated real Observation source
+- [x] 5. Connect one validated real Observation source
   - [x] 5.1 Implement the selected narrow Observation adapter
     - Convert only the Observation path selected by the Capability Manifest gate into a focused gateway adapter with sanitized configuration and explicit unavailable behavior.
     - Keep unselected probes disposable and avoid a generalized discovery or connector framework.
@@ -94,7 +94,7 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Derive ownership from the authenticated gateway and persisted Provider, validate provider kind/source identity/source-time status, assign receive time, and persist the immutable fact before acknowledging.
     - Return the existing Observation for equivalent retries and reject conflicting idempotency-key reuse or cross-scope references atomically.
     - _Requirements: 18.1, 19.3-19.8_
-  - [ ] 5.3 Route the real Observation through the character experience
+  - [x] 5.3 Route the real Observation through the character experience
     - Replace only the local Observation boundary with the selected adapter and show the genuine physical Observation, source/time provenance, and separate Moulder/Scullery interpretations in Mission Control.
     - Retain the deterministic input path for development and clearly label unavailable or unverified live data.
     - _Requirements: 5.1-5.4, 8.5-8.8, 9.3, 9.8, 9.9_

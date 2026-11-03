@@ -9,6 +9,7 @@ import {
   type InteractiveAuthenticationBoundary,
 } from "./app.js";
 import {
+  LOCAL_MISSION_CONTROL_SCOPE,
   LocalMissionControlService,
   type MissionControlService,
   type MissionControlStateStore,
@@ -121,6 +122,59 @@ describe("Fastify API", () => {
       },
     });
     expect(response.body).not.toContain('"countsAsGenuinePhysicalObservation":true');
+  });
+
+  it("does not route persisted gateway data as genuine while the selected live path is unavailable", async () => {
+    const missionControl = new LocalMissionControlService({
+      liveObservationSource: {
+        observe: async () => ({
+          status: "unavailable",
+          reason: "No Available observation capability is selected; candidate hardware remains Unverified.",
+          selectedCapability: null,
+          fakeFallback: {
+            enabled: true,
+            label: "DETERMINISTIC FAKE INPUT",
+            countsAsGenuinePhysicalObservation: false,
+          },
+        }),
+      },
+    });
+
+    const view = await missionControl.acceptGenuineObservation({
+      id: "12544f1d-8df2-49ef-a4cc-9f33fd021290",
+      organizationId: LOCAL_MISSION_CONTROL_SCOPE.organizationId,
+      environmentId: LOCAL_MISSION_CONTROL_SCOPE.environmentId,
+      providerId: "21ec5ef1-f00d-4dad-b45d-acf5a740214d",
+      providerKind: "installed_device",
+      sourceIdentity: "tapo-c520ws.frame",
+      sourceObservationId: "frame-0001",
+      sourceTimeStatus: "available",
+      sourceTime: "2026-10-31T09:00:00.000Z",
+      receivedAt: "2026-10-31T09:00:01.000Z",
+      observationType: "frame_change",
+      fact: { summary: "A bright object appeared near the west wall." },
+      mediaIds: [],
+      idempotencyKey: "frame-0001",
+    }, "authenticated");
+
+    expect(view).toMatchObject({
+      status: "unavailable",
+      observationSources: {
+        live: {
+          status: "unavailable",
+          label: "LIVE OBSERVATION UNAVAILABLE",
+          reason: expect.stringContaining("Unverified"),
+        },
+        development: {
+          enabled: true,
+          label: "DETERMINISTIC FAKE INPUT",
+          countsAsGenuinePhysicalObservation: false,
+        },
+      },
+      responses: [],
+      continuityDecisions: [],
+    });
+    expect(view.observation).toBeUndefined();
   });
 
   it("submits one factual Observation and returns separately attributed labeled responses", async () => {
@@ -322,7 +376,8 @@ describe("Fastify API", () => {
       providerId: "21ec5ef1-f00d-4dad-b45d-acf5a740214d",
       providerKind: "installed_device" as const,
       sourceIdentity: "tapo-c520ws.frame",
-      sourceTimeStatus: "unavailable" as const,
+      sourceTimeStatus: "available" as const,
+      sourceTime: "2026-10-31T09:00:00.000Z",
       receivedAt: "2026-10-31T09:00:01.000Z",
       observationType: "frame_change",
       fact: { changedPixels: 418 },
@@ -333,7 +388,25 @@ describe("Fastify API", () => {
       .mockResolvedValueOnce({ disposition: "created", observation })
       .mockResolvedValueOnce({ disposition: "existing", observation });
     const gatewayObservationIngest: GatewayObservationIngestBoundary = { ingest };
-    const api = apiWith({ gatewayAuthentication, gatewayObservationIngest });
+    const missionControl = new LocalMissionControlService({
+      liveObservationSource: {
+        observe: async () => ({
+          status: "available",
+          reason: "The selected camera frame capability was verified and promoted.",
+          selectedCapability: {
+            installedDeviceId: "tapo-c520ws",
+            capability: "rtsp.frame-observation",
+            probe: "tapo-c520ws-frame-observation",
+          },
+          fakeFallback: {
+            enabled: false,
+            label: "DETERMINISTIC FAKE INPUT",
+            countsAsGenuinePhysicalObservation: false,
+          },
+        }),
+      },
+    });
+    const api = apiWith({ missionControl, gatewayAuthentication, gatewayObservationIngest });
     const request = {
       method: "PUT" as const,
       url: "/api/gateway/observations",
@@ -344,7 +417,8 @@ describe("Fastify API", () => {
         providerId: observation.providerId,
         providerKind: observation.providerKind,
         sourceIdentity: observation.sourceIdentity,
-        sourceTimeStatus: "unavailable",
+        sourceTimeStatus: "available",
+        sourceTime: observation.sourceTime,
         observationType: observation.observationType,
         fact: observation.fact,
         mediaIds: [],
@@ -388,7 +462,8 @@ describe("Fastify API", () => {
           providerId: observation.providerId,
           providerKind: "installed_device",
           sourceIdentity: "tapo-c520ws.frame",
-          sourceTimeStatus: "unavailable",
+          sourceTimeStatus: "available",
+          sourceTime: "2026-10-31T09:00:00.000Z",
           receivedAt: "2026-10-31T09:00:01.000Z",
         },
       },
