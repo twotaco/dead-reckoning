@@ -1,6 +1,7 @@
 export * from "./bedrock-character-model.js";
 export * from "./character-model.js";
 export * from "./observation-character-flow.js";
+export * from "./physical-action-proposal.js";
 export * from "./snapshot-inference.js";
 
 export type BoundedInvocationPolicy = Readonly<{

@@ -42,6 +42,7 @@ export {
 
 export type {
   AdvanceInvestigationInput,
+  ActionProposalRepository,
   ApplyInferenceInput,
   ApplyInferenceResult,
   EnvironmentRecord,
@@ -50,6 +51,7 @@ export type {
   InvestigationRepository,
   MateRecord,
   MateRepository,
+  LoadedPhysicalActionPolicyContext,
   ObservationEnvelope,
   ObservationIngestResult,
   ObservationRecord,
@@ -57,6 +59,7 @@ export type {
   OrganizationRecord,
   OrganizationRepository,
   PendingInvestigationRecord,
+  PersistedActionProposal,
   ProviderRecord,
   ProviderRepository,
   StartInvestigationInput,

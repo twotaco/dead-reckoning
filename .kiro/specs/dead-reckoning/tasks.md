@@ -103,7 +103,7 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Never upgrade a capability based only on connectivity or replace genuine evidence with generated data.
     - _Requirements: 2.5-2.7, 5.9, 5.10, 13.8_
 
-- [ ] 6. Add browser-independent checkpoint driving with short external-call transactions
+- [x] 6. Add browser-independent checkpoint driving with short external-call transactions
   - [x] 6.1 Implement the minimal Investigation and Processing Checkpoint state machine
     - Create an Investigation and open Case History from a qualifying Observation, persist one pending step and expected version at a time, and model durable Waiting For Approval, Completed, and Incomplete outcomes.
     - Keep resumable progress in PostgreSQL rather than browser state, App Runner process memory, or a resident worker.
@@ -125,13 +125,13 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Delay a fake CharacterModel call and prove the authorizing/load transaction has committed and its row locks are absent while inference is pending.
     - Advance the checkpoint concurrently, then prove the delayed stale response fails compare-and-swap and cannot overwrite or duplicate newer work.
     - _Requirements: 10.6-10.8, 18.13, 18.16, 18.20, 18.22_
-  - [ ] 6.6 Add a practical gateway restart and duplicate-delivery integration test
+  - [x] 6.6 Add a practical gateway restart and duplicate-delivery integration test
     - Cover offline spooling, equivalent replay, lost API response after commit, gateway restart, and reconstruction from PostgreSQL without an open browser or App Runner background loop.
     - Verify the committed checkpoint prefix and character effects are not duplicated.
     - _Requirements: 10.5, 18.11-18.13, 18.18-18.20_
 
 - [ ] 7. Add one exactly approved bounded physical action
-  - [ ] 7.1 Implement the minimal capability, Permission, and Action Record policy
+  - [x] 7.1 Implement the minimal capability, Permission, and Action Record policy
     - Require the selected physical Installed Device, exact Available capability, same-scope Mate/Provider/Environment, explicit Permission, schema-valid parameters, hard limits, stopping condition, purpose, and intended observable result.
     - Persist a concise proposal and blocked reason without exposing private Provider configuration.
     - _Requirements: 2.5, 5.5, 6.1, 6.4, 6.7, 10.4, 11.4, 19.10, 19.11_

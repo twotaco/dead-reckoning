@@ -14,7 +14,11 @@ import {
   type CharacterTurnInput,
   type FactField,
   type JsonPrimitive,
+  type JsonValue,
   type Mate,
+  type PhysicalActionPolicyContext,
+  type PhysicalActionProposalDecision,
+  type PhysicalActionProposalInput,
 } from "@dead-reckoning/domain";
 
 import { ObservationIngestError } from "./observation-ingest.js";
@@ -77,6 +81,25 @@ export interface MateRepository {
 
 export interface ProviderRepository {
   listByEnvironment(environmentId: string): Promise<readonly ProviderRecord[]>;
+}
+
+export type LoadedPhysicalActionPolicyContext = Omit<
+  PhysicalActionPolicyContext,
+  "selectedAction" | "parameterSchema" | "hardLimits"
+>;
+
+export type PersistedActionProposal = PhysicalActionProposalDecision & Readonly<{
+  createdAt: string;
+  approvalStatus: "pending";
+  commandStatus: "not_claimed";
+}>;
+
+export interface ActionProposalRepository {
+  loadPolicyContext(input: PhysicalActionProposalInput): Promise<LoadedPhysicalActionPolicyContext>;
+  persistProposal(
+    decision: PhysicalActionProposalDecision,
+    now: string,
+  ): Promise<PersistedActionProposal>;
 }
 
 export type ObservationEnvelope = Readonly<{
@@ -185,6 +208,7 @@ export type TenantRepositories = Readonly<{
   environments: EnvironmentRepository;
   mates: MateRepository;
   providers: ProviderRepository;
+  actions: ActionProposalRepository;
   observations: ObservationRepository;
   investigations: InvestigationRepository;
 }>;
@@ -255,6 +279,38 @@ type ProviderRow = QueryResultRow & {
   display_alias: string;
   status: "active" | "inactive" | "unavailable";
   version: number;
+};
+
+type PhysicalActionProviderRow = ProviderRow & {
+  has_installed_device: boolean;
+};
+
+type ProviderCapabilityRow = QueryResultRow & {
+  id: string;
+  organization_id: string;
+  environment_id: string;
+  provider_id: string;
+  name: string;
+  kind: "read" | "query" | "physical_action" | "external_write";
+  status: "available" | "unavailable" | "unverified";
+  limitations: unknown;
+};
+
+type PermissionRow = QueryResultRow & {
+  organization_id: string;
+  environment_id: string;
+  mate_id: string;
+  provider_id: string;
+  capability_id: string;
+  operation: "read" | "query" | "request_action";
+  status: "active" | "inactive" | "revoked";
+};
+
+type ActionProposalRow = QueryResultRow & {
+  created_at: Date | string;
+  approval_status: "pending";
+  command_status: "not_claimed";
+  blocked_reason: string | null;
 };
 
 type ObservationRow = QueryResultRow & {
@@ -690,6 +746,208 @@ class PgProviderRepository implements ProviderRepository {
       ORDER BY display_alias, id
     `, [this.context.organizationId, environmentId]);
     return result.rows.map(mapProvider);
+  }
+}
+
+class PgActionProposalRepository implements ActionProposalRepository {
+  constructor(
+    private readonly client: TransactionClient,
+    private readonly context: VerifiedPrincipalContext,
+  ) {}
+
+  async loadPolicyContext(input: PhysicalActionProposalInput): Promise<LoadedPhysicalActionPolicyContext> {
+    this.assertProposalPrincipal();
+
+    const investigation = await this.client.query<{
+      id: string;
+      organization_id: string;
+      environment_id: string;
+    }>(`
+      SELECT id, organization_id, environment_id
+      FROM app.investigation
+      WHERE organization_id = $1
+        AND environment_id = ANY($2::uuid[])
+        AND id = $3
+    `, [this.context.organizationId, [...this.context.environmentIds], input.investigationId]);
+    const investigationRow = investigation.rows[0];
+    if (investigationRow === undefined) {
+      throw new Error("Investigation is unavailable in the authorized action-proposal scope");
+    }
+
+    const mate = await this.client.query<Pick<MateRow, "id" | "organization_id">>(`
+      SELECT id, organization_id
+      FROM app.mate
+      WHERE organization_id = $1 AND id = $2
+    `, [this.context.organizationId, input.mateId]);
+    const mateRow = mate.rows[0];
+    if (mateRow === undefined) {
+      throw new Error("Mate is unavailable in the authorized action-proposal scope");
+    }
+
+    const provider = await this.client.query<PhysicalActionProviderRow>(`
+      SELECT
+        provider.id,
+        provider.organization_id,
+        provider.environment_id,
+        provider.kind,
+        provider.display_alias,
+        provider.status,
+        provider.version,
+        (installed_device.provider_id IS NOT NULL) AS has_installed_device
+      FROM app.provider AS provider
+      LEFT JOIN app.installed_device AS installed_device
+        ON installed_device.organization_id = provider.organization_id
+       AND installed_device.environment_id = provider.environment_id
+       AND installed_device.provider_id = provider.id
+      WHERE provider.organization_id = $1
+        AND provider.environment_id = $2
+        AND provider.id = $3
+    `, [this.context.organizationId, investigationRow.environment_id, input.providerId]);
+    const providerRow = provider.rows[0];
+    if (providerRow === undefined) {
+      throw new Error("Provider is unavailable in the authorized action-proposal scope");
+    }
+
+    const capability = await this.client.query<ProviderCapabilityRow>(`
+      SELECT id, organization_id, environment_id, provider_id, name, kind, status, limitations
+      FROM app.provider_capability
+      WHERE organization_id = $1
+        AND environment_id = $2
+        AND provider_id = $3
+        AND id = $4
+    `, [this.context.organizationId, investigationRow.environment_id, input.providerId, input.capabilityId]);
+    const capabilityRow = capability.rows[0];
+    if (capabilityRow === undefined) {
+      throw new Error("Capability is unavailable in the authorized action-proposal scope");
+    }
+
+    const permission = await this.client.query<PermissionRow>(`
+      SELECT organization_id, environment_id, mate_id, provider_id, capability_id, operation, status
+      FROM app.permission
+      WHERE organization_id = $1
+        AND environment_id = $2
+        AND mate_id = $3
+        AND provider_id = $4
+        AND capability_id = $5
+        AND operation = 'request_action'
+    `, [
+      this.context.organizationId,
+      investigationRow.environment_id,
+      input.mateId,
+      input.providerId,
+      input.capabilityId,
+    ]);
+    const permissionRow = permission.rows[0];
+    const limitations = Array.isArray(capabilityRow.limitations)
+      ? structuredClone(capabilityRow.limitations) as JsonValue[]
+      : [];
+
+    return deepFreeze({
+      investigation: {
+        id: investigationRow.id,
+        organizationId: investigationRow.organization_id,
+        environmentId: investigationRow.environment_id,
+      },
+      mate: { id: mateRow.id, organizationId: mateRow.organization_id },
+      provider: {
+        id: providerRow.id,
+        organizationId: providerRow.organization_id,
+        environmentId: providerRow.environment_id,
+        kind: providerRow.kind,
+        status: providerRow.status,
+        displayAlias: providerRow.display_alias,
+        hasInstalledDevice: providerRow.has_installed_device,
+      },
+      capability: {
+        id: capabilityRow.id,
+        organizationId: capabilityRow.organization_id,
+        environmentId: capabilityRow.environment_id,
+        providerId: capabilityRow.provider_id,
+        name: capabilityRow.name,
+        kind: capabilityRow.kind,
+        status: capabilityRow.status,
+        limitations,
+      },
+      permission: permissionRow === undefined
+        ? null
+        : {
+            organizationId: permissionRow.organization_id,
+            environmentId: permissionRow.environment_id,
+            mateId: permissionRow.mate_id,
+            providerId: permissionRow.provider_id,
+            capabilityId: permissionRow.capability_id,
+            operation: permissionRow.operation,
+            status: permissionRow.status,
+          },
+    });
+  }
+
+  async persistProposal(
+    decision: PhysicalActionProposalDecision,
+    now: string,
+  ): Promise<PersistedActionProposal> {
+    this.assertProposalPrincipal();
+    const proposal = decision.proposal;
+    const inserted = await this.client.query<ActionProposalRow>(`
+      INSERT INTO app.action_record (
+        id,
+        organization_id,
+        environment_id,
+        investigation_id,
+        mate_id,
+        provider_id,
+        capability_id,
+        action_kind,
+        purpose,
+        parameters,
+        stopping_condition,
+        intended_result,
+        approval_status,
+        command_status,
+        blocked_reason,
+        created_at,
+        updated_at
+      ) VALUES (
+        $1, $2, $3, $4, $5, $6, $7, 'physical_action', $8,
+        $9::jsonb, $10::jsonb, $11::jsonb, 'pending', 'not_claimed', $12,
+        $13::timestamptz, $13::timestamptz
+      )
+      RETURNING created_at, approval_status, command_status, blocked_reason
+    `, [
+      proposal.actionId,
+      proposal.organizationId,
+      proposal.environmentId,
+      proposal.investigationId,
+      proposal.mateId,
+      proposal.providerId,
+      proposal.capabilityId,
+      proposal.purpose,
+      JSON.stringify(proposal.parameters),
+      JSON.stringify(proposal.stoppingCondition),
+      JSON.stringify(proposal.intendedObservableResult),
+      decision.blockedReason,
+      now,
+    ]);
+    const row = inserted.rows[0];
+    if (row === undefined) throw new Error("Action proposal was not persisted");
+    if (row.blocked_reason !== decision.blockedReason) {
+      throw new Error("Persisted action proposal blocked reason changed");
+    }
+    return deepFreeze({
+      ...decision,
+      createdAt: isoTimestamp(row.created_at),
+      approvalStatus: row.approval_status,
+      commandStatus: row.command_status,
+    });
+  }
+
+  private assertProposalPrincipal(): void {
+    if (
+      this.context.principalType !== "background_agent"
+      || this.context.operation !== "investigation_advance"
+    ) {
+      throw new Error("Action proposal requires an authorized Background Agent Investigation transaction");
+    }
   }
 }
 
@@ -1458,6 +1716,7 @@ export function createTenantRepositories(
     environments: new PgEnvironmentRepository(client, context),
     mates: new PgMateRepository(client, context.organizationId),
     providers: new PgProviderRepository(client, context),
+    actions: new PgActionProposalRepository(client, context),
     observations: new PgObservationRepository(client, context),
     investigations: new PgInvestigationRepository(client, context),
   });
