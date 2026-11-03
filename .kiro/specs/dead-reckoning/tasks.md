@@ -108,7 +108,7 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Create an Investigation and open Case History from a qualifying Observation, persist one pending step and expected version at a time, and model durable Waiting For Approval, Completed, and Incomplete outcomes.
     - Keep resumable progress in PostgreSQL rather than browser state, App Runner process memory, or a resident worker.
     - _Requirements: 5.7, 10.3, 16.4, 16.15, 18.2, 18.3, 18.11, 18.15, 18.17-18.19_
-  - [ ] 6.2 Implement the snapshot-infer-compare-and-swap pattern
+  - [x] 6.2 Implement the snapshot-infer-compare-and-swap pattern
     - Open a short contextual transaction to authorize the principal and load a frozen inference input snapshot, evidence IDs, effect identity, and checkpoint version; commit and close it before calling Bedrock.
     - Call Bedrock with no PostgreSQL transaction or row lock held, then open a new short contextual transaction to validate citations/output and apply it only through an expected-version compare-and-swap update.
     - Discard or re-evaluate stale responses without overwriting newer state, and use the same accepted effect identity on safe retry.
@@ -117,7 +117,7 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Authorize the gateway trigger, select the Background Agent server-side, attempt at most one checkpoint-defined model or deterministic transition, and return success only after the short apply transaction commits.
     - Make duplicate or concurrent expected-version requests idempotent and persist terminal/waiting state before reporting it.
     - _Requirements: 16.4, 16.15, 18.2-18.4, 18.10-18.12, 18.16-18.20, 18.22_
-  - [ ] 6.4 Implement the outbound gateway spool and checkpoint driver
+  - [x] 6.4 Implement the outbound gateway spool and checkpoint driver
     - Persist outbound envelopes before transmission, deliver them idempotently with bounded backoff, query pending work after restart, and issue one bounded advance request at a time until a durable terminal/waiting state is returned.
     - Accept no public inbound control connection and keep character/tenant-authoritative state, credentials, and private addresses out of the spool.
     - _Requirements: 10.5, 16.8, 18.1, 18.2, 18.12, 18.18, 18.19_

@@ -397,6 +397,16 @@
         "executionId": "f5b980f9-db35-49ff-ac87-092a690eeb09",
         "chatSessionId": "sess_993bab5c-939a-42bd-a558-080092221cec",
         "timestamp": 1793633732180
+      },
+      {
+        "executionId": "20ff2fc0-7db1-4029-8d86-d2fb5d2b9c48",
+        "chatSessionId": "sess_993bab5c-939a-42bd-a558-080092221cec",
+        "timestamp": 1793672874317
+      },
+      {
+        "executionId": "20ff2fc0-7db1-4029-8d86-d2fb5d2b9c48",
+        "chatSessionId": "sess_993bab5c-939a-42bd-a558-080092221cec",
+        "timestamp": 1793673171479
       }
     ],
     "6.3 Implement bounded advance and pending-work API routes": [
@@ -411,6 +421,16 @@
         "executionId": "f5b980f9-db35-49ff-ac87-092a690eeb09",
         "chatSessionId": "sess_993bab5c-939a-42bd-a558-080092221cec",
         "timestamp": 1793633732267
+      },
+      {
+        "executionId": "20ff2fc0-7db1-4029-8d86-d2fb5d2b9c48",
+        "chatSessionId": "sess_993bab5c-939a-42bd-a558-080092221cec",
+        "timestamp": 1793672874364
+      },
+      {
+        "executionId": "20ff2fc0-7db1-4029-8d86-d2fb5d2b9c48",
+        "chatSessionId": "sess_993bab5c-939a-42bd-a558-080092221cec",
+        "timestamp": 1793673171518
       }
     ],
     "6.5 Add the focused delayed-inference and stale-response integration test": [

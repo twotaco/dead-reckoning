@@ -1,4 +1,21 @@
 import type { PoolClient, QueryResultRow } from "pg";
+import {
+  createCharacterTurnInput,
+  createFactualObservation,
+  environmentId,
+  factualRecordId,
+  mateId,
+  memoryId,
+  observationId,
+  organizationId,
+  providerId,
+  validateCharacterInterpretation,
+  type CharacterInterpretation,
+  type CharacterTurnInput,
+  type FactField,
+  type JsonPrimitive,
+  type Mate,
+} from "@dead-reckoning/domain";
 
 import { ObservationIngestError } from "./observation-ingest.js";
 import {
@@ -123,10 +140,34 @@ export type AdvanceInvestigationInput = Readonly<{
   now: string;
 }>;
 
+export type FrozenInferenceSnapshot = Readonly<{
+  investigationId: string;
+  checkpointVersion: number;
+  effectId: string;
+  evidenceIds: readonly string[];
+  input: CharacterTurnInput;
+}>;
+
+export type ApplyInferenceInput = Readonly<{
+  snapshot: FrozenInferenceSnapshot;
+  interpretation: CharacterInterpretation;
+  now: string;
+}>;
+
+export type ApplyInferenceResult = Readonly<{
+  disposition: "applied" | "stale" | "already_applied";
+  state: InvestigationCheckpointRecord;
+}>;
+
 export interface InvestigationRepository {
   startFromObservation(input: StartInvestigationInput): Promise<StartInvestigationResult>;
   findById(investigationId: string): Promise<InvestigationCheckpointRecord | null>;
   advance(input: AdvanceInvestigationInput): Promise<InvestigationCheckpointRecord>;
+  loadFrozenInferenceSnapshot(
+    investigationId: string,
+    expectedVersion: number,
+  ): Promise<FrozenInferenceSnapshot | null>;
+  applyInference(input: ApplyInferenceInput): Promise<ApplyInferenceResult>;
 }
 
 /**
@@ -433,6 +474,126 @@ function equivalentObservation(
     && canonicalJson(existing.fact) === canonicalJson(envelope.fact)
     && canonicalJson(existing.mediaIds) === canonicalJson(envelope.mediaIds)
     && existing.idempotencyKey === envelope.idempotencyKey;
+}
+
+function stringArray(value: unknown, field: string): readonly string[] {
+  if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string")) {
+    throw new InvestigationCheckpointError(
+      "persistence_conflict",
+      `${field} is not a persisted string array`,
+    );
+  }
+  return Object.freeze([...value] as string[]);
+}
+
+function persistedMate(row: MateRow): Mate {
+  const profile = jsonRecord(row.profile, "mate.profile") as unknown as Mate["profile"];
+  const continuity = jsonRecord(row.continuity, "mate.continuity") as unknown as Mate["continuity"];
+  const value: Mate = {
+    id: mateId(row.id),
+    organizationId: organizationId(row.organization_id),
+    profile,
+    continuity,
+    version: row.version,
+  };
+  if (value.profile.mateId !== value.id || !Array.isArray(value.continuity.memories)) {
+    throw new InvestigationCheckpointError(
+      "persistence_conflict",
+      "Persisted Mate profile or continuity is invalid",
+    );
+  }
+  return deepFreeze(value);
+}
+
+function persistedFactualObservation(
+  row: ObservationRow & { display_alias: string },
+): ReturnType<typeof createFactualObservation> {
+  const fact = jsonRecord(row.fact, "observation.fact");
+  const summary = typeof fact.summary === "string" && fact.summary.trim().length > 0
+    ? fact.summary.trim()
+    : `${row.observation_type} observation from ${row.display_alias}`;
+  const nestedFacts = Array.isArray(fact.facts)
+    ? fact.facts.flatMap((entry): FactField[] => {
+        if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return [];
+        const candidate = entry as Record<string, unknown>;
+        if (typeof candidate.name !== "string" || !isJsonPrimitive(candidate.value)) return [];
+        return [{
+          name: candidate.name,
+          value: candidate.value,
+          ...(typeof candidate.unit === "string" ? { unit: candidate.unit } : {}),
+        }];
+      })
+    : [];
+  const scalarFacts = Object.entries(fact).flatMap(([name, value]): FactField[] =>
+    name !== "summary" && name !== "facts" && isJsonPrimitive(value)
+      ? [{ name, value }]
+      : [],
+  );
+  const facts = nestedFacts.length > 0
+    ? nestedFacts
+    : scalarFacts.length > 0
+      ? scalarFacts
+      : [{ name: "recorded", value: true }];
+
+  return createFactualObservation({
+    schemaVersion: 1,
+    id: observationId(row.id),
+    organizationId: organizationId(row.organization_id),
+    environmentId: environmentId(row.environment_id),
+    provider: {
+      id: providerId(row.provider_id),
+      kind: row.provider_kind,
+      displayAlias: row.display_alias,
+    },
+    sourceIdentity: row.source_identity,
+    ...(row.source_observation_id === null ? {} : { sourceObservationId: row.source_observation_id }),
+    sourceTime: row.source_time_status === "available" && row.source_time !== null
+      ? { status: "available", sourceTime: isoTimestamp(row.source_time) }
+      : { status: "unavailable" },
+    receivedAt: isoTimestamp(row.received_at),
+    observationType: row.observation_type,
+    summary,
+    facts,
+  });
+}
+
+function isJsonPrimitive(value: unknown): value is JsonPrimitive {
+  return value === null || ["string", "number", "boolean"].includes(typeof value);
+}
+
+function isInterpretationForMate(value: unknown, expectedMateId: string): boolean {
+  return value !== null
+    && typeof value === "object"
+    && !Array.isArray(value)
+    && (value as Record<string, unknown>).mateId === expectedMateId;
+}
+
+function validateInferenceForSnapshot(
+  snapshot: FrozenInferenceSnapshot,
+  interpretation: CharacterInterpretation,
+): void {
+  if (interpretation.mateId !== snapshot.input.mate.id) {
+    throw new InvestigationCheckpointError("invalid_input", "Inference Mate attribution changed");
+  }
+  const validated = validateCharacterInterpretation(interpretation, {
+    participatingMateIds: new Set([snapshot.input.mate.id]),
+    factualRecordIds: new Set(snapshot.input.observations.map((item) => factualRecordId(item.id))),
+    memoryIds: new Set(snapshot.input.mate.relevantMemories.map((item) => memoryId(item.id))),
+  });
+  if (
+    validated.observationIds.length !== snapshot.evidenceIds.length
+    || snapshot.evidenceIds.some((id) => !validated.observationIds.includes(observationId(id)))
+  ) {
+    throw new InvestigationCheckpointError("invalid_input", "Inference citations changed from the frozen evidence");
+  }
+}
+
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) deepFreeze(child);
+    Object.freeze(value);
+  }
+  return value;
 }
 
 class PgOrganizationRepository implements OrganizationRepository {
@@ -976,6 +1137,247 @@ class PgInvestigationRepository implements InvestigationRepository {
       );
     }
     return updated;
+  }
+
+  async loadFrozenInferenceSnapshot(
+    investigationId: string,
+    expectedVersion: number,
+  ): Promise<FrozenInferenceSnapshot | null> {
+    this.assertInferencePrincipal();
+    const current = await this.findById(investigationId);
+    if (
+      current === null
+      || current.version !== expectedVersion
+      || current.status !== "interpreting"
+      || current.pendingWork?.kind !== "interpret_mate"
+    ) {
+      return null;
+    }
+
+    const payload = jsonRecord(current.payload, "payload");
+    const participantMateIds = stringArray(payload.participantMateIds, "payload.participantMateIds");
+    const evidenceIds = stringArray(payload.evidenceItemIds, "payload.evidenceItemIds");
+    const interpretations = Array.isArray(payload.interpretations) ? payload.interpretations : [];
+    const interpretedMateIds = new Set(
+      interpretations.flatMap((value) => {
+        if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+          const candidate = (value as Record<string, unknown>).mateId;
+          return typeof candidate === "string" ? [candidate] : [];
+        }
+        return [];
+      }),
+    );
+    const pendingMateId = participantMateIds.find((id) => !interpretedMateIds.has(id));
+    if (pendingMateId === undefined || evidenceIds.length === 0) {
+      throw new InvestigationCheckpointError(
+        "persistence_conflict",
+        "Pending interpretation has no unresolved Mate or evidence",
+      );
+    }
+
+    const mateResult = await this.client.query<MateRow>(`
+      SELECT id, organization_id, display_name, profile, continuity, version
+      FROM app.mate
+      WHERE organization_id = $1 AND id = $2
+    `, [current.organizationId, pendingMateId]);
+    const mateRow = mateResult.rows[0];
+    if (mateRow === undefined) {
+      throw new InvestigationCheckpointError("participants_not_found", "Pending Mate is unavailable");
+    }
+
+    const observationResult = await this.client.query<ObservationRow & { display_alias: string }>(`
+      SELECT observation.*, provider.display_alias
+      FROM app.observation AS observation
+      JOIN app.provider AS provider
+        ON provider.organization_id = observation.organization_id
+       AND provider.environment_id = observation.environment_id
+       AND provider.id = observation.provider_id
+      WHERE observation.organization_id = $1
+        AND observation.environment_id = $2
+        AND observation.id = ANY($3::uuid[])
+      ORDER BY observation.received_at, observation.id
+    `, [current.organizationId, current.environmentId, evidenceIds]);
+    if (observationResult.rows.length !== evidenceIds.length) {
+      throw new InvestigationCheckpointError(
+        "persistence_conflict",
+        "Inference evidence is unavailable in the authorized scope",
+      );
+    }
+
+    const mate = persistedMate(mateRow);
+    const observations = observationResult.rows.map((row) => persistedFactualObservation(row));
+    const input = createCharacterTurnInput(
+      mate,
+      observations,
+      new Set(mate.continuity.memories.map((memory) => memoryId(memory.id))),
+    );
+
+    return deepFreeze({
+      investigationId: current.investigationId,
+      checkpointVersion: current.version,
+      effectId: current.pendingWork.effectId,
+      evidenceIds: [...evidenceIds],
+      input,
+    });
+  }
+
+  async applyInference(input: ApplyInferenceInput): Promise<ApplyInferenceResult> {
+    this.assertInferencePrincipal();
+    const locked = await this.client.query<InvestigationWithCheckpointRow>(`
+      SELECT ${investigationCheckpointColumns}
+      FROM app.investigation AS investigation
+      JOIN app.processing_checkpoint AS checkpoint
+        ON checkpoint.organization_id = investigation.organization_id
+       AND checkpoint.environment_id = investigation.environment_id
+       AND checkpoint.investigation_id = investigation.id
+      WHERE investigation.organization_id = $1
+        AND investigation.environment_id = ANY($2::uuid[])
+        AND investigation.id = $3
+      FOR UPDATE OF investigation, checkpoint
+    `, [this.context.organizationId, [...this.context.environmentIds], input.snapshot.investigationId]);
+    const row = locked.rows[0];
+    if (row === undefined) {
+      throw new InvestigationCheckpointError(
+        "investigation_not_found",
+        "Investigation is unavailable in the authorized scope",
+      );
+    }
+    const current = mapInvestigation(row);
+    if (current.completedEffectIds.includes(input.snapshot.effectId)) {
+      return Object.freeze({ disposition: "already_applied" as const, state: current });
+    }
+    if (
+      current.version !== input.snapshot.checkpointVersion
+      || current.pendingWork?.kind !== "interpret_mate"
+      || current.pendingWork.effectId !== input.snapshot.effectId
+    ) {
+      return Object.freeze({ disposition: "stale" as const, state: current });
+    }
+
+    validateInferenceForSnapshot(input.snapshot, input.interpretation);
+    const payload = jsonRecord(current.payload, "payload");
+    const participantMateIds = stringArray(payload.participantMateIds, "payload.participantMateIds");
+    const interpretations = Array.isArray(payload.interpretations) ? payload.interpretations : [];
+    if (interpretations.some((value) => isInterpretationForMate(value, input.interpretation.mateId))) {
+      throw new InvestigationCheckpointError(
+        "persistence_conflict",
+        "The pending Mate already has an accepted interpretation",
+      );
+    }
+    const nextInterpretations = [...interpretations, input.interpretation];
+    const acceptedMateIds = new Set(nextInterpretations.flatMap((value) => {
+      if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+        const candidate = (value as Record<string, unknown>).mateId;
+        return typeof candidate === "string" ? [candidate] : [];
+      }
+      return [];
+    }));
+    const nextMateId = participantMateIds.find((id) => !acceptedMateIds.has(id));
+    const transition: InvestigationTransition = nextMateId === undefined
+      ? {
+          kind: "continue",
+          nextStatus: "deciding",
+          pendingStep: {
+            kind: "make_decision",
+            effectId: `decision:${current.investigationId}`,
+          },
+          completedEffectId: input.snapshot.effectId,
+        }
+      : {
+          kind: "continue",
+          nextStatus: "interpreting",
+          pendingStep: {
+            kind: "interpret_mate",
+            effectId: `interpret:${current.investigationId}:${nextMateId}`,
+          },
+          completedEffectId: input.snapshot.effectId,
+        };
+    const plan = planInvestigationTransition(
+      current,
+      input.snapshot.checkpointVersion,
+      transition,
+      input.now,
+    );
+    const nextPayload = { ...payload, interpretations: nextInterpretations };
+
+    const investigationUpdate = await this.client.query<{ id: string }>(`
+      UPDATE app.investigation
+      SET status = $1,
+          version = $2,
+          payload = $3::jsonb,
+          case_history = $4::jsonb,
+          ended_at = $5::timestamptz,
+          updated_at = $6::timestamptz
+      WHERE organization_id = $7
+        AND environment_id = $8
+        AND id = $9
+        AND version = $10
+      RETURNING id
+    `, [
+      plan.status,
+      plan.nextVersion,
+      JSON.stringify(nextPayload),
+      JSON.stringify(plan.caseHistory),
+      plan.endedAt,
+      plan.updatedAt,
+      current.organizationId,
+      current.environmentId,
+      current.investigationId,
+      plan.expectedVersion,
+    ]);
+    if (investigationUpdate.rows[0] === undefined) {
+      throw new InvestigationCheckpointError("version_conflict", "Inference became stale before commit");
+    }
+
+    const checkpointUpdate = await this.client.query<{ investigation_id: string }>(`
+      UPDATE app.processing_checkpoint
+      SET version = $1,
+          current_step = $2,
+          pending_work = $3::jsonb,
+          completed_effect_ids = $4::jsonb,
+          outcome_state = $5,
+          updated_at = $6::timestamptz
+      WHERE organization_id = $7
+        AND environment_id = $8
+        AND investigation_id = $9
+        AND version = $10
+      RETURNING investigation_id
+    `, [
+      plan.nextVersion,
+      plan.pendingWork?.kind ?? plan.status,
+      JSON.stringify(plan.pendingWork ?? []),
+      JSON.stringify(plan.completedEffectIds),
+      plan.outcomeState,
+      plan.updatedAt,
+      current.organizationId,
+      current.environmentId,
+      current.investigationId,
+      plan.expectedVersion,
+    ]);
+    if (checkpointUpdate.rows[0] === undefined) {
+      throw new InvestigationCheckpointError("version_conflict", "Inference checkpoint became stale before commit");
+    }
+
+    const updated = await this.findById(current.investigationId);
+    if (updated === null) {
+      throw new InvestigationCheckpointError(
+        "persistence_conflict",
+        "Applied inference checkpoint could not be reloaded",
+      );
+    }
+    return Object.freeze({ disposition: "applied" as const, state: updated });
+  }
+
+  private assertInferencePrincipal(): void {
+    if (
+      this.context.principalType !== "background_agent"
+      || this.context.operation !== "investigation_advance"
+    ) {
+      throw new InvestigationCheckpointError(
+        "principal_not_authorized",
+        "Investigation inference requires an authorized Background Agent",
+      );
+    }
   }
 
   private async findByObservation(

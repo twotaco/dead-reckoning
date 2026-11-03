@@ -22,6 +22,11 @@ export {
 } from "./investigation-checkpoint.js";
 
 export {
+  PgSnapshotInferencePersistence,
+  type SnapshotInferencePersistenceOptions,
+} from "./snapshot-inference-persistence.js";
+
+export {
   InvestigationCheckpointError,
   planInvestigationTransition,
   type CaseHistoryState,
@@ -37,8 +42,11 @@ export {
 
 export type {
   AdvanceInvestigationInput,
+  ApplyInferenceInput,
+  ApplyInferenceResult,
   EnvironmentRecord,
   EnvironmentRepository,
+  FrozenInferenceSnapshot,
   InvestigationRepository,
   MateRecord,
   MateRepository,

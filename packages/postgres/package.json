@@ -10,6 +10,9 @@
     "type-check": "tsc -p tsconfig.json --noEmit",
     "migrate": "node-pg-migrate up --migrations-dir migrations --database-url-var SUPABASE_MIGRATION_DATABASE_URL"
   },
+  "dependencies": {
+    "@dead-reckoning/domain": "^0.1.0"
+  },
   "devDependencies": {
     "node-pg-migrate": "^7.0.0"
   }
