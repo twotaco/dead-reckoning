@@ -1,13 +1,19 @@
 import Fastify, {
   type FastifyInstance,
+  type FastifyReply,
   type FastifyRequest,
 } from "fastify";
 
 import {
   ObservationIngestError,
+  InvestigationCheckpointError,
   type ObservationIngestResult,
   type VerifiedPrincipalContext,
 } from "@dead-reckoning/postgres";
+
+import type {
+  BoundedAdvanceResult,
+} from "./bounded-investigation.js";
 
 import {
   LOCAL_MISSION_CONTROL_SCOPE,
@@ -30,8 +36,12 @@ export interface InteractiveAuthenticationBoundary {
 export interface GatewayAuthenticationBoundary {
   authenticateGateway(input: Readonly<{
     token: string;
-    operation: "observation_ingest";
+    operation: "observation_ingest" | "pending_work";
   }>): Promise<Readonly<{ context: VerifiedPrincipalContext }>>;
+  resolveInvestigationPrincipals?(token: string): Promise<Readonly<{
+    initiatingGateway: Readonly<{ context: VerifiedPrincipalContext }>;
+    effectiveBackgroundAgent: VerifiedPrincipalContext;
+  }>>;
 }
 
 export interface GatewayObservationIngestBoundary {
@@ -41,11 +51,28 @@ export interface GatewayObservationIngestBoundary {
   ): Promise<ObservationIngestResult>;
 }
 
+export interface GatewayInvestigationBoundary {
+  listPending(
+    authenticatedGateway: VerifiedPrincipalContext,
+  ): Promise<readonly Readonly<{
+    investigationId: string;
+    checkpointVersion: number;
+  }>[] >;
+  advanceOne(
+    backgroundAgent: VerifiedPrincipalContext,
+    request: Readonly<{
+      investigationId: string;
+      expectedCheckpointVersion: number;
+    }>,
+  ): Promise<BoundedAdvanceResult>;
+}
+
 export type CreateApiOptions = Readonly<{
   missionControl?: MissionControlService;
   authentication?: InteractiveAuthenticationBoundary;
   gatewayAuthentication?: GatewayAuthenticationBoundary;
   gatewayObservationIngest?: GatewayObservationIngestBoundary;
+  gatewayInvestigations?: GatewayInvestigationBoundary;
 }>;
 
 export function createApi(options: CreateApiOptions = {}): FastifyInstance {
@@ -107,6 +134,7 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
       const gateway = await authenticateGatewayRequest(
         request,
         options.gatewayAuthentication,
+        "observation_ingest",
       );
       if (gateway === undefined) {
         return reply.code(401).send(authenticationError());
@@ -153,6 +181,84 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
     },
   );
 
+  api.get<{ Params: { environmentId: string } }>(
+    "/api/gateway/environments/:environmentId/pending-work",
+    async (request, reply) => {
+      const gateway = await authenticateGatewayRequest(
+        request,
+        options.gatewayAuthentication,
+        "pending_work",
+      );
+      if (gateway === undefined) {
+        return reply.code(401).send(authenticationError());
+      }
+      if (
+        gateway.context.environmentIds.length !== 1
+        || gateway.context.environmentIds[0] !== request.params.environmentId
+      ) {
+        return reply.code(403).send(authenticationError());
+      }
+      if (options.gatewayInvestigations === undefined) {
+        return reply.code(503).send(serviceError());
+      }
+
+      try {
+        return await options.gatewayInvestigations.listPending(gateway.context);
+      } catch (error) {
+        return sendInvestigationError(reply, error);
+      }
+    },
+  );
+
+  api.post<{
+    Params: { investigationId: string };
+    Body: { expectedCheckpointVersion?: unknown };
+  }>(
+    "/api/gateway/investigations/:investigationId/advance",
+    async (request, reply) => {
+      const token = bearerToken(request);
+      if (
+        token === undefined
+        || options.gatewayAuthentication?.resolveInvestigationPrincipals === undefined
+      ) {
+        return reply.code(401).send(authenticationError());
+      }
+      if (options.gatewayInvestigations === undefined) {
+        return reply.code(503).send(serviceError());
+      }
+
+      let principals: Awaited<ReturnType<NonNullable<
+        GatewayAuthenticationBoundary["resolveInvestigationPrincipals"]
+      >>>;
+      try {
+        principals = await options.gatewayAuthentication.resolveInvestigationPrincipals(token);
+      } catch {
+        return reply.code(401).send(authenticationError());
+      }
+
+      const expectedCheckpointVersion = request.body?.expectedCheckpointVersion;
+      if (!Number.isSafeInteger(expectedCheckpointVersion) || (expectedCheckpointVersion as number) < 1) {
+        return reply.code(400).send({
+          status: "error",
+          message: "expectedCheckpointVersion must be a positive safe integer",
+        });
+      }
+
+      try {
+        const result = await options.gatewayInvestigations.advanceOne(
+          principals.effectiveBackgroundAgent,
+          {
+            investigationId: request.params.investigationId,
+            expectedCheckpointVersion: expectedCheckpointVersion as number,
+          },
+        );
+        return reply.code(200).send(result);
+      } catch (error) {
+        return sendInvestigationError(reply, error);
+      }
+    },
+  );
+
   return api;
 }
 
@@ -186,24 +292,52 @@ async function authenticateRequest(
 async function authenticateGatewayRequest(
   request: FastifyRequest,
   boundary: GatewayAuthenticationBoundary | undefined,
+  operation: "observation_ingest" | "pending_work",
 ): Promise<Readonly<{ context: VerifiedPrincipalContext }> | undefined> {
   if (boundary === undefined) return undefined;
 
+  const token = bearerToken(request);
+  if (token === undefined) return undefined;
+
+  try {
+    return await boundary.authenticateGateway({ token, operation });
+  } catch {
+    return undefined;
+  }
+}
+
+function bearerToken(request: FastifyRequest): string | undefined {
   const authorization = request.headers.authorization;
   if (authorization === undefined || !authorization.startsWith("Bearer ")) {
     return undefined;
   }
   const token = authorization.slice("Bearer ".length).trim();
-  if (token.length === 0) return undefined;
+  return token.length === 0 ? undefined : token;
+}
 
-  try {
-    return await boundary.authenticateGateway({
-      token,
-      operation: "observation_ingest",
+function sendInvestigationError(
+  reply: FastifyReply,
+  error: unknown,
+) {
+  if (error instanceof InvestigationCheckpointError) {
+    const statusCode = error.code === "invalid_input"
+      ? 400
+      : error.code === "investigation_not_found"
+        ? 404
+        : error.code === "principal_not_authorized"
+          ? 403
+          : error.code === "version_conflict"
+            ? 409
+            : error.code === "invalid_transition"
+              ? 409
+              : 503;
+    return reply.code(statusCode).send({
+      status: "error",
+      code: error.code,
+      message: error.message,
     });
-  } catch {
-    return undefined;
   }
+  return reply.code(503).send(serviceError());
 }
 
 function authenticationError() {

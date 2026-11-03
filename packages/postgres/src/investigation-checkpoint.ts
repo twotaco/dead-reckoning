@@ -8,6 +8,7 @@ import {
   type InvestigationTransition,
 } from "./investigation-state.js";
 import type {
+  PendingInvestigationRecord,
   StartInvestigationInput,
   StartInvestigationResult,
 } from "./repositories.js";
@@ -42,6 +43,19 @@ function assertAgentContext(context: VerifiedPrincipalContext): void {
     throw new InvestigationCheckpointError(
       "principal_not_authorized",
       "Investigation checkpoints require an authorized Background Agent",
+    );
+  }
+}
+
+function assertPendingWorkGatewayContext(context: VerifiedPrincipalContext): void {
+  if (
+    context.principalType !== "environment_gateway"
+    || context.operation !== "pending_work"
+    || context.environmentIds.length !== 1
+  ) {
+    throw new InvestigationCheckpointError(
+      "principal_not_authorized",
+      "Pending Investigation work requires an authorized Environment Gateway",
     );
   }
 }
@@ -143,6 +157,16 @@ export class InvestigationCheckpointService {
       );
     }
     return record;
+  }
+
+  async listPendingForGateway(
+    gateway: VerifiedPrincipalContext,
+  ): Promise<readonly PendingInvestigationRecord[]> {
+    assertPendingWorkGatewayContext(gateway);
+    return this.transactions.run(
+      gateway,
+      (repositories) => repositories.investigations.listPending(),
+    );
   }
 
   async advance(

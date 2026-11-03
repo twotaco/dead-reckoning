@@ -56,6 +56,7 @@ export type {
   ObservationRepository,
   OrganizationRecord,
   OrganizationRepository,
+  PendingInvestigationRecord,
   ProviderRecord,
   ProviderRepository,
   StartInvestigationInput,

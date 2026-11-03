@@ -239,14 +239,22 @@ describe("InvestigationCheckpointService boundaries", () => {
     }));
     const findById = vi.fn(async () => initialRecord);
     const advance = vi.fn(async () => ({ ...initialRecord, version: 2 }));
+    const listPending = vi.fn(async () => [{
+      investigationId: ids.investigation,
+      checkpointVersion: 1,
+    }]);
     const run = vi.fn(async (
       context: VerifiedPrincipalContext,
       callback: (repositories: {
-        investigations: { startFromObservation: typeof startFromObservation; findById: typeof findById; advance: typeof advance };
+        investigations: {
+          startFromObservation: typeof startFromObservation;
+          findById: typeof findById;
+          listPending: typeof listPending;
+          advance: typeof advance;
+        };
       }) => Promise<unknown>,
     ) => {
-      expect(context).toBe(agentContext);
-      return callback({ investigations: { startFromObservation, findById, advance } });
+      return callback({ investigations: { startFromObservation, findById, listPending, advance } });
     });
     const generatedIds = [ids.investigation, ids.caseHistory];
     const service = new InvestigationCheckpointService({ run } as never, {
@@ -269,13 +277,27 @@ describe("InvestigationCheckpointService boundaries", () => {
         pendingStep: { kind: "interpret_mate", effectId: "interpret:moulder:1" },
       },
     })).resolves.toMatchObject({ version: 2 });
+    const gatewayContext: VerifiedPrincipalContext = {
+      principalId: "55e478d4-d028-454c-9507-15770978545d",
+      principalType: "environment_gateway",
+      organizationId: ids.organization,
+      environmentIds: [ids.environment],
+      operation: "pending_work",
+    };
+    await expect(service.listPendingForGateway(gatewayContext)).resolves.toEqual([{
+      investigationId: ids.investigation,
+      checkpointVersion: 1,
+    }]);
 
     expect(startFromObservation).toHaveBeenCalledWith(expect.objectContaining({
       investigationId: ids.investigation,
       caseHistoryId: ids.caseHistory,
       question: "What caused the observed movement?",
     }));
-    expect(run).toHaveBeenCalledTimes(3);
+    expect(run).toHaveBeenCalledTimes(4);
+    expect(run.mock.calls.slice(0, 3).every(([context]) => context === agentContext)).toBe(true);
+    expect(run.mock.calls[3]?.[0]).toBe(gatewayContext);
+    expect(listPending).toHaveBeenCalledTimes(1);
   });
 
   it("rejects a gateway or invalid request before opening a transaction", async () => {

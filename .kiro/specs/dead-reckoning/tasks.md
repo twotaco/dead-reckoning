@@ -113,7 +113,7 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Call Bedrock with no PostgreSQL transaction or row lock held, then open a new short contextual transaction to validate citations/output and apply it only through an expected-version compare-and-swap update.
     - Discard or re-evaluate stale responses without overwriting newer state, and use the same accepted effect identity on safe retry.
     - _Requirements: 10.6-10.8, 16.4, 18.4, 18.5, 18.11, 18.13, 18.16, 18.20, 18.22_
-  - [ ] 6.3 Implement bounded advance and pending-work API routes
+  - [x] 6.3 Implement bounded advance and pending-work API routes
     - Authorize the gateway trigger, select the Background Agent server-side, attempt at most one checkpoint-defined model or deterministic transition, and return success only after the short apply transaction commits.
     - Make duplicate or concurrent expected-version requests idempotent and persist terminal/waiting state before reporting it.
     - _Requirements: 16.4, 16.15, 18.2-18.4, 18.10-18.12, 18.16-18.20, 18.22_
@@ -121,7 +121,7 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Persist outbound envelopes before transmission, deliver them idempotently with bounded backoff, query pending work after restart, and issue one bounded advance request at a time until a durable terminal/waiting state is returned.
     - Accept no public inbound control connection and keep character/tenant-authoritative state, credentials, and private addresses out of the spool.
     - _Requirements: 10.5, 16.8, 18.1, 18.2, 18.12, 18.18, 18.19_
-  - [ ] 6.5 Add the focused delayed-inference and stale-response integration test
+  - [x] 6.5 Add the focused delayed-inference and stale-response integration test
     - Delay a fake CharacterModel call and prove the authorizing/load transaction has committed and its row locks are absent while inference is pending.
     - Advance the checkpoint concurrently, then prove the delayed stale response fails compare-and-swap and cannot overwrite or duplicate newer work.
     - _Requirements: 10.6-10.8, 18.13, 18.16, 18.20, 18.22_

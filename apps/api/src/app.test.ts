@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createApi,
   type GatewayAuthenticationBoundary,
+  type GatewayInvestigationBoundary,
   type GatewayObservationIngestBoundary,
   type InteractiveAuthenticationBoundary,
 } from "./app.js";
@@ -513,5 +514,158 @@ describe("Fastify API", () => {
       headers: {},
     });
     expect(unauthenticated.statusCode).toBe(401);
+  });
+
+  it("authorizes pending-work queries for only the gateway's persisted Environment scope", async () => {
+    const environmentId = "f6f357b8-490c-437a-83ea-f0fb88a421de";
+    const gatewayContext: VerifiedPrincipalContext = {
+      principalId: "55e478d4-d028-454c-9507-15770978545d",
+      principalType: "environment_gateway",
+      organizationId: "70adca9e-1562-4f58-bc85-d810278f33c1",
+      environmentIds: [environmentId],
+      operation: "pending_work",
+    };
+    const authenticateGateway = vi.fn(async () => ({ context: gatewayContext }));
+    const listPending = vi.fn(async () => [{
+      investigationId: "60000000-0000-4000-8000-000000000004",
+      checkpointVersion: 3,
+    }]);
+    const gatewayInvestigations: GatewayInvestigationBoundary = {
+      listPending,
+      advanceOne: vi.fn(),
+    };
+    const api = apiWith({
+      gatewayAuthentication: { authenticateGateway },
+      gatewayInvestigations,
+    });
+
+    const allowed = await api.inject({
+      method: "GET",
+      url: `/api/gateway/environments/${environmentId}/pending-work`,
+      headers: { authorization: "Bearer verified-gateway-token" },
+    });
+    const foreign = await api.inject({
+      method: "GET",
+      url: "/api/gateway/environments/60000000-0000-4000-8000-000000000099/pending-work",
+      headers: { authorization: "Bearer verified-gateway-token" },
+    });
+    const missingToken = await api.inject({
+      method: "GET",
+      url: `/api/gateway/environments/${environmentId}/pending-work`,
+    });
+
+    expect(allowed.statusCode).toBe(200);
+    expect(allowed.json()).toEqual([{
+      investigationId: "60000000-0000-4000-8000-000000000004",
+      checkpointVersion: 3,
+    }]);
+    expect(foreign.statusCode).toBe(403);
+    expect(missingToken.statusCode).toBe(401);
+    expect(authenticateGateway).toHaveBeenCalledWith({
+      token: "verified-gateway-token",
+      operation: "pending_work",
+    });
+    expect(listPending).toHaveBeenCalledTimes(1);
+    expect(listPending).toHaveBeenCalledWith(gatewayContext);
+  });
+
+  it("selects the Background Agent server-side and returns only committed bounded-advance state", async () => {
+    const gatewayContext: VerifiedPrincipalContext = {
+      principalId: "55e478d4-d028-454c-9507-15770978545d",
+      principalType: "environment_gateway",
+      organizationId: "70adca9e-1562-4f58-bc85-d810278f33c1",
+      environmentIds: ["f6f357b8-490c-437a-83ea-f0fb88a421de"],
+      operation: "investigation_trigger",
+    };
+    const agentContext: VerifiedPrincipalContext = {
+      principalId: "d504c891-d4d7-43ba-b30e-8fd9540f134b",
+      principalType: "background_agent",
+      organizationId: gatewayContext.organizationId,
+      environmentIds: gatewayContext.environmentIds,
+      operation: "investigation_advance",
+    };
+    const resolveInvestigationPrincipals = vi.fn(async () => ({
+      initiatingGateway: { context: gatewayContext },
+      effectiveBackgroundAgent: agentContext,
+    }));
+    const advanceOne = vi.fn(async () => ({
+      disposition: "advanced" as const,
+      investigationId: "60000000-0000-4000-8000-000000000004",
+      checkpointVersion: 5,
+      outcomeState: "waiting_for_approval" as const,
+      hasPendingWork: false,
+    }));
+    const api = apiWith({
+      gatewayAuthentication: {
+        authenticateGateway: vi.fn(),
+        resolveInvestigationPrincipals,
+      },
+      gatewayInvestigations: {
+        listPending: vi.fn(),
+        advanceOne,
+      },
+    });
+
+    const response = await api.inject({
+      method: "POST",
+      url: "/api/gateway/investigations/60000000-0000-4000-8000-000000000004/advance",
+      headers: { authorization: "Bearer verified-gateway-token" },
+      payload: { expectedCheckpointVersion: 4 },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      disposition: "advanced",
+      investigationId: "60000000-0000-4000-8000-000000000004",
+      checkpointVersion: 5,
+      outcomeState: "waiting_for_approval",
+      hasPendingWork: false,
+    });
+    expect(resolveInvestigationPrincipals).toHaveBeenCalledWith("verified-gateway-token");
+    expect(advanceOne).toHaveBeenCalledWith(agentContext, {
+      investigationId: "60000000-0000-4000-8000-000000000004",
+      expectedCheckpointVersion: 4,
+    });
+  });
+
+  it("fails advance authentication and input validation before attempting checkpoint work", async () => {
+    const advanceOne = vi.fn();
+    let rejectAuthentication = true;
+    const resolveInvestigationPrincipals = vi.fn(async () => {
+      if (rejectAuthentication) throw new Error("invalid gateway token");
+      return {
+        initiatingGateway: { context: {} as VerifiedPrincipalContext },
+        effectiveBackgroundAgent: {} as VerifiedPrincipalContext,
+      };
+    });
+    const api = apiWith({
+      gatewayAuthentication: {
+        authenticateGateway: vi.fn(),
+        resolveInvestigationPrincipals,
+      },
+      gatewayInvestigations: {
+        listPending: vi.fn(),
+        advanceOne,
+      },
+    });
+
+    const denied = await api.inject({
+      method: "POST",
+      url: "/api/gateway/investigations/60000000-0000-4000-8000-000000000004/advance",
+      headers: { authorization: "Bearer rejected-token" },
+      payload: { expectedCheckpointVersion: 1 },
+    });
+    expect(denied.statusCode).toBe(401);
+    expect(advanceOne).not.toHaveBeenCalled();
+
+    rejectAuthentication = false;
+    const invalid = await api.inject({
+      method: "POST",
+      url: "/api/gateway/investigations/60000000-0000-4000-8000-000000000004/advance",
+      headers: { authorization: "Bearer verified-gateway-token" },
+      payload: { expectedCheckpointVersion: 0 },
+    });
+    expect(invalid.statusCode).toBe(400);
+    expect(advanceOne).not.toHaveBeenCalled();
   });
 });

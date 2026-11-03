@@ -159,9 +159,15 @@ export type ApplyInferenceResult = Readonly<{
   state: InvestigationCheckpointRecord;
 }>;
 
+export type PendingInvestigationRecord = Readonly<{
+  investigationId: string;
+  checkpointVersion: number;
+}>;
+
 export interface InvestigationRepository {
   startFromObservation(input: StartInvestigationInput): Promise<StartInvestigationResult>;
   findById(investigationId: string): Promise<InvestigationCheckpointRecord | null>;
+  listPending(): Promise<readonly PendingInvestigationRecord[]>;
   advance(input: AdvanceInvestigationInput): Promise<InvestigationCheckpointRecord>;
   loadFrozenInferenceSnapshot(
     investigationId: string,
@@ -1027,6 +1033,43 @@ class PgInvestigationRepository implements InvestigationRepository {
     `, [this.context.organizationId, [...this.context.environmentIds], investigationId]);
     const row = result.rows[0];
     return row === undefined ? null : mapInvestigation(row);
+  }
+
+  async listPending(): Promise<readonly PendingInvestigationRecord[]> {
+    if (
+      this.context.principalType !== "environment_gateway"
+      || this.context.operation !== "pending_work"
+      || this.context.environmentIds.length !== 1
+    ) {
+      throw new InvestigationCheckpointError(
+        "principal_not_authorized",
+        "Pending Investigation work requires an authorized Environment Gateway",
+      );
+    }
+
+    const result = await this.client.query<{
+      investigation_id: string;
+      checkpoint_version: number;
+    }>(`
+      SELECT
+        checkpoint.investigation_id,
+        checkpoint.version AS checkpoint_version
+      FROM app.processing_checkpoint AS checkpoint
+      JOIN app.investigation AS investigation
+        ON investigation.organization_id = checkpoint.organization_id
+       AND investigation.environment_id = checkpoint.environment_id
+       AND investigation.id = checkpoint.investigation_id
+      WHERE checkpoint.organization_id = $1
+        AND checkpoint.environment_id = $2
+        AND checkpoint.outcome_state IS NULL
+        AND jsonb_typeof(checkpoint.pending_work) = 'object'
+      ORDER BY checkpoint.updated_at, checkpoint.investigation_id
+    `, [this.context.organizationId, this.context.environmentIds[0]]);
+
+    return Object.freeze(result.rows.map((row) => Object.freeze({
+      investigationId: row.investigation_id,
+      checkpointVersion: row.checkpoint_version,
+    })));
   }
 
   async advance(input: AdvanceInvestigationInput): Promise<InvestigationCheckpointRecord> {

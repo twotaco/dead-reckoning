@@ -14,6 +14,7 @@
     "@dead-reckoning/domain": "^0.1.0"
   },
   "devDependencies": {
+    "@dead-reckoning/application": "^0.1.0",
     "node-pg-migrate": "^7.0.0"
   }
 }
