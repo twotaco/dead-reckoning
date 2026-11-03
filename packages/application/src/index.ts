@@ -1,0 +1,19 @@
+export * from "./bedrock-character-model.js";
+export * from "./character-model.js";
+export * from "./observation-character-flow.js";
+
+export type BoundedInvocationPolicy = Readonly<{
+  modelCallsPerRequest: 0 | 1;
+  transitionsPerRequest: 1;
+  durableProgressStore: "postgresql";
+  requiresBrowserSession: false;
+  usesResidentWorker: false;
+}>;
+
+export const BOUNDED_INVOCATION_POLICY: BoundedInvocationPolicy = Object.freeze({
+  modelCallsPerRequest: 1,
+  transitionsPerRequest: 1,
+  durableProgressStore: "postgresql",
+  requiresBrowserSession: false,
+  usesResidentWorker: false,
+});

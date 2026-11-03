@@ -1,0 +1,16 @@
+{
+  "name": "@dead-reckoning/postgres",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "type-check": "tsc -p tsconfig.json --noEmit",
+    "migrate": "node-pg-migrate up --migrations-dir migrations --database-url-var SUPABASE_MIGRATION_DATABASE_URL"
+  },
+  "devDependencies": {
+    "node-pg-migrate": "^7.0.0"
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "probe": "roomba-960-local-viability",
+  "installedDevice": {
+    "id": "roomba-960",
+    "expectedManufacturer": "iRobot",
+    "expectedModel": "Roomba 960"
+  },
+  "generatedAt": "2026-11-02T15:44:31.734Z",
+  "findings": [
+    {
+      "capability": "local.telemetry.robot-state",
+      "status": "Unverified",
+      "attempted": false,
+      "behaviorChecked": "Read one local robot-state snapshot from the configured exact device.",
+      "observedResult": "Not attempted because private Roomba connection configuration is absent or incomplete.",
+      "evidenceTime": "2026-11-02T15:44:31.733Z",
+      "limitations": [
+        "No claim about exact-device protocol, telemetry, or action viability can be made without the owned Roomba and its private local credentials."
+      ],
+      "safeguards": [
+        "No network connection attempted",
+        "No physical command sent"
+      ]
+    },
+    {
+      "capability": "local.action.bounded-start-stop",
+      "status": "Unverified",
+      "attempted": false,
+      "behaviorChecked": "Start the confirmed Roomba 960 once, wait 5 seconds, then issue one stop; require human observation of physical motion.",
+      "observedResult": "Not attempted because private Roomba connection configuration is absent or incomplete.",
+      "evidenceTime": "2026-11-02T15:44:31.734Z",
+      "limitations": [
+        "No claim about exact-device protocol, telemetry, or action viability can be made without the owned Roomba and its private local credentials."
+      ],
+      "safeguards": [
+        "No network connection attempted",
+        "No physical command sent"
+      ]
+    }
+  ]
+}

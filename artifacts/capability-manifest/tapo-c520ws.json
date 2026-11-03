@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "probe": "tapo-c520ws-frame-observation",
+  "installedDevice": {
+    "id": "tapo-c520ws",
+    "expectedManufacturer": "TP-Link",
+    "expectedModel": "Tapo C520WS"
+  },
+  "generatedAt": "2026-11-02T15:44:59.014Z",
+  "findings": [
+    {
+      "capability": "rtsp.frame-observation",
+      "status": "Unverified",
+      "attempted": false,
+      "behaviorChecked": "Capture one JPEG frame over RTSP, close the connection, then capture one frame through a fresh RTSP connection.",
+      "observedResult": "Not attempted because a private RTSP URL for the owned camera is absent or invalid.",
+      "evidenceTime": "2026-11-02T15:44:59.013Z",
+      "knownLimitations": [
+        "No claim about exact-device stream availability, source timing, credentials, or reconnect behavior can be made without private camera configuration."
+      ]
+    },
+    {
+      "capability": "onvif.event-observation",
+      "status": "Unverified",
+      "attempted": false,
+      "behaviorChecked": "No event-subscription path was exercised by this frame-only probe.",
+      "observedResult": "Event capability was deliberately not tested and remains unverified.",
+      "evidenceTime": "2026-11-02T15:44:59.013Z",
+      "knownLimitations": [
+        "A working RTSP frame path does not demonstrate ONVIF event support."
+      ]
+    },
+    {
+      "capability": "onvif.ptz-control",
+      "status": "Unverified",
+      "attempted": false,
+      "behaviorChecked": "No pan, tilt, or zoom command was exercised by this observation-only probe.",
+      "observedResult": "PTZ capability was deliberately not tested and remains unverified; no physical camera movement command was sent.",
+      "evidenceTime": "2026-11-02T15:44:59.013Z",
+      "knownLimitations": [
+        "A working RTSP frame path does not demonstrate PTZ support or authorize physical movement."
+      ]
+    }
+  ]
+}

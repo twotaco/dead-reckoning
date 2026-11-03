@@ -1,0 +1,27 @@
+{
+  "name": "@dead-reckoning/hardware-probes",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "npm run type-check",
+    "type-check": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest --run",
+    "probe:host": "tsx src/host-baseline.cli.ts",
+    "probe:roomba960": "tsx src/roomba960/cli.ts",
+    "probe:tapo-c520ws": "tsx src/tapo-c520ws/cli.ts",
+    "probe:smart-device": "tsx src/smart-device/cli.ts",
+    "select:capabilities": "tsx src/selection-gate.cli.ts"
+  },
+  "dependencies": {
+    "mqtt": "^5.16.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "fast-check": "^4.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5"
+  }
+}

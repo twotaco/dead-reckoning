@@ -1,0 +1,10 @@
+export * from "./character-schemas.js";
+
+export type StableId = string;
+
+export type CapabilityStatus = "available" | "unavailable" | "unverified";
+
+export type UnattendedOutcomeState =
+  | "completed"
+  | "incomplete"
+  | "waiting_for_approval";

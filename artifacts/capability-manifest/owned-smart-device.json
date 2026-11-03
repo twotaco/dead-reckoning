@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "probe": "owned-smart-light-switch-fallback",
+  "installedDevice": {
+    "id": "owned-smart-device",
+    "expectedClass": "smart-light-or-switch",
+    "controlPath": "home-assistant-rest"
+  },
+  "generatedAt": "2026-11-02T15:57:44.784Z",
+  "findings": [
+    {
+      "capability": "local.action.bounded-on-then-off",
+      "behaviorChecked": "Turn one confirmed owned light or switch on once, wait for the approved bounded duration, issue one off command, and require direct human observation of both physical states.",
+      "evidenceTime": "2026-11-02T15:57:44.783Z",
+      "status": "Unverified",
+      "attempted": false,
+      "observedResult": "Not attempted because a complete private Home Assistant configuration for an owned light or switch is absent or invalid.",
+      "knownLimitations": [
+        "No suitable owned device or exact-device control path has been demonstrated.",
+        "Configuration absence does not establish that the capability is unavailable."
+      ],
+      "safeguards": [
+        "No network request attempted",
+        "No physical command sent",
+        "Exact approval required before any action"
+      ]
+    }
+  ]
+}

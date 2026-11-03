@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "evaluatedAt": "2026-11-03T00:35:18.064Z",
+  "status": "Incomplete",
+  "observation": null,
+  "boundedAction": null,
+  "candidates": [
+    {
+      "kind": "observation",
+      "probe": "tapo-c520ws-frame-observation",
+      "installedDeviceId": "tapo-c520ws",
+      "capability": "rtsp.frame-observation",
+      "status": "Unverified",
+      "attempted": false,
+      "hasIndependentEvidence": false,
+      "eligible": false,
+      "reason": "The exact-device capability is Unverified; only Available findings may be selected."
+    },
+    {
+      "kind": "bounded_action",
+      "probe": "roomba-960-local-viability",
+      "installedDeviceId": "roomba-960",
+      "capability": "local.action.bounded-start-stop",
+      "status": "Unverified",
+      "attempted": false,
+      "hasIndependentEvidence": false,
+      "eligible": false,
+      "reason": "The exact-device capability is Unverified; only Available findings may be selected."
+    },
+    {
+      "kind": "observation",
+      "probe": "roomba-960-local-viability",
+      "installedDeviceId": "roomba-960",
+      "capability": "local.telemetry.robot-state",
+      "status": "Unverified",
+      "attempted": false,
+      "hasIndependentEvidence": false,
+      "eligible": false,
+      "reason": "The exact-device capability is Unverified; only Available findings may be selected."
+    },
+    {
+      "kind": "bounded_action",
+      "probe": "owned-smart-light-switch-fallback",
+      "installedDeviceId": "owned-smart-device",
+      "capability": "local.action.bounded-on-then-off",
+      "status": "Unverified",
+      "attempted": false,
+      "hasIndependentEvidence": false,
+      "eligible": false,
+      "reason": "The exact-device capability is Unverified; only Available findings may be selected."
+    }
+  ],
+  "promotedAdapters": [],
+  "fakeObservation": {
+    "enabled": true,
+    "label": "DETERMINISTIC FAKE INPUT",
+    "countsAsGenuinePhysicalObservation": false
+  },
+  "realDeviceSlice": {
+    "status": "Incomplete",
+    "reason": "No validated physical observation path is available. Unverified, Unavailable, Missing, or insufficiently evidenced capabilities remain unpromoted."
+  },
+  "observationFallbackDisclosure": null,
+  "incompleteObservationCaseHistory": {
+    "status": "incomplete",
+    "failedStep": "genuine_physical_observation",
+    "reason": "No validated physical observation path is available. Unverified, Unavailable, Missing, or insufficiently evidenced capabilities remain unpromoted.",
+    "availableEvidence": [
+      {
+        "probe": "tapo-c520ws-frame-observation",
+        "installedDeviceId": "tapo-c520ws",
+        "capability": "rtsp.frame-observation",
+        "status": "Unverified",
+        "attempted": false,
+        "hasIndependentEvidence": false
+      },
+      {
+        "probe": "roomba-960-local-viability",
+        "installedDeviceId": "roomba-960",
+        "capability": "local.telemetry.robot-state",
+        "status": "Unverified",
+        "attempted": false,
+        "hasIndependentEvidence": false
+      }
+    ],
+    "deterministicInput": {
+      "enabled": true,
+      "label": "DETERMINISTIC FAKE INPUT",
+      "countsAsGenuinePhysicalObservation": false
+    },
+    "generatedEvidenceUsed": false
+  },
+  "borrowedCapabilityDisclosure": null,
+  "releaseGate": {
+    "eligible": false,
+    "reason": "The Release Gate cannot pass without a genuine physical observation and an approved bounded physical action."
+  }
+}

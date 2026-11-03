@@ -1,0 +1,49 @@
+{
+  "name": "dead-reckoning",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "packages/domain",
+    "packages/application",
+    "packages/postgres",
+    "packages/environment-gateway",
+    "packages/hardware-probes",
+    "packages/test-support",
+    "apps/api",
+    "apps/mission-control"
+  ],
+  "scripts": {
+    "build": "npm run build:root && npm run build --workspaces --if-present",
+    "build:root": "tsc -p tsconfig.json",
+    "type-check": "npm run type-check:root && npm run type-check --workspaces --if-present",
+    "type-check:root": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "npm run type-check",
+    "lint": "eslint .",
+    "migrate": "npm run migrate --workspace @dead-reckoning/postgres",
+    "smoke:cloud": "tsx src/cloud-baseline/cli.ts",
+    "probe:host": "npm run probe:host --workspace @dead-reckoning/hardware-probes",
+    "test": "vitest --run"
+  },
+  "dependencies": {
+    "@aws-sdk/client-bedrock-runtime": "^3.0.0",
+    "@aws-sdk/client-s3": "^3.0.0",
+    "jose": "^6.0.0",
+    "pg": "^8.0.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.0.0",
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.0.0",
+    "eslint": "^9.0.0",
+    "fast-check": "^4.0.0",
+    "tsx": "^4.0.0",
+    "typescript": "^5.7.0",
+    "typescript-eslint": "^8.0.0",
+    "vite": "^6.0.0",
+    "vitest": "^4.1.12"
+  }
+}
