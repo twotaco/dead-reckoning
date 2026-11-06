@@ -1,17 +1,17 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
-import { App } from "./App.js";
+import { Platform } from "./Platform.js";
 import "./styles.css";
 
 const rootElement = document.getElementById("root");
 
 if (rootElement === null) {
-  throw new Error("Mission Control root element is missing");
+  throw new Error("Animates root element is missing");
 }
 
 createRoot(rootElement).render(
   <StrictMode>
-    <App />
+    <Platform />
   </StrictMode>,
 );

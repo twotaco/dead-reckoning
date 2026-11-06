@@ -7,6 +7,7 @@ import Fastify, {
 import {
   ObservationIngestError,
   InvestigationCheckpointError,
+  WorldSetupError,
   type ObservationIngestResult,
   type VerifiedPrincipalContext,
 } from "@dead-reckoning/postgres";
@@ -23,6 +24,8 @@ import {
   type MissionControlView,
   type SubmitObservationInput,
 } from "./mission-control.js";
+import type { WorldService } from "./animates-world.js";
+import { UserWorldsError, type UserWorldsService } from "./user-worlds.js";
 
 export interface InteractiveAuthenticationBoundary {
   authenticateInteractive(input: Readonly<{
@@ -69,6 +72,13 @@ export interface GatewayInvestigationBoundary {
 
 export type CreateApiOptions = Readonly<{
   missionControl?: MissionControlService;
+  world?: WorldService;
+  /** Signed-in makers and the worlds they own. */
+  users?: UserWorldsService;
+  /** Public values the browser needs to sign in with Supabase. */
+  publicConfig?: Readonly<{ supabaseUrl: string; supabasePublishableKey: string }>;
+  /** With users configured, only this world's operators may send observations. */
+  showcaseEnvironmentId?: string;
   authentication?: InteractiveAuthenticationBoundary;
   gatewayAuthentication?: GatewayAuthenticationBoundary;
   gatewayObservationIngest?: GatewayObservationIngestBoundary;
@@ -105,14 +115,49 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
     }
   });
 
+  api.get("/api/world", async (request, reply) => {
+    if (options.world === undefined) {
+      return reply.code(503).send({ status: "error", message: "The Animates world view is not configured." });
+    }
+    const authentication = await authenticateRequest(request, options.authentication, "tenant_read");
+    if (authentication === undefined) {
+      return reply.code(401).send(authenticationError());
+    }
+    try {
+      return await options.world.getWorld(authentication);
+    } catch {
+      return reply.code(503).send(serviceError());
+    }
+  });
+
+  api.get("/api/config", async () => ({
+    auth: options.publicConfig ?? null,
+  }));
+
+  if (options.users !== undefined) registerUserWorldRoutes(api, options.users);
+
   api.post<{ Body: SubmitObservationInput }>(
     "/api/observations",
     async (request, reply) => {
-      const authentication = await authenticateRequest(
-        request,
-        options.authentication,
-        "observation_ingest",
-      );
+      let authentication: MissionControlView["authentication"] | undefined;
+      if (options.users !== undefined && options.showcaseEnvironmentId !== undefined) {
+        // Model calls cost money and write the world's history: members only.
+        try {
+          authentication = await options.users.canOperate(bearerToken(request), options.showcaseEnvironmentId)
+            ? "authenticated"
+            : undefined;
+        } catch {
+          return reply.code(503).send(serviceError());
+        }
+        if (authentication === undefined) {
+          return reply.code(401).send({
+            status: "error",
+            message: "Sign in as a member of this world to send it an observation.",
+          });
+        }
+      } else {
+        authentication = await authenticateRequest(request, options.authentication, "observation_ingest");
+      }
       if (authentication === undefined) {
         return reply.code(401).send(authenticationError());
       }
@@ -260,6 +305,90 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
   );
 
   return api;
+}
+
+type WorldParams = { environmentId: string };
+
+function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService): void {
+  const send = async (reply: FastifyReply, work: () => Promise<unknown>) => {
+    try {
+      return await work();
+    } catch (error) {
+      if (error instanceof UserWorldsError) {
+        const code = { unauthenticated: 401, not_found: 404, forbidden: 403, invalid_input: 400 }[error.code];
+        return reply.code(code).send({ status: "error", message: error.message });
+      }
+      if (error instanceof WorldSetupError) {
+        const code = { invalid_input: 400, not_found: 404, conflict: 409, not_authorized: 403 }[error.code];
+        return reply.code(code).send({ status: "error", message: error.message });
+      }
+      api.log.error(error);
+      return reply.code(503).send({ status: "error", message: "Animates is temporarily unavailable." });
+    }
+  };
+
+  api.get("/api/me/worlds", (request, reply) =>
+    send(reply, async () => ({ worlds: await users.listWorlds(bearerToken(request)) })));
+
+  api.post<{ Body: { name?: unknown; description?: unknown } }>("/api/worlds", (request, reply) =>
+    send(reply, async () => reply.code(201).send(await users.createWorld(bearerToken(request), request.body ?? {}))));
+
+  api.post<{ Body: Record<string, unknown> }>("/api/registry/proposals", (request, reply) =>
+    send(reply, async () => reply.code(201).send(await users.proposeModel(bearerToken(request), request.body ?? {}))));
+
+  api.get<{ Params: WorldParams }>("/api/worlds/:environmentId", (request, reply) =>
+    send(reply, () => users.getWorld(bearerToken(request), request.params.environmentId)));
+
+  api.patch<{ Params: WorldParams; Body: { name?: unknown; description?: unknown } }>(
+    "/api/worlds/:environmentId",
+    (request, reply) => send(reply, () => users.setup(bearerToken(request), request.params.environmentId, (setup) =>
+      setup.updateWorld(request.params.environmentId, {
+        name: stringField(request.body?.name),
+        description: stringField(request.body?.description),
+      }))),
+  );
+
+  api.post<{ Params: WorldParams; Body: Record<string, unknown> }>(
+    "/api/worlds/:environmentId/mates",
+    (request, reply) => send(reply, () => users.setup(bearerToken(request), request.params.environmentId, (setup) =>
+      setup.createMate({
+        name: stringField(request.body?.name),
+        identitySummary: stringField(request.body?.identitySummary),
+        traits: Array.isArray(request.body?.traits) ? request.body.traits.map(stringField) : [],
+        embodimentLabel: stringField(request.body?.embodimentLabel),
+      }))),
+  );
+
+  api.post<{ Params: WorldParams; Body: Record<string, unknown> }>(
+    "/api/worlds/:environmentId/devices",
+    (request, reply) => send(reply, () => users.setup(bearerToken(request), request.params.environmentId, (setup) =>
+      setup.addDevice(request.params.environmentId, {
+        alias: stringField(request.body?.alias),
+        model: stringField(request.body?.model),
+        placement: stringField(request.body?.placement),
+      }))),
+  );
+
+  api.delete<{ Params: WorldParams & { providerId: string } }>(
+    "/api/worlds/:environmentId/devices/:providerId",
+    (request, reply) => send(reply, () => users.setup(bearerToken(request), request.params.environmentId, (setup) =>
+      setup.removeDevice(request.params.environmentId, request.params.providerId))),
+  );
+
+  api.put<{ Params: WorldParams; Body: Record<string, unknown> }>(
+    "/api/worlds/:environmentId/grants",
+    (request, reply) => send(reply, () => users.setup(bearerToken(request), request.params.environmentId, (setup) =>
+      setup.setGrant(request.params.environmentId, {
+        mateId: stringField(request.body?.mateId),
+        providerId: stringField(request.body?.providerId),
+        capabilityName: stringField(request.body?.capabilityName),
+        enabled: request.body?.enabled === true,
+      }))),
+  );
+}
+
+function stringField(value: unknown): string {
+  return typeof value === "string" ? value : "";
 }
 
 async function authenticateRequest(

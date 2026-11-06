@@ -20,6 +20,9 @@ import {
   type PhysicalActionProposalDecision,
   type PhysicalActionProposalInput,
 } from "@dead-reckoning/domain";
+import { PgWorldRepository, type WorldRepository } from "./world-repository.js";
+import { PgCharacterTurnRepository, type CharacterTurnRepository } from "./character-turn-repository.js";
+import { PgWorldSetupRepository, type WorldSetupRepository } from "./world-setup-repository.js";
 
 import { ObservationIngestError } from "./observation-ingest.js";
 import {
@@ -211,6 +214,9 @@ export type TenantRepositories = Readonly<{
   actions: ActionProposalRepository;
   observations: ObservationRepository;
   investigations: InvestigationRepository;
+  world: WorldRepository;
+  characterTurns: CharacterTurnRepository;
+  worldSetup: WorldSetupRepository;
 }>;
 
 const repositoryTransaction = Symbol("repositoryTransaction");
@@ -1719,5 +1725,8 @@ export function createTenantRepositories(
     actions: new PgActionProposalRepository(client, context),
     observations: new PgObservationRepository(client, context),
     investigations: new PgInvestigationRepository(client, context),
+    world: new PgWorldRepository(client, context),
+    characterTurns: new PgCharacterTurnRepository(client, context),
+    worldSetup: new PgWorldSetupRepository(client, context),
   });
 }

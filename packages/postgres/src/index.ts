@@ -66,3 +66,29 @@ export type {
   StartInvestigationResult,
   TenantRepositories,
 } from "./repositories.js";
+
+export {
+  PgWorldRepository,
+  type RegistryDeviceModel,
+  type TimelineRecord,
+  type WorkspaceSnapshot,
+  type WorldRepository,
+} from "./world-repository.js";
+
+export {
+  CharacterTurnConflictError,
+  PgCharacterTurnRepository,
+  type CharacterTurnInputKind,
+  type CharacterTurnRepository,
+  type PersistCharacterTurnInput,
+} from "./character-turn-repository.js";
+
+export {
+  PgWorldSetupRepository,
+  WorldSetupError,
+  type GrantInput,
+  type NewDeviceInput,
+  type NewMateInput,
+  type WorldSetupErrorCode,
+  type WorldSetupRepository,
+} from "./world-setup-repository.js";

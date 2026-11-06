@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 
+import { currentAccessToken, supabaseClient } from "./session.js";
+
 export type ContentLabel = "FACT" | "CHARACTER INTERPRETATION" | "SPECULATION";
 
 export type MissionControlView = Readonly<{
@@ -92,6 +94,7 @@ export function createMissionControlApiClient(
   accessToken: () => string | undefined = browserAccessToken,
 ): MissionControlApiClient {
   async function request(path: string, init?: RequestInit): Promise<MissionControlView> {
+    if (typeof window !== "undefined" && fetcher === fetch) await supabaseClient();
     const token = accessToken();
     const response = await fetcher(path, {
       ...init,
@@ -354,8 +357,7 @@ function Status({ value }: Readonly<{ value: "available" | "unavailable" | "unve
 }
 
 function browserAccessToken(): string | undefined {
-  if (typeof window === "undefined") return undefined;
-  return window.localStorage.getItem("dead_reckoning_access_token") ?? undefined;
+  return currentAccessToken();
 }
 
 function errorMessage(error: unknown): string {

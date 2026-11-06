@@ -12,6 +12,14 @@ CLUSTER="animates"
 TAG="$(git rev-parse --short HEAD)$(git diff --quiet HEAD -- . ':!.kiro' || echo "-dirty-$(date +%s)")"
 IMAGE="$REGISTRY/animates-web:$TAG"
 BEDROCK_MODEL_ID="${BEDROCK_MODEL_ID:-global.moonshotai.kimi-k3}"
+# The public workspace the site shows: read by a read-only observer, with the
+# characters running as the workspace's character agent.
+WORKSPACE="${WORKSPACE:-workspaces/yamanakako-cottage.json}"
+workspace_field() { node -p "require('./$WORKSPACE').$1"; }
+ANIMATES_ORGANIZATION_ID="$(workspace_field organizationId)"
+ANIMATES_ENVIRONMENT_ID="$(workspace_field environmentId)"
+ANIMATES_VIEWER_USER_ID="$(workspace_field publicViewer.userId)"
+ANIMATES_CHARACTER_AGENT_ID="$(workspace_field characterAgent.id)"
 export AWS_REGION="$REGION" AWS_PAGER=""
 
 WEB_SECRET="$(aws secretsmanager describe-secret --secret-id animates/web --query ARN --output text)"
@@ -27,11 +35,16 @@ CONTAINER=$(cat <<JSON
   {"name":"AWS_REGION","value":"$REGION"},
   {"name":"BEDROCK_MODEL_ID","value":"$BEDROCK_MODEL_ID"},
   {"name":"EVIDENCE_BUCKET","value":"animates-evidence-$ACCOUNT-use1"},
-  {"name":"SUPABASE_AUTH_AUDIENCE","value":"authenticated"}],
+  {"name":"SUPABASE_AUTH_AUDIENCE","value":"authenticated"},
+  {"name":"ANIMATES_ORGANIZATION_ID","value":"$ANIMATES_ORGANIZATION_ID"},
+  {"name":"ANIMATES_ENVIRONMENT_ID","value":"$ANIMATES_ENVIRONMENT_ID"},
+  {"name":"ANIMATES_VIEWER_USER_ID","value":"$ANIMATES_VIEWER_USER_ID"},
+  {"name":"ANIMATES_CHARACTER_AGENT_ID","value":"$ANIMATES_CHARACTER_AGENT_ID"}],
  "secrets":[
   {"name":"SUPABASE_RUNTIME_DATABASE_URL","valueFrom":"$WEB_SECRET:SUPABASE_RUNTIME_DATABASE_URL::"},
   {"name":"SUPABASE_URL","valueFrom":"$WEB_SECRET:SUPABASE_URL::"},
-  {"name":"SUPABASE_AUTH_ISSUER","valueFrom":"$WEB_SECRET:SUPABASE_AUTH_ISSUER::"}]}
+  {"name":"SUPABASE_AUTH_ISSUER","valueFrom":"$WEB_SECRET:SUPABASE_AUTH_ISSUER::"},
+  {"name":"SUPABASE_PUBLISHABLE_KEY","valueFrom":"$WEB_SECRET:SUPABASE_PUBLISHABLE_KEY::"}]}
 JSON
 )
 

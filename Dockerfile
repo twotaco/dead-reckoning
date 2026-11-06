@@ -8,6 +8,7 @@ COPY packages/domain/package.json packages/domain/
 COPY packages/application/package.json packages/application/
 COPY packages/postgres/package.json packages/postgres/
 COPY packages/environment-gateway/package.json packages/environment-gateway/
+COPY packages/episodes/package.json packages/episodes/
 COPY packages/hardware-probes/package.json packages/hardware-probes/
 COPY packages/test-support/package.json packages/test-support/
 RUN npm ci

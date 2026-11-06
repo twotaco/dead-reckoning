@@ -1,0 +1,109 @@
+import { createClient, type Session, type SupabaseClient } from "@supabase/supabase-js";
+import { useEffect, useState } from "react";
+
+/**
+ * Supabase Auth in the browser. The public URL and publishable key come from
+ * the API at runtime, so one build works for every deployment.
+ */
+export type SessionState =
+  | Readonly<{ kind: "loading" }>
+  | Readonly<{ kind: "unavailable" }>
+  | Readonly<{ kind: "signed_out" }>
+  | Readonly<{ kind: "signed_in"; email: string }>;
+
+type AuthConfig = Readonly<{ supabaseUrl: string; supabasePublishableKey: string }>;
+
+let client: Promise<SupabaseClient | null> | undefined;
+let currentSession: Session | null = null;
+const listeners = new Set<() => void>();
+
+function notify(): void {
+  for (const listener of listeners) listener();
+}
+
+export function supabaseClient(): Promise<SupabaseClient | null> {
+  client ??= (async () => {
+    const response = await fetch("/api/config");
+    if (!response.ok) return null;
+    const config = await response.json() as { auth: AuthConfig | null };
+    if (config.auth === null) return null;
+    const supabase = createClient(config.auth.supabaseUrl, config.auth.supabasePublishableKey, {
+      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+    });
+    currentSession = (await supabase.auth.getSession()).data.session;
+    supabase.auth.onAuthStateChange((_event, session) => {
+      currentSession = session;
+      notify();
+    });
+    return supabase;
+  })().catch(() => null);
+  return client;
+}
+
+/** The current access token, if signed in. Synchronous for request helpers. */
+export function currentAccessToken(): string | undefined {
+  return currentSession?.access_token;
+}
+
+export function useSession(): SessionState {
+  const [state, setState] = useState<SessionState>({ kind: "loading" });
+  useEffect(() => {
+    let active = true;
+    const update = (available: boolean) => {
+      if (!active) return;
+      if (!available) setState({ kind: "unavailable" });
+      else if (currentSession === null) setState({ kind: "signed_out" });
+      else setState({ kind: "signed_in", email: currentSession.user.email ?? "Signed in" });
+    };
+    void supabaseClient().then((supabase) => {
+      update(supabase !== null);
+      if (supabase !== null) listeners.add(listener);
+    });
+    const listener = () => update(true);
+    return () => {
+      active = false;
+      listeners.delete(listener);
+    };
+  }, []);
+  return state;
+}
+
+export async function sendSignInLink(email: string, returnPath: string): Promise<void> {
+  const supabase = await supabaseClient();
+  if (supabase === null) throw new Error("Sign-in isn't available on this server.");
+  const { error } = await supabase.auth.signInWithOtp({
+    email,
+    options: { emailRedirectTo: new URL(returnPath, window.location.origin).href },
+  });
+  if (error) throw new Error(error.message);
+}
+
+export async function signOut(): Promise<void> {
+  const supabase = await supabaseClient();
+  await supabase?.auth.signOut();
+}
+
+/** JSON request to the Animates API with the session token attached. */
+export async function apiRequest<T>(path: string, init?: Readonly<{ method?: string; body?: unknown }>): Promise<T> {
+  await supabaseClient();
+  const token = currentAccessToken();
+  const response = await fetch(path, {
+    method: init?.method ?? "GET",
+    headers: {
+      ...(init?.body === undefined ? {} : { "content-type": "application/json" }),
+      ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
+    },
+    ...(init?.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+  });
+  if (!response.ok) {
+    let message = "Request failed.";
+    try {
+      const body = await response.json() as { message?: unknown };
+      if (typeof body.message === "string") message = body.message;
+    } catch {
+      // Keep the generic message.
+    }
+    throw new Error(message);
+  }
+  return response.json() as Promise<T>;
+}

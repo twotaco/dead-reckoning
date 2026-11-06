@@ -6,7 +6,9 @@ import {
   ObservationCharacterFlow,
   type CharacterModel,
   type GroundedContinuityDecision,
+  type ObservationCharacterFlowRepository,
   type ObservationCharacterFlowResult,
+  type PersistedObservationCharacterTurn,
 } from "@dead-reckoning/application";
 import {
   createSeededMates,
@@ -17,17 +19,30 @@ import {
   type ContentLabel,
   type FactField,
   type FactualObservation,
+  type EnvironmentId,
   type JsonPrimitive,
   type Mate,
+  type OrganizationId,
 } from "@dead-reckoning/domain";
 import type { ObservationRecord } from "@dead-reckoning/postgres";
 
-export const LOCAL_MISSION_CONTROL_SCOPE = Object.freeze({
+export type MissionControlScope = Readonly<{
+  organizationId: OrganizationId;
+  environmentId: EnvironmentId;
+}>;
+
+export const LOCAL_MISSION_CONTROL_SCOPE: MissionControlScope = Object.freeze({
   organizationId: organizationId("70adca9e-1562-4f58-bc85-d810278f33c1"),
   environmentId: environmentId("f6f357b8-490c-437a-83ea-f0fb88a421de"),
 });
 
 const LOCAL_FIXTURE_PROVIDER_ID = providerId("21ec5ef1-f00d-4dad-b45d-acf5a740214d");
+
+/** True for an Observation typed into Mission Control rather than captured by a device. */
+export function isManualObservation(observation: Readonly<{ provider: Readonly<{ id: string }>; sourceIdentity: string }>): boolean {
+  return observation.provider.id === LOCAL_FIXTURE_PROVIDER_ID
+    && observation.sourceIdentity === "manual.local-fixture";
+}
 
 export type LiveObservationStatus = Readonly<{
   status: "available" | "unavailable" | "unverified";
@@ -148,6 +163,14 @@ export interface MissionControlStateStore {
   save(result: ObservationCharacterFlowResult): Promise<void>;
 }
 
+/**
+ * Durable Mission Control state. When configured, every view reads the Mates
+ * and the latest turn from it, so all instances agree and restarts lose nothing.
+ */
+export interface DurableMissionControlRepository extends ObservationCharacterFlowRepository {
+  loadLatestTurn(): Promise<PersistedObservationCharacterTurn | undefined>;
+}
+
 const DEFAULT_LIVE_STATUS: LiveObservationStatus = Object.freeze({
   status: "unavailable",
   label: "LIVE OBSERVATION UNAVAILABLE",
@@ -173,7 +196,9 @@ export class LocalMissionControlService implements MissionControlService {
   readonly #createId: () => string;
   readonly #liveObservationSource: SelectedObservationSource | undefined;
   readonly #characterModel: CharacterModel;
-  #repository!: InMemoryObservationCharacterFlowRepository;
+  readonly #durable: DurableMissionControlRepository | undefined;
+  readonly #scope: MissionControlScope;
+  #repository!: ObservationCharacterFlowRepository;
   #flow!: ObservationCharacterFlow;
   #latestResult: ObservationCharacterFlowResult | undefined;
   #liveStatus: LiveObservationStatus = DEFAULT_LIVE_STATUS;
@@ -187,25 +212,55 @@ export class LocalMissionControlService implements MissionControlService {
     liveObservationSource?: SelectedObservationSource;
     /** Defaults to the offline deterministic model. */
     characterModel?: CharacterModel;
+    /** Persist Mates and turns here instead of in process memory. */
+    durable?: DurableMissionControlRepository;
+    scope?: MissionControlScope;
   }> = {}) {
     this.#stateStore = input.stateStore ?? EPHEMERAL_MISSION_CONTROL_STATE_STORE;
     this.#now = input.now ?? (() => new Date());
     this.#createId = input.createId ?? randomUUID;
     this.#liveObservationSource = input.liveObservationSource;
     this.#characterModel = input.characterModel ?? new DeterministicCharacterModel();
+    this.#durable = input.durable;
+    this.#scope = input.scope ?? LOCAL_MISSION_CONTROL_SCOPE;
   }
 
   async getView(authentication: MissionControlView["authentication"]): Promise<MissionControlView> {
     await this.#initialize();
-    const mates = this.#latestResult?.mates
-      ?? await this.#repository.loadSeededMates(LOCAL_MISSION_CONTROL_SCOPE.organizationId);
+    return this.#currentView(authentication);
+  }
+
+  async #currentView(authentication: MissionControlView["authentication"]): Promise<MissionControlView> {
+    let mates: readonly [Mate, Mate];
+    let latest: ObservationCharacterFlowResult | undefined;
+    if (this.#durable !== undefined) {
+      mates = await this.#durable.loadSeededMates(this.#scope.organizationId);
+      const record = await this.#durable.loadLatestTurn();
+      latest = record === undefined ? undefined : { record, mates };
+    } else {
+      mates = this.#latestResult?.mates
+        ?? await this.#repository.loadSeededMates(this.#scope.organizationId);
+      latest = this.#latestResult;
+    }
     return projectMissionControl(
       mates,
-      this.#latestResult,
+      latest,
       authentication,
       this.#liveStatus,
       this.#developmentStatus,
     );
+  }
+
+  /** Durable turns are already stored by the flow; the local store keeps a copy. */
+  async #commit(result: ObservationCharacterFlowResult): Promise<void> {
+    if (this.#durable !== undefined) return;
+    try {
+      await this.#stateStore.save(result);
+    } catch (error) {
+      this.#resetRuntime(this.#latestResult);
+      throw error;
+    }
+    this.#latestResult = result;
   }
 
   async submitObservation(
@@ -216,12 +271,12 @@ export class LocalMissionControlService implements MissionControlService {
     const parsed = validateSubmission(input);
     const receivedAt = this.#now().toISOString();
     const result = await this.#flow.run({
-      organizationId: LOCAL_MISSION_CONTROL_SCOPE.organizationId,
+      organizationId: this.#scope.organizationId,
       observation: {
         schemaVersion: 1,
         id: observationId(this.#createId()),
-        organizationId: LOCAL_MISSION_CONTROL_SCOPE.organizationId,
-        environmentId: LOCAL_MISSION_CONTROL_SCOPE.environmentId,
+        organizationId: this.#scope.organizationId,
+        environmentId: this.#scope.environmentId,
         provider: {
           id: LOCAL_FIXTURE_PROVIDER_ID,
           kind: "installed_device",
@@ -236,13 +291,7 @@ export class LocalMissionControlService implements MissionControlService {
       },
     });
 
-    try {
-      await this.#stateStore.save(result);
-    } catch (error) {
-      this.#resetRuntime(this.#latestResult);
-      throw error;
-    }
-    this.#latestResult = result;
+    await this.#commit(result);
     return projectMissionControl(
       result.mates,
       result,
@@ -261,31 +310,16 @@ export class LocalMissionControlService implements MissionControlService {
       this.#liveStatus.status !== "available"
       || this.#liveStatus.selectedCapability === null
     ) {
-      const mates = this.#latestResult?.mates
-        ?? await this.#repository.loadSeededMates(LOCAL_MISSION_CONTROL_SCOPE.organizationId);
-      return projectMissionControl(
-        mates,
-        this.#latestResult,
-        authentication,
-        this.#liveStatus,
-        this.#developmentStatus,
-      );
+      return this.#currentView(authentication);
     }
 
-    const factualObservation = toFactualObservation(observation);
+    const factualObservation = toFactualObservation(observation, this.#scope);
     const result = await this.#flow.run({
-      organizationId: LOCAL_MISSION_CONTROL_SCOPE.organizationId,
+      organizationId: this.#scope.organizationId,
       observation: factualObservation,
     });
 
-    try {
-      await this.#stateStore.save(result);
-    } catch (error) {
-      this.#resetRuntime(this.#latestResult);
-      throw error;
-    }
-
-    this.#latestResult = result;
+    await this.#commit(result);
     this.#liveStatus = Object.freeze({
       status: "available",
       label: "GENUINE PHYSICAL OBSERVATION",
@@ -307,7 +341,7 @@ export class LocalMissionControlService implements MissionControlService {
   }
 
   async #restoreRuntime(): Promise<void> {
-    const saved = await this.#stateStore.load();
+    const saved = this.#durable === undefined ? await this.#stateStore.load() : undefined;
     this.#resetRuntime(saved);
     if (this.#liveObservationSource === undefined) return;
 
@@ -335,9 +369,9 @@ export class LocalMissionControlService implements MissionControlService {
   }
 
   #resetRuntime(saved: ObservationCharacterFlowResult | undefined): void {
-    const seededMates = saved?.mates
-      ?? createSeededMates(LOCAL_MISSION_CONTROL_SCOPE.organizationId);
-    this.#repository = new InMemoryObservationCharacterFlowRepository(seededMates);
+    this.#repository = this.#durable ?? new InMemoryObservationCharacterFlowRepository(
+      saved?.mates ?? createSeededMates(this.#scope.organizationId),
+    );
     this.#flow = new ObservationCharacterFlow(
       this.#repository,
       this.#characterModel,
@@ -346,10 +380,10 @@ export class LocalMissionControlService implements MissionControlService {
   }
 }
 
-function toFactualObservation(observation: ObservationRecord): FactualObservation {
+function toFactualObservation(observation: ObservationRecord, scope: MissionControlScope): FactualObservation {
   if (
-    observation.organizationId !== LOCAL_MISSION_CONTROL_SCOPE.organizationId
-    || observation.environmentId !== LOCAL_MISSION_CONTROL_SCOPE.environmentId
+    observation.organizationId !== scope.organizationId
+    || observation.environmentId !== scope.environmentId
   ) {
     throw new MissionControlInputError("Gateway Observation is outside the Mission Control scope");
   }
@@ -480,8 +514,7 @@ function projectMissionControl(
   }
 
   const observation = result.record.observation;
-  const isDevelopmentFixture = observation.provider.id === LOCAL_FIXTURE_PROVIDER_ID
-    && observation.sourceIdentity === "manual.local-fixture";
+  const isDevelopmentFixture = isManualObservation(observation);
   return Object.freeze({
     ...base,
     status: "ready",

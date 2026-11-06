@@ -1,0 +1,437 @@
+import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
+
+import { App as MissionControl } from "./App.js";
+import { MyWorlds, OwnedWorld, ProposeModel, SignIn } from "./MakerPages.js";
+import { signOut, useSession, type SessionState } from "./session.js";
+
+export type CapabilityStatus = "available" | "unverified" | "unavailable" | "not_connected";
+export type ConnectionType = "direct" | "vendor_cloud" | "local_bridge";
+
+export type DeviceModel = Readonly<{
+  id: string;
+  manufacturer: string;
+  model: string;
+  category: string;
+  connection: ConnectionType | null;
+  connectionDetail: string;
+  capabilities: readonly Readonly<{ name: string; kind: "sense" | "action"; summary: string }>[];
+  notes: string;
+  origin: "curated" | "proposed";
+  provenCapabilities: number;
+}>;
+
+export type WorldView = Readonly<{
+  platform: Readonly<{ name: string; tagline: string }>;
+  worlds: readonly Readonly<{
+    id: string;
+    name: string;
+    status: "live" | "planned";
+    featured: boolean;
+    route: string | null;
+    summary: string;
+  }>[];
+  smallWorld: Readonly<{
+    name: string;
+    description: string;
+    mates: readonly Readonly<{
+      id: string;
+      name: string;
+      identitySummary: string;
+      traits: readonly string[];
+      embodimentLabel: string;
+      deviceIds: readonly string[];
+    }>[];
+    devices: readonly Readonly<{
+      id: string;
+      alias: string;
+      placement: string;
+      model: Readonly<{ id: string; manufacturer: string; model: string; category: string; connection: ConnectionType | null }>;
+      capabilities: readonly Readonly<{
+        name: string;
+        kind: "sense" | "action";
+        summary: string;
+        status: CapabilityStatus;
+        detail: string;
+      }>[];
+      lastReportedAt: string | null;
+    }>[];
+    timeline: readonly Readonly<{
+      id: string;
+      at: string;
+      genuine: boolean;
+      source: string;
+      summary: string;
+      lines: readonly Readonly<{ mateName: string; text: string }>[];
+    }>[];
+    grants: readonly Readonly<{ mateId: string; deviceId: string; capability: string }>[];
+    episodes: readonly Readonly<{ dayNumber: number; title: string; status: string; localDate: string }>[];
+  }>;
+  registry: readonly DeviceModel[];
+}>;
+
+type WorldState =
+  | Readonly<{ kind: "loading" }>
+  | Readonly<{ kind: "error"; message: string }>
+  | Readonly<{ kind: "loaded"; world: WorldView }>;
+
+export type Route =
+  | "/" | "/world" | "/registry" | "/dead-reckoning" | "/sign-in" | "/my-worlds" | `/my-worlds/${string}`;
+const ROUTES: readonly Route[] = ["/", "/world", "/registry", "/dead-reckoning", "/sign-in", "/my-worlds"];
+const OWNED_WORLD = /^\/my-worlds\/([0-9a-f-]{36})$/iu;
+
+export function routeFor(pathname: string): Route {
+  const trimmed = pathname.replace(/\/+$/, "") || "/";
+  if (OWNED_WORLD.test(trimmed)) return trimmed as Route;
+  return (ROUTES as readonly string[]).includes(trimmed) ? (trimmed as Route) : "/";
+}
+
+/** Pages that read the public showcase world. */
+function usesPublicWorld(route: Route): boolean {
+  return route === "/" || route === "/world" || route === "/registry";
+}
+
+export const CONNECTION_LABELS: Readonly<Record<ConnectionType, string>> = {
+  direct: "Direct",
+  vendor_cloud: "Vendor cloud",
+  local_bridge: "Local, via bridge",
+};
+
+export function connectionLabel(connection: ConnectionType | null): string {
+  return connection === null ? "Connection unknown" : CONNECTION_LABELS[connection];
+}
+
+const STATUS_LABELS: Readonly<Record<CapabilityStatus, string>> = {
+  available: "Tested",
+  unverified: "Not yet tested",
+  unavailable: "Didn't work",
+  not_connected: "Not connected",
+};
+
+/** How often world pages re-read the database while open. */
+export const WORLD_REFRESH_MS = 30_000;
+
+export function formatWhen(iso: string, now: Date = new Date()): string {
+  const at = new Date(iso);
+  const minutes = Math.round((now.getTime() - at.getTime()) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 24 * 60) return `${Math.round(minutes / 60)} h ago`;
+  return at.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+export async function loadWorld(fetcher: typeof fetch = fetch): Promise<WorldView> {
+  const response = await fetcher("/api/world");
+  if (!response.ok) throw new Error("The Animates world is unavailable right now.");
+  return response.json() as Promise<WorldView>;
+}
+
+/** The Animates web app: platform pages plus the Dead Reckoning world. */
+export function Platform({
+  initialRoute,
+  initialWorld,
+  initialSession,
+}: Readonly<{ initialRoute?: Route; initialWorld?: WorldView; initialSession?: SessionState }>) {
+  const liveSession = useSession();
+  const session = initialSession ?? liveSession;
+  const [route, setRoute] = useState<Route>(
+    initialRoute ?? (typeof window === "undefined" ? "/" : routeFor(window.location.pathname)),
+  );
+  const [state, setState] = useState<WorldState>(
+    initialWorld ? { kind: "loaded", world: initialWorld } : { kind: "loading" },
+  );
+
+  useEffect(() => {
+    const onPop = () => setRoute(routeFor(window.location.pathname));
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  useEffect(() => {
+    if (initialWorld !== undefined || !usesPublicWorld(route)) return;
+    if (state.kind === "loaded") return;
+    let active = true;
+    loadWorld().then(
+      (world) => { if (active) setState({ kind: "loaded", world }); },
+      (error: unknown) => {
+        if (active) setState({ kind: "error", message: error instanceof Error ? error.message : "Unavailable" });
+      },
+    );
+    return () => { active = false; };
+  }, [route, initialWorld, state.kind]);
+
+  // Keep the showcase world current while it's open.
+  useEffect(() => {
+    if (initialWorld !== undefined || route !== "/world") return;
+    const timer = window.setInterval(() => {
+      loadWorld().then((world) => setState({ kind: "loaded", world }), () => undefined);
+    }, WORLD_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [route, initialWorld]);
+
+  const navigate = (to: Route) => (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+    event.preventDefault();
+    window.history.pushState({}, "", to);
+    setRoute(to);
+    window.scrollTo(0, 0);
+  };
+
+  return (
+    <>
+      <nav className="platform-nav" aria-label="Animates">
+        <a className="brand" href="/" onClick={navigate("/")}>animates<span>.world</span></a>
+        <div className="nav-links">
+          <NavLink route={route} to="/world" onClick={navigate}>Small world</NavLink>
+          <NavLink route={route} to="/registry" onClick={navigate}>Registry</NavLink>
+          <NavLink route={route} to="/dead-reckoning" onClick={navigate}>Dead Reckoning</NavLink>
+          {session.kind === "signed_in" && <NavLink route={route} to="/my-worlds" onClick={navigate}>My worlds</NavLink>}
+          {session.kind === "signed_out" && <NavLink route={route} to="/sign-in" onClick={navigate}>Sign in</NavLink>}
+          {session.kind === "signed_in" && (
+            <button type="button" className="link-button nav-button" onClick={() => { void signOut(); }}>Sign out</button>
+          )}
+        </div>
+      </nav>
+      {route === "/dead-reckoning" ? (
+        <MissionControl />
+      ) : !usesPublicWorld(route) ? (
+        <main className="platform">
+          {route === "/sign-in" && <SignIn session={session} navigate={navigate} />}
+          {route === "/my-worlds" && <MyWorlds session={session} navigate={navigate} />}
+          {OWNED_WORLD.test(route) && (
+            <OwnedWorld session={session} navigate={navigate} environmentId={route.slice("/my-worlds/".length)} />
+          )}
+        </main>
+      ) : (
+        <main className="platform">
+          {state.kind === "loading" && <p className="empty-state">Loading the small world…</p>}
+          {state.kind === "error" && <p className="empty-state" role="alert">{state.message}</p>}
+          {state.kind === "loaded" && route === "/" && <Home world={state.world} navigate={navigate} />}
+          {state.kind === "loaded" && route === "/world" && <SmallWorld world={state.world} />}
+          {state.kind === "loaded" && route === "/registry" && (
+            <Registry world={state.world} session={session} navigate={navigate} onChanged={() => setState({ kind: "loading" })} />
+          )}
+        </main>
+      )}
+    </>
+  );
+}
+
+type Navigate = (to: Route) => (event: MouseEvent<HTMLAnchorElement>) => void;
+
+function NavLink({ route, to, onClick, children }: Readonly<{ route: Route; to: Route; onClick: Navigate; children: ReactNode }>) {
+  return (
+    <a href={to} onClick={onClick(to)} aria-current={route === to ? "page" : undefined}>{children}</a>
+  );
+}
+
+function Home({ world, navigate }: Readonly<{ world: WorldView; navigate: Navigate }>) {
+  const { smallWorld } = world;
+  const tested = smallWorld.devices.flatMap((device) => device.capabilities).filter((c) => c.status === "available").length;
+  const capabilities = smallWorld.devices.flatMap((device) => device.capabilities).length;
+  return (
+    <>
+      <header className="hero">
+        <p className="eyebrow">Animates</p>
+        <h1>Bring your devices to life, together.</h1>
+        <p className="lede">{world.platform.tagline}</p>
+        <p className="lede-small">
+          A camera lends its eyes, a robot its wheels, a sensor its sense of the weather. The characters keep
+          their own personalities and memories, borrow each other's abilities, and carry on when nobody is watching.
+        </p>
+      </header>
+
+      <section aria-labelledby="worlds-title">
+        <div className="section-heading"><p className="section-number">01</p><h2 id="worlds-title">Worlds on Animates</h2></div>
+        <div className="world-grid">
+          {world.worlds.map((item) => (
+            <article className={`world-card${item.featured ? " world-featured" : ""}`} key={item.id}>
+              <p className="card-kicker">{item.featured ? "Featured world" : item.status === "live" ? "Live" : "Planned"}</p>
+              <h3>{item.name}</h3>
+              <p>{item.summary}</p>
+              {item.route !== null
+                ? <a className="button-link" href={item.route} onClick={navigate(item.route as Route)}>Enter {item.name}</a>
+                : <span className="muted">Coming next</span>}
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section aria-labelledby="crew-title">
+        <div className="section-heading"><p className="section-number">02</p><h2 id="crew-title">This small world</h2></div>
+        <div className="stat-row">
+          <Stat value={smallWorld.mates.length} label="Mates" />
+          <Stat value={smallWorld.devices.length} label="Devices" />
+          <Stat value={`${tested}/${capabilities}`} label="Capabilities tested" />
+          <Stat value={smallWorld.episodes.length} label="Episodes" />
+        </div>
+        <p className="lede-small">{smallWorld.name}: {smallWorld.description}</p>
+        <a className="button-link" href="/world" onClick={navigate("/world")}>See the crew and devices</a>
+      </section>
+
+      <section aria-labelledby="how-title">
+        <div className="section-heading"><p className="section-number">03</p><h2 id="how-title">How it fits together</h2></div>
+        <div className="how-grid">
+          <HowStep title="Devices" text="Anything with a sense or an ability: cameras, robots, sensors, switches, or an outside information source." />
+          <HowStep title="Capabilities" text="What each device can actually do, tested on the exact unit before anyone relies on it." />
+          <HowStep title="Mates" text="Persistent characters with their own memory. They aren't tied to one device; they borrow the capabilities they're granted." />
+          <HowStep title="Worlds and episodes" text="Each small world becomes a continuing story, told in daily episodes from what was really captured." />
+        </div>
+        <a className="button-link" href="/my-worlds" onClick={navigate("/my-worlds")}>Set up your own world</a>
+      </section>
+    </>
+  );
+}
+
+export function SmallWorld({ world, emptyEpisodes }: Readonly<{ world: WorldView; emptyEpisodes?: string }>) {
+  const { smallWorld } = world;
+  const devices = new Map(smallWorld.devices.map((device) => [device.id, device]));
+  return (
+    <>
+      <header className="page-head">
+        <p className="eyebrow">Small world</p>
+        <h1>{smallWorld.name}</h1>
+        <p className="lede-small">{smallWorld.description}</p>
+      </header>
+
+      <section aria-labelledby="timeline-title">
+        <div className="section-heading"><p className="section-number">01</p><h2 id="timeline-title">Recently</h2></div>
+        {smallWorld.timeline.length === 0 ? (
+          <p className="empty-state">Nothing has happened here yet. Observations and the Mates' takes on them appear as they come in.</p>
+        ) : (
+          <ol className="timeline">
+            {smallWorld.timeline.map((entry) => (
+              <li key={entry.id}>
+                <p className="timeline-meta">
+                  <time dateTime={entry.at}>{formatWhen(entry.at)}</time> · {entry.source}
+                  {!entry.genuine && <span className="timeline-typed"> · typed, not from a device</span>}
+                </p>
+                <p className="timeline-summary">{entry.summary}</p>
+                {entry.lines.map((line) => (
+                  <p className="timeline-line" key={line.mateName}><strong>{line.mateName}:</strong> {line.text}</p>
+                ))}
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+
+      <section aria-labelledby="mates-title">
+        <div className="section-heading"><p className="section-number">02</p><h2 id="mates-title">Mates</h2></div>
+        <div className="mate-grid">
+          {smallWorld.mates.map((mate) => (
+            <article className="mate-card" key={mate.id}>
+              <p className="card-kicker">{mate.embodimentLabel}</p>
+              <h3>{mate.name}</h3>
+              <p>{mate.identitySummary}</p>
+              <p className="muted">{mate.traits.join(" · ")}</p>
+              <p className="list-title">Uses</p>
+              <ul className="chip-list">
+                {mate.deviceIds.map((id) => <li key={id}>{devices.get(id)?.alias ?? id}</li>)}
+              </ul>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section aria-labelledby="devices-title">
+        <div className="section-heading"><p className="section-number">03</p><h2 id="devices-title">Devices and capabilities</h2></div>
+        <div className="device-list">
+          {smallWorld.devices.map((device) => (
+            <article className="device-card" key={device.id}>
+              <div className="device-head">
+                <div>
+                  <h3>{device.alias}</h3>
+                  <p className="muted">{device.model.manufacturer} {device.model.model}{device.placement ? ` · ${device.placement}` : ""}</p>
+                  <p className="muted">{device.lastReportedAt === null ? "Has not reported yet" : `Last reported ${formatWhen(device.lastReportedAt)}`}</p>
+                </div>
+                <span className="connection">{connectionLabel(device.model.connection)}</span>
+              </div>
+              <ul className="capability-list">
+                {device.capabilities.map((capability) => (
+                  <li key={capability.name}>
+                    <span className={`cap-status cap-${capability.status}`}>{STATUS_LABELS[capability.status]}</span>
+                    <span className="cap-kind">{capability.kind === "sense" ? "Sense" : "Action"}</span>
+                    <span>{capability.summary}</span>
+                    <small>{capability.detail}</small>
+                  </li>
+                ))}
+              </ul>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section aria-labelledby="episodes-title">
+        <div className="section-heading"><p className="section-number">04</p><h2 id="episodes-title">Episodes</h2></div>
+        {smallWorld.episodes.length === 0 ? (
+          <p className="empty-state">{emptyEpisodes ?? "No episodes yet. The first one is made from real footage once the deck camera is connected."}</p>
+        ) : (
+          <ul className="decision-list">
+            {smallWorld.episodes.map((episode) => (
+              <li key={episode.dayNumber}><strong>Day {episode.dayNumber}: {episode.title}</strong><span>{episode.localDate} · {episode.status}</span></li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </>
+  );
+}
+
+export function proofLabel(model: Pick<DeviceModel, "provenCapabilities" | "capabilities">): string {
+  if (model.provenCapabilities === 0) return "Not yet proven on a real device";
+  return `${model.provenCapabilities} of ${model.capabilities.length} capabilities proven on a real device`;
+}
+
+function Registry({ world, session, navigate, onChanged }: Readonly<{
+  world: WorldView;
+  session: SessionState;
+  navigate: Navigate;
+  onChanged: () => void;
+}>) {
+  return (
+    <>
+      <header className="page-head">
+        <p className="eyebrow">Registry</p>
+        <h1>Device models</h1>
+        <p className="lede-small">
+          Shared knowledge of what a kind of device can do and how it connects. Your own devices, addresses, and
+          credentials stay in your small world and never appear here.
+        </p>
+      </header>
+      <div className="registry-grid">
+        {world.registry.map((model) => (
+          <article className="device-card" key={model.id}>
+            <div className="device-head">
+              <div>
+                <p className="card-kicker">{model.origin === "proposed" ? "Proposed by a maker" : "Curated"}{model.category ? ` · ${model.category}` : ""}</p>
+                <h3>{model.manufacturer} {model.model}</h3>
+              </div>
+              <span className="connection">{connectionLabel(model.connection)}</span>
+            </div>
+            <p className="muted">{model.connectionDetail}</p>
+            <ul className="capability-list">
+              {model.capabilities.map((capability) => (
+                <li key={capability.name}>
+                  <span className="cap-kind">{capability.kind === "sense" ? "Sense" : "Action"}</span>
+                  <span>{capability.summary}</span>
+                  <small><code>{capability.name}</code></small>
+                </li>
+              ))}
+            </ul>
+            <p className="muted">{model.notes}</p>
+            <p className={`proof ${model.provenCapabilities > 0 ? "proof-yes" : "proof-no"}`}>{proofLabel(model)}</p>
+          </article>
+        ))}
+      </div>
+      <ProposeModel session={session} navigate={navigate} onProposed={onChanged} />
+    </>
+  );
+}
+
+function Stat({ value, label }: Readonly<{ value: number | string; label: string }>) {
+  return <div className="stat"><strong>{value}</strong><span>{label}</span></div>;
+}
+
+function HowStep({ title, text }: Readonly<{ title: string; text: string }>) {
+  return <article className="how-step"><h3>{title}</h3><p>{text}</p></article>;
+}
