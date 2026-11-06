@@ -5,3 +5,4 @@ dist/
 !.env.example
 cloud-baseline-report.json
 .DS_Store
+supabase/.temp/

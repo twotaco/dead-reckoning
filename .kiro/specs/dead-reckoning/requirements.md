@@ -8,7 +8,9 @@ The five-week hackathon release focuses on one compelling, reliable vertical sli
 
 The primary Kiroween 2026 category is Frankenstein because Dead Reckoning combines retired household robotics, real sensing, persistent AI characters, evidence-grounded reasoning, and storytelling into one useful and memorable experience.
 
-This document defines product behavior, the approved hybrid service baseline, and hackathon scope. The approved baseline uses Supabase PostgreSQL and Supabase Auth, AWS App Runner for Mission Control and the API, Amazon Bedrock behind a portable model interface, private Amazon S3 for evidence media, and an outbound-authenticated local Environment Gateway. These platform choices establish required boundaries without prescribing application structure, workflow infrastructure, device protocols, or optional commercial software features.
+Dead Reckoning is the primary experience built on Animates.world, a platform that lets makers bring their devices to life together as a small world of persistent AI characters. The audience is makers, AI builders, and robotics and smart-home tinkerers, along with people who enjoy characters and serialized comedy. The fun and the differentiator is the crew: mismatched devices with complementary senses that share what they observe, help one another, and remember what happened, leaving a record people can learn from and build on. Product intent and creative canon live in `.kiro/steering/product-vision.md` and `.kiro/steering/dead-reckoning-world.md`.
+
+This document defines product behavior, the approved hybrid service baseline, and hackathon scope. The approved baseline uses Supabase PostgreSQL and Supabase Auth, one container on Amazon ECS Express Mode for Mission Control and the API, Amazon Bedrock behind a portable model interface, private Amazon S3 for evidence media, and an outbound-authenticated local Environment Gateway. These platform choices establish required boundaries without prescribing application structure, workflow infrastructure, device protocols, or optional commercial software features.
 
 ## Scope Classification
 
@@ -20,9 +22,9 @@ The hackathon release must provide:
 - one seeded Organization and Environment whose data remains isolated through database-enforced PostgreSQL row-level security;
 - stable, recognizable Moulder and Scullery identities with selectively created memories, beliefs, goals, and relationships that can change through accumulated real experiences and persist across Environments;
 - truthful capability status and graceful handling of unavailable devices or sources;
-- unattended observation and investigation processing that uses event-triggered bounded API invocations and durable PostgreSQL Processing_Checkpoints, reaches a durable completed, incomplete, or waiting-for-approval state without a browser session, and resumes without depending on one App Runner container or a resident background thread;
+- unattended observation and investigation processing that uses event-triggered bounded API invocations and durable PostgreSQL Processing_Checkpoints, reaches a durable completed, incomplete, or waiting-for-approval state without a browser session, and resumes without depending on one web service container or a resident background thread;
 - one authentic end-to-end investigation based on a genuine physical observation;
-- explicit human approval and clear bounds for every physical action;
+- clear bounds for every physical action, with explicit human approval for capabilities set to require it;
 - an observed result before any claim that a physical command succeeded;
 - a visible separation between factual evidence and fictional interpretation;
 - a living-device Mission Control experience that shows character continuity as well as evidence, permissions, actions, and outcomes;
@@ -36,12 +38,13 @@ The hackathon build should use the smallest mechanisms that make the essential b
 - a seeded Organization, Environment, Membership, Moulder, Scullery, Background_Agent_Principal, and Environment_Gateway_Principal instead of account, invitation, or organization-administration interfaces;
 - Supabase PostgreSQL persistence with PostgreSQL row-level security instead of a custom tenant-isolation layer;
 - one durable PostgreSQL-backed Processing_Checkpoint mechanism, advanced through bounded API invocations from the outbound Environment_Gateway, instead of a generic queue, function, scheduler, orchestration service, or workflow platform;
+- the tenant schema, roles, and row-level security already built, extended only where the Vertical_Slice needs a new table;
 - a lightweight Capability_Manifest instead of a formal validation-plan framework;
 - a private Installed_Device_Configuration containing only devices and sources needed for the Vertical_Slice and lean extensibility proof;
 - private Amazon S3 evidence-media storage with only the metadata needed to preserve provenance and access control;
 - one outbound-authenticated Environment_Gateway instead of inbound access to the local environment or IoT fleet management;
 - one concise Action_Record containing approval, command, observation, and outcome information instead of an administrative action state machine;
-- explicit human approval for physical actions instead of autonomous physical operation; and
+- a simple per-capability Autonomy_Setting instead of an autonomy policy engine; and
 - configuration or a small adapter example as the extensibility proof instead of a generalized device or connector platform.
 
 These choices constrain the hackathon implementation within the approved hybrid baseline without selecting application frameworks, device protocols, queue products, or optional platform features.
@@ -59,7 +62,7 @@ The production mechanisms listed in [Non-Goals and Deferred Work](#non-goals-and
 - The vertical slice may use a validated Roomba capability or another safe real-device capability if reliable Roomba control cannot be demonstrated. The product and submission materials must disclose any substitution.
 - Moulder remains primarily associated with the Roomba 960 even when Moulder temporarily borrows an authorized observation or action from another Installed_Device.
 - Scullery may remain virtual for the hackathon release. A physical Braava is not required.
-- External_Source integrations and external write actions are not required for the hackathon release; the ownership, provenance, capability, and permission model must accommodate future External_Sources without classifying them as physical Installed_Devices.
+- Live External_Source integrations and external write actions are not required for the hackathon release. One clearly labeled Historical_Event_Replay is the secondary demonstration, and the ownership, provenance, capability, and permission model must accommodate future External_Sources without classifying them as physical Installed_Devices.
 - The Environment_Gateway may perform lightweight local coordination and outbound communication, but the release does not depend on running model inference on the Environment_Gateway or Raspberry Pi Zero W.
 - Public story publishing, autonomous publishing, a second robot, outdoor robotics, extra sensors, and 3D-printed attachments are optional and deferred unless the core release is complete.
 - The repository and implementation will be created during the eligible Kiroween 2026 submission period. The Submission_Package will disclose incorporated pre-existing work.
@@ -82,8 +85,8 @@ The production mechanisms listed in [Non-Goals and Deferred Work](#non-goals-and
 - **Row_Level_Security**: PostgreSQL row-level security policies that restrict reads, writes, and references according to Runtime_Principal, Organization, Environment, and operation.
 - **Supabase_PostgreSQL**: The approved managed PostgreSQL database baseline for tenant-owned application records and durable processing checkpoints.
 - **Supabase_Auth**: The approved authentication baseline for Users and Interactive_User_Principal sessions.
-- **App_Runner_Service**: The approved AWS App Runner deployment that hosts Mission_Control and the application API, handles individual Bounded_Processing_Invocations, and does not own persistent unattended processing or unattended progress.
-- **Bounded_Processing_Invocation**: An event-triggered API request that attempts one checkpoint-defined Investigation step, commits the resulting progress or no effect, and returns without requiring a persistent App Runner container, open browser, or resident background thread.
+- **Hosted_Web_Service**: The approved one-container web deployment on Amazon ECS Express Mode that hosts Mission_Control and the application API, handles individual Bounded_Processing_Invocations, and does not own persistent unattended processing or unattended progress.
+- **Bounded_Processing_Invocation**: An event-triggered API request that attempts one checkpoint-defined Investigation step, commits the resulting progress or no effect, and returns without requiring a persistent web service container, open browser, or resident background thread.
 - **Portable_Model_Interface**: A provider-independent contract through which character reasoning is requested and validated.
 - **Bedrock_Model_Adapter**: The Amazon Bedrock implementation of the Portable_Model_Interface used by the approved baseline.
 - **Portable_Provider_Interface**: A provider-independent contract through which the application discovers declared capabilities, receives observations, and submits authorized bounded commands without embedding provider-specific behavior in the domain model.
@@ -116,15 +119,19 @@ The production mechanisms listed in [Non-Goals and Deferred Work](#non-goals-and
 - **Genuine_Physical_Observation**: An Observation captured from a real physical sensor or Installed_Device for the demonstrated experience.
 - **Evidence_Item**: A factual record with source and time information that supports, challenges, or leaves a Belief unresolved.
 - **Evidence_Media**: Organization- and Environment-owned private media linked to an Observation or Evidence_Item and stored in the Evidence_Media_Store.
+- **Visual_Evidence**: Evidence_Media containing a camera frame that a participating Mate may inspect during a turn. Capture facts are Factual_Records; anything a model says about the image contents is character interpretation or speculation.
+- **Safe_Stop**: An idempotent device command, or a disclosed manual instruction, that ends a physical action that may still be running and that does not count as a new physical execution.
+- **Approval_Alert**: One notification telling an authorized operator that an Investigation is Waiting_For_Approval, without carrying credentials or private installation details.
 - **Investigation**: A focused Environment-scoped episode in which Mates interpret Observations, compare beliefs, choose a next step, and preserve what the experience means to the characters.
 - **Investigation_Decision**: A recorded choice to gather evidence, request an action, preserve a belief, revise a belief, change a goal, or change a relationship.
 - **Permission**: An explicit Organization- and Environment-scoped rule allowing a named Mate to read or query a named capability or to request a named action capability from a named Provider.
 - **Read_Capability**: A Provider capability that retrieves or receives factual data without changing the external or physical world.
 - **External_Write_Action**: A future authorized action that changes state through an External_Source and remains distinct from a physical device action.
-- **Authorized_Action**: A requested physical device action or future External_Write_Action that has passed applicable capability and Permission checks; physical actions additionally require Human_Approval and Action_Bounds before command transmission.
+- **Authorized_Action**: A requested physical device action or future External_Write_Action that has passed applicable capability and Permission checks; physical actions additionally require Action_Bounds and, when the capability's Autonomy_Setting is Ask, Human_Approval before command transmission.
 - **Action_Bounds**: The approved provider, capability, parameters, duration or stopping condition, and single permitted execution for a physical action.
 - **Human_Approval**: A recorded decision by an authenticated Interactive_User_Principal whose Organization_Role permits physical-action approval, approving one proposed physical action within stated Action_Bounds.
-- **Action_Record**: A concise persisted record containing the proposed action, Human_Approval or rejection, whether a command was sent, any device response, the post-action Observation, and the reported outcome.
+- **Autonomy_Setting**: A per-capability choice of Ask, where the action needs Human_Approval, or Auto, where a tested bounded action may run without it. The default is Ask.
+- **Action_Record**: A concise persisted record containing the proposed action, any Human_Approval or rejection, whether a command was sent, any device response, the post-action Observation, and the reported outcome.
 - **Observed_Outcome**: A success, failure, or inconclusive conclusion based on post-action Observation rather than command transmission or device acknowledgment alone.
 - **Factual_Record**: Measured, received, requested, approved, issued, or observed information without fictional embellishment.
 - **Fictional_Interpretation**: Clearly labeled creative narrative rooted in cited Factual_Records, Memories, and character perspective.
@@ -135,6 +142,7 @@ The production mechanisms listed in [Non-Goals and Deferred Work](#non-goals-and
 - **Pooled_Database_Connection**: A reusable database connection whose Runtime_Principal authorization context must be established for each use and removed before reuse.
 - **Waiting_For_Approval**: A durable Investigation state in which a physical action proposal awaits Human_Approval and no physical command may be sent.
 - **Vertical_Slice**: One authentic end-to-end experience from a Genuine_Physical_Observation through a persisted Case_History and at least one meaningful continuity outcome consisting of a Memory, Belief change, Goal change, or Relationship_State change.
+- **Historical_Event_Replay**: A real past event from an External_Source, supplied again through the normal Observation path and explicitly labeled as a replay rather than a live event.
 - **Fallback_Path**: A disclosed alternate observation or action used when the preferred device or capability is unavailable.
 - **Extensibility_Proof**: A small configuration change or adapter example showing that one additional device capability or Mate can be introduced without merging device and character identities.
 - **Submission_Package**: The application access, public repository, demonstration video, description, disclosures, and Kiro usage evidence required for Kiroween 2026.
@@ -173,6 +181,7 @@ The production mechanisms listed in [Non-Goals and Deferred Work](#non-goals-and
 5. IF a requested capability is Unavailable or Unverified, THEN THE Dead_Reckoning_System SHALL stop the action before command transmission and explain the blocked request.
 6. WHEN Mission_Control displays an Installed_Device capability, THE Mission_Control SHALL display the capability's Capability_Status and known limitations.
 7. IF the preferred capability is unavailable, THEN THE Dead_Reckoning_System SHALL offer a disclosed Fallback_Path or identify the requested experience as incomplete.
+8. WHEN a practical check evaluates a physical-action capability, THE Dead_Reckoning_System SHALL mark the capability Available only when the check demonstrates both the intended effect and that the action stopped.
 
 ### Requirement 3: Sustain a Society of Persistent Characters
 
@@ -226,21 +235,30 @@ The production mechanisms listed in [Non-Goals and Deferred Work](#non-goals-and
 8. WHEN an Investigation reaches Completed or Incomplete, THE Dead_Reckoning_System SHALL update the Case_History with the observed outcome, character changes or preserved states, each participating Mate's Memory_Decision, and unresolved questions.
 9. IF a required Vertical_Slice step cannot complete, THEN THE Dead_Reckoning_System SHALL identify the Vertical_Slice as incomplete and report the failed step and reason.
 10. WHEN a required Vertical_Slice step fails, THE Dead_Reckoning_System SHALL preserve the Observations, Evidence_Items, Investigation_Decisions, Action_Record information, and Case_History available at the time of failure.
+11. WHEN Moulder and Scullery have each assessed the initiating Observation, THE Dead_Reckoning_System SHALL give at least one Mate one reply turn that responds to the other Mate's persisted interpretation.
+12. WHEN an Investigation_Decision follows a disagreement, THE Dead_Reckoning_System SHALL record which Mate's position or challenge the decision addresses.
+13. WHEN an initiating Observation includes authorized Visual_Evidence, THE Dead_Reckoning_System SHALL make the image available to each participating Mate's turn.
 
-### Requirement 6: Require Human-Approved Bounded Physical Actions
+### Requirement 6: Keep Physical Actions Bounded, With Approval Where Set
 
-**User Story:** As an operator, I want every physical action shown to me before execution and limited to what I approve, so that character agency remains understandable and safe.
+**User Story:** As a maker, I want my crew to act on its own within limits I have tested, and to ask me first when I choose, so that character agency stays fun, understandable, and safe.
 
 #### Acceptance Criteria
 
-1. WHEN a Mate proposes a physical action, THE Dead_Reckoning_System SHALL display the requesting Mate, Installed_Device, capability, purpose, parameters, stopping condition, and intended observable result before requesting Human_Approval.
+1. WHEN a Mate proposes a physical action whose Autonomy_Setting is Ask, THE Dead_Reckoning_System SHALL display the requesting Mate, Installed_Device, capability, purpose, parameters, stopping condition, and intended observable result before requesting Human_Approval.
 2. WHEN a user approves a physical action, THE Dead_Reckoning_System SHALL bind the Human_Approval to the displayed Installed_Device, capability, parameters, stopping condition, and one permitted execution.
-3. IF Human_Approval is absent or rejected, THEN THE Dead_Reckoning_System SHALL send no physical command for the proposed action.
+3. IF a physical action set to Ask lacks Human_Approval or is rejected, THEN THE Dead_Reckoning_System SHALL send no physical command for the proposed action.
 4. IF a requested parameter exceeds the approved Action_Bounds, THEN THE Dead_Reckoning_System SHALL send no physical command and explain the violated bound.
 5. WHEN the Dead_Reckoning_System sends a physical command, THE Dead_Reckoning_System SHALL use the approved Installed_Device, capability, parameters, and stopping condition.
-6. WHEN one approved physical execution has been attempted, THE Dead_Reckoning_System SHALL require new Human_Approval before another physical execution of the proposed action.
+6. WHEN one approved physical execution of a capability set to Ask has been attempted, THE Dead_Reckoning_System SHALL require new Human_Approval before another physical execution of the proposed action.
 7. WHEN a physical action is proposed or attempted, THE Dead_Reckoning_System SHALL persist the information in one Action_Record.
 8. WHEN the Dead_Reckoning_System accepts Human_Approval, THE Authorization_Layer SHALL verify that the Interactive_User_Principal has an active Membership and an Organization_Role authorized to approve the physical action in the action's Organization and Environment.
+9. IF the Environment_Gateway restarts while a physical action may still be running, THEN THE Environment_Gateway SHALL attempt one Safe_Stop before other work for that Installed_Device and record the result.
+10. WHEN a Safe_Stop is attempted, THE Dead_Reckoning_System SHALL NOT treat the Safe_Stop as a new physical execution or as evidence of the action's Observed_Outcome.
+11. WHEN a Mate proposes a physical action whose Autonomy_Setting is Auto, THE Dead_Reckoning_System SHALL allow the action without Human_Approval only within recorded Action_Bounds and SHALL record it in an Action_Record.
+12. THE Dead_Reckoning_System SHALL allow an Autonomy_Setting of Auto only for an Available_Capability whose bounded action has been tested on the Installed_Device, and SHALL default every other capability to Ask.
+13. WHEN a physical action runs, THE Environment_Gateway SHALL enforce a hard time limit on the action.
+14. THE Dead_Reckoning_System SHALL expose smart door locks only as read-only state and SHALL NOT offer an unlock action.
 
 ### Requirement 7: Report Physical Outcomes Honestly
 
@@ -271,6 +289,7 @@ The production mechanisms listed in [Non-Goals and Deferred Work](#non-goals-and
 7. WHEN factual and fictional content share a view, THE Mission_Control SHALL distinguish the content with text labels that do not depend only on color.
 8. IF a fictional claim extends beyond the cited Factual_Records, THEN THE Dead_Reckoning_System SHALL identify the claim as speculation.
 9. WHEN a Fictional_Interpretation changes, THE Dead_Reckoning_System SHALL preserve the cited Factual_Records unchanged.
+10. WHEN a Mate describes the contents of Visual_Evidence, THE Dead_Reckoning_System SHALL label the description as character interpretation or speculation rather than as a Factual_Record.
 
 ### Requirement 9: Center Mission Control on the Living-Device Experience
 
@@ -288,6 +307,7 @@ The production mechanisms listed in [Non-Goals and Deferred Work](#non-goals-and
 8. WHEN required information is missing or unavailable, THE Mission_Control SHALL label the affected information as missing, unavailable, or unverified.
 9. WHEN required information becomes missing or unavailable, THE Mission_Control SHALL retain the last verified Factual_Records with source and time attribution.
 10. WHEN an Investigation ends, THE Mission_Control SHALL provide access to the Case_History, each participating Mate's Memory_Decision, and resulting changes or preserved states in beliefs, goals, relationships, and Memories.
+11. WHEN a physical action awaits Human_Approval, THE Mission_Control SHALL present the full approval view at phone width.
 
 ## B. Lightweight Hackathon Implementation Requirements
 
@@ -331,6 +351,8 @@ The production mechanisms listed in [Non-Goals and Deferred Work](#non-goals-and
 4. WHILE the Release_Gate has not passed, THE Dead_Reckoning_System SHALL defer public publishing, a second robot, outdoor operation, extra sensors, 3D-printed attachments, and other optional integrations.
 5. WHEN a new feature is proposed, THE Dead_Reckoning_System SHALL classify the feature as necessary for the Vertical_Slice, necessary for submission evidence, part of the Extensibility_Proof, or deferred.
 6. WHEN the Release_Gate passes, THE Dead_Reckoning_System SHALL permit optional work without making optional work a release requirement.
+7. THE Release_Gate SHALL require at least two Investigations from Genuine_Physical_Observations on separate days, with the later Investigation showing the effect of a Memory created by the earlier one.
+8. THE Release_Gate MAY be evaluated through a reviewed written checklist.
 
 ## C. Kiroween Submission Requirements
 
@@ -351,6 +373,7 @@ The production mechanisms listed in [Non-Goals and Deferred Work](#non-goals-and
 9. THE Submission_Package SHALL provide a publicly visible YouTube demonstration video with a duration below 180 seconds.
 10. THE Submission_Package SHALL show the application functioning on its intended device or devices.
 11. THE Submission_Package SHALL explain the audience, problem, demonstrated usefulness, Frankenstein combination, and factual-versus-fictional boundary.
+12. THE Submission_Package SHALL separate what is built, what the architecture is designed for, and the longer-term vision, without implying that deferred work exists.
 
 ### Requirement 14: Meet Submission, Access, and Rights Obligations
 
@@ -371,6 +394,7 @@ The production mechanisms listed in [Non-Goals and Deferred Work](#non-goals-and
 11. WHERE specialized hardware access is requested by Sponsor or Administrator, THE Submission_Package SHALL provide the requested testing access.
 12. WHERE a bonus category is selected, THE Submission_Package SHALL include the eligibility statements, links, profiles, or other evidence required by the official rules for that bonus category.
 13. WHEN the Submission_Package is finalized, THE Submission_Package SHALL verify requirements against the live Devpost Official Rules.
+14. THE Submission_Package SHALL give judges read-only access to a persisted genuine Case_History without requiring household hardware.
 
 ### Requirement 15: Document Substantial Kiro Use
 
@@ -384,6 +408,7 @@ The production mechanisms listed in [Non-Goals and Deferred Work](#non-goals-and
 4. IF a Kiro capability was explored but not used in the submitted application, THEN THE Kiro_Usage_Record SHALL label the capability as explored and record the exclusion reason.
 5. WHEN the Submission_Package makes a Kiro usage claim, THE Submission_Package SHALL link the claim to the corresponding Kiro_Usage_Record.
 6. THE Submission_Package SHALL include a concise write-up of the Kiro practices that materially affected planning, implementation, validation, or presentation.
+7. WHEN the Submission_Package is finalized, THE root `.kiro` directory SHALL include the steering documents and agent hooks actually used during development.
 
 ## D. Approved Foundational Baseline
 
@@ -395,8 +420,8 @@ The production mechanisms listed in [Non-Goals and Deferred Work](#non-goals-and
 
 1. THE Dead_Reckoning_System SHALL store tenant-owned application records and Processing_Checkpoints in Supabase_PostgreSQL.
 2. THE Dead_Reckoning_System SHALL authenticate Interactive_User_Principals through Supabase_Auth.
-3. THE App_Runner_Service SHALL host Mission_Control and the application API.
-4. WHEN the App_Runner_Service receives a Bounded_Processing_Invocation, THE App_Runner_Service SHALL attempt one checkpoint-defined Investigation step without requiring an active browser session, uninterrupted container lifetime, or resident background thread.
+3. THE Hosted_Web_Service SHALL host Mission_Control and the application API.
+4. WHEN the Hosted_Web_Service receives a Bounded_Processing_Invocation, THE Hosted_Web_Service SHALL attempt one checkpoint-defined Investigation step without requiring an active browser session, uninterrupted container lifetime, or resident background thread.
 5. THE Dead_Reckoning_System SHALL request character reasoning through the Portable_Model_Interface.
 6. THE Bedrock_Model_Adapter SHALL provide the approved Amazon Bedrock implementation of the Portable_Model_Interface.
 7. THE Evidence_Media_Store SHALL keep Evidence_Media private and available only through authorized application operations.
@@ -448,26 +473,28 @@ The production mechanisms listed in [Non-Goals and Deferred Work](#non-goals-and
 
 1. WHEN the Environment_Gateway captures an authorized Genuine_Physical_Observation, THE Environment_Gateway SHALL initiate an outbound API invocation that persists the Observation without requiring a browser session.
 2. WHEN an authorized persisted Observation meets an Investigation start or resume condition, THE Environment_Gateway SHALL initiate a Bounded_Processing_Invocation for the associated Investigation.
-3. WHEN the App_Runner_Service receives a Bounded_Processing_Invocation, THE Dead_Reckoning_System SHALL attempt one checkpoint-defined Investigation step.
+3. WHEN the Hosted_Web_Service receives a Bounded_Processing_Invocation, THE Dead_Reckoning_System SHALL attempt one checkpoint-defined Investigation step.
 4. WHEN a checkpoint-defined Investigation step requires character reasoning, THE Dead_Reckoning_System SHALL invoke character reasoning through the Portable_Model_Interface.
 5. WHEN unattended character reasoning produces a valid continuity change, THE Dead_Reckoning_System SHALL persist the continuity change before reporting the change as durable.
 6. WHEN an unattended Investigation concludes without a physical action, THE Dead_Reckoning_System SHALL persist the Case_History, each participating Mate's Memory_Decision, and resulting changed or preserved character continuity.
-7. WHEN an unattended Investigation proposes a physical action, THE Dead_Reckoning_System SHALL enter Waiting_For_Approval before command transmission.
+7. WHEN an unattended Investigation proposes a physical action whose Autonomy_Setting is Ask, THE Dead_Reckoning_System SHALL enter Waiting_For_Approval before command transmission.
 8. WHILE an Investigation is Waiting_For_Approval, THE Dead_Reckoning_System SHALL prevent physical command transmission until valid Human_Approval is recorded.
 9. WHEN a Bounded_Processing_Invocation gathers evidence for an unattended Investigation, THE Dead_Reckoning_System SHALL gather only read-only evidence permitted for the requesting Mate and Provider.
 10. IF an unattended Investigation cannot proceed without Human_Approval, THEN THE Dead_Reckoning_System SHALL remain Waiting_For_Approval, conclude without the action when the evidence supports a conclusion, or persist an incomplete state with the blocking reason.
 11. WHEN a Bounded_Processing_Invocation advances an Investigation, THE Dead_Reckoning_System SHALL persist a Processing_Checkpoint containing the committed progress, pending work, completed effects, and retry state.
-12. IF the App_Runner_Service or Environment_Gateway restarts, THEN THE Dead_Reckoning_System SHALL resume eligible work from the last committed Processing_Checkpoint when the Environment_Gateway makes the next applicable outbound API invocation.
+12. IF the Hosted_Web_Service or Environment_Gateway restarts, THEN THE Dead_Reckoning_System SHALL resume eligible work from the last committed Processing_Checkpoint when the Environment_Gateway makes the next applicable outbound API invocation.
 13. WHEN unattended work retries an accepted continuity change, THE Dead_Reckoning_System SHALL reuse the persisted continuity-effect identity so that the retry leaves the accepted continuity history unchanged.
 14. IF an Action_Record identifies a physical command as transmitted, THEN THE Dead_Reckoning_System SHALL resume with post-action Observation collection or Observed_Outcome determination without retransmitting the physical command.
 15. THE Dead_Reckoning_System SHALL use one durable Processing_Checkpoint mechanism in Supabase_PostgreSQL for hackathon unattended work.
 16. WHEN unattended processing produces committed work state required by a dependent processing step, THE Dead_Reckoning_System SHALL persist the Processing_Checkpoint before starting the dependent processing step.
 17. WHEN resumed unattended work reaches Completed, Incomplete, or Waiting_For_Approval, THE Dead_Reckoning_System SHALL persist the corresponding Unattended_Outcome_State before reporting the result as durable.
-18. THE Dead_Reckoning_System SHALL derive resumable unattended progress from persisted Observations, Investigation state, Action_Records, and Processing_Checkpoints rather than App Runner process memory.
-19. THE Environment_Gateway SHALL drive hackathon unattended operation through outbound event-triggered API invocations that start eligible work and resume persisted pending work without requiring an open browser, uninterrupted App Runner container lifetime, or resident App Runner background thread.
+18. THE Dead_Reckoning_System SHALL derive resumable unattended progress from persisted Observations, Investigation state, Action_Records, and Processing_Checkpoints rather than web service process memory.
+19. THE Environment_Gateway SHALL drive hackathon unattended operation through outbound event-triggered API invocations that start eligible work and resume persisted pending work without requiring an open browser, uninterrupted web service container lifetime, or resident web service background thread.
 20. WHEN duplicate or concurrent Bounded_Processing_Invocations target the same Processing_Checkpoint version, THE Dead_Reckoning_System SHALL commit at most one checkpoint-defined transition for that version.
 21. WHEN unattended processing resumes or repeats an action-related invocation, THE Dead_Reckoning_System SHALL preserve the existing execution claim and prevent duplicate physical command execution.
 22. WHEN a Bounded_Processing_Invocation completes a checkpoint-defined Investigation step, THE Dead_Reckoning_System SHALL report the invocation as successful only after the corresponding Processing_Checkpoint transition and required work state are committed.
+23. WHEN an Investigation enters Waiting_For_Approval, THE Dead_Reckoning_System SHALL attempt one Approval_Alert after the state commits.
+24. IF an Approval_Alert fails, THEN THE Dead_Reckoning_System SHALL leave the durable Investigation state unchanged.
 
 ### Requirement 19: Preserve a Provider and Observation Source Model
 
@@ -485,22 +512,38 @@ The production mechanisms listed in [Non-Goals and Deferred Work](#non-goals-and
 8. IF a Provider does not supply a source time, THEN THE Dead_Reckoning_System SHALL preserve an Unavailable Source_Time_Status with receive time, evidence references, Provider identity, and Provider type as Provenance.
 9. THE Dead_Reckoning_System SHALL represent read, query, and action capabilities as distinct, separately permission-scoped capabilities for each Provider.
 10. WHEN a Mate reads or queries a Provider, THE Authorization_Layer SHALL require a Permission for the Mate, Provider, capability, Organization, and Environment.
-11. WHEN a Mate requests a physical Installed_Device action, THE Dead_Reckoning_System SHALL apply the capability, Permission, Human_Approval, Action_Bounds, single-execution, and Observed_Outcome requirements defined for physical actions.
+11. WHEN a Mate requests a physical Installed_Device action, THE Dead_Reckoning_System SHALL apply the capability, Permission, applicable Human_Approval, Action_Bounds, single-execution, and Observed_Outcome requirements defined for physical actions.
 12. WHERE External_Write_Actions are implemented after the hackathon release, THE Authorization_Layer SHALL require explicit capability and Permission authorization before issuing the External_Write_Action.
 13. THE Extensibility_Proof SHALL use configuration or an example normalized Observation to show that the ownership and Provenance model represents an External_Source without classifying the External_Source as an Installed_Device.
 14. THE Release_Gate SHALL permit the hackathon release to complete without an operational External_Source integration or External_Write_Action.
+
+### Requirement 20: Demonstrate a Narrow Practical Scenario on the Same Foundation
+
+**User Story:** As a competition judge, I want to see an external event become a useful assessment on the same platform, so that I understand the invention is not limited to Halloween storytelling.
+
+#### Acceptance Criteria
+
+1. WHEN a Historical_Event_Replay is supplied, THE Dead_Reckoning_System SHALL normalize it into an Observation from an External_Source with its source time and an explicit replay label.
+2. WHEN a Historical_Event_Replay qualifies, THE Dead_Reckoning_System SHALL process it through the same Investigation and Processing_Checkpoint mechanism used for physical Observations.
+3. WHEN Mates assess a Historical_Event_Replay, THE Dead_Reckoning_System SHALL gather only available read-only evidence and SHALL NOT require a physical action.
+4. WHEN the assessment concludes, THE Dead_Reckoning_System SHALL produce a report that separates the external event from verified observations and identifies what remains unknown.
+5. THE report SHALL make no structural-safety or emergency-response conclusion and SHALL NOT use Dead Reckoning's fictional narration.
+6. WHEN Mission_Control or the Submission_Package presents the scenario, THE presentation SHALL identify it as a replay.
+7. THE Release_Gate SHALL NOT require this scenario, and THE Dead_Reckoning_System SHALL implement it only after the primary Vertical_Slice works.
 
 ## Non-Goals and Deferred Work
 
 The following concerns are intentionally deferred beyond the five-week hackathon release unless a concrete safety issue makes a narrowly scoped part essential:
 
 - formal versioned validation plans and validation-policy engines;
+- exhaustive row-level-security test matrices beyond the tables and principals the Vertical_Slice uses;
+- executable release-gate evaluators and submission validators, which reviewed checklists replace;
 - immutable event sourcing, elaborate lifecycle record families, and audit-ledger infrastructure;
 - numeric belief confidence models;
 - distributed transactions, high-availability storage, multi-region failover, and cross-Organization data sharing;
 - host capacity profiles, generalized workload schedulers, and automatic compute routing;
 - external queue services, orchestration services, generic workflow platforms, and offline queue infrastructure;
-- autonomous physical-action approval or autonomous public publishing;
+- autonomy beyond each capability's Autonomy_Setting, and autonomous public publishing;
 - generalized device discovery, generalized External_Source connectors, universal smart-home support, plugin marketplaces, IoT fleet management, and broad adapter frameworks;
 - account and profile interfaces, billing, invitations, organization-administration screens, enterprise RBAC, commercial SaaS administration, and self-service tenant provisioning;
 - a second robot, outdoor robotics, broad wildlife or security monitoring, and hardware self-modification; and

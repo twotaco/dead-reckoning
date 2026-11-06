@@ -2,7 +2,7 @@
 
 ## Overview
 
-Dead Reckoning uses a small hybrid architecture. One AWS App Runner service hosts Mission Control and the application API. App Runner is web/API only: it processes bounded, event-triggered API invocations and owns no resident unattended worker, scheduler, or progress held only in process memory. Supabase provides PostgreSQL and browser authentication. Amazon Bedrock supplies character reasoning behind a portable model interface. Private Amazon S3 stores evidence media. One always-on outbound local Environment Gateway connects the hosted application to validated household devices, persists a tiny local outbox, submits observations, invokes one checkpoint-defined Investigation step at a time, and resumes pending work from PostgreSQL after restart.
+Dead Reckoning is the primary experience built on a small reusable Animates core; product intent lives in `.kiro/steering/product-vision.md`. It uses a small hybrid architecture. One container on Amazon ECS Express Mode hosts Mission Control and the application API. The web service is web/API only: it processes bounded, event-triggered API invocations and owns no resident unattended worker, scheduler, or progress held only in process memory. Supabase provides PostgreSQL and browser authentication. Amazon Bedrock supplies character reasoning behind a portable model interface. Private Amazon S3 stores evidence media. One always-on outbound local Environment Gateway connects the hosted application to validated household devices, persists a tiny local outbox, submits observations, invokes one checkpoint-defined Investigation step at a time, and resumes pending work from PostgreSQL after restart.
 
 The architecture preserves two product loops:
 
@@ -13,71 +13,72 @@ The model can propose interpretations and continuity changes, but it cannot acce
 
 ### Approved implementation baseline
 
-- **Hosted application:** TypeScript on a supported Node.js LTS release, Fastify for HTTP, and React with Vite for Mission Control, deployed as one AWS App Runner service.
+- **Hosted application:** TypeScript on a supported Node.js LTS release, Fastify for HTTP, and React with Vite for Mission Control, deployed as one container on Amazon ECS Express Mode (Fargate, `us-east-1`, chosen for the widest Bedrock model selection), with the image in Amazon ECR. `infra/aws/bootstrap.sh` and `infra/aws/deploy.sh` create and deploy it.
 - **Authoritative data:** Supabase PostgreSQL with checked-in SQL migrations and a conventional PostgreSQL client such as `pg`. PostgreSQL row-level security (RLS) enforces pooled Organization and Environment isolation.
-- **Interactive identity:** Supabase Auth in the browser. App Runner verifies access-token signatures and claims, then maps the verified subject to an internal User and active Membership.
+- **Interactive identity:** Supabase Auth in the browser. The web service verifies access-token signatures and claims, then maps the verified subject to an internal User and active Membership.
 - **Service identity:** separately provisioned Background Agent and Environment Gateway principals. Neither principal is represented as a User.
 - **Character model:** `CharacterModel` remains provider-independent; `BedrockCharacterModel` is the approved adapter.
 - **Evidence media:** one private S3 bucket. PostgreSQL stores RLS-protected metadata and server-generated object keys.
 - **Local edge:** one minimal Environment Gateway, normally on the available household computer. It monitors validated sources, persists only an outbound spool and command-execution ledger locally, sends idempotent API requests, and executes approved commands.
-- **Live UI updates:** ordinary polling is sufficient for the first slice. Server-Sent Events may be added within the same App Runner service if polling harms the demo, but no workflow depends on a connected browser.
+- **Live UI updates:** ordinary polling is sufficient for the first slice. Server-Sent Events may be added within the same web service if polling harms the demo, but no workflow depends on a connected browser.
 - **Testing:** Vitest for examples and integration tests, fast-check for the small pure-invariant core, PostgreSQL/RLS integration tests against an isolated test database, and supervised hardware checks.
 
-The browser never connects directly to tenant tables with a privileged key. App Runner is the application boundary for all tenant operations. Supabase documents that secret and service-role credentials bypass RLS, so those credentials are excluded from runtime tenant access ([Supabase: Securing your data](https://supabase.com/docs/guides/database/secure-data)).
+The browser never connects directly to tenant tables with a privileged key. The web service is the application boundary for all tenant operations. Supabase documents that secret and service-role credentials bypass RLS, so those credentials are excluded from runtime tenant access ([Supabase: Securing your data](https://supabase.com/docs/guides/database/secure-data)).
 
 ### Minimum implementation path
 
 The first vertical slice requires:
 
-- one App Runner web/API deployment;
+- one web/API container deployment on ECS Express Mode;
 - one Supabase project with a global Device Model catalog, lean tenant schema, forced RLS, seed data, and a small connection pool;
-- one private S3 bucket and least-privilege App Runner IAM role;
+- one private S3 bucket and least-privilege web service IAM role;
 - one Environment Gateway with a tiny durable SQLite spool or equivalent embedded store;
 - one validated observation path and one validated physical Device Adapter;
 - one `CharacterModel` implementation for a bootstrap-validated Bedrock model;
 - bounded, idempotent observation-ingest and investigation-advance endpoints;
 - Mission Control views for characters, active evidence, interpretations, approval, command/result status, Case History, and unavailable states; and
-- restart tests for the gateway, App Runner request flow, Processing Checkpoints, Mates, and Case History.
+- restart tests for the gateway, web service request flow, Processing Checkpoints, Mates, and Case History.
 
 The gateway spool is not a second system of record. It stores only outbound event envelopes, delivery/idempotency state, and command IDs needed to prevent repeat physical execution. PostgreSQL remains authoritative for identities, permissions, observations, investigations, approvals, character continuity, Memory Decisions, and Case Histories. A browser is never required for observation ingest, Investigation advancement, approval waiting, or restart recovery.
 
 ### Decisions required now
 
-- Confirm the deployment region supports App Runner, the chosen Bedrock model, S3, and acceptable Supabase connectivity and latency.
+- Confirm the deployment region supports the chosen Bedrock model, S3, and acceptable Supabase connectivity and latency.
 - Bootstrap-test the chosen Bedrock model and exact structured-output schema. Bedrock structured outputs vary by model, endpoint, region, and schema limits, so application-side validation remains mandatory ([Amazon Bedrock: Structured outputs](https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html)).
-- Select the direct PostgreSQL connection or Supabase session-pooler path after a connection/restart test from App Runner. App Runner is a long-lived service, so the design does not assume transaction-pooler behavior.
-- Select one physical action and one independent post-action observation after exact-device validation.
+- Select the direct PostgreSQL connection or Supabase session-pooler path after a connection/restart test from the web service. The web service is a long-lived service, so the design does not assume transaction-pooler behavior.
+- Select one physical action and one post-action observation after exact-device validation, preferring a different source such as the fixed camera.
 - Choose a short gateway token lifetime and a manual rotation procedure appropriate for the five-week release.
 
 ### Deferred options
 
 Account-administration UI, invitations, billing, enterprise RBAC, self-service tenant provisioning, external queues, Lambda, Step Functions, EventBridge, Supabase Edge Functions, AWS IoT Core, generic workflow engines, generic External Source connectors, IoT fleet management, generalized plugins, production observability, and SaaS operations are deferred. A second robot, outdoor operation, extra sensors, and public publishing remain behind the Release Gate.
 
-No additional AWS service is justified for the first slice. The always-on outbound Environment Gateway already supplies the event trigger, outage retry, and physical-device locality through one gateway process. PostgreSQL already supplies durable checkpoints, row locking, version checks, and idempotency records. App Runner only serves the web application and bounded API invocations; it has no resident unattended worker, scheduler, polling loop, or memory-resident progress. S3 supplies private media, and Bedrock supplies model inference. Adding a queue, scheduler, function platform, orchestration system, or IoT control plane would duplicate these narrow roles and increase configuration, failure modes, and submission work without improving the demonstrated invariant.
+No additional AWS service is justified for the first slice. The always-on outbound Environment Gateway already supplies the event trigger, outage retry, and physical-device locality through one gateway process. PostgreSQL already supplies durable checkpoints, row locking, version checks, and idempotency records. The web service only serves the web application and bounded API invocations; it has no resident unattended worker, scheduler, polling loop, or memory-resident progress. S3 supplies private media, and Bedrock supplies model inference. Adding a queue, scheduler, function platform, orchestration system, or IoT control plane would duplicate these narrow roles and increase configuration, failure modes, and submission work without improving the demonstrated invariant.
 
 ### Goals
 
 - Complete one authentic, reliable vertical slice in five weeks.
 - Keep Moulder and Scullery recognizable while allowing cited real experience to change continuity.
 - Enforce Organization and Environment ownership at the database boundary.
-- Continue observation and Investigation processing without a browser session or App Runner background thread.
-- Make physical execution impossible without an available capability, explicit Permission, exact Human Approval, local hard bounds, and one execution claim.
+- Continue observation and Investigation processing without a browser session or web service background thread.
+- Make physical execution impossible without an available capability, explicit Permission, hard bounds, one execution claim, and Human Approval where the capability's setting requires it.
 - Never infer physical success from transmission or acknowledgment.
 - Keep factual records distinct from character interpretation.
 - Preserve enough evidence to restore and explain the demonstrated case after restart.
 
 ### Non-goals
 
-The release does not include account-administration screens, invitations, billing, enterprise roles, autonomous physical approval, autonomous publishing, generic device discovery, production fleet management, generic External Source integrations, numeric belief confidence, event sourcing, distributed transactions, multi-region failover, or a generalized agent platform. Organization-based tenancy, Supabase Auth, PostgreSQL, cloud deployment, and RLS are foundational requirements, not non-goals.
+The release does not include account-administration screens, invitations, billing, enterprise roles, autonomy beyond each capability's setting, autonomous publishing, generic device discovery, production fleet management, generic External Source integrations, numeric belief confidence, event sourcing, distributed transactions, multi-region failover, or a generalized agent platform. Organization-based tenancy, Supabase Auth, PostgreSQL, cloud deployment, and RLS are foundational requirements, not non-goals.
 
 ### Research findings that constrain the design
 
-- Supabase Auth issues and refreshes JWTs and stores Auth records in its protected Auth schema. The App Runner API can verify a bearer token and map its subject to application-owned User and Membership records; authorization still comes from the internal Membership rather than untrusted client-supplied tenant fields ([Supabase Auth architecture](https://supabase.com/docs/guides/auth/architecture), [JWT signing keys](https://supabase.com/docs/guides/auth/signing-keys)).
+- Supabase Auth issues and refreshes JWTs and stores Auth records in its protected Auth schema. The web service API can verify a bearer token and map its subject to application-owned User and Membership records; authorization still comes from the internal Membership rather than untrusted client-supplied tenant fields ([Supabase Auth architecture](https://supabase.com/docs/guides/auth/architecture), [JWT signing keys](https://supabase.com/docs/guides/auth/signing-keys)).
 - Supabase warns that secret and service-role credentials bypass RLS. Runtime tenant queries therefore use non-owner, `NOBYPASSRLS` PostgreSQL roles; privileged credentials are limited to tightly controlled setup operations, not request handling ([Supabase: Securing your data](https://supabase.com/docs/guides/database/secure-data)).
-- Supabase distinguishes persistent-server connection choices from transient/serverless choices, and its tooling documents different session and transaction pooling behavior. The long-lived App Runner process should use a small pool over the direct managed path or session pooler after a bootstrap test, rather than assume transaction-pooler session semantics ([Supabase connection management](https://supabase.com/docs/guides/database/connection-management), [Supavisor](https://supabase.com/docs/guides/database/supavisor)).
-- AWS pooled PostgreSQL guidance recommends database RLS for pooled tenant isolation and describes application-established tenant context. This design follows that pattern while explicitly treating App Runner as trusted to establish verified context ([AWS pooled PostgreSQL RLS guidance](https://docs.aws.amazon.com/prescriptive-guidance/latest/saas-multitenant-managed-postgresql/rls.html)).
-- AWS describes App Runner as a managed, automatically scaling web service. That supports bounded API requests, but does not provide a durable scheduler contract. The design therefore uses the gateway as the event driver and PostgreSQL as the checkpoint authority, not an in-process background loop ([Creating an App Runner service](https://docs.aws.amazon.com/apprunner/latest/dg/manage-create.html)).
+- Supabase distinguishes persistent-server connection choices from transient/serverless choices, and its tooling documents different session and transaction pooling behavior. The long-lived web service process should use a small pool over the direct managed path or session pooler after a bootstrap test, rather than assume transaction-pooler session semantics ([Supabase connection management](https://supabase.com/docs/guides/database/connection-management), [Supavisor](https://supabase.com/docs/guides/database/supavisor)).
+- AWS pooled PostgreSQL guidance recommends database RLS for pooled tenant isolation and describes application-established tenant context. This design follows that pattern while explicitly treating the web service as trusted to establish verified context ([AWS pooled PostgreSQL RLS guidance](https://docs.aws.amazon.com/prescriptive-guidance/latest/saas-multitenant-managed-postgresql/rls.html)).
+- AWS closed App Runner to new customers on April 30, 2026, plans no new features, and recommends ECS Express Mode. Express Mode has no separate charge beyond the Fargate, load balancer, log, and data-transfer resources it creates. It places the load balancer and tasks in one set of subnets, which suits this service because it needs no static outbound address. Any automatically scaled web service provides bounded API requests but no durable scheduler contract, so the design keeps the gateway as the event driver and PostgreSQL as the checkpoint authority rather than an in-process background loop, even though Fargate could host one ([App Runner availability change](https://docs.aws.amazon.com/apprunner/latest/dg/apprunner-availability-change.html), [ECS Express Mode](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/express-service-overview.html)).
 - Bedrock structured output is constrained by supported models, endpoints, regions, and schema limits. The exact model/schema combination must pass bootstrap tests, and every response must still pass application schema and citation validation ([Amazon Bedrock: Structured outputs](https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html)).
+- Bedrock accepts only a JSON Schema subset and returns a 400 for unsupported features. `minLength` is documented as unsupported, `oneOf` and `uniqueItems` are not on the supported list (`anyOf` is), `minItems` allows only 0 or 1, and every object must set `additionalProperties` to `false`. First use of a new schema can take about 90 seconds to compile, and AWS advises a client read timeout of at least 120 seconds. The application validator therefore carries constraints the provider schema cannot express ([Amazon Bedrock: Structured outputs](https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html)).
 - iRobot states that Wi-Fi-connected Roombas do not expose an open API. Roomba support remains experimental until the exact Roomba 960 and firmware pass supervised checks ([iRobot Open API availability](https://answers.irobot.com/en-GB/knowledge/9840)).
 - TP-Link documents local RTSP and ONVIF Profile S for supported Tapo cameras, with a dedicated camera account and local-network constraints. Exact C520WS stream, event, and PTZ behavior still requires validation ([TP-Link RTSP/ONVIF guidance](https://www.tp-link.com/uk/support/faq/2748/)).
 - The attached Kiroween reference requires a working new application, a public GitHub repository containing the root `.kiro` directory, a public YouTube demonstration under three minutes, concrete Kiro-use evidence, and disclosure of pre-existing and third-party work. The live rules remain authoritative ([planning brief](../../../docs/kiroween-2026/README.md), [local rules reference](../../../docs/kiroween-2026/official-rules.md), [live rules](https://kiroween.devpost.com/rules)).
@@ -92,7 +93,7 @@ Content from external sources was paraphrased for compliance with licensing rest
 flowchart LR
     Browser[Mission Control browser]
     Auth[Supabase Auth]
-    App[One AWS App Runner web/API service]
+    App[One ECS Express Mode web/API service]
     DB[(Supabase PostgreSQL)]
     S3[(Private Amazon S3 media)]
     Bedrock[Amazon Bedrock]
@@ -110,7 +111,7 @@ flowchart LR
     Gateway <--> Devices
 ```
 
-App Runner may replace or scale container instances at any time without changing correctness. It processes only bounded, event-triggered HTTP invocations and owns no resident unattended worker, scheduler, or continuously running Investigation loop. No durable work or progress is held only in process memory. Every `advance` request attempts one checkpoint-defined step and returns success only after the corresponding Investigation work state and Processing Checkpoint transition commit; otherwise it commits no completed step. The always-on outbound Environment Gateway initiates the next invocation and a browser is never part of this loop.
+ECS may replace or scale container instances at any time without changing correctness. It processes only bounded, event-triggered HTTP invocations and owns no resident unattended worker, scheduler, or continuously running Investigation loop. No durable work or progress is held only in process memory. Every `advance` request attempts one checkpoint-defined step and returns success only after the corresponding Investigation work state and Processing Checkpoint transition commit; otherwise it commits no completed step. The always-on outbound Environment Gateway initiates the next invocation and a browser is never part of this loop.
 
 ### Trust boundaries
 
@@ -119,7 +120,7 @@ flowchart TB
     UntrustedBrowser[Browser and request fields]
     LocalGateway[Provisioned Environment Gateway]
     AuthVerifier[JWT or gateway-token verification]
-    AppPolicy[Trusted App Runner authorization/context layer]
+    AppPolicy[Trusted web service authorization/context layer]
     RuntimeRole[Non-owner NOBYPASSRLS runtime role]
     RLS[Forced PostgreSQL RLS and constraints]
     TenantRows[Tenant-owned rows]
@@ -134,7 +135,7 @@ flowchart TB
     AppPolicy -->|only after authorized metadata transaction| Bucket
 ```
 
-RLS protects against omitted application filters and rejects unauthorized row access and cross-tenant references for correctly authenticated principals. It does not protect against a fully compromised App Runner backend that controls the runtime database credential and context-setting code. The backend, migration pipeline, signing keys, and AWS IAM role remain trusted components and require least privilege, secret protection, review, and tests.
+RLS protects against omitted application filters and rejects unauthorized row access and cross-tenant references for correctly authenticated principals. It does not protect against a fully compromised web service backend that controls the runtime database credential and context-setting code. The backend, migration pipeline, signing keys, and AWS IAM role remain trusted components and require least privilege, secret protection, review, and tests.
 
 ### Runtime module boundaries
 
@@ -168,7 +169,7 @@ flowchart TB
     Media --> Repos
 ```
 
-These are TypeScript modules in one deployable App Runner service, not network services.
+These are TypeScript modules in one deployable web service, not network services.
 
 ### Unattended processing sequence
 
@@ -176,7 +177,7 @@ These are TypeScript modules in one deployable App Runner service, not network s
 sequenceDiagram
     participant D as Local source/device
     participant G as Environment Gateway
-    participant A as App Runner API
+    participant A as Web service API
     participant P as PostgreSQL
     participant B as Bedrock
     participant U as Mission Control user
@@ -212,9 +213,9 @@ sequenceDiagram
     G->>A: advance Investigation
 ```
 
-The gateway invokes `advance` one checkpoint-defined step at a time and, after each successful response, may initiate the next event-triggered call until the returned durable state is `Completed`, `Incomplete`, or `Waiting_For_Approval`. A bounded API invocation performs at most one model call and one defined state transition. It returns success only after committing the Investigation work state, completed-effect IDs, pending work, retry state, Processing Checkpoint version, and applicable Unattended Outcome State. Concurrent or repeated calls use PostgreSQL row locking, an expected checkpoint version, unique effect/idempotency keys, and conditional updates so at most one call advances a given version. No queue, function, scheduler, orchestration service, browser session, or App Runner background loop participates.
+The gateway invokes `advance` one checkpoint-defined step at a time and, after each successful response, may initiate the next event-triggered call until the returned durable state is `Completed`, `Incomplete`, or `Waiting_For_Approval`. A bounded API invocation performs at most one model call and one defined state transition. It returns success only after committing the Investigation work state, completed-effect IDs, pending work, retry state, Processing Checkpoint version, and applicable Unattended Outcome State. Concurrent or repeated calls use PostgreSQL row locking, an expected checkpoint version, unique effect/idempotency keys, and conditional updates so at most one call advances a given version. No queue, function, scheduler, orchestration service, browser session, or web service background loop participates.
 
-When App Runner is replaced, no recovery action is required beyond a later bounded invocation because PostgreSQL contains the authoritative committed prefix. When the gateway restarts, it reloads its tiny outbox and command ledger, asks `GET /gateway/environments/{assigned}/pending-work`, and invokes the next eligible step from the last committed Processing Checkpoint. It does not infer progress from a lost HTTP response or App Runner memory.
+When the web service is replaced, no recovery action is required beyond a later bounded invocation because PostgreSQL contains the authoritative committed prefix. When the gateway restarts, it reloads its tiny outbox and command ledger, asks `GET /gateway/environments/{assigned}/pending-work`, and invokes the next eligible step from the last committed Processing Checkpoint. It does not infer progress from a lost HTTP response or web service memory.
 
 ### Investigation state flow
 
@@ -222,8 +223,9 @@ When App Runner is replaced, no recovery action is required beyond a later bound
 stateDiagram-v2
     [*] --> Gathering: genuine Observation committed
     Gathering --> Interpreting: checkpoint committed
-    Interpreting --> Deciding: separate validated Mate turns
-    Deciding --> Waiting_For_Approval: permitted physical proposal
+    Interpreting --> Deciding: separate validated Mate turns and one reply turn
+    Deciding --> Waiting_For_Approval: permitted physical proposal set to Ask
+    Deciding --> Command_Ready: permitted physical proposal set to Auto
     Deciding --> Concluding: no physical action
     Waiting_For_Approval --> Concluding: rejected or expired
     Waiting_For_Approval --> Command_Ready: exact approval committed
@@ -237,7 +239,7 @@ stateDiagram-v2
     Incomplete_Finalizing --> Incomplete: partial Case History and per-Mate Memory Decisions committed
 ```
 
-`Waiting_For_Approval`, `Completed`, and `Incomplete` are durable PostgreSQL states. No physical command can be returned before the approval transaction commits.
+`Waiting_For_Approval`, `Completed`, and `Incomplete` are durable PostgreSQL states. For a capability set to Ask, no physical command can be returned before the approval transaction commits.
 
 ### PostgreSQL identity and RLS design
 
@@ -246,7 +248,7 @@ stateDiagram-v2
 - **Interactive User Principal:** verified Supabase JWT subject mapped to an internal User and active Membership. Organization and Environment selection must also be authorized by that Membership.
 - **Environment Gateway Principal:** verified separately issued, signed, rotatable token whose subject maps to an active Service Principal of kind `environment_gateway`, one Organization, and one Environment. It is never inserted into the User or Membership model.
 - **Background Agent Principal:** seeded Service Principal of kind `background_agent`, scoped to one Organization and allowed Environments. The API selects it server-side when executing character/investigation steps. A request cannot name an arbitrary effective principal.
-- **Migration Owner:** used only by controlled migrations and seeding. It is not available to App Runner request handling.
+- **Migration Owner:** used only by controlled migrations and seeding. It is not available to web service request handling.
 
 For an advance request initiated by the gateway, the API first authorizes the gateway trigger under gateway context. It then starts the work transaction with the server-selected Background Agent as the effective principal and records the gateway as the initiating principal. This preserves both least privilege and audit clarity.
 
@@ -254,7 +256,7 @@ For an advance request initiated by the gateway, the API first authorizes the ga
 
 Runtime SQL uses one or more least-privilege, non-owner PostgreSQL roles with `NOBYPASSRLS`. Every tenant-owned table has `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY`. Runtime roles receive only required table, sequence, and function grants. The Supabase secret/service-role credentials are never the runtime database identity because Supabase documents that they bypass RLS.
 
-App Runner uses a small application connection pool over either:
+The web service uses a small application connection pool over either:
 
 1. the direct managed PostgreSQL connection path, when network support and connection limits are acceptable; or
 2. Supabase's session pooler, when direct connectivity is unsuitable.
@@ -288,16 +290,16 @@ RLS policies use both `USING` and `WITH CHECK` as appropriate. Stable helper fun
 
 #### S3 authorization boundary
 
-The S3 bucket blocks public access. Browser and gateway clients cannot list it and receive no AWS credentials. An upload flow first creates an RLS-authorized pending media-metadata row. App Runner generates an opaque key such as `org/{organization_uuid}/env/{environment_uuid}/media/{media_uuid}` and returns a short-lived presigned PUT limited to that key, content type, and size policy. Finalization verifies object metadata before marking the row available. A download flow first reads the metadata under RLS and only then issues a short-lived presigned GET.
+The S3 bucket blocks public access. Browser and gateway clients cannot list it and receive no AWS credentials. An upload flow first creates an RLS-authorized pending media-metadata row. The web service generates an opaque key such as `org/{organization_uuid}/env/{environment_uuid}/media/{media_uuid}` and returns a short-lived presigned PUT limited to that key, content type, and size policy. Finalization verifies object metadata before marking the row available. A download flow first reads the metadata under RLS and only then issues a short-lived presigned GET.
 
-The App Runner IAM role receives only required object operations on the evidence prefix and no bucket-administration permissions. Deleting media is a separately authorized operation. Presigned URLs are bearer capabilities, so their expiry is short and they are not logged or sent to Bedrock.
+The web service IAM role receives only required object operations on the evidence prefix and no bucket-administration permissions. Deleting media is a separately authorized operation. Presigned URLs are bearer capabilities, so their expiry is short and they are not logged or sent to Bedrock.
 
 ### Key architectural decisions
 
 | Decision | Choice | Rationale and consequence |
 |---|---|---|
-| Hosted runtime | One App Runner web/API service | Meets the approved baseline with one deployable unit. Correctness never depends on an in-memory worker or one container instance. |
-| Unattended event driver | Always-on Environment Gateway calls idempotent ingest/advance APIs | The gateway already observes the local world and survives browser closure. It avoids pretending App Runner is a scheduler. |
+| Hosted runtime | One container on ECS Express Mode | App Runner is closed to new customers. A plain container keeps hosting portable, and Express Mode avoids hand-built load balancer and networking work. Correctness never depends on an in-memory worker or one container instance. |
+| Unattended event driver | Always-on Environment Gateway calls idempotent ingest/advance APIs | The gateway already observes the local world and survives browser closure. It avoids pretending the web service is a scheduler. |
 | Durable workflow | PostgreSQL Investigation plus Processing Checkpoint | Each bounded request commits progress before response. No generic queue or workflow service is needed. |
 | Tenant model | Pooled Organization rows with forced RLS and contextual transactions | Database policy catches omitted filters and invalid references while keeping one lean schema. |
 | Authentication | Supabase Auth for people; separate signed tokens for gateways | Human and machine identities remain distinct. Internal roles/scopes remain authoritative. |
@@ -312,7 +314,7 @@ The App Runner IAM role receives only required object operations on the evidence
 
 ### API authentication and principal mapping
 
-The browser signs in through Supabase Auth and sends the access token to App Runner. The API validates signature, issuer, audience, expiry, and relevant token claims against the project's current signing-key/JWKS configuration. It maps the verified `sub` to an internal User, then requires an active Membership for the requested Organization. Role checks use the internal Membership record, not mutable browser metadata.
+The browser signs in through Supabase Auth and sends the access token to the web service. The API validates signature, issuer, audience, expiry, and relevant token claims against the project's current signing-key/JWKS configuration. It maps the verified `sub` to an internal User, then requires an active Membership for the requested Organization. Role checks use the internal Membership record, not mutable browser metadata.
 
 Gateway calls use a distinct issuer/audience and a signed, rotatable token provisioned to one gateway. The token subject maps to an active Service Principal; the database supplies Organization and Environment scope. Rotation supports overlapping key identifiers for a short controlled window and explicit revocation. Gateway credentials are stored in local protected configuration and never in the spool, logs, evidence, or public repository.
 
@@ -325,7 +327,7 @@ Responsibilities:
 - monitor only configured and validated local observation sources;
 - normalize adapter output into a versioned outbound envelope;
 - assign stable idempotency keys and persist envelopes before sending;
-- post Observations and media-finalization events to App Runner;
+- post Observations and media-finalization events to the web service;
 - call the advance endpoint until a durable terminal/waiting state is returned;
 - query pending work for its assigned Environment after restart;
 - poll for an approved command, atomically claim it through the API, and validate the returned command against local allowlists and hard bounds;
@@ -341,7 +343,7 @@ outbox(idempotency_key, envelope_json, state, attempt_count, next_attempt_at, cr
 command_ledger(command_id, bounds_hash, state, first_seen_at, execution_started_at, result_outbox_key)
 ```
 
-Outbox delivery uses bounded backoff while offline. Reposting an envelope is safe because the API deduplicates by principal/source/idempotency key. Physical execution is different: once `execution_started_at` is durable, the gateway never executes that command ID again. If it restarts without a durable result, it reports execution uncertainty and gathers observations; it does not silently retry.
+Outbox delivery uses bounded backoff while offline. Reposting an envelope is safe because the API deduplicates by principal/source/idempotency key. Physical execution is different: once `execution_started_at` is durable, the gateway never executes that command ID again. If it restarts without a durable result, it first attempts one Safe Stop for that device, then reports execution uncertainty and gathers observations; it does not silently retry. A stop is not a re-execution: the action's duration limit lives in the gateway process, so a crash between start and stop would otherwise leave the device running without any bound.
 
 ### Observation ingest and evidence service
 
@@ -382,6 +384,7 @@ interface PhysicalDeviceAdapter {
   probe(device: InstalledDeviceRef): Promise<CapabilityProbeResult[]>;
   observe(request: DeviceObservationRequest): Promise<ObservationEnvelopeDraft>;
   executeOnce(command: LocallyBoundedPhysicalCommand): Promise<DeviceCommandResult>;
+  safeStop(device: InstalledDeviceRef): Promise<SafeStopResult>;
 }
 
 interface ExternalSourceAdapter {
@@ -418,7 +421,7 @@ The coordinator is a bounded state-transition service, not a resident worker. Ea
 6. commits the Investigation aggregate, completed-effect identity, pending work, retry state, checkpoint version, and applicable outcome state in one transaction; and
 7. returns success only for that committed step.
 
-No App Runner thread loops to the next step. The outbound Environment Gateway initiates a later invocation based on the returned durable state or pending-work query. If a model request times out, the transaction does not claim a completed effect. A later invocation may retry the same character step with the same frozen evidence and idempotent effect identity. Accepted continuity effects and Memory Decisions are never appended twice. Physical command transmission is never performed by `advance` and is never retried by this mechanism.
+No web service thread loops to the next step. The outbound Environment Gateway initiates a later invocation based on the returned durable state or pending-work query. If a model request times out, the transaction does not claim a completed effect. A later invocation may retry the same character step with the same frozen evidence and idempotent effect identity. Accepted continuity effects and Memory Decisions are never appended twice. Physical command transmission is never performed by `advance` and is never retried by this mechanism.
 
 Every Investigation has a Case History record from creation onward. Conclusion of a completed, incomplete, routine, or no-change Investigation fills the available evidence, decisions, action state, observed outcome, preserved or changed continuity, one Memory Decision for each participating Mate, optional resulting Memory IDs, and unresolved questions. An Investigation cannot enter a durable terminal state until this Case History and the required per-Mate decisions commit.
 
@@ -429,6 +432,8 @@ The portable interface remains independent of Bedrock:
 ```ts
 interface CharacterModel {
   interpret(input: CharacterTurnInput): Promise<unknown>;
+  reply(input: CharacterReplyInput): Promise<unknown>;
+  proposeDecision(input: DecisionInput): Promise<unknown>;
   proposeContinuityUpdate(input: ContinuityUpdateInput): Promise<unknown>;
   proposeMemoryDecision(input: MemoryDecisionInput): Promise<unknown>;
 }
@@ -462,6 +467,22 @@ The decision is qualitative. The prompt may ask the Mate to consider novelty, re
 
 Each character request includes only the selected Mate profile, relevant continuity, cited factual Evidence Items, relevant prior Memory IDs, and the task schema. It excludes device credentials, private addresses, presigned URLs, raw tenant configuration, and unrelated household media. Moulder and Scullery receive separate calls and produce separately attributed proposals.
 
+#### Visual evidence
+
+A camera frame enters as an ordinary Observation whose facts are capture time, source, dimensions, hash, and any deterministic measurement the gateway computes, such as a frame-difference value. The frame is linked as Evidence Media and sent to the model as image bytes within the Bedrock request, never as a presigned URL. A model's description of the image is character interpretation or speculation and can never become a factual field. This is how model output stays out of Factual Records while the Mates still have something real to look at.
+
+The first initiating Observation is chosen after the hardware probes. Roomba telemetry events such as stuck, bin-full, or a mission-phase change are good candidates because they are real events with structured facts, and a camera frame can accompany them as Visual Evidence.
+
+#### Reply turn and decision rule
+
+After both separate interpretations commit, the Mate that disagrees most directly receives one bounded reply turn containing the other Mate's persisted interpretation. Scullery replies by default. This is one more checkpoint step within `interpreting`, with its own effect identity. Separate frozen first readings keep attribution honest; the reply makes the exchange a relationship rather than two monologues.
+
+`make_decision` then performs one model call for the Mate that holds the relevant Permission. Its proposal must either conclude without action, or request one Available permitted capability with an intended observable result that addresses the other Mate's stated challenge, citing that claim. Deterministic validation rejects a physical proposal that cites no challenge when a disagreement exists. The recorded decision therefore shows how the disagreement changed what the action must prove.
+
+#### Character voice
+
+The writing is what viewers remember, so voice is treated as product work. Each Mate has profile-driven voice guidance in its prompt, and narrative turns use a non-zero temperature while deterministic validation remains the safety boundary. A small set of fixed fixture Observations is reviewed by a person whenever prompts change. There is no automated scoring.
+
 Validated interpretation, continuity, and Memory Decision proposals remain compact JSON with stable nested IDs. Deterministic validation checks the participating Mate attribution, allowed shape and writable paths, known Case History and Factual Record citations, applicable fact/character-interpretation/speculation labels, and grounded motivation for any Belief, Goal, or Relationship change. It rejects the wrong Mate, unknown citations, factual claims without evidence, unsupported capabilities, mutation of stable profile facts, and unlabeled speculation. Validation never converts `no_memory` to `create_memory` and never forces a Memory merely because an Investigation concluded. If a Memory Decision model call cannot produce a valid proposal within the bounded retry policy, deterministic conclusion logic records `no_memory` with a character-specific unavailable-evaluation reason and preserves current continuity, so the Investigation can still retain an honest Case History.
 
 ### Permission and physical-action policy
@@ -474,12 +495,16 @@ The server validates, in order:
 4. A scoped Permission allows the Mate to request it.
 5. Parameters satisfy the capability schema and server hard limits.
 6. Stopping condition and intended observable result are explicit.
-7. An authorized Interactive User approves the exact canonical bounds for one execution.
+7. If the capability's setting is Ask, an authorized Interactive User approves the stored bounds for one execution. If it is Auto, the action runs within its recorded bounds.
 8. The Action Record has not already been claimed.
 
-Approval stores a hash of canonical Provider, capability, parameters, stopping condition, intended result, expiry, and one-execution limit. Any semantic change invalidates approval.
+Approval applies to the stored Provider, capability, parameters, stopping condition, intended result, expiry, and one-execution limit. Changing any of them clears it. Simple comparison of stored values is enough; no canonical hash is needed.
 
-The gateway claims a command through one conditional PostgreSQL update. Before device I/O, it verifies the signed/identified command, matching bounds hash, configured device alias, capability allowlist, and stricter local limits. Local policy may reject a server-approved command but may never broaden it. Rejection is posted as a factual result. No automatic or silent command retry occurs.
+The gateway claims a command through one conditional PostgreSQL update. Before device I/O, it checks the capability against its configured devices and enforces a hard time limit on the action. A failed check is posted as a factual result. No automatic or silent command retry occurs.
+
+### Autonomy settings
+
+Each physical capability has one setting, Ask or Auto, stored with the capability and shown in Mission Control. Ask is the default. Auto is allowed only after the bounded action has been tested on the exact device, and it applies when the cottage is unoccupied. The demo still shows one Ask moment, because a character asking permission is a good story beat. Smart door locks are read-only and offer no unlock action. Proportionate protections stay in place for every action: recorded bounds, a hard time limit, one Safe Stop on restart, and an honest record of what happened.
 
 ### Outcome verifier
 
@@ -495,7 +520,8 @@ Mission Control remains character-centered:
 
 - **Society home:** Moulder and Scullery cards with current embodiment, goal, salient beliefs, relationship context, and recent memory.
 - **Active Investigation:** initiating factual Observation, current question, separately attributed interpretations, prior-memory influence, disagreement, decision, and checkpoint state.
-- **Approval sheet:** requesting Mate, Installed Device, capability, Permission, exact parameters, stopping condition, intended observable result, status/limitations, expiry, and one-execution statement.
+- **Approval alert:** after Waiting For Approval commits, the API attempts one notification by email or push containing only a link to Mission Control. Failure is logged and changes no durable state.
+- **Approval sheet:** usable at phone width, showing the requesting Mate, Installed Device, capability, Permission, exact parameters, stopping condition, intended observable result, status/limitations, expiry, and one-execution statement.
 - **Action timeline:** proposal, approval/rejection, server claim, local policy result, attempted transmission, device response, post-action Observation, and Observed Outcome.
 - **Case History:** available evidence, Mate contributions, decisions, action information, observed outcome, changed or explicitly preserved continuity, one separately attributed Memory Decision per participating Mate with its character-specific reason, any selectively created Memories, and unresolved questions. Routine, incomplete, and no-change cases remain accessible even when no lasting Memory was created.
 - **Providers:** Device Model information separate from tenant Installed Device and External Source status, with safe aliases, capability status, limitations, and fallback.
@@ -504,11 +530,11 @@ Text labels distinguish `FACT`, `CHARACTER INTERPRETATION`, and `SPECULATION`; c
 
 ### Hardware validation strategy
 
-Hardware uncertainty is resolved before a capability becomes Available. Each supervised experiment records exact device and firmware when obtainable, behavior checked, actual result, time, operator, evidence references, failures, and limitations. Credentials and private addresses stay out of records and public artifacts.
+Hardware uncertainty is resolved before a capability becomes Available. A physical-action check must demonstrate that the action stopped as well as started, using telemetry or direct observation rather than only a returned publish call.
 
 | Priority | Experiment | Go/no-go rule | Fallback |
 |---|---|---|---|
-| 0 | App Runner/Supabase/Bedrock/S3 bootstrap | Adopt only when JWT verification, contextual transactions, RLS, Bedrock schema, and media flow work after restart. | Change library or region while preserving interfaces. |
+| 0 | ECS Express Mode/Supabase/Bedrock/S3 bootstrap | Adopt only when JWT verification, contextual transactions, RLS, Bedrock schema, and media flow work after restart. | Change library or region while preserving interfaces. |
 | 1 | Gateway network/outbox | Confirm authenticated retry, duplicate ingest, restart recovery, and no repeated command ID. | Use the capable host directly; do not add AWS IoT or a queue. |
 | 2 | Low-risk smart light/switch, if owned | Mark only one allowlisted transition Available when bounded and independently observable. | Try another already-owned low-risk device. |
 | 3 | Roomba 960 | Mark telemetry and command capabilities independently after supervised timeout, stop, disconnect, and observation checks. | Keep Moulder associated with the Roomba and disclose a borrowed capability. |
@@ -520,31 +546,45 @@ No generated test sends a hardware command. If no safe action and independent ob
 ### Minimum vertical slice
 
 1. The Environment Gateway captures and spools a genuine physical Observation.
-2. App Runner ingests it idempotently under gateway RLS context.
-3. The gateway invokes bounded advance calls; the Background Agent produces separate Moulder and Scullery interpretations using Bedrock.
+2. The web service ingests it idempotently under gateway RLS context.
+3. The gateway invokes bounded advance calls; the Background Agent produces separate Moulder and Scullery interpretations using Bedrock, including Visual Evidence when present, followed by one reply turn.
 4. A material disagreement influences a recorded Investigation Decision.
 5. A Mate proposes one permitted Available physical capability.
 6. Mission Control records exact Human Approval and bounds.
 7. The gateway claims the approved command, applies local bounds, records the ID, and attempts it once.
-8. The gateway posts device response and post-action Observation separately.
+8. The gateway posts device response and post-action Observation separately. A different source such as the fixed camera is preferred. The device's own telemetry may be used when no other source can see the result, and the record says which source was used.
 9. The API classifies success, failure, or inconclusive from observation evidence.
 10. Bounded advances build and persist the Case History, obtain one schema-validated Memory Decision separately for each participating Mate, create only the Memories those decisions select, and commit any cited Belief, Goal, or Relationship changes or explicitly preserved states.
 11. The demonstrated Investigation produces at least one meaningful continuity outcome across Moulder and Scullery: a selectively created Memory, Belief change, Goal change, or Relationship State change. Neither Mate is required to create a Memory, and routine Investigations may preserve both Mates unchanged with no-memory decisions.
 12. After restart, the gateway queries pending work and Mission Control restores the Mates, their Memory Decisions and continuity, and the demonstrated Case History from PostgreSQL.
+13. The system runs at home long enough for a second genuine Investigation on a later day to show the effect of a Memory from the first. This history cannot be manufactured late, so the thin path must be running by mid-November.
 
 ### Lean extensibility proof
 
-Add one configured External Source subtype and one example normalized Observation through seed/test configuration. Grant one explicit read Permission to an existing Mate. The proof shows:
+Add one configured External Source subtype and one example normalized Observation through seed/test configuration, using an earthquake or fire alert for the intended Yamanakako cottage because it is concrete and easy to explain. Grant one explicit read Permission to an existing Mate. The proof shows:
 
 - the External Source remains a non-device Provider;
 - Observation ownership and provenance use the shared envelope;
 - existing Mate IDs, Device Models, Installed Devices, and history remain unchanged; and
 - no live weather, calendar, fire, earthquake, webhook, or external write integration is required.
 
+### Cottage Guardian: the narrow practical scenario
+
+After the primary Vertical Slice works, a small External Source adapter supplies one real historical alert, such as a Japanese earthquake alert, through the normal Observation envelope with an explicit replay label. The Investigation start rule then accepts this labeled External Source Observation as well as physical Observations. The Investigation runs through the same checkpoint steps, skipping the physical-action path, and concludes with a plain report of the event, available read-only evidence, and unknowns.
+
+A plain-spoken seeded Mate identity is used by default, so Moulder's fiction does not leak into a practical report and the scenario doubles as proof that a new identity can use existing capabilities. No live alert feed, new workflow, or integration framework is added. If time runs short, this scenario is cut first and the configured example above remains as the extensibility proof.
+
+### Showing future potential
+
+Judges see future potential through small proofs and clear words, not through more infrastructure. The video shows Moulder borrowing the camera, which proves that character identity is separate from any device, and closes with about 15 seconds on more devices, external signals, and characters that move between homes. The README carries one table with three columns: Built, Designed for, and Vision. The tenant model gets one line under Designed for rather than further engineering.
+
+New work passes one test: it must appear in the video, protect physical safety or honesty, or be needed for judge access. Anything else is deferred.
+
 ### Security and privacy
 
 - Keep database credentials, gateway signing material, Supabase secrets, AWS keys, device credentials, private addresses, evidence, and presigned URLs out of source control and logs.
-- App Runner uses workload IAM for S3 and Bedrock rather than static AWS keys.
+- The web service uses workload IAM for S3 and Bedrock rather than static AWS keys.
+- Deploy within the existing AWS account under its own IAM deployment role and task role, with every resource named and tagged `Project=animates` and a budget alert on that tag. Do not reuse the existing administrator identity or change other workloads' resources. A separate member account can come later.
 - Runtime database credentials are non-owner and cannot bypass RLS. Migration credentials are unavailable to runtime code.
 - Every tenant query runs inside a verified contextual transaction; fail closed if context is absent or invalid.
 - Validate JWT issuer, audience, expiry, signature, and subject. Validate gateway token issuer, audience, expiry, key ID, subject, and active principal record.
@@ -631,8 +671,8 @@ A uniqueness rule in aggregate validation requires exactly one Memory Decision p
 
 ### Action Record invariants
 
-- Canonical approved bounds exactly match Provider, capability, parameters, stopping condition, intended result, expiry, and one execution.
-- Rejected, absent, expired, changed, or already consumed approval cannot produce a command claim.
+- An approval applies to the stored Provider, capability, parameters, stopping condition, intended result, expiry, and one execution; changing any of them clears it.
+- For a capability set to Ask, rejected, absent, expired, changed, or already consumed approval cannot produce a command claim.
 - One conditional update creates at most one server claim.
 - One gateway command-ledger ID permits at most one local execution start.
 - Command sent and device acknowledgment are factual fields, not outcome evidence.
@@ -670,6 +710,8 @@ A uniqueness rule in aggregate validation requires exactly one Memory Decision p
 
 Global Device Models have a separate read-only runtime policy/grant. Tenant policies deny access when transaction context is missing, invalid, inactive, or inconsistent.
 
+For the hackathon, RLS enforces tenant and Environment scope, while limits on who may change approval and identity fields live in application code. Column-level enforcement is deferred.
+
 ### Traceability through the design so far
 
 | Requirement area | Primary design location |
@@ -682,7 +724,7 @@ Global Device Models have a separate read-only runtime policy/grant. Tenant poli
 | 8, 9 | Evidence service; Mission Control labels, per-Mate decisions, and information architecture |
 | 10, 12 | Lean schema; one checkpoint mechanism; meaningful-continuity Release Gate; minimum path and deferred options |
 | 13–15 | Vertical Slice, per-Mate decisions, meaningful continuity evidence, source/rules findings, later release validation |
-| 16 | Web/API-only App Runner, Supabase, Bedrock, S3, portable interfaces, gateway |
+| 16 | Web/API-only container service, Supabase, Bedrock, S3, portable interfaces, gateway |
 | 17 | Principal mapping, forced RLS, contextual transactions, composite references |
 | 18 | Outbound gateway event driver, one-step bounded API invocations, PostgreSQL checkpoints, restart/replacement recovery |
 
@@ -724,7 +766,7 @@ For any valid Installed Device or External Source draft Observation, normalizati
 
 ### Property 6: Physical authorization, approval binding, and single execution are inseparable
 
-For any proposed physical action and any combination of Mate, Provider, capability status, Permission, principal role/scope, parameters, server limits, local gateway limits, stopping condition, approval status/expiry, bounds hash, server claim state, and gateway command-ledger state, physical device I/O can begin at most once and only when every identity and bound exactly matches an Available, permitted, current one-execution approval; every other combination performs no physical device I/O and records the blocking or uncertain reason.
+For any proposed physical action and any combination of Mate, Provider, capability status, Permission, principal role/scope, parameters, server limits, local gateway limits, stopping condition, approval status/expiry, bounds hash, server claim state, and gateway command-ledger state, physical device I/O can begin at most once and only when every identity and bound exactly matches an Available, permitted capability within its bounds and, where set to Ask, a current one-execution approval; every other combination performs no physical device I/O and records the blocking or uncertain reason.
 
 **Validates: Requirements 2.5, 5.5, 6.2, 6.3, 6.4, 6.5, 6.6, 6.8, 11.4, 18.7, 18.8, 18.21, 19.10, 19.11**
 
@@ -748,7 +790,7 @@ For any completed, incomplete, routine, or no-change Investigation and any set o
 
 ### Property 10: Bounded advancement is atomic, durable, idempotent, and process-independent
 
-For any valid Investigation and any sequence of event-triggered, duplicate, concurrent, failed, lost-response, gateway-restarted, or App Runner-replaced API invocations, each invocation attempts at most one checkpoint-defined step; a checkpoint version commits at most one allowed transition; dependent work begins only after its prerequisite checkpoint commits; accepted continuity-effect and Memory Decision identities appear once; the committed prefix survives failure; and every successful or reported Completed, Incomplete, or Waiting_For_Approval result equals committed PostgreSQL Investigation work state and Processing Checkpoint state without relying on a browser, resident App Runner worker or scheduler, uninterrupted container lifetime, or progress held only in process memory.
+For any valid Investigation and any sequence of event-triggered, duplicate, concurrent, failed, lost-response, gateway-restarted, or web service-replaced API invocations, each invocation attempts at most one checkpoint-defined step; a checkpoint version commits at most one allowed transition; dependent work begins only after its prerequisite checkpoint commits; accepted continuity-effect and Memory Decision identities appear once; the committed prefix survives failure; and every successful or reported Completed, Incomplete, or Waiting_For_Approval result equals committed PostgreSQL Investigation work state and Processing Checkpoint state without relying on a browser, resident web service worker or scheduler, uninterrupted container lifetime, or progress held only in process memory.
 
 **Validates: Requirements 5.9, 5.10, 10.5, 10.6, 10.7, 10.8, 16.4, 16.15, 18.2, 18.3, 18.4, 18.5, 18.6, 18.9, 18.10, 18.11, 18.12, 18.13, 18.14, 18.15, 18.16, 18.17, 18.18, 18.19, 18.20, 18.22**
 
@@ -776,12 +818,12 @@ Errors are reported where they become meaningful. Responses and Mission Control 
 | Idempotency key reused for different content | Reject as conflict and record a redacted diagnostic. | Gateway allocates a new key only for a genuinely new event; do not overwrite the first fact. |
 | Malformed or cross-scope Observation | Reject atomically without media/reference side effects. | Fix adapter/envelope; preserve prior spool item for diagnosis. |
 | Gateway loses network before API acknowledgment | Keep outbound envelope and retry idempotently. | API deduplication resolves an unknown prior commit. |
-| App Runner container is replaced before a bounded invocation commits | The invocation returns no durable success; no resident worker or process-memory progress exists to lose. | A later gateway invocation reads the last committed Processing Checkpoint and retries the same effect identity. |
-| App Runner response is lost after commit | The committed work state and Processing Checkpoint remain authoritative even though the gateway did not receive success. | The gateway repeats the invocation or queries pending work; version and idempotency checks return or advance from the committed state without duplicate effects. |
+| Web service container is replaced before a bounded invocation commits | The invocation returns no durable success; no resident worker or process-memory progress exists to lose. | A later gateway invocation reads the last committed Processing Checkpoint and retries the same effect identity. |
+| Web service response is lost after commit | The committed work state and Processing Checkpoint remain authoritative even though the gateway did not receive success. | The gateway repeats the invocation or queries pending work; version and idempotency checks return or advance from the committed state without duplicate effects. |
 | Gateway restarts | Reload the tiny outbox and command ledger, then query pending work for its assigned Environment. | Resume one checkpoint-defined invocation at a time from PostgreSQL; never infer progress from local memory. |
 | Command fails local allowlist/bounds | Execute nothing and post a rejected factual command result. | Correct configuration or create a new proposal/approval; local limits cannot be overridden remotely. |
 | Gateway crashes before durable execution-start marker | The server claim remains consumed; on recovery, treat command as not safely executable until reconciled. | Report uncertain/not executed as evidence supports; require a new approval for another attempt. |
-| Gateway crashes after execution-start marker | Never execute the command ID again. Mark transmission/result uncertain if no durable result exists. | Gather post-action Observation and report Inconclusive until evidence supports another outcome. |
+| Gateway crashes after execution-start marker | Never execute the command ID again. Attempt one Safe Stop first, record its result, and mark transmission/result uncertain if no durable result exists. | Gather post-action Observation and report Inconclusive until evidence supports another outcome. If the stop is unconfirmed, tell the operator to use the device's physical controls. |
 | Connectivity lost before known transmission | Record not sent when knowable. | Re-probe and require a new approved action for another attempt. |
 | Connectivity lost after possible/known transmission | Record sent or unknown and keep outcome Inconclusive absent evidence. | Observe first; no automatic retry. |
 | Bedrock model unavailable, times out, or rejects schema | Commit no accepted character effect. Persist bounded retry information or mark the step Incomplete after policy limit. | Gateway invokes advance again with the same frozen evidence/effect identity; physical commands are unaffected. |
@@ -790,7 +832,7 @@ Errors are reported where they become meaningful. Responses and Mission Control 
 | S3 presign authorization denied | Return no URL and do not reveal object key. | Correct Membership/Service Principal scope or metadata ownership. |
 | S3 upload missing, wrong size/type/hash, or finalization failure | Keep metadata pending/failed and do not cite the object as available evidence. | Retry a newly authorized upload or retain explicit unavailable artifact state. |
 | S3 object later missing | Keep RLS metadata and citation, label media unavailable, and do not rewrite historical fact text. | Restore if appropriate or accept missing status. |
-| Investigation step fails | Preserve the last committed Observation, Evidence, Decision, Action Record, and checkpoint prefix. Finalize an honest incomplete Case History with the available information and one Memory Decision per participating Mate when the Investigation terminates. | Operator or gateway may resume only from an eligible committed checkpoint; no App Runner background work continues after the response. |
+| Investigation step fails | Preserve the last committed Observation, Evidence, Decision, Action Record, and checkpoint prefix. Finalize an honest incomplete Case History with the available information and one Memory Decision per participating Mate when the Investigation terminates. | Operator or gateway may resume only from an eligible committed checkpoint; no web service background work continues after the response. |
 | Character/Case transaction fails | Do not present the proposed state as durable. | Reload the last committed state and retry only the non-physical transition with its effect ID. |
 
 No error response, log, model request, or Kiro artifact may contain raw JWTs, gateway tokens, database credentials, private addresses, device credentials, object presigned URLs, or private physical-location details.
@@ -801,17 +843,17 @@ The test plan combines example-based unit/component tests, property-based tests,
 
 ### Property-based tests
 
-Use fast-check with Vitest for the eleven correctness properties. Each property has one property-based test, at least 100 generated cases, retained seeds/counterexamples, and this comment format:
+The eleven properties remain the statement of correct behavior. Three are required as fast-check tests with at least 100 generated cases, retained seeds, and this comment format: Property 6 (approval binding and single execution), Property 7 (outcome from post-action evidence), and Property 3 (cross-scope references). The others are verified by the focused example and integration tests below, with generated coverage as optional hardening.
 
 ```text
 Feature: dead-reckoning, Property {number}: {property title}
 ```
 
-Properties 1, 4-8, and 11 use in-memory generators and deterministic fakes. Properties 2, 3, 9, and 10 are property-based PostgreSQL integration tests against an isolated disposable database carrying the same roles, grants, RLS policies, functions, indexes, constraints, and migrations as the Supabase target. Property 9 generates participant sets, routine and non-routine cases, valid/invalid Memory Decision proposals, qualitative reasons, citations, labels, optional Memory creation, and commit failures. Property 10 uses a fake gateway/model/device boundary while exercising real checkpoint transactions, duplicate/concurrent invocations, lost responses, process replacement, and restart reconstruction. Database-backed properties run sequentially per database worker so generated sequences are reproducible. No test uses the owner or service-role credential for the operation under assertion, calls a paid model, or sends a hardware command.
+Properties 6 and 7 use in-memory generators and deterministic fakes. Property 3 runs against an isolated disposable PostgreSQL database carrying the same roles, grants, policies, and migrations as the Supabase target. No test uses the owner or service-role credential for the operation under assertion, calls a paid model, or sends a hardware command.
 
 ### Mandatory RLS and pooled-connection isolation tests
 
-The isolation suite deliberately reuses physical pooled connections in changing orders across:
+For the hackathon, this suite covers the tables and principals the Vertical Slice uses; extending it to every combination below is optional hardening. The isolation suite deliberately reuses physical pooled connections in changing orders across:
 
 - Interactive Users with Administrator, Operator, Observer, inactive, and missing Membership states;
 - Background Agent principals with assigned and unassigned Environments;
@@ -825,7 +867,7 @@ For every principal type, generate and attempt cross-Organization and cross-Envi
 - updates, including ownership-column changes;
 - deletes;
 - Observation, Evidence, Media, Permission, Embodiment, Investigation, checkpoint, and Action Record references;
-- presigned media upload/download initialization through the App Runner authorization layer; and
+- presigned media upload/download initialization through the web service authorization layer; and
 - operations immediately following commit, rollback, thrown callback, canceled statement, and reused pooled connection.
 
 Assertions verify no protected row or existence signal leaks, denied writes leave all targeted data unchanged, same-scope allowed operations still work, and prior context never authorizes a later transaction. A direct tenant query outside `TenantTransactionRunner` must fail. Migration tests query PostgreSQL metadata to confirm runtime roles are non-owner and `NOBYPASSRLS`, tenant tables have both RLS flags required by the design, and policies include the intended command/role coverage.
@@ -871,26 +913,26 @@ Every External Source Adapter fake must prove read/query output normalizes throu
 
 Before implementation depends on the baseline, verify:
 
-- Supabase Auth token issuance/refresh and App Runner verification against current signing keys;
+- Supabase Auth token issuance/refresh and web service verification against current signing keys;
 - direct or session-pooler PostgreSQL connectivity, TLS, small-pool behavior, reconnect, prepared-statement behavior, and transaction-local context;
 - all migrations and seed data under the migration owner, followed by runtime-role denial checks;
-- the selected Bedrock model, region, endpoint, structured schema, first-use latency, token limits, and application validation;
+- the selected Bedrock model, region, endpoint, and the exact production structured schema rather than a simplified one, plus first-use latency, token limits, and application validation;
 - S3 block-public-access, IAM least privilege, server-generated keys, short URL expiry, upload finalization, download authorization, and denied bucket listing; and
-- App Runner deployment health and bounded request duration, with configuration/process inspection confirming that it hosts only Mission Control and API request handlers and has no resident unattended worker, scheduler, or correctness dependency on an in-memory loop.
+- Web service deployment health and bounded request duration, with configuration/process inspection confirming that it hosts only Mission Control and API request handlers and has no resident unattended worker, scheduler, or correctness dependency on an in-memory loop.
 
 ### Gateway and workflow integration tests
 
 Use fake local adapters and a real test API/database to cover:
 
-- browser closed for the entire scenario and no App Runner resident worker, scheduler, or background loop configured;
+- browser closed for the entire scenario and no web service resident worker, scheduler, or background loop configured;
 - offline Observation spooling, restart, duplicate delivery, and eventual acknowledgment;
 - one checkpoint-defined step per event-triggered API invocation;
 - repeated and concurrent advance calls;
-- App Runner replacement before commit and response loss after a committed step;
+- Web service replacement before commit and response loss after a committed step;
 - gateway restart at each checkpoint boundary and pending-work reconstruction from PostgreSQL;
 - Waiting_For_Approval with repeated polling and no command;
 - approval, one atomic server claim, stricter local rejection, and successful local acceptance;
-- crashes before and after the command-ledger execution marker;
+- crashes before and after the command-ledger execution marker, including one Safe Stop on restart and no repeated execution;
 - success, failure, and inconclusive post-action outcomes;
 - completed, incomplete, routine, and no-change conclusions, each with one Case History and exactly one create/no-memory decision per participating Mate;
 - create-memory and no-memory branches with different decisions for Moulder and Scullery, plus unchanged continuity when no other grounded effect is accepted;
@@ -912,7 +954,7 @@ Before release, demonstrate:
 ### Security, privacy, and submission checks
 
 - Scan tracked files, build artifacts, logs, screenshots, test fixtures, `.kiro`, exports, and video frames for secrets and private canaries.
-- Verify App Runner has no migration-owner, Supabase service-role, bucket-list, or broad S3 permissions at runtime.
+- Verify the web service has no migration-owner, Supabase service-role, bucket-list, or broad S3 permissions at runtime.
 - Test CSRF where applicable, restrictive CORS, unauthenticated routes, oversized payloads, path/key manipulation, stale approval, changed bounds, and replayed gateway tokens/command IDs.
 - Review unofficial device dependency licenses and terms before adoption.
 - Run a clean-clone setup and a dated audit against the live Kiroween rules, public GitHub/YouTube links, video duration, license, `.kiro` tracking, third-party disclosures, access instructions, and Kiro usage evidence.
@@ -922,11 +964,11 @@ Before release, demonstrate:
 | Trade-off or risk | Decision | Mitigation / decision point |
 |---|---|---|
 | The gateway is the hackathon event driver | Accept one always-on outbound local gateway process because it already owns local observation and device access. It persists only a tiny outbox/command ledger and invokes one checkpoint-defined API step at a time. | Pending-work query, restart tests, and visible offline status. Do not add queues, functions, schedulers, orchestration, or another worker service for the release. |
-| App Runner is web/API only | Use bounded, event-triggered, idempotent requests and PostgreSQL checkpoints; App Runner owns no resident unattended worker, scheduler, loop, or progress held only in memory. | The gateway initiates each step. Container replacement and lost responses recover from the last committed checkpoint without a browser. |
+| The web service is web/API only | Use bounded, event-triggered, idempotent requests and PostgreSQL checkpoints; the web service owns no resident unattended worker, scheduler, loop, or progress held only in memory. | The gateway initiates each step. Container replacement and lost responses recover from the last committed checkpoint without a browser. |
 | No queue/scheduler/IoT service | Avoid duplicate infrastructure for one Environment and one slice. | Reconsider only when multiple independent event producers, delivery scale, or operations evidence demands it. |
 | RLS context is established by trusted backend code | Accept this standard pooled-model trust boundary. | Non-owner forced-RLS role, one transaction runner, fixed helper functions, least privilege, review, and aggressive pool-reuse tests. |
 | RLS cannot protect against a fully compromised backend | State the boundary honestly. | Protect runtime/migration credentials, signing keys, deployment access, dependencies, and IAM; never place bypass credentials in runtime. |
-| Session pooler/direct choice depends on deployment networking | Decide after bootstrap rather than assume transaction semantics. | Test TLS, context, prepared statements, reconnect, and pool size from App Runner. |
+| Session pooler/direct choice depends on deployment networking | Decide after bootstrap rather than assume transaction semantics. | Test TLS, context, prepared statements, reconnect, and pool size from the web service. |
 | Compact JSON reduces schema volume but weakens field-level relational enforcement | Keep ownership and identity-critical references relational; validate JSON at boundaries. | Normalize only after measured query, growth, concurrency, or integrity need. |
 | Selective Memory is qualitative | Let each Mate propose create/no-memory separately using named qualitative considerations, without a numeric score or fixed threshold. | Validate attribution, citations, labels, shape, and resulting Memory cardinality deterministically; always retain the Case History and reason. |
 | Gateway local SQLite introduces a second store | Limit it to transport durability and command IDs; PostgreSQL remains authoritative. | Reconciliation APIs, explicit schemas, and no character/tenant-authoritative data locally. |
@@ -935,7 +977,9 @@ Before release, demonstrate:
 | Bedrock structured output varies by model/region/schema | Treat it as an adapter optimization, not the only validator. | Bootstrap exact selection, keep application validation, and use deterministic fakes for core tests. |
 | Roomba integration is unofficial | Keep it behind a narrow adapter and separate capability statuses. | Supervised exact-device checks, license review, and disclosed borrowed-capability fallback. |
 | External Sources are foundational but not operational | Model subtype, capability, Permission, and example normalization only. | Defer live connectors/webhooks and all external writes until after Release Gate. |
-| One App Runner service can scale to concurrent instances | Make every endpoint stateless, idempotent, and database-coordinated. | Row locks/version checks, unique idempotency constraints, and no process-local ownership. |
+| One web service can scale to concurrent instances | Make every endpoint stateless, idempotent, and database-coordinated. | Row locks/version checks, unique idempotency constraints, and no process-local ownership. |
+| A synchronous advance can exceed a load balancer idle timeout | The first call with a new Bedrock schema can take about 90 seconds to compile. Set the load balancer idle timeout above the 120-second model timeout where Express Mode allows it. | Otherwise rely on the idempotent retry: compiled schemas are cached for 24 hours, and a repeated advance reuses the same effect identity. |
+| One always-on container has a monthly cost through the judging period | Accept one small Fargate task behind one load balancer until January 29, 2027. | Use the smallest size that works and check the actual cost after the first week. |
 | Multi-tenancy raises early security cost | Accept the focused cost because isolation is a foundational requirement and hard to retrofit. | Seed one Organization for the demo, keep roles small, and test principal/context matrices before feature breadth. |
 | Public repository and demo may expose household information | Use aliases and redacted fixtures; private media remains private. | Secret/canary scans, short evidence retention, and screenshot/video review. |
 
@@ -958,7 +1002,7 @@ Before release, demonstrate:
 | 13 | Vertical Slice sequence, visible per-Mate Memory Decisions, meaningful continuity evidence, and final evidence checks | Live run, storyboard, and video audit |
 | 14 | Rules research, access/security/licensing checks | Dated live-rules and clean-clone audit |
 | 15 | Kiro evidence requirements retained in release checks | Usage-record schema and claim-link review |
-| 16 | Supabase, web/API-only App Runner, Bedrock adapter, private S3, gateway, and portable ports | Properties 1, 2, 4, and 10; managed-service bootstrap |
+| 16 | Supabase, web/API-only container service, Bedrock adapter, private S3, gateway, and portable ports | Properties 1, 2, 4, and 10; managed-service bootstrap |
 | 17 | Principal model, non-owner forced RLS, contextual transactions, composite references | Properties 2 and 3; mandatory pooled-connection suite |
 | 18 | Gateway outbox/event driver, one-step advance invocations, checkpoints, pending-work recovery, and no process-memory progress | Properties 6 and 10; browserless restart/replacement tests |
 | 19 | Provider parent/subtypes, shared Observation envelope, capability/action branching | Properties 3, 5, and 6; External Source example |

@@ -8,13 +8,13 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
 
 ## Tasks
 
-- [x] 1. Establish the workspace, service viability, and immediate hardware truth
+- [ ] 1. Establish the workspace, service viability, and immediate hardware truth
   - [x] 1.1 Create the minimal TypeScript workspace and single-run developer commands
     - Create focused packages for domain/application code, Fastify API, React/Vite Mission Control, PostgreSQL access, Environment Gateway, narrow hardware probes, and test support.
-    - Add build, type-check, lint, migration, and `vitest --run` commands without queues, schedulers, resident App Runner workers, microservices, IoT Core, or generic connector infrastructure.
+    - Add build, type-check, lint, migration, and `vitest --run` commands without queues, schedulers, resident web service workers, microservices, IoT Core, or generic connector infrastructure.
     - _Requirements: 12.4, 16.3, 16.4, 18.19_
   - [x] 1.2 Implement executable cloud-baseline smoke checks
-    - Add small commands that verify Supabase PostgreSQL connectivity, Supabase Auth token verification prerequisites, App Runner runtime assumptions, Bedrock model/region access and structured response viability, and private S3 credentials/IAM assumptions.
+    - Add small commands that verify Supabase PostgreSQL connectivity, Supabase Auth token verification prerequisites, web service runtime assumptions, Bedrock model/region access and structured response viability, and private S3 credentials/IAM assumptions.
     - Fail closed with redacted output and record explicit go/no-go findings without building full service integrations yet.
     - _Requirements: 1.4, 16.1-16.8, 17.14_
   - [x] 1.3 Implement the host and local-network baseline probe
@@ -37,6 +37,10 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Consume the probe results and select one validated Observation path plus one independently observable bounded action path; allow Roomba, Tapo, smart-device, or disclosed borrowed-capability combinations.
     - Promote only the selected viable paths into narrow adapter modules. If no pair is viable, keep fake input enabled and record the real-device slice as Incomplete rather than simulating success.
     - _Requirements: 2.5-2.7, 5.5, 5.9, 11.2, 12.1, 12.5_
+  - [ ] 1.8 Run the probes on the real devices and tighten what counts as proof
+    - Run `packages/hardware-probes/scripts/roomba_usb_check.py` on the Pi to learn whether the USB port accepts Open Interface commands. Then run Roomba telemetry, the Tapo frame capture, and the supervised bounded command with real configuration, and commit the sanitized manifests. Tasks 1.4 to 1.6 built the probes, but every recorded finding is still `attempted: false`.
+    - Require the command check to demonstrate that the robot stopped, using telemetry or direct observation. Show the borrowed-capability disclosure only when a Mate actually borrows another device.
+    - _Requirements: 2.1-2.4, 2.8, 12.1_
 
 - [x] 2. Build the minimal tenant, identity, and forced-RLS foundation
   - [x] 2.1 Write the initial compact PostgreSQL migrations and hackathon seed
@@ -103,10 +107,10 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Never upgrade a capability based only on connectivity or replace genuine evidence with generated data.
     - _Requirements: 2.5-2.7, 5.9, 5.10, 13.8_
 
-- [x] 6. Add browser-independent checkpoint driving with short external-call transactions
+- [ ] 6. Add browser-independent checkpoint driving with short external-call transactions
   - [x] 6.1 Implement the minimal Investigation and Processing Checkpoint state machine
     - Create an Investigation and open Case History from a qualifying Observation, persist one pending step and expected version at a time, and model durable Waiting For Approval, Completed, and Incomplete outcomes.
-    - Keep resumable progress in PostgreSQL rather than browser state, App Runner process memory, or a resident worker.
+    - Keep resumable progress in PostgreSQL rather than browser state, web service process memory, or a resident worker.
     - _Requirements: 5.7, 10.3, 16.4, 16.15, 18.2, 18.3, 18.11, 18.15, 18.17-18.19_
   - [x] 6.2 Implement the snapshot-infer-compare-and-swap pattern
     - Open a short contextual transaction to authorize the principal and load a frozen inference input snapshot, evidence IDs, effect identity, and checkpoint version; commit and close it before calling Bedrock.
@@ -126,39 +130,59 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Advance the checkpoint concurrently, then prove the delayed stale response fails compare-and-swap and cannot overwrite or duplicate newer work.
     - _Requirements: 10.6-10.8, 18.13, 18.16, 18.20, 18.22_
   - [x] 6.6 Add a practical gateway restart and duplicate-delivery integration test
-    - Cover offline spooling, equivalent replay, lost API response after commit, gateway restart, and reconstruction from PostgreSQL without an open browser or App Runner background loop.
+    - Cover offline spooling, equivalent replay, lost API response after commit, gateway restart, and reconstruction from PostgreSQL without an open browser or web service background loop.
     - Verify the committed checkpoint prefix and character effects are not duplicated.
     - _Requirements: 10.5, 18.11-18.13, 18.18-18.20_
+  - [ ] 6.7 Connect one thin real path over HTTP
+    - Wire the server to PostgreSQL, authentication, Bedrock, and the bounded coordinator, requiring an explicit local flag for fixture mode. Add a runnable gateway process with an HTTP client, gateway token issuance, seeded Provider and capability records, and a route that starts an Investigation from a qualifying Observation.
+    - Show the result in Mission Control from PostgreSQL through Supabase sign-in and ordinary polling, then remove the in-memory path. Target: a real Observation reaches both Mates and appears in the hosted UI by November 15.
+    - _Requirements: 5.1-5.3, 10.5, 16.1-16.5, 18.1-18.4, 18.19_
+  - [ ] 6.8 Add the reply turn and decision rule
+    - Add one bounded reply turn and the `make_decision` step, requiring a physical proposal to address the other Mate's cited challenge when they disagree. Send Visual Evidence as image bytes and label any description of it as interpretation or speculation.
+    - Persist bounded retry state so a repeatedly failing model step reaches Incomplete, and let one stuck Investigation not block others during pending-work recovery.
+    - _Requirements: 4.14, 5.4, 5.9, 5.11-5.13, 8.10, 18.10, 18.11_
+  - [ ] 6.9 Develop character voice and a provider-valid schema
+    - Align the seeded profiles and continuity with `.kiro/steering/dead-reckoning-world.md`, including each Mate's worldview and voice. Write profile-driven voice guidance and use a non-zero temperature for narrative turns. Review output by hand against a small fixed set of Observations.
+    - Restrict the Bedrock schema to its supported subset, keep the removed constraints in application validation, set a 120-second model timeout, and make the smoke check send the production schema.
+    - _Requirements: 3.2, 3.4, 3.7, 8.4, 16.10_
 
 - [ ] 7. Add one exactly approved bounded physical action
   - [x] 7.1 Implement the minimal capability, Permission, and Action Record policy
     - Require the selected physical Installed Device, exact Available capability, same-scope Mate/Provider/Environment, explicit Permission, schema-valid parameters, hard limits, stopping condition, purpose, and intended observable result.
     - Persist a concise proposal and blocked reason without exposing private Provider configuration.
     - _Requirements: 2.5, 5.5, 6.1, 6.4, 6.7, 10.4, 11.4, 19.10, 19.11_
-  - [ ] 7.2 Implement exact Human Approval and rejection endpoints
-    - Verify an active Administrator or Operator Membership in the action scope and bind approval to canonical Provider, capability, parameters, stopping condition, intended result, expiry, and one execution.
-    - Reject absent, changed, expired, over-bound, wrong-scope, or consumed approval before any command can be claimed.
+  - [-] 7.2 Implement exact Human Approval and rejection endpoints
+    - Add simple approve and reject endpoints for capabilities set to Ask, verifying an active Administrator or Operator Membership and storing the decision with the action's bounds, expiry, and one execution.
+    - Refuse a claim when approval is absent, expired, already used, or the action changed. No canonical hashing is needed.
     - _Requirements: 6.1-6.4, 6.6, 6.8, 18.7, 18.8_
   - [ ] 7.3 Implement atomic command claim without spanning network or device I/O
     - Use one short contextual compare-and-swap transaction to authorize and persist a one-time server claim, then commit and close before returning the bounded command to the gateway.
     - Never hold a PostgreSQL transaction or row lock while waiting on gateway polling, network delivery, device response, or physical execution; resume uncertain/transmitted commands with observation instead of retransmission.
     - _Requirements: 6.5, 6.6, 7.6, 7.7, 18.14, 18.21_
   - [ ] 7.4 Implement the gateway command ledger and selected physical adapter execution
-    - Persist command ID, bounds hash, local allowlist decision, and pre-execution marker before device I/O; apply local limits that may narrow but never broaden server approval.
+    - Persist the command ID and a pre-execution marker before device I/O, and enforce a hard time limit on the action at the gateway.
     - Perform physical-device I/O outside every PostgreSQL transaction, execute a command ID at most once, and spool the sanitized response or uncertainty after the call returns.
-    - _Requirements: 6.4-6.6, 7.1, 7.2, 7.6, 7.7, 18.14, 18.21_
-  - [ ] 7.5 Add the focused approval-binding and single-execution safety test
-    - Use a fake device to exercise wrong Mate/Provider/scope, unavailable capability, missing Permission, changed parameters, expired/rejected approval, bounds mismatch, concurrent claim, lost response, and gateway restart.
-    - Prove device I/O occurs at most once and only for the exact approved combination, with no transaction or row lock held during delayed fake device I/O.
-    - _Requirements: 2.5, 6.2-6.6, 6.8, 18.7, 18.8, 18.14, 18.21, 19.10, 19.11_
+    - On restart with a started command and no durable result, attempt one Safe Stop before other work for that device, record the result, and tell the operator to use the physical controls if it is unconfirmed.
+    - _Requirements: 6.4-6.6, 6.9, 6.10, 7.1, 7.2, 7.6, 7.7, 18.14, 18.21_
+  - [ ] 7.5 Add the focused single-execution safety test
+    - Use a fake device to exercise a concurrent claim, a lost response, and gateway restart with one Safe Stop, plus an Ask action with no approval and an unavailable capability.
+    - Prove device I/O occurs at most once per command, with no transaction or row lock held during delayed fake device I/O.
+    - _Requirements: 2.5, 6.3, 6.6, 6.9, 18.14, 18.21_
   - [ ] 7.6 Implement the minimal approval sheet and action timeline
     - Display the requesting Mate, Provider, capability status/limitations, Permission, purpose, parameters, stopping condition, intended result, expiry, one-execution limit, approval status, claim, and blocked/unavailable reason.
     - Keep command transmission, device response, post-action Observation, and outcome as visibly separate stages.
     - _Requirements: 2.6, 6.1, 9.5-9.8_
+  - [ ] 7.7 Add the per-capability Autonomy Setting
+    - Store Ask or Auto on each physical capability, defaulting to Ask, and allow Auto only for an Available capability tested on the exact device. Let Auto proposals move from deciding to command-ready, which the checkpoint transition table currently forbids.
+    - Expose smart door locks as read-only state with no unlock action. Show each setting in Mission Control.
+    - _Requirements: 6.11-6.14_
+  - [ ] 7.8 Add the approval alert
+    - After Waiting For Approval commits, attempt one email or push notification containing only a link to Mission Control. Make the approval sheet usable at phone width.
+    - _Requirements: 9.11, 18.23, 18.24_
 
 - [ ] 8. Observe the result and complete the compelling vertical slice
   - [ ] 8.1 Implement post-action Observation ingest and the pure outcome classifier
-    - Ingest independently sourced post-action evidence through the normalized Observation boundary after network/device calls have completed.
+    - Ingest post-action evidence, preferring a different source than the commanded device, through the normalized Observation boundary after network/device calls have completed.
     - Return Successful only for sufficient matching evidence, Failed only for sufficient contradictory evidence, and Inconclusive for missing, stale, ambiguous, or insufficient evidence.
     - _Requirements: 7.1-7.7, 18.14_
   - [ ] 8.2 Add the focused acknowledgment-versus-outcome safety test
@@ -170,9 +194,12 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Persist exactly one qualitative Memory Decision per participant, create a Memory only for `create_memory`, and atomically finalize completed or incomplete Case History, continuity, Investigation, and checkpoint state in a short transaction.
     - _Requirements: 4.1-4.14, 5.6-5.10, 10.3, 10.6-10.8, 18.5, 18.6, 18.13, 18.17_
   - [ ] 8.4 Wire the fake-backed and selected-hardware vertical-slice runners
-    - Exercise genuine Observation, separate Mate turns, disagreement/decision, Waiting For Approval, exact approval, one command attempt, independent result Observation, honest outcome, Case History, both Memory Decisions, and at least one grounded continuity outcome.
+    - Exercise genuine Observation, separate Mate turns, disagreement/decision, the action's Ask or Auto path, one command attempt, result Observation, honest outcome, Case History, both Memory Decisions, and at least one grounded continuity outcome.
     - Preserve the same workflow with deterministic fakes; when selected hardware becomes unavailable, disclose fallback or finalize Incomplete instead of simulating success.
     - _Requirements: 5.1-5.10, 12.1-12.3, 13.1-13.8, 16.15, 18.1-18.9_
+  - [ ] 8.5 Run at home and build real history
+    - Keep the gateway running at home so genuine Investigations accumulate, and capture one later Investigation on a separate day that visibly uses a Memory from an earlier one. This cannot be recreated in the final days.
+    - _Requirements: 4.5, 9.4, 12.7, 13.3_
 
 - [ ] 9. Checkpoint - Ensure the vertical slice works end to end
   - Ensure all tests pass, ask the user if questions arise.
@@ -182,11 +209,12 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Add evidence/media metadata, embodiments, external-source subtype, remaining ownership columns, immutable factual-record guards, and compact validated Investigation/continuity aggregates only where the working flow uses them.
     - Enforce matching Organization and applicable Environment across Observations, evidence/media, permissions, embodiments, investigations, checkpoints, and actions.
     - _Requirements: 1.1-1.3, 10.3, 17.5-17.9, 17.16-17.18, 19.1-19.6_
-  - [ ] 10.2 Extend the focused RLS integration matrix to all implemented tenant tables
+  - [ ]* 10.2 Extend the focused RLS integration matrix to all implemented tenant tables
     - Reuse the existing pooled-context test across the completed schema and verify unauthorized reads, writes, ownership changes, deletes, and references fail atomically for all three principal types.
     - Keep this suite focused on database-boundary isolation rather than broad generated application combinations.
     - _Requirements: 17.10-17.17, 17.20-17.24_
-  - [ ] 10.3 Implement private S3 evidence-media flows with no transaction spanning transfer
+  - [ ] 10.3 Implement private S3 evidence-media flows with no transaction spanning transfer (moved earlier)
+    - Add only the media metadata table this flow needs. This runs before the vertical slice because the Tapo capability cannot be marked Available without evidence upload, and the Mates need the frames.
     - In one short contextual transaction, authorize and create server-keyed pending metadata, then commit before issuing or using a short-lived constrained presigned transfer.
     - After S3 transfer completes outside PostgreSQL, use a new short contextual transaction to verify/finalize metadata; retain explicit unavailable-artifact state and never expose bucket listing, object keys, credentials, or signed URLs in model/public/log projections.
     - _Requirements: 1.4, 9.8, 9.9, 10.3, 16.7, 17.6_
@@ -200,42 +228,56 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Add Society Home, current embodiments, goals, salient beliefs, relationships, recent Memories, active Investigation, prior-Memory influence, unavailable states, action timeline, and completed/incomplete/routine Case History views.
     - Use semantic text labels rather than color alone and restore all views from persisted API projections after restart.
     - _Requirements: 3.7, 3.8, 8.5-8.8, 9.1-9.10, 10.5_
-  - [ ] 11.2 Implement the Release Gate evaluator and optional-scope guard
-    - Require the genuine physical Observation, separate Mate participation, approved bounded action, cited Observed Outcome, persisted/restorable Case History, one Memory Decision per Mate, and at least one grounded Memory, Belief, Goal, or Relationship outcome.
-    - Block optional devices/integrations before the gate while permitting honest `no_memory` decisions when another meaningful continuity outcome exists.
-    - _Requirements: 12.1-12.6_
-  - [ ] 11.3 Add one-service App Runner deployment and managed-service smoke automation
-    - Package Mission Control and Fastify API as one App Runner service using non-bypass PostgreSQL runtime credentials and least-privilege workload permissions for Bedrock and the private S3 evidence prefix.
+  - [ ] 11.2 Write the Release Gate checklist
+    - Keep a reviewed written checklist rather than executable evaluation: genuine physical Observation, separate Mate participation, approved bounded action, cited Observed Outcome, persisted and restorable Case History, one Memory Decision per Mate, at least one grounded continuity outcome, and two Investigations on separate days.
+    - Record the scope test for new work: it must appear in the video, protect physical safety or honesty, or be needed for judge access. Honest `no_memory` decisions remain valid when another meaningful continuity outcome exists.
+    - _Requirements: 12.1-12.8_
+  - [-] 11.3 Add the ECS Express Mode deployment and managed-service smoke automation
+    - Package Mission Control and the Fastify API as one container in ECR, deployed on ECS Express Mode in `us-east-1` within the existing AWS account under its own IAM deployment role and task role, with resources named and tagged `Project=animates` and a budget alert on that tag. Do not touch faxi's resources. Use non-bypass PostgreSQL runtime credentials and least-privilege workload permissions for Bedrock and the private S3 evidence prefix. Rename the App Runner references in the README, `.env.example`, and cloud-baseline checks.
+    - Done: `Dockerfile`, `infra/aws/bootstrap.sh` (bucket, ECR, log group, `animates/web` secret, execution/infrastructure/task roles, cluster), `infra/aws/deploy.sh`, Mission Control served by the API, App Runner references renamed. Remaining: a Supabase project and its values in the `animates/web` secret wired into the service, the budget alert, and the smoke checks below.
     - Verify bounded request behavior, restart restoration, Supabase Auth, contextual transactions, Bedrock validation, and private media flow without resident workers, queues, schedulers, or process-memory progress.
     - _Requirements: 10.5, 16.1-16.8, 18.12, 18.18, 18.19_
   - [ ] 11.4 Add the final practical browserless restart smoke scenario
     - Run the gateway-driven working slice with the browser closed, restart the gateway and replace the web/API process at safe boundaries, and verify PostgreSQL restores checkpoints, Mates, continuity, Memory Decisions, and Case History.
-    - Verify an uncertain physical command is never repeated and remains Inconclusive until independent evidence supports another result.
+    - Verify an uncertain physical command is never repeated and remains Inconclusive until evidence supports another result.
     - _Requirements: 3.6, 5.9, 5.10, 10.5-10.8, 12.2, 18.10-18.22_
+  - [ ] 11.5 Provide judge access without household hardware
+    - Provide a read-only Observer login to a persisted genuine Case History and keep the hosted service available through January 29, 2027. Document this in the private Devpost instructions.
+    - _Requirements: 14.4, 14.5, 14.14_
 
 - [ ] 12. Add lean extensibility and submission evidence support
   - [ ] 12.1 Implement the configured External Source extensibility proof
-    - Add one non-device Provider subtype, explicit read Permission, and example normalized Observation through seed/test configuration without a live connector, write method, marketplace, or generic plugin framework.
+    - Add one non-device Provider subtype, explicit read Permission, and example normalized earthquake or fire alert Observation for the Yamanakako cottage through seed/test configuration without a live connector, write method, marketplace, or generic plugin framework.
     - Verify existing Mate IDs, Device Models, Installed Devices, histories, ownership, and Provider-kind distinctions remain unchanged.
     - _Requirements: 11.1-11.6, 16.12-16.14, 19.2, 19.3, 19.9, 19.10, 19.13, 19.14_
   - [ ] 12.2 Implement the Kiro Usage Record and redacted demo-evidence export
-    - Capture each used capability, development activity, artifact/code/test/verification reference, observed effect, claim link, and explored-but-excluded reason.
+    - Keep the record as a short Markdown document rather than a schema: each used capability, development activity, artifact/code/test/verification reference, observed effect, claim link, and explored-but-excluded reason.
     - Export reviewable evidence for the real Observation, separate character turns, approval/bounds, command-versus-outcome distinction, Case History, Memory Decisions, meaningful continuity, and disclosed fallback without private data.
     - _Requirements: 13.1-13.8, 13.11, 15.1-15.6_
-  - [ ] 12.3 Implement a small machine-readable submission manifest checker
-    - Check required repository paths including `.kiro`, license/setup fields, category and bonus declarations, URL/video-duration fields, third-party and pre-existing-work disclosures, access notes, English materials, and a dated live-rules review marker.
-    - Report missing evidence without claiming that publication, rights, eligibility, credentials, live rules, or hardware access were automatically verified.
+  - [ ] 12.3 Write the submission checklist
+    - Keep a reviewed written checklist covering the public repository, `.kiro`, license, setup and operating instructions, category and bonus declarations, URL and video duration, third-party names and marks in the video, third-party and pre-existing-work disclosures, access notes, English materials, and a dated live-rules review.
+    - Do not claim that publication, rights, eligibility, credentials, live rules, or hardware access were automatically verified.
     - _Requirements: 13.9, 13.10, 14.1-14.13_
+  - [ ] 12.4 Add the Kiro steering and hooks actually used
+    - Keep the steering documents in use and add agent hooks that run the database-backed tests and check capability claims. Use Kiro Crew where it genuinely helps development, and only claim what was actually used, so the write-up reports real effects.
+    - _Requirements: 15.1-15.3, 15.6, 15.7_
+  - [ ] 12.6 Add the Cottage Guardian historical replay
+    - After the main physical loop works, supply one labeled real historical alert through a small External Source adapter and let the Investigation start rule accept it. Run the existing checkpoint steps without a physical action, using a plain-spoken seeded Mate identity.
+    - Show a plain report of the event, read-only evidence, and unknowns, labeled as a replay, with no structural-safety or emergency conclusion. Cut this first if time runs short.
+    - _Requirements: 19.3, 19.13, 20.1-20.7_
+  - [ ] 12.5 Present the future without building it
+    - Add the README table with Built, Designed for, and Vision columns, a one-paragraph audience and problem statement, and one architecture diagram. Plan the closing 15 seconds of the video around more devices, external signals, and characters that move between homes.
+    - _Requirements: 11.5, 13.11, 13.12_
 
 - [ ] 13. Add optional post-slice hardening
-  - [ ] 13.1 Add broader continuity, persistence, and checkpoint combination tests
-    - Expand deterministic/generated coverage for routine and no-change cases, invalid model proposals, commit failures, many participant/citation combinations, App Runner replacement timing, and restart boundaries.
+  - [ ]* 13.1 Add broader continuity, persistence, and checkpoint combination tests
+    - Expand deterministic/generated coverage for routine and no-change cases, invalid model proposals, commit failures, many participant/citation combinations, web service replacement timing, and restart boundaries.
     - Keep physical hardware and paid model calls out of generated tests.
     - _Requirements: 4.6-4.14, 5.7-5.10, 10.5-10.8, 18.10-18.22_
-  - [ ] 13.2 Add broader UI, adapter-substitution, and accessibility regression tests
+  - [ ]* 13.2 Add broader UI, adapter-substitution, and accessibility regression tests
     - Cover keyboard/focus behavior, reduced motion, grayscale distinction, missing-data combinations, Provider/model adapter substitution, and safe projections across less common states.
     - _Requirements: 1.6-1.8, 3.6-3.8, 8.5-8.9, 9.1-9.10, 16.11-16.14_
-  - [ ] 13.3 Add comprehensive clean-checkout and submission-validator CI
+  - [ ]* 13.3 Add comprehensive clean-checkout and submission-validator CI
     - Run install, migration, build, type-check, full single-run tests, tracked-file checks, secret/private-canary scans, and submission-manifest validation from a clean checkout.
     - Keep actual video recording, publication, Devpost submission, credential entry, rights decisions, and live-rules review as human release activities.
     - _Requirements: 14.3-14.13, 15.2, 15.5_
@@ -248,9 +290,11 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
 - The implementation language is TypeScript, as specified by the approved design.
 - Hardware truth starts in the first execution wave. Narrow probes produce fast Capability Manifest decisions; only the selected validated Observation and action paths become focused adapters.
 - PostgreSQL transactions remain short. No transaction or row lock spans Bedrock inference, S3 transfer, gateway/network waiting, or physical-device I/O. Frozen snapshots, idempotency identities, expected versions, and compare-and-swap updates protect external-call results.
-- Safety-critical tests are required rather than optional: pooled RLS/context isolation, delayed/stale inference protection, exact approval and single execution, and outcome classification independent of command acknowledgment.
+- Safety-critical tests are required rather than optional: pooled RLS/context isolation, delayed/stale inference protection, single execution, and outcome classification independent of command acknowledgment.
 - Tasks marked with `*` are optional hardening after the working vertical slice. Early development uses deterministic fakes, smoke tests, practical integration tests, and supervised hardware verification instead of a large property-based suite.
-- The plan keeps one App Runner web/API service, Supabase PostgreSQL/Auth, Bedrock, private S3, and one outbound local gateway. It does not add queues, microservices, schedulers, IoT Core, Edge Functions, invitations, billing, tenant-administration UI, or generalized connectors.
+- The plan keeps one web/API container on ECS Express Mode, Supabase PostgreSQL/Auth, Bedrock, private S3, and one outbound local gateway. It does not add queues, microservices, schedulers, IoT Core, Edge Functions, invitations, billing, tenant-administration UI, or generalized connectors.
+- The submission deadline is December 4, 2:00 p.m. PT (December 5, 7:00 a.m. in Tokyo), and any Kiro credit request is due by December 1 at noon PT. Building is fast; plan around hardware testing and iteration, not estimated build time. Move the camera and Roomba to the cottage once the thin real path works at home.
+- New work must appear in the video, protect physical safety or honesty, or be needed for judge access. Anything else is deferred.
 - Human eligibility checks, rights decisions, device supervision, video recording, public posting, credential entry, and final live-rules review are not coding tasks and remain outside this task list.
 
 ## Task Dependency Graph
@@ -268,18 +312,22 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     { "id": 7, "tasks": ["6.2", "6.4"] },
     { "id": 8, "tasks": ["6.3", "6.5"] },
     { "id": 9, "tasks": ["6.6", "7.1"] },
-    { "id": 10, "tasks": ["7.2", "7.6"] },
-    { "id": 11, "tasks": ["7.3"] },
-    { "id": 12, "tasks": ["7.4"] },
-    { "id": 13, "tasks": ["7.5", "8.1"] },
-    { "id": 14, "tasks": ["8.2", "8.3"] },
-    { "id": 15, "tasks": ["8.4"] },
-    { "id": 16, "tasks": ["10.1", "11.2"] },
-    { "id": 17, "tasks": ["10.2", "10.3", "11.1"] },
-    { "id": 18, "tasks": ["10.4", "11.3", "12.1"] },
-    { "id": 19, "tasks": ["11.4", "12.2"] },
-    { "id": 20, "tasks": ["12.3", "13.1", "13.2"] },
-    { "id": 21, "tasks": ["13.3"] }
+    { "id": 10, "tasks": ["1.8", "12.4"] },
+    { "id": 11, "tasks": ["6.7"] },
+    { "id": 12, "tasks": ["10.3", "11.3"] },
+    { "id": 13, "tasks": ["6.8", "6.9", "7.7"] },
+    { "id": 14, "tasks": ["7.2", "7.6"] },
+    { "id": 15, "tasks": ["7.3", "7.8"] },
+    { "id": 16, "tasks": ["7.4"] },
+    { "id": 17, "tasks": ["7.5", "8.1"] },
+    { "id": 18, "tasks": ["8.2", "8.3"] },
+    { "id": 19, "tasks": ["8.4"] },
+    { "id": 20, "tasks": ["8.5", "10.1", "11.2"] },
+    { "id": 21, "tasks": ["10.4", "11.1", "11.5"] },
+    { "id": 22, "tasks": ["11.4", "12.1", "12.2"] },
+    { "id": 23, "tasks": ["12.3", "12.5", "12.6"] },
+    { "id": 24, "tasks": ["10.2", "13.1", "13.2"] },
+    { "id": 25, "tasks": ["13.3"] }
   ]
 }
 ```
