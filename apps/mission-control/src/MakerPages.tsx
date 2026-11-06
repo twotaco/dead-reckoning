@@ -14,7 +14,15 @@ export type MemberWorld = Readonly<{
 }>;
 
 export type MemberWorldView = WorldView & Readonly<{
-  world: Readonly<{ id: string; role: MemberWorld["role"]; canEdit: boolean; themePrompt: string | null }>;
+  world: Readonly<{
+    id: string;
+    role: MemberWorld["role"];
+    canEdit: boolean;
+    canSpeak: boolean;
+    themePrompt: string | null;
+    scenario: string;
+    heartbeatMinutes: number | null;
+  }>;
 }>;
 
 type Navigate = (to: Route) => (event: MouseEvent<HTMLAnchorElement>) => void;
@@ -205,6 +213,7 @@ export function OwnedWorld({ session, navigate, environmentId }: Readonly<{
       <SmallWorld
         world={view}
         episodes={<EpisodeReview environmentId={environmentId} canReview={view.world.role !== "observer"} />}
+        speak={view.world.canSpeak ? <SpeakBox environmentId={environmentId} onSpoken={setView} /> : undefined}
       />
       {view.world.canEdit && (
         <SkinDesigner
@@ -322,12 +331,133 @@ export function SkinDesigner({ view, preview, onPreview, onSaved, environmentId 
   );
 }
 
+/** A member speaks in the Channel; the Mates answer through the worker, so the page checks back a few times. */
+function SpeakBox({ environmentId, onSpoken }: Readonly<{ environmentId: string; onSpoken: (view: MemberWorldView) => void }>) {
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string>();
+  const [waiting, setWaiting] = useState(false);
+  const url = `/api/worlds/${environmentId}`;
+
+  async function send() {
+    setSending(true);
+    setError(undefined);
+    try {
+      onSpoken(await apiRequest<MemberWorldView>(`${url}/channel`, { method: "POST", body: { text } }));
+      setText("");
+      setWaiting(true);
+      for (const delay of [6_000, 15_000, 30_000, 60_000]) {
+        window.setTimeout(() => {
+          void apiRequest<MemberWorldView>(url).then(onSpoken, () => undefined);
+          if (delay === 60_000) setWaiting(false);
+        }, delay);
+      }
+    } catch (failure) {
+      setError(messageOf(failure));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <form className="speak-form" onSubmit={(event) => { event.preventDefault(); void send(); }}>
+      <label className="visually-hidden" htmlFor="speak-text">Say something to the World</label>
+      <textarea id="speak-text" required maxLength={1000} value={text} placeholder="Say something. Name a Mate to ask them directly."
+        onChange={(event) => setText(event.target.value)} />
+      <button type="submit" disabled={sending || text.trim() === ""}>{sending ? "Sending…" : "Say it"}</button>
+      {waiting && <span className="muted" role="status">The Mates are thinking…</span>}
+      {error !== undefined && <p className="form-error" role="alert">{error}</p>}
+    </form>
+  );
+}
+
+const HEARTBEATS: readonly Readonly<{ label: string; minutes: number | null }>[] = [
+  { label: "Off", minutes: null },
+  { label: "Every 15 minutes", minutes: 15 },
+  { label: "Every 30 minutes", minutes: 30 },
+  { label: "Every hour", minutes: 60 },
+  { label: "Every 3 hours", minutes: 180 },
+];
+
+/** The Director runs the World's Scenario: who speaks next, and what happens on each Heartbeat. */
+function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldView; change: Change }>) {
+  const [scenario, setScenario] = useState(view.world.scenario);
+  const [minutes, setMinutes] = useState<number | null>(view.world.heartbeatMinutes);
+  return (
+    <form className="setup-form" onSubmit={(event) => {
+      event.preventDefault();
+      void change("/director", "PUT", { scenario, heartbeatMinutes: minutes });
+    }}>
+      <h3>Director</h3>
+      <p className="muted">
+        The Director is this world's game master. It never speaks as a character. It picks who answers in the channel,
+        and on each heartbeat it checks the world against your scenario and decides whether anything needs doing.
+      </p>
+      <label htmlFor="director-scenario">Scenario</label>
+      <textarea id="director-scenario" maxLength={2000} value={scenario}
+        placeholder="Keep the house safe: check the sensors and send someone to look when something seems wrong."
+        onChange={(event) => setScenario(event.target.value)} />
+      <label htmlFor="director-heartbeat">Heartbeat</label>
+      <select id="director-heartbeat" value={minutes === null ? "" : String(minutes)}
+        onChange={(event) => setMinutes(event.target.value === "" ? null : Number(event.target.value))}>
+        {HEARTBEATS.map((option) => (
+          <option key={option.label} value={option.minutes === null ? "" : String(option.minutes)}>{option.label}</option>
+        ))}
+      </select>
+      <button type="submit">Save director</button>
+    </form>
+  );
+}
+
+type MateDraft = { name: string; identitySummary: string; traits: string };
+const EMPTY_MATE: MateDraft = { name: "", identitySummary: "", traits: "" };
+
+function mateBody(draft: MateDraft, deviceId: string | null) {
+  return {
+    name: draft.name,
+    identitySummary: draft.identitySummary,
+    traits: draft.traits.split(",").map((trait) => trait.trim()).filter(Boolean),
+    deviceId,
+  };
+}
+
+/**
+ * Owner setup in two steps: register a device (choosing its parts from the
+ * registry), then put a Mate in it or leave it as a shared tool.
+ */
 export function WorldSetup({ view, change, error }: Readonly<{ view: MemberWorldView; change: Change; error?: string | undefined }>) {
   const { smallWorld } = view;
   const [details, setDetails] = useState({ name: smallWorld.name, description: smallWorld.description });
-  const [mate, setMate] = useState({ name: "", identitySummary: "", traits: "", embodimentLabel: "" });
-  const [device, setDevice] = useState({ model: view.registry[0]?.id ?? "", alias: "", placement: "" });
-  const granted = new Set(smallWorld.grants.map((grant) => `${grant.mateId}|${grant.deviceId}|${grant.capability}`));
+  const [device, setDevice] = useState({ model: view.registry[0]?.id ?? "", parts: [] as string[], alias: "", placement: "" });
+  const [newMateFor, setNewMateFor] = useState<string | null>();
+  const [mate, setMate] = useState<MateDraft>(EMPTY_MATE);
+  const waiting = smallWorld.mates.filter((item) => item.bodyDeviceId === null);
+  const mateNames = new Map(smallWorld.mates.map((item) => [item.id, item.name]));
+
+  const mateForm = (deviceId: string | null) => (
+    <form className="setup-form mate-form" onSubmit={async (event) => {
+      event.preventDefault();
+      if (await change("/mates", "POST", mateBody(mate, deviceId))) {
+        setMate(EMPTY_MATE);
+        setNewMateFor(undefined);
+      }
+    }}>
+      <label htmlFor="mate-name">Name</label>
+      <input id="mate-name" required maxLength={40} value={mate.name}
+        onChange={(event) => setMate({ ...mate, name: event.target.value })} />
+      <label htmlFor="mate-identity">Who they are</label>
+      <textarea id="mate-identity" required maxLength={300} value={mate.identitySummary}
+        placeholder="A fussy perfectionist who watches the printer and narrates every layer."
+        onChange={(event) => setMate({ ...mate, identitySummary: event.target.value })} />
+      <label htmlFor="mate-traits">Traits, separated by commas</label>
+      <input id="mate-traits" value={mate.traits} placeholder="meticulous, dramatic"
+        onChange={(event) => setMate({ ...mate, traits: event.target.value })} />
+      <div className="episode-review-buttons">
+        <button type="submit">{deviceId === null ? "Add Mate" : "Put this Mate in it"}</button>
+        <button type="button" className="secondary" onClick={() => { setNewMateFor(undefined); setMate(EMPTY_MATE); }}>Cancel</button>
+      </div>
+    </form>
+  );
 
   return (
     <section aria-labelledby="setup-title" className="setup">
@@ -346,96 +476,97 @@ export function WorldSetup({ view, change, error }: Readonly<{ view: MemberWorld
           <button type="submit">Save details</button>
         </form>
 
-        <form className="setup-form" onSubmit={async (event) => {
-          event.preventDefault();
-          const ok = await change("/mates", "POST", {
-            ...mate,
-            traits: mate.traits.split(",").map((trait) => trait.trim()).filter(Boolean),
-          });
-          if (ok) setMate({ name: "", identitySummary: "", traits: "", embodimentLabel: "" });
-        }}>
-          <h3>Add a Mate</h3>
-          <label htmlFor="mate-name">Name</label>
-          <input id="mate-name" required maxLength={40} value={mate.name}
-            onChange={(event) => setMate({ ...mate, name: event.target.value })} />
-          <label htmlFor="mate-identity">Who they are</label>
-          <textarea id="mate-identity" required maxLength={300} value={mate.identitySummary}
-            placeholder="A fussy perfectionist who watches the printer and narrates every layer."
-            onChange={(event) => setMate({ ...mate, identitySummary: event.target.value })} />
-          <label htmlFor="mate-traits">Traits, separated by commas</label>
-          <input id="mate-traits" value={mate.traits} placeholder="meticulous, dramatic"
-            onChange={(event) => setMate({ ...mate, traits: event.target.value })} />
-          <label htmlFor="mate-body">Body (optional)</label>
-          <input id="mate-body" maxLength={60} value={mate.embodimentLabel} placeholder="The bench webcam"
-            onChange={(event) => setMate({ ...mate, embodimentLabel: event.target.value })} />
-          <button type="submit">Add Mate</button>
-        </form>
+        <DirectorSettings view={view} change={change} />
 
         <form className="setup-form" onSubmit={async (event) => {
           event.preventDefault();
           const ok = await change("/devices", "POST", device);
-          if (ok) setDevice({ ...device, alias: "", placement: "" });
+          if (ok) setDevice({ ...device, parts: [], alias: "", placement: "" });
         }}>
-          <h3>Add a device</h3>
-          <label htmlFor="device-model">Model, from the registry</label>
+          <h3>1. Register a device</h3>
+          <label htmlFor="device-model">What it is, from the registry</label>
           <select id="device-model" value={device.model} onChange={(event) => setDevice({ ...device, model: event.target.value })}>
             {view.registry.map((model) => (
               <option key={model.id} value={model.id}>{model.manufacturer} {model.model}</option>
             ))}
           </select>
+          <details className="device-parts">
+            <summary>Built from more than one part?</summary>
+            <p className="muted">A robot with a Raspberry Pi and camera riding on it is one device. Tick the other parts.</p>
+            {view.registry.filter((model) => model.id !== device.model).map((model) => (
+              <label className="check-row" key={model.id}>
+                <input type="checkbox" checked={device.parts.includes(model.id)}
+                  onChange={(event) => setDevice({
+                    ...device,
+                    parts: event.target.checked ? [...device.parts, model.id] : device.parts.filter((id) => id !== model.id),
+                  })} />
+                {model.manufacturer} {model.model}
+              </label>
+            ))}
+          </details>
           <label htmlFor="device-alias">Name in this world</label>
-          <input id="device-alias" required maxLength={60} value={device.alias} placeholder="Bench cam"
+          <input id="device-alias" required maxLength={60} value={device.alias} placeholder="Bench robot"
             onChange={(event) => setDevice({ ...device, alias: event.target.value })} />
           <label htmlFor="device-placement">Where it is</label>
-          <input id="device-placement" maxLength={120} value={device.placement} placeholder="Over the workbench"
+          <input id="device-placement" maxLength={120} value={device.placement} placeholder="On the workbench"
             onChange={(event) => setDevice({ ...device, placement: event.target.value })} />
-          <button type="submit">Add device</button>
-          <p className="muted">New devices show as not connected until a gateway reports from them.</p>
+          <button type="submit">Register device</button>
+          <p className="muted">New devices show as not connected until they report.</p>
         </form>
       </div>
 
-      <h3>Who can use what</h3>
-      {smallWorld.devices.length === 0 || smallWorld.mates.length === 0 ? (
-        <p className="empty-state">Add at least one Mate and one device, then choose what each Mate may use.</p>
+      <h3>2. Put a Mate in a device</h3>
+      <p className="muted">A device with a Mate comes alive as a character that senses only through it. A device without one is a shared tool every Mate can read.</p>
+      {smallWorld.devices.length === 0 ? (
+        <p className="empty-state">Register a device first.</p>
       ) : (
-        <div className="grant-table-wrap">
-          <table className="grant-table">
-            <thead>
-              <tr><th scope="col">Device and capability</th>{smallWorld.mates.map((m) => <th scope="col" key={m.id}>{m.name}</th>)}</tr>
-            </thead>
-            <tbody>
-              {smallWorld.devices.map((item) => item.capabilities.map((capability, index) => (
-                <tr key={`${item.id}-${capability.name}`}>
-                  <th scope="row">
-                    {index === 0 && (
-                      <span className="grant-device">
-                        {item.alias}
-                        <button type="button" className="link-button"
-                          onClick={() => { void change(`/devices/${item.id}`, "DELETE"); }}>Remove</button>
-                      </span>
-                    )}
-                    <span className="muted">{capability.kind === "sense" ? "Sense" : "Action"}: {capability.summary}</span>
-                  </th>
-                  {smallWorld.mates.map((m) => {
-                    const key = `${m.id}|${item.id}|${capability.name}`;
-                    return (
-                      <td key={m.id}>
-                        <input type="checkbox" aria-label={`${m.name} may use ${item.alias}: ${capability.summary}`}
-                          checked={granted.has(key)}
-                          onChange={(event) => {
-                            void change("/grants", "PUT", {
-                              mateId: m.id, providerId: item.id, capabilityName: capability.name, enabled: event.target.checked,
-                            });
-                          }} />
-                      </td>
-                    );
-                  })}
-                </tr>
-              )))}
-            </tbody>
-          </table>
-        </div>
+        <ul className="setup-devices">
+          {smallWorld.devices.map((item) => (
+            <li key={item.id}>
+              <div className="setup-device-head">
+                <div>
+                  <strong>{item.alias}</strong>
+                  <span className="muted"> · {[item.model, ...item.parts].map((part) => `${part.manufacturer} ${part.model}`).join(" + ")}</span>
+                </div>
+                <button type="button" className="link-button"
+                  onClick={() => { void change(`/devices/${item.id}`, "DELETE"); }}>Remove device</button>
+              </div>
+              {item.mateId !== null ? (
+                <p>
+                  This is <strong>{mateNames.get(item.mateId)}</strong>.{" "}
+                  <button type="button" className="link-button"
+                    onClick={() => { void change(`/mates/${item.mateId}/body`, "PUT", { deviceId: null }); }}>Take the Mate out</button>
+                </p>
+              ) : newMateFor === item.id ? (
+                mateForm(item.id)
+              ) : (
+                <div className="setup-device-actions">
+                  <span className="muted">Shared tool, no Mate.</span>
+                  <button type="button" onClick={() => { setNewMateFor(item.id); setMate(EMPTY_MATE); }}>Give it a Mate</button>
+                  {waiting.length > 0 && (
+                    <select aria-label={`Move a waiting Mate into ${item.alias}`} value=""
+                      onChange={(event) => {
+                        if (event.target.value) void change(`/mates/${event.target.value}/body`, "PUT", { deviceId: item.id });
+                      }}>
+                      <option value="">Or move in a waiting Mate…</option>
+                      {waiting.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                    </select>
+                  )}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
       )}
+
+      <h3>Mates waiting for a device</h3>
+      <p className="muted">A Mate without a device can talk with the others but cannot sense or act, until you move it into one.</p>
+      {waiting.length > 0 && (
+        <ul className="chip-list">{waiting.map((m) => <li key={m.id}>{m.name}</li>)}</ul>
+      )}
+      {newMateFor === null
+        ? mateForm(null)
+        : <button type="button" className="secondary-button" onClick={() => { setNewMateFor(null); setMate(EMPTY_MATE); }}>Add a Mate with no device yet</button>}
     </section>
   );
 }

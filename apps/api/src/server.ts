@@ -5,8 +5,9 @@ import { fileURLToPath } from "node:url";
 import fastifyStatic from "@fastify/static";
 import pg from "pg";
 
-import { S3Client } from "@aws-sdk/client-s3";
+import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import {
+  BedrockChannelModel,
   createBedrockCharacterModelFromEnvironment,
   generateBackdropImage,
   generateWorldTheme,
@@ -14,7 +15,7 @@ import {
 } from "@dead-reckoning/application";
 import { createSelectedObservationAdapter } from "@dead-reckoning/environment-gateway";
 import { environmentId, organizationId } from "@dead-reckoning/domain";
-import { PgTenantTransactionRunner } from "@dead-reckoning/postgres";
+import { PgPendingWorkQueue, PgTenantTransactionRunner } from "@dead-reckoning/postgres";
 
 import { createApi } from "./app.js";
 import { PgWorldService, publicViewerFromEnvironment, type WorldService } from "./animates-world.js";
@@ -24,6 +25,8 @@ import { SignedTokenVerifier } from "./auth.js";
 import { PgWorldDirectory, UserWorldsService } from "./user-worlds.js";
 import { episodeServicesFromEnvironment } from "./episodes.js";
 import { S3SkinImageStore } from "./skin-images.js";
+import { PendingWorkWorker } from "./worker.js";
+import { channelWorkHandlers } from "./channel-work.js";
 
 const host = process.env.HOST ?? "0.0.0.0";
 const port = Number.parseInt(process.env.PORT ?? "3000", 10);
@@ -139,9 +142,49 @@ if (existsSync(missionControlDist)) {
   );
 }
 
+// The worker carries every World's unattended work forward from PostgreSQL:
+// routing new Observations, Mate turns, the Director, and each World's Heartbeat.
+const s3 = new S3Client({ region: awsRegion });
+const evidenceBucket = process.env.EVIDENCE_BUCKET;
+const queue = pool ? new PgPendingWorkQueue(pool) : undefined;
+const worker = queue && runner && process.env.ANIMATES_WORKER !== "off"
+  ? new PendingWorkWorker(queue, channelWorkHandlers({
+      runner,
+      model: new BedrockChannelModel({
+        region: awsRegion,
+        mateModelId: process.env.BEDROCK_MODEL_ID ?? "",
+        directorModelId: process.env.DIRECTOR_MODEL_ID ?? process.env.THEME_MODEL_ID ?? "qwen.qwen3-next-80b-a3b",
+      }),
+      ...(evidenceBucket ? {
+        stills: {
+          read: async (objectKey: string) => {
+            const object = await s3.send(new GetObjectCommand({ Bucket: evidenceBucket, Key: objectKey }));
+            return object.Body ? new Uint8Array(await object.Body.transformToByteArray()) : null;
+          },
+        },
+      } : {}),
+      log: (message) => console.log(`[worker] ${message}`),
+    }), {
+      idleTask: () => queue.queueDueHeartbeats(),
+      log: (message) => console.log(`[worker] ${message}`),
+    })
+  : undefined;
+
 try {
   await api.listen({ host, port });
+  worker?.start();
 } catch (error: unknown) {
   api.log.error(error);
   process.exitCode = 1;
+}
+
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  process.once(signal, () => {
+    void (async () => {
+      await worker?.stop();
+      await api.close();
+      await pool?.end();
+      process.exit(0);
+    })();
+  });
 }

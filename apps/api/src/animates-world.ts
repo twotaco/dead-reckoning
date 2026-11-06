@@ -35,20 +35,25 @@ export type WorldView = Readonly<{
       name: string;
       identitySummary: string;
       traits: readonly string[];
-      embodimentLabel: string;
-      deviceIds: readonly string[];
+      /** The device this Mate is, or null while its Body is not connected. */
+      bodyDeviceId: string | null;
     }>[];
     devices: readonly Readonly<{
       id: string;
       alias: string;
       placement: string;
       model: Readonly<{ id: string; manufacturer: string; model: string; category: string; connection: ConnectionType | null }>;
+      /** Further registry parts the device is built from. */
+      parts: readonly Readonly<{ id: string; manufacturer: string; model: string }>[];
+      /** The Mate that is this device, or null for a Shared Tool. */
+      mateId: string | null;
       capabilities: readonly Readonly<{ name: string; kind: Kind; summary: string; status: CapabilityStatus; detail: string }>[];
       /** When the device last sent an Observation, or null if it never has. */
       lastReportedAt: string | null;
     }>[];
     timeline: readonly TimelineEntry[];
-    grants: readonly Readonly<{ mateId: string; deviceId: string; capability: string }>[];
+    /** The World's Channel, oldest first. */
+    channel: readonly ChannelEntry[];
     episodes: readonly PublicEpisode[];
   }>;
   registry: readonly Readonly<{
@@ -64,6 +69,19 @@ export type WorldView = Readonly<{
     /** Capabilities that passed a test on at least one real device. */
     provenCapabilities: number;
   }>[];
+}>;
+
+export type ChannelEntry = Readonly<{
+  id: string;
+  at: string;
+  /** Mate speech, a member, the Director's direction, or a device card. */
+  kind: "mate" | "member" | "director" | "card";
+  speaker: string;
+  mateId: string | null;
+  text: string;
+  addressedTo: readonly string[];
+  wake: "trigger" | "mention" | "member" | "heartbeat" | "director" | "none";
+  showedPicture: boolean;
 }>;
 
 export type PublicEpisode = Readonly<{
@@ -204,9 +222,15 @@ export function projectWorld(snapshot: WorkspaceSnapshot, imagePath: (imageId: s
   const models = new Map(snapshot.registry.map((model) => [model.id, model]));
   const lastReports = new Map(snapshot.deviceReports.map((report) => [report.providerId, report.lastReportedAt]));
   const mateNames = new Map(snapshot.mates.map((mate) => [mate.id, mate.name]));
+  const mateByDevice = new Map(snapshot.mates.flatMap((mate) => (mate.bodyProviderId === null ? [] : [[mate.bodyProviderId, mate.id] as const])));
   const devices = snapshot.devices.map((device) => {
     const model = models.get(device.modelId);
-    const summaries = new Map((model?.capabilities ?? []).map((capability) => [capability.name, capability.summary ?? capability.name]));
+    const parts = device.partModelIds.flatMap((id) => {
+      const part = models.get(id);
+      return part === undefined ? [] : [part];
+    });
+    const summaries = new Map([model, ...parts].flatMap((item) => item?.capabilities ?? [])
+      .map((capability) => [capability.name, capability.summary ?? capability.name]));
     return {
       id: device.providerId,
       alias: device.alias,
@@ -218,6 +242,8 @@ export function projectWorld(snapshot: WorkspaceSnapshot, imagePath: (imageId: s
         category: model?.category ?? "",
         connection: model?.connectionType ?? null,
       },
+      parts: parts.map((part) => ({ id: part.slug ?? part.id, manufacturer: part.manufacturer, model: part.model })),
+      mateId: mateByDevice.get(device.providerId) ?? null,
       capabilities: snapshot.capabilities
         .filter((capability) => capability.providerId === device.providerId)
         .map((capability) => ({
@@ -238,7 +264,7 @@ export function projectWorld(snapshot: WorkspaceSnapshot, imagePath: (imageId: s
     theme: themeView(parseWorldTheme(snapshot.environment.theme), imagePath),
     platform: {
       name: "Animates",
-      tagline: "Persistent AI characters that share senses, borrow abilities, and remember what happened.",
+      tagline: "Your devices come alive as characters. Each senses only what it can, asks the others for the rest, and remembers what happened.",
     },
     worlds: EXPERIENCES.map((item) => ({
       id: item.id,
@@ -256,15 +282,23 @@ export function projectWorld(snapshot: WorkspaceSnapshot, imagePath: (imageId: s
         name: mate.name,
         identitySummary: mate.identitySummary,
         traits: mate.traits,
-        embodimentLabel: mate.embodimentLabel ?? "No body yet",
-        deviceIds: [...new Set(snapshot.grants.filter((grant) => grant.mateId === mate.id).map((grant) => grant.providerId))],
+        bodyDeviceId: mate.bodyProviderId,
       })),
       devices,
       timeline: snapshot.timeline.flatMap((item) => toTimelineEntry(item, mateNames)),
-      grants: snapshot.grants.map((grant) => ({
-        mateId: grant.mateId,
-        deviceId: grant.providerId,
-        capability: grant.capabilityName,
+      channel: snapshot.channel.map((message) => ({
+        id: message.id,
+        at: message.createdAt,
+        kind: message.senderKind,
+        speaker: message.senderLabel,
+        mateId: message.senderMateId,
+        text: message.body,
+        addressedTo: message.addresseeMateIds.flatMap((id) => {
+          const name = mateNames.get(id);
+          return name === undefined ? [] : [name];
+        }),
+        wake: message.wakeReason,
+        showedPicture: message.mediaIds.length > 0,
       })),
       episodes: [],
     },

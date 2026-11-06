@@ -5,9 +5,10 @@ import type {
   WorldSetupRepository,
 } from "@dead-reckoning/postgres";
 
-import { parseWorldTheme, validateWorldTheme, WorldThemeError, type WorldTheme, type WorldThemeDesign } from "@dead-reckoning/application";
+import { mentionedMates, parseWorldTheme, validateWorldTheme, WorldThemeError, type WorldTheme, type WorldThemeDesign } from "@dead-reckoning/application";
 
 import { projectWorld, type WorldView } from "./animates-world.js";
+import { postMemberMessage } from "./channel-work.js";
 import { projectEpisode, type EpisodeLauncher, type EpisodeMedia, type EpisodeView } from "./episodes.js";
 import { isImageId, memberImagePath, themeView, type SkinImage, type SkinImageStore, type ThemeView } from "./skin-images.js";
 
@@ -114,7 +115,16 @@ export class UserWorldsError extends Error {
 }
 
 export type MemberWorldView = WorldView & Readonly<{
-  world: Readonly<{ id: string; role: OrganizationRole; canEdit: boolean; themePrompt: string | null }>;
+  world: Readonly<{
+    id: string;
+    role: OrganizationRole;
+    canEdit: boolean;
+    /** Members who may operate the World can speak in its Channel. */
+    canSpeak: boolean;
+    themePrompt: string | null;
+    scenario: string;
+    heartbeatMinutes: number | null;
+  }>;
 }>;
 
 /** Turns a maker's description into a validated skin and a prompt for its picture. */
@@ -210,7 +220,10 @@ export class UserWorldsService {
         id: environmentId,
         role: membership.role,
         canEdit: membership.role === "administrator",
+        canSpeak: membership.role !== "observer",
         themePrompt: snapshot.environment.themePrompt,
+        scenario: snapshot.environment.scenario,
+        heartbeatMinutes: snapshot.environment.heartbeatMinutes,
       },
     };
   }
@@ -396,6 +409,32 @@ export class UserWorldsService {
     }
   }
 
+  /**
+   * A member speaks in the World's Channel. Every Mate hears it; Mates named in
+   * it answer, and otherwise the Director decides who does.
+   */
+  async speak(accessToken: string | undefined, environmentId: string, input: unknown): Promise<MemberWorldView> {
+    const membership = await this.#membership(accessToken, environmentId);
+    if (membership.role === "observer") {
+      throw new UserWorldsError("forbidden", "Observers can watch this world but not speak in it.");
+    }
+    const words = typeof input === "string" ? input.trim() : "";
+    if (words.length === 0 || words.length > 1_000) {
+      throw new UserWorldsError("invalid_input", "Say something in 1 to 1000 characters.");
+    }
+    await this.runner.run(contextFor(membership, "channel_speak"), async (repositories) => {
+      const crew = await repositories.channel.crew(environmentId);
+      await postMemberMessage(repositories, {
+        environmentId,
+        userId: membership.userId,
+        label: membership.role === "administrator" ? "Owner" : "Member",
+        text: words,
+        mentionedMateIds: mentionedMates(words, crew),
+      });
+    });
+    return this.getWorld(accessToken, environmentId);
+  }
+
   async #membership(accessToken: string | undefined, environmentId: string): Promise<MemberWorld> {
     const worlds = await this.directory.listWorlds(await this.#subject(accessToken));
     const membership = worlds.find((world) => world.environmentId === environmentId);
@@ -407,7 +446,7 @@ export class UserWorldsService {
 
 function contextFor(
   membership: MemberWorld,
-  operation: "tenant_read" | "tenant_admin" | "episode_review",
+  operation: "tenant_read" | "tenant_admin" | "episode_review" | "channel_speak",
 ): VerifiedPrincipalContext {
   return {
     principalId: membership.userId,

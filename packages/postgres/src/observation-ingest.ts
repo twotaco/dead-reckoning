@@ -164,9 +164,19 @@ export class ObservationIngestService {
     }
 
     const envelope = validateObservationEnvelope(input);
-    return this.transactions.run(
-      authenticatedGateway,
-      (repositories) => repositories.observations.ingest(envelope),
-    );
+    return this.transactions.run(authenticatedGateway, async (repositories) => {
+      const result = await repositories.observations.ingest(envelope);
+      // The worker decides whether it is a trigger and who wakes; queuing it
+      // here keeps that decision in the same commit as the fact.
+      if (result.disposition === "created") {
+        await repositories.pendingWork.enqueue({
+          environmentId: authenticatedGateway.environmentIds[0]!,
+          kind: "observation",
+          payload: { observationId: result.observation.id },
+          dedupeKey: `observation:${result.observation.id}`,
+        });
+      }
+      return result;
+    });
   }
 }

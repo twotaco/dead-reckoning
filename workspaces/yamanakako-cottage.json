@@ -1,5 +1,5 @@
 {
-  "$comment": "One Animates workspace (small world). Applied to the database by `npm run workspace:apply -- workspaces/yamanakako-cottage.json`. No secrets: addresses and credentials stay in the server-side secret store.",
+  "$comment": "One Animates World. Applied to the database by `npm run workspace:apply -- workspaces/yamanakako-cottage.json`. No secrets: addresses and credentials stay in the server-side secret store. Setup is two steps: register each device, then put a Mate in it or leave it as a Shared Tool.",
   "organizationId": "70adca9e-1562-4f58-bc85-d810278f33c1",
   "environmentId": "f6f357b8-490c-437a-83ea-f0fb88a421de",
   "name": "Yamanakako cottage",
@@ -14,35 +14,32 @@
     "id": "d504c891-d4d7-43ba-b30e-8fd9540f134b",
     "tokenSubject": "dead-reckoning-background-agent"
   },
-  "mates": [
-    { "name": "Moulder", "embodimentLabel": "Retired Roomba 960" },
-    { "name": "Scullery", "embodimentLabel": "Virtual counterpart" }
-  ],
+  "director": {
+    "scenario": "Dead Reckoning. After a lightning strike, forgotten machines in a cottage near Lake Yamanaka woke up and are trying to understand the world around them. Moulder, the retired Roomba, is the lead: curious, suspicious, and talkative. Scullery is the skeptic who has no device yet and only knows what the others tell her. Deep Focus, the deck camera, is the only one who sees outside, and it rations what it shares. Keep the story moving with real events only. On a heartbeat: if Moulder has not been out for a while, send him on rounds of the sunroom to look for bugs, a deer at the window, or anything that changed, and let him report what his own sensors find. If Deep Focus saw something that nobody followed up, have someone ask about it. If nothing has happened and nothing is open, let it pass. Never invent visitors, readings, or events.",
+    "heartbeatMinutes": 30
+  },
   "devices": [
     {
       "alias": "Moulder's chassis",
       "model": "irobot-roomba-960",
-      "placement": "Sunroom floor",
+      "parts": [
+        "raspberry-pi-zero-w"
+      ],
+      "placement": "Sunroom floor, with the Raspberry Pi and its camera riding on top",
       "connected": true,
       "manifest": "artifacts/capability-manifest/roomba-960.json"
     },
     {
       "alias": "Deck cam",
       "model": "tplink-tapo-c520ws",
-      "placement": "Outside, facing the deck and tree line",
+      "placement": "Bolted to a deck post, facing the deck and tree line",
       "connected": true,
       "manifest": "artifacts/capability-manifest/tapo-c520ws.json"
     },
     {
-      "alias": "Rider",
-      "model": "raspberry-pi-zero-w",
-      "placement": "Riding on the Roomba, wired to its USB port",
-      "connected": false
-    },
-    {
-      "alias": "Sunroom sensor",
+      "alias": "Humidity sensor",
       "model": "tuya-temperature-humidity",
-      "placement": "Sunroom",
+      "placement": "Inside the cottage",
       "connected": false
     },
     {
@@ -59,15 +56,34 @@
       "manifest": "artifacts/capability-manifest/owned-smart-device.json"
     }
   ],
-  "grants": [
-    { "mate": "Moulder", "device": "Moulder's chassis", "capability": "local.telemetry.robot-state" },
-    { "mate": "Moulder", "device": "Moulder's chassis", "capability": "local.action.bounded-start-stop" },
-    { "mate": "Moulder", "device": "Rider", "capability": "pi.camera.frame-observation" },
-    { "mate": "Moulder", "device": "Deck cam", "capability": "rtsp.frame-observation" },
-    { "mate": "Scullery", "device": "Deck cam", "capability": "rtsp.frame-observation" },
-    { "mate": "Scullery", "device": "Deck cam", "capability": "onvif.event-observation" },
-    { "mate": "Scullery", "device": "Sunroom sensor", "capability": "tuya.reading.temperature" },
-    { "mate": "Scullery", "device": "Sunroom sensor", "capability": "tuya.reading.humidity" },
-    { "mate": "Scullery", "device": "Front door", "capability": "tuya.reading.lock-state" }
+  "mates": [
+    {
+      "name": "Moulder",
+      "device": "Moulder's chassis"
+    },
+    {
+      "name": "Scullery",
+      "device": null
+    },
+    {
+      "name": "Deep Focus",
+      "device": "Deck cam",
+      "identitySummary": "A terse, guarded informant bolted to a deck post. It is the only one who sees outside, and the only one who sees at night, and it rations what it tells.",
+      "traits": [
+        "terse",
+        "guarded",
+        "procedural",
+        "quietly proud"
+      ],
+      "recurringConcerns": [
+        "what crossed the deck and when",
+        "being asked to pan",
+        "things just out of frame"
+      ],
+      "establishedFacts": [
+        "Deep Focus is the outdoor deck camera.",
+        "It recorded every season before the lightning and understood none of it."
+      ]
+    }
   ]
 }

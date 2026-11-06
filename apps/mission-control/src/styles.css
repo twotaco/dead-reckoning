@@ -334,18 +334,31 @@ textarea, select { font: inherit; }
 .link-button { padding: 0; color: var(--accent); background: none; border: 0; cursor: pointer; font: inherit; text-decoration: underline; }
 .nav-button { color: var(--muted); font-size: inherit; letter-spacing: inherit; text-transform: inherit; text-decoration: none; }
 .nav-button:hover { color: var(--text); }
-.grant-table-wrap { overflow-x: auto; border: 1px solid var(--border); }
-.grant-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
-.grant-table th, .grant-table td { padding: 0.6rem 0.8rem; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; }
-.grant-table thead th { color: var(--muted); font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; }
-.grant-table tbody th { font-weight: normal; }
-.grant-table td { text-align: center; }
-.grant-table input { width: 1.1rem; height: 1.1rem; accent-color: var(--accent); }
-.grant-device { display: flex; gap: 1rem; align-items: baseline; margin-bottom: 0.25rem; color: var(--text); }
-.grant-device .link-button { font-size: 0.72rem; }
-.grant-table .muted { display: block; }
+.setup-devices { display: grid; gap: 1px; margin: 0.75rem 0 1.5rem; padding: 0; list-style: none; background: var(--border); border: 1px solid var(--border); }
+.setup-devices > li { display: grid; gap: 0.6rem; padding: 1rem 1.25rem; background: var(--surface); }
+.setup-device-head { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: space-between; align-items: baseline; }
+.setup-device-actions { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; }
+.setup-device-actions button, .secondary-button {
+  padding: 0.5rem 0.9rem; color: var(--accent-text); background: var(--accent); border: 1px solid var(--accent); cursor: pointer; font: inherit;
+}
+.secondary-button { color: var(--text); background: transparent; border-color: var(--border); }
+.mate-form { max-width: 36rem; border: 1px solid var(--border); }
+.device-parts { font-size: 0.8rem; }
+.device-parts summary { cursor: pointer; color: var(--accent); }
+.check-row { display: flex; gap: 0.5rem; align-items: center; margin: 0.25rem 0; text-transform: none; letter-spacing: 0; }
 
 /* World timeline */
+.channel { display: grid; gap: 0.5rem; margin: 0 0 1rem; padding: 0; list-style: none; }
+.channel li { padding: 0.75rem 1rem; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); }
+.channel li p { margin: 0; }
+.channel .channel-card { border-style: dashed; border-color: var(--border); background: var(--field); }
+.channel .channel-director { background: transparent; border-color: transparent; color: var(--muted); font-style: italic; font-size: 0.85rem; }
+.channel .channel-member { border-left: 3px solid var(--accent); }
+.channel-meta { color: var(--muted); font-size: 0.75rem; margin-bottom: 0.25rem; }
+.channel-meta strong { color: var(--text); }
+.channel-text { font-size: 1rem; line-height: 1.5; }
+.speak-form { display: flex; gap: 0.5rem; align-items: flex-end; }
+.speak-form textarea { flex: 1; min-height: 2.75rem; }
 .timeline { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); }
 .timeline li { padding: 1rem 1.25rem; border-bottom: 1px solid var(--rule); background: var(--surface); }
 .timeline li:last-child { border-bottom: 0; }
@@ -394,7 +407,7 @@ textarea, select { font: inherit; }
     var(--bg);
 }
 .world-skin.has-backdrop .platform { text-shadow: 0 1px 2px var(--bg), 0 0 1.25rem var(--bg); }
-.world-skin.has-backdrop :is(.world-card, .device-card, .mate-card, .stat, .empty-state, .setup-form, .timeline li, .episode-list li, .skin-current) {
+.world-skin.has-backdrop :is(.world-card, .device-card, .mate-card, .stat, .empty-state, .setup-form, .timeline li, .channel li:not(.channel-director), .episode-list li, .skin-current) {
   background: color-mix(in srgb, var(--surface) 90%, transparent);
   backdrop-filter: blur(6px);
   text-shadow: none;
@@ -410,3 +423,4 @@ textarea, select { font: inherit; }
 .swatches { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0 0 0.75rem; padding: 0; list-style: none; }
 .swatches li { width: 1.6rem; height: 1.6rem; border: 1px solid var(--rule); border-radius: 50%; }
 .skin-picture { display: block; width: min(100%, 24rem); aspect-ratio: 16 / 9; margin: 0 0 0.75rem; object-fit: cover; border: 1px solid var(--border); border-radius: var(--radius); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

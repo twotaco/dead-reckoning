@@ -34,12 +34,12 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Emit Unavailable or Unverified when no suitable owned device is configured or the observed behavior is insufficient.
     - _Requirements: 2.1-2.5, 2.7, 6.1, 7.3-7.5_
   - [x] 1.7 Implement the observation/action selection gate and focused adapter promotion
-    - Consume the probe results and select one validated Observation path plus one independently observable bounded action path; allow Roomba, Tapo, smart-device, or disclosed borrowed-capability combinations.
+    - Consume the probe results and select one validated Observation path plus one independently observable bounded action path; allow Roomba, Tapo, or smart-device combinations, including a disclosed fallback in which Moulder asks another Mate whose Body can act.
     - Promote only the selected viable paths into narrow adapter modules. If no pair is viable, keep fake input enabled and record the real-device slice as Incomplete rather than simulating success.
     - _Requirements: 2.5-2.7, 5.5, 5.9, 11.2, 12.1, 12.5_
   - [ ] 1.8 Run the probes on the real devices and tighten what counts as proof
     - Run `packages/hardware-probes/scripts/roomba_usb_check.py` on the Pi to learn whether the USB port accepts Open Interface commands. Then run Roomba telemetry, the Tapo frame capture, and the supervised bounded command with real configuration, and commit the sanitized manifests. Tasks 1.4 to 1.6 built the probes, but every recorded finding is still `attempted: false`.
-    - Require the command check to demonstrate that the robot stopped, using telemetry or direct observation. Show the borrowed-capability disclosure only when a Mate actually borrows another device.
+    - Require the command check to demonstrate that the robot stopped, using telemetry or direct observation. Disclose a fallback only when Moulder actually asks another Mate's Body to act instead of his own.
     - _Requirements: 2.1-2.4, 2.8, 12.1_
 
 - [x] 2. Build the minimal tenant, identity, and forced-RLS foundation
@@ -135,11 +135,11 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - _Requirements: 10.5, 18.11-18.13, 18.18-18.20_
   - [ ] 6.7 Connect one thin real path over HTTP
     - Wire the server to PostgreSQL, authentication, Bedrock, and the bounded coordinator, requiring an explicit local flag for fixture mode. Add a runnable gateway process with an HTTP client, gateway token issuance, seeded Provider and capability records, and a route that starts an Investigation from a qualifying Observation.
-    - Show the result in Mission Control from PostgreSQL through Supabase sign-in and ordinary polling, then remove the in-memory path. Target: a real Observation reaches both Mates and appears in the hosted UI by November 15.
+    - Show the result on the World page from PostgreSQL through Supabase sign-in and ordinary polling, then remove the in-memory path. Target: a real Observation reaches the Mate whose Body captured it and appears in the hosted UI by November 15.
     - Done so far: the hosted Mission Control keeps Mate continuity and every character turn in PostgreSQL (`app.character_turn`), written by the workspace's character agent under RLS. Turns record whether the input was a genuine Observation or typed in Mission Control. The in-memory path remains for local runs without a database.
     - _Requirements: 5.1-5.3, 10.5, 16.1-16.5, 18.1-18.4, 18.19_
-  - [ ] 6.8 Add the reply turn and decision rule
-    - Add one bounded reply turn and the `make_decision` step, requiring a physical proposal to address the other Mate's cited challenge when they disagree. Send Visual Evidence as image bytes and label any description of it as interpretation or speculation.
+  - [ ] 6.8 Add Mate conversations and the decision rule
+    - Run cases inside the Channel from tasks 17.3 and 17.4: the capturing Mate says what it sensed, the Director gives the next turns one message at a time, and `make_decision` runs for the Mate whose Body or Shared Tool would act, requiring a physical proposal to address another Mate's cited challenge when they disagree. Send Visual Evidence as image bytes only to the capturing Mate and to Mates it shares the image with, and label any description of it as interpretation or speculation.
     - Persist bounded retry state so a repeatedly failing model step reaches Incomplete, and let one stuck Investigation not block others during pending-work recovery.
     - _Requirements: 4.14, 5.4, 5.9, 5.11-5.13, 8.10, 18.10, 18.11_
   - [ ] 6.9 Develop character voice and a provider-valid schema
@@ -226,8 +226,8 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
 
 - [ ] 11. Polish continuity, Mission Control, deployment, and the Release Gate
   - [ ] 11.1 Complete the character-centered Mission Control views
-    - Add Society Home, current embodiments, goals, salient beliefs, relationships, recent Memories, active Investigation, prior-Memory influence, unavailable states, action timeline, and completed/incomplete/routine Case History views.
-    - Use semantic text labels rather than color alone and restore all views from persisted API projections after restart.
+    - Add the Mate cards, Bodies, goals, salient beliefs, relationships, recent Memories, active Investigation, prior-Memory influence, unavailable states, action timeline, and completed/incomplete/routine Case History views.
+    - Distinguish fact cards from attributed speech by form and text, not color alone, and restore all views from persisted API projections after restart.
     - _Requirements: 3.7, 3.8, 8.5-8.8, 9.1-9.10, 10.5_
   - [ ] 11.2 Write the Release Gate checklist
     - Keep a reviewed written checklist rather than executable evaluation: genuine physical Observation, separate Mate participation, approved bounded action, cited Observed Outcome, persisted and restorable Case History, one Memory Decision per Mate, at least one grounded continuity outcome, and two Investigations on separate days.
@@ -236,10 +236,10 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
   - [-] 11.3 Add the ECS Express Mode deployment and managed-service smoke automation
     - Package Mission Control and the Fastify API as one container in ECR, deployed on ECS Express Mode in `us-east-1` within the existing AWS account under its own IAM deployment role and task role, with resources named and tagged `Project=animates` and a budget alert on that tag. Do not touch faxi's resources. Use non-bypass PostgreSQL runtime credentials and least-privilege workload permissions for Bedrock and the private S3 evidence prefix. Rename the App Runner references in the README, `.env.example`, and cloud-baseline checks.
     - Done: `Dockerfile`, `infra/aws/bootstrap.sh` (bucket, ECR, log group, `animates/web` secret, execution/infrastructure/task roles, cluster), `infra/aws/deploy.sh`, Mission Control served by the API, App Runner references renamed. Remaining: a Supabase project and its values in the `animates/web` secret wired into the service, the budget alert, and the smoke checks below.
-    - Verify bounded request behavior, restart restoration, Supabase Auth, contextual transactions, Bedrock validation, and private media flow without resident workers, queues, schedulers, or process-memory progress.
+    - Verify bounded request behavior, restart restoration, Supabase Auth, contextual transactions, Bedrock validation, and private media flow, with no progress held only in process memory.
     - _Requirements: 10.5, 16.1-16.8, 18.12, 18.18, 18.19_
   - [ ] 11.4 Add the final practical browserless restart smoke scenario
-    - Run the gateway-driven working slice with the browser closed, restart the gateway and replace the web/API process at safe boundaries, and verify PostgreSQL restores checkpoints, Mates, continuity, Memory Decisions, and Case History.
+    - Run the working slice with the browser closed, restart the gateway and replace the web/API process at safe boundaries, and verify PostgreSQL restores checkpoints, Mates, continuity, Memory Decisions, and Case History.
     - Verify an uncertain physical command is never repeated and remains Inconclusive until evidence supports another result.
     - _Requirements: 3.6, 5.9, 5.10, 10.5-10.8, 12.2, 18.10-18.22_
   - [ ] 11.5 Provide judge access without household hardware
@@ -262,9 +262,8 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
   - [ ] 12.4 Add the Kiro steering and hooks actually used
     - Keep the steering documents in use and add agent hooks that run the database-backed tests and check capability claims. Use Kiro Crew where it genuinely helps development, and only claim what was actually used, so the write-up reports real effects.
     - _Requirements: 15.1-15.3, 15.6, 15.7_
-  - [ ] 12.6 Add the Cottage Guardian historical replay
-    - After the main physical loop works, supply one labeled real historical alert through a small External Source adapter and let the Investigation start rule accept it. Run the existing checkpoint steps without a physical action, using a plain-spoken seeded Mate identity.
-    - Show a plain report of the event, read-only evidence, and unknowns, labeled as a replay, with no structural-safety or emergency conclusion. Cut this first if time runs short.
+  - [ ] 12.6 Show a second World
+    - Owner task, configuration only: set up Cottage Guardian as its own World with its own sensors and data, a plain-spoken Mate, and a "keep the house safe" Scenario. Development only fixes anything that stops a configured World from working. Cut this first if time runs short.
     - _Requirements: 19.3, 19.13, 20.1-20.7_
   - [ ] 12.5 Present the future without building it
     - Add the README table with Built, Designed for, and Vision columns, a one-paragraph audience and problem statement, and one architecture diagram. Plan the closing 15 seconds of the video around more devices, external signals, and characters that move between homes.
@@ -324,7 +323,7 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Point the domain at the ECS Express Mode service with a certificate, once the owner provides DNS access.
     - _Requirements: 22.1_
   - [x] 16.5 Add sign-in and owned worlds
-    - Supabase Auth email sign-in, My worlds, world creation, and owner setup for Mates, devices from the registry, and grants, all under RLS. Gate showcase Observations to members. Verified live by `apps/api/scripts/live-owned-world-check.ts`.
+    - Supabase Auth email sign-in, My worlds, world creation, and owner setup for Mates, devices from the registry, and grants, all under RLS. The grants grid is replaced by Bodies in task 17.5. Gate showcase Observations to members. Verified live by `apps/api/scripts/live-owned-world-check.ts`.
     - _Requirements: 22.6, 22.10_
   - [x] 16.6 Add the world timeline
     - Show recent Observations, character turns, and each device's last report on the Small World view, refreshed every 30 seconds while open.
@@ -336,6 +335,39 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - AI-designed skins from a description: a painted background picture (Stable Diffusion 3.5), a palette matched to it by a vision model, and any Google Fonts, stored as validated data (`environment.theme`), previewed, saved, or reset by the owner; contrast checked and repaired.
     - _Requirements: 22.11_
 
+- [ ] 17. Turn Worlds into living, configurable Worlds
+  - [x] 17.1 Model devices, Mates, and Shared Tools
+    - Let a registered device combine several registry parts (`installed_device_part`) with the capabilities of all of them. Make `embodiment` one row per Mate, unique per Mate and per device; a device with no Mate is a Shared Tool. Give `mate` an `environment_id` so each Mate lives in one World. Retire per-Mate `permission` grants: a Mate may use its own Body and its World's Shared Tools and External Sources, never another Mate's Body.
+    - Update `workspace:apply` and the cottage World: Moulder's device is the Roomba with its Pi and camera; Scullery has no Body until the Braava; Deep Focus is the deck camera; the indoor humidity sensor (renamed from "Sunroom sensor") and the door lock are Shared Tools; the iMac is the gateway only.
+    - Done: migration `1762100000011_bodies.sql`; setup routes to register a device with parts, put a Mate in it (`PUT /api/worlds/:id/mates/:mateId/body`), or leave it as a Shared Tool; the action check derives permission from Bodies; the cottage World file uses the new shape. Verified on a fresh local PostgreSQL: all migrations, the database integration tests, `workspace:apply` twice, and `apps/api/scripts/live-owned-world-check.ts` under the runtime role. Not yet applied to the live database.
+    - _Requirements: 1.6, 1.7, 3.9, 3.14, 17.6, 17.7, 19.10_
+  - [x] 17.2 Add pending work and the worker
+    - Add `pending_work` and a small worker in the web service that claims one step at a time with `FOR UPDATE SKIP LOCKED` and commits before taking the next, so container replacement loses nothing. Move Investigation advancement from gateway calls to the worker; the gateway keeps delivering Observations and executing commands.
+    - Done: migration `1762100000012_pending_work.sql`, `PgPendingWorkRepository`/`PgPendingWorkQueue`, and `PendingWorkWorker` started by the web service (`ANIMATES_WORKER=off` disables it). It runs each job as the World's character agent. Handlers arrive with tasks 17.3 to 17.5. The gateway's advance routes were never wired in production; Investigation steps move to the worker with task 6.8. Verified on a fresh local PostgreSQL under the runtime role.
+    - _Requirements: 16.4, 18.2, 18.12, 18.19_
+  - [x] 17.3 Add the Channel and Triggers
+    - Add `channel_message` under RLS: one ordered, attributed log per World, heard by every Mate and member, with device and source cards. Route a device Observation only to the Mate whose Body it is; post Shared Tool and External Source readings as cards. Replace `interpretSeededMatesSeparately` with per-Mate turns for any configured Mates, each given the recent Channel and its own Memories.
+    - Let Device Models declare which capabilities can be Triggers with default parameters; Triggers are on by default, with owner changes in `trigger_settings`.
+    - Done: migration `1762100000013_channel.sql` (`app.channel_message`, Trigger declarations in the registry), `PgChannelRepository`, routing through an `observation` job queued at ingest, per-Mate turns (`BedrockChannelModel.speak`), and the Channel on the World page with a box for members to speak. Checked live against Bedrock on a local database.
+    - _Requirements: 1.7, 3.9-3.11, 3.13, 3.16, 5.3, 5.5, 5.11, 5.13_
+  - [-] 17.4 Add the Director, Scenario, and Heartbeat
+    - After each Channel message, the Director picks who speaks next, if anyone; a named Mate always gets a turn, and a Mate may speak several times in a row. On each Heartbeat, the Director reviews the World against its Scenario and either asks a Mate to do something or lets it pass silently. The worker checks which Worlds' Heartbeats are due. A case (Investigation) opens only when a Mate or the Director decides something needs looking into or acting on.
+    - Write the Dead Reckoning Scenario and Heartbeat in the cottage World's configuration, including Moulder's rounds. Add a spending alarm; set no fixed limit on talk until real runs show what to tune.
+    - Done: the Director's next-speaker and Heartbeat decisions, `environment.director` (Scenario and Heartbeat) set from the owner's setup page and the cottage World file, `app.enqueue_due_heartbeats()`, and the fuse. Remaining: opening a case from the Channel (with task 6.8) and the spending alarm.
+    - _Requirements: 3.12, 3.15, 5.14, 22.13, 22.14_
+  - [ ] 17.5 Add the nightly diary
+    - At the end of each World day, alongside the Daily Episode, let each Mate review that day's Channel and persist its Memory Decisions and grounded Belief, Goal, or Relationship changes.
+    - _Requirements: 4.15_
+  - [ ] 17.6 One World page for every World
+    - Merge `/dead-reckoning`, `/world`, and `/my-worlds/:id` into one World page at `/worlds/:id`: the Channel at the center with fact cards and attributed Mate speech, the Mates and devices beside it, members speaking in the Channel, episodes, approvals, and owner setup. `/world` opens the Dead Reckoning World.
+    - _Requirements: 8.5-8.7, 9.1, 9.12, 22.2, 22.4, 22.5, 22.8, 22.10_
+  - [ ] 17.7 Two-step device setup
+    - Replace the "Who can use what" grid: register a device by choosing its parts from the registry, then put a Mate in it (the AI drafts a name and personality from the device and its placement, for the owner to edit) or leave it as a Shared Tool. Triggers come on with registry defaults; adjustments, the Scenario, and the Heartbeat sit under the World's settings.
+    - _Requirements: 22.2, 22.6, 22.13, 22.14_
+  - [ ] 17.8 Add External Sources to the registry and Worlds
+    - Let the registry describe External Source types reached as an HTTP API (pushed alerts become cards in the Channel) or an MCP server (a Mate looks something up), and let an owner add one to a World. Builds on task 12.1.
+    - _Requirements: 19.2, 19.10, 20.2, 22.12_
+
 - [ ] 14. Final checkpoint - Ensure all tests pass
   - Ensure all tests pass, ask the user if questions arise.
 
@@ -346,8 +378,9 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
 - PostgreSQL transactions remain short. No transaction or row lock spans Bedrock inference, S3 transfer, gateway/network waiting, or physical-device I/O. Frozen snapshots, idempotency identities, expected versions, and compare-and-swap updates protect external-call results.
 - Safety-critical tests are required rather than optional: pooled RLS/context isolation, delayed/stale inference protection, single execution, and outcome classification independent of command acknowledgment.
 - Tasks marked with `*` are optional hardening after the working vertical slice. Early development uses deterministic fakes, smoke tests, practical integration tests, and supervised hardware verification instead of a large property-based suite.
-- The only scheduler is the once-a-day Daily Episode render (task 15.5), which produces content and never advances Investigations.
-- The plan keeps one web/API container on ECS Express Mode, Supabase PostgreSQL/Auth, Bedrock, private S3, and one outbound local gateway. It does not add queues, microservices, IoT Core, Edge Functions, invitations, billing, tenant-administration UI, or generalized connectors.
+- EventBridge Scheduler starts only the once-a-day Daily Episode render (task 15.5). Everything else is pending work in PostgreSQL, claimed by the web service's worker (task 17.2): device events, members speaking, and each World's Heartbeat.
+- The plan keeps one web/API container on ECS Express Mode with its worker, Supabase PostgreSQL/Auth, Bedrock, private S3, and one outbound local gateway per World. It does not add queues, microservices, IoT Core, Edge Functions, invitations, billing, tenant-administration UI, or generalized connectors.
+- Anything specific to one World is configuration. If Dead Reckoning needs a behavior, it comes from settings every maker has, never from code for the cottage.
 - The submission deadline is December 4, 2:00 p.m. PT (December 5, 7:00 a.m. in Tokyo), and any Kiro credit request is due by December 1 at noon PT. Building is fast; plan around hardware testing and iteration, not estimated build time. Move the camera and Roomba to the cottage once the thin real path works at home.
 - New work must appear in the video, protect physical safety or honesty, or be needed for judge access. Anything else is deferred.
 - Human eligibility checks, rights decisions, device supervision, video recording, public posting, credential entry, and final live-rules review are not coding tasks and remain outside this task list.
@@ -388,7 +421,11 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     { "id": 28, "tasks": ["15.5"] },
     { "id": 29, "tasks": ["15.6"] },
     { "id": 30, "tasks": ["16.1", "16.2"] },
-    { "id": 31, "tasks": ["16.3", "16.4"] }
+    { "id": 31, "tasks": ["16.3", "16.4"] },
+    { "id": 32, "tasks": ["17.1", "17.2"] },
+    { "id": 33, "tasks": ["17.3", "17.7"] },
+    { "id": 34, "tasks": ["17.4", "17.6", "17.8"] },
+    { "id": 35, "tasks": ["17.5", "6.8"] }
   ]
 }
 ```

@@ -1,8 +1,10 @@
-// Applies a workspace config file (one small world) to the database.
+// Applies a World config file to the database.
 // Usage: SUPABASE_MIGRATION_DATABASE_URL=... npm run workspace:apply -- workspaces/<name>.json
 //
-// Idempotent: rerunning updates the same rows. Devices and grants missing from
-// the file are removed from the world but not deleted, so history keeps its references.
+// Idempotent: rerunning updates the same rows. Devices missing from the file are
+// removed from the World but not deleted, so history keeps its references. Setup
+// is two steps, as in the app: register each device, then put a Mate in it or not.
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
@@ -18,9 +20,18 @@ type WorkspaceConfig = {
   publicViewer?: { userId: string; authSubject: string };
   /** The service principal the web app's characters run as in this workspace. */
   characterAgent?: { id: string; tokenSubject: string };
-  mates: { name: string; embodimentLabel: string }[];
-  devices: { alias: string; model: string; placement: string; connected: boolean; manifest?: string }[];
-  grants: { mate: string; device: string; capability: string }[];
+  /** The Director's brief and how often it checks in (minutes); omit for none. */
+  director?: { scenario: string; heartbeatMinutes?: number };
+  devices: { alias: string; model: string; parts?: string[]; placement: string; connected: boolean; manifest?: string }[];
+  /** A Mate and the device it is (null while its Body is not connected). New Mates need a profile. */
+  mates: {
+    name: string;
+    device: string | null;
+    identitySummary?: string;
+    traits?: string[];
+    recurringConcerns?: string[];
+    establishedFacts?: string[];
+  }[];
 };
 
 type CapabilityDefinition = { name: string; kind: "read" | "physical_action"; summary?: string };
@@ -61,6 +72,14 @@ try {
       experience = EXCLUDED.experience, time_zone = EXCLUDED.time_zone, updated_at = now()
   `, [env, org, config.name, config.description, config.experience, config.timeZone ?? "UTC"]);
 
+  // Keep the last Heartbeat time so re-applying does not trigger one at once.
+  await client.query(`
+    UPDATE app.environment
+    SET director = $3::jsonb || CASE WHEN director ? 'lastHeartbeatAt'
+      THEN jsonb_build_object('lastHeartbeatAt', director->'lastHeartbeatAt') ELSE '{}'::jsonb END
+    WHERE organization_id = $1 AND id = $2
+  `, [org, env, JSON.stringify(config.director ?? {})]);
+
   if (config.publicViewer) {
     await client.query(`
       INSERT INTO app.app_user (id, auth_subject) VALUES ($1, $2)
@@ -85,20 +104,7 @@ try {
     `, [org, config.characterAgent.id, env]);
   }
 
-  const mateIds = new Map<string, string>();
-  for (const mate of config.mates) {
-    const result = await client.query<{ id: string }>(`
-      UPDATE app.mate SET embodiment_label = $3, updated_at = now()
-      WHERE organization_id = $1 AND display_name = $2
-      RETURNING id
-    `, [org, mate.name, mate.embodimentLabel]);
-    const id = result.rows[0]?.id;
-    if (!id) throw new Error(`Mate ${mate.name} does not exist in organization ${org}.`);
-    mateIds.set(mate.name, id);
-  }
-
-  const capabilityIds = new Map<string, { providerId: string; capabilityId: string; kind: string }>();
-  const providerIds: string[] = [];
+  const providerIds = new Map<string, string>();
   for (const device of config.devices) {
     const model = await client.query<{ id: string; capability_definitions: CapabilityDefinition[] }>(
       "SELECT id, capability_definitions FROM catalog.device_model WHERE slug = $1",
@@ -115,7 +121,7 @@ try {
       RETURNING id
     `, [org, env, device.alias, device.connected ? "active" : "inactive", device.placement]);
     const providerId = provider.rows[0]!.id;
-    providerIds.push(providerId);
+    providerIds.set(device.alias, providerId);
 
     await client.query(`
       INSERT INTO app.installed_device (provider_id, organization_id, environment_id, device_model_id)
@@ -123,10 +129,27 @@ try {
       ON CONFLICT (provider_id) DO UPDATE SET device_model_id = EXCLUDED.device_model_id, updated_at = now()
     `, [providerId, org, env, modelRow.id]);
 
+    // A device can be built from several registry parts and does what all of them can.
+    await client.query("DELETE FROM app.installed_device_part WHERE provider_id = $1", [providerId]);
+    const definitions = [...modelRow.capability_definitions];
+    for (const slug of device.parts ?? []) {
+      const part = await client.query<{ id: string; capability_definitions: CapabilityDefinition[] }>(
+        "SELECT id, capability_definitions FROM catalog.device_model WHERE slug = $1",
+        [slug],
+      );
+      const partRow = part.rows[0];
+      if (!partRow) throw new Error(`Part ${slug} of ${device.alias} is not in the registry.`);
+      await client.query(`
+        INSERT INTO app.installed_device_part (organization_id, environment_id, provider_id, device_model_id)
+        VALUES ($1, $2, $3, $4)
+      `, [org, env, providerId, partRow.id]);
+      definitions.push(...partRow.capability_definitions.filter((item) => !definitions.some((known) => known.name === item.name)));
+    }
+
     const findings = device.manifest ? await readFindings(device.manifest) : [];
-    for (const definition of modelRow.capability_definitions) {
+    for (const definition of definitions) {
       const finding = findings.find((item) => item.capability === definition.name);
-      const capability = await client.query<{ id: string }>(`
+      await client.query(`
         INSERT INTO app.provider_capability (
           organization_id, environment_id, provider_id, name, kind, status,
           behavior_checked, observed_result, limitations, evidence_time
@@ -136,7 +159,6 @@ try {
           behavior_checked = EXCLUDED.behavior_checked, observed_result = EXCLUDED.observed_result,
           limitations = EXCLUDED.limitations, evidence_time = EXCLUDED.evidence_time,
           updated_at = now()
-        RETURNING id
       `, [
         org, env, providerId, definition.name, definition.kind,
         toStatus(finding?.status),
@@ -145,11 +167,6 @@ try {
         JSON.stringify(finding?.limitations ?? []),
         finding?.attempted ? finding.evidenceTime ?? null : null,
       ]);
-      capabilityIds.set(`${device.alias}\u0000${definition.name}`, {
-        providerId,
-        capabilityId: capability.rows[0]!.id,
-        kind: definition.kind,
-      });
     }
   }
 
@@ -157,28 +174,53 @@ try {
     UPDATE app.provider SET status = 'inactive', removed_at = coalesce(removed_at, now()), updated_at = now()
     WHERE organization_id = $1 AND environment_id = $2 AND kind = 'installed_device'
       AND NOT (id = ANY($3::uuid[]))
-  `, [org, env, providerIds]);
-
+  `, [org, env, [...providerIds.values()]]);
   await client.query(`
-    UPDATE app.permission SET status = 'inactive', updated_at = now()
-    WHERE organization_id = $1 AND environment_id = $2
-  `, [org, env]);
-  for (const grant of config.grants) {
-    const mateId = mateIds.get(grant.mate);
-    const capability = capabilityIds.get(`${grant.device}\u0000${grant.capability}`);
-    if (!mateId) throw new Error(`Grant names unknown Mate ${grant.mate}.`);
-    if (!capability) throw new Error(`Grant names unknown capability ${grant.capability} on ${grant.device}.`);
-    await client.query(`
-      INSERT INTO app.permission (organization_id, environment_id, mate_id, provider_id, capability_id, operation, status)
-      VALUES ($1, $2, $3, $4, $5, $6, 'active')
-      ON CONFLICT (organization_id, environment_id, mate_id, provider_id, capability_id, operation)
-      DO UPDATE SET status = 'active', updated_at = now()
-    `, [org, env, mateId, capability.providerId, capability.capabilityId,
-      capability.kind === "physical_action" ? "request_action" : "read"]);
+    DELETE FROM app.embodiment
+    WHERE organization_id = $1 AND environment_id = $2 AND NOT (provider_id = ANY($3::uuid[]))
+  `, [org, env, [...providerIds.values()]]);
+
+  for (const mate of config.mates) {
+    const existing = await client.query<{ id: string }>(`
+      UPDATE app.mate SET environment_id = $3, updated_at = now()
+      WHERE organization_id = $1 AND display_name = $2
+      RETURNING id
+    `, [org, mate.name, env]);
+    let mateId = existing.rows[0]?.id;
+    if (!mateId) {
+      if (!mate.identitySummary) throw new Error(`New Mate ${mate.name} needs an identitySummary.`);
+      mateId = randomUUID();
+      const profile = {
+        schemaVersion: 1,
+        mateId,
+        displayName: mate.name,
+        identitySummary: mate.identitySummary,
+        personalityTraits: mate.traits ?? [],
+        recurringConcerns: mate.recurringConcerns ?? [],
+        establishedFacts: mate.establishedFacts ?? [],
+      };
+      await client.query(`
+        INSERT INTO app.mate (id, organization_id, environment_id, display_name, profile, continuity)
+        VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)
+      `, [mateId, org, env, mate.name, JSON.stringify(profile),
+        JSON.stringify({ beliefs: [], goals: [], relationships: [], memories: [] })]);
+    }
+
+    await client.query("DELETE FROM app.embodiment WHERE mate_id = $1", [mateId]);
+    if (mate.device !== null) {
+      const providerId = providerIds.get(mate.device);
+      if (!providerId) throw new Error(`Mate ${mate.name} names unknown device ${mate.device}.`);
+      await client.query("DELETE FROM app.embodiment WHERE provider_id = $1", [providerId]);
+      await client.query(`
+        INSERT INTO app.embodiment (organization_id, environment_id, mate_id, provider_id)
+        VALUES ($1, $2, $3, $4)
+      `, [org, env, mateId, providerId]);
+    }
   }
 
   await client.query("COMMIT");
-  console.log(`Applied ${config.name}: ${config.devices.length} devices, ${config.grants.length} grants, ${config.mates.length} Mates.`);
+  const withMate = config.mates.filter((mate) => mate.device !== null).length;
+  console.log(`Applied ${config.name}: ${config.devices.length} devices, ${config.mates.length} Mates (${withMate} in a device).`);
 } catch (error) {
   await client.query("ROLLBACK");
   throw error;

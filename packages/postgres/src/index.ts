@@ -86,7 +86,6 @@ export {
 export {
   PgWorldSetupRepository,
   WorldSetupError,
-  type GrantInput,
   type NewDeviceInput,
   type NewMateInput,
   type WorldSetupErrorCode,
@@ -103,3 +102,28 @@ export {
   type EpisodeStatus,
   type FinishedEpisode,
 } from "./episode-repository.js";
+
+export {
+  PgPendingWorkQueue,
+  PgPendingWorkRepository,
+  type ClaimedWork,
+  type EnqueueWorkInput,
+  type PendingWorkKind,
+  type PendingWorkQueue,
+  type PendingWorkRepository,
+  type WorkOutcome,
+} from "./pending-work.js";
+
+export {
+  PgChannelRepository,
+  type ChannelCapability,
+  type ChannelMate,
+  type ChannelMessageRecord,
+  type ChannelObservation,
+  type ChannelRepository,
+  type ChannelSenderKind,
+  type ChannelWakeReason,
+  type NewChannelMessage,
+  type ObservationRouting,
+  type WorldDirection,
+} from "./channel-repository.js";

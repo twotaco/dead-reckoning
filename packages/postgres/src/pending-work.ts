@@ -1,0 +1,115 @@
+import type { QueryResultRow } from "pg";
+
+import type { RepositoryTransactionClient } from "./repositories.js";
+import type { VerifiedPrincipalContext } from "./transaction-runner.js";
+
+export type PendingWorkKind = "observation" | "mate_turn" | "director_turn" | "heartbeat" | "investigation_step" | "diary";
+
+export type EnqueueWorkInput = Readonly<{
+  environmentId: string;
+  kind: PendingWorkKind;
+  payload?: Readonly<Record<string, unknown>>;
+  /** Repeated triggers with the same key collapse into one pending job. */
+  dedupeKey?: string;
+  runAfter?: Date;
+}>;
+
+/** Adds work for a World inside the current principal's transaction. */
+export interface PendingWorkRepository {
+  enqueue(input: EnqueueWorkInput): Promise<string>;
+}
+
+export class PgPendingWorkRepository implements PendingWorkRepository {
+  constructor(
+    private readonly client: RepositoryTransactionClient,
+    private readonly context: VerifiedPrincipalContext,
+  ) {}
+
+  async enqueue(input: EnqueueWorkInput): Promise<string> {
+    if (!this.context.environmentIds.includes(input.environmentId)) {
+      throw new Error("Pending work is outside the current principal scope");
+    }
+    const result = await this.client.query<{ id: string }>(
+      "SELECT app.enqueue_pending_work($1, $2, $3, $4::jsonb, $5, $6) AS id",
+      [
+        this.context.organizationId,
+        input.environmentId,
+        input.kind,
+        JSON.stringify(input.payload ?? {}),
+        input.dedupeKey ?? null,
+        input.runAfter ?? new Date(),
+      ],
+    );
+    const id = result.rows[0]?.id;
+    if (!id) throw new Error("Pending work was not recorded");
+    return id;
+  }
+}
+
+/** A job the worker has claimed, with the World's character agent to run it as. */
+export type ClaimedWork = Readonly<{
+  id: string;
+  organizationId: string;
+  environmentId: string;
+  kind: PendingWorkKind;
+  payload: Readonly<Record<string, unknown>>;
+  attempts: number;
+  /** The World's background agent, or null if the World has none. */
+  agentPrincipalId: string | null;
+}>;
+
+export type WorkOutcome = "done" | "pending" | "failed" | null;
+
+/** Claiming and finishing jobs across Worlds; used only by the web service's worker. */
+export interface PendingWorkQueue {
+  claim(workerId: string): Promise<ClaimedWork | null>;
+  /** Queues a Heartbeat for every World whose interval has passed; returns how many. */
+  queueDueHeartbeats?(): Promise<number>;
+  finish(jobId: string, workerId: string, result: Readonly<{ succeeded: boolean; error?: string; retrySeconds?: number }>): Promise<WorkOutcome>;
+}
+
+type Queryable = { query<Row extends QueryResultRow>(sql: string, values?: unknown[]): Promise<{ rows: Row[] }> };
+
+export class PgPendingWorkQueue implements PendingWorkQueue {
+  constructor(private readonly database: Queryable, private readonly leaseSeconds = 300) {}
+
+  async claim(workerId: string): Promise<ClaimedWork | null> {
+    const result = await this.database.query<{
+      id: string;
+      organization_id: string;
+      environment_id: string;
+      kind: PendingWorkKind;
+      payload: Record<string, unknown>;
+      attempts: number;
+      agent_principal_id: string | null;
+    }>("SELECT * FROM app.claim_pending_work($1, $2)", [workerId, this.leaseSeconds]);
+    const row = result.rows[0];
+    if (row === undefined || row.id === null) return null;
+    return {
+      id: row.id,
+      organizationId: row.organization_id,
+      environmentId: row.environment_id,
+      kind: row.kind,
+      payload: row.payload ?? {},
+      attempts: row.attempts,
+      agentPrincipalId: row.agent_principal_id,
+    };
+  }
+
+  async queueDueHeartbeats(): Promise<number> {
+    const result = await this.database.query<{ queued: number }>("SELECT app.enqueue_due_heartbeats() AS queued");
+    return Number(result.rows[0]?.queued ?? 0);
+  }
+
+  async finish(
+    jobId: string,
+    workerId: string,
+    result: Readonly<{ succeeded: boolean; error?: string; retrySeconds?: number }>,
+  ): Promise<WorkOutcome> {
+    const finished = await this.database.query<{ status: WorkOutcome }>(
+      "SELECT app.finish_pending_work($1, $2, $3, $4, $5) AS status",
+      [jobId, workerId, result.succeeded, result.error ?? null, result.retrySeconds ?? 30],
+    );
+    return finished.rows[0]?.status ?? null;
+  }
+}

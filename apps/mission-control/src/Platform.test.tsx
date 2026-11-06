@@ -18,25 +18,37 @@ const world: WorldView = {
       name: "Moulder",
       identitySummary: "A suspicious explorer.",
       traits: ["imaginative"],
-      embodimentLabel: "Retired Roomba 960",
-      deviceIds: ["cam"],
+      bodyDeviceId: "roomba",
+    }, {
+      id: "m3",
+      name: "Deep Focus",
+      identitySummary: "A terse informant.",
+      traits: ["terse"],
+      bodyDeviceId: "cam",
     }],
     devices: [{
       id: "cam",
       alias: "Deck cam",
       placement: "Deck",
       model: { id: "tapo", manufacturer: "TP-Link", model: "Tapo C520WS", category: "Camera", connection: "local_bridge" },
+      parts: [],
+      mateId: "m3",
       capabilities: [
         { name: "rtsp.frame-observation", kind: "sense", summary: "Capture a still frame.", status: "unverified", detail: "Probe built." },
         { name: "onvif.ptz-control", kind: "action", summary: "Pan and tilt.", status: "not_connected", detail: "Not covered." },
       ],
       lastReportedAt: null,
     }],
+    channel: [
+      { id: "c1", at: "2026-11-07T02:14:00.000Z", kind: "card", speaker: "Humidity sensor", mateId: null, text: "Humidity 86%. 86 is above 80.",
+        addressedTo: [], wake: "trigger", showedPicture: false },
+      { id: "c2", at: "2026-11-07T02:15:00.000Z", kind: "mate", speaker: "Deep Focus", mateId: "m3", text: "02:14. Movement, east rail.",
+        addressedTo: ["Moulder"], wake: "trigger", showedPicture: true },
+    ],
     timeline: [{
       id: "t1", at: "2026-11-06T05:01:00.000Z", genuine: false, source: "Typed in Mission Control",
       summary: "The sunroom light was left on.", lines: [{ mateName: "Moulder", text: "Someone wanted it seen." }],
     }],
-    grants: [{ mateId: "m1", deviceId: "cam", capability: "rtsp.frame-observation" }],
     episodes: [{ id: "e1", dayNumber: 1, title: "The Wet Footprint", summary: "A print by the door.", status: "approved", localDate: "2026-11-06", seconds: 32 }],
   },
   registry: [{
@@ -81,6 +93,13 @@ describe("Platform", () => {
     expect(html).toContain("The sunroom light was left on.");
     expect(html).toContain("typed, not from a device");
     expect(html).toContain("Has not reported yet");
+    expect(html).toContain("This is Deep Focus");
+    expect(html).toContain("02:14. Movement, east rail.");
+    expect(html).toContain("<strong>Deep Focus</strong> to Moulder");
+    expect(html).toContain("its device sensed something");
+    expect(html).toContain("Showed the channel a picture.");
+    expect(html).toContain("Humidity 86%. 86 is above 80.");
+    expect(html).toContain("Senses and acts only through its own device");
   });
 
   it("lists registry device models without household details", () => {

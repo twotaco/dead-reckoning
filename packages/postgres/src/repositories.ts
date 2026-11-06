@@ -23,6 +23,8 @@ import {
 import { PgWorldRepository, type WorldRepository } from "./world-repository.js";
 import { PgCharacterTurnRepository, type CharacterTurnRepository } from "./character-turn-repository.js";
 import { PgWorldSetupRepository, type WorldSetupRepository } from "./world-setup-repository.js";
+import { PgPendingWorkRepository, type PendingWorkRepository } from "./pending-work.js";
+import { PgChannelRepository, type ChannelRepository } from "./channel-repository.js";
 import { PgEpisodeRepository, type EpisodeRepository } from "./episode-repository.js";
 
 import { ObservationIngestError } from "./observation-ingest.js";
@@ -219,6 +221,8 @@ export type TenantRepositories = Readonly<{
   characterTurns: CharacterTurnRepository;
   worldSetup: WorldSetupRepository;
   episodes: EpisodeRepository;
+  pendingWork: PendingWorkRepository;
+  channel: ChannelRepository;
 }>;
 
 const repositoryTransaction = Symbol("repositoryTransaction");
@@ -785,8 +789,8 @@ class PgActionProposalRepository implements ActionProposalRepository {
     const mate = await this.client.query<Pick<MateRow, "id" | "organization_id">>(`
       SELECT id, organization_id
       FROM app.mate
-      WHERE organization_id = $1 AND id = $2
-    `, [this.context.organizationId, input.mateId]);
+      WHERE organization_id = $1 AND environment_id = $2 AND id = $3
+    `, [this.context.organizationId, investigationRow.environment_id, input.mateId]);
     const mateRow = mate.rows[0];
     if (mateRow === undefined) {
       throw new Error("Mate is unavailable in the authorized action-proposal scope");
@@ -829,23 +833,25 @@ class PgActionProposalRepository implements ActionProposalRepository {
       throw new Error("Capability is unavailable in the authorized action-proposal scope");
     }
 
-    const permission = await this.client.query<PermissionRow>(`
-      SELECT organization_id, environment_id, mate_id, provider_id, capability_id, operation, status
-      FROM app.permission
-      WHERE organization_id = $1
-        AND environment_id = $2
-        AND mate_id = $3
-        AND provider_id = $4
-        AND capability_id = $5
-        AND operation = 'request_action'
-    `, [
-      this.context.organizationId,
-      investigationRow.environment_id,
-      input.mateId,
-      input.providerId,
-      input.capabilityId,
-    ]);
-    const permissionRow = permission.rows[0];
+    // Permission is derived from Bodies: a Mate may act through its own Body or
+    // a Shared Tool (a device with no Mate), never through another Mate's Body.
+    const body = await this.client.query<{ mate_id: string }>(`
+      SELECT mate_id FROM app.embodiment
+      WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3
+    `, [this.context.organizationId, investigationRow.environment_id, input.providerId]);
+    const owner = body.rows[0]?.mate_id;
+    const permitted = providerRow.has_installed_device && (owner === undefined || owner === input.mateId);
+    const permissionRow: PermissionRow | undefined = permitted
+      ? {
+          organization_id: this.context.organizationId,
+          environment_id: investigationRow.environment_id,
+          mate_id: input.mateId,
+          provider_id: input.providerId,
+          capability_id: input.capabilityId,
+          operation: "request_action",
+          status: "active",
+        }
+      : undefined;
     const limitations = Array.isArray(capabilityRow.limitations)
       ? structuredClone(capabilityRow.limitations) as JsonValue[]
       : [];
@@ -1731,5 +1737,7 @@ export function createTenantRepositories(
     characterTurns: new PgCharacterTurnRepository(client, context),
     worldSetup: new PgWorldSetupRepository(client, context),
     episodes: new PgEpisodeRepository(client, context),
+    pendingWork: new PgPendingWorkRepository(client, context),
+    channel: new PgChannelRepository(client, context),
   });
 }

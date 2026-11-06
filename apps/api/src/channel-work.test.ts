@@ -1,0 +1,203 @@
+import type { ChannelModel, DirectorChoice, DirectorInput, MateTurn, MateTurnInput } from "@dead-reckoning/application";
+import type {
+  ChannelMate,
+  ChannelObservation,
+  ClaimedWork,
+  TenantRepositories,
+  TenantTransactionRunner,
+} from "@dead-reckoning/postgres";
+import { describe, expect, it, vi } from "vitest";
+
+import { channelWorkHandlers, RUNAWAY_FUSE } from "./channel-work.js";
+
+const ENV = "f6f357b8-490c-437a-83ea-f0fb88a421de";
+const as = (operation: string) => ({
+  principalId: "agent", principalType: "background_agent" as const, organizationId: "org", environmentIds: [ENV], operation,
+});
+
+const roomba = {
+  providerId: "p-roomba", alias: "Moulder's chassis",
+  capabilities: [
+    { name: "local.telemetry.robot-state", kind: "read", summary: "Battery and mission state.", status: "unverified" as const, trigger: { kind: "event" } },
+    { name: "local.action.bounded-start-stop", kind: "physical_action", summary: "Start, then stop.", status: "unverified" as const },
+  ],
+  latest: [],
+};
+const camera = {
+  providerId: "p-cam", alias: "Deck cam",
+  capabilities: [{ name: "onvif.event-observation", kind: "read", summary: "Motion events.", status: "available" as const, trigger: { kind: "event" } }],
+  latest: [] as ChannelObservation[],
+};
+const crew: ChannelMate[] = [
+  { id: "moulder", name: "Moulder", profile: { identitySummary: "Suspicious.", personalityTraits: ["dramatic"] }, continuity: {}, body: roomba },
+  { id: "deep-focus", name: "Deep Focus", profile: { identitySummary: "Terse informant." }, continuity: {}, body: camera },
+  { id: "scullery", name: "Scullery", profile: { identitySummary: "Skeptic." }, continuity: {}, body: null },
+];
+const motion: ChannelObservation = {
+  id: "obs-motion", providerId: "p-cam", providerAlias: "Deck cam", observationType: "onvif.event-observation",
+  fact: { capability: "onvif.event-observation", summary: "Motion on the east rail." }, at: "2026-11-07T02:14:00.000Z", mediaIds: ["media-1"],
+};
+const damp: ChannelObservation = {
+  id: "obs-damp", providerId: "p-humidity", providerAlias: "Humidity sensor", observationType: "reading",
+  fact: { capability: "tuya.reading.humidity", value: 86, unit: "%" }, at: "2026-11-07T03:00:00.000Z", mediaIds: [],
+};
+
+function harness(options: Readonly<{ scenario?: string; observations?: ChannelObservation[] }> = {}) {
+  const posted: Record<string, unknown>[] = [];
+  const queued: Record<string, unknown>[] = [];
+  const observations = new Map((options.observations ?? [motion, damp]).map((item) => [item.id, item]));
+  const repositories = {
+    channel: {
+      observation: async (_env: string, id: string) => observations.get(id) ?? null,
+      routing: async (_env: string, providerId: string) => {
+        if (providerId === "p-cam") return { providerAlias: "Deck cam", mateId: "deep-focus", capabilities: camera.capabilities, triggerSettings: {} };
+        if (providerId === "p-humidity") {
+          return {
+            providerAlias: "Humidity sensor", mateId: null, triggerSettings: {},
+            capabilities: [{ name: "tuya.reading.humidity", kind: "read", summary: "Humidity.", trigger: { kind: "threshold", above: 80 } }],
+          };
+        }
+        return null;
+      },
+      post: async (message: Record<string, unknown>) => {
+        posted.push(message);
+        return { id: `msg-${posted.length}`, ...message };
+      },
+      crew: async () => crew,
+      recent: async () => [
+        { id: "l1", senderKind: "director", senderLabel: "Director", body: "Moulder: Look around.", createdAt: "2026-11-07T01:00:00.000Z" },
+        { id: "l2", senderKind: "member", senderLabel: "Owner", body: "Anyone awake?", createdAt: "2026-11-07T01:01:00.000Z" },
+      ],
+      direction: async () => ({ name: "Cottage", description: "A cottage.", scenario: options.scenario ?? "", heartbeatMinutes: 30 }),
+      stillKey: async (_env: string, mediaIds: readonly string[]) => (mediaIds.length > 0 ? "org/x/still.jpg" : null),
+      sharedReadings: async () => [damp],
+    },
+    pendingWork: {
+      enqueue: async (work: Record<string, unknown>) => {
+        queued.push(work);
+        return `job-${queued.length}`;
+      },
+    },
+  } as unknown as TenantRepositories;
+  const runner: TenantTransactionRunner = { run: async (_context, operation) => operation(repositories) };
+  const model = {
+    speak: vi.fn<(input: MateTurnInput) => Promise<MateTurn>>(async () => ({ say: "Large. East rail.", addressMateIds: [], showImage: true })),
+    next: vi.fn<(input: DirectorInput) => Promise<DirectorChoice>>(async () => ({ mateId: null, request: null })),
+    heartbeat: vi.fn<(input: DirectorInput) => Promise<DirectorChoice>>(async () => ({ mateId: null, request: null })),
+  } satisfies ChannelModel;
+  const stills = { read: vi.fn(async () => new Uint8Array([0xff, 0xd8])) };
+  const handlers = channelWorkHandlers({ runner, model, stills });
+  const run = (kind: ClaimedWork["kind"], payload: Record<string, unknown>) => handlers[kind]!({
+    id: "job", organizationId: "org", environmentId: ENV, kind, payload, attempts: 1, agentPrincipalId: "agent",
+  }, as);
+  return { run, posted, queued, model, stills };
+}
+
+describe("the Channel's work", () => {
+  it("wakes only the Mate whose own device sensed a trigger", async () => {
+    const { run, queued, posted } = harness();
+    await run("observation", { observationId: "obs-motion" });
+    expect(posted).toEqual([]);
+    expect(queued).toEqual([expect.objectContaining({
+      kind: "mate_turn", payload: { mateId: "deep-focus", observationId: "obs-motion", wake: "trigger", chain: 0 },
+    })]);
+  });
+
+  it("posts a Shared Tool's trigger as a card and lets the Director decide", async () => {
+    const { run, queued, posted } = harness();
+    await run("observation", { observationId: "obs-damp" });
+    expect(posted).toEqual([expect.objectContaining({
+      senderKind: "card", senderLabel: "Humidity sensor", body: "reading 86%. 86 is above 80.", observationIds: ["obs-damp"],
+    })]);
+    expect(queued).toEqual([expect.objectContaining({ kind: "director_turn" })]);
+  });
+
+  it("ignores readings that are not triggers or are within range", async () => {
+    const calm = { ...damp, id: "obs-calm", fact: { capability: "tuya.reading.humidity", value: 55 } };
+    const { run, queued, posted } = harness({ observations: [calm] });
+    await run("observation", { observationId: "obs-calm" });
+    expect([...posted, ...queued]).toEqual([]);
+  });
+
+  it("lets a Mate see its own picture, speak, and hand over to the Director", async () => {
+    const { run, model, posted, queued, stills } = harness();
+    await run("mate_turn", { mateId: "deep-focus", observationId: "obs-motion", wake: "trigger", chain: 0 });
+    const input = model.speak.mock.calls[0]![0];
+    expect(input.mate).toMatchObject({ id: "deep-focus", body: "Deck cam", senses: [{ what: "Motion events.", working: true }] });
+    expect(input.crew.find((member) => member.name === "Moulder")?.actions).toEqual([{ what: "Start, then stop.", working: false }]);
+    expect(input.crew.map((member) => member.name)).toEqual(["Moulder", "Scullery"]);
+    // The Director's direction is private stage direction, never a line to answer.
+    expect(input.recent.map((line) => line.speaker)).toEqual(["Owner"]);
+    expect(input.sensed).toMatchObject({ id: "obs-motion", source: "Deck cam", summary: "Motion on the east rail." });
+    expect(input.sensed?.image).toBeInstanceOf(Uint8Array);
+    expect(stills.read).toHaveBeenCalledWith("org/x/still.jpg");
+    expect(posted[0]).toMatchObject({
+      senderKind: "mate", senderMateId: "deep-focus", senderLabel: "Deep Focus", body: "Large. East rail.",
+      wakeReason: "trigger", observationIds: ["obs-motion"], mediaIds: ["media-1"],
+    });
+    expect(queued).toEqual([expect.objectContaining({ kind: "director_turn", payload: { afterMessageId: "msg-1", chain: 1 } })]);
+  });
+
+  it("never gives a Mate another device's observation", async () => {
+    const { run, model } = harness();
+    await run("mate_turn", { mateId: "moulder", observationId: "obs-motion", wake: "director", chain: 3 });
+    expect(model.speak.mock.calls[0]![0].sensed).toBeUndefined();
+  });
+
+  it("lets the Director pace Mates talking to each other, usually handing the turn to the one named", async () => {
+    const { run, model, queued } = harness();
+    model.speak.mockResolvedValueOnce({ say: "Deep Focus, what is out there?", addressMateIds: ["deep-focus"], showImage: false });
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(queued).toEqual([expect.objectContaining({
+      kind: "director_turn", payload: { afterMessageId: "msg-1", chain: 1, addressed: ["deep-focus"], addressedBy: "Moulder" },
+    })]);
+
+    model.next.mockResolvedValueOnce({ mateId: "deep-focus", request: null });
+    await run("director_turn", { afterMessageId: "msg-1", chain: 1, addressed: ["deep-focus"], addressedBy: "Moulder" });
+    expect(model.next.mock.calls[0]![0].addressed).toEqual(["deep-focus"]);
+    expect(queued[1]).toMatchObject({ kind: "mate_turn", payload: { mateId: "deep-focus", wake: "mention", chain: 1, addressedBy: "Moulder" } });
+
+    model.speak.mockResolvedValueOnce({ say: null, addressMateIds: [], showImage: false });
+    await run("mate_turn", { mateId: "deep-focus", wake: "mention", chain: 1 });
+    expect(queued).toHaveLength(2);
+  });
+
+  it("stops a runaway exchange at the fuse", async () => {
+    const { run, model, queued, posted } = harness();
+    model.speak.mockResolvedValueOnce({ say: "Scullery?", addressMateIds: ["scullery"], showImage: false });
+    await run("mate_turn", { mateId: "moulder", wake: "mention", chain: RUNAWAY_FUSE - 1 });
+    expect(posted).toHaveLength(1);
+    expect(queued).toEqual([]);
+  });
+
+  it("shows the Director's direction and wakes the Mate it chose", async () => {
+    const { run, model, posted, queued } = harness({ scenario: "Dead Reckoning." });
+    model.next.mockResolvedValueOnce({ mateId: "scullery", request: "Ask for the frame." });
+    await run("director_turn", { afterMessageId: "msg-0", chain: 2 });
+    expect(posted).toEqual([expect.objectContaining({
+      senderKind: "director", senderLabel: "Director", body: "Scullery: Ask for the frame.", addresseeMateIds: ["scullery"],
+    })]);
+    expect(queued).toEqual([expect.objectContaining({
+      kind: "mate_turn", payload: { mateId: "scullery", wake: "director", chain: 2, request: "Ask for the frame." },
+    })]);
+  });
+
+  it("lets an uneventful Heartbeat pass silently, and skips Worlds without a Scenario", async () => {
+    const quiet = harness();
+    await quiet.run("heartbeat", {});
+    expect(quiet.model.heartbeat).not.toHaveBeenCalled();
+
+    const cottage = harness({ scenario: "Moulder does rounds looking for bugs and deer." });
+    await cottage.run("heartbeat", {});
+    expect(cottage.model.heartbeat.mock.calls[0]![0].readings).toEqual([
+      { source: "Humidity sensor", summary: "reading 86%", at: "2026-11-07T03:00:00.000Z" },
+    ]);
+    expect([...cottage.posted, ...cottage.queued]).toEqual([]);
+
+    cottage.model.heartbeat.mockResolvedValueOnce({ mateId: "moulder", request: "Do your rounds of the sunroom." });
+    await cottage.run("heartbeat", {});
+    expect(cottage.queued).toEqual([expect.objectContaining({
+      kind: "mate_turn", payload: { mateId: "moulder", wake: "heartbeat", chain: 0, request: "Do your rounds of the sunroom." },
+    })]);
+  });
+});

@@ -37,11 +37,11 @@ function world(environmentId: string, role: MemberWorld["role"], name = "Garage"
 
 function snapshot(name: string, theme: unknown = null): WorkspaceSnapshot {
   return {
-    environment: { id: OWNED, name, description: null, experience: null, timeZone: "UTC", theme, themePrompt: null },
+    environment: { id: OWNED, name, description: null, experience: null, timeZone: "UTC", theme, themePrompt: null, scenario: "", heartbeatMinutes: null },
+    channel: [],
     mates: [],
     devices: [],
     capabilities: [],
-    grants: [],
     registry: [],
     deviceReports: [],
     timeline: [],
@@ -68,9 +68,17 @@ function setupHarness(worlds: MemberWorld[] = [world(OWNED, "administrator"), wo
     createMate: vi.fn(async () => "mate-id"),
     addDevice: vi.fn(async () => "device-id"),
     removeDevice: vi.fn(async () => undefined),
-    setGrant: vi.fn(async () => undefined),
+    setMateBody: vi.fn(async () => undefined),
+    setDirector: vi.fn(async () => undefined),
     setTheme: vi.fn(async (_environmentId: string, theme: unknown) => { savedTheme = theme; }),
   };
+  const posted: unknown[] = [];
+  const queued: unknown[] = [];
+  const channel = {
+    crew: vi.fn(async () => [{ id: "mate-moulder", name: "Moulder", profile: {}, continuity: {}, body: null }]),
+    post: vi.fn(async (message: object) => { posted.push(message); return { id: `msg-${posted.length}`, ...message }; }),
+  };
+  const pendingWork = { enqueue: vi.fn(async (work: unknown) => { queued.push(work); return `job-${queued.length}`; }) };
   const runner: TenantTransactionRunner = {
     run: async (context, operation) => {
       contexts.push(context);
@@ -78,6 +86,8 @@ function setupHarness(worlds: MemberWorld[] = [world(OWNED, "administrator"), wo
         world: { loadWorkspace: async () => snapshot("Garage", savedTheme) },
         worldSetup: setup,
         episodes: episodeRepository,
+        channel,
+        pendingWork,
       } as unknown as TenantRepositories);
     },
   };
@@ -116,7 +126,7 @@ function setupHarness(worlds: MemberWorld[] = [world(OWNED, "administrator"), wo
     publicConfig: { supabaseUrl: "https://example.supabase.co", supabasePublishableKey: "sb_publishable_test" },
     showcaseEnvironmentId: SHARED,
   });
-  return { api, setup, contexts, directory, episodeRepository, media, launcher, designTheme, paint, images, drafts, kept };
+  return { api, setup, contexts, directory, episodeRepository, media, launcher, designTheme, paint, images, drafts, kept, posted, queued };
 }
 
 const auth = { authorization: "Bearer good-token" };
@@ -157,7 +167,9 @@ describe("signed-in makers", () => {
   it("reads a member's world under their own role, and hides worlds they don't belong to", async () => {
     const { api, contexts } = setupHarness();
     const owned = await api.inject({ method: "GET", url: `/api/worlds/${OWNED}`, headers: auth });
-    expect(owned.json().world).toEqual({ id: OWNED, role: "administrator", canEdit: true, themePrompt: null });
+    expect(owned.json().world).toEqual({
+      id: OWNED, role: "administrator", canEdit: true, canSpeak: true, themePrompt: null, scenario: "", heartbeatMinutes: null,
+    });
     expect(contexts[0]).toMatchObject({
       principalId: USER, principalType: "interactive_user", organizationRole: "administrator",
       environmentIds: [OWNED], operation: "tenant_read",
@@ -171,18 +183,63 @@ describe("signed-in makers", () => {
     const { api, setup, contexts } = setupHarness();
     const added = await api.inject({
       method: "POST", url: `/api/worlds/${OWNED}/devices`, headers: auth,
-      payload: { alias: "Bench cam", model: "tplink-tapo-c520ws", placement: "Over the bench" },
+      payload: { alias: "Bench robot", model: "irobot-roomba-960", parts: ["raspberry-pi-zero-w"], placement: "Garage floor" },
     });
     expect(added.statusCode).toBe(200);
-    expect(setup.addDevice).toHaveBeenCalledWith(OWNED, { alias: "Bench cam", model: "tplink-tapo-c520ws", placement: "Over the bench" });
+    expect(setup.addDevice).toHaveBeenCalledWith(OWNED, {
+      alias: "Bench robot", model: "irobot-roomba-960", parts: ["raspberry-pi-zero-w"], placement: "Garage floor",
+    });
     expect(contexts.some((context) => context.operation === "tenant_admin")).toBe(true);
 
+    const mate = await api.inject({
+      method: "POST", url: `/api/worlds/${OWNED}/mates`, headers: auth,
+      payload: { name: "Sprocket", identitySummary: "A nervous workshop robot.", traits: ["nervous"], deviceId: "device-id" },
+    });
+    expect(mate.statusCode).toBe(200);
+    expect(setup.createMate).toHaveBeenCalledWith(OWNED, {
+      name: "Sprocket", identitySummary: "A nervous workshop robot.", traits: ["nervous"], providerId: "device-id",
+    });
+    const moved = await api.inject({
+      method: "PUT", url: `/api/worlds/${OWNED}/mates/mate-id/body`, headers: auth, payload: { deviceId: null },
+    });
+    expect(moved.statusCode).toBe(200);
+    expect(setup.setMateBody).toHaveBeenCalledWith(OWNED, "mate-id", null);
+
     const viewerAttempt = await api.inject({
-      method: "PUT", url: `/api/worlds/${SHARED}/grants`, headers: auth,
-      payload: { mateId: "m", providerId: "p", capabilityName: "c", enabled: true },
+      method: "PUT", url: `/api/worlds/${SHARED}/mates/mate-id/body`, headers: auth, payload: { deviceId: "device-id" },
     });
     expect(viewerAttempt.statusCode).toBe(403);
-    expect(setup.setGrant).not.toHaveBeenCalled();
+    expect(setup.setMateBody).toHaveBeenCalledTimes(1);
+    await api.close();
+  });
+
+  it("lets members speak in the Channel: named Mates answer, otherwise the Director decides", async () => {
+    const { api, posted, queued, contexts, setup } = setupHarness();
+    const named = await api.inject({
+      method: "POST", url: `/api/worlds/${OWNED}/channel`, headers: auth, payload: { text: "Moulder, is the door shut?" },
+    });
+    expect(named.statusCode).toBe(200);
+    expect(contexts.some((context) => context.operation === "channel_speak")).toBe(true);
+    expect(posted[0]).toMatchObject({
+      environmentId: OWNED, senderKind: "member", senderUserId: USER, senderLabel: "Owner",
+      addresseeMateIds: ["mate-moulder"], wakeReason: "member", body: "Moulder, is the door shut?",
+    });
+    expect(queued[0]).toMatchObject({ kind: "mate_turn", payload: { mateId: "mate-moulder", wake: "member", chain: 0 } });
+
+    await api.inject({ method: "POST", url: `/api/worlds/${OWNED}/channel`, headers: auth, payload: { text: "Anyone there?" } });
+    expect(queued[1]).toMatchObject({ kind: "director_turn", payload: { chain: 0 } });
+
+    const observer = await api.inject({ method: "POST", url: `/api/worlds/${SHARED}/channel`, headers: auth, payload: { text: "Hello" } });
+    expect(observer.statusCode).toBe(403);
+    const empty = await api.inject({ method: "POST", url: `/api/worlds/${OWNED}/channel`, headers: auth, payload: { text: " " } });
+    expect(empty.statusCode).toBe(400);
+
+    const directed = await api.inject({
+      method: "PUT", url: `/api/worlds/${OWNED}/director`, headers: auth,
+      payload: { scenario: "Keep the garage safe.", heartbeatMinutes: 30 },
+    });
+    expect(directed.statusCode).toBe(200);
+    expect(setup.setDirector).toHaveBeenCalledWith(OWNED, { scenario: "Keep the garage safe.", heartbeatMinutes: 30 });
     await api.close();
   });
 

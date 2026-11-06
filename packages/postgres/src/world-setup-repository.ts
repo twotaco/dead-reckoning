@@ -18,21 +18,17 @@ export type NewMateInput = Readonly<{
   name: string;
   identitySummary: string;
   traits: readonly string[];
-  embodimentLabel?: string;
+  /** The device this Mate wraps, its Body; omit for a Mate whose Body is not connected yet. */
+  providerId?: string | null;
 }>;
 
 export type NewDeviceInput = Readonly<{
   alias: string;
   /** Registry slug, or the model id when a model has no slug. */
   model: string;
+  /** Further registry parts the device is built from, such as a Pi riding on a Roomba. */
+  parts?: readonly string[];
   placement?: string;
-}>;
-
-export type GrantInput = Readonly<{
-  mateId: string;
-  providerId: string;
-  capabilityName: string;
-  enabled: boolean;
 }>;
 
 /**
@@ -42,10 +38,14 @@ export type GrantInput = Readonly<{
  */
 export interface WorldSetupRepository {
   updateWorld(environmentId: string, input: Readonly<{ name: string; description: string; timeZone?: string }>): Promise<void>;
-  createMate(input: NewMateInput): Promise<string>;
+  createMate(environmentId: string, input: NewMateInput): Promise<string>;
+  /** Puts a Mate in a device, or takes it out with null. A device holds at most one Mate. */
+  setMateBody(environmentId: string, mateId: string, providerId: string | null): Promise<void>;
   addDevice(environmentId: string, input: NewDeviceInput): Promise<string>;
+  /** Removes a device from the world; its Mate, if any, stays without a Body. */
   removeDevice(environmentId: string, providerId: string): Promise<void>;
-  setGrant(environmentId: string, input: GrantInput): Promise<void>;
+  /** The Director's Scenario and Heartbeat interval (minutes; null for none). */
+  setDirector(environmentId: string, input: Readonly<{ scenario: string; heartbeatMinutes: number | null }>): Promise<void>;
   /** Saves a validated skin, or clears it with null. */
   setTheme(environmentId: string, theme: unknown, prompt: string | null): Promise<void>;
 }
@@ -74,13 +74,12 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
     if (result.rowCount !== 1) throw new WorldSetupError("not_found", "World not found.");
   }
 
-  async createMate(input: NewMateInput): Promise<string> {
-    this.#assertAdmin();
+  async createMate(environmentId: string, input: NewMateInput): Promise<string> {
+    this.#assertScope(environmentId);
     const name = text(input.name, "Mate name", 1, 40);
     const identitySummary = text(input.identitySummary, "Who they are", 1, 300);
     const traits = (Array.isArray(input.traits) ? input.traits : [])
       .map((trait) => text(trait, "Trait", 1, 30)).slice(0, 6);
-    const embodimentLabel = input.embodimentLabel === undefined ? "" : text(input.embodimentLabel, "Body", 0, 60);
     const id = randomUUID();
     const profile = {
       schemaVersion: 1,
@@ -93,24 +92,59 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
     };
     const continuity = { beliefs: [], goals: [], relationships: [], memories: [] };
     await this.#query(`
-      INSERT INTO app.mate (id, organization_id, display_name, profile, continuity, embodiment_label)
-      VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6)
-    `, [id, this.context.organizationId, name, JSON.stringify(profile), JSON.stringify(continuity), embodimentLabel || null],
-    "You already have a Mate with that name.");
+      INSERT INTO app.mate (id, organization_id, environment_id, display_name, profile, continuity)
+      VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)
+    `, [id, this.context.organizationId, environmentId, name, JSON.stringify(profile), JSON.stringify(continuity)],
+    "This world already has a Mate with that name.");
+    if (input.providerId) await this.setMateBody(environmentId, id, input.providerId);
     return id;
+  }
+
+  async setMateBody(environmentId: string, mateId: string, providerId: string | null): Promise<void> {
+    this.#assertScope(environmentId);
+    if (!isUuid(mateId) || (providerId !== null && !isUuid(providerId))) {
+      throw new WorldSetupError("not_found", "Mate or device not found.");
+    }
+    const org = this.context.organizationId;
+    const mate = await this.client.query(
+      `SELECT 1 FROM app.mate WHERE organization_id = $1 AND environment_id = $2 AND id = $3`,
+      [org, environmentId, mateId],
+    );
+    if (mate.rowCount !== 1) throw new WorldSetupError("not_found", "Mate not found.");
+    if (providerId !== null) {
+      const device = await this.client.query<Row>(`
+        SELECT e.mate_id
+        FROM app.installed_device AS d
+        JOIN app.provider AS p
+          ON p.id = d.provider_id AND p.organization_id = d.organization_id AND p.environment_id = d.environment_id
+        LEFT JOIN app.embodiment AS e ON e.provider_id = d.provider_id
+        WHERE d.organization_id = $1 AND d.environment_id = $2 AND d.provider_id = $3 AND p.removed_at IS NULL
+      `, [org, environmentId, providerId]);
+      const row = device.rows[0];
+      if (row === undefined) throw new WorldSetupError("not_found", "Device not found.");
+      if (row.mate_id === mateId) return;
+      if (row.mate_id !== null) throw new WorldSetupError("conflict", "That device already has a Mate.");
+    }
+    await this.#query(`DELETE FROM app.embodiment WHERE organization_id = $1 AND environment_id = $2 AND mate_id = $3`,
+      [org, environmentId, mateId]);
+    if (providerId !== null) {
+      await this.#query(`
+        INSERT INTO app.embodiment (organization_id, environment_id, mate_id, provider_id)
+        VALUES ($1, $2, $3, $4)
+      `, [org, environmentId, mateId, providerId], "That device already has a Mate.");
+    }
   }
 
   async addDevice(environmentId: string, input: NewDeviceInput): Promise<string> {
     this.#assertScope(environmentId);
     const alias = text(input.alias, "Device name", 1, 60);
     const placement = input.placement === undefined ? "" : text(input.placement, "Placement", 0, 120);
-    const modelKey = text(input.model, "Device model", 1, 80);
-    const model = await this.client.query<Row>(`
-      SELECT id, capability_definitions FROM catalog.device_model
-      WHERE slug = $1 OR id::text = $1
-    `, [modelKey]);
-    const modelRow = model.rows[0];
-    if (modelRow === undefined) throw new WorldSetupError("not_found", "That device model isn't in the registry.");
+    const modelRow = await this.#model(text(input.model, "Device model", 1, 80));
+    const parts: Row[] = [];
+    for (const part of (Array.isArray(input.parts) ? input.parts : []).slice(0, 6)) {
+      const partRow = await this.#model(text(part, "Part", 1, 80));
+      if (partRow.id !== modelRow.id && !parts.some((known) => known.id === partRow.id)) parts.push(partRow);
+    }
 
     const org = this.context.organizationId;
     // A new device is not connected until a gateway reports from it.
@@ -124,16 +158,31 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
       INSERT INTO app.installed_device (provider_id, organization_id, environment_id, device_model_id)
       VALUES ($1, $2, $3, $4)
     `, [providerId, org, environmentId, modelRow.id]);
-    const definitions = Array.isArray(modelRow.capability_definitions)
-      ? modelRow.capability_definitions as CapabilityDefinition[]
-      : [];
-    for (const definition of definitions) {
+    for (const part of parts) {
+      await this.#query(`
+        INSERT INTO app.installed_device_part (organization_id, environment_id, provider_id, device_model_id)
+        VALUES ($1, $2, $3, $4)
+      `, [org, environmentId, providerId, part.id]);
+    }
+    // The device can do what all of its parts can do.
+    for (const definition of [modelRow, ...parts].flatMap(capabilityDefinitions)) {
       await this.#query(`
         INSERT INTO app.provider_capability (organization_id, environment_id, provider_id, name, kind, status)
         VALUES ($1, $2, $3, $4, $5, 'unverified')
+        ON CONFLICT (organization_id, environment_id, provider_id, name) DO NOTHING
       `, [org, environmentId, providerId, definition.name, definition.kind]);
     }
     return providerId;
+  }
+
+  async #model(key: string): Promise<Row> {
+    const model = await this.client.query<Row>(`
+      SELECT id, capability_definitions FROM catalog.device_model
+      WHERE slug = $1 OR id::text = $1
+    `, [key]);
+    const row = model.rows[0];
+    if (row === undefined) throw new WorldSetupError("not_found", "That device model isn't in the registry.");
+    return row;
   }
 
   async removeDevice(environmentId: string, providerId: string): Promise<void> {
@@ -148,40 +197,28 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
       WHERE organization_id = $1 AND environment_id = $2 AND id = $3 AND removed_at IS NULL
     `, [org, environmentId, providerId]);
     if (result.rowCount !== 1) throw new WorldSetupError("not_found", "Device not found.");
-    await this.#query(`
-      UPDATE app.permission SET status = 'inactive', updated_at = now()
-      WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3
-    `, [org, environmentId, providerId]);
+    // Its Mate, if any, stays in the world without a Body.
+    await this.#query(`DELETE FROM app.embodiment WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3`,
+      [org, environmentId, providerId]);
   }
 
-  async setGrant(environmentId: string, input: GrantInput): Promise<void> {
+  async setDirector(environmentId: string, input: Readonly<{ scenario: string; heartbeatMinutes: number | null }>): Promise<void> {
     this.#assertScope(environmentId);
-    if (!isUuid(input.providerId) || !isUuid(input.mateId)) {
-      throw new WorldSetupError("not_found", "Mate or device not found.");
+    const scenario = text(input.scenario, "Scenario", 0, 2_000);
+    const minutes = input.heartbeatMinutes;
+    if (minutes !== null && (!Number.isInteger(minutes) || minutes < 5 || minutes > 1_440)) {
+      throw new WorldSetupError("invalid_input", "The heartbeat must be every 5 to 1440 minutes, or off.");
     }
-    const org = this.context.organizationId;
-    const capability = await this.client.query<Row>(`
-      SELECT c.id, c.kind
-      FROM app.provider_capability AS c
-      JOIN app.provider AS p
-        ON p.id = c.provider_id AND p.organization_id = c.organization_id AND p.environment_id = c.environment_id
-      WHERE c.organization_id = $1 AND c.environment_id = $2 AND c.provider_id = $3 AND c.name = $4
-        AND p.removed_at IS NULL
-    `, [org, environmentId, input.providerId, input.capabilityName]);
-    const capabilityRow = capability.rows[0];
-    if (capabilityRow === undefined) throw new WorldSetupError("not_found", "Capability not found on that device.");
-    const mate = await this.client.query(`SELECT 1 FROM app.mate WHERE organization_id = $1 AND id = $2`, [org, input.mateId]);
-    if (mate.rowCount !== 1) throw new WorldSetupError("not_found", "Mate not found.");
-
-    const operation = capabilityRow.kind === "physical_action" || capabilityRow.kind === "external_write"
-      ? "request_action"
-      : capabilityRow.kind === "query" ? "query" : "read";
-    await this.#query(`
-      INSERT INTO app.permission (organization_id, environment_id, mate_id, provider_id, capability_id, operation, status)
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
-      ON CONFLICT (organization_id, environment_id, mate_id, provider_id, capability_id, operation)
-      DO UPDATE SET status = EXCLUDED.status, updated_at = now()
-    `, [org, environmentId, input.mateId, input.providerId, capabilityRow.id, operation, input.enabled ? "active" : "inactive"]);
+    const director: Record<string, unknown> = { scenario };
+    if (minutes !== null) director.heartbeatMinutes = minutes;
+    const result = await this.#query(`
+      UPDATE app.environment
+      SET director = $3::jsonb || CASE WHEN director ? 'lastHeartbeatAt'
+        THEN jsonb_build_object('lastHeartbeatAt', director->'lastHeartbeatAt') ELSE '{}'::jsonb END,
+        updated_at = now()
+      WHERE organization_id = $1 AND id = $2
+    `, [this.context.organizationId, environmentId, JSON.stringify(director)]);
+    if (result.rowCount !== 1) throw new WorldSetupError("not_found", "World not found.");
   }
 
   async setTheme(environmentId: string, theme: unknown, prompt: string | null): Promise<void> {
@@ -221,6 +258,10 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
       throw error;
     }
   }
+}
+
+function capabilityDefinitions(model: Row): CapabilityDefinition[] {
+  return Array.isArray(model.capability_definitions) ? model.capability_definitions as CapabilityDefinition[] : [];
 }
 
 function text(value: unknown, label: string, min: number, max: number): string {

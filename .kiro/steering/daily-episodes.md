@@ -9,7 +9,7 @@ fileMatchPattern: ["packages/episodes/**/*", "apps/mission-control/src/**/*pisod
 
 ## What a Daily Episode is
 
-At the end of each day, Animates assembles a vertical short, ready for Instagram Reels and YouTube Shorts, from what the crew actually captured that day: camera clips and stills, sensor readings, the Roomba's own view, and what Moulder and Scullery said, decided, and remembered. Moulder and Scullery narrate it in their own voices. Each episode is "Day N" of their diary, so the story progresses: yesterday's open question can return, a fear can become curiosity, a recurring deer becomes familiar.
+At the end of each day, Animates assembles a vertical short, ready for Instagram Reels and YouTube Shorts, from what the crew actually captured that day: camera clips and stills, sensor readings, the Roomba's own view, and what the crew said, decided, and remembered in the channel. The crew narrates it in their own voices, led by Moulder and Scullery. Each episode is "Day N" of their diary, so the story progresses: yesterday's open question can return, a fear can become curiosity, a recurring deer becomes familiar.
 
 The episodes are the product people watch. They show the continuing life, they are our building-in-public channel, and real episodes are the best material for the judges' video.
 
@@ -26,7 +26,7 @@ The episodes are the product people watch. They show the continuing life, they a
 - 9:16, 1080×1920, H.264 + AAC MP4, 20–60 seconds.
 - Burned-in captions for every spoken line (most viewers watch muted), large and high-contrast, inside the platform safe area (keep the bottom ~20% and right edge clear of key text).
 - Real footage carries a small source stamp: camera name and local time, e.g. `DECK CAM · 07:14`.
-- Voices: Moulder `Matthew` (generative, en-US), Scullery `Amy` (generative, en-GB). Voices stay fixed across episodes.
+- Voices are set per Mate in the World's configuration and stay fixed across episodes. In the cottage: Moulder `Matthew` (generative, en-US), Scullery `Amy` (generative, en-GB), Deep Focus `Stephen` (generative, en-US).
 - Look: dark cottage palette, a single Halloween accent (pumpkin orange), case-file typography for cards.
 - Also produce post text: a one-line hook caption and a few hashtags. For hackathon posts, the owner may prefix `#KiroweenHackathon26`.
 
@@ -39,7 +39,7 @@ Use these beats in order. Skip a beat when there is no real material for it. Tim
 | 1 | **Cold open** | 0–3s | The day's most striking real frame or clip, source stamp visible | One line, usually Moulder, that makes you want to know more |
 | 2 | **Title** | 1–2s | `DEAD RECKONING · DAY N` with the date and a strip of the day's readings (temperature, humidity) | Short sting |
 | 3 | **Previously** (optional) | 3–5s | A still from an earlier episode or the memory it created | One callback line tying today to the running story |
-| 4 | **The case** | 10–30s | One to three highlights, each a real clip or still | Moulder's theory and Scullery's reading, alternating; disagreement drives it |
+| 4 | **The case** | 10–30s | One to three highlights, each a real clip or still | The crew's readings, alternating; disagreement drives it. Usually Moulder's theory against Scullery's reading, with Deep Focus as the witness |
 | 5 | **The evidence** | 3–8s | A reading card or a second frame that settles it, or fails to | Whoever the evidence favors gets the line; unresolved stays unresolved |
 | 6 | **The action** (when one happened) | 3–8s | The Roomba's own view or the camera watching it move, then the outcome | Who asked for it, and what it found |
 | 7 | **Diary close** | 4–8s | A quiet final frame | One line each: what changed today, and the question for tomorrow |

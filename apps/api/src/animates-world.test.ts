@@ -11,24 +11,29 @@ const ENV = "f6f357b8-490c-437a-83ea-f0fb88a421de";
 const VIEWER = "b1e5c0de-7a11-4c3e-9f00-5e0a1d2c3b4a";
 
 const snapshot: WorkspaceSnapshot = {
-  environment: { id: ENV, name: "Second workspace", description: "A garage with a 3D printer.", experience: "dead_reckoning", timeZone: "Asia/Tokyo", theme: null, themePrompt: null },
+  environment: { id: ENV, name: "Second workspace", description: "A garage with a 3D printer.", experience: "dead_reckoning", timeZone: "Asia/Tokyo", theme: null, themePrompt: null, scenario: "", heartbeatMinutes: null },
   mates: [
-    { id: "m1", name: "Moulder", identitySummary: "Suspicious explorer.", traits: ["imaginative"], embodimentLabel: "Retired Roomba 960" },
-    { id: "m2", name: "Scullery", identitySummary: "Forensic skeptic.", traits: ["skeptical"], embodimentLabel: null },
+    { id: "m1", name: "Moulder", identitySummary: "Suspicious explorer.", traits: ["imaginative"], bodyProviderId: "p-cam" },
+    { id: "m2", name: "Scullery", identitySummary: "Forensic skeptic.", traits: ["skeptical"], bodyProviderId: null },
   ],
   devices: [
-    { providerId: "p-cam", alias: "Garage cam", placement: "Over the bench", status: "active", modelId: "model-cam" },
-    { providerId: "p-sensor", alias: "Bench sensor", placement: null, status: "inactive", modelId: "model-sensor" },
+    { providerId: "p-cam", alias: "Garage cam", placement: "Over the bench", status: "active", modelId: "model-cam", partModelIds: ["model-pi"] },
+    { providerId: "p-sensor", alias: "Bench sensor", placement: null, status: "inactive", modelId: "model-sensor", partModelIds: [] },
   ],
   capabilities: [
     { providerId: "p-cam", name: "rtsp.frame-observation", kind: "read", status: "available", observedResult: "Two frames captured." },
     { providerId: "p-cam", name: "onvif.ptz-control", kind: "physical_action", status: "unverified", observedResult: null },
     { providerId: "p-sensor", name: "tuya.reading.temperature", kind: "read", status: "unverified", observedResult: null },
   ],
-  grants: [
-    { mateId: "m1", providerId: "p-cam", capabilityName: "rtsp.frame-observation", operation: "read" },
-    { mateId: "m1", providerId: "p-cam", capabilityName: "onvif.ptz-control", operation: "request_action" },
-    { mateId: "m2", providerId: "p-sensor", capabilityName: "tuya.reading.temperature", operation: "read" },
+  channel: [
+    {
+      id: "c1", sequence: 1, senderKind: "mate", senderMateId: "m2", senderLabel: "Scullery", addresseeMateIds: ["m1"],
+      wakeReason: "director", body: "Moulder, that is a deer.", observationIds: [], mediaIds: [], createdAt: "2026-11-06T05:02:00.000Z",
+    },
+    {
+      id: "c2", sequence: 2, senderKind: "card", senderMateId: null, senderLabel: "Bench sensor", addresseeMateIds: [],
+      wakeReason: "trigger", body: "Humidity 86%. 86 is above 80.", observationIds: ["o1"], mediaIds: [], createdAt: "2026-11-06T05:03:00.000Z",
+    },
   ],
   deviceReports: [{ providerId: "p-cam", lastReportedAt: "2026-11-06T05:00:00.000Z" }],
   timeline: [
@@ -82,10 +87,22 @@ describe("projectWorld", () => {
     expect(sensor?.capabilities[0]?.status).toBe("not_connected");
   });
 
-  it("derives each Mate's devices from its active grants", () => {
-    const mates = projectWorld(snapshot, publicImagePath).smallWorld.mates;
-    expect(mates[0]).toMatchObject({ name: "Moulder", deviceIds: ["p-cam"], embodimentLabel: "Retired Roomba 960" });
-    expect(mates[1]).toMatchObject({ deviceIds: ["p-sensor"], embodimentLabel: "No body yet" });
+  it("shows the Channel with who spoke, who they addressed, and device cards", () => {
+    const { channel } = projectWorld(snapshot, publicImagePath).smallWorld;
+    expect(channel).toEqual([
+      { id: "c1", at: "2026-11-06T05:02:00.000Z", kind: "mate", speaker: "Scullery", mateId: "m2", text: "Moulder, that is a deer.",
+        addressedTo: ["Moulder"], wake: "director", showedPicture: false },
+      { id: "c2", at: "2026-11-06T05:03:00.000Z", kind: "card", speaker: "Bench sensor", mateId: null, text: "Humidity 86%. 86 is above 80.",
+        addressedTo: [], wake: "trigger", showedPicture: false },
+    ]);
+  });
+
+  it("shows each Mate's Body and which devices are Shared Tools", () => {
+    const { mates, devices } = projectWorld(snapshot, publicImagePath).smallWorld;
+    expect(mates[0]).toMatchObject({ name: "Moulder", bodyDeviceId: "p-cam" });
+    expect(mates[1]).toMatchObject({ name: "Scullery", bodyDeviceId: null });
+    expect(devices.find((device) => device.id === "p-cam")?.mateId).toBe("m1");
+    expect(devices.find((device) => device.id === "p-sensor")?.mateId).toBeNull();
   });
 
   it("shows the timeline and when each device last reported, from stored records only", () => {

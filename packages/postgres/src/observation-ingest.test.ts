@@ -219,6 +219,7 @@ describe("ObservationIngestService", () => {
       mediaIds: [],
       idempotencyKey: "camera-frame-0001",
     };
+    const enqueue = vi.fn(async () => "job-1");
     const run = vi.fn(async (
       context: VerifiedPrincipalContext,
       callback: (repositories: TenantRepositories) => Promise<unknown>,
@@ -228,6 +229,7 @@ describe("ObservationIngestService", () => {
         observations: {
           ingest: vi.fn(async () => ({ disposition: "created", observation: committed })),
         },
+        pendingWork: { enqueue },
       } as unknown as TenantRepositories);
     });
     const service = new ObservationIngestService({ run } as TenantTransactionRunner);
@@ -237,6 +239,11 @@ describe("ObservationIngestService", () => {
       observation: committed,
     });
     expect(run).toHaveBeenCalledTimes(1);
+    // The worker routes it; queued in the same transaction as the fact.
+    expect(enqueue).toHaveBeenCalledWith({
+      environmentId: gatewayContext.environmentIds[0], kind: "observation",
+      payload: { observationId: ids.observation }, dedupeKey: `observation:${ids.observation}`,
+    });
   });
 
   it("does not open a transaction for an invalid envelope or non-gateway principal", async () => {

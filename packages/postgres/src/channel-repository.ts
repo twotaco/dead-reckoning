@@ -1,0 +1,326 @@
+import type { QueryResultRow } from "pg";
+
+import type { RepositoryTransactionClient } from "./repositories.js";
+import type { VerifiedPrincipalContext } from "./transaction-runner.js";
+
+export type ChannelSenderKind = "mate" | "member" | "director" | "card";
+export type ChannelWakeReason = "trigger" | "mention" | "member" | "heartbeat" | "director" | "none";
+
+export type ChannelMessageRecord = Readonly<{
+  id: string;
+  sequence: number;
+  senderKind: ChannelSenderKind;
+  senderMateId: string | null;
+  senderLabel: string;
+  addresseeMateIds: readonly string[];
+  wakeReason: ChannelWakeReason;
+  body: string;
+  observationIds: readonly string[];
+  mediaIds: readonly string[];
+  createdAt: string;
+}>;
+
+export type NewChannelMessage = Readonly<{
+  environmentId: string;
+  senderKind: ChannelSenderKind;
+  senderMateId?: string | null;
+  senderUserId?: string | null;
+  senderLabel: string;
+  addresseeMateIds?: readonly string[];
+  wakeReason?: ChannelWakeReason;
+  body: string;
+  observationIds?: readonly string[];
+  mediaIds?: readonly string[];
+  request?: Readonly<Record<string, unknown>> | null;
+}>;
+
+/** A capability as a Mate understands it: a sense or an action, with its registry summary and trigger. */
+export type ChannelCapability = Readonly<{
+  name: string;
+  kind: string;
+  summary: string;
+  /** Tested status on this exact device: only "available" works. */
+  status: "available" | "unavailable" | "unverified";
+  trigger?: unknown;
+}>;
+
+export type ChannelMate = Readonly<{
+  id: string;
+  name: string;
+  profile: Readonly<Record<string, unknown>>;
+  continuity: Readonly<Record<string, unknown>>;
+  /** The device this Mate is, or null while its Body is not connected. */
+  body: Readonly<{
+    providerId: string;
+    alias: string;
+    capabilities: readonly ChannelCapability[];
+    /** The device's latest reports, newest first: all the Mate knows about its own state. */
+    latest: readonly ChannelObservation[];
+  }> | null;
+}>;
+
+export type ChannelObservation = Readonly<{
+  id: string;
+  providerId: string;
+  providerAlias: string;
+  observationType: string;
+  fact: unknown;
+  at: string;
+  mediaIds: readonly string[];
+}>;
+
+export type ObservationRouting = Readonly<{
+  providerAlias: string;
+  /** The Mate whose Body this device is, or null for a Shared Tool. */
+  mateId: string | null;
+  capabilities: readonly ChannelCapability[];
+  triggerSettings: Readonly<Record<string, unknown>>;
+}>;
+
+export type WorldDirection = Readonly<{
+  name: string;
+  description: string;
+  scenario: string;
+  heartbeatMinutes: number | null;
+}>;
+
+export interface ChannelRepository {
+  post(message: NewChannelMessage): Promise<ChannelMessageRecord>;
+  recent(environmentId: string, limit?: number): Promise<readonly ChannelMessageRecord[]>;
+  crew(environmentId: string): Promise<readonly ChannelMate[]>;
+  observation(environmentId: string, observationId: string): Promise<ChannelObservation | null>;
+  routing(environmentId: string, providerId: string): Promise<ObservationRouting | null>;
+  direction(environmentId: string): Promise<WorldDirection | null>;
+  /** The latest report from each Shared Tool, for the Director's Heartbeat. */
+  sharedReadings(environmentId: string): Promise<readonly ChannelObservation[]>;
+  /** The private storage key of an available still, for showing a Mate its own picture. */
+  stillKey(environmentId: string, mediaIds: readonly string[]): Promise<string | null>;
+}
+
+type Row = QueryResultRow & Record<string, unknown>;
+
+export class PgChannelRepository implements ChannelRepository {
+  constructor(
+    private readonly client: RepositoryTransactionClient,
+    private readonly context: VerifiedPrincipalContext,
+  ) {}
+
+  async post(message: NewChannelMessage): Promise<ChannelMessageRecord> {
+    this.#assertScope(message.environmentId);
+    const result = await this.client.query<Row>(`
+      INSERT INTO app.channel_message (
+        organization_id, environment_id, sender_kind, sender_mate_id, sender_user_id, sender_label,
+        addressee_mate_ids, wake_reason, body, observation_ids, media_ids, request
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7::uuid[], $8, $9, $10::uuid[], $11::uuid[], $12::jsonb)
+      RETURNING *
+    `, [
+      this.context.organizationId, message.environmentId, message.senderKind,
+      message.senderMateId ?? null, message.senderUserId ?? null, message.senderLabel.slice(0, 80),
+      [...(message.addresseeMateIds ?? [])], message.wakeReason ?? "none", message.body.slice(0, 2_000),
+      [...(message.observationIds ?? [])], [...(message.mediaIds ?? [])],
+      message.request ? JSON.stringify(message.request) : null,
+    ]);
+    return toMessage(result.rows[0]!);
+  }
+
+  async recent(environmentId: string, limit = 30): Promise<readonly ChannelMessageRecord[]> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT * FROM app.channel_message
+      WHERE organization_id = $1 AND environment_id = $2
+      ORDER BY sequence DESC LIMIT $3
+    `, [this.context.organizationId, environmentId, Math.max(1, Math.min(limit, 200))]);
+    return result.rows.map(toMessage).reverse();
+  }
+
+  async crew(environmentId: string): Promise<readonly ChannelMate[]> {
+    this.#assertScope(environmentId);
+    const mates = await this.client.query<Row>(`
+      SELECT m.id, m.display_name, m.profile, m.continuity, e.provider_id, p.display_alias
+      FROM app.mate AS m
+      LEFT JOIN app.embodiment AS e ON e.mate_id = m.id
+      LEFT JOIN app.provider AS p ON p.id = e.provider_id AND p.removed_at IS NULL
+      WHERE m.organization_id = $1 AND m.environment_id = $2
+      ORDER BY m.display_name
+    `, [this.context.organizationId, environmentId]);
+    const crew: ChannelMate[] = [];
+    for (const row of mates.rows) {
+      const providerId = row.provider_id === null || row.display_alias === null ? null : String(row.provider_id);
+      crew.push({
+        id: String(row.id),
+        name: String(row.display_name),
+        profile: isRecord(row.profile) ? row.profile : {},
+        continuity: isRecord(row.continuity) ? row.continuity : {},
+        body: providerId === null ? null : {
+          providerId,
+          alias: String(row.display_alias),
+          capabilities: await this.#capabilities(environmentId, providerId),
+          latest: await this.#latest(environmentId, providerId),
+        },
+      });
+    }
+    return crew;
+  }
+
+  async observation(environmentId: string, observationId: string): Promise<ChannelObservation | null> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT o.id, o.provider_id, p.display_alias, o.observation_type, o.fact, o.received_at, o.media_ids
+      FROM app.observation AS o
+      JOIN app.provider AS p ON p.id = o.provider_id AND p.organization_id = o.organization_id AND p.environment_id = o.environment_id
+      WHERE o.organization_id = $1 AND o.environment_id = $2 AND o.id = $3
+    `, [this.context.organizationId, environmentId, observationId]);
+    const row = result.rows[0];
+    return row === undefined ? null : toObservation(row);
+  }
+
+  async routing(environmentId: string, providerId: string): Promise<ObservationRouting | null> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT p.display_alias, d.trigger_settings, e.mate_id
+      FROM app.provider AS p
+      JOIN app.installed_device AS d ON d.provider_id = p.id
+      LEFT JOIN app.embodiment AS e ON e.provider_id = p.id
+      WHERE p.organization_id = $1 AND p.environment_id = $2 AND p.id = $3 AND p.removed_at IS NULL
+    `, [this.context.organizationId, environmentId, providerId]);
+    const row = result.rows[0];
+    if (row === undefined) return null;
+    return {
+      providerAlias: String(row.display_alias),
+      mateId: row.mate_id === null ? null : String(row.mate_id),
+      capabilities: await this.#capabilities(environmentId, providerId),
+      triggerSettings: isRecord(row.trigger_settings) ? row.trigger_settings : {},
+    };
+  }
+
+  async direction(environmentId: string): Promise<WorldDirection | null> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT name, description, director FROM app.environment WHERE organization_id = $1 AND id = $2
+    `, [this.context.organizationId, environmentId]);
+    const row = result.rows[0];
+    if (row === undefined) return null;
+    const director = isRecord(row.director) ? row.director : {};
+    const minutes = Number(director.heartbeatMinutes);
+    return {
+      name: String(row.name),
+      description: typeof row.description === "string" ? row.description : "",
+      scenario: typeof director.scenario === "string" ? director.scenario : "",
+      heartbeatMinutes: Number.isInteger(minutes) && minutes > 0 ? minutes : null,
+    };
+  }
+
+  async sharedReadings(environmentId: string): Promise<readonly ChannelObservation[]> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT DISTINCT ON (o.provider_id)
+        o.id, o.provider_id, p.display_alias, o.observation_type, o.fact, o.received_at, o.media_ids
+      FROM app.observation AS o
+      JOIN app.provider AS p ON p.id = o.provider_id AND p.organization_id = o.organization_id AND p.environment_id = o.environment_id
+      WHERE o.organization_id = $1 AND o.environment_id = $2 AND p.removed_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM app.embodiment AS e WHERE e.provider_id = o.provider_id)
+      ORDER BY o.provider_id, o.received_at DESC
+    `, [this.context.organizationId, environmentId]);
+    return result.rows.map(toObservation);
+  }
+
+  async stillKey(environmentId: string, mediaIds: readonly string[]): Promise<string | null> {
+    this.#assertScope(environmentId);
+    if (mediaIds.length === 0) return null;
+    const result = await this.client.query<Row>(`
+      SELECT object_key FROM app.media_object
+      WHERE organization_id = $1 AND environment_id = $2 AND id = ANY($3::uuid[])
+        AND media_kind = 'still' AND mime_type = 'image/jpeg' AND status = 'available'
+      ORDER BY captured_at DESC NULLS LAST LIMIT 1
+    `, [this.context.organizationId, environmentId, [...mediaIds]]);
+    return result.rows[0] ? String(result.rows[0].object_key) : null;
+  }
+
+  async #latest(environmentId: string, providerId: string): Promise<ChannelObservation[]> {
+    const result = await this.client.query<Row>(`
+      SELECT o.id, o.provider_id, p.display_alias, o.observation_type, o.fact, o.received_at, o.media_ids
+      FROM app.observation AS o
+      JOIN app.provider AS p ON p.id = o.provider_id AND p.organization_id = o.organization_id AND p.environment_id = o.environment_id
+      WHERE o.organization_id = $1 AND o.environment_id = $2 AND o.provider_id = $3
+      ORDER BY o.received_at DESC LIMIT 5
+    `, [this.context.organizationId, environmentId, providerId]);
+    return result.rows.map(toObservation);
+  }
+
+  async #capabilities(environmentId: string, providerId: string): Promise<ChannelCapability[]> {
+    const result = await this.client.query<Row>(`
+      SELECT c.name, c.kind, c.status, definition AS definition
+      FROM app.provider_capability AS c
+      LEFT JOIN LATERAL (
+        SELECT item AS definition
+        FROM app.installed_device AS d
+        JOIN catalog.device_model AS m
+          ON m.id = d.device_model_id
+          OR m.id IN (SELECT part.device_model_id FROM app.installed_device_part AS part WHERE part.provider_id = d.provider_id)
+        CROSS JOIN LATERAL jsonb_array_elements(m.capability_definitions) AS item
+        WHERE d.provider_id = c.provider_id AND item->>'name' = c.name
+        LIMIT 1
+      ) AS found ON true
+      WHERE c.organization_id = $1 AND c.environment_id = $2 AND c.provider_id = $3
+      ORDER BY c.name
+    `, [this.context.organizationId, environmentId, providerId]);
+    return result.rows.map((row) => {
+      const definition = isRecord(row.definition) ? row.definition : {};
+      return {
+        name: String(row.name),
+        kind: String(row.kind),
+        summary: typeof definition.summary === "string" ? definition.summary : String(row.name),
+        status: row.status === "available" || row.status === "unavailable" ? row.status : "unverified" as const,
+        ...(definition.trigger === undefined ? {} : { trigger: definition.trigger }),
+      };
+    });
+  }
+
+  #assertScope(environmentId: string): void {
+    if (!this.context.environmentIds.includes(environmentId)) {
+      throw new Error("That World is outside the current principal scope.");
+    }
+  }
+}
+
+function toMessage(row: Row): ChannelMessageRecord {
+  return {
+    id: String(row.id),
+    sequence: Number(row.sequence),
+    senderKind: row.sender_kind as ChannelSenderKind,
+    senderMateId: row.sender_mate_id === null ? null : String(row.sender_mate_id),
+    senderLabel: String(row.sender_label),
+    addresseeMateIds: uuidArray(row.addressee_mate_ids),
+    wakeReason: row.wake_reason as ChannelWakeReason,
+    body: String(row.body),
+    observationIds: uuidArray(row.observation_ids),
+    mediaIds: uuidArray(row.media_ids),
+    createdAt: isoTime(row.created_at),
+  };
+}
+
+function toObservation(row: Row): ChannelObservation {
+  return {
+    id: String(row.id),
+    providerId: String(row.provider_id),
+    providerAlias: String(row.display_alias),
+    observationType: String(row.observation_type),
+    fact: row.fact,
+    at: isoTime(row.received_at),
+    mediaIds: Array.isArray(row.media_ids) ? row.media_ids.filter((id): id is string => typeof id === "string") : [],
+  };
+}
+
+function uuidArray(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map(String);
+  if (typeof value === "string" && value.startsWith("{")) return value.slice(1, -1).split(",").filter(Boolean);
+  return [];
+}
+
+function isoTime(value: unknown): string {
+  return value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString();
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}

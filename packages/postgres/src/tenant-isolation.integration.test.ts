@@ -131,6 +131,8 @@ async function removeFixture(pool: Pool): Promise<void> {
   try {
     await pool.query("DELETE FROM app.observation WHERE organization_id = ANY($1::uuid[])", [fixtureOrganizations]);
     await pool.query("DELETE FROM app.permission WHERE organization_id = ANY($1::uuid[])", [fixtureOrganizations]);
+    await pool.query("DELETE FROM app.embodiment WHERE organization_id = ANY($1::uuid[])", [fixtureOrganizations]);
+    await pool.query("DELETE FROM app.installed_device_part WHERE organization_id = ANY($1::uuid[])", [fixtureOrganizations]);
     await pool.query("DELETE FROM app.provider_capability WHERE organization_id = ANY($1::uuid[])", [fixtureOrganizations]);
     await pool.query("DELETE FROM app.external_source WHERE organization_id = ANY($1::uuid[])", [fixtureOrganizations]);
     await pool.query("DELETE FROM app.installed_device WHERE organization_id = ANY($1::uuid[])", [fixtureOrganizations]);
@@ -232,9 +234,9 @@ async function createFixture(pool: Pool): Promise<void> {
     ]);
 
     await pool.query(`
-      INSERT INTO app.mate (id, organization_id, display_name, profile, continuity) VALUES
-        ($1, $2, 'Fixture Mate A', $3::jsonb, $4::jsonb),
-        ($5, $6, 'Fixture Mate B', $7::jsonb, $4::jsonb)
+      INSERT INTO app.mate (id, organization_id, environment_id, display_name, profile, continuity) VALUES
+        ($1, $2, $8, 'Fixture Mate A', $3::jsonb, $4::jsonb),
+        ($5, $6, $9, 'Fixture Mate B', $7::jsonb, $4::jsonb)
     `, [
       ids.mateA,
       ids.organizationA,
@@ -243,6 +245,8 @@ async function createFixture(pool: Pool): Promise<void> {
       ids.mateB,
       ids.organizationB,
       JSON.stringify({ mateId: ids.mateB, marker: "organization-b" }),
+      ids.environmentA1,
+      ids.environmentB1,
     ]);
 
     await pool.query(`

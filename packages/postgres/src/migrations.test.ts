@@ -57,17 +57,21 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
     expect(result.rows).toEqual([
       { table_schema: "app", table_name: "action_record" },
       { table_schema: "app", table_name: "app_user" },
+      { table_schema: "app", table_name: "channel_message" },
       { table_schema: "app", table_name: "character_turn" },
+      { table_schema: "app", table_name: "embodiment" },
       { table_schema: "app", table_name: "environment" },
       { table_schema: "app", table_name: "episode" },
       { table_schema: "app", table_name: "external_source" },
       { table_schema: "app", table_name: "installed_device" },
+      { table_schema: "app", table_name: "installed_device_part" },
       { table_schema: "app", table_name: "investigation" },
       { table_schema: "app", table_name: "mate" },
       { table_schema: "app", table_name: "media_object" },
       { table_schema: "app", table_name: "membership" },
       { table_schema: "app", table_name: "observation" },
       { table_schema: "app", table_name: "organization" },
+      { table_schema: "app", table_name: "pending_work" },
       { table_schema: "app", table_name: "permission" },
       { table_schema: "app", table_name: "processing_checkpoint" },
       { table_schema: "app", table_name: "provider" },
@@ -245,6 +249,13 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       "public_notes",
       "created_at",
       "updated_at",
+      // Public registry facts (migration 5) and who proposed a model (migration 8).
+      "slug",
+      "category",
+      "connection_type",
+      "connection_detail",
+      "origin",
+      "proposed_by_user_id",
     ]);
 
     const model = await pool.query<{
@@ -261,8 +272,11 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       manufacturer: "iRobot",
       model: "Roomba 960",
       capability_definitions: [
-        { name: "local.telemetry.robot-state", kind: "read" },
-        { name: "local.action.bounded-start-stop", kind: "physical_action" },
+        {
+          name: "local.telemetry.robot-state", kind: "read", summary: "Battery, charging, bumpers, and mission state.",
+          trigger: { kind: "event", summary: "Stuck, bumped, bin full, or docked." },
+        },
+        { name: "local.action.bounded-start-stop", kind: "physical_action", summary: "Start, then stop after a short bounded time." },
       ],
     }]);
   });
@@ -396,7 +410,7 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       ORDER BY relation.relname
     `);
 
-    expect(tables.rows).toHaveLength(19);
+    expect(tables.rows).toHaveLength(23);
     for (const table of tables.rows) {
       expect(table, table.table_name).toMatchObject({
         row_security: true,

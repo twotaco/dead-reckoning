@@ -19,7 +19,7 @@ const ids = Object.freeze({
   deviceModel: "c71ebd3e-896e-4c07-8cd1-e975cfe9f63a",
   provider: "76000000-0000-4000-8000-000000000001",
   capability: "76000000-0000-4000-8000-000000000002",
-  permission: "76000000-0000-4000-8000-000000000003",
+  embodiment: "76000000-0000-4000-8000-000000000003",
   observation: "76000000-0000-4000-8000-000000000004",
   investigation: "76000000-0000-4000-8000-000000000005",
   action: "76000000-0000-4000-8000-000000000006",
@@ -49,10 +49,9 @@ describeDatabase("PostgreSQL physical-action proposal persistence", () => {
       )
     `, [ids.capability, ids.organization, ids.environment, ids.provider]);
     await pool.query(`
-      INSERT INTO app.permission (
-        id, organization_id, environment_id, mate_id, provider_id, capability_id, operation, status
-      ) VALUES ($1, $2, $3, $4, $5, $6, 'request_action', 'active')
-    `, [ids.permission, ids.organization, ids.environment, ids.moulder, ids.provider, ids.capability]);
+      INSERT INTO app.embodiment (id, organization_id, environment_id, mate_id, provider_id)
+      VALUES ($1, $2, $3, $4, $5)
+    `, [ids.embodiment, ids.organization, ids.environment, ids.moulder, ids.provider]);
     await pool.query(`
       INSERT INTO app.observation (
         id, organization_id, environment_id, provider_id, provider_kind, source_identity,
@@ -151,7 +150,7 @@ async function cleanup(pool: Pool): Promise<void> {
   await pool.query("DELETE FROM app.processing_checkpoint WHERE investigation_id = $1", [ids.investigation]);
   await pool.query("DELETE FROM app.investigation WHERE id = $1", [ids.investigation]);
   await pool.query("DELETE FROM app.observation WHERE id = $1", [ids.observation]);
-  await pool.query("DELETE FROM app.permission WHERE id = $1", [ids.permission]);
+  await pool.query("DELETE FROM app.embodiment WHERE id = $1", [ids.embodiment]);
   await pool.query("DELETE FROM app.provider_capability WHERE id = $1", [ids.capability]);
   await pool.query("DELETE FROM app.installed_device WHERE provider_id = $1", [ids.provider]);
   await pool.query("DELETE FROM app.provider WHERE id = $1", [ids.provider]);

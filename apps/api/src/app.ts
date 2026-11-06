@@ -427,12 +427,31 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService)
   api.post<{ Params: WorldParams; Body: Record<string, unknown> }>(
     "/api/worlds/:environmentId/mates",
     (request, reply) => send(reply, () => users.setup(bearerToken(request), request.params.environmentId, (setup) =>
-      setup.createMate({
+      setup.createMate(request.params.environmentId, {
         name: stringField(request.body?.name),
         identitySummary: stringField(request.body?.identitySummary),
         traits: Array.isArray(request.body?.traits) ? request.body.traits.map(stringField) : [],
-        embodimentLabel: stringField(request.body?.embodimentLabel),
+        providerId: stringField(request.body?.deviceId) || null,
       }))),
+  );
+
+  api.post<{ Params: WorldParams; Body: { text?: unknown } }>("/api/worlds/:environmentId/channel", (request, reply) =>
+    send(reply, () => users.speak(bearerToken(request), request.params.environmentId, request.body?.text)));
+
+  api.put<{ Params: WorldParams; Body: Record<string, unknown> }>(
+    "/api/worlds/:environmentId/director",
+    (request, reply) => send(reply, () => users.setup(bearerToken(request), request.params.environmentId, (setup) =>
+      setup.setDirector(request.params.environmentId, {
+        scenario: stringField(request.body?.scenario),
+        heartbeatMinutes: typeof request.body?.heartbeatMinutes === "number" ? request.body.heartbeatMinutes : null,
+      }))),
+  );
+
+  // Puts a Mate in a device, or takes it out with { deviceId: null }.
+  api.put<{ Params: WorldParams & { mateId: string }; Body: Record<string, unknown> }>(
+    "/api/worlds/:environmentId/mates/:mateId/body",
+    (request, reply) => send(reply, () => users.setup(bearerToken(request), request.params.environmentId, (setup) =>
+      setup.setMateBody(request.params.environmentId, request.params.mateId, stringField(request.body?.deviceId) || null))),
   );
 
   api.post<{ Params: WorldParams; Body: Record<string, unknown> }>(
@@ -441,6 +460,7 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService)
       setup.addDevice(request.params.environmentId, {
         alias: stringField(request.body?.alias),
         model: stringField(request.body?.model),
+        parts: Array.isArray(request.body?.parts) ? request.body.parts.map(stringField).filter(Boolean) : [],
         placement: stringField(request.body?.placement),
       }))),
   );
@@ -449,17 +469,6 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService)
     "/api/worlds/:environmentId/devices/:providerId",
     (request, reply) => send(reply, () => users.setup(bearerToken(request), request.params.environmentId, (setup) =>
       setup.removeDevice(request.params.environmentId, request.params.providerId))),
-  );
-
-  api.put<{ Params: WorldParams; Body: Record<string, unknown> }>(
-    "/api/worlds/:environmentId/grants",
-    (request, reply) => send(reply, () => users.setup(bearerToken(request), request.params.environmentId, (setup) =>
-      setup.setGrant(request.params.environmentId, {
-        mateId: stringField(request.body?.mateId),
-        providerId: stringField(request.body?.providerId),
-        capabilityName: stringField(request.body?.capabilityName),
-        enabled: request.body?.enabled === true,
-      }))),
   );
 }
 

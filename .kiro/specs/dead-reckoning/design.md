@@ -2,24 +2,24 @@
 
 ## Overview
 
-Dead Reckoning is the primary experience built on a small reusable Animates core; product intent lives in `.kiro/steering/product-vision.md`. It uses a small hybrid architecture. One container on Amazon ECS Express Mode hosts Mission Control and the application API. The web service is web/API only: it processes bounded, event-triggered API invocations and owns no resident unattended worker, scheduler, or progress held only in process memory. Supabase provides PostgreSQL and browser authentication. Amazon Bedrock supplies character reasoning behind a portable model interface. Private Amazon S3 stores evidence media. One always-on outbound local Environment Gateway connects the hosted application to validated household devices, persists a tiny local outbox, submits observations, invokes one checkpoint-defined Investigation step at a time, and resumes pending work from PostgreSQL after restart.
+Dead Reckoning is the primary experience built on a small reusable Animates core; product intent lives in `.kiro/steering/product-vision.md`. Animates hosts many self-contained Worlds. Everything specific to one World (its devices, Mates, personalities, voices, Scenario, and skin) is configuration, and the platform code contains nothing specific to Dead Reckoning. It uses a small hybrid architecture. One container on Amazon ECS Express Mode hosts the World pages and the application API, plus a small worker that claims pending work from PostgreSQL; no progress is ever held only in process memory, so a replaced container loses nothing. EventBridge Scheduler starts the nightly Daily Episode render. Supabase provides PostgreSQL and browser authentication. Amazon Bedrock supplies character reasoning behind a portable model interface. Private Amazon S3 stores evidence media. One always-on outbound local Environment Gateway per World connects devices that cannot reach Animates themselves, persists a tiny local outbox, submits observations, and executes approved commands.
 
 The architecture preserves two product loops:
 
-1. **Living character continuity:** Moulder and Scullery keep stable Organization-owned identities, profiles, beliefs, goals, relationships, and memories across investigations and authorized Environments.
-2. **Grounded physical investigation:** a real Observation starts an Investigation; the Mates interpret it separately; disagreement affects a recorded decision; a human approves one bounded physical action; post-action evidence determines the outcome; and every experience becomes a persisted Case History and may create a lasting Memory or other continuity change only when warranted by the per-Mate Memory Decision.
+1. **Living character continuity:** each Mate, such as Moulder, Scullery, and Deep Focus, keeps a stable identity, profile, beliefs, goals, relationships, and memories within its World.
+2. **Grounded physical investigation:** a real Observation reaches the Mate whose Body captured it, and the World's Channel carries the conversation that follows; when a Mate or the Director decides something needs looking into, a case (Investigation) opens; disagreement affects a recorded decision; a human approves one bounded physical action where its setting asks; post-action evidence determines the outcome; and the case becomes a persisted Case History. Lasting memories come from each Mate's nightly diary and from cases, only when warranted.
 
 The model can propose interpretations and continuity changes, but it cannot access device credentials or invoke device tools. Deterministic application code owns authorization, capability checks, approval binding, checkpoint transitions, command claims, outcome classification, citation validation, persistence, and fact/fiction labels.
 
 ### Approved implementation baseline
 
-- **Hosted application:** TypeScript on a supported Node.js LTS release, Fastify for HTTP, and React with Vite for Mission Control, deployed as one container on Amazon ECS Express Mode (Fargate, `us-east-1`, chosen for the widest Bedrock model selection), with the image in Amazon ECR. `infra/aws/bootstrap.sh` and `infra/aws/deploy.sh` create and deploy it.
+- **Hosted application:** TypeScript on a supported Node.js LTS release, Fastify for HTTP, and React with Vite for the World pages, deployed as one container on Amazon ECS Express Mode (Fargate, `us-east-1`, chosen for the widest Bedrock model selection), with the image in Amazon ECR. `infra/aws/bootstrap.sh` and `infra/aws/deploy.sh` create and deploy it.
 - **Authoritative data:** Supabase PostgreSQL with checked-in SQL migrations and a conventional PostgreSQL client such as `pg`. PostgreSQL row-level security (RLS) enforces pooled Organization and Environment isolation.
 - **Interactive identity:** Supabase Auth in the browser. The web service verifies access-token signatures and claims, then maps the verified subject to an internal User and active Membership.
 - **Service identity:** separately provisioned Background Agent and Environment Gateway principals. Neither principal is represented as a User.
 - **Character model:** `CharacterModel` remains provider-independent; `BedrockCharacterModel` is the approved adapter.
 - **Evidence media:** one private S3 bucket. PostgreSQL stores RLS-protected metadata and server-generated object keys.
-- **Local edge:** one minimal Environment Gateway, normally on the available household computer. It monitors validated sources, persists only an outbound spool and command-execution ledger locally, sends idempotent API requests, and executes approved commands.
+- **Local edge:** one minimal Environment Gateway per World, on the household computer (the older iMac for the cottage), for devices that cannot reach Animates themselves. For now it connects every cottage device, Tuya devices included. It monitors validated sources, does light preparation such as taking a still from a camera stream, persists only an outbound spool and command-execution ledger locally, sends idempotent API requests, and executes approved commands. It has no character and does no reasoning.
 - **Live UI updates:** ordinary polling is sufficient for the first slice. Server-Sent Events may be added within the same web service if polling harms the demo, but no workflow depends on a connected browser.
 - **Testing:** Vitest for examples and integration tests, fast-check for the small pure-invariant core, PostgreSQL/RLS integration tests against an isolated test database, and supervised hardware checks.
 
@@ -35,8 +35,8 @@ The first vertical slice requires:
 - one Environment Gateway with a tiny durable SQLite spool or equivalent embedded store;
 - one validated observation path and one validated physical Device Adapter;
 - one `CharacterModel` implementation for a bootstrap-validated Bedrock model;
-- bounded, idempotent observation-ingest and investigation-advance endpoints;
-- Mission Control views for characters, active evidence, interpretations, approval, command/result status, Case History, and unavailable states; and
+- a bounded, idempotent observation-ingest endpoint and the pending-work worker;
+- one World page with the Channel, characters, evidence, approval, command/result status, Case History, and unavailable states; and
 - restart tests for the gateway, web service request flow, Processing Checkpoints, Mates, and Case History.
 
 The gateway spool is not a second system of record. It stores only outbound event envelopes, delivery/idempotency state, and command IDs needed to prevent repeat physical execution. PostgreSQL remains authoritative for identities, permissions, observations, investigations, approvals, character continuity, Memory Decisions, and Case Histories. A browser is never required for observation ingest, Investigation advancement, approval waiting, or restart recovery.
@@ -51,9 +51,9 @@ The gateway spool is not a second system of record. It stores only outbound even
 
 ### Deferred options
 
-Account-administration UI, invitations, billing, enterprise RBAC, self-service tenant provisioning, external queues, Lambda, Step Functions, EventBridge, Supabase Edge Functions, AWS IoT Core, generic workflow engines, generic External Source connectors, IoT fleet management, generalized plugins, production observability, and SaaS operations are deferred. A second robot, outdoor operation, extra sensors, and public publishing remain behind the Release Gate.
+Account-administration UI, invitations, billing, enterprise RBAC, external queues, Lambda, Step Functions, Supabase Edge Functions, AWS IoT Core, generic workflow engines, generic External Source connectors, IoT fleet management, generalized plugins, production observability, and SaaS operations are deferred. A second robot, outdoor operation, extra sensors, and public publishing remain behind the Release Gate.
 
-No additional AWS service is justified for the first slice. The always-on outbound Environment Gateway already supplies the event trigger, outage retry, and physical-device locality through one gateway process. PostgreSQL already supplies durable checkpoints, row locking, version checks, and idempotency records. The web service only serves the web application and bounded API invocations; it has no resident unattended worker, scheduler, polling loop, or memory-resident progress. S3 supplies private media, and Bedrock supplies model inference. Adding a queue, scheduler, function platform, orchestration system, or IoT control plane would duplicate these narrow roles and increase configuration, failure modes, and submission work without improving the demonstrated invariant.
+No additional AWS service is justified beyond EventBridge Scheduler for the nightly episode render. PostgreSQL already supplies durable pending work, checkpoints, row locking, version checks, and idempotency records. A small worker in the web service claims pending work with `FOR UPDATE SKIP LOCKED`, performs one step, and commits; because nothing lives only in memory, a replaced or second container simply carries on. The gateway delivers device events and executes commands. S3 supplies private media, and Bedrock supplies model inference. Adding a queue, function platform, orchestration system, or IoT control plane would duplicate these narrow roles.
 
 ### Goals
 
@@ -76,7 +76,7 @@ The release does not include account-administration screens, invitations, billin
 - Supabase warns that secret and service-role credentials bypass RLS. Runtime tenant queries therefore use non-owner, `NOBYPASSRLS` PostgreSQL roles; privileged credentials are limited to tightly controlled setup operations, not request handling ([Supabase: Securing your data](https://supabase.com/docs/guides/database/secure-data)).
 - Supabase distinguishes persistent-server connection choices from transient/serverless choices, and its tooling documents different session and transaction pooling behavior. The long-lived web service process should use a small pool over the direct managed path or session pooler after a bootstrap test, rather than assume transaction-pooler session semantics ([Supabase connection management](https://supabase.com/docs/guides/database/connection-management), [Supavisor](https://supabase.com/docs/guides/database/supavisor)).
 - AWS pooled PostgreSQL guidance recommends database RLS for pooled tenant isolation and describes application-established tenant context. This design follows that pattern while explicitly treating the web service as trusted to establish verified context ([AWS pooled PostgreSQL RLS guidance](https://docs.aws.amazon.com/prescriptive-guidance/latest/saas-multitenant-managed-postgresql/rls.html)).
-- AWS closed App Runner to new customers on April 30, 2026, plans no new features, and recommends ECS Express Mode. Express Mode has no separate charge beyond the Fargate, load balancer, log, and data-transfer resources it creates. It places the load balancer and tasks in one set of subnets, which suits this service because it needs no static outbound address. Any automatically scaled web service provides bounded API requests but no durable scheduler contract, so the design keeps the gateway as the event driver and PostgreSQL as the checkpoint authority rather than an in-process background loop, even though Fargate could host one ([App Runner availability change](https://docs.aws.amazon.com/apprunner/latest/dg/apprunner-availability-change.html), [ECS Express Mode](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/express-service-overview.html)).
+- AWS closed App Runner to new customers on April 30, 2026, plans no new features, and recommends ECS Express Mode. Express Mode has no separate charge beyond the Fargate, load balancer, log, and data-transfer resources it creates. It places the load balancer and tasks in one set of subnets, which suits this service because it needs no static outbound address. Any automatically scaled web service provides bounded API requests but no durable scheduler contract, so the design keeps PostgreSQL as the authority for all pending work; the web service's worker only claims and commits work there, and a replacement container picks up where the last one stopped ([App Runner availability change](https://docs.aws.amazon.com/apprunner/latest/dg/apprunner-availability-change.html), [ECS Express Mode](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/express-service-overview.html)).
 - Bedrock structured output is constrained by supported models, endpoints, regions, and schema limits. The exact model/schema combination must pass bootstrap tests, and every response must still pass application schema and citation validation ([Amazon Bedrock: Structured outputs](https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html)).
 - Bedrock accepts only a JSON Schema subset and returns a 400 for unsupported features. `minLength` is documented as unsupported, `oneOf` and `uniqueItems` are not on the supported list (`anyOf` is), `minItems` allows only 0 or 1, and every object must set `additionalProperties` to `false`. First use of a new schema can take about 90 seconds to compile, and AWS advises a client read timeout of at least 120 seconds. The application validator therefore carries constraints the provider schema cannot express ([Amazon Bedrock: Structured outputs](https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html)).
 - iRobot states that Wi-Fi-connected Roombas do not expose an open API. Roomba support remains experimental until the exact Roomba 960 and firmware pass supervised checks ([iRobot Open API availability](https://answers.irobot.com/en-GB/knowledge/9840)).
@@ -106,12 +106,12 @@ flowchart LR
     App <-->|contextual RLS transactions| DB
     App <-->|short-lived presigned operations| S3
     App -->|portable CharacterModel| Bedrock
-    Gateway <-->|gateway token, ingest / advance / command poll| App
+    Gateway <-->|gateway token, ingest / command poll| App
     Gateway <--> Spool
     Gateway <--> Devices
 ```
 
-ECS may replace or scale container instances at any time without changing correctness. It processes only bounded, event-triggered HTTP invocations and owns no resident unattended worker, scheduler, or continuously running Investigation loop. No durable work or progress is held only in process memory. Every `advance` request attempts one checkpoint-defined step and returns success only after the corresponding Investigation work state and Processing Checkpoint transition commit; otherwise it commits no completed step. The always-on outbound Environment Gateway initiates the next invocation and a browser is never part of this loop.
+ECS may replace or scale container instances at any time without changing correctness. The worker claims one pending step at a time from PostgreSQL and returns success only after the step's state and checkpoint commit; otherwise it commits nothing and the step is claimed again later. A browser is never part of this loop.
 
 ### Trust boundaries
 
@@ -188,18 +188,15 @@ sequenceDiagram
     A->>P: gateway-context transaction: insert or return existing
     P-->>A: committed Observation
     A-->>G: Observation ID
-    G->>A: POST investigation/{id}/advance
-    A->>P: authorize trigger, load seeded Background Agent
-    A->>P: background-context transaction: claim bounded step
+    A->>P: record pending work for the Observation's Mate
+    A->>P: worker, as the World's character agent: claim one step
     A->>B: optional single character request
     B-->>A: structured proposal
     A->>P: validate and commit state + checkpoint
-    A-->>G: next durable state
     loop until terminal or waiting
-        G->>A: idempotent advance
-        A-->>G: committed state
+        A->>P: worker claims and commits the next step
     end
-    A-->>G: Waiting_For_Approval
+    A-->>U: approval needed
     U->>A: approve exact bounds
     A->>P: user-context transaction: verify role and commit approval
     G->>A: request next approved command
@@ -210,12 +207,12 @@ sequenceDiagram
     D-->>G: response / observation
     G->>G: persist result envelope
     G->>A: post result Observation and command result
-    G->>A: advance Investigation
+    A->>P: worker resumes the Investigation
 ```
 
-The gateway invokes `advance` one checkpoint-defined step at a time and, after each successful response, may initiate the next event-triggered call until the returned durable state is `Completed`, `Incomplete`, or `Waiting_For_Approval`. A bounded API invocation performs at most one model call and one defined state transition. It returns success only after committing the Investigation work state, completed-effect IDs, pending work, retry state, Processing Checkpoint version, and applicable Unattended Outcome State. Concurrent or repeated calls use PostgreSQL row locking, an expected checkpoint version, unique effect/idempotency keys, and conditional updates so at most one call advances a given version. No queue, function, scheduler, orchestration service, browser session, or web service background loop participates.
+The worker performs one step at a time and records the next pending step until the durable state is `Completed`, `Incomplete`, or `Waiting_For_Approval`. A step performs at most one model call and one defined state transition. It succeeds only after committing the work state, completed-effect IDs, pending work, retry state, Processing Checkpoint version, and applicable Unattended Outcome State. Concurrent claims use row locking, an expected checkpoint version, unique effect/idempotency keys, and conditional updates so at most one claim advances a given version.
 
-When the web service is replaced, no recovery action is required beyond a later bounded invocation because PostgreSQL contains the authoritative committed prefix. When the gateway restarts, it reloads its tiny outbox and command ledger, asks `GET /gateway/environments/{assigned}/pending-work`, and invokes the next eligible step from the last committed Processing Checkpoint. It does not infer progress from a lost HTTP response or web service memory.
+When the web service is replaced, no recovery action is required: the next worker claims the pending step from the authoritative committed prefix. When the gateway restarts, it reloads its tiny outbox and command ledger and redelivers anything unsent. It does not infer progress from a lost HTTP response or web service memory.
 
 ### Investigation state flow
 
@@ -223,7 +220,7 @@ When the web service is replaced, no recovery action is required beyond a later 
 stateDiagram-v2
     [*] --> Gathering: genuine Observation committed
     Gathering --> Interpreting: checkpoint committed
-    Interpreting --> Deciding: separate validated Mate turns and one reply turn
+    Interpreting --> Deciding: validated Channel turns between Mates
     Deciding --> Waiting_For_Approval: permitted physical proposal set to Ask
     Deciding --> Command_Ready: permitted physical proposal set to Auto
     Deciding --> Concluding: no physical action
@@ -250,7 +247,7 @@ stateDiagram-v2
 - **Background Agent Principal:** seeded Service Principal of kind `background_agent`, scoped to one Organization and allowed Environments. The API selects it server-side when executing character/investigation steps. A request cannot name an arbitrary effective principal.
 - **Migration Owner:** used only by controlled migrations and seeding. It is not available to web service request handling.
 
-For an advance request initiated by the gateway, the API first authorizes the gateway trigger under gateway context. It then starts the work transaction with the server-selected Background Agent as the effective principal and records the gateway as the initiating principal. This preserves both least privilege and audit clarity.
+The worker runs character and Investigation work as the World's Background Agent and records what started it (a device event, a member's message, or the Heartbeat). A request cannot name an arbitrary effective principal.
 
 #### Runtime database roles and connection path
 
@@ -299,7 +296,7 @@ The web service IAM role receives only required object operations on the evidenc
 | Decision | Choice | Rationale and consequence |
 |---|---|---|
 | Hosted runtime | One container on ECS Express Mode | App Runner is closed to new customers. A plain container keeps hosting portable, and Express Mode avoids hand-built load balancer and networking work. Correctness never depends on an in-memory worker or one container instance. |
-| Unattended event driver | Always-on Environment Gateway calls idempotent ingest/advance APIs | The gateway already observes the local world and survives browser closure. It avoids pretending the web service is a scheduler. |
+| Unattended work | Pending work in PostgreSQL, claimed by a small worker in the web service | Works for every World, with or without a gateway, and for conversations started by members or the Heartbeat. Correctness lives in PostgreSQL, so container replacement is safe. |
 | Durable workflow | PostgreSQL Investigation plus Processing Checkpoint | Each bounded request commits progress before response. No generic queue or workflow service is needed. |
 | Tenant model | Pooled Organization rows with forced RLS and contextual transactions | Database policy catches omitted filters and invalid references while keeping one lean schema. |
 | Authentication | Supabase Auth for people; separate signed tokens for gateways | Human and machine identities remain distinct. Internal roles/scopes remain authoritative. |
@@ -328,8 +325,6 @@ Responsibilities:
 - normalize adapter output into a versioned outbound envelope;
 - assign stable idempotency keys and persist envelopes before sending;
 - post Observations and media-finalization events to the web service;
-- call the advance endpoint until a durable terminal/waiting state is returned;
-- query pending work for its assigned Environment after restart;
 - poll for an approved command, atomically claim it through the API, and validate the returned command against local allowlists and hard bounds;
 - persist the command ID and pre-execution state before device I/O;
 - execute the command at most once;
@@ -411,7 +406,7 @@ No connectivity check silently upgrades an action capability. External Sources u
 
 ### Investigation Coordinator and Processing Checkpoint
 
-The coordinator is a bounded state-transition service, not a resident worker. Each `advance(investigationId, expectedCheckpointVersion)` HTTP call is an event-triggered invocation that:
+The coordinator is a bounded state-transition service. Each step the worker claims:
 
 1. authorizes the initiating principal and chooses the server-owned effective Background Agent scope;
 2. locks or conditionally updates the current checkpoint;
@@ -421,7 +416,7 @@ The coordinator is a bounded state-transition service, not a resident worker. Ea
 6. commits the Investigation aggregate, completed-effect identity, pending work, retry state, checkpoint version, and applicable outcome state in one transaction; and
 7. returns success only for that committed step.
 
-No web service thread loops to the next step. The outbound Environment Gateway initiates a later invocation based on the returned durable state or pending-work query. If a model request times out, the transaction does not claim a completed effect. A later invocation may retry the same character step with the same frozen evidence and idempotent effect identity. Accepted continuity effects and Memory Decisions are never appended twice. Physical command transmission is never performed by `advance` and is never retried by this mechanism.
+The worker records the next pending step after each commit and claims it in turn. If a model request times out, the transaction does not claim a completed effect. A later claim may retry the same character step with the same frozen evidence and idempotent effect identity. Accepted continuity effects and Memory Decisions are never appended twice. Physical command transmission is never performed by the coordinator and is never retried by this mechanism.
 
 Every Investigation has a Case History record from creation onward. Conclusion of a completed, incomplete, routine, or no-change Investigation fills the available evidence, decisions, action state, observed outcome, preserved or changed continuity, one Memory Decision for each participating Mate, optional resulting Memory IDs, and unresolved questions. An Investigation cannot enter a durable terminal state until this Case History and the required per-Mate decisions commit.
 
@@ -465,7 +460,7 @@ The decision is qualitative. The prompt may ask the Mate to consider novelty, re
 
 `BedrockCharacterModel` owns AWS request formatting, model ID/profile selection, structured-output settings, timeouts, response extraction, and provider-error translation. Bootstrap checks confirm regional model access, schema support, first-use schema compilation behavior, latency, and output limits. Application Zod/JSON Schema validation remains authoritative even when Bedrock structured output is enabled.
 
-Each character request includes only the selected Mate profile, relevant continuity, cited factual Evidence Items, relevant prior Memory IDs, and the task schema. It excludes device credentials, private addresses, presigned URLs, raw tenant configuration, and unrelated household media. Moulder and Scullery receive separate calls and produce separately attributed proposals.
+Each character request includes only the selected Mate profile, relevant continuity, cited factual Evidence Items, relevant prior Memory IDs, and the task schema. It excludes device credentials, private addresses, presigned URLs, raw tenant configuration, and unrelated household media. Each Mate turn is its own call with the recent Channel and that Mate's own Memories, never the whole Channel history, and produces a separately attributed proposal.
 
 #### Visual evidence
 
@@ -473,11 +468,44 @@ A camera frame enters as an ordinary Observation whose facts are capture time, s
 
 The first initiating Observation is chosen after the hardware probes. Roomba telemetry events such as stuck, bin-full, or a mission-phase change are good candidates because they are real events with structured facts, and a camera frame can accompany them as Visual Evidence.
 
+#### Worlds, Mates, and the Channel
+
+**Configuration, not code.** A World is self-contained: its devices, data sources, Mates, personalities, voices, Scenario, Heartbeat, and skin are configuration. Nothing in the platform is specific to Dead Reckoning; what works for the cottage is achieved through the same settings any maker has.
+
+**Devices and Mates.** Setup is two steps. First the owner registers a device, choosing its parts from the registry; a device may combine several parts, such as a Roomba with the Raspberry Pi and camera it carries, and has the capabilities of all of them. Second, the owner puts a Mate in it or leaves it without one. When a Mate is added, the AI drafts a name and personality from the device and its placement, and the owner edits them. A Mate wraps one device, its Body, and lives in one World: it is a bubble. A device without a Mate is a Shared Tool, such as the indoor humidity sensor or the door lock. A Mate senses and acts only through its own Body, plus the World's Shared Tools and External Sources; everything else it learns by asking. That limit is the point: if any Mate could use every device, there would be no reason for a second Mate and nothing to talk about.
+
+**The Channel.** Each World has one shared conversation. Every Mate and every member hears all of it, and there are no private messages between Mates. A message is addressed to the Channel or names Mates ("Deep Focus, is something out there?"), but everyone hears it. Senses stay private: what Moulder's Body detects is his until he says or shows it. Readings and alerts from Shared Tools and External Sources appear as cards. Members speak in it too.
+
+**Triggers.** An Observation names the capability that produced it (`fact.capability`, or its observation type), and a reading carries a numeric `fact.value`. Ingest queues an `observation` job in the same commit; the worker decides whether it is a Trigger and who wakes. The registry declares which capabilities can be Triggers, either events (motion, sound, stuck, docked) or readings with thresholds (humidity above 80%, a fast temperature drop), with default parameters. Triggers are on by default; the owner adjusts them only if they want to. A Trigger on a Mate's Body wakes that Mate, which may speak or decide it is not worth saying. A Trigger on a Shared Tool or External Source posts a card, and the Director decides who reacts.
+
+**The Director.** Each World has a Director, a game master with no character of its own. It runs the World's **Scenario**, a short brief the owner writes, such as "keep the house safe" or the Dead Reckoning storyline. It does two jobs:
+
+- **After each Channel message,** one cheap model step decides who speaks next, if anyone. A Mate a member names always gets a turn (it may decline). When Mates address each other, the named Mate is usually next, but the Director can end an exchange that has run its course or is going in circles. A question only one Body can answer goes to that Body's Mate. Otherwise the Director chooses from the Mates' senses, profiles, goals, the Scenario, and the recent Channel, and silence is a normal answer. A Mate may take several turns in a row.
+- **On each Heartbeat,** the Director reviews the World's state against its Scenario and decides whether anything needs doing. In a "keep the house safe" World it checks the sensors and may ask a Mate to look into something. In Dead Reckoning it may send Moulder on his rounds of the house looking for bugs and deer, and Moulder comments on what he finds, if anything. An uneventful Heartbeat posts nothing. A Mate is never woken by a Heartbeat to chat without something to do. The Director's requests appear in the Channel as direction.
+
+A new World works with defaults alone: Triggers on, no Scenario, and no Heartbeat until the owner writes one. Dead Reckoning sets a Scenario and a Heartbeat in its configuration.
+
+**Where it runs.** In the cloud. Device Triggers arrive as Observations, member messages through the API, and the Heartbeat from the worker's own check of which Worlds are due (`app.enqueue_due_heartbeats()`, run when the queue is empty). Each creates pending work in PostgreSQL, and the worker performs one Mate or Director turn per claim. Mate turns use the character model (`BEDROCK_MODEL_ID`); the Director uses a fast model (`DIRECTOR_MODEL_ID`, defaulting to `THEME_MODEL_ID`). There is no fixed limit on talk. A fuse stops an exchange 40 turns after anything new happened, which only a loop reaches; a spending alarm is the second guard, and settings are tuned after watching real runs.
+
+**What a Mate knows.** Each turn gives the Mate its abilities, each marked working or not yet (only an `available` capability works), its device's latest reports, what it just sensed (with the still, when there is one), the recent Channel without the Director's lines, and its own Memories. It cannot act or take readings inside a turn, so it never reports results it was not given. The Director's direction reaches it as private stage direction; Mates never address the Director.
+
+**Where it is stored.** `channel_message` rows in Supabase PostgreSQL under RLS, each with sender (a Mate, a member, the Director, or a device or source card), any named addressees, what woke the sender, words, cited Evidence Items and earlier messages, and any shared image or request.
+
+**Memory.** Each turn sees the recent Channel and the Mate's own Memories. At the end of each World day, alongside the Daily Episode, each Mate writes a nightly diary: it reviews that day's Channel and makes Memory Decisions and any grounded Belief, Goal, or Relationship change. Cases also make Memory Decisions when they close.
+
+**Cases.** A case (Investigation) opens in the Channel when a Mate or the Director decides something needs looking into or acting on. It groups the messages, evidence, decisions, and any Action Record for that question, and ends with a Case History. Ordinary chatter opens no case.
+
+**No Body yet.** A Mate whose Body is not connected (Scullery until the Braava arrives) converses but cannot sense or act, and its prompt says so.
+
+**Actions across Bodies.** A Mate requests physical actions only from its own Body or a Shared Tool in its World. To move another Body, it asks that Body's Mate in the Channel, whose own turn proposes the action, so the requesting and acting Mates are both on record. Moulder's Heartbeat rounds run unattended only if his patrol capability is set to Auto.
+
+**Mission Control is the World page.** Every World uses the same page; Mission Control is the Dead Reckoning World's. It is not local hardware. The household computer's only job is the gateway.
+
 #### Reply turn and decision rule
 
-After both separate interpretations commit, the Mate that disagrees most directly receives one bounded reply turn containing the other Mate's persisted interpretation. Scullery replies by default. This is one more checkpoint step within `interpreting`, with its own effect identity. Separate frozen first readings keep attribution honest; the reply makes the exchange a relationship rather than two monologues.
+After the capturing Mate's interpretation commits, it speaks in the Channel, and the Director gives the next turn. The exchange continues one checkpoint step per message until the Mates reach a decision or nobody has more to say. Each turn is persisted with its own effect identity before the next begins, so attribution stays honest and the exchange is a relationship rather than parallel monologues.
 
-`make_decision` then performs one model call for the Mate that holds the relevant Permission. Its proposal must either conclude without action, or request one Available permitted capability with an intended observable result that addresses the other Mate's stated challenge, citing that claim. Deterministic validation rejects a physical proposal that cites no challenge when a disagreement exists. The recorded decision therefore shows how the disagreement changed what the action must prove.
+`make_decision` then performs one model call for the Mate whose Body, or Shared Tool, would act. Its proposal must either conclude without action, or request one Available permitted capability with an intended observable result that addresses the other Mate's stated challenge, citing that claim. Deterministic validation rejects a physical proposal that cites no challenge when a disagreement exists. The recorded decision therefore shows how the disagreement changed what the action must prove.
 
 #### Character voice
 
@@ -492,7 +520,7 @@ The server validates, in order:
 1. Mate, Provider, and capability are distinct records in the same Organization and Environment context.
 2. The Provider is an Installed Device for a physical action.
 3. The exact capability is `Available`.
-4. A scoped Permission allows the Mate to request it.
+4. The capability belongs to the requesting Mate's own Body or to a Shared Tool in its World. Nothing lets a Mate act through another Mate's Body.
 5. Parameters satisfy the capability schema and server hard limits.
 6. Stopping condition and intended observable result are explicit.
 7. If the capability's setting is Ask, an authorized Interactive User approves the stored bounds for one execution. If it is Auto, the action runs within its recorded bounds.
@@ -504,7 +532,7 @@ The gateway claims a command through one conditional PostgreSQL update. Before d
 
 ### Autonomy settings
 
-Each physical capability has one setting, Ask or Auto, stored with the capability and shown in Mission Control. Ask is the default. Auto is allowed only after the bounded action has been tested on the exact device, and it applies when the cottage is unoccupied. The demo still shows one Ask moment, because a character asking permission is a good story beat. Smart door locks are read-only and offer no unlock action. Proportionate protections stay in place for every action: recorded bounds, a hard time limit, one Safe Stop on restart, and an honest record of what happened.
+Each physical capability has one setting, Ask or Auto, stored with the capability and shown on the World page. Ask is the default. Auto is allowed only after the bounded action has been tested on the exact device, and it applies when the cottage is unoccupied. The demo still shows one Ask moment, because a character asking permission is a good story beat. Smart door locks are read-only and offer no unlock action. Proportionate protections stay in place for every action: recorded bounds, a hard time limit, one Safe Stop on restart, and an honest record of what happened.
 
 ### Outcome verifier
 
@@ -514,19 +542,20 @@ The outcome classifier is a pure function over intended result and post-action O
 
 The service coordinates RLS metadata and presigned S3 operations. It never trusts an object key from the browser. Upload initialization, upload finalization, download authorization, and deletion each run in contextual transactions. Media links in Observations must reference metadata in the same Organization and Environment. A missing S3 object leaves its factual metadata/citation visible with an unavailable-artifact status.
 
-### Mission Control
+### World page
 
-Mission Control remains character-centered:
+Every World uses one page, centered on its Channel and its characters:
 
-- **Society home:** Moulder and Scullery cards with current embodiment, goal, salient beliefs, relationship context, and recent memory.
-- **Active Investigation:** initiating factual Observation, current question, separately attributed interpretations, prior-memory influence, disagreement, decision, and checkpoint state.
-- **Approval alert:** after Waiting For Approval commits, the API attempts one notification by email or push containing only a link to Mission Control. Failure is logged and changes no durable state.
-- **Approval sheet:** usable at phone width, showing the requesting Mate, Installed Device, capability, Permission, exact parameters, stopping condition, intended observable result, status/limitations, expiry, and one-execution statement.
+- **Channel:** the shared conversation, with device and source cards showing source and time, and each Mate's speech attributed to it, including what woke it.
+- **Mates:** a card per Mate with its Body (or that it is not connected yet), goal, salient beliefs, relationship context, and recent memory.
+- **Active Investigation:** initiating factual Observation, current question, the attributed conversation between Mates, prior-memory influence, disagreement, decision, and checkpoint state.
+- **Approval alert:** after Waiting For Approval commits, the API attempts one notification by email or push containing only a link to the World page. Failure is logged and changes no durable state.
+- **Approval sheet:** usable at phone width, showing the requesting Mate, Installed Device, capability, exact parameters, stopping condition, intended observable result, status/limitations, expiry, and one-execution statement.
 - **Action timeline:** proposal, approval/rejection, server claim, local policy result, attempted transmission, device response, post-action Observation, and Observed Outcome.
 - **Case History:** available evidence, Mate contributions, decisions, action information, observed outcome, changed or explicitly preserved continuity, one separately attributed Memory Decision per participating Mate with its character-specific reason, any selectively created Memories, and unresolved questions. Routine, incomplete, and no-change cases remain accessible even when no lasting Memory was created.
 - **Providers:** Device Model information separate from tenant Installed Device and External Source status, with safe aliases, capability status, limitations, and fallback.
 
-Text labels distinguish `FACT`, `CHARACTER INTERPRETATION`, and `SPECULATION`; color is supplementary. Missing, unavailable, and unverified information remains explicit while the last verified fact retains source and time attribution.
+Facts and character speech are distinguished by form and text, not color alone: observations and readings are cards with source and time, and Mates' words are attributed speech. Lines of speech are not badged as fiction. The stored records keep facts, interpretation, and speculation separate. Missing, unavailable, and unverified information remains explicit while the last verified fact retains source and time attribution.
 
 ### Hardware validation strategy
 
@@ -537,7 +566,7 @@ Hardware uncertainty is resolved before a capability becomes Available. A physic
 | 0 | ECS Express Mode/Supabase/Bedrock/S3 bootstrap | Adopt only when JWT verification, contextual transactions, RLS, Bedrock schema, and media flow work after restart. | Change library or region while preserving interfaces. |
 | 1 | Gateway network/outbox | Confirm authenticated retry, duplicate ingest, restart recovery, and no repeated command ID. | Use the capable host directly; do not add AWS IoT or a queue. |
 | 2 | Low-risk smart light/switch, if owned | Mark only one allowlisted transition Available when bounded and independently observable. | Try another already-owned low-risk device. |
-| 3 | Roomba 960 | Mark telemetry and command capabilities independently after supervised timeout, stop, disconnect, and observation checks. | Keep Moulder associated with the Roomba and disclose a borrowed capability. |
+| 3 | Roomba 960 | Mark telemetry and command capabilities independently after supervised timeout, stop, disconnect, and observation checks. | Moulder stays the Roomba. If its commands fail, he asks another Mate whose Body can act, and the substitution is disclosed. |
 | 4 | Tapo C520WS stream | Mark frame observation Available only after repeatable local capture, timestamp, reconnect, and S3 evidence upload. | Attributed human still or another validated sensor. |
 | 5 | Tapo events/PTZ | Treat stream, event, position, and PTZ as separate capabilities. | Use stream only; choose another physical action. |
 
@@ -547,46 +576,43 @@ No generated test sends a hardware command. If no safe action and independent ob
 
 1. The Environment Gateway captures and spools a genuine physical Observation.
 2. The web service ingests it idempotently under gateway RLS context.
-3. The gateway invokes bounded advance calls; the Background Agent produces separate Moulder and Scullery interpretations using Bedrock, including Visual Evidence when present, followed by one reply turn.
+3. The worker gives the Observation to the Mate whose Body captured it, which interprets it using Bedrock (with Visual Evidence when present) and speaks in the Channel; the Director gives the next turns, one message per claim, and a case opens.
 4. A material disagreement influences a recorded Investigation Decision.
-5. A Mate proposes one permitted Available physical capability.
-6. Mission Control records exact Human Approval and bounds.
+5. A Mate proposes one Available physical capability of its own Body, or of a Shared Tool, possibly because another Mate asked it to.
+6. The World page records exact Human Approval and bounds.
 7. The gateway claims the approved command, applies local bounds, records the ID, and attempts it once.
 8. The gateway posts device response and post-action Observation separately. A different source such as the fixed camera is preferred. The device's own telemetry may be used when no other source can see the result, and the record says which source was used.
 9. The API classifies success, failure, or inconclusive from observation evidence.
 10. Bounded advances build and persist the Case History, obtain one schema-validated Memory Decision separately for each participating Mate, create only the Memories those decisions select, and commit any cited Belief, Goal, or Relationship changes or explicitly preserved states.
 11. The demonstrated Investigation produces at least one meaningful continuity outcome across Moulder and Scullery: a selectively created Memory, Belief change, Goal change, or Relationship State change. Neither Mate is required to create a Memory, and routine Investigations may preserve both Mates unchanged with no-memory decisions.
-12. After restart, the gateway queries pending work and Mission Control restores the Mates, their Memory Decisions and continuity, and the demonstrated Case History from PostgreSQL.
+12. After restart, the worker resumes pending work and the World page restores the Mates, their Memory Decisions and continuity, and the demonstrated Case History from PostgreSQL.
 13. The system runs at home long enough for a second genuine Investigation on a later day to show the effect of a Memory from the first. This history cannot be manufactured late, so the thin path must be running by mid-November.
 
 ### Lean extensibility proof
 
-Add one configured External Source subtype and one example normalized Observation through seed/test configuration, using an earthquake or fire alert for the intended Yamanakako cottage because it is concrete and easy to explain. Grant one explicit read Permission to an existing Mate. The proof shows:
+Add one configured External Source subtype and one example normalized Observation through seed/test configuration, using an earthquake or fire alert because it is concrete and easy to explain. It appears in the Channel as a card. The proof shows:
 
 - the External Source remains a non-device Provider;
 - Observation ownership and provenance use the shared envelope;
 - existing Mate IDs, Device Models, Installed Devices, and history remain unchanged; and
 - no live weather, calendar, fire, earthquake, webhook, or external write integration is required.
 
-### Cottage Guardian: the narrow practical scenario
+### More than one World
 
-After the primary Vertical Slice works, a small External Source adapter supplies one real historical alert, such as a Japanese earthquake alert, through the normal Observation envelope with an explicit replay label. The Investigation start rule then accepts this labeled External Source Observation as well as physical Observations. The Investigation runs through the same checkpoint steps, skipping the physical-action path, and concludes with a plain report of the event, available read-only evidence, and unknowns.
-
-A plain-spoken seeded Mate identity is used by default, so Moulder's fiction does not leak into a practical report and the scenario doubles as proof that a new identity can use existing capabilities. No live alert feed, new workflow, or integration framework is added. If time runs short, this scenario is cut first and the configured example above remains as the extensibility proof.
+Cottage Guardian is a second World the maker sets up through configuration only: its own sensors and data sources, a plain-spoken Mate, and a "keep the house safe" Scenario. It shows that Animates supports many Worlds and practical purposes on the same platform, with no code of its own. A replayed historical alert, such as a Japanese earthquake alert, arrives through the normal Observation envelope with an explicit replay label and appears in that World's Channel as a card. It is optional and the first thing to cut.
 
 ### Animates web app
 
-The single container serves the Animates web app; Mission Control becomes one route inside it. Routes are client-side, and the server already falls back to `index.html` for non-API paths:
+The single container serves the Animates web app. Routes are client-side, and the server already falls back to `index.html` for non-API paths:
 
 - `/` — Animates home: what Animates is, the featured world, and other worlds.
-- `/world` — the Small World: Environment, Mates (identity, embodiment, usable capabilities), Installed Devices (connection type and tested capability status from the Capability Manifests), and episodes.
+- `/worlds/:id` — the World page, the same for every World: the Channel, Mates (identity, Body, and what that Body can sense and do), devices (connection type, Mate or Shared Tool, and tested capability status), episodes, approvals, and setup for the owner. `/world` opens the Dead Reckoning World, whose page is Mission Control.
 - `/registry` — global Device Models: manufacturer, model, connection type, candidate capabilities, and public notes.
-- `/dead-reckoning` — the existing Mission Control.
-- `/sign-in`, `/my-worlds`, `/my-worlds/:id` — sign-in, the maker's worlds, and one owned world with its setup.
+- `/sign-in`, `/my-worlds` — sign-in and the maker's Worlds.
 
-`GET /api/world` returns one read-only projection for these views, read from PostgreSQL under RLS: the Environment (name, description, which experience it runs), its Mates, Providers and Installed Devices with placement, `provider_capability` status, active `permission` grants, and the global `catalog.device_model` registry. Each workspace is configuration, not code: a workspace file such as `workspaces/yamanakako-cottage.json` is applied with `npm run workspace:apply`, and the setup screen writes the same rows. The public site reads its configured workspace as a seeded read-only observer membership. It never includes private configuration such as addresses, credentials, or RTSP URLs.
+`GET /api/world` returns one read-only projection for these views, read from PostgreSQL under RLS: the Environment (name, description, which experience it runs), its Mates, Providers and Installed Devices with placement, `provider_capability` status, and the global `catalog.device_model` registry. Each workspace is configuration, not code: a workspace file such as `workspaces/yamanakako-cottage.json` is applied with `npm run workspace:apply`, and the setup screen writes the same rows. The public site reads its configured workspace as a seeded read-only observer membership. It never includes private configuration such as addresses, credentials, or RTSP URLs.
 
-**Sign-in and owned worlds.** The browser signs in with a Supabase Auth email link; the URL and publishable key come from `GET /api/config`. The API verifies the access token against the project's JWKS and uses the token subject only to look up memberships through `app.list_user_worlds`. Creating a world calls `app.create_owned_world`, which creates the maker's personal Organization on first use, the Environment, the administrator membership, and a character agent for that world; these are definer functions because RLS cannot authorize a scope that does not exist yet. Everything else (reading a world, adding Mates and devices, grants, removing a device) runs in a contextual transaction as that user, so the existing administrator RLS policies decide. Mates belong to the Organization and can live across a maker's worlds. A removed device keeps its row (`removed_at`) for history. Sending an Observation to the showcase world requires an operator or administrator membership; `npm run workspace:add-member` grants one to a signed-up account.
+**Sign-in and owned worlds.** The browser signs in with a Supabase Auth email link; the URL and publishable key come from `GET /api/config`. The API verifies the access token against the project's JWKS and uses the token subject only to look up memberships through `app.list_user_worlds`. Creating a world calls `app.create_owned_world`, which creates the maker's personal Organization on first use, the Environment, the administrator membership, and a character agent for that world; these are definer functions because RLS cannot authorize a scope that does not exist yet. Everything else (reading a World, registering a device, putting a Mate in it, the Scenario and Heartbeat, removing a device) runs in a contextual transaction as that user, so the existing administrator RLS policies decide. A Mate lives in one World. A removed device keeps its row (`removed_at`) for history. Speaking in a World's Channel requires a membership; `npm run workspace:add-member` grants one to a signed-up account.
 
 **World skins.** The owner describes a look, such as "a haunted house", and gets a whole skin back in about 20 seconds, inside one web request:
 
@@ -599,19 +625,19 @@ The skin stored in `environment.theme` is data: the colors, two font names (lett
 
 **Skin pictures.** A designed picture is a draft under `skin-drafts/{org}/{env}/{id}.jpg`, which a bucket lifecycle rule deletes after a day. Saving the skin moves it to the world's media at `org/{org}/env/{env}/skins/{id}.jpg`; an id that is not a draft or picture of that world is refused. Replacing or resetting a saved skin deletes its picture. Pictures pass the same access checks as the world: a member's world serves them at `/api/worlds/{env}/skin/{id}.jpg` to signed-in members (drafts to the owner only), and the page fetches them with the session and keeps them in browser memory; the public world serves only its saved picture at `/api/world/skin/{id}.jpg`, cached as an immutable public image. Designing returns a preview, and saving and resetting are separate owner actions. Designs are limited to 20 per maker per hour.
 
-**Timeline and registry proposals.** The world projection adds a timeline (the latest character turns, plus Observations no turn answered yet, most recent first) and each device's last report time from `app.observation`. World pages re-read it every 30 seconds while open. Signed-in makers propose Device Models through `catalog.propose_device_model`, which validates the fields and capability names and marks the row `origin = 'proposed'`. A proposed model can be used at once. The registry shows how many of a model's capabilities have passed a test on any real device, from `catalog.device_model_proof()`, which returns counts only.
+**Channel and registry proposals.** The World page shows the Channel and each device's last report time from `app.observation`, re-read every 30 seconds while open. Signed-in makers propose Device Models through `catalog.propose_device_model`, which validates the fields and capability names and marks the row `origin = 'proposed'`. A proposed model can be used at once. The registry shows how many of a model's capabilities have passed a test on any real device, from `catalog.device_model_proof()`, which returns counts only.
 
 ### Daily Episodes
 
 A Daily Episode turns the day's real material into a vertical short narrated by the Mates; the format and beats live in `.kiro/steering/daily-episodes.md`. It runs as a pipeline in a new `packages/episodes` package:
 
-1. **Material.** Collect the Environment's Observations, media objects, readings, Mate interpretations, decisions, actions, outcomes, and memory changes for the local day, plus the previous episodes' summaries. Every item keeps its id, source, and capture time.
+1. **Material.** Collect the World's Observations, media objects, readings, Channel messages, decisions, actions, outcomes, and memory changes for the local day, plus the previous episodes' summaries. Every item keeps its id, source, and capture time.
 2. **Script.** One Bedrock structured-output call (the configured character model) returns an episode plan: an ordered list of shots, each with a beat, a material id, an optional speaker and line, and a suggested duration, plus a title, a one-paragraph summary for future callbacks, and post text. The application validates that every visual material id exists in the material set (or an earlier episode), that durations total 20 to 60 seconds, and that lines are short; an invalid plan is regenerated once and then fails visibly.
-3. **Voices.** Amazon Polly synthesizes each line with a fixed generative voice per Mate (Moulder `Matthew`, Scullery `Amy`); the measured audio length sets each shot's final duration.
+3. **Voices.** Amazon Polly synthesizes each line with the fixed voice set for each Mate in the World's configuration (in the cottage, Moulder `Matthew`, Scullery `Amy`, Deep Focus `Stephen`); the measured audio length sets each shot's final duration.
 4. **Render.** ffmpeg composes 1080×1920 segments: real clips are trimmed, real stills get a slow push-in, and both carry a camera-and-local-time stamp; reading cards and title and end cards are drawn; captions are burned in from the script. Segments are concatenated with the voice track into an H.264/AAC MP4.
-5. **Draft.** The MP4, the plan, and the post text are stored privately in S3 under the Environment prefix with an episode record (`environment_id`, local date, episode number, status `draft`/`approved`/`discarded`/`failed`, plan, media key). The world's page under My worlds lists episodes and lets its owner or operators watch, download, approve, regenerate, or discard; videos play through five-minute presigned links. Approved episodes appear on the public Small World page. Nothing posts automatically. A day with fewer than two captured stills, clips, or readings is recorded as skipped.
+5. **Draft.** The MP4, the plan, and the post text are stored privately in S3 under the Environment prefix with an episode record (`environment_id`, local date, episode number, status `draft`/`approved`/`discarded`/`failed`, plan, media key). The World page lists episodes and lets its owner or operators watch, download, approve, regenerate, or discard; videos play through five-minute presigned links. Approved episodes appear on the public World page. Nothing posts automatically. A day with fewer than two captured stills, clips, or readings is recorded as skipped.
 
-**Where it runs.** Rendering is too heavy for a web request, so it runs as a one-off ECS task from the same image with a different command, started once a day by EventBridge Scheduler just after the Environment's local midnight (`environment.time_zone`), or on demand from the world's page. It runs as the world's character agent under RLS. This is the one deliberate exception to "no scheduler": it produces content, never advances Investigations, and a failed or skipped run only leaves a failed draft. The task role adds `polly:SynthesizeSpeech` and access to the episode prefix.
+**Where it runs.** Rendering is too heavy for a web request, so it runs as a one-off ECS task from the same image with a different command, started once a day by EventBridge Scheduler just after the World's local midnight (`environment.time_zone`), or on demand from the World page. The nightly diary runs at the same time. It runs as the world's character agent under RLS. It produces content, never advances Investigations, and a failed or skipped run only leaves a failed draft. The task role adds `polly:SynthesizeSpeech` and access to the episode prefix.
 
 **Clips.** For episodes, the gateway captures a short clip (about 10 seconds) alongside a still for a qualifying camera event and uploads it through the normal media flow. Stills alone still make a valid episode.
 
@@ -619,7 +645,7 @@ A Daily Episode turns the day's real material into a vertical short narrated by 
 
 ### Showing future potential
 
-Judges see future potential through small proofs and clear words, not through more infrastructure. The video shows Moulder borrowing the camera, which proves that character identity is separate from any device, and closes with about 15 seconds on more devices, external signals, and characters that move between homes. The README carries one table with three columns: Built, Designed for, and Vision. The tenant model gets one line under Designed for rather than further engineering.
+Judges see future potential through small proofs and clear words, not through more infrastructure. The video shows Moulder, who cannot see outside, asking Deep Focus, the deck camera, what is out there, and the answer changing what he does, and closes with about 15 seconds on more devices, external signals, and characters that move between homes. The README carries one table with three columns: Built, Designed for, and Vision. The tenant model gets one line under Designed for rather than further engineering.
 
 New work passes one test: it must appear in the video, protect physical safety or honesty, or be needed for judge access. Anything else is deferred.
 
@@ -653,7 +679,7 @@ The schema uses UUID identifiers, UTC timestamps, relational ownership/reference
 | `organization` | `id`, name/status, timestamps | Tenant root. Seed one for the hackathon. |
 | `app_user` | `id`, unique `auth_subject`, status | Internal mapping to verified Supabase Auth subject. No gateway or agent rows. |
 | `membership` | `organization_id`, `user_id`, role, status | Exactly one role: Administrator, Operator, or Observer. Composite key prevents duplicate membership. |
-| `environment` | `id`, `organization_id`, name/status | Exactly one owning Organization. At least one seeded Environment. |
+| `environment` | `id`, `organization_id`, name/status, time zone, `director jsonb` (Scenario and Heartbeat), theme | A World. Exactly one owning Organization. |
 | `service_principal` | `id`, `organization_id`, kind, status, token subject/key metadata | Kind is `background_agent` or `environment_gateway`; no reusable raw token stored. |
 | `service_principal_environment` | `organization_id`, `service_principal_id`, `environment_id` | Explicit assigned scope. A gateway has exactly one active Environment for the hackathon. |
 
@@ -661,13 +687,14 @@ The schema uses UUID identifiers, UTC timestamps, relational ownership/reference
 
 | Table | Key fields | Notes |
 |---|---|---|
-| `mate` | `id`, `organization_id`, display name, `profile jsonb`, `continuity jsonb`, version, timestamps | Organization-owned, not Environment-owned. Stable IDs and profile facts; compact beliefs, goals, relationships, and selectively created Memories retain stable nested IDs/citations. Memory Decisions are Investigation records, not automatically embedded as lasting Memories. |
+| `mate` | `id`, `organization_id`, `environment_id`, display name, voice, `profile jsonb`, `continuity jsonb`, version, timestamps | Lives in one World. Stable IDs and profile facts; compact beliefs, goals, relationships, and selectively created Memories retain stable nested IDs/citations. Memory Decisions are Investigation records, not automatically embedded as lasting Memories. |
 | `provider` | `id`, `organization_id`, `environment_id`, kind, display alias, status, version | Tenant parent with kind `installed_device` or `external_source`. Holds shared ownership only, not subtype secrets. |
-| `installed_device` | `provider_id`, `organization_id`, `environment_id`, `device_model_id`, private-config reference | Physical subtype. Composite ownership FK to Provider and global FK to Device Model. Credentials/addresses remain in gateway private configuration or a narrowly protected secret reference, never public JSON. |
+| `installed_device` | `provider_id`, `organization_id`, `environment_id`, `device_model_id`, private-config reference, `trigger_settings jsonb` | Physical subtype. A device built from several parts lists the others in `installed_device_part` and has all their capabilities. `trigger_settings` holds only the owner's changes to registry defaults. Composite ownership FK to Provider and global FK to Device Model. Credentials/addresses remain in gateway private configuration or a narrowly protected secret reference, never public JSON. |
 | `external_source` | `provider_id`, `organization_id`, `environment_id`, source type, private-config reference | Non-device subtype. A constraint/trigger requires matching Provider kind. No live integration is required. |
 | `provider_capability` | `id`, `organization_id`, `environment_id`, `provider_id`, name, kind, status, limitations, check evidence/time | Capability kind is read, query, physical action, or future external write. Status is Available, Unavailable, or Unverified. |
-| `embodiment` | `id`, `organization_id`, `environment_id`, `mate_id`, `provider_id`, selected capability references | Environment-scoped association; does not transfer Mate identity to Provider. |
-| `permission` | `id`, `organization_id`, `environment_id`, `mate_id`, `provider_id`, `capability_id`, operation, status | Explicit scoped authorization. Composite constraints require all references to share ownership. |
+| `embodiment` | `id`, `organization_id`, `environment_id`, `mate_id`, `provider_id` | A Mate's Body. Unique per Mate and per device. Replacing the Body never changes the Mate. |
+| `channel_message` | `id`, `organization_id`, `environment_id`, sequence, sender (Mate, member, Director, or device/source card), named addressee Mates, wake reason (trigger, mention, member, heartbeat, director), words, cited Evidence Item and message IDs, shared media, request kind, optional Investigation ID, created time | The Channel: one ordered, immutable, attributed log per Environment. A Mate can cite only evidence its own Body captured, the World's Shared Tools and sources, or what was said or shown in the Channel. |
+| `pending_work` | `id`, `organization_id`, `environment_id`, kind (mate turn, director turn, heartbeat, investigation step, diary), target, payload, status, claimed time, attempts | What the worker claims with `FOR UPDATE SKIP LOCKED`. The Scenario and Heartbeat interval live in `environment.director jsonb`. |
 
 ### Evidence, investigations, and actions
 
@@ -688,6 +715,7 @@ type InvestigationPayload = {
   participantMateIds: string[];
   evidenceItemIds: string[];
   interpretations: CharacterInterpretation[];
+  channelMessageIds: string[]; // Channel messages this Investigation drew on
   decisions: InvestigationDecision[];
   memoryDecisions: Array<{
     id: string;
@@ -732,7 +760,7 @@ A uniqueness rule in aggregate validation requires exactly one Memory Decision p
 
 ### Character and Investigation invariants
 
-- Mate identity and stable profile facts are Organization-owned and survive Environment/Embodiment changes.
+- Mate identity and stable profile facts belong to the Mate's World and survive a Body being replaced.
 - Model proposals can modify only allowed continuity fields and must cite existing records.
 - Every Investigation creates and preserves a Case History, including routine, incomplete, and no-change Investigations.
 - A terminal Investigation contains exactly one validated Memory Decision for each participating Mate. Each decision cites its Case History and applicable Factual Records, records a character-specific reason, and either creates one selectively grounded Memory or creates none.
@@ -761,7 +789,7 @@ For the hackathon, RLS enforces tenant and Environment scope, while limits on wh
 |---|---|
 | 1, 11, 19 | Global catalog; Provider subtypes; Mate/Embodiment separation; lean External Source proof |
 | 2 | Capability Registry; Provider Capability model; hardware validation |
-| 3, 4 | Character Orchestrator; qualitative per-Mate Memory Decisions; optional Memories; Organization-owned Mate JSON; grounded continuity |
+| 3, 4 | Character Orchestrator; qualitative per-Mate Memory Decisions and nightly diary; optional Memories; Mate JSON; grounded continuity |
 | 5 | Gateway-driven sequence; bounded coordinator; Case History for every Investigation; minimum vertical slice |
 | 6, 7 | Physical-action policy; command ledger; outcome verifier; Action Record |
 | 8, 9 | Evidence service; Mission Control labels, per-Mate decisions, and information architecture |
@@ -862,14 +890,14 @@ Errors are reported where they become meaningful. Responses and Mission Control 
 | Malformed or cross-scope Observation | Reject atomically without media/reference side effects. | Fix adapter/envelope; preserve prior spool item for diagnosis. |
 | Gateway loses network before API acknowledgment | Keep outbound envelope and retry idempotently. | API deduplication resolves an unknown prior commit. |
 | Web service container is replaced before a bounded invocation commits | The invocation returns no durable success; no resident worker or process-memory progress exists to lose. | A later gateway invocation reads the last committed Processing Checkpoint and retries the same effect identity. |
-| Web service response is lost after commit | The committed work state and Processing Checkpoint remain authoritative even though the gateway did not receive success. | The gateway repeats the invocation or queries pending work; version and idempotency checks return or advance from the committed state without duplicate effects. |
+| Web service response is lost after commit | The committed work state and Processing Checkpoint remain authoritative even though the gateway did not receive success. | The sender repeats the request, or the worker reclaims the step; version and idempotency checks return or advance from the committed state without duplicate effects. |
 | Gateway restarts | Reload the tiny outbox and command ledger, then query pending work for its assigned Environment. | Resume one checkpoint-defined invocation at a time from PostgreSQL; never infer progress from local memory. |
 | Command fails local allowlist/bounds | Execute nothing and post a rejected factual command result. | Correct configuration or create a new proposal/approval; local limits cannot be overridden remotely. |
 | Gateway crashes before durable execution-start marker | The server claim remains consumed; on recovery, treat command as not safely executable until reconciled. | Report uncertain/not executed as evidence supports; require a new approval for another attempt. |
 | Gateway crashes after execution-start marker | Never execute the command ID again. Attempt one Safe Stop first, record its result, and mark transmission/result uncertain if no durable result exists. | Gather post-action Observation and report Inconclusive until evidence supports another outcome. If the stop is unconfirmed, tell the operator to use the device's physical controls. |
 | Connectivity lost before known transmission | Record not sent when knowable. | Re-probe and require a new approved action for another attempt. |
 | Connectivity lost after possible/known transmission | Record sent or unknown and keep outcome Inconclusive absent evidence. | Observe first; no automatic retry. |
-| Bedrock model unavailable, times out, or rejects schema | Commit no accepted character effect. Persist bounded retry information or mark the step Incomplete after policy limit. | Gateway invokes advance again with the same frozen evidence/effect identity; physical commands are unaffected. |
+| Bedrock model unavailable, times out, or rejects schema | Commit no accepted character effect. Persist bounded retry information or mark the step Incomplete after policy limit. | The worker retries the step later with the same frozen evidence/effect identity; physical commands are unaffected. |
 | Bedrock output fails application schema/citation validation | Reject with no continuity/action side effect. | One bounded regeneration may occur in a later invocation; otherwise record an unavailable interpretation or mark the required step Incomplete. |
 | Per-Mate Memory Decision remains invalid or unavailable after the bounded retry policy | Do not invent grounding or force a lasting Memory. Preserve existing continuity. | Persist a deterministic `no_memory` decision for that Mate with a character-specific unavailable-evaluation reason and cited Case History, then finish the honest Case History when other terminal requirements are met. |
 | S3 presign authorization denied | Return no URL and do not reveal object key. | Correct Membership/Service Principal scope or metadata ownership. |
@@ -932,7 +960,7 @@ Use focused examples for:
 - duplicate-equivalent and duplicate-conflicting idempotency keys;
 - pre-send and post-send connectivity failures;
 - S3 object-key generation, MIME/size policy, and unavailable-artifact projection;
-- Mission Control fact/interpretation/speculation labels, approval fields, character cards, unavailable states, action timeline, and Case History; and
+- World page fact cards versus attributed Mate speech, approval fields, character cards, unavailable states, action timeline, and Case History; and
 - Release Gate fixtures and Kiro usage-record schema.
 
 UI tests assert semantic text labels, not color alone. Manual accessibility review covers keyboard flow, focus, grayscale distinction, reduced motion, and readable demo scale.
@@ -961,13 +989,13 @@ Before implementation depends on the baseline, verify:
 - all migrations and seed data under the migration owner, followed by runtime-role denial checks;
 - the selected Bedrock model, region, endpoint, and the exact production structured schema rather than a simplified one, plus first-use latency, token limits, and application validation;
 - S3 block-public-access, IAM least privilege, server-generated keys, short URL expiry, upload finalization, download authorization, and denied bucket listing; and
-- Web service deployment health and bounded request duration, with configuration/process inspection confirming that it hosts only Mission Control and API request handlers and has no resident unattended worker, scheduler, or correctness dependency on an in-memory loop.
+- Web service deployment health and bounded request duration, with configuration/process inspection confirming that it hosts the World pages, API request handlers, and the pending-work worker, with no correctness dependency on process memory.
 
 ### Gateway and workflow integration tests
 
 Use fake local adapters and a real test API/database to cover:
 
-- browser closed for the entire scenario and no web service resident worker, scheduler, or background loop configured;
+- browser closed for the entire scenario, with the web service container replaced mid-run;
 - offline Observation spooling, restart, duplicate delivery, and eventual acknowledgment;
 - one checkpoint-defined step per event-triggered API invocation;
 - repeated and concurrent advance calls;
@@ -1006,9 +1034,9 @@ Before release, demonstrate:
 
 | Trade-off or risk | Decision | Mitigation / decision point |
 |---|---|---|
-| The gateway is the hackathon event driver | Accept one always-on outbound local gateway process because it already owns local observation and device access. It persists only a tiny outbox/command ledger and invokes one checkpoint-defined API step at a time. | Pending-work query, restart tests, and visible offline status. Do not add queues, functions, schedulers, orchestration, or another worker service for the release. |
-| The web service is web/API only | Use bounded, event-triggered, idempotent requests and PostgreSQL checkpoints; the web service owns no resident unattended worker, scheduler, loop, or progress held only in memory. | The gateway initiates each step. Container replacement and lost responses recover from the last committed checkpoint without a browser. |
-| No queue/scheduler/IoT service | Avoid duplicate infrastructure for one Environment and one slice. | Reconsider only when multiple independent event producers, delivery scale, or operations evidence demands it. |
+| The gateway is the hackathon event driver | Accept one always-on outbound local gateway process because it already owns local observation and device access. It persists only a tiny outbox/command ledger and invokes one checkpoint-defined API step at a time. | Pending-work query, restart tests, and visible offline status. Do not add queues, functions, orchestration, or another worker service for the release; the only scheduled starts are the nightly episode and the Heartbeat tick. |
+| The web service keeps no progress in memory | Pending work, checkpoints, and idempotency live in PostgreSQL; a small worker in the web service claims one step at a time. | Device events, member messages, and the Heartbeat create pending work. Container replacement and lost responses recover from the last committed state without a browser. |
+| No queue/IoT service; one scheduler | Avoid duplicate infrastructure. EventBridge Scheduler starts only the nightly episode render, which is too heavy for the web service; the worker checks Heartbeats itself. | Reconsider a queue only when delivery scale or operations evidence demands it. |
 | RLS context is established by trusted backend code | Accept this standard pooled-model trust boundary. | Non-owner forced-RLS role, one transaction runner, fixed helper functions, least privilege, review, and aggressive pool-reuse tests. |
 | RLS cannot protect against a fully compromised backend | State the boundary honestly. | Protect runtime/migration credentials, signing keys, deployment access, dependencies, and IAM; never place bypass credentials in runtime. |
 | Session pooler/direct choice depends on deployment networking | Decide after bootstrap rather than assume transaction semantics. | Test TLS, context, prepared statements, reconnect, and pool size from the web service. |
@@ -1018,8 +1046,8 @@ Before release, demonstrate:
 | At-most-once execution cannot always prove transmission across a crash | Prefer uncertainty over duplicate movement. | Persist claim and local execution marker before I/O; observe afterward; require fresh approval. |
 | Private S3 media and PostgreSQL metadata are not one transaction | Use pending/finalized metadata state and verification. | Never cite pending objects as available; expose explicit missing state. |
 | Bedrock structured output varies by model/region/schema | Treat it as an adapter optimization, not the only validator. | Bootstrap exact selection, keep application validation, and use deterministic fakes for core tests. |
-| Roomba integration is unofficial | Keep it behind a narrow adapter and separate capability statuses. | Supervised exact-device checks, license review, and disclosed borrowed-capability fallback. |
-| External Sources are foundational but not operational | Model subtype, capability, Permission, and example normalization only. | Defer live connectors/webhooks and all external writes until after Release Gate. |
+| Roomba integration is unofficial | Keep it behind a narrow adapter and separate capability statuses. | Supervised exact-device checks, license review, and a disclosed fallback in which Moulder asks another Mate whose Body can act. |
+| External Sources are foundational but not operational | Model subtype, capability, Permission, and example normalization only. A source is reached as an HTTP API (pushed alerts become Observations) or an MCP server (a Mate looks something up). | Defer live connectors/webhooks and all external writes until after Release Gate. |
 | One web service can scale to concurrent instances | Make every endpoint stateless, idempotent, and database-coordinated. | Row locks/version checks, unique idempotency constraints, and no process-local ownership. |
 | A synchronous advance can exceed a load balancer idle timeout | The first call with a new Bedrock schema can take about 90 seconds to compile. Set the load balancer idle timeout above the 120-second model timeout where Express Mode allows it. | Otherwise rely on the idempotent retry: compiled schemas are cached for 24 hours, and a repeated advance reuses the same effect identity. |
 | One always-on container has a monthly cost through the judging period | Accept one small Fargate task behind one load balancer until January 29, 2027. | Use the smallest size that works and check the actual cost after the first week. |
@@ -1032,7 +1060,7 @@ Before release, demonstrate:
 |---|---|---|
 | 1 | Global catalog, Provider/Mate separation, private configuration, historical attribution | Properties 1 and 4; schema examples |
 | 2 | Capability Registry, exact-device checks, visible fallback/status | Property 6; component and supervised hardware tests |
-| 3 | Organization-owned Mate, Character Orchestrator, restoration, and selectively created Memories | Properties 4, 8, and 9; model-fake integration and UI examples |
+| 3 | World-owned Mate, Character Orchestrator, restoration, and selectively created Memories | Properties 4, 8, and 9; model-fake integration and UI examples |
 | 4 | Grounded continuity validator, qualitative per-Mate Memory Decisions, optional Memories, cited updates, and uncertainty preservation | Properties 8 and 9; workflow integration |
 | 5 | Gateway-driven sequence, bounded coordinator, Case History for every path, and minimum Vertical Slice | Properties 6, 9, and 10; browserless end-to-end test |
 | 6 | Approval sheet, canonical bounds, server claim, local policy/ledger | Property 6; concurrency and gateway crash tests |
@@ -1047,7 +1075,7 @@ Before release, demonstrate:
 | 15 | Kiro evidence requirements retained in release checks | Usage-record schema and claim-link review |
 | 16 | Supabase, web/API-only container service, Bedrock adapter, private S3, gateway, and portable ports | Properties 1, 2, 4, and 10; managed-service bootstrap |
 | 17 | Principal model, non-owner forced RLS, contextual transactions, composite references | Properties 2 and 3; mandatory pooled-connection suite |
-| 18 | Gateway outbox/event driver, one-step advance invocations, checkpoints, pending-work recovery, and no process-memory progress | Properties 6 and 10; browserless restart/replacement tests |
+| 18 | Gateway outbox, pending work claimed by the worker, checkpoints, recovery, and no process-memory progress | Properties 6 and 10; browserless restart/replacement tests |
 | 19 | Provider parent/subtypes, shared Observation envelope, capability/action branching | Properties 3, 5, and 6; External Source example |
 
 Implementation should begin only with regional/service bootstrap, PostgreSQL roles/RLS/context runner, gateway authentication/outbox, the exact hardware spikes needed to select one observation and action, and a replay/fake-backed bounded workflow. Broader UI polish follows once the isolation, checkpoint, and physical-action invariants are demonstrably enforceable. No optional AWS service or generalized integration layer should be added before the Vertical Slice passes its Release Gate.

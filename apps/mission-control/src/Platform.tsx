@@ -42,14 +42,18 @@ export type WorldView = Readonly<{
       name: string;
       identitySummary: string;
       traits: readonly string[];
-      embodimentLabel: string;
-      deviceIds: readonly string[];
+      /** The device this Mate is, or null while its Body is not connected. */
+      bodyDeviceId: string | null;
     }>[];
     devices: readonly Readonly<{
       id: string;
       alias: string;
       placement: string;
       model: Readonly<{ id: string; manufacturer: string; model: string; category: string; connection: ConnectionType | null }>;
+      /** Further registry parts the device is built from. */
+      parts: readonly Readonly<{ id: string; manufacturer: string; model: string }>[];
+      /** The Mate that is this device, or null for a Shared Tool. */
+      mateId: string | null;
       capabilities: readonly Readonly<{
         name: string;
         kind: "sense" | "action";
@@ -59,6 +63,8 @@ export type WorldView = Readonly<{
       }>[];
       lastReportedAt: string | null;
     }>[];
+    /** The World's Channel, oldest first. */
+    channel: readonly ChannelEntry[];
     timeline: readonly Readonly<{
       id: string;
       at: string;
@@ -67,7 +73,6 @@ export type WorldView = Readonly<{
       summary: string;
       lines: readonly Readonly<{ mateName: string; text: string }>[];
     }>[];
-    grants: readonly Readonly<{ mateId: string; deviceId: string; capability: string }>[];
     episodes: readonly PublicEpisode[];
   }>;
   registry: readonly DeviceModel[];
@@ -298,9 +303,66 @@ function Home({ world, navigate }: Readonly<{ world: WorldView; navigate: Naviga
   );
 }
 
-export function SmallWorld({ world, episodes }: Readonly<{ world: WorldView; episodes?: ReactNode }>) {
+export type ChannelEntry = Readonly<{
+  id: string;
+  at: string;
+  kind: "mate" | "member" | "director" | "card";
+  speaker: string;
+  mateId: string | null;
+  text: string;
+  addressedTo: readonly string[];
+  wake: "trigger" | "mention" | "member" | "heartbeat" | "director" | "none";
+  showedPicture: boolean;
+}>;
+
+const WAKE_LABELS: Readonly<Record<ChannelEntry["wake"], string>> = {
+  trigger: "its device sensed something",
+  mention: "was named",
+  member: "a member spoke",
+  heartbeat: "the Director's check-in",
+  director: "the Director's pick",
+  none: "",
+};
+
+/** The World's shared conversation: device cards with source and time, and each speaker's words attributed to them. */
+export function Channel({ entries, speak }: Readonly<{ entries: readonly ChannelEntry[]; speak?: ReactNode }>) {
+  return (
+    <>
+      {entries.length === 0 ? (
+        <p className="empty-state">The channel is quiet. Mates speak here when their devices sense something, when they are named, or when the Director sends them.</p>
+      ) : (
+        <ol className="channel">
+          {entries.map((entry) => (
+            <li key={entry.id} className={`channel-${entry.kind}`}>
+              {entry.kind === "card" ? (
+                <p><span className="card-kicker">{entry.speaker} · <time dateTime={entry.at}>{formatWhen(entry.at)}</time></span><br />{entry.text}</p>
+              ) : entry.kind === "director" ? (
+                <p><span className="channel-meta">Director · <time dateTime={entry.at}>{formatWhen(entry.at)}</time></span> {entry.text}</p>
+              ) : (
+                <>
+                  <p className="channel-meta">
+                    <strong>{entry.speaker}</strong>
+                    {entry.addressedTo.length > 0 ? ` to ${entry.addressedTo.join(", ")}` : ""}
+                    {" · "}<time dateTime={entry.at}>{formatWhen(entry.at)}</time>
+                    {entry.kind === "mate" && WAKE_LABELS[entry.wake] ? ` · ${WAKE_LABELS[entry.wake]}` : ""}
+                  </p>
+                  <p className="channel-text">{entry.text}</p>
+                  {entry.showedPicture && <p className="muted">Showed the channel a picture.</p>}
+                </>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+      {speak}
+    </>
+  );
+}
+
+export function SmallWorld({ world, episodes, speak }: Readonly<{ world: WorldView; episodes?: ReactNode; speak?: ReactNode }>) {
   const { smallWorld } = world;
   const devices = new Map(smallWorld.devices.map((device) => [device.id, device]));
+  const mateNames = new Map(smallWorld.mates.map((mate) => [mate.id, mate.name]));
   return (
     <>
       <header className="page-head">
@@ -309,8 +371,13 @@ export function SmallWorld({ world, episodes }: Readonly<{ world: WorldView; epi
         <p className="lede-small">{smallWorld.description}</p>
       </header>
 
+      <section aria-labelledby="channel-title">
+        <div className="section-heading"><p className="section-number">01</p><h2 id="channel-title">Channel</h2></div>
+        <Channel entries={smallWorld.channel} speak={speak} />
+      </section>
+
       <section aria-labelledby="timeline-title">
-        <div className="section-heading"><p className="section-number">01</p><h2 id="timeline-title">Recently</h2></div>
+        <div className="section-heading"><p className="section-number">·</p><h2 id="timeline-title">Earlier turns</h2></div>
         {smallWorld.timeline.length === 0 ? (
           <p className="empty-state">Nothing has happened here yet. Observations and the Mates' takes on them appear as they come in.</p>
         ) : (
@@ -336,14 +403,17 @@ export function SmallWorld({ world, episodes }: Readonly<{ world: WorldView; epi
         <div className="mate-grid">
           {smallWorld.mates.map((mate) => (
             <article className="mate-card" key={mate.id}>
-              <p className="card-kicker">{mate.embodimentLabel}</p>
+              <p className="card-kicker">
+                {mate.bodyDeviceId === null ? "No device yet" : devices.get(mate.bodyDeviceId)?.alias ?? "Device"}
+              </p>
               <h3>{mate.name}</h3>
               <p>{mate.identitySummary}</p>
               <p className="muted">{mate.traits.join(" · ")}</p>
-              <p className="list-title">Uses</p>
-              <ul className="chip-list">
-                {mate.deviceIds.map((id) => <li key={id}>{devices.get(id)?.alias ?? id}</li>)}
-              </ul>
+              <p className="muted">
+                {mate.bodyDeviceId === null
+                  ? "Can talk with the others, but cannot sense or act yet."
+                  : "Senses and acts only through its own device; asks the others for the rest."}
+              </p>
             </article>
           ))}
         </div>
@@ -357,7 +427,11 @@ export function SmallWorld({ world, episodes }: Readonly<{ world: WorldView; epi
               <div className="device-head">
                 <div>
                   <h3>{device.alias}</h3>
-                  <p className="muted">{device.model.manufacturer} {device.model.model}{device.placement ? ` · ${device.placement}` : ""}</p>
+                  <p className="card-kicker">{device.mateId === null ? "Shared tool" : `This is ${mateNames.get(device.mateId) ?? "a Mate"}`}</p>
+                  <p className="muted">
+                    {[device.model, ...device.parts].map((part) => `${part.manufacturer} ${part.model}`).join(" + ")}
+                    {device.placement ? ` · ${device.placement}` : ""}
+                  </p>
                   <p className="muted">{device.lastReportedAt === null ? "Has not reported yet" : `Last reported ${formatWhen(device.lastReportedAt)}`}</p>
                 </div>
                 <span className="connection">{connectionLabel(device.model.connection)}</span>
@@ -408,7 +482,7 @@ function Registry({ world, session, navigate, onChanged }: Readonly<{
         <h1>Device models</h1>
         <p className="lede-small">
           Shared knowledge of what a kind of device can do and how it connects. Your own devices, addresses, and
-          credentials stay in your small world and never appear here.
+          credentials stay in your own Worlds and never appear here.
         </p>
       </header>
       <div className="registry-grid">

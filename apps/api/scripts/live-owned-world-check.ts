@@ -1,6 +1,6 @@
 // Live check of owned worlds against the real database and its RLS policies.
-// A throwaway maker creates a world, adds a Mate and a device, grants access,
-// and reads it back; a second maker must not see it. Everything the check
+// A throwaway maker creates a world, registers a device built from two parts,
+// puts a Mate in it, moves it out, and reads it back; a second maker must not see it. Everything the check
 // created is deleted afterwards with the migration (owner) connection.
 //
 // Usage:
@@ -41,22 +41,31 @@ try {
   check(world.role === "administrator" && world.personal, "maker owns the new world");
 
   const id = world.environmentId;
-  await users.setup("maker-token", id, (setup) =>
-    setup.createMate({ name: "Checker", identitySummary: "A temporary test Mate.", traits: ["brief"] }));
   let view = await users.setup("maker-token", id, (setup) =>
-    setup.addDevice(id, { alias: "Bench cam", model: "tplink-tapo-c520ws", placement: "Bench" }));
+    setup.addDevice(id, { alias: "Bench robot", model: "irobot-roomba-960", parts: ["raspberry-pi-zero-w"], placement: "Bench" }));
   const device = view.smallWorld.devices[0];
-  const mate = view.smallWorld.mates.find((item) => item.name === "Checker");
   check(device?.capabilities.every((capability) => capability.status === "not_connected"), "new device shows as not connected");
-  check(mate !== undefined, "Mate is in the world");
+  check(device?.parts.length === 1 && device.capabilities.some((capability) => capability.name.startsWith("pi.")),
+    "a device built from two parts has the abilities of both");
 
-  view = await users.setup("maker-token", id, (setup) => setup.setGrant(id, {
-    mateId: mate!.id, providerId: device!.id, capabilityName: device!.capabilities[0]!.name, enabled: true,
-  }));
-  check(view.smallWorld.grants.length === 1, "grant recorded");
+  view = await users.setup("maker-token", id, (setup) =>
+    setup.createMate(id, { name: "Checker", identitySummary: "A temporary test Mate.", traits: ["brief"], providerId: device!.id }));
+  const mate = view.smallWorld.mates.find((item) => item.name === "Checker");
+  check(mate?.bodyDeviceId === device!.id && view.smallWorld.devices[0]?.mateId === mate?.id, "the Mate is put in the device");
+
+  view = await users.setup("maker-token", id, (setup) =>
+    setup.createMate(id, { name: "Waiting", identitySummary: "A Mate with no device yet.", traits: [] }));
+  try {
+    await users.setup("maker-token", id, (setup) =>
+      setup.setMateBody(id, view.smallWorld.mates.find((item) => item.name === "Waiting")!.id, device!.id));
+    check(false, "a device holds only one Mate");
+  } catch (error) {
+    check((error as { code?: string }).code === "conflict", "a device holds only one Mate");
+  }
 
   view = await users.setup("maker-token", id, (setup) => setup.removeDevice(id, device!.id));
-  check(view.smallWorld.devices.length === 0 && view.smallWorld.grants.length === 0, "removed device leaves the world");
+  check(view.smallWorld.devices.length === 0 && view.smallWorld.mates.find((item) => item.name === "Checker")?.bodyDeviceId === null,
+    "removing a device leaves its Mate without a Body");
 
   try {
     await users.getWorld("stranger-token", id);
@@ -96,7 +105,8 @@ async function cleanUp(): Promise<void> {
       WHERE u.auth_subject = ANY($1)`, [[maker, stranger]]);
     const ids = orgs.rows.map((row) => row.id);
     for (const table of [
-      "permission", "provider_capability", "installed_device", "provider", "character_turn", "mate",
+      "channel_message", "pending_work", "embodiment", "installed_device_part", "provider_capability", "installed_device",
+      "provider", "character_turn", "mate",
       "service_principal_environment", "service_principal", "environment", "membership",
     ]) {
       await owner.query(`DELETE FROM app.${table} WHERE organization_id = ANY($1::uuid[])`, [ids]);

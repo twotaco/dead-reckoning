@@ -60,6 +60,25 @@ try {
   });
   check(device.status === 200, "owner adds a device from the registry");
 
+  // Put a Mate in the device, speak to it in the Channel, and wait for the worker to answer.
+  const deviceId = String(((device.body.smallWorld as { devices: { id: string }[] }).devices[0])?.id);
+  const mate = await api(`/api/worlds/${id}/mates`, token!, {
+    method: "POST",
+    body: { name: "Lens", identitySummary: "A sleepy desk camera that answers in as few words as it can.", traits: ["terse"], deviceId },
+  });
+  const mates = (mate.body.smallWorld as { mates: { name: string; bodyDeviceId: string | null }[] }).mates;
+  check(mate.status === 200 && mates.some((item) => item.name === "Lens" && item.bodyDeviceId === deviceId), "owner puts a Mate in the device");
+  const spoken = await api(`/api/worlds/${id}/channel`, token!, { method: "POST", body: { text: "Lens, are you awake?" } });
+  check(spoken.status === 200, "owner speaks in the Channel");
+  let answer: { speaker: string; text: string } | undefined;
+  for (let attempt = 0; attempt < 30 && answer === undefined; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5_000));
+    const world = await api(`/api/worlds/${id}`, token!);
+    const channel = (world.body.smallWorld as { channel: { kind: string; speaker: string; text: string }[] }).channel;
+    answer = channel.find((entry) => entry.kind === "mate");
+  }
+  check(answer?.speaker === "Lens", `the named Mate answers through the worker: "${answer?.text ?? ""}"`);
+
   const designed = await api(`/api/worlds/${id}/theme/design`, token!, { method: "POST", body: { prompt: "A haunted house on a foggy hill" } });
   const theme = designed.body.theme as Record<string, unknown> | undefined;
   check(designed.status === 200 && typeof theme?.backdropUrl === "string", `owner designs a skin with a painted background (${String(theme?.name)})`);
@@ -90,7 +109,8 @@ try {
       WHERE u.auth_subject = $1`, [userId]);
     const ids = orgs.rows.map((row) => row.id);
     for (const table of [
-      "permission", "provider_capability", "installed_device", "provider", "character_turn", "mate",
+      "channel_message", "pending_work", "embodiment", "installed_device_part", "provider_capability", "installed_device",
+      "provider", "character_turn", "mate",
       "service_principal_environment", "service_principal", "environment", "membership",
     ]) {
       await owner.query(`DELETE FROM app.${table} WHERE organization_id = ANY($1::uuid[])`, [ids]);

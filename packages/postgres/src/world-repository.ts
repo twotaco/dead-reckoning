@@ -1,5 +1,6 @@
 import type { QueryResultRow } from "pg";
 
+import { PgChannelRepository, type ChannelMessageRecord } from "./channel-repository.js";
 import type { RepositoryTransactionClient } from "./repositories.js";
 import type { VerifiedPrincipalContext } from "./transaction-runner.js";
 
@@ -29,13 +30,19 @@ export type WorkspaceSnapshot = Readonly<{
     /** Stored skin tokens, unvalidated here; the application parses them. */
     theme: unknown;
     themePrompt: string | null;
+    /** The Director's Scenario and Heartbeat interval in minutes. */
+    scenario: string;
+    heartbeatMinutes: number | null;
   }>;
+  /** The World's Channel, oldest first. */
+  channel: readonly ChannelMessageRecord[];
   mates: readonly Readonly<{
     id: string;
     name: string;
     identitySummary: string;
     traits: readonly string[];
-    embodimentLabel: string | null;
+    /** The device this Mate wraps, or null while its Body is not connected. */
+    bodyProviderId: string | null;
   }>[];
   devices: readonly Readonly<{
     providerId: string;
@@ -43,6 +50,8 @@ export type WorkspaceSnapshot = Readonly<{
     placement: string | null;
     status: "active" | "inactive" | "unavailable";
     modelId: string;
+    /** Further registry parts the device is built from. */
+    partModelIds: readonly string[];
   }>[];
   capabilities: readonly Readonly<{
     providerId: string;
@@ -51,7 +60,6 @@ export type WorkspaceSnapshot = Readonly<{
     status: "available" | "unavailable" | "unverified";
     observedResult: string | null;
   }>[];
-  grants: readonly Readonly<{ mateId: string; providerId: string; capabilityName: string; operation: string }>[];
   registry: readonly RegistryDeviceModel[];
   /** When each device last sent an Observation. */
   deviceReports: readonly Readonly<{ providerId: string; lastReportedAt: string }>[];
@@ -71,6 +79,7 @@ export type TimelineRecord =
     }>;
 
 const TIMELINE_LIMIT = 20;
+const CHANNEL_LIMIT = 60;
 
 export interface WorldRepository {
   /** Everything the platform views need for one authorized workspace. */
@@ -91,7 +100,7 @@ export class PgWorldRepository implements WorldRepository {
     const scope = [org, environmentId];
 
     const environment = await this.client.query<Row>(`
-      SELECT id, name, description, experience, time_zone, theme, theme_prompt
+      SELECT id, name, description, experience, time_zone, theme, theme_prompt, director
       FROM app.environment WHERE organization_id = $1 AND id = $2
     `, scope);
     const environmentRow = environment.rows[0];
@@ -99,11 +108,15 @@ export class PgWorldRepository implements WorldRepository {
 
     // One connection runs one query at a time, so these run in sequence.
     const mates = await this.client.query<Row>(`
-        SELECT id, display_name, profile, embodiment_label
-        FROM app.mate WHERE organization_id = $1 ORDER BY display_name, id
-      `, [org]);
+        SELECT m.id, m.display_name, m.profile, e.provider_id AS body_provider_id
+        FROM app.mate AS m
+        LEFT JOIN app.embodiment AS e ON e.mate_id = m.id
+        WHERE m.organization_id = $1 AND m.environment_id = $2 ORDER BY m.display_name, m.id
+      `, scope);
     const devices = await this.client.query<Row>(`
-        SELECT p.id, p.display_alias, p.placement, p.status, d.device_model_id
+        SELECT p.id, p.display_alias, p.placement, p.status, d.device_model_id,
+               coalesce((SELECT array_agg(part.device_model_id::text ORDER BY part.created_at)
+                 FROM app.installed_device_part AS part WHERE part.provider_id = p.id), '{}') AS part_model_ids
         FROM app.provider AS p
         JOIN app.installed_device AS d
           ON d.provider_id = p.id AND d.organization_id = p.organization_id AND d.environment_id = p.environment_id
@@ -117,15 +130,6 @@ export class PgWorldRepository implements WorldRepository {
           ON p.id = c.provider_id AND p.organization_id = c.organization_id AND p.environment_id = c.environment_id
         WHERE c.organization_id = $1 AND c.environment_id = $2 AND p.removed_at IS NULL
         ORDER BY c.provider_id, c.name
-      `, scope);
-    const grants = await this.client.query<Row>(`
-        SELECT g.mate_id, g.provider_id, c.name AS capability_name, g.operation
-        FROM app.permission AS g
-        JOIN app.provider_capability AS c
-          ON c.id = g.capability_id AND c.organization_id = g.organization_id AND c.environment_id = g.environment_id
-        JOIN app.provider AS p
-          ON p.id = g.provider_id AND p.organization_id = g.organization_id AND p.environment_id = g.environment_id
-        WHERE g.organization_id = $1 AND g.environment_id = $2 AND g.status = 'active' AND p.removed_at IS NULL
       `, scope);
     const registry = await this.client.query<Row>(`
         SELECT m.id, m.slug, m.manufacturer, m.model, m.category, m.connection_type, m.connection_detail,
@@ -154,6 +158,8 @@ export class PgWorldRepository implements WorldRepository {
           AND NOT EXISTS (SELECT 1 FROM app.character_turn AS t WHERE t.observation_id = o.id)
         ORDER BY o.received_at DESC, o.id DESC LIMIT ${TIMELINE_LIMIT}
       `, scope);
+    const channel = await new PgChannelRepository(this.client, this.context).recent(environmentId, CHANNEL_LIMIT);
+    const director = (environmentRow.director ?? {}) as { scenario?: unknown; heartbeatMinutes?: unknown };
     const timeline: TimelineRecord[] = [
       ...turns.rows.map((row): TimelineRecord => ({
         kind: "turn",
@@ -186,7 +192,10 @@ export class PgWorldRepository implements WorldRepository {
         timeZone: String(environmentRow.time_zone ?? "UTC"),
         theme: environmentRow.theme ?? null,
         themePrompt: nullableText(environmentRow.theme_prompt),
+        scenario: typeof director.scenario === "string" ? director.scenario : "",
+        heartbeatMinutes: Number.isInteger(director.heartbeatMinutes) ? Number(director.heartbeatMinutes) : null,
       },
+      channel,
       mates: mates.rows.map((row) => {
         const profile = (row.profile ?? {}) as { identitySummary?: unknown; personalityTraits?: unknown };
         return {
@@ -194,7 +203,7 @@ export class PgWorldRepository implements WorldRepository {
           name: String(row.display_name),
           identitySummary: typeof profile.identitySummary === "string" ? profile.identitySummary : "",
           traits: Array.isArray(profile.personalityTraits) ? profile.personalityTraits.map(String) : [],
-          embodimentLabel: nullableText(row.embodiment_label),
+          bodyProviderId: row.body_provider_id === null || row.body_provider_id === undefined ? null : String(row.body_provider_id),
         };
       }),
       devices: devices.rows.map((row) => ({
@@ -203,6 +212,7 @@ export class PgWorldRepository implements WorldRepository {
         placement: nullableText(row.placement),
         status: row.status as "active" | "inactive" | "unavailable",
         modelId: String(row.device_model_id),
+        partModelIds: Array.isArray(row.part_model_ids) ? row.part_model_ids.map(String) : [],
       })),
       capabilities: capabilities.rows.map((row) => ({
         providerId: String(row.provider_id),
@@ -210,12 +220,6 @@ export class PgWorldRepository implements WorldRepository {
         kind: String(row.kind),
         status: row.status as "available" | "unavailable" | "unverified",
         observedResult: nullableText(row.observed_result),
-      })),
-      grants: grants.rows.map((row) => ({
-        mateId: String(row.mate_id),
-        providerId: String(row.provider_id),
-        capabilityName: String(row.capability_name),
-        operation: String(row.operation),
       })),
       registry: registry.rows.map((row) => ({
         id: String(row.id),
