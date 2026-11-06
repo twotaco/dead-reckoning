@@ -1,0 +1,10 @@
+**/node_modules
+**/dist
+.git
+.kiro
+.claude
+docs
+.env
+.env.*
+cloud-baseline-report.json
+**/.DS_Store

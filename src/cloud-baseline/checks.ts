@@ -95,7 +95,13 @@ export async function checkSupabasePostgresql(
     const sslResult = await client.query(
       "select ssl from pg_stat_ssl where pid = pg_backend_pid()",
     );
-    const tlsActive = sslResult.rows[0]?.ssl === true;
+    // Behind a connection pooler such as Supabase Supavisor, pg_stat_ssl
+    // describes the pooler's internal hop, so also accept a TLS socket on
+    // this client's own connection.
+    const clientSocketEncrypted = (client as {
+      connection?: { stream?: { encrypted?: boolean } };
+    }).connection?.stream?.encrypted === true;
+    const tlsActive = sslResult.rows[0]?.ssl === true || clientSocketEncrypted;
     if (!tlsActive) {
       return noGo("supabase_postgresql", "Database connection is not protected by TLS", {
         connected: true,
@@ -235,7 +241,7 @@ export async function checkAppRunnerRuntime(config: CloudBaselineConfig): Promis
   }
 
   if (!runtimeShapeValid || !tempWritable) {
-    return noGo("app_runner_runtime", "App Runner runtime assumptions are not satisfied", {
+    return noGo("container_runtime", "Container runtime assumptions are not satisfied", {
       supportedNode: nodeMajor >= 20,
       validPort: Number.isInteger(port) && port >= 1 && port <= 65_535,
       supportedArchitecture,
@@ -244,7 +250,7 @@ export async function checkAppRunnerRuntime(config: CloudBaselineConfig): Promis
     });
   }
 
-  return go("app_runner_runtime", "Bounded web/API runtime assumptions are viable", {
+  return go("container_runtime", "Bounded web/API runtime assumptions are viable", {
     supportedNode: true,
     validPort: true,
     supportedArchitecture: true,
@@ -292,7 +298,9 @@ export async function checkBedrockStructuredOutput(
     const response = await client.send(new ConverseCommand({
       modelId: config.bedrockModelId,
       messages: [{ role: "user", content: [{ text: "Return the configured probe result." }] }],
-      inferenceConfig: { maxTokens: 32, temperature: 0 },
+      // No temperature: some Bedrock models (Kimi K3) reject the field.
+      // Room for models that reason before answering.
+      inferenceConfig: { maxTokens: 1_024 },
       outputConfig: {
         textFormat: {
           type: "json_schema",

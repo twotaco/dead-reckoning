@@ -20,7 +20,7 @@ npm test
 npm run migrate
 ```
 
-`npm test` invokes `vitest --run` and exits after one test pass. The App Runner target is one Fastify web/API service plus the built Mission Control assets. Investigation progress will be driven by bounded HTTP requests and persisted checkpoints, not by a resident worker, scheduler, or browser session.
+`npm test` invokes `vitest --run` and exits after one test pass. The deployment target is one container on Amazon ECS Express Mode in us-east-1: the Fastify web/API service plus the built Mission Control assets. `infra/aws/bootstrap.sh` creates the AWS resources and `infra/aws/deploy.sh` builds and deploys the container. Investigation progress will be driven by bounded HTTP requests and persisted checkpoints, not by a resident worker, scheduler, or browser session.
 
 ## Workspace boundaries
 

@@ -20,13 +20,26 @@ BEGIN
 END
 $$;
 
-ALTER ROLE dead_reckoning_runtime
-  NOSUPERUSER
-  NOCREATEDB
-  NOCREATEROLE
-  NOINHERIT
-  NOREPLICATION
-  NOBYPASSRLS;
+-- Re-assert the attributes only when one is wrong. Managed hosts such as
+-- Supabase do not let the non-superuser owner reapply attributes it set.
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_catalog.pg_roles
+    WHERE rolname = 'dead_reckoning_runtime'
+      AND (rolsuper OR rolcreatedb OR rolcreaterole OR rolinherit
+        OR rolreplication OR rolbypassrls)
+  ) THEN
+    ALTER ROLE dead_reckoning_runtime
+      NOSUPERUSER
+      NOCREATEDB
+      NOCREATEROLE
+      NOINHERIT
+      NOREPLICATION
+      NOBYPASSRLS;
+  END IF;
+END
+$$;
 
 -- Policy helpers inspect RLS-protected identity/scope tables. They run as the
 -- migration owner, which must be a privileged setup identity and never a

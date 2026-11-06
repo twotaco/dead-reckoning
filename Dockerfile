@@ -1,0 +1,31 @@
+# One container: the Fastify API plus the built Mission Control assets.
+FROM node:22-bookworm-slim AS build
+WORKDIR /app
+COPY package.json package-lock.json tsconfig.base.json tsconfig.json ./
+COPY apps/api/package.json apps/api/
+COPY apps/mission-control/package.json apps/mission-control/
+COPY packages/domain/package.json packages/domain/
+COPY packages/application/package.json packages/application/
+COPY packages/postgres/package.json packages/postgres/
+COPY packages/environment-gateway/package.json packages/environment-gateway/
+COPY packages/hardware-probes/package.json packages/hardware-probes/
+COPY packages/test-support/package.json packages/test-support/
+RUN npm ci
+COPY . .
+RUN npm run build && npm prune --omit=dev && chmod -R a+rX artifacts packages apps
+
+FROM node:22-bookworm-slim
+ENV NODE_ENV=production PORT=3000 \
+    NODE_EXTRA_CA_CERTS=/app/infra/supabase/prod-ca-2021.crt
+WORKDIR /app
+COPY --chmod=444 infra/supabase/prod-ca-2021.crt infra/supabase/
+COPY --from=build /app/package.json ./
+COPY --from=build /app/node_modules node_modules
+COPY --from=build /app/artifacts artifacts
+COPY --from=build /app/packages packages
+COPY --from=build /app/apps/api/package.json apps/api/
+COPY --from=build /app/apps/api/dist apps/api/dist
+COPY --from=build /app/apps/mission-control/dist apps/mission-control/dist
+USER node
+EXPOSE 3000
+CMD ["node", "apps/api/dist/server.js"]

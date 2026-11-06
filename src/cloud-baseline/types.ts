@@ -1,7 +1,7 @@
 export const CLOUD_CHECK_IDS = [
   "supabase_postgresql",
   "supabase_auth",
-  "app_runner_runtime",
+  "container_runtime",
   "bedrock_structured_output",
   "private_s3",
 ] as const;
