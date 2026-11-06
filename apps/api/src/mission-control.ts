@@ -4,6 +4,7 @@ import {
   DeterministicCharacterModel,
   InMemoryObservationCharacterFlowRepository,
   ObservationCharacterFlow,
+  type CharacterModel,
   type GroundedContinuityDecision,
   type ObservationCharacterFlowResult,
 } from "@dead-reckoning/application";
@@ -171,6 +172,7 @@ export class LocalMissionControlService implements MissionControlService {
   readonly #now: () => Date;
   readonly #createId: () => string;
   readonly #liveObservationSource: SelectedObservationSource | undefined;
+  readonly #characterModel: CharacterModel;
   #repository!: InMemoryObservationCharacterFlowRepository;
   #flow!: ObservationCharacterFlow;
   #latestResult: ObservationCharacterFlowResult | undefined;
@@ -183,11 +185,14 @@ export class LocalMissionControlService implements MissionControlService {
     createId?: () => string;
     stateStore?: MissionControlStateStore;
     liveObservationSource?: SelectedObservationSource;
+    /** Defaults to the offline deterministic model. */
+    characterModel?: CharacterModel;
   }> = {}) {
     this.#stateStore = input.stateStore ?? EPHEMERAL_MISSION_CONTROL_STATE_STORE;
     this.#now = input.now ?? (() => new Date());
     this.#createId = input.createId ?? randomUUID;
     this.#liveObservationSource = input.liveObservationSource;
+    this.#characterModel = input.characterModel ?? new DeterministicCharacterModel();
   }
 
   async getView(authentication: MissionControlView["authentication"]): Promise<MissionControlView> {
@@ -335,7 +340,7 @@ export class LocalMissionControlService implements MissionControlService {
     this.#repository = new InMemoryObservationCharacterFlowRepository(seededMates);
     this.#flow = new ObservationCharacterFlow(
       this.#repository,
-      new DeterministicCharacterModel(),
+      this.#characterModel,
     );
     this.#latestResult = saved;
   }

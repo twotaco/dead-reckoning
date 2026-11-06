@@ -77,6 +77,26 @@ function validOutput(mateId: string = SEED_MATE_IDS.moulder): unknown {
   };
 }
 
+/** The provider-facing shape: no id or schema version, flat citations. */
+function wireOutput(mateId: string = SEED_MATE_IDS.moulder): unknown {
+  return {
+    mateId,
+    observationIds: [OBSERVATION_ID],
+    content: [
+      {
+        text: "The frame records a changed region.",
+        label: "fact",
+        citations: [{ kind: "factual_record", recordId: OBSERVATION_ID }],
+      },
+      {
+        text: "The change deserves a closer look.",
+        label: "character_interpretation",
+        citations: [{ kind: "factual_record", recordId: OBSERVATION_ID }],
+      },
+    ],
+  };
+}
+
 function responseWith(output: unknown): unknown {
   return {
     output: {
@@ -155,7 +175,7 @@ describe("BedrockCharacterModel", () => {
     const transport: BedrockRuntimeTransport = {
       send: async (command) => {
         commands.push(command);
-        return responseWith(validOutput());
+        return responseWith(wireOutput());
       },
     };
     const model: CharacterModel = new BedrockCharacterModel(
@@ -167,9 +187,17 @@ describe("BedrockCharacterModel", () => {
     const validated = validateInterpretationOutput(raw, characterInputs().moulder);
 
     expect(validated.mateId).toBe(SEED_MATE_IDS.moulder);
+    expect(validated.content[0]?.citations[0]).toEqual({
+      kind: "factual_record",
+      factualRecordId: OBSERVATION_ID,
+    });
     expect(commands).toHaveLength(1);
     expect(commands[0]?.input.modelId).toBe("example.model-v1");
-    expect(commands[0]?.input.inferenceConfig).toMatchObject({ temperature: 0 });
+    expect(commands[0]?.input.inferenceConfig).not.toHaveProperty("temperature");
+    const schema = String(commands[0]?.input.outputConfig?.textFormat?.structure?.jsonSchema?.schema);
+    for (const unsupported of ["minLength", "uniqueItems", "oneOf", "\"const\"", "\"format\""]) {
+      expect(schema).not.toContain(unsupported);
+    }
     expect(commands[0]?.input.outputConfig?.textFormat?.type).toBe("json_schema");
     const requestText = commands[0]?.input.messages?.[0]?.content?.[0]?.text;
     expect(requestText).toContain(SEED_MATE_IDS.moulder);
@@ -219,9 +247,19 @@ describe("BedrockCharacterModel", () => {
     expect((deniedError as Error).message).not.toContain("secret provider detail");
   });
 
+  it("sends a temperature only when one is configured", async () => {
+    const commands: ConverseCommand[] = [];
+    const model = createBedrockCharacterModelFromEnvironment(
+      { AWS_REGION: "us-east-1", BEDROCK_MODEL_ID: "example.model-v1", BEDROCK_CHARACTER_TEMPERATURE: "0.7" },
+      { client: { send: async (command) => { commands.push(command); return responseWith(wireOutput()); } } },
+    );
+    await model.interpret(characterInputs().moulder);
+    expect(commands[0]?.input.inferenceConfig).toMatchObject({ temperature: 0.7 });
+  });
+
   it("fails closed without configuration and performs no live Bedrock request", () => {
     expect(() => createBedrockCharacterModelFromEnvironment({}, {
-      client: { send: async () => responseWith(validOutput()) },
+      client: { send: async () => responseWith(wireOutput()) },
     })).toThrowError(expect.objectContaining({
       code: "provider_unavailable",
       retryable: false,
