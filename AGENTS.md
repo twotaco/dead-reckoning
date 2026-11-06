@@ -1,6 +1,6 @@
 # Agent guide
 
-Animates.world is the platform. Dead Reckoning, its primary showcase, is our Kiroween 2026 submission.
+Animates.world is the platform and the core of this project. Dead Reckoning, its primary showcase and the proof that it works, is our Kiroween 2026 submission.
 
 Read these before reviewing, planning, or changing this project:
 

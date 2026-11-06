@@ -574,6 +574,38 @@ After the primary Vertical Slice works, a small External Source adapter supplies
 
 A plain-spoken seeded Mate identity is used by default, so Moulder's fiction does not leak into a practical report and the scenario doubles as proof that a new identity can use existing capabilities. No live alert feed, new workflow, or integration framework is added. If time runs short, this scenario is cut first and the configured example above remains as the extensibility proof.
 
+### Animates web app
+
+The single container serves the Animates web app; Mission Control becomes one route inside it. Routes are client-side, and the server already falls back to `index.html` for non-API paths:
+
+- `/` — Animates home: what Animates is, the featured world, and other worlds.
+- `/world` — the Small World: Environment, Mates (identity, embodiment, usable capabilities), Installed Devices (connection type and tested capability status from the Capability Manifests), and episodes.
+- `/registry` — global Device Models: manufacturer, model, connection type, candidate capabilities, and public notes.
+- `/dead-reckoning` — the existing Mission Control.
+- `/sign-in`, `/my-worlds`, `/my-worlds/:id` — sign-in, the maker's worlds, and one owned world with its setup.
+
+`GET /api/world` returns one read-only projection for these views, read from PostgreSQL under RLS: the Environment (name, description, which experience it runs), its Mates, Providers and Installed Devices with placement, `provider_capability` status, active `permission` grants, and the global `catalog.device_model` registry. Each workspace is configuration, not code: a workspace file such as `workspaces/yamanakako-cottage.json` is applied with `npm run workspace:apply`, and the setup screen writes the same rows. The public site reads its configured workspace as a seeded read-only observer membership. It never includes private configuration such as addresses, credentials, or RTSP URLs.
+
+**Sign-in and owned worlds.** The browser signs in with a Supabase Auth email link; the URL and publishable key come from `GET /api/config`. The API verifies the access token against the project's JWKS and uses the token subject only to look up memberships through `app.list_user_worlds`. Creating a world calls `app.create_owned_world`, which creates the maker's personal Organization on first use, the Environment, the administrator membership, and a character agent for that world; these are definer functions because RLS cannot authorize a scope that does not exist yet. Everything else (reading a world, adding Mates and devices, grants, removing a device) runs in a contextual transaction as that user, so the existing administrator RLS policies decide. Mates belong to the Organization and can live across a maker's worlds. A removed device keeps its row (`removed_at`) for history. Sending an Observation to the showcase world requires an operator or administrator membership; `npm run workspace:add-member` grants one to a signed-up account.
+
+**Timeline and registry proposals.** The world projection adds a timeline (the latest character turns, plus Observations no turn answered yet, most recent first) and each device's last report time from `app.observation`. World pages re-read it every 30 seconds while open. Signed-in makers propose Device Models through `catalog.propose_device_model`, which validates the fields and capability names and marks the row `origin = 'proposed'`. A proposed model can be used at once. The registry shows how many of a model's capabilities have passed a test on any real device, from `catalog.device_model_proof()`, which returns counts only.
+
+### Daily Episodes
+
+A Daily Episode turns the day's real material into a vertical short narrated by the Mates; the format and beats live in `.kiro/steering/daily-episodes.md`. It runs as a pipeline in a new `packages/episodes` package:
+
+1. **Material.** Collect the Environment's Observations, media objects, readings, Mate interpretations, decisions, actions, outcomes, and memory changes for the local day, plus the previous episodes' summaries. Every item keeps its id, source, and capture time.
+2. **Script.** One Bedrock structured-output call (the configured character model) returns an episode plan: an ordered list of shots, each with a beat, a material id, an optional speaker and line, and a suggested duration, plus a title, a one-paragraph summary for future callbacks, and post text. The application validates that every visual material id exists in the material set (or an earlier episode), that durations total 20 to 60 seconds, and that lines are short; an invalid plan is regenerated once and then fails visibly.
+3. **Voices.** Amazon Polly synthesizes each line with a fixed generative voice per Mate (Moulder `Matthew`, Scullery `Amy`); the measured audio length sets each shot's final duration.
+4. **Render.** ffmpeg composes 1080×1920 segments: real clips are trimmed, real stills get a slow push-in, and both carry a camera-and-local-time stamp; reading cards and title and end cards are drawn; captions are burned in from the script. Segments are concatenated with the voice track into an H.264/AAC MP4.
+5. **Draft.** The MP4, the plan, and the post text are stored privately in S3 under the Environment prefix with an episode record (`environment_id`, local date, episode number, status `draft`/`approved`/`discarded`/`failed`, plan, media key). Mission Control lists drafts and lets the owner watch, download, approve, regenerate, or discard. Nothing posts automatically.
+
+**Where it runs.** Rendering is too heavy for a web request, so it runs as a one-off ECS task from the same image with a different command, started once a day by EventBridge Scheduler at the Environment's local midnight, or on demand from Mission Control. This is the one deliberate exception to "no scheduler": it produces content, never advances Investigations, and a failed or skipped run only leaves a failed draft. The task role adds `polly:SynthesizeSpeech` and access to the episode prefix.
+
+**Clips.** For episodes, the gateway captures a short clip (about 10 seconds) alongside a still for a qualifying camera event and uploads it through the normal media flow. Stills alone still make a valid episode.
+
+**Honesty.** Footage, stills, and readings are always real captured material, and the validator rejects plans that reference anything else. Character lines carry no viewer-facing fiction labels; the internal records still separate observation from interpretation.
+
 ### Showing future potential
 
 Judges see future potential through small proofs and clear words, not through more infrastructure. The video shows Moulder borrowing the camera, which proves that character identity is separate from any device, and closes with about 15 seconds on more devices, external signals, and characters that move between homes. The README carries one table with three columns: Built, Designed for, and Vision. The tenant model gets one line under Designed for rather than further engineering.

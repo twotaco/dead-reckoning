@@ -8,13 +8,13 @@ inclusion: always
 
 ## 1. Product hierarchy
 
-**Animates is the platform. Dead Reckoning is the primary experience. Cottage Guardian is the secondary proof of versatility. Commercial SaaS expansion is deferred.**
+**Animates is the platform and the core of the project. Dead Reckoning is the primary experience and the proof that Animates works. Cottage Guardian is the secondary proof of versatility. Commercial SaaS expansion is deferred.**
 
 - **Animates.world — the working reusable core:** persistent AI identities, small worlds, observations, capabilities, collaboration, and authorized actions.
 - **Dead Reckoning — the primary experience:** forgotten devices discovering the world through real observations.
 - **Cottage Guardian — the secondary experience:** an external event prompting a useful assessment and report.
 
-We are submitting **one coherent Kiroween project called Dead Reckoning, powered by the first Animates MVP**. We are not committing to two independently developed applications, and judges should not have to track multiple product names.
+We are submitting **one coherent Kiroween project called Dead Reckoning, powered by the first Animates MVP**. Dead Reckoning runs inside the Animates web app; we are not building two independent applications.
 
 - **Animates.world:** Give devices and information sources a place in a living world of persistent AI characters that can observe, learn, collaborate, and act.
 - **Dead Reckoning:** In a remote Japanese forest cottage, forgotten machines mysteriously awaken and try to understand the strange world around them. *The scariest thing isn't what's lurking outside. It's not knowing what anything is.*
@@ -54,6 +54,8 @@ The story premise stays flexible. We don't predetermine how many physical robots
 A character may call a deer an "outdoor vacuum cleaner." The record must remain a genuine deer sighting or an honestly uncertain one. The lightning grants consciousness *in the story*; we do not claim the hardware has become conscious.
 
 Devices share what they sense so others can act on it, and the records exist so people can learn from, replay, and build on each run. Present this as a learning and experimentation feature rather than a safety message.
+
+**Daily episodes make the continuing life watchable.** At the end of each day, Animates assembles a vertical short for Instagram Reels and YouTube Shorts from the day's real clips, stills, and sensor readings, narrated by Moulder and Scullery in their own voices. Each one is a "Day N" diary entry, so the storyline progresses with real events. They are what people follow, our building-in-public channel, and the best raw material for the judges' video. The owner approves each draft before posting. Format and template: `daily-episodes.md`.
 
 ## 4. Two contrasting demonstrations
 
@@ -110,6 +112,7 @@ Judges score five equal criteria and may rely only on the text, images, and vide
 - Post-action observation, with success, failure, or uncertainty reported honestly.
 - A saved case history and continuity between encounters.
 - A clear, memorable interface and an original voice.
+- A Daily Episode the system made by itself from real captured footage, showing the story continuing between demos.
 - Credible reuse: Cottage Guardian, or a new device joining the crew, without rewriting the identity model.
 
 Kiro development features and runtime Kiro Crew integration are different claims. Only claim what is implemented and verified. Follow the current official rules and the accepted specs for submission mechanics.
@@ -133,10 +136,10 @@ The Roomba stays indoors in the sunroom. Outdoor scenes, if any, must be supervi
 
 ## 9. MVP boundary
 
-The MVP is a working reusable core, **not a separately polished consumer application**.
+The MVP is the working Animates platform, a reusable core and the web app that presents it, **not a polished commercial SaaS**.
 
-- **Implemented and demonstrated:** what the two small scenarios need: persistent identities and memory, real observations, a labeled external event, collaboration, one physical action with an observed outcome, a device definition format, and one coherent interface.
-- **Structurally supported:** organizations and environments, additional Mates and Providers, and the shared registry concept. These need no management interfaces or generalized integrations.
+- **Implemented and demonstrated:** the Animates web app (home, small world with its Mates, devices, and tested capabilities, device registry, worlds, and episodes) and what the two scenarios need: persistent identities and memory, real observations, a labeled external event, collaboration, one physical action with an observed outcome, a device definition format, and daily episodes from real captured material.
+- **Structurally supported:** multiple organizations and environments, additional Mates and Providers, and a shared registry others contribute to, without generalized integrations yet.
 - **Deferred:** billing, self-service registration, invitations, marketplaces, large catalogs, comprehensive smart-home integrations, live alert services, and fleet management.
 
 Build order: prove two compelling characters on a recorded observation; establish hardware truth; complete the causal loop; polish clarity and the fictional world; then show reuse.

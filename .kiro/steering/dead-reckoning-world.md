@@ -1,6 +1,6 @@
 ---
 inclusion: fileMatch
-fileMatchPattern: ["apps/mission-control/**/*", "apps/api/src/mission-control*", "apps/api/src/bounded-investigation*", "packages/application/src/**/*", "packages/domain/src/character-schemas*", "packages/postgres/migrations/*seed*", "docs/story/**/*"]
+fileMatchPattern: ["apps/mission-control/**/*", "apps/api/src/mission-control*", "apps/api/src/bounded-investigation*", "packages/application/src/**/*", "packages/domain/src/character-schemas*", "packages/postgres/migrations/*seed*", "docs/story/**/*", "packages/episodes/**/*"]
 ---
 
 # Dead Reckoning — World, Character Canon and Narrative Compass
@@ -209,7 +209,7 @@ Two parallel ways of presenting one event:
 
 A working camera becomes a new sense in the fiction. A new sensor becomes an unfamiliar sensation. Memory persistence makes yesterday matter. A human visit becomes a major character encounter. Failures can contribute humor, but must not be misrepresented as verified physical events.
 
-Each post should be independently comprehensible, even to someone who has never followed the series. A short, tangible visual or interaction will usually outperform long lore exposition. Do not force daily publishing. The story should emerge from actual events; public drafts can require human approval. The hackathon finale can creatively resolve or open the ongoing story, while the technical submission separately proves the causal investigation loop.
+Each post should be independently comprehensible, even to someone who has never followed the series. A short, tangible visual or interaction will usually outperform long lore exposition. The main story channel is the Daily Episode (see `daily-episodes.md`): a short built from that day's real footage and readings, narrated by the characters. Real material stays real, but the characters' lines need no disclaimers; it is plainly a Halloween story told by AI-wrapped devices. Don't pad a quiet day with invented events, and the owner approves each draft before it is posted. The hackathon finale can creatively resolve or open the ongoing story, while the technical submission separately proves the causal investigation loop.
 
 ## Examples of meaningful character continuity
 

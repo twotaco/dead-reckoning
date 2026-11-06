@@ -136,6 +136,7 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
   - [ ] 6.7 Connect one thin real path over HTTP
     - Wire the server to PostgreSQL, authentication, Bedrock, and the bounded coordinator, requiring an explicit local flag for fixture mode. Add a runnable gateway process with an HTTP client, gateway token issuance, seeded Provider and capability records, and a route that starts an Investigation from a qualifying Observation.
     - Show the result in Mission Control from PostgreSQL through Supabase sign-in and ordinary polling, then remove the in-memory path. Target: a real Observation reaches both Mates and appears in the hosted UI by November 15.
+    - Done so far: the hosted Mission Control keeps Mate continuity and every character turn in PostgreSQL (`app.character_turn`), written by the workspace's character agent under RLS. Turns record whether the input was a genuine Observation or typed in Mission Control. The in-memory path remains for local runs without a database.
     - _Requirements: 5.1-5.3, 10.5, 16.1-16.5, 18.1-18.4, 18.19_
   - [ ] 6.8 Add the reply turn and decision rule
     - Add one bounded reply turn and the `make_decision` step, requiring a physical proposal to address the other Mate's cited challenge when they disagree. Send Visual Evidence as image bytes and label any description of it as interpretation or speculation.
@@ -282,6 +283,53 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Keep actual video recording, publication, Devpost submission, credential entry, rights decisions, and live-rules review as human release activities.
     - _Requirements: 14.3-14.13, 15.2, 15.5_
 
+- [ ] 15. Tell the continuing story as Daily Episodes
+  - [x] 15.1 Write the episode format and template
+    - `.kiro/steering/daily-episodes.md` defines the format, ground rules, beats, voices, and an example; Requirement 21 and the design's Daily Episodes section define the engineering.
+    - _Requirements: 21.2-21.4, 21.6_
+  - [x] 15.2 Generate and validate the episode plan
+    - In `packages/episodes`, define the episode material and plan types. Generate the plan with one Bedrock structured-output call following the template, and validate material references, durations, and line length; regenerate once on an invalid plan.
+    - _Requirements: 21.2, 21.4, 21.5, 21.7_
+  - [x] 15.3 Voice and render the episode
+    - Synthesize lines with Polly (Moulder `Matthew`, Scullery `Amy`) and render the 9:16 MP4 with ffmpeg: stamped real clips and stills, reading, title, and end cards, and burned-in captions. Add a local command that renders an episode from a folder of sample material.
+    - Done in `packages/episodes`: `npx tsx packages/episodes/scripts/render-folder.ts <folder>` renders from a `material.json` and its media (`--reuse-plan` re-renders without a new model call). The renderer uses ffmpeg's `drawtext` `text_align`, so the container needs ffmpeg 6.1 or later (Debian trixie or newer).
+    - _Requirements: 21.3, 21.4, 21.6_
+  - [ ] 15.4 Assemble the day's material from the database and S3
+    - Collect the Environment's Observations, media, readings, Mate exchanges, actions, outcomes, memory changes, and earlier episode summaries for a local day.
+    - _Requirements: 21.1, 21.5_
+  - [ ] 15.5 Run daily and keep drafts
+    - Add the episode command to the image, an ECS task definition, and an EventBridge Scheduler entry at the Environment's local midnight. Store the MP4, plan, and post text in S3 with an episode record; add `polly:SynthesizeSpeech` to the task role. A failed render leaves a failed draft.
+    - _Requirements: 21.1, 21.9_
+  - [ ] 15.6 Review drafts in Mission Control
+    - List episodes; watch, download, approve, regenerate, or discard a draft. Never post automatically.
+    - _Requirements: 21.8_
+  - [ ] 15.7 Capture short clips at the gateway
+    - For a qualifying camera event, record about 10 seconds of video alongside the still and upload it through the media flow.
+    - _Requirements: 21.1, 21.3_
+
+- [ ] 16. Present the Animates platform
+  - [x] 16.1 Add the read-only world projection
+    - Add `GET /api/world` with the platform summary, worlds, Small World (Environment, Mates, Installed Devices with connection type and tested capability status), registry Device Models, and episodes, read from PostgreSQL under RLS, with no private configuration. The cottage is applied from `workspaces/yamanakako-cottage.json` by `npm run workspace:apply`.
+    - _Requirements: 22.2, 22.3, 22.5, 22.7_
+  - [x] 16.2 Build the Animates shell and routes
+    - Turn the web app into Animates: shared navigation, the home page at `/`, and Mission Control moved to `/dead-reckoning` unchanged.
+    - _Requirements: 22.1, 22.4_
+  - [x] 16.3 Build the Small World and Registry views
+    - Show the crew, devices, capabilities, connections, and episodes, and the registry of Device Models, read-only, with plain unavailable states.
+    - _Requirements: 22.2, 22.3, 22.5-22.7_
+  - [ ] 16.4 Serve the platform at animates.world
+    - Point the domain at the ECS Express Mode service with a certificate, once the owner provides DNS access.
+    - _Requirements: 22.1_
+  - [x] 16.5 Add sign-in and owned worlds
+    - Supabase Auth email sign-in, My worlds, world creation, and owner setup for Mates, devices from the registry, and grants, all under RLS. Gate showcase Observations to members. Verified live by `apps/api/scripts/live-owned-world-check.ts`.
+    - _Requirements: 22.6, 22.10_
+  - [x] 16.6 Add the world timeline
+    - Show recent Observations, character turns, and each device's last report on the Small World view, refreshed every 30 seconds while open.
+    - _Requirements: 22.8_
+  - [x] 16.7 Accept registry proposals
+    - Let signed-in makers propose a Device Model, shown as unproven until a device of that model passes a capability test. Proof is counted from `provider_capability` status across worlds, exposing counts only.
+    - _Requirements: 22.9_
+
 - [ ] 14. Final checkpoint - Ensure all tests pass
   - Ensure all tests pass, ask the user if questions arise.
 
@@ -292,7 +340,8 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
 - PostgreSQL transactions remain short. No transaction or row lock spans Bedrock inference, S3 transfer, gateway/network waiting, or physical-device I/O. Frozen snapshots, idempotency identities, expected versions, and compare-and-swap updates protect external-call results.
 - Safety-critical tests are required rather than optional: pooled RLS/context isolation, delayed/stale inference protection, single execution, and outcome classification independent of command acknowledgment.
 - Tasks marked with `*` are optional hardening after the working vertical slice. Early development uses deterministic fakes, smoke tests, practical integration tests, and supervised hardware verification instead of a large property-based suite.
-- The plan keeps one web/API container on ECS Express Mode, Supabase PostgreSQL/Auth, Bedrock, private S3, and one outbound local gateway. It does not add queues, microservices, schedulers, IoT Core, Edge Functions, invitations, billing, tenant-administration UI, or generalized connectors.
+- The only scheduler is the once-a-day Daily Episode render (task 15.5), which produces content and never advances Investigations.
+- The plan keeps one web/API container on ECS Express Mode, Supabase PostgreSQL/Auth, Bedrock, private S3, and one outbound local gateway. It does not add queues, microservices, IoT Core, Edge Functions, invitations, billing, tenant-administration UI, or generalized connectors.
 - The submission deadline is December 4, 2:00 p.m. PT (December 5, 7:00 a.m. in Tokyo), and any Kiro credit request is due by December 1 at noon PT. Building is fast; plan around hardware testing and iteration, not estimated build time. Move the camera and Roomba to the cottage once the thin real path works at home.
 - New work must appear in the video, protect physical safety or honesty, or be needed for judge access. Anything else is deferred.
 - Human eligibility checks, rights decisions, device supervision, video recording, public posting, credential entry, and final live-rules review are not coding tasks and remain outside this task list.
@@ -327,7 +376,13 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     { "id": 22, "tasks": ["11.4", "12.1", "12.2"] },
     { "id": 23, "tasks": ["12.3", "12.5", "12.6"] },
     { "id": 24, "tasks": ["10.2", "13.1", "13.2"] },
-    { "id": 25, "tasks": ["13.3"] }
+    { "id": 25, "tasks": ["13.3"] },
+    { "id": 26, "tasks": ["15.1", "15.2"] },
+    { "id": 27, "tasks": ["15.3", "15.4", "15.7"] },
+    { "id": 28, "tasks": ["15.5"] },
+    { "id": 29, "tasks": ["15.6"] },
+    { "id": 30, "tasks": ["16.1", "16.2"] },
+    { "id": 31, "tasks": ["16.3", "16.4"] }
   ]
 }
 ```

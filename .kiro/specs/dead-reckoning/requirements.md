@@ -142,6 +142,8 @@ The production mechanisms listed in [Non-Goals and Deferred Work](#non-goals-and
 - **Pooled_Database_Connection**: A reusable database connection whose Runtime_Principal authorization context must be established for each use and removed before reuse.
 - **Waiting_For_Approval**: A durable Investigation state in which a physical action proposal awaits Human_Approval and no physical command may be sent.
 - **Vertical_Slice**: One authentic end-to-end experience from a Genuine_Physical_Observation through a persisted Case_History and at least one meaningful continuity outcome consisting of a Memory, Belief change, Goal change, or Relationship_State change.
+- **Daily_Episode**: A vertical short video, assembled by the Dead_Reckoning_System at the end of a day from that day's captured media, readings, and Mate exchanges, narrated in the Mates' voices as the next entry in their continuing story.
+- **Episode_Template**: The ordered beats, format, and voice rules a Daily_Episode follows, defined in `.kiro/steering/daily-episodes.md`.
 - **Historical_Event_Replay**: A real past event from an External_Source, supplied again through the normal Observation path and explicitly labeled as a replay rather than a live event.
 - **Fallback_Path**: A disclosed alternate observation or action used when the preferred device or capability is unavailable.
 - **Extensibility_Proof**: A small configuration change or adapter example showing that one additional device capability or Mate can be introduced without merging device and character identities.
@@ -530,6 +532,40 @@ The production mechanisms listed in [Non-Goals and Deferred Work](#non-goals-and
 5. THE report SHALL make no structural-safety or emergency-response conclusion and SHALL NOT use Dead Reckoning's fictional narration.
 6. WHEN Mission_Control or the Submission_Package presents the scenario, THE presentation SHALL identify it as a replay.
 7. THE Release_Gate SHALL NOT require this scenario, and THE Dead_Reckoning_System SHALL implement it only after the primary Vertical_Slice works.
+
+### Requirement 21: Tell the Continuing Story as Daily Episodes
+
+**User Story:** As a follower of the series, I want a short video each day made from what the crew really saw and did, so that I can watch their story progress and share it.
+
+#### Acceptance Criteria
+
+1. WHEN a day ends in the Environment's local time, or WHEN the owner requests it, THE Dead_Reckoning_System SHALL assemble that day's episode material: Observations, captured clips and stills, sensor readings, Mate interpretations and decisions, physical actions and outcomes, and memory changes.
+2. THE Dead_Reckoning_System SHALL generate a Daily_Episode script that follows the Episode_Template, in which every shot references captured media or a reading from the episode material, or from an earlier episode for a callback.
+3. THE Daily_Episode SHALL show only genuinely captured footage, stills, and readings as its visual material, and SHALL NOT generate or alter imagery to depict anything that was not captured; title cards, reading cards, captions, and overlays are permitted.
+4. THE Daily_Episode SHALL voice each Mate with a fixed, distinct synthetic voice and SHALL derive lines from that Mate's profile and that day's exchanges, without viewer-facing opinion or fiction labels.
+5. THE Dead_Reckoning_System SHALL number episodes per Environment and SHALL supply earlier episodes and Mate memories to script generation so that the storyline progresses and recurring visitors are treated as recurring.
+6. THE Daily_Episode SHALL be a 9:16 MP4 of 20 to 60 seconds with burned-in captions for every spoken line, together with a suggested post caption.
+7. WHEN a day has too little material for the template, THE Dead_Reckoning_System SHALL produce a shorter episode or none, and SHALL NOT invent events to fill time.
+8. WHEN a draft is ready, THE Mission_Control SHALL let the owner watch, download, approve, regenerate, or discard it, and THE Dead_Reckoning_System SHALL NOT publish an episode automatically.
+9. THE episode render SHALL run as a bounded task outside the web request path, and a failed render SHALL leave a visible failed draft without affecting Investigations.
+10. THE Submission_Package video SHALL include at least one Daily_Episode produced by the system from real captured material.
+
+### Requirement 22: Present the Animates Platform
+
+**User Story:** As a maker or judge, I want to see Animates itself, not only one story, so that I understand the platform, my small world, and what any device crew could do.
+
+#### Acceptance Criteria
+
+1. THE hosted web application SHALL open on an Animates home page that explains the platform and lists the worlds built on it, with Dead Reckoning as the featured world.
+2. THE Small World view SHALL show the Environment, each Mate with its identity, embodiment, and the capabilities it can use, and each Installed_Device with how it connects and the tested status of each capability from its Capability_Manifest.
+3. THE Registry view SHALL list global Device_Models with manufacturer, model, connection type, and candidate capabilities, and SHALL NOT expose any household secret or private installation detail.
+4. THE Dead Reckoning Mission_Control SHALL remain available inside the platform at its own route, and each world SHALL link back to the platform.
+5. WHEN Daily_Episodes exist, THE Small World view SHALL list them with their day number, title, and status.
+6. A maker SHALL be able to sign in with Supabase Auth, create a world they own, and, as its owner, add Mates, add Installed_Devices chosen from the registry, and grant each Mate the capabilities it may use. A new device SHALL show as not connected until a gateway reports from it, and the database SHALL refuse any setup change outside worlds the maker administers.
+7. WHEN data for a view is unavailable, THE view SHALL say so plainly instead of showing invented devices, capabilities, or Mates.
+8. THE Small World view SHALL show a timeline of recent Observations and character turns, and when each device last reported, from stored records only.
+9. A signed-in maker SHALL be able to propose a Device_Model for the registry; a proposal SHALL be marked unproven until an Installed_Device of that model passes a capability test.
+10. ONLY members of a world SHALL be able to send it Observations from the interface.
 
 ## Non-Goals and Deferred Work
 
