@@ -1,0 +1,113 @@
+import {
+  CopyObjectCommand,
+  DeleteObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+  type S3Client,
+} from "@aws-sdk/client-s3";
+import type { WorldTheme } from "@dead-reckoning/application";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+
+export type SkinImageAddress = Readonly<{ organizationId: string; environmentId: string; imageId: string }>;
+export type SkinImage = Readonly<{ body: NodeJS.ReadableStream | Uint8Array; length?: number }>;
+
+/**
+ * Skin backgrounds. A designed picture starts as a draft, which storage
+ * expires on its own after a day; saving the skin keeps it with the world's
+ * media, and replacing or resetting the skin removes the kept one.
+ */
+export interface SkinImageStore {
+  putDraft(address: SkinImageAddress, jpeg: Uint8Array): Promise<void>;
+  /** Moves a draft into the world's media; true if the picture is kept afterwards. */
+  keep(address: SkinImageAddress): Promise<boolean>;
+  read(address: SkinImageAddress, options: Readonly<{ includeDraft: boolean }>): Promise<SkinImage | null>;
+  remove(address: SkinImageAddress): Promise<void>;
+}
+
+export function isImageId(value: string): boolean {
+  return UUID.test(value);
+}
+
+/** A theme as the browser receives it: the stored tokens plus where its picture loads from. */
+export type ThemeView = WorldTheme & Readonly<{ backdropUrl: string | null }>;
+
+/**
+ * Pictures load through the same access checks as the world itself: a
+ * member's world through a signed-in request, the public world openly.
+ */
+export function themeView(theme: WorldTheme | null, imagePath: (imageId: string) => string): ThemeView | null {
+  if (theme === null) return null;
+  return { ...theme, backdropUrl: theme.backdrop === null ? null : imagePath(theme.backdrop.imageId) };
+}
+
+export const memberImagePath = (environmentId: string) => (imageId: string) =>
+  `/api/worlds/${environmentId}/skin/${imageId}.jpg`;
+export const publicImagePath = (imageId: string) => `/api/world/skin/${imageId}.jpg`;
+
+/** Drafts live under their own prefix so a bucket lifecycle rule can expire them. */
+export const SKIN_DRAFT_PREFIX = "skin-drafts/";
+
+export class S3SkinImageStore implements SkinImageStore {
+  constructor(private readonly s3: S3Client, private readonly bucket: string) {}
+
+  static keptKey(address: SkinImageAddress): string {
+    return `org/${address.organizationId}/env/${address.environmentId}/skins/${address.imageId}.jpg`;
+  }
+
+  static draftKey(address: SkinImageAddress): string {
+    return `${SKIN_DRAFT_PREFIX}${address.organizationId}/${address.environmentId}/${address.imageId}.jpg`;
+  }
+
+  async putDraft(address: SkinImageAddress, jpeg: Uint8Array): Promise<void> {
+    await this.s3.send(new PutObjectCommand({
+      Bucket: this.bucket, Key: S3SkinImageStore.draftKey(address), Body: jpeg, ContentType: "image/jpeg",
+    }));
+  }
+
+  async keep(address: SkinImageAddress): Promise<boolean> {
+    if (await this.#exists(S3SkinImageStore.keptKey(address))) return true;
+    try {
+      await this.s3.send(new CopyObjectCommand({
+        Bucket: this.bucket,
+        CopySource: `${this.bucket}/${S3SkinImageStore.draftKey(address)}`,
+        Key: S3SkinImageStore.keptKey(address),
+      }));
+    } catch {
+      return false;
+    }
+    await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: S3SkinImageStore.draftKey(address) })).catch(() => undefined);
+    return true;
+  }
+
+  async read(address: SkinImageAddress, options: Readonly<{ includeDraft: boolean }>): Promise<SkinImage | null> {
+    const keys = [S3SkinImageStore.keptKey(address), ...(options.includeDraft ? [S3SkinImageStore.draftKey(address)] : [])];
+    for (const key of keys) {
+      try {
+        const result = await this.s3.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+        if (result.Body === undefined) continue;
+        return {
+          body: result.Body as NodeJS.ReadableStream,
+          ...(result.ContentLength === undefined ? {} : { length: result.ContentLength }),
+        };
+      } catch {
+        // Not here; try the next place.
+      }
+    }
+    return null;
+  }
+
+  async remove(address: SkinImageAddress): Promise<void> {
+    await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: S3SkinImageStore.keptKey(address) }));
+  }
+
+  async #exists(key: string): Promise<boolean> {
+    try {
+      await this.s3.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}

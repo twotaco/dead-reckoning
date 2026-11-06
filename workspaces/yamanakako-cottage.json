@@ -5,6 +5,7 @@
   "name": "Yamanakako cottage",
   "description": "An intermittently occupied cottage near Lake Yamanaka with a sunroom, big windows, a deck, and visiting wildlife. Development starts at home in Tokyo.",
   "experience": "dead_reckoning",
+  "timeZone": "Asia/Tokyo",
   "publicViewer": {
     "userId": "b1e5c0de-7a11-4c3e-9f00-5e0a1d2c3b4a",
     "authSubject": "public-viewer:yamanakako-cottage"

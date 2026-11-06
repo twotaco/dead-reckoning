@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 
-import { SmallWorld, WORLD_REFRESH_MS, type Route, type WorldView } from "./Platform.js";
+import { Skinned, SmallWorld, WORLD_REFRESH_MS, type Route, type WorldView } from "./Platform.js";
+import { useBackdrop, type WorldTheme } from "./skin.js";
+import { EpisodeReview } from "./Episodes.js";
 import { apiRequest, sendSignInLink, type SessionState } from "./session.js";
 
 export type MemberWorld = Readonly<{
@@ -12,7 +14,7 @@ export type MemberWorld = Readonly<{
 }>;
 
 export type MemberWorldView = WorldView & Readonly<{
-  world: Readonly<{ id: string; role: MemberWorld["role"]; canEdit: boolean }>;
+  world: Readonly<{ id: string; role: MemberWorld["role"]; canEdit: boolean; themePrompt: string | null }>;
 }>;
 
 type Navigate = (to: Route) => (event: MouseEvent<HTMLAnchorElement>) => void;
@@ -101,7 +103,8 @@ export function MyWorlds({ session, navigate }: Readonly<{ session: SessionState
     setCreating(true);
     setError(undefined);
     try {
-      const world = await apiRequest<MemberWorld>("/api/worlds", { method: "POST", body: { name, description } });
+      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const world = await apiRequest<MemberWorld>("/api/worlds", { method: "POST", body: { name, description, timeZone } });
       window.history.pushState({}, "", `/my-worlds/${world.environmentId}`);
       window.dispatchEvent(new PopStateEvent("popstate"));
     } catch (failure) {
@@ -159,6 +162,7 @@ export function OwnedWorld({ session, navigate, environmentId }: Readonly<{
 }>) {
   const [view, setView] = useState<MemberWorldView>();
   const [error, setError] = useState<string>();
+  const [preview, setPreview] = useState<WorldTheme | null>();
 
   useEffect(() => {
     if (session.kind !== "signed_in") return;
@@ -173,10 +177,14 @@ export function OwnedWorld({ session, navigate, environmentId }: Readonly<{
     return () => { active = false; window.clearInterval(timer); };
   }, [session.kind, environmentId]);
 
-  if (session.kind === "loading") return <p className="empty-state">Loading…</p>;
-  if (session.kind !== "signed_in") return <SignedOutPrompt navigate={navigate} />;
+  if (session.kind === "loading") return <main className="platform"><p className="empty-state">Loading…</p></main>;
+  if (session.kind !== "signed_in") return <main className="platform"><SignedOutPrompt navigate={navigate} /></main>;
   if (view === undefined) {
-    return <p className="empty-state" role={error === undefined ? undefined : "alert"}>{error ?? "Loading the world…"}</p>;
+    return (
+      <main className="platform">
+        <p className="empty-state" role={error === undefined ? undefined : "alert"}>{error ?? "Loading the world…"}</p>
+      </main>
+    );
   }
 
   /** Every setup change returns the updated world. */
@@ -192,15 +200,127 @@ export function OwnedWorld({ session, navigate, environmentId }: Readonly<{
   };
 
   return (
-    <>
+    <Skinned theme={preview === undefined ? view.theme : preview}>
       <p className="breadcrumb"><a href="/my-worlds" onClick={navigate("/my-worlds")}>My worlds</a> / {view.smallWorld.name}</p>
-      <SmallWorld world={view} emptyEpisodes="No episodes yet. They're made from what this world's devices capture." />
+      <SmallWorld
+        world={view}
+        episodes={<EpisodeReview environmentId={environmentId} canReview={view.world.role !== "observer"} />}
+      />
+      {view.world.canEdit && (
+        <SkinDesigner
+          view={view}
+          preview={preview}
+          onPreview={setPreview}
+          onSaved={(next) => { setView(next); setPreview(undefined); }}
+          environmentId={environmentId}
+        />
+      )}
       {view.world.canEdit && <WorldSetup view={view} change={change} error={error} />}
-    </>
+    </Skinned>
   );
 }
 
 type Change = (path: string, method: string, body?: unknown) => Promise<boolean>;
+
+const SKIN_IDEAS = [
+  "A haunted house on a foggy hill",
+  "Sunny balcony garden, terracotta and morning light",
+  "Underwater shipwreck with glowing jellyfish",
+  "Quiet Japanese tea room, paper and ink",
+];
+
+/** Describe a look; the AI designs a skin you can preview, save, or drop. */
+export function SkinDesigner({ view, preview, onPreview, onSaved, environmentId }: Readonly<{
+  view: MemberWorldView;
+  preview: WorldTheme | null | undefined;
+  onPreview: (theme: WorldTheme | null | undefined) => void;
+  onSaved: (view: MemberWorldView) => void;
+  environmentId: string;
+}>) {
+  const [prompt, setPrompt] = useState(view.world.themePrompt ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const [notice, setNotice] = useState<string>();
+  const base = `/api/worlds/${environmentId}/theme`;
+  const shown = preview === undefined ? view.theme : preview;
+  const picture = useBackdrop(shown);
+
+  async function design() {
+    setBusy(true);
+    setError(undefined);
+    setNotice(undefined);
+    try {
+      const result = await apiRequest<{ theme: WorldTheme; notice?: string }>(`${base}/design`, { method: "POST", body: { prompt } });
+      onPreview(result.theme);
+      setNotice(result.notice);
+    } catch (failure) {
+      setError(messageOf(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function save(theme: WorldTheme | null) {
+    setBusy(true);
+    setError(undefined);
+    try {
+      onSaved(theme === null
+        ? await apiRequest<MemberWorldView>(base, { method: "DELETE" })
+        : await apiRequest<MemberWorldView>(base, { method: "PUT", body: { theme, prompt } }));
+    } catch (failure) {
+      setError(messageOf(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section aria-labelledby="skin-title" className="setup">
+      <div className="section-heading"><p className="section-number">✦</p><h2 id="skin-title">Skin</h2></div>
+      <p className="lede-small">
+        Describe how this world's pages should look. The designer paints a background picture, then picks colors and
+        fonts to match it, and keeps the text readable. Only the world pages change; the Animates bar stays the same.
+      </p>
+      <form className="setup-form" onSubmit={(event) => { event.preventDefault(); void design(); }}>
+        <label htmlFor="skin-prompt">The look</label>
+        <textarea id="skin-prompt" required maxLength={300} value={prompt}
+          placeholder={SKIN_IDEAS[0]} onChange={(event) => setPrompt(event.target.value)} />
+        <div className="skin-ideas">
+          {SKIN_IDEAS.map((idea) => (
+            <button type="button" className="link-button" key={idea} onClick={() => setPrompt(idea)}>{idea}</button>
+          ))}
+        </div>
+        <button type="submit" disabled={busy}>{busy ? "Designing… about 20 seconds" : "Design it"}</button>
+        {notice !== undefined && <p className="notice">{notice}</p>}
+        {error !== undefined && <p className="form-error" role="alert">{error}</p>}
+      </form>
+      {shown && (
+        <div className="skin-current">
+          <p className="card-kicker">{preview === undefined ? "Current skin" : "Preview, not saved yet"}</p>
+          <h3>{shown.name}</h3>
+          {picture !== null && <img className="skin-picture" src={picture} alt="" />}
+          <ul className="swatches" aria-label="Palette">
+            {Object.entries(shown.colors).map(([role, color]) => (
+              <li key={role} title={`${role} ${color}`} style={{ background: color }} />
+            ))}
+          </ul>
+          <p className="muted">{shown.headingFont} headings · {shown.bodyFont} text{picture === null ? " · no picture" : ""}</p>
+        </div>
+      )}
+      <div className="episode-review-buttons">
+        {preview !== undefined && preview !== null && (
+          <button type="button" disabled={busy} onClick={() => { void save(preview); }}>Save this skin</button>
+        )}
+        {preview !== undefined && (
+          <button type="button" className="secondary" disabled={busy} onClick={() => onPreview(undefined)}>Drop preview</button>
+        )}
+        {view.theme !== null && preview === undefined && (
+          <button type="button" className="secondary" disabled={busy} onClick={() => { void save(null); }}>Back to the default look</button>
+        )}
+      </div>
+    </section>
+  );
+}
 
 export function WorldSetup({ view, change, error }: Readonly<{ view: MemberWorldView; change: Change; error?: string | undefined }>) {
   const { smallWorld } = view;

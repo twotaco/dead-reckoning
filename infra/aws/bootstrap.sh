@@ -10,6 +10,7 @@ BUCKET="animates-evidence-${ACCOUNT}-use1"
 REPO="animates-web"
 CLUSTER="animates"
 LOG_GROUP="/ecs/animates-web"
+EPISODES_LOG_GROUP="/ecs/animates-episodes"
 TAG_KV="Key=Project,Value=animates"
 export AWS_REGION="$REGION" AWS_PAGER=""
 
@@ -22,6 +23,9 @@ fi
 aws s3api put-public-access-block --bucket "$BUCKET" --public-access-block-configuration \
   BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
 aws s3api put-bucket-tagging --bucket "$BUCKET" --tagging "TagSet=[{$TAG_KV}]"
+# Skin pictures start as drafts; a draft nobody saved is gone after a day.
+aws s3api put-bucket-lifecycle-configuration --bucket "$BUCKET" --lifecycle-configuration \
+  '{"Rules":[{"ID":"expire-unsaved-skin-drafts","Status":"Enabled","Filter":{"Prefix":"skin-drafts/"},"Expiration":{"Days":1}}]}'
 
 say "Container registry $REPO"
 if ! aws ecr describe-repositories --repository-names "$REPO" >/dev/null 2>&1; then
@@ -34,6 +38,8 @@ aws ecr put-lifecycle-policy --repository-name "$REPO" --lifecycle-policy-text \
 say "Log group $LOG_GROUP"
 aws logs create-log-group --log-group-name "$LOG_GROUP" --tags Project=animates 2>/dev/null || true
 aws logs put-retention-policy --log-group-name "$LOG_GROUP" --retention-in-days 30
+aws logs create-log-group --log-group-name "$EPISODES_LOG_GROUP" --tags Project=animates 2>/dev/null || true
+aws logs put-retention-policy --log-group-name "$EPISODES_LOG_GROUP" --retention-in-days 30
 
 say "Secret animates/web (fill values later; never commit them)"
 if ! aws secretsmanager describe-secret --secret-id animates/web >/dev/null 2>&1; then
@@ -67,10 +73,48 @@ aws iam put-role-policy --role-name animates-web-task --policy-name animates-web
  {"Sid":"Models","Effect":"Allow","Action":["bedrock:InvokeModel","bedrock:InvokeModelWithResponseStream"],
   "Resource":["arn:aws:bedrock:*::foundation-model/*","arn:aws:bedrock:*:$ACCOUNT:inference-profile/*"]},
  {"Sid":"EvidenceObjects","Effect":"Allow","Action":["s3:GetObject","s3:PutObject","s3:DeleteObject"],
-  "Resource":["arn:aws:s3:::$BUCKET/org/*","arn:aws:s3:::$BUCKET/smoke/*"]}
+  "Resource":["arn:aws:s3:::$BUCKET/org/*","arn:aws:s3:::$BUCKET/smoke/*","arn:aws:s3:::$BUCKET/skin-drafts/*"]},
+ {"Sid":"MakeEpisodesOnDemand","Effect":"Allow","Action":"ecs:RunTask",
+  "Resource":"arn:aws:ecs:$REGION:$ACCOUNT:task-definition/animates-episodes:*"},
+ {"Sid":"PassEpisodeRoles","Effect":"Allow","Action":"iam:PassRole",
+  "Resource":["arn:aws:iam::$ACCOUNT:role/animates-ecs-execution","arn:aws:iam::$ACCOUNT:role/animates-episodes-task"],
+  "Condition":{"StringEquals":{"iam:PassedToService":"ecs-tasks.amazonaws.com"}}}
 ]}
 JSON
 )"
+
+say "IAM role animates-episodes-task (daily episodes: models, voices, evidence objects)"
+ensure_role animates-episodes-task ecs-tasks.amazonaws.com
+aws iam put-role-policy --role-name animates-episodes-task --policy-name animates-episodes --policy-document "$(cat <<JSON
+{"Version":"2012-10-17","Statement":[
+ {"Sid":"Models","Effect":"Allow","Action":["bedrock:InvokeModel","bedrock:InvokeModelWithResponseStream"],
+  "Resource":["arn:aws:bedrock:*::foundation-model/*","arn:aws:bedrock:*:$ACCOUNT:inference-profile/*"]},
+ {"Sid":"Voices","Effect":"Allow","Action":"polly:SynthesizeSpeech","Resource":"*"},
+ {"Sid":"EvidenceObjects","Effect":"Allow","Action":["s3:GetObject","s3:PutObject"],
+  "Resource":"arn:aws:s3:::$BUCKET/org/*"}
+]}
+JSON
+)"
+
+say "IAM role animates-scheduler (EventBridge Scheduler starts the nightly episode task)"
+ensure_role animates-scheduler scheduler.amazonaws.com
+aws iam put-role-policy --role-name animates-scheduler --policy-name animates-run-episodes --policy-document "$(cat <<JSON
+{"Version":"2012-10-17","Statement":[
+ {"Effect":"Allow","Action":"ecs:RunTask","Resource":"arn:aws:ecs:$REGION:$ACCOUNT:task-definition/animates-episodes:*"},
+ {"Effect":"Allow","Action":"iam:PassRole",
+  "Resource":["arn:aws:iam::$ACCOUNT:role/animates-ecs-execution","arn:aws:iam::$ACCOUNT:role/animates-episodes-task"]}
+]}
+JSON
+)"
+
+say "Security group animates-episodes (outbound only, in the default VPC)"
+VPC="$(aws ec2 describe-vpcs --filters Name=isDefault,Values=true --query 'Vpcs[0].VpcId' --output text)"
+if [ "$(aws ec2 describe-security-groups --filters Name=group-name,Values=animates-episodes Name=vpc-id,Values="$VPC" \
+      --query 'length(SecurityGroups)' --output text)" = "0" ]; then
+  aws ec2 create-security-group --group-name animates-episodes --vpc-id "$VPC" \
+    --description "Animates episode task: outbound only" \
+    --tag-specifications "ResourceType=security-group,Tags=[{$TAG_KV}]" >/dev/null
+fi
 
 say "ECS cluster $CLUSTER"
 if [ "$(aws ecs describe-clusters --clusters "$CLUSTER" --query 'clusters[0].status' --output text)" != "ACTIVE" ]; then

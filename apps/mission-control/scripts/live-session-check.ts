@@ -1,7 +1,8 @@
 // End-to-end check of sign-in on the deployed site without sending email: a
 // throwaway confirmed account is created through the Supabase admin API, signs
-// in with a password, creates and reads a world through the public API, and is
-// deleted afterwards along with its world.
+// in with a password, creates and reads a world through the public API, designs
+// and saves a skin (one real design: a few model calls), and is deleted
+// afterwards along with its world.
 //
 // Usage: SITE_URL=... SUPABASE_URL=... SUPABASE_SECRET_KEY=<service_role key> SUPABASE_PUBLISHABLE_KEY=... \
 //        SUPABASE_MIGRATION_DATABASE_URL=... npx tsx apps/mission-control/scripts/live-session-check.ts
@@ -58,6 +59,24 @@ try {
     method: "POST", body: { alias: "Desk cam", model: "tplink-tapo-c520ws", placement: "Desk" },
   });
   check(device.status === 200, "owner adds a device from the registry");
+
+  const designed = await api(`/api/worlds/${id}/theme/design`, token!, { method: "POST", body: { prompt: "A haunted house on a foggy hill" } });
+  const theme = designed.body.theme as Record<string, unknown> | undefined;
+  check(designed.status === 200 && typeof theme?.backdropUrl === "string", `owner designs a skin with a painted background (${String(theme?.name)})`);
+  const picture = String(theme!.backdropUrl);
+  check(picture.startsWith(`/api/worlds/${id}/skin/`), "the picture loads through the world's own route");
+  check((await fetch(new URL(picture, SITE_URL))).status === 401, "the picture is refused without a session");
+  const image = await fetch(new URL(picture, SITE_URL), { headers: { authorization: `Bearer ${token}` } });
+  check(image.status === 200 && image.headers.get("content-type") === "image/jpeg" && (await image.arrayBuffer()).byteLength > 10_000,
+    "a signed-in member gets the picture");
+  const saved = await api(`/api/worlds/${id}/theme`, token!, { method: "PUT", body: { theme, prompt: "A haunted house on a foggy hill" } });
+  check(saved.status === 200 && (saved.body.theme as Record<string, unknown>)?.backdropUrl === picture, "owner saves the skin with its picture");
+  const keptImage = await fetch(new URL(picture, SITE_URL), { headers: { authorization: `Bearer ${token}` } });
+  check(keptImage.status === 200, "the saved picture still loads after moving out of drafts");
+  const reset = await api(`/api/worlds/${id}/theme`, token!, { method: "DELETE" });
+  check(reset.status === 200 && reset.body.theme === null, "owner resets to the default look");
+  check((await fetch(new URL(picture, SITE_URL), { headers: { authorization: `Bearer ${token}` } })).status === 404,
+    "resetting deletes the picture");
 
   const observation = await api("/api/observations", token!, { method: "POST", body: { summary: "x" } });
   check(observation.status === 401, "a non-member cannot send the showcase an observation");

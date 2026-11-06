@@ -14,6 +14,7 @@ type WorkspaceConfig = {
   name: string;
   description: string;
   experience: string;
+  timeZone?: string;
   publicViewer?: { userId: string; authSubject: string };
   /** The service principal the web app's characters run as in this workspace. */
   characterAgent?: { id: string; tokenSubject: string };
@@ -53,12 +54,12 @@ try {
   if (organization.rowCount === 0) throw new Error(`Organization ${org} does not exist.`);
 
   await client.query(`
-    INSERT INTO app.environment (id, organization_id, name, description, experience)
-    VALUES ($1, $2, $3, $4, $5)
+    INSERT INTO app.environment (id, organization_id, name, description, experience, time_zone)
+    VALUES ($1, $2, $3, $4, $5, $6)
     ON CONFLICT (id) DO UPDATE SET
       name = EXCLUDED.name, description = EXCLUDED.description,
-      experience = EXCLUDED.experience, updated_at = now()
-  `, [env, org, config.name, config.description, config.experience]);
+      experience = EXCLUDED.experience, time_zone = EXCLUDED.time_zone, updated_at = now()
+  `, [env, org, config.name, config.description, config.experience, config.timeZone ?? "UTC"]);
 
   if (config.publicViewer) {
     await client.query(`

@@ -20,13 +20,63 @@ ANIMATES_ORGANIZATION_ID="$(workspace_field organizationId)"
 ANIMATES_ENVIRONMENT_ID="$(workspace_field environmentId)"
 ANIMATES_VIEWER_USER_ID="$(workspace_field publicViewer.userId)"
 ANIMATES_CHARACTER_AGENT_ID="$(workspace_field characterAgent.id)"
+WORKSPACE_TIME_ZONE="$(workspace_field timeZone)"
 export AWS_REGION="$REGION" AWS_PAGER=""
 
 WEB_SECRET="$(aws secretsmanager describe-secret --secret-id animates/web --query ARN --output text)"
+VPC="$(aws ec2 describe-vpcs --filters Name=isDefault,Values=true --query 'Vpcs[0].VpcId' --output text)"
+SUBNETS="$(aws ec2 describe-subnets --filters Name=vpc-id,Values="$VPC" Name=default-for-az,Values=true \
+  --query 'Subnets[].SubnetId' --output text | tr '\t' ',')"
+EPISODES_SG="$(aws ec2 describe-security-groups --filters Name=group-name,Values=animates-episodes Name=vpc-id,Values="$VPC" \
+  --query 'SecurityGroups[0].GroupId' --output text)"
 
 echo "== Building and pushing $IMAGE"
 aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY" >/dev/null
 docker buildx build --platform linux/amd64 -t "$IMAGE" --push .
+
+echo "== Registering the episode task definition"
+EPISODES_CONTAINER=$(cat <<JSON
+[{"name":"episodes","image":"$IMAGE","essential":true,
+  "command":["node","packages/episodes/dist/cli/daily.js"],
+  "environment":[
+   {"name":"AWS_REGION","value":"$REGION"},
+   {"name":"BEDROCK_MODEL_ID","value":"$BEDROCK_MODEL_ID"},
+   {"name":"EVIDENCE_BUCKET","value":"animates-evidence-$ACCOUNT-use1"}],
+  "secrets":[{"name":"SUPABASE_RUNTIME_DATABASE_URL","valueFrom":"$WEB_SECRET:SUPABASE_RUNTIME_DATABASE_URL::"}],
+  "logConfiguration":{"logDriver":"awslogs","options":{
+   "awslogs-group":"/ecs/animates-episodes","awslogs-region":"$REGION","awslogs-stream-prefix":"episodes"}}}]
+JSON
+)
+EPISODES_TASK_ARN="$(aws ecs register-task-definition --family animates-episodes \
+  --requires-compatibilities FARGATE --network-mode awsvpc --cpu 1024 --memory 2048 \
+  --runtime-platform cpuArchitecture=X86_64,operatingSystemFamily=LINUX \
+  --execution-role-arn "arn:aws:iam::$ACCOUNT:role/animates-ecs-execution" \
+  --task-role-arn "arn:aws:iam::$ACCOUNT:role/animates-episodes-task" \
+  --container-definitions "$EPISODES_CONTAINER" --tags key=Project,value=animates \
+  --query taskDefinition.taskDefinitionArn --output text)"
+echo "$EPISODES_TASK_ARN"
+
+# Nightly episode for the workspace, ten minutes after its local midnight.
+SCHEDULE="animates-episodes-${ANIMATES_ENVIRONMENT_ID:0:8}"
+SCHEDULE_TARGET="$(EPISODES_TASK_ARN="$EPISODES_TASK_ARN" SUBNETS="$SUBNETS" EPISODES_SG="$EPISODES_SG" \
+  ORG="$ANIMATES_ORGANIZATION_ID" ENV_ID="$ANIMATES_ENVIRONMENT_ID" REGION="$REGION" ACCOUNT="$ACCOUNT" python3 -c '
+import json, os
+e = os.environ
+region, account = e["REGION"], e["ACCOUNT"]
+print(json.dumps({
+  "Arn": "arn:aws:ecs:%s:%s:cluster/animates" % (region, account),
+  "RoleArn": "arn:aws:iam::%s:role/animates-scheduler" % account,
+  "EcsParameters": {
+    "TaskDefinitionArn": e["EPISODES_TASK_ARN"], "LaunchType": "FARGATE", "TaskCount": 1,
+    "NetworkConfiguration": {"awsvpcConfiguration": {
+      "Subnets": e["SUBNETS"].split(","), "SecurityGroups": [e["EPISODES_SG"]], "AssignPublicIp": "ENABLED"}}},
+  "Input": json.dumps({"containerOverrides": [{"name": "episodes", "command": [
+    "node", "packages/episodes/dist/cli/daily.js", "--organization", e["ORG"], "--environment", e["ENV_ID"]]}]}),
+  "RetryPolicy": {"MaximumRetryAttempts": 0}}))')"
+if aws scheduler get-schedule --name "$SCHEDULE" >/dev/null 2>&1; then SCHEDULE_OP=update-schedule; else SCHEDULE_OP=create-schedule; fi
+aws scheduler "$SCHEDULE_OP" --name "$SCHEDULE" --schedule-expression "cron(10 0 * * ? *)" \
+  --schedule-expression-timezone "$WORKSPACE_TIME_ZONE" --flexible-time-window Mode=OFF \
+  --target "$SCHEDULE_TARGET" --state ENABLED --query ScheduleArn --output text
 
 CONTAINER=$(cat <<JSON
 {"image":"$IMAGE","containerPort":3000,
@@ -39,7 +89,11 @@ CONTAINER=$(cat <<JSON
   {"name":"ANIMATES_ORGANIZATION_ID","value":"$ANIMATES_ORGANIZATION_ID"},
   {"name":"ANIMATES_ENVIRONMENT_ID","value":"$ANIMATES_ENVIRONMENT_ID"},
   {"name":"ANIMATES_VIEWER_USER_ID","value":"$ANIMATES_VIEWER_USER_ID"},
-  {"name":"ANIMATES_CHARACTER_AGENT_ID","value":"$ANIMATES_CHARACTER_AGENT_ID"}],
+  {"name":"ANIMATES_CHARACTER_AGENT_ID","value":"$ANIMATES_CHARACTER_AGENT_ID"},
+  {"name":"ANIMATES_CLUSTER","value":"$CLUSTER"},
+  {"name":"ANIMATES_EPISODE_TASK_DEFINITION","value":"animates-episodes"},
+  {"name":"ANIMATES_EPISODE_SUBNETS","value":"$SUBNETS"},
+  {"name":"ANIMATES_EPISODE_SECURITY_GROUPS","value":"$EPISODES_SG"}],
  "secrets":[
   {"name":"SUPABASE_RUNTIME_DATABASE_URL","valueFrom":"$WEB_SECRET:SUPABASE_RUNTIME_DATABASE_URL::"},
   {"name":"SUPABASE_URL","valueFrom":"$WEB_SECRET:SUPABASE_URL::"},

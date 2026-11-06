@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { createApi } from "./app.js";
 import { PgWorldService, projectWorld, publicViewerFromEnvironment } from "./animates-world.js";
+import { publicImagePath } from "./skin-images.js";
 import { LocalMissionControlService } from "./mission-control.js";
 
 const ORG = "70adca9e-1562-4f58-bc85-d810278f33c1";
@@ -10,7 +11,7 @@ const ENV = "f6f357b8-490c-437a-83ea-f0fb88a421de";
 const VIEWER = "b1e5c0de-7a11-4c3e-9f00-5e0a1d2c3b4a";
 
 const snapshot: WorkspaceSnapshot = {
-  environment: { id: ENV, name: "Second workspace", description: "A garage with a 3D printer.", experience: "dead_reckoning" },
+  environment: { id: ENV, name: "Second workspace", description: "A garage with a 3D printer.", experience: "dead_reckoning", timeZone: "Asia/Tokyo", theme: null, themePrompt: null },
   mates: [
     { id: "m1", name: "Moulder", identitySummary: "Suspicious explorer.", traits: ["imaginative"], embodimentLabel: "Retired Roomba 960" },
     { id: "m2", name: "Scullery", identitySummary: "Forensic skeptic.", traits: ["skeptical"], embodimentLabel: null },
@@ -65,7 +66,7 @@ const snapshot: WorkspaceSnapshot = {
 
 describe("projectWorld", () => {
   it("presents whatever workspace the data describes", () => {
-    const world = projectWorld(snapshot);
+    const world = projectWorld(snapshot, publicImagePath);
     expect(world.smallWorld.name).toBe("Second workspace");
     expect(world.smallWorld.devices.map((device) => device.alias)).toEqual(["Garage cam", "Bench sensor"]);
     expect(world.worlds.find((item) => item.featured)).toMatchObject({ name: "Dead Reckoning", route: "/dead-reckoning" });
@@ -73,7 +74,7 @@ describe("projectWorld", () => {
   });
 
   it("uses stored capability status, and marks inactive devices not connected", () => {
-    const [camera, sensor] = projectWorld(snapshot).smallWorld.devices;
+    const [camera, sensor] = projectWorld(snapshot, publicImagePath).smallWorld.devices;
     expect(camera?.capabilities.find((c) => c.name === "rtsp.frame-observation")).toMatchObject({
       status: "available", kind: "sense", summary: "Capture a still frame.", detail: "Two frames captured.",
     });
@@ -82,13 +83,13 @@ describe("projectWorld", () => {
   });
 
   it("derives each Mate's devices from its active grants", () => {
-    const mates = projectWorld(snapshot).smallWorld.mates;
+    const mates = projectWorld(snapshot, publicImagePath).smallWorld.mates;
     expect(mates[0]).toMatchObject({ name: "Moulder", deviceIds: ["p-cam"], embodimentLabel: "Retired Roomba 960" });
     expect(mates[1]).toMatchObject({ deviceIds: ["p-sensor"], embodimentLabel: "No body yet" });
   });
 
   it("shows the timeline and when each device last reported, from stored records only", () => {
-    const { timeline, devices } = projectWorld(snapshot).smallWorld;
+    const { timeline, devices } = projectWorld(snapshot, publicImagePath).smallWorld;
     expect(timeline).toEqual([
       {
         id: "t1", at: "2026-11-06T05:01:00.000Z", genuine: true, source: "Garage cam", summary: "Motion on the deck.",
@@ -100,7 +101,7 @@ describe("projectWorld", () => {
   });
 
   it("features only the experience the workspace runs", () => {
-    const world = projectWorld({ ...snapshot, environment: { ...snapshot.environment, experience: null } });
+    const world = projectWorld({ ...snapshot, environment: { ...snapshot.environment, experience: null } }, publicImagePath);
     expect(world.worlds.every((item) => !item.featured && item.route === null)).toBe(true);
   });
 });
@@ -117,7 +118,15 @@ describe("PgWorldService and /api/world", () => {
     const runner: TenantTransactionRunner = {
       run: async (context, operation) => {
         contexts.push(context);
-        return operation({ world: { loadWorkspace: async () => snapshot } } as unknown as TenantRepositories);
+        return operation({
+          world: { loadWorkspace: async () => snapshot },
+          episodes: {
+            list: async (_env: string, options?: { approvedOnly?: boolean }) => (options?.approvedOnly ? [{
+              id: "e1", localDate: "2026-11-06", dayNumber: 1, status: "approved", title: "Day one", summary: "It began.",
+              postText: null, videoKey: "k", seconds: 31, statusReason: null, updatedAt: "2026-11-07T00:00:00.000Z",
+            }] : []),
+          },
+        } as unknown as TenantRepositories);
       },
     };
     const api = createApi({
@@ -127,16 +136,56 @@ describe("PgWorldService and /api/world", () => {
     const response = await api.inject({ method: "GET", url: "/api/world" });
     expect(response.statusCode).toBe(200);
     expect(response.json().smallWorld.name).toBe("Second workspace");
+    expect(response.json().smallWorld.episodes).toEqual([
+      { id: "e1", dayNumber: 1, title: "Day one", summary: "It began.", status: "approved", localDate: "2026-11-06", seconds: 31 },
+    ]);
     expect(contexts[0]).toMatchObject({
       principalType: "interactive_user", organizationRole: "observer", environmentIds: [ENV], operation: "tenant_read",
     });
     await api.close();
   });
 
+  it("shows the public world's saved skin picture and nothing else", async () => {
+    const saved = "6f1c2a4e-9b7d-4c3a-8e21-5d0f3b9a7c11";
+    const theme = {
+      schemaVersion: 2, name: "Lanterns", headingFont: "Creepster", bodyFont: "Nunito", headingCase: "normal", radius: 14,
+      backdrop: { imageId: saved },
+      colors: {
+        background: "#0b1024", surface: "#151a33", field: "#1b2140", text: "#f4efe6", textSoft: "#c9c2dc", muted: "#a8a0c2",
+        border: "#394065", rule: "#232944", accent: "#ff9f1c", accentText: "#241100", positive: "#7ee787", caution: "#ff5d7a",
+      },
+    };
+    const skinned = { ...snapshot, environment: { ...snapshot.environment, theme } };
+    const runner: TenantTransactionRunner = {
+      run: async (_context, operation) => operation({
+        world: { loadWorkspace: async () => skinned },
+        episodes: { list: async () => [] },
+      } as unknown as TenantRepositories),
+    };
+    const reads: unknown[] = [];
+    const images = {
+      putDraft: async () => undefined, keep: async () => true, remove: async () => undefined,
+      read: async (address: unknown, options: unknown) => { reads.push([address, options]); return { body: new TextEncoder().encode("jpeg") }; },
+    };
+    const api = createApi({
+      missionControl: new LocalMissionControlService(),
+      world: new PgWorldService(runner, viewerConfig!.viewer, ENV, undefined, images),
+    });
+    const view = (await api.inject({ method: "GET", url: "/api/world" })).json();
+    expect(view.theme.backdropUrl).toBe(`/api/world/skin/${saved}.jpg`);
+    const picture = await api.inject({ method: "GET", url: view.theme.backdropUrl });
+    expect(picture.statusCode).toBe(200);
+    expect(picture.headers["cache-control"]).toContain("public");
+    expect(reads).toEqual([[{ organizationId: ORG, environmentId: ENV, imageId: saved }, { includeDraft: false }]]);
+    // A preview or any other id is not public.
+    expect((await api.inject({ method: "GET", url: "/api/world/skin/0b5a8c1e-2d3f-4a6b-9c8d-7e6f5a4b3c2d.jpg" })).statusCode).toBe(404);
+    await api.close();
+  });
+
   it("returns 503 when the workspace is missing or not configured", async () => {
     const runner: TenantTransactionRunner = {
       run: async (_context, operation) =>
-        operation({ world: { loadWorkspace: async () => null } } as unknown as TenantRepositories),
+        operation({ world: { loadWorkspace: async () => null }, episodes: { list: async () => [] } } as unknown as TenantRepositories),
     };
     const missing = createApi({
       missionControl: new LocalMissionControlService(),

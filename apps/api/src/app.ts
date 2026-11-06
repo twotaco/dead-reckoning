@@ -5,6 +5,7 @@ import Fastify, {
 } from "fastify";
 
 import {
+  EpisodeConflictError,
   ObservationIngestError,
   InvestigationCheckpointError,
   WorldSetupError,
@@ -26,6 +27,9 @@ import {
 } from "./mission-control.js";
 import type { WorldService } from "./animates-world.js";
 import { UserWorldsError, type UserWorldsService } from "./user-worlds.js";
+import { episodeDate } from "./episodes.js";
+import { isImageId, type SkinImage } from "./skin-images.js";
+import { WorldThemeError } from "@dead-reckoning/application";
 
 export interface InteractiveAuthenticationBoundary {
   authenticateInteractive(input: Readonly<{
@@ -128,6 +132,28 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
     } catch {
       return reply.code(503).send(serviceError());
     }
+  });
+
+  api.get<{ Params: { episodeId: string }; Querystring: { download?: string } }>(
+    "/api/world/episodes/:episodeId/video",
+    async (request, reply) => {
+      if (options.world?.episodeVideo === undefined) return reply.code(404).send({ status: "error", message: "Not found." });
+      try {
+        return await options.world.episodeVideo(request.params.episodeId, request.query.download === "1");
+      } catch {
+        return reply.code(404).send({ status: "error", message: "That episode isn't available." });
+      }
+    },
+  );
+
+  api.get<{ Params: { file: string } }>("/api/world/skin/:file", async (request, reply) => {
+    const imageId = request.params.file.replace(/\.jpg$/u, "");
+    const image = options.world?.skinImage !== undefined && isImageId(imageId)
+      ? await options.world.skinImage(imageId).catch(() => null)
+      : null;
+    if (image === null) return reply.code(404).send({ status: "error", message: "Not found." });
+    // A picture never changes under its id.
+    return sendImage(reply, image, "public, max-age=31536000, immutable");
   });
 
   api.get("/api/config", async () => ({
@@ -318,6 +344,12 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService)
         const code = { unauthenticated: 401, not_found: 404, forbidden: 403, invalid_input: 400 }[error.code];
         return reply.code(code).send({ status: "error", message: error.message });
       }
+      if (error instanceof WorldThemeError) {
+        return reply.code(422).send({ status: "error", message: error.message });
+      }
+      if (error instanceof EpisodeConflictError) {
+        return reply.code(409).send({ status: "error", message: error.message });
+      }
       if (error instanceof WorldSetupError) {
         const code = { invalid_input: 400, not_found: 404, conflict: 409, not_authorized: 403 }[error.code];
         return reply.code(code).send({ status: "error", message: error.message });
@@ -335,6 +367,50 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService)
 
   api.post<{ Body: Record<string, unknown> }>("/api/registry/proposals", (request, reply) =>
     send(reply, async () => reply.code(201).send(await users.proposeModel(bearerToken(request), request.body ?? {}))));
+
+  type EpisodeParams = WorldParams & { episodeId: string };
+
+  api.post<{ Params: WorldParams; Body: { prompt?: unknown } }>("/api/worlds/:environmentId/theme/design", (request, reply) =>
+    send(reply, () => users.designWorldTheme(bearerToken(request), request.params.environmentId, request.body?.prompt)));
+
+  api.put<{ Params: WorldParams; Body: { theme?: unknown; prompt?: unknown } }>("/api/worlds/:environmentId/theme", (request, reply) =>
+    send(reply, () => users.saveWorldTheme(bearerToken(request), request.params.environmentId, request.body ?? {})));
+
+  api.delete<{ Params: WorldParams }>("/api/worlds/:environmentId/theme", (request, reply) =>
+    send(reply, () => users.saveWorldTheme(bearerToken(request), request.params.environmentId, null)));
+
+  api.get<{ Params: WorldParams }>("/api/worlds/:environmentId/episodes", (request, reply) =>
+    send(reply, async () => ({ episodes: await users.listEpisodes(bearerToken(request), request.params.environmentId) })));
+
+  api.post<{ Params: WorldParams; Body: { localDate?: unknown } }>("/api/worlds/:environmentId/episodes", (request, reply) =>
+    send(reply, async () => {
+      await users.makeEpisode(bearerToken(request), request.params.environmentId, episodeDate(request.body?.localDate));
+      return reply.code(202).send({ status: "started" });
+    }));
+
+  api.get<{ Params: WorldParams & { file: string } }>("/api/worlds/:environmentId/skin/:file", (request, reply) =>
+    send(reply, async () => {
+      const image = await users.skinImage(bearerToken(request), request.params.environmentId, request.params.file.replace(/\.jpg$/u, ""));
+      if (image === null) throw new UserWorldsError("not_found", "Not found.");
+      // Members only: the browser may keep it, shared caches may not.
+      return sendImage(reply, image, "private, max-age=86400");
+    }));
+
+  api.get<{ Params: EpisodeParams; Querystring: { download?: string } }>(
+    "/api/worlds/:environmentId/episodes/:episodeId/video",
+    (request, reply) => send(reply, () => users.episodeVideo(
+      bearerToken(request), request.params.environmentId, request.params.episodeId, request.query.download === "1",
+    )),
+  );
+
+  for (const [action, status] of [["approve", "approved"], ["discard", "discarded"]] as const) {
+    api.post<{ Params: EpisodeParams }>(
+      `/api/worlds/:environmentId/episodes/:episodeId/${action}`,
+      (request, reply) => send(reply, async () => ({
+        episodes: await users.reviewEpisode(bearerToken(request), request.params.environmentId, request.params.episodeId, status),
+      })),
+    );
+  }
 
   api.get<{ Params: WorldParams }>("/api/worlds/:environmentId", (request, reply) =>
     send(reply, () => users.getWorld(bearerToken(request), request.params.environmentId)));
@@ -442,6 +518,12 @@ function bearerToken(request: FastifyRequest): string | undefined {
   }
   const token = authorization.slice("Bearer ".length).trim();
   return token.length === 0 ? undefined : token;
+}
+
+function sendImage(reply: FastifyReply, image: SkinImage, cacheControl: string): FastifyReply {
+  reply.header("cache-control", cacheControl).type("image/jpeg");
+  if (image.length !== undefined) reply.header("content-length", image.length);
+  return reply.send(image.body);
 }
 
 function sendInvestigationError(

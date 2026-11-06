@@ -1,10 +1,15 @@
+import { randomUUID } from "node:crypto";
 import type {
   TenantTransactionRunner,
   VerifiedPrincipalContext,
   WorldSetupRepository,
 } from "@dead-reckoning/postgres";
 
+import { parseWorldTheme, validateWorldTheme, WorldThemeError, type WorldTheme, type WorldThemeDesign } from "@dead-reckoning/application";
+
 import { projectWorld, type WorldView } from "./animates-world.js";
+import { projectEpisode, type EpisodeLauncher, type EpisodeMedia, type EpisodeView } from "./episodes.js";
+import { isImageId, memberImagePath, themeView, type SkinImage, type SkinImageStore, type ThemeView } from "./skin-images.js";
 
 export type OrganizationRole = "administrator" | "operator" | "observer";
 
@@ -109,8 +114,28 @@ export class UserWorldsError extends Error {
 }
 
 export type MemberWorldView = WorldView & Readonly<{
-  world: Readonly<{ id: string; role: OrganizationRole; canEdit: boolean }>;
+  world: Readonly<{ id: string; role: OrganizationRole; canEdit: boolean; themePrompt: string | null }>;
 }>;
+
+/** Turns a maker's description into a validated skin and a prompt for its picture. */
+export type ThemeDesigner = (request: Readonly<{
+  prompt: string;
+  worldName: string;
+  worldDescription: string;
+}>) => Promise<WorldThemeDesign>;
+
+/** The skin designer: the AI that designs, the one that paints, and where pictures are kept. */
+export type SkinStudio = Readonly<{
+  design: ThemeDesigner;
+  paint: (imagePrompt: string) => Promise<Uint8Array>;
+  /** Re-picks the colors by looking at the painted picture. */
+  matchPalette?: (theme: WorldTheme, jpeg: Uint8Array) => Promise<WorldTheme>;
+  images: SkinImageStore;
+}>;
+
+export type SkinDesignResult = Readonly<{ theme: ThemeView; notice?: string }>;
+
+const THEME_DESIGNS_PER_HOUR = 20;
 
 /**
  * Signed-in makers: their worlds, creating one, and owner setup. Identity comes
@@ -122,7 +147,11 @@ export class UserWorldsService {
     private readonly verifier: SessionVerifier,
     private readonly directory: WorldDirectory,
     private readonly runner: TenantTransactionRunner,
+    private readonly episodes: Readonly<{ media?: EpisodeMedia; launcher?: EpisodeLauncher }> = {},
+    private readonly skins?: SkinStudio,
   ) {}
+
+  readonly #designsByUser = new Map<string, number[]>();
 
   async listWorlds(accessToken: string | undefined): Promise<readonly MemberWorld[]> {
     return this.directory.listWorlds(await this.#subject(accessToken));
@@ -130,7 +159,7 @@ export class UserWorldsService {
 
   async createWorld(
     accessToken: string | undefined,
-    input: Readonly<{ name?: unknown; description?: unknown }>,
+    input: Readonly<{ name?: unknown; description?: unknown; timeZone?: unknown }>,
   ): Promise<MemberWorld> {
     const subject = await this.#subject(accessToken);
     const name = typeof input.name === "string" ? input.name : "";
@@ -138,6 +167,12 @@ export class UserWorldsService {
     const { environmentId } = await this.directory.createWorld(subject, name, description);
     const world = (await this.directory.listWorlds(subject)).find((item) => item.environmentId === environmentId);
     if (world === undefined) throw new Error("The new world is not visible to its owner");
+    // The browser's time zone sets when the world's day starts and ends.
+    if (typeof input.timeZone === "string" && input.timeZone.length > 0) {
+      await this.runner.run(contextFor(world, "tenant_admin"), (repositories) =>
+        repositories.worldSetup.updateWorld(environmentId, { name: world.name, description, timeZone: String(input.timeZone) }))
+        .catch(() => undefined);
+    }
     return world;
   }
 
@@ -170,8 +205,13 @@ export class UserWorldsService {
       repositories.world.loadWorkspace(environmentId));
     if (snapshot === null) throw new UserWorldsError("not_found", "World not found.");
     return {
-      ...projectWorld(snapshot),
-      world: { id: environmentId, role: membership.role, canEdit: membership.role === "administrator" },
+      ...projectWorld(snapshot, memberImagePath(environmentId)),
+      world: {
+        id: environmentId,
+        role: membership.role,
+        canEdit: membership.role === "administrator",
+        themePrompt: snapshot.environment.themePrompt,
+      },
     };
   }
 
@@ -187,6 +227,151 @@ export class UserWorldsService {
     }
     await this.runner.run(contextFor(membership, "tenant_admin"), (repositories) => change(repositories.worldSetup));
     return this.getWorld(accessToken, environmentId);
+  }
+
+  /**
+   * Designs a skin from a description: the palette, fonts, and a painted
+   * background. The picture is stored with the world's media right away so
+   * the preview can show it; the skin itself is only saved on request.
+   */
+  async designWorldTheme(accessToken: string | undefined, environmentId: string, prompt: unknown): Promise<SkinDesignResult> {
+    const membership = await this.#owner(accessToken, environmentId);
+    if (this.skins === undefined) throw new UserWorldsError("forbidden", "The skin designer isn't set up on this server.");
+    const text = typeof prompt === "string" ? prompt.trim() : "";
+    if (text.length === 0 || text.length > 300) throw new UserWorldsError("invalid_input", "Describe the look in 1 to 300 characters.");
+    // Each design is two model calls: keep accidental loops cheap.
+    const now = Date.now();
+    const recent = (this.#designsByUser.get(membership.userId) ?? []).filter((at) => now - at < 3_600_000);
+    if (recent.length >= THEME_DESIGNS_PER_HOUR) {
+      throw new UserWorldsError("invalid_input", "That's a lot of designs for one hour. Try again a little later.");
+    }
+    this.#designsByUser.set(membership.userId, [...recent, now]);
+    const design = await this.skins.design({ prompt: text, worldName: membership.name, worldDescription: membership.description ?? "" });
+    const address = { organizationId: membership.organizationId, environmentId, imageId: randomUUID() };
+    let designed = design.theme;
+    try {
+      const jpeg = await this.skins.paint(design.imagePrompt);
+      // A draft until saved; storage expires unsaved drafts after a day.
+      await this.skins.images.putDraft(address, jpeg);
+      if (this.skins.matchPalette) designed = await this.skins.matchPalette(design.theme, jpeg);
+    } catch (failure) {
+      // The palette and fonts still stand on their own.
+      return {
+        theme: themeView(design.theme, memberImagePath(environmentId))!,
+        notice: failure instanceof WorldThemeError ? failure.message : "The background picture didn't come out this time; here is the rest of the skin.",
+      };
+    }
+    const theme = { ...designed, backdrop: { imageId: address.imageId } };
+    return { theme: themeView(theme, memberImagePath(environmentId))! };
+  }
+
+  /** Saves a skin (designed or hand-edited), or clears it with null. */
+  async saveWorldTheme(
+    accessToken: string | undefined,
+    environmentId: string,
+    input: Readonly<{ theme?: unknown; prompt?: unknown }> | null,
+  ): Promise<MemberWorldView> {
+    const membership = await this.#owner(accessToken, environmentId);
+    const picture = (imageId: string) => ({ organizationId: membership.organizationId, environmentId, imageId });
+    let theme: ReturnType<typeof parseWorldTheme> = null;
+    if (input !== null) {
+      const problems = validateWorldTheme(input.theme);
+      if (problems.length > 0) throw new UserWorldsError("invalid_input", `That theme can't be used: ${problems[0]}`);
+      theme = parseWorldTheme(input.theme);
+    }
+    const snapshot = await this.runner.run(contextFor(membership, "tenant_read"), (repositories) =>
+      repositories.world.loadWorkspace(environmentId));
+    const previous = parseWorldTheme(snapshot?.environment.theme ?? null)?.backdrop?.imageId ?? null;
+    const next = theme?.backdrop?.imageId ?? null;
+    // A backdrop must be a picture painted for this world: keeping it moves
+    // the draft into the world's media, and fails for anyone else's id.
+    if (next !== null && !(await this.skins?.images.keep(picture(next)))) {
+      throw new UserWorldsError("invalid_input", "That background picture isn't one of this world's.");
+    }
+    const prompt = input !== null && typeof input.prompt === "string" ? input.prompt.trim() : null;
+    let view: MemberWorldView;
+    try {
+      view = await this.setup(accessToken, environmentId, (setup) => setup.setTheme(environmentId, theme, theme === null ? null : prompt));
+    } catch (failure) {
+      if (next !== null && next !== previous) await this.skins?.images.remove(picture(next)).catch(() => undefined);
+      throw failure;
+    }
+    // The replaced picture is no longer shown anywhere.
+    if (previous !== null && previous !== next) await this.skins?.images.remove(picture(previous)).catch(() => undefined);
+    return view;
+  }
+
+  /** A skin picture for members of the world; drafts only for its owner, who designed them. */
+  async skinImage(accessToken: string | undefined, environmentId: string, imageId: string): Promise<SkinImage | null> {
+    const membership = await this.#membership(accessToken, environmentId);
+    if (this.skins === undefined || !isImageId(imageId)) return null;
+    return this.skins.images.read(
+      { organizationId: membership.organizationId, environmentId, imageId },
+      { includeDraft: membership.role === "administrator" },
+    );
+  }
+
+  async #owner(accessToken: string | undefined, environmentId: string): Promise<MemberWorld> {
+    const membership = await this.#membership(accessToken, environmentId);
+    if (membership.role !== "administrator") {
+      throw new UserWorldsError("forbidden", "Only the world's owner can change its look.");
+    }
+    return membership;
+  }
+
+  async listEpisodes(accessToken: string | undefined, environmentId: string): Promise<readonly EpisodeView[]> {
+    const membership = await this.#membership(accessToken, environmentId);
+    const records = await this.runner.run(contextFor(membership, "tenant_read"), (repositories) =>
+      repositories.episodes.list(environmentId));
+    return records.map(projectEpisode);
+  }
+
+  async episodeVideo(
+    accessToken: string | undefined,
+    environmentId: string,
+    episodeId: string,
+    download: boolean,
+  ): Promise<Readonly<{ url: string; expiresInSeconds: number }>> {
+    const membership = await this.#membership(accessToken, environmentId);
+    const record = await this.runner.run(contextFor(membership, "tenant_read"), (repositories) =>
+      repositories.episodes.find(environmentId, episodeId));
+    if (record === null || record.videoKey === null || this.episodes.media === undefined) {
+      throw new UserWorldsError("not_found", "That episode has no video.");
+    }
+    return { url: await this.episodes.media.videoUrl(record.videoKey, download), expiresInSeconds: 300 };
+  }
+
+  async reviewEpisode(
+    accessToken: string | undefined,
+    environmentId: string,
+    episodeId: string,
+    status: "approved" | "discarded",
+  ): Promise<readonly EpisodeView[]> {
+    const membership = await this.#reviewer(accessToken, environmentId);
+    await this.runner.run(contextFor(membership, "episode_review"), (repositories) =>
+      repositories.episodes.review(environmentId, episodeId, status));
+    return this.listEpisodes(accessToken, environmentId);
+  }
+
+  /** Starts a render for a date (default yesterday). The task updates the list as it runs. */
+  async makeEpisode(accessToken: string | undefined, environmentId: string, localDate: string | undefined): Promise<void> {
+    const membership = await this.#reviewer(accessToken, environmentId);
+    if (this.episodes.launcher === undefined) {
+      throw new UserWorldsError("forbidden", "Making episodes on demand isn't set up on this server.");
+    }
+    await this.episodes.launcher.start({
+      organizationId: membership.organizationId,
+      environmentId,
+      ...(localDate ? { localDate } : {}),
+    });
+  }
+
+  async #reviewer(accessToken: string | undefined, environmentId: string): Promise<MemberWorld> {
+    const membership = await this.#membership(accessToken, environmentId);
+    if (membership.role !== "administrator" && membership.role !== "operator") {
+      throw new UserWorldsError("forbidden", "Only the world's owner or operators can review episodes.");
+    }
+    return membership;
   }
 
   /** True when the token belongs to an administrator or operator of the world. */
@@ -220,7 +405,10 @@ export class UserWorldsService {
   }
 }
 
-function contextFor(membership: MemberWorld, operation: "tenant_read" | "tenant_admin"): VerifiedPrincipalContext {
+function contextFor(
+  membership: MemberWorld,
+  operation: "tenant_read" | "tenant_admin" | "episode_review",
+): VerifiedPrincipalContext {
   return {
     principalId: membership.userId,
     principalType: "interactive_user",

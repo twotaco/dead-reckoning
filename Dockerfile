@@ -1,5 +1,6 @@
-# One container: the Fastify API plus the built Mission Control assets.
-FROM node:22-bookworm-slim AS build
+# One image: the Fastify API with the built web app, and the Daily Episode
+# command (same image, different command), which needs ffmpeg 6.1 or later.
+FROM node:22-trixie-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json tsconfig.base.json tsconfig.json ./
 COPY apps/api/package.json apps/api/
@@ -15,7 +16,10 @@ RUN npm ci
 COPY . .
 RUN npm run build && npm prune --omit=dev && chmod -R a+rX artifacts packages apps
 
-FROM node:22-bookworm-slim
+FROM node:22-trixie-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg \
+ && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production PORT=3000 \
     NODE_EXTRA_CA_CERTS=/app/infra/supabase/prod-ca-2021.crt
 WORKDIR /app

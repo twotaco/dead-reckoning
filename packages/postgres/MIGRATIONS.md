@@ -9,3 +9,5 @@ Checked-in `node-pg-migrate` SQL migrations belong here. Use a migration-owner c
 - `1762100000006_character_turns.sql` stores each character turn (`app.character_turn`) so Mission Control state lives in PostgreSQL. Only a background agent with the `character_write` operation can insert, within its Environment.
 - `1762100000007_owned_worlds.sql` adds personal Organizations, `provider.removed_at`, and the definer functions that resolve a signed-in subject's worlds and create an owned world with its character agent.
 - `1762100000008_registry_proposals.sql` lets signed-in makers propose Device Models and adds `catalog.device_model_proof()`, which counts tested capabilities per model without exposing tenant detail.
+- `1762100000009_media_and_episodes.sql` adds `environment.time_zone`, `app.media_object` (evidence media metadata, written by the gateway), and `app.episode` (one Daily Episode per world per local date, written by the character agent and reviewed by owners and operators).
+- `1762100000010_world_themes.sql` adds `environment.theme` and `theme_prompt` for a world's skin, validated by the application.

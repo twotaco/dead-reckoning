@@ -9,11 +9,14 @@
     "type-check": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@aws-sdk/client-ecs": "3.1161.0",
+    "@aws-sdk/client-s3": "3.1161.0",
+    "@aws-sdk/s3-request-presigner": "3.1161.0",
     "@dead-reckoning/application": "^0.1.0",
     "@dead-reckoning/domain": "^0.1.0",
     "@dead-reckoning/environment-gateway": "^0.1.0",
     "@dead-reckoning/postgres": "^0.1.0",
-    "@fastify/static": "^8.3.0",
+    "@fastify/static": "10.1.7",
     "fastify": "^5.0.0",
     "jose": "^6.0.0",
     "pg": "^8.0.0"

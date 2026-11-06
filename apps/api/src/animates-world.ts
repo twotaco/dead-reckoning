@@ -5,7 +5,11 @@ import type {
   WorkspaceSnapshot,
 } from "@dead-reckoning/postgres";
 
+import { parseWorldTheme } from "@dead-reckoning/application";
+import { publicImagePath, themeView, type SkinImage, type SkinImageStore, type ThemeView } from "./skin-images.js";
+
 import type { MissionControlView } from "./mission-control.js";
+import type { EpisodeMedia } from "./episodes.js";
 
 export type ConnectionType = "direct" | "vendor_cloud" | "local_bridge";
 export type CapabilityStatus = "available" | "unverified" | "unavailable" | "not_connected";
@@ -13,6 +17,8 @@ type Kind = "sense" | "action";
 
 export type WorldView = Readonly<{
   platform: Readonly<{ name: string; tagline: string }>;
+  /** The world's skin, or null for the default look. */
+  theme: ThemeView | null;
   worlds: readonly Readonly<{
     id: string;
     name: string;
@@ -43,7 +49,7 @@ export type WorldView = Readonly<{
     }>[];
     timeline: readonly TimelineEntry[];
     grants: readonly Readonly<{ mateId: string; deviceId: string; capability: string }>[];
-    episodes: readonly Readonly<{ dayNumber: number; title: string; status: string; localDate: string }>[];
+    episodes: readonly PublicEpisode[];
   }>;
   registry: readonly Readonly<{
     id: string;
@@ -58,6 +64,16 @@ export type WorldView = Readonly<{
     /** Capabilities that passed a test on at least one real device. */
     provenCapabilities: number;
   }>[];
+}>;
+
+export type PublicEpisode = Readonly<{
+  id: string;
+  dayNumber: number;
+  title: string;
+  summary: string;
+  status: string;
+  localDate: string;
+  seconds: number | null;
 }>;
 
 export type TimelineEntry = Readonly<{
@@ -91,6 +107,10 @@ const EXPERIENCES = [
 
 export interface WorldService {
   getWorld(authentication: MissionControlView["authentication"]): Promise<WorldView>;
+  /** A short-lived link to an approved episode of the public world. */
+  episodeVideo?(episodeId: string, download: boolean): Promise<Readonly<{ url: string; expiresInSeconds: number }>>;
+  /** The public world's saved skin picture, and nothing else. */
+  skinImage?(imageId: string): Promise<SkinImage | null>;
 }
 
 export class WorkspaceUnavailableError extends Error {
@@ -106,13 +126,54 @@ export class PgWorldService implements WorldService {
     private readonly runner: TenantTransactionRunner,
     private readonly viewer: VerifiedPrincipalContext,
     private readonly environmentId: string,
+    private readonly media?: EpisodeMedia,
+    private readonly images?: SkinImageStore,
   ) {}
 
   async getWorld(): Promise<WorldView> {
-    const snapshot = await this.runner.run(this.viewer, (repositories) =>
-      repositories.world.loadWorkspace(this.environmentId));
+    const { snapshot, episodes } = await this.runner.run(this.viewer, async (repositories) => ({
+      snapshot: await repositories.world.loadWorkspace(this.environmentId),
+      // The public only sees episodes the owner approved.
+      episodes: await repositories.episodes.list(this.environmentId, { approvedOnly: true }),
+    }));
     if (snapshot === null) throw new WorkspaceUnavailableError();
-    return projectWorld(snapshot);
+    const world = projectWorld(snapshot, publicImagePath);
+    return {
+      ...world,
+      smallWorld: {
+        ...world.smallWorld,
+        episodes: episodes.flatMap((episode) => (episode.dayNumber === null || episode.title === null ? [] : [{
+          id: episode.id,
+          dayNumber: episode.dayNumber,
+          title: episode.title,
+          summary: episode.summary ?? "",
+          status: episode.status,
+          localDate: episode.localDate,
+          seconds: episode.seconds,
+        }])),
+      },
+    };
+  }
+
+  async skinImage(imageId: string): Promise<SkinImage | null> {
+    if (this.images === undefined) return null;
+    const snapshot = await this.runner.run(this.viewer, (repositories) => repositories.world.loadWorkspace(this.environmentId));
+    const theme = parseWorldTheme(snapshot?.environment.theme ?? null);
+    // Only the picture the owner saved; previews never become public.
+    if (theme?.backdrop?.imageId !== imageId) return null;
+    return this.images.read(
+      { organizationId: this.viewer.organizationId, environmentId: this.environmentId, imageId },
+      { includeDraft: false },
+    );
+  }
+
+  async episodeVideo(episodeId: string, download: boolean): Promise<Readonly<{ url: string; expiresInSeconds: number }>> {
+    const record = await this.runner.run(this.viewer, (repositories) =>
+      repositories.episodes.find(this.environmentId, episodeId));
+    if (record === null || record.status !== "approved" || record.videoKey === null || this.media === undefined) {
+      throw new WorkspaceUnavailableError();
+    }
+    return { url: await this.media.videoUrl(record.videoKey, download), expiresInSeconds: 300 };
   }
 }
 
@@ -138,7 +199,8 @@ export function publicViewerFromEnvironment(environment: NodeJS.ProcessEnv): Rea
   };
 }
 
-export function projectWorld(snapshot: WorkspaceSnapshot): WorldView {
+/** Projects a workspace for a page; `imagePath` says where this viewer loads the skin's picture. */
+export function projectWorld(snapshot: WorkspaceSnapshot, imagePath: (imageId: string) => string): WorldView {
   const models = new Map(snapshot.registry.map((model) => [model.id, model]));
   const lastReports = new Map(snapshot.deviceReports.map((report) => [report.providerId, report.lastReportedAt]));
   const mateNames = new Map(snapshot.mates.map((mate) => [mate.id, mate.name]));
@@ -173,6 +235,7 @@ export function projectWorld(snapshot: WorkspaceSnapshot): WorldView {
 
   const experience = snapshot.environment.experience;
   return {
+    theme: themeView(parseWorldTheme(snapshot.environment.theme), imagePath),
     platform: {
       name: "Animates",
       tagline: "Persistent AI characters that share senses, borrow abilities, and remember what happened.",

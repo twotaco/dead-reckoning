@@ -1,8 +1,10 @@
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 
 import { App as MissionControl } from "./App.js";
+import { PublicEpisodes, type PublicEpisode } from "./Episodes.js";
 import { MyWorlds, OwnedWorld, ProposeModel, SignIn } from "./MakerPages.js";
 import { signOut, useSession, type SessionState } from "./session.js";
+import { skinStyle, useBackdrop, useSkinFonts, type WorldTheme } from "./skin.js";
 
 export type CapabilityStatus = "available" | "unverified" | "unavailable" | "not_connected";
 export type ConnectionType = "direct" | "vendor_cloud" | "local_bridge";
@@ -22,6 +24,8 @@ export type DeviceModel = Readonly<{
 
 export type WorldView = Readonly<{
   platform: Readonly<{ name: string; tagline: string }>;
+  /** The world's skin, or null for the default look. */
+  theme: WorldTheme | null;
   worlds: readonly Readonly<{
     id: string;
     name: string;
@@ -64,7 +68,7 @@ export type WorldView = Readonly<{
       lines: readonly Readonly<{ mateName: string; text: string }>[];
     }>[];
     grants: readonly Readonly<{ mateId: string; deviceId: string; capability: string }>[];
-    episodes: readonly Readonly<{ dayNumber: number; title: string; status: string; localDate: string }>[];
+    episodes: readonly PublicEpisode[];
   }>;
   registry: readonly DeviceModel[];
 }>;
@@ -193,14 +197,15 @@ export function Platform({
       </nav>
       {route === "/dead-reckoning" ? (
         <MissionControl />
+      ) : OWNED_WORLD.test(route) ? (
+        <OwnedWorld session={session} navigate={navigate} environmentId={route.slice("/my-worlds/".length)} />
       ) : !usesPublicWorld(route) ? (
         <main className="platform">
           {route === "/sign-in" && <SignIn session={session} navigate={navigate} />}
           {route === "/my-worlds" && <MyWorlds session={session} navigate={navigate} />}
-          {OWNED_WORLD.test(route) && (
-            <OwnedWorld session={session} navigate={navigate} environmentId={route.slice("/my-worlds/".length)} />
-          )}
         </main>
+      ) : route === "/world" && state.kind === "loaded" ? (
+        <Skinned theme={state.world.theme}><SmallWorld world={state.world} /></Skinned>
       ) : (
         <main className="platform">
           {state.kind === "loading" && <p className="empty-state">Loading the small world…</p>}
@@ -213,6 +218,17 @@ export function Platform({
         </main>
       )}
     </>
+  );
+}
+
+/** A world page wearing its owner's skin; the platform nav keeps the Animates look. */
+export function Skinned({ theme, children }: Readonly<{ theme: WorldTheme | null | undefined; children: ReactNode }>) {
+  useSkinFonts(theme);
+  const backdrop = useBackdrop(theme);
+  return (
+    <div className={theme ? `world-skin${backdrop === null ? "" : " has-backdrop"}` : undefined} style={skinStyle(theme, backdrop)}>
+      <main className="platform">{children}</main>
+    </div>
   );
 }
 
@@ -282,7 +298,7 @@ function Home({ world, navigate }: Readonly<{ world: WorldView; navigate: Naviga
   );
 }
 
-export function SmallWorld({ world, emptyEpisodes }: Readonly<{ world: WorldView; emptyEpisodes?: string }>) {
+export function SmallWorld({ world, episodes }: Readonly<{ world: WorldView; episodes?: ReactNode }>) {
   const { smallWorld } = world;
   const devices = new Map(smallWorld.devices.map((device) => [device.id, device]));
   return (
@@ -363,14 +379,11 @@ export function SmallWorld({ world, emptyEpisodes }: Readonly<{ world: WorldView
 
       <section aria-labelledby="episodes-title">
         <div className="section-heading"><p className="section-number">04</p><h2 id="episodes-title">Episodes</h2></div>
-        {smallWorld.episodes.length === 0 ? (
-          <p className="empty-state">{emptyEpisodes ?? "No episodes yet. The first one is made from real footage once the deck camera is connected."}</p>
-        ) : (
-          <ul className="decision-list">
-            {smallWorld.episodes.map((episode) => (
-              <li key={episode.dayNumber}><strong>Day {episode.dayNumber}: {episode.title}</strong><span>{episode.localDate} · {episode.status}</span></li>
-            ))}
-          </ul>
+        {episodes ?? (
+          <PublicEpisodes
+            episodes={smallWorld.episodes}
+            empty="No episodes yet. The first one is made from real footage once the deck camera is connected."
+          />
         )}
       </section>
     </>

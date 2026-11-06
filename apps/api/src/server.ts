@@ -5,7 +5,13 @@ import { fileURLToPath } from "node:url";
 import fastifyStatic from "@fastify/static";
 import pg from "pg";
 
-import { createBedrockCharacterModelFromEnvironment } from "@dead-reckoning/application";
+import { S3Client } from "@aws-sdk/client-s3";
+import {
+  createBedrockCharacterModelFromEnvironment,
+  generateBackdropImage,
+  generateWorldTheme,
+  matchPaletteToImage,
+} from "@dead-reckoning/application";
 import { createSelectedObservationAdapter } from "@dead-reckoning/environment-gateway";
 import { environmentId, organizationId } from "@dead-reckoning/domain";
 import { PgTenantTransactionRunner } from "@dead-reckoning/postgres";
@@ -16,6 +22,8 @@ import { LocalMissionControlService } from "./mission-control.js";
 import { characterAgentFromEnvironment, PgMissionControlRepository } from "./mission-control-store.js";
 import { SignedTokenVerifier } from "./auth.js";
 import { PgWorldDirectory, UserWorldsService } from "./user-worlds.js";
+import { episodeServicesFromEnvironment } from "./episodes.js";
+import { S3SkinImageStore } from "./skin-images.js";
 
 const host = process.env.HOST ?? "0.0.0.0";
 const port = Number.parseInt(process.env.PORT ?? "3000", 10);
@@ -39,8 +47,13 @@ const pool = databaseUrl
 const runner = pool ? new PgTenantTransactionRunner(pool) : undefined;
 
 const publicViewer = publicViewerFromEnvironment(process.env);
+const episodeServices = episodeServicesFromEnvironment(process.env);
+const awsRegion = process.env.AWS_REGION ?? "us-east-1";
+const skinImages = process.env.EVIDENCE_BUCKET
+  ? new S3SkinImageStore(new S3Client({ region: awsRegion }), process.env.EVIDENCE_BUCKET)
+  : undefined;
 const world: WorldService | undefined = runner && publicViewer
-  ? new PgWorldService(runner, publicViewer.viewer, publicViewer.environmentId)
+  ? new PgWorldService(runner, publicViewer.viewer, publicViewer.environmentId, episodeServices?.media, skinImages)
   : undefined;
 
 // Mission Control keeps Mates and turns in PostgreSQL when a character agent
@@ -78,6 +91,25 @@ const users = pool && runner && supabaseUrl && supabaseIssuer && supabasePublish
       }, new URL("auth/v1/.well-known/jwks.json", supabaseUrl.endsWith("/") ? supabaseUrl : `${supabaseUrl}/`).href),
       new PgWorldDirectory(pool),
       runner,
+      episodeServices ?? {},
+      skinImages
+        ? {
+            // Fast models throughout: a whole design returns inside one web request.
+            design: (request) => generateWorldTheme(request, {
+              region: awsRegion,
+              modelId: process.env.THEME_MODEL_ID ?? "qwen.qwen3-next-80b-a3b",
+            }),
+            paint: (imagePrompt) => generateBackdropImage(imagePrompt, {
+              region: process.env.SKIN_IMAGE_REGION ?? "us-west-2",
+              modelId: process.env.SKIN_IMAGE_MODEL_ID ?? "stability.sd3-5-large-v1:0",
+            }),
+            matchPalette: (theme, jpeg) => matchPaletteToImage(theme, jpeg, {
+              region: awsRegion,
+              modelId: process.env.SKIN_PALETTE_MODEL_ID ?? "qwen.qwen3-vl-235b-a22b",
+            }),
+            images: skinImages,
+          }
+        : undefined,
     )
   : undefined;
 

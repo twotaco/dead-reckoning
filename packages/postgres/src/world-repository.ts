@@ -20,7 +20,16 @@ export type RegistryDeviceModel = Readonly<{
 }>;
 
 export type WorkspaceSnapshot = Readonly<{
-  environment: Readonly<{ id: string; name: string; description: string | null; experience: string | null }>;
+  environment: Readonly<{
+    id: string;
+    name: string;
+    description: string | null;
+    experience: string | null;
+    timeZone: string;
+    /** Stored skin tokens, unvalidated here; the application parses them. */
+    theme: unknown;
+    themePrompt: string | null;
+  }>;
   mates: readonly Readonly<{
     id: string;
     name: string;
@@ -82,7 +91,7 @@ export class PgWorldRepository implements WorldRepository {
     const scope = [org, environmentId];
 
     const environment = await this.client.query<Row>(`
-      SELECT id, name, description, experience
+      SELECT id, name, description, experience, time_zone, theme, theme_prompt
       FROM app.environment WHERE organization_id = $1 AND id = $2
     `, scope);
     const environmentRow = environment.rows[0];
@@ -174,6 +183,9 @@ export class PgWorldRepository implements WorldRepository {
         name: String(environmentRow.name),
         description: nullableText(environmentRow.description),
         experience: nullableText(environmentRow.experience),
+        timeZone: String(environmentRow.time_zone ?? "UTC"),
+        theme: environmentRow.theme ?? null,
+        themePrompt: nullableText(environmentRow.theme_prompt),
       },
       mates: mates.rows.map((row) => {
         const profile = (row.profile ?? {}) as { identitySummary?: unknown; personalityTraits?: unknown };

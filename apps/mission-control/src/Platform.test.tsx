@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { Platform, routeFor, type WorldView } from "./Platform.js";
 
 const world: WorldView = {
+  theme: null,
   platform: { name: "Animates", tagline: "Bring your devices to life together." },
   worlds: [
     { id: "dead-reckoning", name: "Dead Reckoning", status: "live", featured: true, route: "/dead-reckoning", summary: "Forgotten machines wake up." },
@@ -36,7 +37,7 @@ const world: WorldView = {
       summary: "The sunroom light was left on.", lines: [{ mateName: "Moulder", text: "Someone wanted it seen." }],
     }],
     grants: [{ mateId: "m1", deviceId: "cam", capability: "rtsp.frame-observation" }],
-    episodes: [],
+    episodes: [{ id: "e1", dayNumber: 1, title: "The Wet Footprint", summary: "A print by the door.", status: "approved", localDate: "2026-11-06", seconds: 32 }],
   },
   registry: [{
     id: "tapo",
@@ -75,7 +76,8 @@ describe("Platform", () => {
     expect(html).toContain("Deck cam");
     expect(html).toContain("Not yet tested");
     expect(html).toContain("Not connected");
-    expect(html).toContain("No episodes yet");
+    expect(html).toContain("The Wet Footprint");
+    expect(html).toContain("Watch");
     expect(html).toContain("The sunroom light was left on.");
     expect(html).toContain("typed, not from a device");
     expect(html).toContain("Has not reported yet");
@@ -88,5 +90,30 @@ describe("Platform", () => {
     expect(html).not.toContain("Deck cam");
     expect(html).toContain("Proposed by a maker");
     expect(html).toContain("Not yet proven on a real device");
+  });
+
+  it("dresses the world page in its owner's skin and painted background, refusing anything else", () => {
+    const picture = "/api/world/skin/6f1c2a4e-9b7d-4c3a-8e21-5d0f3b9a7c11.jpg";
+    const theme = {
+      schemaVersion: 2 as const, name: "Lanterns", headingFont: "Butcherman", bodyFont: "Nunito",
+      headingCase: "normal" as const, radius: 14,
+      backdrop: { imageId: "6f1c2a4e-9b7d-4c3a-8e21-5d0f3b9a7c11" }, backdropUrl: picture,
+      colors: {
+        background: "#0b1024", surface: "#151a33", field: "#1b2140", text: "#f4efe6", textSoft: "#c9c2dc", muted: "#a8a0c2",
+        border: "#394065", rule: "#232944", accent: "#ff9f1c", accentText: "#241100", positive: "#7ee787", caution: "#ff5d7a",
+      },
+    };
+    const html = renderToStaticMarkup(<Platform initialRoute="/world" initialWorld={{ ...world, theme }} />);
+    expect(html).toContain('class="world-skin has-backdrop"');
+    expect(html).toContain("--bg:#0b1024");
+    expect(html).toContain("Butcherman");
+    expect(html).toContain(`url(&quot;${picture}&quot;)`);
+    const elsewhere = renderToStaticMarkup(<Platform initialRoute="/world"
+      initialWorld={{ ...world, theme: { ...theme, backdropUrl: "https://example.com/x.jpg" } }} />);
+    expect(elsewhere).not.toContain("example.com");
+    expect(elsewhere).toContain('class="world-skin"');
+    const tampered = renderToStaticMarkup(<Platform initialRoute="/world"
+      initialWorld={{ ...world, theme: { ...theme, colors: { ...theme.colors, accent: "red;display:none" } } }} />);
+    expect(tampered).not.toContain("display:none");
   });
 });

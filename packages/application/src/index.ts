@@ -19,3 +19,4 @@ export const BOUNDED_INVOCATION_POLICY: BoundedInvocationPolicy = Object.freeze(
   requiresBrowserSession: false,
   usesResidentWorker: false,
 });
+export * from "./world-theme.js";

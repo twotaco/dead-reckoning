@@ -566,6 +566,7 @@ The production mechanisms listed in [Non-Goals and Deferred Work](#non-goals-and
 8. THE Small World view SHALL show a timeline of recent Observations and character turns, and when each device last reported, from stored records only.
 9. A signed-in maker SHALL be able to propose a Device_Model for the registry; a proposal SHALL be marked unproven until an Installed_Device of that model passes a capability test.
 10. ONLY members of a world SHALL be able to send it Observations from the interface.
+11. A world's owner SHALL be able to give its pages a skin, designed by AI from a description or kept as the default. From one description, the AI SHALL paint a background picture and choose a matching palette and Google Fonts. A skin SHALL be data (colors, font names, heading case, corner radius, and a reference to a picture painted for that world), never stylesheet code, and its text colors SHALL meet WCAG AA contrast.
 
 ## Non-Goals and Deferred Work
 

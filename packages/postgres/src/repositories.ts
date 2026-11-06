@@ -23,6 +23,7 @@ import {
 import { PgWorldRepository, type WorldRepository } from "./world-repository.js";
 import { PgCharacterTurnRepository, type CharacterTurnRepository } from "./character-turn-repository.js";
 import { PgWorldSetupRepository, type WorldSetupRepository } from "./world-setup-repository.js";
+import { PgEpisodeRepository, type EpisodeRepository } from "./episode-repository.js";
 
 import { ObservationIngestError } from "./observation-ingest.js";
 import {
@@ -217,6 +218,7 @@ export type TenantRepositories = Readonly<{
   world: WorldRepository;
   characterTurns: CharacterTurnRepository;
   worldSetup: WorldSetupRepository;
+  episodes: EpisodeRepository;
 }>;
 
 const repositoryTransaction = Symbol("repositoryTransaction");
@@ -1728,5 +1730,6 @@ export function createTenantRepositories(
     world: new PgWorldRepository(client, context),
     characterTurns: new PgCharacterTurnRepository(client, context),
     worldSetup: new PgWorldSetupRepository(client, context),
+    episodes: new PgEpisodeRepository(client, context),
   });
 }

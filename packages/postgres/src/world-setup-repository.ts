@@ -41,11 +41,13 @@ export type GrantInput = Readonly<{
  * refuses anything outside worlds they administer.
  */
 export interface WorldSetupRepository {
-  updateWorld(environmentId: string, input: Readonly<{ name: string; description: string }>): Promise<void>;
+  updateWorld(environmentId: string, input: Readonly<{ name: string; description: string; timeZone?: string }>): Promise<void>;
   createMate(input: NewMateInput): Promise<string>;
   addDevice(environmentId: string, input: NewDeviceInput): Promise<string>;
   removeDevice(environmentId: string, providerId: string): Promise<void>;
   setGrant(environmentId: string, input: GrantInput): Promise<void>;
+  /** Saves a validated skin, or clears it with null. */
+  setTheme(environmentId: string, theme: unknown, prompt: string | null): Promise<void>;
 }
 
 type Row = QueryResultRow & Record<string, unknown>;
@@ -57,14 +59,18 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
     private readonly context: VerifiedPrincipalContext,
   ) {}
 
-  async updateWorld(environmentId: string, input: Readonly<{ name: string; description: string }>): Promise<void> {
+  async updateWorld(
+    environmentId: string,
+    input: Readonly<{ name: string; description: string; timeZone?: string }>,
+  ): Promise<void> {
     this.#assertScope(environmentId);
     const name = text(input.name, "World name", 1, 80);
     const description = text(input.description, "Description", 0, 500);
+    const timeZone = input.timeZone === undefined || input.timeZone === "" ? null : validTimeZone(input.timeZone);
     const result = await this.#query(`
-      UPDATE app.environment SET name = $3, description = $4, updated_at = now()
+      UPDATE app.environment SET name = $3, description = $4, time_zone = coalesce($5, time_zone), updated_at = now()
       WHERE organization_id = $1 AND id = $2
-    `, [this.context.organizationId, environmentId, name, description || null]);
+    `, [this.context.organizationId, environmentId, name, description || null, timeZone]);
     if (result.rowCount !== 1) throw new WorldSetupError("not_found", "World not found.");
   }
 
@@ -178,6 +184,16 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
     `, [org, environmentId, input.mateId, input.providerId, capabilityRow.id, operation, input.enabled ? "active" : "inactive"]);
   }
 
+  async setTheme(environmentId: string, theme: unknown, prompt: string | null): Promise<void> {
+    this.#assertScope(environmentId);
+    const result = await this.#query(`
+      UPDATE app.environment SET theme = $3::jsonb, theme_prompt = $4, updated_at = now()
+      WHERE organization_id = $1 AND id = $2
+    `, [this.context.organizationId, environmentId, theme === null ? null : JSON.stringify(theme),
+      prompt === null ? null : prompt.slice(0, 300)]);
+    if (result.rowCount !== 1) throw new WorldSetupError("not_found", "World not found.");
+  }
+
   #assertAdmin(): void {
     if (
       this.context.principalType !== "interactive_user"
@@ -216,6 +232,14 @@ function text(value: unknown, label: string, min: number, max: number): string {
     );
   }
   return trimmed;
+}
+
+function validTimeZone(value: string): string {
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone: value }).resolvedOptions().timeZone;
+  } catch {
+    throw new WorldSetupError("invalid_input", "That time zone isn't recognized.");
+  }
 }
 
 function isUuid(value: unknown): value is string {

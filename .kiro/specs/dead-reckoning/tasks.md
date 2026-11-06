@@ -294,14 +294,17 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Synthesize lines with Polly (Moulder `Matthew`, Scullery `Amy`) and render the 9:16 MP4 with ffmpeg: stamped real clips and stills, reading, title, and end cards, and burned-in captions. Add a local command that renders an episode from a folder of sample material.
     - Done in `packages/episodes`: `npx tsx packages/episodes/scripts/render-folder.ts <folder>` renders from a `material.json` and its media (`--reuse-plan` re-renders without a new model call). The renderer uses ffmpeg's `drawtext` `text_align`, so the container needs ffmpeg 6.1 or later (Debian trixie or newer).
     - _Requirements: 21.3, 21.4, 21.6_
-  - [ ] 15.4 Assemble the day's material from the database and S3
+  - [x] 15.4 Assemble the day's material from the database and S3
     - Collect the Environment's Observations, media, readings, Mate exchanges, actions, outcomes, memory changes, and earlier episode summaries for a local day.
+    - Done: `loadDay` in `packages/postgres/src/episode-repository.ts` reads the day in the world's time zone; `assembleDay` in `packages/episodes` builds the material from device captures only, leaving out anything typed into Mission Control, and reports a day with fewer than two things to show as skipped. Actions and outcomes join when physical actions record them.
     - _Requirements: 21.1, 21.5_
-  - [ ] 15.5 Run daily and keep drafts
+  - [x] 15.5 Run daily and keep drafts
     - Add the episode command to the image, an ECS task definition, and an EventBridge Scheduler entry at the Environment's local midnight. Store the MP4, plan, and post text in S3 with an episode record; add `polly:SynthesizeSpeech` to the task role. A failed render leaves a failed draft.
+    - Done: `packages/episodes/dist/cli/daily.js` runs as the `animates-episodes` Fargate task (trixie image with ffmpeg 7.1), started at 00:10 local time by the `animates-episodes-<world>` schedule that `infra/aws/deploy.sh` maintains.
     - _Requirements: 21.1, 21.9_
-  - [ ] 15.6 Review drafts in Mission Control
+  - [x] 15.6 Review drafts
     - List episodes; watch, download, approve, regenerate, or discard a draft. Never post automatically.
+    - Done on the world's page under My worlds; approved episodes appear on the public Small World page.
     - _Requirements: 21.8_
   - [ ] 15.7 Capture short clips at the gateway
     - For a qualifying camera event, record about 10 seconds of video alongside the still and upload it through the media flow.
@@ -329,6 +332,9 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
   - [x] 16.7 Accept registry proposals
     - Let signed-in makers propose a Device Model, shown as unproven until a device of that model passes a capability test. Proof is counted from `provider_capability` status across worlds, exposing counts only.
     - _Requirements: 22.9_
+  - [x] 16.8 Let owners skin their world pages
+    - AI-designed skins from a description: a painted background picture (Stable Diffusion 3.5), a palette matched to it by a vision model, and any Google Fonts, stored as validated data (`environment.theme`), previewed, saved, or reset by the owner; contrast checked and repaired.
+    - _Requirements: 22.11_
 
 - [ ] 14. Final checkpoint - Ensure all tests pass
   - Ensure all tests pass, ask the user if questions arise.

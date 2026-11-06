@@ -8,7 +8,9 @@ import type {
 import { describe, expect, it, vi } from "vitest";
 
 import { createApi } from "./app.js";
+import { WorldThemeError, type WorldTheme } from "@dead-reckoning/application";
 import { LocalMissionControlService } from "./mission-control.js";
+import type { SkinImageAddress, SkinImageStore } from "./skin-images.js";
 import {
   UserWorldsError,
   UserWorldsService,
@@ -33,9 +35,9 @@ function world(environmentId: string, role: MemberWorld["role"], name = "Garage"
   return { userId: USER, organizationId: ORG, environmentId, name, description: null, experience: null, role, personal: true };
 }
 
-function snapshot(name: string): WorkspaceSnapshot {
+function snapshot(name: string, theme: unknown = null): WorkspaceSnapshot {
   return {
-    environment: { id: OWNED, name, description: null, experience: null },
+    environment: { id: OWNED, name, description: null, experience: null, timeZone: "UTC", theme, themePrompt: null },
     mates: [],
     devices: [],
     capabilities: [],
@@ -48,19 +50,34 @@ function snapshot(name: string): WorkspaceSnapshot {
 
 function setupHarness(worlds: MemberWorld[] = [world(OWNED, "administrator"), world(SHARED, "observer", "Friend's shed")]) {
   const contexts: VerifiedPrincipalContext[] = [];
+  const draft = {
+    id: "ep-1", localDate: "2026-11-06", dayNumber: 1, status: "draft", title: "Day one", summary: "It began.",
+    postText: "Day one.", videoKey: "org/x/env/y/episodes/2026-11-06/ep-1/episode.mp4", seconds: 31,
+    statusReason: null, updatedAt: "2026-11-07T00:00:00.000Z",
+  };
+  const episodeRepository = {
+    list: vi.fn(async () => [draft]),
+    find: vi.fn(async () => draft),
+    review: vi.fn(async () => ({ ...draft, status: "approved" })),
+  };
+  const media = { videoUrl: vi.fn(async () => "https://signed.example/video") };
+  const launcher = { start: vi.fn(async () => undefined) };
+  let savedTheme: unknown = null;
   const setup: WorldSetupRepository = {
     updateWorld: vi.fn(async () => undefined),
     createMate: vi.fn(async () => "mate-id"),
     addDevice: vi.fn(async () => "device-id"),
     removeDevice: vi.fn(async () => undefined),
     setGrant: vi.fn(async () => undefined),
+    setTheme: vi.fn(async (_environmentId: string, theme: unknown) => { savedTheme = theme; }),
   };
   const runner: TenantTransactionRunner = {
     run: async (context, operation) => {
       contexts.push(context);
       return operation({
-        world: { loadWorkspace: async () => snapshot("Garage") },
+        world: { loadWorkspace: async () => snapshot("Garage", savedTheme) },
         worldSetup: setup,
+        episodes: episodeRepository,
       } as unknown as TenantRepositories);
     },
   };
@@ -73,17 +90,45 @@ function setupHarness(worlds: MemberWorld[] = [world(OWNED, "administrator"), wo
     },
     proposeModel: vi.fn(async () => ({ id: "model-1" })),
   };
-  const users = new UserWorldsService(verifier, directory, runner);
+  const designTheme = vi.fn(async () => ({ theme: { ...THEME, backdrop: null }, imagePrompt: "A balcony garden at dawn" }));
+  const drafts = new Map<string, Uint8Array>();
+  const kept = new Map<string, Uint8Array>();
+  const keyOf = (address: SkinImageAddress) => `${address.organizationId}/${address.environmentId}/${address.imageId}`;
+  const images: SkinImageStore = {
+    putDraft: vi.fn(async (address: SkinImageAddress, jpeg: Uint8Array) => { drafts.set(keyOf(address), jpeg); }),
+    keep: async (address) => {
+      const draft = drafts.get(keyOf(address));
+      if (draft !== undefined) { kept.set(keyOf(address), draft); drafts.delete(keyOf(address)); }
+      return kept.has(keyOf(address));
+    },
+    read: async (address, { includeDraft }) => {
+      const body = kept.get(keyOf(address)) ?? (includeDraft ? drafts.get(keyOf(address)) : undefined);
+      return body === undefined ? null : { body };
+    },
+    remove: vi.fn(async (address: SkinImageAddress) => { kept.delete(keyOf(address)); }),
+  };
+  const paint = vi.fn(async () => new TextEncoder().encode("jpeg-bytes"));
+  const matchPalette = vi.fn(async (theme: WorldTheme) => ({ ...theme, colors: { ...theme.colors, accent: "#8a3a1a" } }));
+  const users = new UserWorldsService(verifier, directory, runner, { media, launcher }, { design: designTheme, paint, matchPalette, images });
   const api = createApi({
     missionControl: new LocalMissionControlService(),
     users,
     publicConfig: { supabaseUrl: "https://example.supabase.co", supabasePublishableKey: "sb_publishable_test" },
     showcaseEnvironmentId: SHARED,
   });
-  return { api, setup, contexts, directory };
+  return { api, setup, contexts, directory, episodeRepository, media, launcher, designTheme, paint, images, drafts, kept };
 }
 
 const auth = { authorization: "Bearer good-token" };
+
+const THEME = {
+  schemaVersion: 2, name: "Terracotta Morning",
+  colors: {
+    background: "#faf0dc", surface: "#fffaf0", field: "#ffffff", text: "#2b1d14", textSoft: "#4a3628", muted: "#5c4636",
+    border: "#c9b49a", rule: "#e6d6bf", accent: "#a8441f", accentText: "#ffffff", positive: "#2f6b2f", caution: "#a3361b",
+  },
+  headingFont: "Fraunces", bodyFont: "Nunito", headingCase: "normal", radius: 10, backdrop: null,
+} as const;
 
 describe("signed-in makers", () => {
   it("serves the public sign-in config and requires a valid session for my worlds", async () => {
@@ -112,7 +157,7 @@ describe("signed-in makers", () => {
   it("reads a member's world under their own role, and hides worlds they don't belong to", async () => {
     const { api, contexts } = setupHarness();
     const owned = await api.inject({ method: "GET", url: `/api/worlds/${OWNED}`, headers: auth });
-    expect(owned.json().world).toEqual({ id: OWNED, role: "administrator", canEdit: true });
+    expect(owned.json().world).toEqual({ id: OWNED, role: "administrator", canEdit: true, themePrompt: null });
     expect(contexts[0]).toMatchObject({
       principalId: USER, principalType: "interactive_user", organizationRole: "administrator",
       environmentIds: [OWNED], operation: "tenant_read",
@@ -170,6 +215,108 @@ describe("signed-in makers", () => {
       manufacturer: "Wyze", model: "Cam v3", connectionType: "vendor_cloud",
       capabilities: [{ name: "camera.still-frame", kind: "read", summary: "Capture a still." }],
     }));
+    await api.close();
+  });
+
+  it("lets members watch episodes and only owners or operators review or make them", async () => {
+    const { api, contexts, episodeRepository, media, launcher } = setupHarness();
+    const listed = await api.inject({ method: "GET", url: `/api/worlds/${OWNED}/episodes`, headers: auth });
+    expect(listed.json().episodes[0]).toMatchObject({ id: "ep-1", status: "draft", hasVideo: true });
+    expect(JSON.stringify(listed.json())).not.toContain("episode.mp4");
+
+    const video = await api.inject({ method: "GET", url: `/api/worlds/${SHARED}/episodes/ep-1/video?download=1`, headers: auth });
+    expect(video.json()).toEqual({ url: "https://signed.example/video", expiresInSeconds: 300 });
+    expect(media.videoUrl).toHaveBeenCalledWith(expect.stringContaining("episode.mp4"), true);
+
+    const viewerApprove = await api.inject({ method: "POST", url: `/api/worlds/${SHARED}/episodes/ep-1/approve`, headers: auth });
+    expect(viewerApprove.statusCode).toBe(403);
+    expect(episodeRepository.review).not.toHaveBeenCalled();
+
+    const approved = await api.inject({ method: "POST", url: `/api/worlds/${OWNED}/episodes/ep-1/approve`, headers: auth });
+    expect(approved.statusCode).toBe(200);
+    expect(episodeRepository.review).toHaveBeenCalledWith(OWNED, "ep-1", "approved");
+    expect(contexts.some((context) => context.operation === "episode_review")).toBe(true);
+
+    const made = await api.inject({
+      method: "POST", url: `/api/worlds/${OWNED}/episodes`, headers: auth, payload: { localDate: "2026-11-05" },
+    });
+    expect(made.statusCode).toBe(202);
+    expect(launcher.start).toHaveBeenCalledWith({ organizationId: ORG, environmentId: OWNED, localDate: "2026-11-05" });
+    await api.close();
+  });
+
+  it("designs a skin with a painted background that only the owner can save", async () => {
+    const { api, setup, designTheme, paint, drafts, kept } = setupHarness();
+    const design = async () => (await api.inject({
+      method: "POST", url: `/api/worlds/${OWNED}/theme/design`, headers: auth, payload: { prompt: "Sunny balcony garden" },
+    })).json().theme;
+    const designed = await design();
+    expect(designed.name).toBe("Terracotta Morning");
+    expect(designed.colors.accent).toBe("#8a3a1a");
+    expect(designTheme).toHaveBeenCalledWith({ prompt: "Sunny balcony garden", worldName: "Garage", worldDescription: "" });
+    expect(paint).toHaveBeenCalledWith("A balcony garden at dawn");
+    expect(designed.backdropUrl).toBe(`/api/worlds/${OWNED}/skin/${designed.backdrop.imageId}.jpg`);
+    expect(drafts.size).toBe(1);
+    expect(setup.setTheme).not.toHaveBeenCalled();
+
+    // The picture is for signed-in members; the preview draft for the owner.
+    expect((await api.inject({ method: "GET", url: designed.backdropUrl })).statusCode).toBe(401);
+    const picture = await api.inject({ method: "GET", url: designed.backdropUrl, headers: auth });
+    expect(picture.statusCode).toBe(200);
+    expect(picture.headers["content-type"]).toBe("image/jpeg");
+    expect(picture.headers["cache-control"]).toBe("private, max-age=86400");
+    expect(picture.body).toBe("jpeg-bytes");
+    expect((await api.inject({ method: "GET", url: `/api/worlds/${OWNED}/skin/..%2Fsecret.jpg`, headers: auth })).statusCode).toBe(404);
+
+    const viewer = await api.inject({ method: "POST", url: `/api/worlds/${SHARED}/theme/design`, headers: auth, payload: { prompt: "x" } });
+    expect(viewer.statusCode).toBe(403);
+
+    const unsafe = await api.inject({
+      method: "PUT", url: `/api/worlds/${OWNED}/theme`, headers: auth,
+      payload: { theme: { ...THEME, headingFont: "x\"); background: url(javascript:alert(1)" } },
+    });
+    expect(unsafe.statusCode).toBe(400);
+    const borrowed = await api.inject({
+      method: "PUT", url: `/api/worlds/${OWNED}/theme`, headers: auth,
+      payload: { theme: { ...THEME, backdrop: { imageId: "0b5a8c1e-2d3f-4a6b-9c8d-7e6f5a4b3c2d" } } },
+    });
+    expect(borrowed.statusCode).toBe(400);
+    expect(setup.setTheme).not.toHaveBeenCalled();
+
+    // Saving keeps the draft with the world's media.
+    const save = (theme: unknown) => api.inject({
+      method: "PUT", url: `/api/worlds/${OWNED}/theme`, headers: auth, payload: { theme, prompt: "Sunny balcony garden" },
+    });
+    expect((await save(designed)).statusCode).toBe(200);
+    const storedTheme = { ...designed };
+    delete storedTheme.backdropUrl;
+    expect(setup.setTheme).toHaveBeenCalledWith(OWNED, storedTheme, "Sunny balcony garden");
+    expect(drafts.size).toBe(0);
+    expect([...kept.keys()]).toEqual([`${ORG}/${OWNED}/${designed.backdrop.imageId}`]);
+
+    // A new design that is saved replaces the old picture; one left unsaved stays a draft.
+    const second = await design();
+    await design();
+    expect((await save(second)).statusCode).toBe(200);
+    expect([...kept.keys()]).toEqual([`${ORG}/${OWNED}/${second.backdrop.imageId}`]);
+    expect(drafts.size).toBe(1);
+
+    const reset = await api.inject({ method: "DELETE", url: `/api/worlds/${OWNED}/theme`, headers: auth });
+    expect(reset.statusCode).toBe(200);
+    expect(setup.setTheme).toHaveBeenLastCalledWith(OWNED, null, null);
+    expect(kept.size).toBe(0);
+    await api.close();
+  });
+
+  it("keeps the palette and fonts when the picture can't be painted", async () => {
+    const { api, paint } = setupHarness();
+    paint.mockRejectedValueOnce(new WorldThemeError("The image designer wouldn't paint that one. Try describing the scene differently."));
+    const preview = await api.inject({
+      method: "POST", url: `/api/worlds/${OWNED}/theme/design`, headers: auth, payload: { prompt: "Sunny balcony garden" },
+    });
+    expect(preview.statusCode).toBe(200);
+    expect(preview.json().theme.backdrop).toBeNull();
+    expect(preview.json().notice).toContain("wouldn't paint");
     await api.close();
   });
 });
