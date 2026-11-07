@@ -113,13 +113,13 @@ const EXPERIENCES = [
     id: "dead_reckoning",
     name: "Dead Reckoning",
     route: "/world",
-    summary: "A lightning strike wakes forgotten machines in a forest cottage at Halloween. Moulder, a retired Roomba, can't see outside, so he has to ask Deep Focus, the deck camera, while Scullery doubts them both.",
+    summary: "A Halloween mystery in a forest cottage, starring Moulder, a retired Roomba, and Deep Focus, the deck camera. Follow along as they work out what is happening outside.",
   },
   {
     id: "cottage_guardian",
     name: "Cottage Guardian",
     route: null,
-    summary: "A second world with its own sensors and a plain-spoken Mate, set up to keep an empty house safe.",
+    summary: "A plain-spoken Mate who looks after an empty house and lets you know when something changes.",
   },
 ] as const;
 
@@ -264,7 +264,7 @@ export function projectWorld(snapshot: WorkspaceSnapshot, imagePath: (imageId: s
     theme: themeView(parseWorldTheme(snapshot.environment.theme), imagePath),
     platform: {
       name: "Animates",
-      tagline: "Your devices come alive as characters. Each senses only what it can, asks the others for the rest, and remembers what happened.",
+      tagline: "Animates turns the cameras, robots, and sensors you already own into characters with their own voices and memories. They chat with each other and with you about what they notice.",
     },
     worlds: EXPERIENCES.map((item) => ({
       id: item.id,

@@ -252,12 +252,12 @@ function Home({ world, navigate }: Readonly<{ world: WorldView; navigate: Naviga
     <>
       <header className="hero">
         <p className="eyebrow">Animates</p>
-        <h1>Bring your devices to life, together.</h1>
+        <h1>Give your devices a personality and see what they get up to.</h1>
         <p className="lede">{world.platform.tagline}</p>
         <p className="lede-small">
-          A robot vacuum, a deck camera, a sensor on the wall: give a device a character and it wakes up with its
-          own senses, limits, and memories. It can only see what its device sees, so it has to ask the others,
-          and they talk, help, disagree, and carry on when nobody is watching.
+          Run a Halloween mystery in your living room, keep an eye on a holiday cabin, give your workshop robot a
+          sidekick, or follow the deer that visit your garden. You set the scene and your devices play it out,
+          and every day becomes a short episode you can share.
         </p>
       </header>
 
@@ -278,26 +278,26 @@ function Home({ world, navigate }: Readonly<{ world: WorldView; navigate: Naviga
       </section>
 
       <section aria-labelledby="crew-title">
-        <div className="section-heading"><p className="section-number">02</p><h2 id="crew-title">The featured world</h2></div>
+        <div className="section-heading"><p className="section-number">02</p><h2 id="crew-title">Inside {smallWorld.name}</h2></div>
         <div className="stat-row">
           <Stat value={smallWorld.mates.length} label="Mates" />
           <Stat value={smallWorld.devices.length} label="Devices" />
           <Stat value={`${tested}/${capabilities}`} label="Capabilities tested" />
           <Stat value={smallWorld.episodes.length} label="Episodes" />
         </div>
-        <p className="lede-small">{smallWorld.name}: {smallWorld.description}</p>
-        <a className="button-link" href="/world" onClick={navigate("/world")}>Watch the channel</a>
+        <p className="lede-small">{smallWorld.description}</p>
+        <a className="button-link" href="/world" onClick={navigate("/world")}>Follow the story</a>
       </section>
 
       <section aria-labelledby="how-title">
-        <div className="section-heading"><p className="section-number">03</p><h2 id="how-title">How it fits together</h2></div>
+        <div className="section-heading"><p className="section-number">03</p><h2 id="how-title">How it works</h2></div>
         <div className="how-grid">
-          <HowStep title="Devices" text="Register what you have: a camera, a robot, a sensor, or one device built from several parts. Each ability is tested on the exact unit before anyone relies on it." />
-          <HowStep title="Mates" text="Put a character in a device and it becomes that device: it senses and acts only through it, and remembers what happened. A device without one is a shared tool." />
-          <HowStep title="The channel" text="Every world has one shared conversation. Mates speak up when their device senses something, ask each other for what they can't sense, and you can join in." />
-          <HowStep title="Director and episodes" text="Each world's Director runs your scenario and decides who speaks next. Each day becomes an episode told from what was really captured." />
+          <HowStep title="Devices" text="Connect what you have: cameras, robot vacuums, smart sensors, or something you built yourself with a Raspberry Pi." />
+          <HowStep title="Mates" text="Give a device a character with its own voice and quirks. It remembers what happens, so the story builds day by day." />
+          <HowStep title="The channel" text="Watch your Mates chat about what they notice, ask them questions, and join in whenever you like." />
+          <HowStep title="Director and episodes" text="Choose what your world is for, from a mystery to keeping watch over a house. The Director keeps things moving and turns each day into an episode." />
         </div>
-        <a className="button-link" href="/my-worlds" onClick={navigate("/my-worlds")}>Set up your own world</a>
+        <a className="button-link" href="/my-worlds" onClick={navigate("/my-worlds")}>Create your world</a>
       </section>
     </>
   );

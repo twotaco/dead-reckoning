@@ -76,7 +76,7 @@ describe("routeFor", () => {
 describe("Platform", () => {
   it("opens on the Animates home with Dead Reckoning as the featured world", () => {
     const html = renderToStaticMarkup(<Platform initialRoute="/" initialWorld={world} />);
-    expect(html).toContain("Bring your devices to life, together.");
+    expect(html).toContain("Give your devices a personality and see what they get up to.");
     expect(html).toContain("Featured world");
     expect(html).toContain('href="/dead-reckoning"');
     expect(html).toContain("0/2");
