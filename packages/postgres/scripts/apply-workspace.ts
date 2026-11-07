@@ -158,7 +158,7 @@ try {
           kind = EXCLUDED.kind, status = EXCLUDED.status,
           behavior_checked = EXCLUDED.behavior_checked, observed_result = EXCLUDED.observed_result,
           limitations = EXCLUDED.limitations, evidence_time = EXCLUDED.evidence_time,
-          updated_at = now()
+          removed_at = NULL, updated_at = now()
       `, [
         org, env, providerId, definition.name, definition.kind,
         toStatus(finding?.status),

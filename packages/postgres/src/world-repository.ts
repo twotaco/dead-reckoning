@@ -128,7 +128,7 @@ export class PgWorldRepository implements WorldRepository {
         FROM app.provider_capability AS c
         JOIN app.provider AS p
           ON p.id = c.provider_id AND p.organization_id = c.organization_id AND p.environment_id = c.environment_id
-        WHERE c.organization_id = $1 AND c.environment_id = $2 AND p.removed_at IS NULL
+        WHERE c.organization_id = $1 AND c.environment_id = $2 AND p.removed_at IS NULL AND c.removed_at IS NULL
         ORDER BY c.provider_id, c.name
       `, scope);
     const registry = await this.client.query<Row>(`

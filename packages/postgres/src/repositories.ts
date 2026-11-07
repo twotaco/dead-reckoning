@@ -827,6 +827,7 @@ class PgActionProposalRepository implements ActionProposalRepository {
         AND environment_id = $2
         AND provider_id = $3
         AND id = $4
+        AND removed_at IS NULL
     `, [this.context.organizationId, investigationRow.environment_id, input.providerId, input.capabilityId]);
     const capabilityRow = capability.rows[0];
     if (capabilityRow === undefined) {

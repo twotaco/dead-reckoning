@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { SkinDesigner, type MemberWorldView } from "./MakerPages.js";
+import { DeviceForm, SkinDesigner, WorldSetup, type MemberWorldView } from "./MakerPages.js";
 import { Platform, routeFor, type WorldView } from "./Platform.js";
 
 const world: WorldView = {
@@ -156,5 +156,38 @@ describe("Platform", () => {
     expect(html).toContain("Foggy Hill");
     for (const label of ["Save this skin", "Regenerate", "Cancel"]) expect(html).toContain(label);
     expect(renderToStaticMarkup(<SkinDesigner {...props} preview={undefined} />)).not.toContain("skin-preview-bar");
+  });
+
+  it("manages devices and Mates in one list, with the Mates still waiting for a device", () => {
+    const member: MemberWorldView = {
+      ...world,
+      smallWorld: {
+        ...world.smallWorld,
+        mates: [...world.smallWorld.mates, { id: "m9", name: "Gizmo", identitySummary: "Waiting.", traits: [], bodyDeviceId: null }],
+      },
+      world: { id: "w1", role: "administrator", canEdit: true, canSpeak: true, themePrompt: null, scenario: "", heartbeatMinutes: null },
+    };
+    const html = renderToStaticMarkup(<WorldSetup view={member} change={async () => true} />);
+    expect(html).toContain("Devices and Mates");
+    expect(html).toContain("This is <strong>Deep Focus</strong>");
+    for (const label of ["Edit Deep Focus", "Take Deep Focus out", "Add a device", "Waiting for a device", "Edit Gizmo"]) {
+      expect(html).toContain(label);
+    }
+    expect(html).not.toContain("Register a device");
+  });
+
+  it("shows a device's further parts as chips and offers only parts not already chosen", () => {
+    const registry = [
+      ...world.registry,
+      { ...world.registry[0]!, id: "pi", manufacturer: "Raspberry Pi", model: "Zero W" },
+      { ...world.registry[0]!, id: "roomba", manufacturer: "iRobot", model: "Roomba 960" },
+    ];
+    const html = renderToStaticMarkup(<DeviceForm id="d" registry={registry}
+      initial={{ model: "roomba", parts: ["pi"], alias: "Bench robot", placement: "" }}
+      submitLabel="Save device" onSubmit={async () => true} onCancel={() => undefined} />);
+    expect(html).toContain('aria-label="Take off Raspberry Pi Zero W"');
+    expect(html).toContain('<option value="TP-Link Tapo C520WS">');
+    expect(html).not.toContain('<option value="Raspberry Pi Zero W">');
+    expect(html).not.toContain('<option value="iRobot Roomba 960">');
   });
 });

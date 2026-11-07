@@ -261,7 +261,7 @@ export class PgChannelRepository implements ChannelRepository {
         WHERE d.provider_id = c.provider_id AND item->>'name' = c.name
         LIMIT 1
       ) AS found ON true
-      WHERE c.organization_id = $1 AND c.environment_id = $2 AND c.provider_id = $3
+      WHERE c.organization_id = $1 AND c.environment_id = $2 AND c.provider_id = $3 AND c.removed_at IS NULL
       ORDER BY c.name
     `, [this.context.organizationId, environmentId, providerId]);
     return result.rows.map((row) => {

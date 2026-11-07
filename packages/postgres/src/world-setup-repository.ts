@@ -22,6 +22,8 @@ export type NewMateInput = Readonly<{
   providerId?: string | null;
 }>;
 
+export type MateEdit = Readonly<{ name: string; identitySummary: string; traits: readonly string[] }>;
+
 export type NewDeviceInput = Readonly<{
   alias: string;
   /** Registry slug, or the model id when a model has no slug. */
@@ -41,7 +43,11 @@ export interface WorldSetupRepository {
   createMate(environmentId: string, input: NewMateInput): Promise<string>;
   /** Puts a Mate in a device, or takes it out with null. A device holds at most one Mate. */
   setMateBody(environmentId: string, mateId: string, providerId: string | null): Promise<void>;
+  /** Changes a Mate's name and personality; its memories and Body stay. */
+  updateMate(environmentId: string, mateId: string, input: MateEdit): Promise<void>;
   addDevice(environmentId: string, input: NewDeviceInput): Promise<string>;
+  /** Renames, moves, or changes what a device is built from. */
+  updateDevice(environmentId: string, providerId: string, input: NewDeviceInput): Promise<void>;
   /** Removes a device from the world; its Mate, if any, stays without a Body. */
   removeDevice(environmentId: string, providerId: string): Promise<void>;
   /** The Director's Scenario and Heartbeat interval (minutes; null for none). */
@@ -135,16 +141,29 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
     }
   }
 
+  async updateMate(environmentId: string, mateId: string, input: MateEdit): Promise<void> {
+    this.#assertScope(environmentId);
+    if (!isUuid(mateId)) throw new WorldSetupError("not_found", "Mate not found.");
+    const name = text(input.name, "Mate name", 1, 40);
+    const identitySummary = text(input.identitySummary, "Who they are", 1, 300);
+    const traits = (Array.isArray(input.traits) ? input.traits : [])
+      .map((trait) => text(trait, "Trait", 1, 30)).slice(0, 6);
+    const result = await this.#query(`
+      UPDATE app.mate
+      SET display_name = $4,
+          profile = profile || jsonb_build_object('displayName', $4::text, 'identitySummary', $5::text, 'personalityTraits', $6::jsonb),
+          version = version + 1, updated_at = now()
+      WHERE organization_id = $1 AND environment_id = $2 AND id = $3
+    `, [this.context.organizationId, environmentId, mateId, name, identitySummary, JSON.stringify(traits)],
+    "This world already has a Mate with that name.");
+    if (result.rowCount !== 1) throw new WorldSetupError("not_found", "Mate not found.");
+  }
+
   async addDevice(environmentId: string, input: NewDeviceInput): Promise<string> {
     this.#assertScope(environmentId);
     const alias = text(input.alias, "Device name", 1, 60);
     const placement = input.placement === undefined ? "" : text(input.placement, "Placement", 0, 120);
-    const modelRow = await this.#model(text(input.model, "Device model", 1, 80));
-    const parts: Row[] = [];
-    for (const part of (Array.isArray(input.parts) ? input.parts : []).slice(0, 6)) {
-      const partRow = await this.#model(text(part, "Part", 1, 80));
-      if (partRow.id !== modelRow.id && !parts.some((known) => known.id === partRow.id)) parts.push(partRow);
-    }
+    const { model, parts } = await this.#modelAndParts(input);
 
     const org = this.context.organizationId;
     // A new device is not connected until a gateway reports from it.
@@ -157,22 +176,74 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
     await this.#query(`
       INSERT INTO app.installed_device (provider_id, organization_id, environment_id, device_model_id)
       VALUES ($1, $2, $3, $4)
-    `, [providerId, org, environmentId, modelRow.id]);
+    `, [providerId, org, environmentId, model.id]);
+    await this.#setParts(environmentId, providerId, model, parts);
+    return providerId;
+  }
+
+  async updateDevice(environmentId: string, providerId: string, input: NewDeviceInput): Promise<void> {
+    this.#assertScope(environmentId);
+    if (!isUuid(providerId)) throw new WorldSetupError("not_found", "Device not found.");
+    const alias = text(input.alias, "Device name", 1, 60);
+    const placement = input.placement === undefined ? "" : text(input.placement, "Placement", 0, 120);
+    const { model, parts } = await this.#modelAndParts(input);
+    const org = this.context.organizationId;
+    const result = await this.#query(`
+      UPDATE app.provider SET display_alias = $4, placement = $5, version = version + 1, updated_at = now()
+      WHERE organization_id = $1 AND environment_id = $2 AND id = $3 AND kind = 'installed_device' AND removed_at IS NULL
+    `, [org, environmentId, providerId, alias, placement || null], "A device in this world already has that name.");
+    if (result.rowCount !== 1) throw new WorldSetupError("not_found", "Device not found.");
+    await this.#query(`
+      UPDATE app.installed_device SET device_model_id = $4
+      WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3 AND device_model_id <> $4
+    `, [org, environmentId, providerId, model.id]);
+    await this.#query(`
+      DELETE FROM app.installed_device_part WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3
+    `, [org, environmentId, providerId]);
+    await this.#setParts(environmentId, providerId, model, parts);
+  }
+
+  async #modelAndParts(input: NewDeviceInput): Promise<Readonly<{ model: Row; parts: Row[] }>> {
+    const model = await this.#model(text(input.model, "Device model", 1, 80));
+    const parts: Row[] = [];
+    for (const part of (Array.isArray(input.parts) ? input.parts : []).slice(0, 6)) {
+      const partRow = await this.#model(text(part, "Part", 1, 80));
+      if (partRow.id !== model.id && !parts.some((known) => known.id === partRow.id)) parts.push(partRow);
+    }
+    return { model, parts };
+  }
+
+  /**
+   * Records a device's further parts and makes its capabilities those of all
+   * its parts. A capability whose part was taken off is marked removed; one
+   * that comes back starts unverified, since it is a different part now.
+   */
+  async #setParts(environmentId: string, providerId: string, model: Row, parts: readonly Row[]): Promise<void> {
+    const org = this.context.organizationId;
     for (const part of parts) {
       await this.#query(`
         INSERT INTO app.installed_device_part (organization_id, environment_id, provider_id, device_model_id)
         VALUES ($1, $2, $3, $4)
       `, [org, environmentId, providerId, part.id]);
     }
-    // The device can do what all of its parts can do.
-    for (const definition of [modelRow, ...parts].flatMap(capabilityDefinitions)) {
+    const definitions = [model, ...parts].flatMap(capabilityDefinitions);
+    for (const definition of definitions) {
       await this.#query(`
         INSERT INTO app.provider_capability (organization_id, environment_id, provider_id, name, kind, status)
         VALUES ($1, $2, $3, $4, $5, 'unverified')
-        ON CONFLICT (organization_id, environment_id, provider_id, name) DO NOTHING
+        ON CONFLICT (organization_id, environment_id, provider_id, name) DO UPDATE SET
+          status = CASE WHEN app.provider_capability.removed_at IS NULL THEN app.provider_capability.status ELSE 'unverified' END,
+          behavior_checked = CASE WHEN app.provider_capability.removed_at IS NULL THEN app.provider_capability.behavior_checked END,
+          observed_result = CASE WHEN app.provider_capability.removed_at IS NULL THEN app.provider_capability.observed_result END,
+          evidence_time = CASE WHEN app.provider_capability.removed_at IS NULL THEN app.provider_capability.evidence_time END,
+          kind = EXCLUDED.kind, removed_at = NULL, updated_at = now()
       `, [org, environmentId, providerId, definition.name, definition.kind]);
     }
-    return providerId;
+    await this.#query(`
+      UPDATE app.provider_capability SET removed_at = now(), updated_at = now()
+      WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3 AND removed_at IS NULL
+        AND NOT (name = ANY($4::text[]))
+    `, [org, environmentId, providerId, definitions.map((definition) => definition.name)]);
   }
 
   async #model(key: string): Promise<Row> {

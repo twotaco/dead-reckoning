@@ -361,12 +361,23 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
   - [ ] 17.6 One World page for every World
     - Merge `/dead-reckoning`, `/world`, and `/my-worlds/:id` into one World page at `/worlds/:id`: the Channel at the center with fact cards and attributed Mate speech, the Mates and devices beside it, members speaking in the Channel, episodes, approvals, and owner setup. `/world` opens the Dead Reckoning World.
     - _Requirements: 8.5-8.7, 9.1, 9.12, 22.2, 22.4, 22.5, 22.8, 22.10_
-  - [ ] 17.7 Two-step device setup
-    - Replace the "Who can use what" grid: register a device by choosing its parts from the registry, then put a Mate in it (the AI drafts a name and personality from the device and its placement, for the owner to edit) or leave it as a Shared Tool. Triggers come on with registry defaults; adjustments, the Scenario, and the Heartbeat sit under the World's settings.
-    - _Requirements: 22.2, 22.6, 22.13, 22.14_
+  - [-] 17.7 One list for devices and Mates
+    - Replace the separate "Register a device" and "Put a Mate in a device" sections with one list of the World's devices. Each card shows the device's parts and place, its Mate or that it is a Shared Tool, each capability's status and latest reading, and Edit, Give it a character / Edit / Take out, and Remove. Mates without a device sit in a "Waiting for a device" strip.
+    - Add editing: a device's name, placement, and parts, and a Mate's name and personality. Replace the parts checkboxes with an "Add a part" search that shows chosen parts as removable chips.
+    - The AI-drafted Mate name and personality from the device and its placement are still to come.
+    - Done: `WorldSetup` in `MakerPages.tsx` is one list of device cards with editing, and a "Waiting for a device" list; `PATCH /api/worlds/:id/devices/:deviceId` and `PATCH /api/worlds/:id/mates/:mateId`; migration `1762100000014_device_editing.sql` marks a removed part's capabilities removed, and a part put back starts unverified. Verified on a fresh local PostgreSQL with `apps/api/scripts/live-owned-world-check.ts`. Remaining: the AI-drafted Mate.
+    - _Requirements: 22.2, 22.6, 22.13-22.15_
   - [ ] 17.8 Add External Sources to the registry and Worlds
     - Let the registry describe External Source types reached as an HTTP API (pushed alerts become cards in the Channel) or an MCP server (a Mate looks something up), and let an owner add one to a World. Builds on task 12.1.
     - _Requirements: 19.2, 19.10, 20.2, 22.12_
+  - [ ] 17.9 Check now and Try it
+    - Add `device_check` and `POST /api/worlds/:id/devices/:deviceId/checks`. Check now asks the gateway for a fresh reading; Try it creates an Action Record for the registry's test action, approved by the press for one execution, and runs through tasks 7.3 and 7.4. Show the result on the device card; a pass marks the capability Available with its evidence, and a failure records why.
+    - Start with the smart light through Home Assistant, the deck camera's frame, and the Roomba's telemetry, then the Roomba's start-and-stop once task 7.4 is in place. No unlock is ever offered.
+    - _Requirements: 2.1-2.4, 2.8, 6.4-6.6, 22.16_
+  - [ ] 17.10 Controllers report their parts
+    - Add `controller_pairing` and `device_inventory`, pairing with a one-time code, and a gateway token bound to one device. Write the Animates device agent: it checks what is attached using recognition rules from the registry and posts the inventory with each check's result. The owner confirms the parts on the device card; unknown parts open a prefilled registry proposal.
+    - For Moulder's Pi Zero W, which current Node.js does not support, either write the agent in Python or let the iMac gateway reach the Pi and report for it; decide once the Pi's connection to the Roomba is confirmed.
+    - _Requirements: 19.10, 22.9, 22.17_
 
 - [ ] 14. Final checkpoint - Ensure all tests pass
   - Ensure all tests pass, ask the user if questions arise.

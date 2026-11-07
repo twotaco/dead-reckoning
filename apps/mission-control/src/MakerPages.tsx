@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 
-import { Skinned, SmallWorld, WORLD_REFRESH_MS, type Route, type WorldView } from "./Platform.js";
+import {
+  formatWhen, Skinned, SmallWorld, STATUS_LABELS, WORLD_REFRESH_MS, type DeviceModel, type Route, type WorldView,
+} from "./Platform.js";
 import { useBackdrop, type WorldTheme } from "./skin.js";
 import { EpisodeReview } from "./Episodes.js";
 import { apiRequest, sendSignInLink, type SessionState } from "./session.js";
@@ -448,52 +450,219 @@ function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldView; ch
 type MateDraft = { name: string; identitySummary: string; traits: string };
 const EMPTY_MATE: MateDraft = { name: "", identitySummary: "", traits: "" };
 
-function mateBody(draft: MateDraft, deviceId: string | null) {
+type Mate = MemberWorldView["smallWorld"]["mates"][number];
+type Device = MemberWorldView["smallWorld"]["devices"][number];
+type DeviceDraft = { model: string; parts: string[]; alias: string; placement: string };
+
+function mateBody(draft: MateDraft) {
   return {
     name: draft.name,
     identitySummary: draft.identitySummary,
     traits: draft.traits.split(",").map((trait) => trait.trim()).filter(Boolean),
-    deviceId,
   };
 }
 
+const modelName = (model: Pick<DeviceModel, "manufacturer" | "model">) => `${model.manufacturer} ${model.model}`;
+
+/** A Mate's name and personality, for a new Mate or an edit. */
+function MateForm({ id, initial, submitLabel, onSubmit, onCancel }: Readonly<{
+  id: string;
+  initial: MateDraft;
+  submitLabel: string;
+  onSubmit: (draft: MateDraft) => Promise<boolean>;
+  onCancel: () => void;
+}>) {
+  const [mate, setMate] = useState<MateDraft>(initial);
+  return (
+    <form className="setup-form inline-form" onSubmit={async (event) => {
+      event.preventDefault();
+      if (await onSubmit(mate)) onCancel();
+    }}>
+      <label htmlFor={`${id}-name`}>Name</label>
+      <input id={`${id}-name`} required maxLength={40} value={mate.name}
+        onChange={(event) => setMate({ ...mate, name: event.target.value })} />
+      <label htmlFor={`${id}-identity`}>Who they are</label>
+      <textarea id={`${id}-identity`} required maxLength={300} value={mate.identitySummary}
+        placeholder="A fussy perfectionist who watches the printer and narrates every layer."
+        onChange={(event) => setMate({ ...mate, identitySummary: event.target.value })} />
+      <label htmlFor={`${id}-traits`}>Traits, separated by commas</label>
+      <input id={`${id}-traits`} value={mate.traits} placeholder="meticulous, dramatic"
+        onChange={(event) => setMate({ ...mate, traits: event.target.value })} />
+      <div className="form-buttons">
+        <button type="submit">{submitLabel}</button>
+        <button type="button" className="secondary" onClick={onCancel}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+/** What a device is: its main registry model, its further parts as removable chips, its name and place. */
+export function DeviceForm({ id, registry, initial, submitLabel, onSubmit, onCancel, extra }: Readonly<{
+  id: string;
+  registry: readonly DeviceModel[];
+  initial: DeviceDraft;
+  submitLabel: string;
+  onSubmit: (draft: DeviceDraft) => Promise<boolean>;
+  onCancel: () => void;
+  extra?: ReactNode;
+}>) {
+  const [device, setDevice] = useState<DeviceDraft>(initial);
+  const [search, setSearch] = useState("");
+  const byId = new Map(registry.map((model) => [model.id, model]));
+  const addable = registry.filter((model) => model.id !== device.model && !device.parts.includes(model.id));
+  const addPart = (value: string) => {
+    const match = addable.find((model) => modelName(model).toLowerCase() === value.trim().toLowerCase());
+    setSearch(match ? "" : value);
+    if (match) setDevice({ ...device, parts: [...device.parts, match.id] });
+  };
+  return (
+    <form className="setup-form inline-form" onSubmit={async (event) => {
+      event.preventDefault();
+      if (await onSubmit(device)) onCancel();
+    }}>
+      <label htmlFor={`${id}-model`}>What it is</label>
+      <select id={`${id}-model`} value={device.model}
+        onChange={(event) => setDevice({ ...device, model: event.target.value, parts: device.parts.filter((part) => part !== event.target.value) })}>
+        {registry.map((model) => <option key={model.id} value={model.id}>{modelName(model)}</option>)}
+      </select>
+      <label htmlFor={`${id}-part`}>Other parts it is built from</label>
+      {device.parts.length > 0 && (
+        <ul className="part-chips">
+          {device.parts.map((part) => (
+            <li key={part}>
+              {byId.has(part) ? modelName(byId.get(part)!) : "Unknown part"}
+              <button type="button" aria-label={`Take off ${byId.has(part) ? modelName(byId.get(part)!) : "this part"}`}
+                onClick={() => setDevice({ ...device, parts: device.parts.filter((item) => item !== part) })}>×</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <input id={`${id}-part`} list={`${id}-part-options`} value={search} autoComplete="off"
+        placeholder="Add a part, such as a Raspberry Pi riding on a robot"
+        onChange={(event) => addPart(event.target.value)} />
+      <datalist id={`${id}-part-options`}>
+        {addable.map((model) => <option key={model.id} value={modelName(model)} />)}
+      </datalist>
+      <label htmlFor={`${id}-alias`}>Name in this world</label>
+      <input id={`${id}-alias`} required maxLength={60} value={device.alias} placeholder="Bench robot"
+        onChange={(event) => setDevice({ ...device, alias: event.target.value })} />
+      <label htmlFor={`${id}-placement`}>Where it is</label>
+      <input id={`${id}-placement`} maxLength={120} value={device.placement} placeholder="On the workbench"
+        onChange={(event) => setDevice({ ...device, placement: event.target.value })} />
+      <div className="form-buttons">
+        <button type="submit">{submitLabel}</button>
+        <button type="button" className="secondary" onClick={onCancel}>Cancel</button>
+        {extra}
+      </div>
+    </form>
+  );
+}
+
+const draftOfMate = (mate: Mate): MateDraft =>
+  ({ name: mate.name, identitySummary: mate.identitySummary, traits: mate.traits.join(", ") });
+
+/** One device in setup: what it is, its Mate or that it is a shared tool, its abilities, and its controls. */
+function DeviceCard({ device, mate, waiting, registry, change }: Readonly<{
+  device: Device;
+  mate: Mate | undefined;
+  waiting: readonly Mate[];
+  registry: readonly DeviceModel[];
+  change: Change;
+}>) {
+  const [mode, setMode] = useState<"view" | "edit" | "new-mate" | "edit-mate">("view");
+  const close = () => setMode("view");
+  const built = [device.model, ...device.parts].map(modelName).join(" + ");
+  return (
+    <li className="device-row">
+      {mode === "edit" ? (
+        <DeviceForm
+          id={`edit-${device.id}`}
+          registry={registry}
+          initial={{ model: device.model.id, parts: device.parts.map((part) => part.id), alias: device.alias, placement: device.placement }}
+          submitLabel="Save device"
+          onSubmit={(draft) => change(`/devices/${device.id}`, "PATCH", draft)}
+          onCancel={close}
+          extra={(
+            <button type="button" className="danger" onClick={() => {
+              if (window.confirm(`Remove ${device.alias}?${mate ? ` ${mate.name} will stay in this world without a device.` : ""}`)) {
+                void change(`/devices/${device.id}`, "DELETE");
+              }
+            }}>Remove device</button>
+          )}
+        />
+      ) : (
+        <div className="device-row-head">
+          <div>
+            <h4>{device.alias}</h4>
+            <p className="muted">{built}{device.placement ? ` · ${device.placement}` : ""}</p>
+          </div>
+          <button type="button" className="link-button" onClick={() => setMode("edit")}>Edit</button>
+        </div>
+      )}
+
+      {mode === "new-mate" ? (
+        <MateForm id={`new-mate-${device.id}`} initial={EMPTY_MATE} submitLabel={`Make it ${device.alias}`}
+          onSubmit={(draft) => change("/mates", "POST", { ...mateBody(draft), deviceId: device.id })} onCancel={close} />
+      ) : mode === "edit-mate" && mate ? (
+        <MateForm id={`edit-mate-${mate.id}`} initial={draftOfMate(mate)} submitLabel="Save Mate"
+          onSubmit={(draft) => change(`/mates/${mate.id}`, "PATCH", mateBody(draft))} onCancel={close} />
+      ) : mate ? (
+        <div className="device-mate">
+          <p>This is <strong>{mate.name}</strong>. <span className="muted">{mate.identitySummary}</span></p>
+          <div className="row-actions">
+            <button type="button" className="link-button" onClick={() => setMode("edit-mate")}>Edit {mate.name}</button>
+            <button type="button" className="link-button"
+              onClick={() => { void change(`/mates/${mate.id}/body`, "PUT", { deviceId: null }); }}>Take {mate.name} out</button>
+          </div>
+        </div>
+      ) : (
+        <div className="device-mate">
+          <p className="muted">Shared tool. Every Mate in this world can read it.</p>
+          <div className="row-actions">
+            <button type="button" className="small-button" onClick={() => setMode("new-mate")}>Give it a character</button>
+            {waiting.length > 0 && (
+              <select aria-label={`Move a waiting Mate into ${device.alias}`} value=""
+                onChange={(event) => {
+                  if (event.target.value) void change(`/mates/${event.target.value}/body`, "PUT", { deviceId: device.id });
+                }}>
+                <option value="">Or move in a waiting Mate…</option>
+                {waiting.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+            )}
+          </div>
+        </div>
+      )}
+
+      {device.capabilities.length > 0 && (
+        <ul className="device-abilities" aria-label={`What ${device.alias} can do`}>
+          {device.capabilities.map((capability) => (
+            <li key={capability.name}>
+              <span>{capability.kind === "action" ? "Can " : "Senses "}{capability.summary.charAt(0).toLowerCase() + capability.summary.slice(1)}</span>
+              <span className={`cap-status cap-${capability.status}`}>{STATUS_LABELS[capability.status]}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="muted device-reported">
+        {device.lastReportedAt === null ? "Has not reported yet." : `Last reported ${formatWhen(device.lastReportedAt)}.`}
+      </p>
+    </li>
+  );
+}
+
 /**
- * Owner setup in two steps: register a device (choosing its parts from the
- * registry), then put a Mate in it or leave it as a shared tool.
+ * Owner setup: the World's details and Director, then one list of its
+ * devices, each with its Mate or as a shared tool, and the Mates waiting
+ * for a device.
  */
 export function WorldSetup({ view, change, error }: Readonly<{ view: MemberWorldView; change: Change; error?: string | undefined }>) {
   const { smallWorld } = view;
   const [details, setDetails] = useState({ name: smallWorld.name, description: smallWorld.description });
-  const [device, setDevice] = useState({ model: view.registry[0]?.id ?? "", parts: [] as string[], alias: "", placement: "" });
-  const [newMateFor, setNewMateFor] = useState<string | null>();
-  const [mate, setMate] = useState<MateDraft>(EMPTY_MATE);
+  const [adding, setAdding] = useState<"device" | "mate" | null>(null);
+  const [editingMate, setEditingMate] = useState<string | null>(null);
   const waiting = smallWorld.mates.filter((item) => item.bodyDeviceId === null);
-  const mateNames = new Map(smallWorld.mates.map((item) => [item.id, item.name]));
-
-  const mateForm = (deviceId: string | null) => (
-    <form className="setup-form mate-form" onSubmit={async (event) => {
-      event.preventDefault();
-      if (await change("/mates", "POST", mateBody(mate, deviceId))) {
-        setMate(EMPTY_MATE);
-        setNewMateFor(undefined);
-      }
-    }}>
-      <label htmlFor="mate-name">Name</label>
-      <input id="mate-name" required maxLength={40} value={mate.name}
-        onChange={(event) => setMate({ ...mate, name: event.target.value })} />
-      <label htmlFor="mate-identity">Who they are</label>
-      <textarea id="mate-identity" required maxLength={300} value={mate.identitySummary}
-        placeholder="A fussy perfectionist who watches the printer and narrates every layer."
-        onChange={(event) => setMate({ ...mate, identitySummary: event.target.value })} />
-      <label htmlFor="mate-traits">Traits, separated by commas</label>
-      <input id="mate-traits" value={mate.traits} placeholder="meticulous, dramatic"
-        onChange={(event) => setMate({ ...mate, traits: event.target.value })} />
-      <div className="episode-review-buttons">
-        <button type="submit">{deviceId === null ? "Add Mate" : "Put this Mate in it"}</button>
-        <button type="button" className="secondary" onClick={() => { setNewMateFor(undefined); setMate(EMPTY_MATE); }}>Cancel</button>
-      </div>
-    </form>
-  );
+  const mates = new Map(smallWorld.mates.map((item) => [item.id, item]));
+  const freeDevices = smallWorld.devices.filter((item) => item.mateId === null);
 
   return (
     <section aria-labelledby="setup-title" className="setup">
@@ -513,96 +682,74 @@ export function WorldSetup({ view, change, error }: Readonly<{ view: MemberWorld
         </form>
 
         <DirectorSettings view={view} change={change} />
-
-        <form className="setup-form" onSubmit={async (event) => {
-          event.preventDefault();
-          const ok = await change("/devices", "POST", device);
-          if (ok) setDevice({ ...device, parts: [], alias: "", placement: "" });
-        }}>
-          <h3>1. Register a device</h3>
-          <label htmlFor="device-model">What it is, from the registry</label>
-          <select id="device-model" value={device.model} onChange={(event) => setDevice({ ...device, model: event.target.value })}>
-            {view.registry.map((model) => (
-              <option key={model.id} value={model.id}>{model.manufacturer} {model.model}</option>
-            ))}
-          </select>
-          <details className="device-parts">
-            <summary>Built from more than one part?</summary>
-            <p className="muted">A robot with a Raspberry Pi and camera riding on it is one device. Tick the other parts.</p>
-            {view.registry.filter((model) => model.id !== device.model).map((model) => (
-              <label className="check-row" key={model.id}>
-                <input type="checkbox" checked={device.parts.includes(model.id)}
-                  onChange={(event) => setDevice({
-                    ...device,
-                    parts: event.target.checked ? [...device.parts, model.id] : device.parts.filter((id) => id !== model.id),
-                  })} />
-                {model.manufacturer} {model.model}
-              </label>
-            ))}
-          </details>
-          <label htmlFor="device-alias">Name in this world</label>
-          <input id="device-alias" required maxLength={60} value={device.alias} placeholder="Bench robot"
-            onChange={(event) => setDevice({ ...device, alias: event.target.value })} />
-          <label htmlFor="device-placement">Where it is</label>
-          <input id="device-placement" maxLength={120} value={device.placement} placeholder="On the workbench"
-            onChange={(event) => setDevice({ ...device, placement: event.target.value })} />
-          <button type="submit">Register device</button>
-          <p className="muted">New devices show as not connected until they report.</p>
-        </form>
       </div>
 
-      <h3>2. Put a Mate in a device</h3>
-      <p className="muted">A device with a Mate comes alive as a character that senses only through it. A device without one is a shared tool every Mate can read.</p>
-      {smallWorld.devices.length === 0 ? (
-        <p className="empty-state">Register a device first.</p>
-      ) : (
-        <ul className="setup-devices">
-          {smallWorld.devices.map((item) => (
-            <li key={item.id}>
-              <div className="setup-device-head">
-                <div>
-                  <strong>{item.alias}</strong>
-                  <span className="muted"> · {[item.model, ...item.parts].map((part) => `${part.manufacturer} ${part.model}`).join(" + ")}</span>
-                </div>
-                <button type="button" className="link-button"
-                  onClick={() => { void change(`/devices/${item.id}`, "DELETE"); }}>Remove device</button>
-              </div>
-              {item.mateId !== null ? (
-                <p>
-                  This is <strong>{mateNames.get(item.mateId)}</strong>.{" "}
-                  <button type="button" className="link-button"
-                    onClick={() => { void change(`/mates/${item.mateId}/body`, "PUT", { deviceId: null }); }}>Take the Mate out</button>
-                </p>
-              ) : newMateFor === item.id ? (
-                mateForm(item.id)
+      <div className="devices-head">
+        <h3>Devices and Mates</h3>
+        <p className="muted">Give a device a character and it becomes a Mate. A device without one is a shared tool.</p>
+      </div>
+      <ul className="device-list">
+        {smallWorld.devices.map((device) => (
+          <DeviceCard key={device.id} device={device} mate={device.mateId === null ? undefined : mates.get(device.mateId)}
+            waiting={waiting} registry={view.registry} change={change} />
+        ))}
+        {smallWorld.devices.length === 0 && adding !== "device" && (
+          <li className="device-row"><p className="muted">No devices yet. Add the first one.</p></li>
+        )}
+        {adding === "device" && (
+          <li className="device-row">
+            <DeviceForm id="new-device" registry={view.registry}
+              initial={{ model: view.registry[0]?.id ?? "", parts: [], alias: "", placement: "" }}
+              submitLabel="Add device" onSubmit={(draft) => change("/devices", "POST", draft)} onCancel={() => setAdding(null)} />
+          </li>
+        )}
+      </ul>
+      {adding !== "device" && (
+        <button type="button" className="small-button" onClick={() => setAdding("device")}>Add a device</button>
+      )}
+
+      <div className="devices-head">
+        <h3>Waiting for a device</h3>
+        <p className="muted">These Mates can talk with the others but can't sense or do anything until they have a device.</p>
+      </div>
+      {waiting.length > 0 && (
+        <ul className="device-list">
+          {waiting.map((mate) => (
+            <li className="device-row" key={mate.id}>
+              {editingMate === mate.id ? (
+                <MateForm id={`edit-mate-${mate.id}`} initial={draftOfMate(mate)} submitLabel="Save Mate"
+                  onSubmit={(draft) => change(`/mates/${mate.id}`, "PATCH", mateBody(draft))} onCancel={() => setEditingMate(null)} />
               ) : (
-                <div className="setup-device-actions">
-                  <span className="muted">Shared tool, no Mate.</span>
-                  <button type="button" onClick={() => { setNewMateFor(item.id); setMate(EMPTY_MATE); }}>Give it a Mate</button>
-                  {waiting.length > 0 && (
-                    <select aria-label={`Move a waiting Mate into ${item.alias}`} value=""
-                      onChange={(event) => {
-                        if (event.target.value) void change(`/mates/${event.target.value}/body`, "PUT", { deviceId: item.id });
-                      }}>
-                      <option value="">Or move in a waiting Mate…</option>
-                      {waiting.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-                    </select>
-                  )}
+                <div className="device-mate">
+                  <p><strong>{mate.name}</strong>. <span className="muted">{mate.identitySummary}</span></p>
+                  <div className="row-actions">
+                    <button type="button" className="link-button" onClick={() => setEditingMate(mate.id)}>Edit {mate.name}</button>
+                    {freeDevices.length > 0 && (
+                      <select aria-label={`Put ${mate.name} in a device`} value=""
+                        onChange={(event) => {
+                          if (event.target.value) void change(`/mates/${mate.id}/body`, "PUT", { deviceId: event.target.value });
+                        }}>
+                        <option value="">Put {mate.name} in a device…</option>
+                        {freeDevices.map((device) => <option key={device.id} value={device.id}>{device.alias}</option>)}
+                      </select>
+                    )}
+                  </div>
                 </div>
               )}
             </li>
           ))}
         </ul>
       )}
-
-      <h3>Mates waiting for a device</h3>
-      <p className="muted">A Mate without a device can talk with the others but cannot sense or act, until you move it into one.</p>
-      {waiting.length > 0 && (
-        <ul className="chip-list">{waiting.map((m) => <li key={m.id}>{m.name}</li>)}</ul>
+      {adding === "mate" ? (
+        <ul className="device-list">
+          <li className="device-row">
+            <MateForm id="new-mate" initial={EMPTY_MATE} submitLabel="Add Mate"
+              onSubmit={(draft) => change("/mates", "POST", { ...mateBody(draft), deviceId: null })} onCancel={() => setAdding(null)} />
+          </li>
+        </ul>
+      ) : (
+        <button type="button" className="small-button secondary" onClick={() => setAdding("mate")}>Add a Mate with no device yet</button>
       )}
-      {newMateFor === null
-        ? mateForm(null)
-        : <button type="button" className="secondary-button" onClick={() => { setNewMateFor(null); setMate(EMPTY_MATE); }}>Add a Mate with no device yet</button>}
     </section>
   );
 }

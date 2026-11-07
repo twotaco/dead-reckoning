@@ -63,8 +63,25 @@ try {
     check((error as { code?: string }).code === "conflict", "a device holds only one Mate");
   }
 
+  view = await users.setup("maker-token", id, (setup) =>
+    setup.updateDevice(id, device!.id, { alias: "Bench bot", model: "irobot-roomba-960", parts: [], placement: "Garage floor" }));
+  const edited = view.smallWorld.devices[0];
+  check(edited?.alias === "Bench bot" && edited.placement === "Garage floor" && edited.parts.length === 0
+    && !edited.capabilities.some((capability) => capability.name.startsWith("pi.")),
+    "editing a device renames it and taking a part off removes that part's abilities");
+  view = await users.setup("maker-token", id, (setup) =>
+    setup.updateDevice(id, device!.id, { alias: "Bench bot", model: "irobot-roomba-960", parts: ["raspberry-pi-zero-w"], placement: "Garage floor" }));
+  check(view.smallWorld.devices[0]?.capabilities.some((capability) => capability.name.startsWith("pi.")),
+    "putting the part back brings its abilities back");
+
+  view = await users.setup("maker-token", id, (setup) =>
+    setup.updateMate(id, mate!.id, { name: "Checkers", identitySummary: "Renamed for the check.", traits: ["brisk"] }));
+  const renamed = view.smallWorld.mates.find((item) => item.id === mate!.id);
+  check(renamed?.name === "Checkers" && renamed.identitySummary === "Renamed for the check." && renamed.bodyDeviceId === device!.id,
+    "editing a Mate changes its name and personality and keeps its Body");
+
   view = await users.setup("maker-token", id, (setup) => setup.removeDevice(id, device!.id));
-  check(view.smallWorld.devices.length === 0 && view.smallWorld.mates.find((item) => item.name === "Checker")?.bodyDeviceId === null,
+  check(view.smallWorld.devices.length === 0 && view.smallWorld.mates.find((item) => item.id === mate!.id)?.bodyDeviceId === null,
     "removing a device leaves its Mate without a Body");
 
   try {

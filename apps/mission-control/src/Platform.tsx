@@ -109,7 +109,7 @@ export function connectionLabel(connection: ConnectionType | null): string {
   return connection === null ? "Connection unknown" : CONNECTION_LABELS[connection];
 }
 
-const STATUS_LABELS: Readonly<Record<CapabilityStatus, string>> = {
+export const STATUS_LABELS: Readonly<Record<CapabilityStatus, string>> = {
   available: "Tested",
   unverified: "Not yet tested",
   unavailable: "Didn't work",
