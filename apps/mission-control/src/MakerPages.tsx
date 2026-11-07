@@ -253,6 +253,14 @@ export function SkinDesigner({ view, preview, onPreview, onSaved, environmentId 
   const base = `/api/worlds/${environmentId}/theme`;
   const shown = preview === undefined ? view.theme : preview;
   const picture = useBackdrop(shown);
+  const previewing = preview !== undefined && preview !== null;
+
+  useEffect(() => {
+    if (!previewing) return undefined;
+    const cancel = (event: KeyboardEvent) => { if (event.key === "Escape" && !busy) onPreview(undefined); };
+    window.addEventListener("keydown", cancel);
+    return () => window.removeEventListener("keydown", cancel);
+  }, [previewing, busy, onPreview]);
 
   async function design() {
     setBusy(true);
@@ -262,6 +270,8 @@ export function SkinDesigner({ view, preview, onPreview, onSaved, environmentId 
       const result = await apiRequest<{ theme: WorldTheme; notice?: string }>(`${base}/design`, { method: "POST", body: { prompt } });
       onPreview(result.theme);
       setNotice(result.notice);
+      // Show the whole page in the new skin, with the preview bar below.
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (failure) {
       setError(messageOf(failure));
     } finally {
@@ -299,11 +309,11 @@ export function SkinDesigner({ view, preview, onPreview, onSaved, environmentId 
             <button type="button" className="link-button" key={idea} onClick={() => setPrompt(idea)}>{idea}</button>
           ))}
         </div>
-        <button type="submit" disabled={busy}>{busy ? "Designing… about 20 seconds" : "Design it"}</button>
-        {notice !== undefined && <p className="notice">{notice}</p>}
-        {error !== undefined && <p className="form-error" role="alert">{error}</p>}
+        <button type="submit" disabled={busy || previewing}>{busy && !previewing ? "Designing… about 20 seconds" : "Design it"}</button>
+        {!previewing && notice !== undefined && <p className="notice">{notice}</p>}
+        {!previewing && error !== undefined && <p className="form-error" role="alert">{error}</p>}
       </form>
-      {shown && (
+      {!previewing && shown && (
         <div className="skin-current">
           <p className="card-kicker">{preview === undefined ? "Current skin" : "Preview, not saved yet"}</p>
           <h3>{shown.name}</h3>
@@ -316,17 +326,43 @@ export function SkinDesigner({ view, preview, onPreview, onSaved, environmentId 
           <p className="muted">{shown.headingFont} headings · {shown.bodyFont} text{picture === null ? " · no picture" : ""}</p>
         </div>
       )}
-      <div className="episode-review-buttons">
-        {preview !== undefined && preview !== null && (
-          <button type="button" disabled={busy} onClick={() => { void save(preview); }}>Save this skin</button>
-        )}
-        {preview !== undefined && (
-          <button type="button" className="secondary" disabled={busy} onClick={() => onPreview(undefined)}>Drop preview</button>
-        )}
-        {view.theme !== null && preview === undefined && (
+      {view.theme !== null && preview === undefined && (
+        <div className="episode-review-buttons">
           <button type="button" className="secondary" disabled={busy} onClick={() => { void save(null); }}>Back to the default look</button>
-        )}
-      </div>
+        </div>
+      )}
+      {previewing && (
+        <>
+          <div className="skin-preview-spacer" aria-hidden="true" />
+          <form
+            className="skin-preview-bar"
+            aria-labelledby="skin-preview-title"
+            onSubmit={(event) => { event.preventDefault(); void design(); }}
+          >
+            <div className="skin-preview-heading">
+              <p className="card-kicker">Previewing, not saved yet</p>
+              <h3 id="skin-preview-title">{preview.name}</h3>
+              <ul className="swatches" aria-label="Palette">
+                {Object.entries(preview.colors).map(([role, color]) => (
+                  <li key={role} title={`${role} ${color}`} style={{ background: color }} />
+                ))}
+              </ul>
+            </div>
+            <div className="skin-preview-prompt">
+              <label htmlFor="skin-preview-prompt">The look</label>
+              <textarea id="skin-preview-prompt" required maxLength={300} rows={2} value={prompt}
+                onChange={(event) => setPrompt(event.target.value)} />
+              {notice !== undefined && <p className="muted">{notice}</p>}
+              {error !== undefined && <p className="form-error" role="alert">{error}</p>}
+            </div>
+            <div className="skin-preview-actions">
+              <button type="button" disabled={busy} onClick={() => { void save(preview); }}>Save this skin</button>
+              <button type="submit" className="secondary" disabled={busy}>{busy ? "Designing… about 20 seconds" : "Regenerate"}</button>
+              <button type="button" className="secondary" disabled={busy} onClick={() => onPreview(undefined)}>Cancel</button>
+            </div>
+          </form>
+        </>
+      )}
     </section>
   );
 }

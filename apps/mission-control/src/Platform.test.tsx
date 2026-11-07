@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { SkinDesigner, type MemberWorldView } from "./MakerPages.js";
 import { Platform, routeFor, type WorldView } from "./Platform.js";
 
 const world: WorldView = {
@@ -134,5 +135,26 @@ describe("Platform", () => {
     const tampered = renderToStaticMarkup(<Platform initialRoute="/world"
       initialWorld={{ ...world, theme: { ...theme, colors: { ...theme.colors, accent: "red;display:none" } } }} />);
     expect(tampered).not.toContain("display:none");
+  });
+
+  it("keeps the preview's save, regenerate, and cancel on screen while the page wears the new skin", () => {
+    const member: MemberWorldView = {
+      ...world,
+      world: { id: "w1", role: "administrator", canEdit: true, canSpeak: true, themePrompt: null, scenario: "", heartbeatMinutes: null },
+    };
+    const preview = {
+      schemaVersion: 2 as const, name: "Foggy Hill", headingFont: "Creepster", bodyFont: "Nunito",
+      headingCase: "normal" as const, radius: 8, backdrop: null,
+      colors: {
+        background: "#0b1024", surface: "#151a33", field: "#1b2140", text: "#f4efe6", textSoft: "#c9c2dc", muted: "#a8a0c2",
+        border: "#394065", rule: "#232944", accent: "#ff9f1c", accentText: "#241100", positive: "#7ee787", caution: "#ff5d7a",
+      },
+    };
+    const props = { view: member, onPreview: () => undefined, onSaved: () => undefined, environmentId: "w1" };
+    const html = renderToStaticMarkup(<SkinDesigner {...props} preview={preview} />);
+    expect(html).toContain('class="skin-preview-bar"');
+    expect(html).toContain("Foggy Hill");
+    for (const label of ["Save this skin", "Regenerate", "Cancel"]) expect(html).toContain(label);
+    expect(renderToStaticMarkup(<SkinDesigner {...props} preview={undefined} />)).not.toContain("skin-preview-bar");
   });
 });
