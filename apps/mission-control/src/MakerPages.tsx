@@ -67,7 +67,7 @@ export function SignIn({ session, navigate }: Readonly<{ session: SessionState; 
     <PageHead eyebrow="Account" title="Sign in to Animates">
       <p className="lede-small">
         We'll email you a sign-in link. New here? The same link creates your account, and then you can set up your
-        own small world.
+        own world.
       </p>
       {status === "sent" ? (
         <p className="notice">Check {email.trim()} for your sign-in link. You can close this tab.</p>
@@ -124,8 +124,8 @@ export function MyWorlds({ session, navigate }: Readonly<{ session: SessionState
 
   return (
     <>
-      <PageHead eyebrow="My worlds" title="Your small worlds">
-        <p className="lede-small">A world is one place: its devices, the Mates who live there, and what each Mate may use.</p>
+      <PageHead eyebrow="My worlds" title="Your worlds">
+        <p className="lede-small">A world is self-contained: its devices, the Mates who live in them, its channel, and its Director.</p>
       </PageHead>
       <section aria-labelledby="owned-title">
         <div className="section-heading"><p className="section-number">01</p><h2 id="owned-title">Worlds</h2></div>

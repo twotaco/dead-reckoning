@@ -206,7 +206,8 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           senderLabel: "Director",
           addresseeMateIds: [mate.id],
           wakeReason: wake,
-          body: `${mate.name}: ${choice.request}`,
+          // The model often names the Mate itself; don't name it twice.
+          body: choice.request.toLowerCase().startsWith(mate.name.toLowerCase()) ? choice.request : `${mate.name}: ${choice.request}`,
         });
       }
       await enqueue(repositories, job, "mate_turn", {

@@ -194,10 +194,11 @@ describe("the Channel's work", () => {
     ]);
     expect([...cottage.posted, ...cottage.queued]).toEqual([]);
 
-    cottage.model.heartbeat.mockResolvedValueOnce({ mateId: "moulder", request: "Do your rounds of the sunroom." });
+    cottage.model.heartbeat.mockResolvedValueOnce({ mateId: "moulder", request: "Moulder, do your rounds of the sunroom." });
     await cottage.run("heartbeat", {});
     expect(cottage.queued).toEqual([expect.objectContaining({
-      kind: "mate_turn", payload: { mateId: "moulder", wake: "heartbeat", chain: 0, request: "Do your rounds of the sunroom." },
+      kind: "mate_turn", payload: { mateId: "moulder", wake: "heartbeat", chain: 0, request: "Moulder, do your rounds of the sunroom." },
     })]);
+    expect(cottage.posted.at(-1)).toMatchObject({ senderKind: "director", body: "Moulder, do your rounds of the sunroom." });
   });
 });

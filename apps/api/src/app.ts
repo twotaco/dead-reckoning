@@ -129,7 +129,9 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
     }
     try {
       return await options.world.getWorld(authentication);
-    } catch {
+    } catch (error) {
+      // The response stays generic; the log says what failed.
+      console.error(`[api/world] ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`);
       return reply.code(503).send(serviceError());
     }
   });

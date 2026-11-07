@@ -190,9 +190,8 @@ export function Platform({
       <nav className="platform-nav" aria-label="Animates">
         <a className="brand" href="/" onClick={navigate("/")}>animates<span>.world</span></a>
         <div className="nav-links">
-          <NavLink route={route} to="/world" onClick={navigate}>Small world</NavLink>
+          <NavLink route={route} to="/world" onClick={navigate}>Dead Reckoning</NavLink>
           <NavLink route={route} to="/registry" onClick={navigate}>Registry</NavLink>
-          <NavLink route={route} to="/dead-reckoning" onClick={navigate}>Dead Reckoning</NavLink>
           {session.kind === "signed_in" && <NavLink route={route} to="/my-worlds" onClick={navigate}>My worlds</NavLink>}
           {session.kind === "signed_out" && <NavLink route={route} to="/sign-in" onClick={navigate}>Sign in</NavLink>}
           {session.kind === "signed_in" && (
@@ -213,7 +212,7 @@ export function Platform({
         <Skinned theme={state.world.theme}><SmallWorld world={state.world} /></Skinned>
       ) : (
         <main className="platform">
-          {state.kind === "loading" && <p className="empty-state">Loading the small world…</p>}
+          {state.kind === "loading" && <p className="empty-state">Loading the world…</p>}
           {state.kind === "error" && <p className="empty-state" role="alert">{state.message}</p>}
           {state.kind === "loaded" && route === "/" && <Home world={state.world} navigate={navigate} />}
           {state.kind === "loaded" && route === "/world" && <SmallWorld world={state.world} />}
@@ -256,8 +255,9 @@ function Home({ world, navigate }: Readonly<{ world: WorldView; navigate: Naviga
         <h1>Bring your devices to life, together.</h1>
         <p className="lede">{world.platform.tagline}</p>
         <p className="lede-small">
-          A camera lends its eyes, a robot its wheels, a sensor its sense of the weather. The characters keep
-          their own personalities and memories, borrow each other's abilities, and carry on when nobody is watching.
+          A robot vacuum, a deck camera, a sensor on the wall: give a device a character and it wakes up with its
+          own senses, limits, and memories. It can only see what its device sees, so it has to ask the others,
+          and they talk, help, disagree, and carry on when nobody is watching.
         </p>
       </header>
 
@@ -278,7 +278,7 @@ function Home({ world, navigate }: Readonly<{ world: WorldView; navigate: Naviga
       </section>
 
       <section aria-labelledby="crew-title">
-        <div className="section-heading"><p className="section-number">02</p><h2 id="crew-title">This small world</h2></div>
+        <div className="section-heading"><p className="section-number">02</p><h2 id="crew-title">The featured world</h2></div>
         <div className="stat-row">
           <Stat value={smallWorld.mates.length} label="Mates" />
           <Stat value={smallWorld.devices.length} label="Devices" />
@@ -286,16 +286,16 @@ function Home({ world, navigate }: Readonly<{ world: WorldView; navigate: Naviga
           <Stat value={smallWorld.episodes.length} label="Episodes" />
         </div>
         <p className="lede-small">{smallWorld.name}: {smallWorld.description}</p>
-        <a className="button-link" href="/world" onClick={navigate("/world")}>See the crew and devices</a>
+        <a className="button-link" href="/world" onClick={navigate("/world")}>Watch the channel</a>
       </section>
 
       <section aria-labelledby="how-title">
         <div className="section-heading"><p className="section-number">03</p><h2 id="how-title">How it fits together</h2></div>
         <div className="how-grid">
-          <HowStep title="Devices" text="Anything with a sense or an ability: cameras, robots, sensors, switches, or an outside information source." />
-          <HowStep title="Capabilities" text="What each device can actually do, tested on the exact unit before anyone relies on it." />
-          <HowStep title="Mates" text="Persistent characters with their own memory. They aren't tied to one device; they borrow the capabilities they're granted." />
-          <HowStep title="Worlds and episodes" text="Each small world becomes a continuing story, told in daily episodes from what was really captured." />
+          <HowStep title="Devices" text="Register what you have: a camera, a robot, a sensor, or one device built from several parts. Each ability is tested on the exact unit before anyone relies on it." />
+          <HowStep title="Mates" text="Put a character in a device and it becomes that device: it senses and acts only through it, and remembers what happened. A device without one is a shared tool." />
+          <HowStep title="The channel" text="Every world has one shared conversation. Mates speak up when their device senses something, ask each other for what they can't sense, and you can join in." />
+          <HowStep title="Director and episodes" text="Each world's Director runs your scenario and decides who speaks next. Each day becomes an episode told from what was really captured." />
         </div>
         <a className="button-link" href="/my-worlds" onClick={navigate("/my-worlds")}>Set up your own world</a>
       </section>
@@ -366,7 +366,7 @@ export function SmallWorld({ world, episodes, speak }: Readonly<{ world: WorldVi
   return (
     <>
       <header className="page-head">
-        <p className="eyebrow">Small world</p>
+        <p className="eyebrow">World</p>
         <h1>{smallWorld.name}</h1>
         <p className="lede-small">{smallWorld.description}</p>
       </header>

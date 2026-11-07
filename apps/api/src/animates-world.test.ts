@@ -74,7 +74,7 @@ describe("projectWorld", () => {
     const world = projectWorld(snapshot, publicImagePath);
     expect(world.smallWorld.name).toBe("Second workspace");
     expect(world.smallWorld.devices.map((device) => device.alias)).toEqual(["Garage cam", "Bench sensor"]);
-    expect(world.worlds.find((item) => item.featured)).toMatchObject({ name: "Dead Reckoning", route: "/dead-reckoning" });
+    expect(world.worlds.find((item) => item.featured)).toMatchObject({ name: "Dead Reckoning", route: "/world" });
     expect(world.registry.map((model) => [model.origin, model.provenCapabilities])).toEqual([["curated", 1], ["proposed", 0]]);
   });
 

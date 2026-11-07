@@ -112,14 +112,14 @@ const EXPERIENCES = [
   {
     id: "dead_reckoning",
     name: "Dead Reckoning",
-    route: "/dead-reckoning",
-    summary: "A lightning strike wakes forgotten machines in a forest cottage at Halloween. Moulder and Scullery try to understand the world through real cameras and sensors.",
+    route: "/world",
+    summary: "A lightning strike wakes forgotten machines in a forest cottage at Halloween. Moulder, a retired Roomba, can't see outside, so he has to ask Deep Focus, the deck camera, while Scullery doubts them both.",
   },
   {
     id: "cottage_guardian",
     name: "Cottage Guardian",
     route: null,
-    summary: "The same crew and devices turn an external alert into a plain, useful assessment of the empty cottage.",
+    summary: "A second world with its own sensors and a plain-spoken Mate, set up to keep an empty house safe.",
   },
 ] as const;
 
