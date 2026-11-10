@@ -16,10 +16,25 @@ export type DeviceModel = Readonly<{
   category: string;
   connection: ConnectionType | null;
   connectionDetail: string;
+  /** Ways to connect, such as Wi-Fi through the gateway or a serial cable from a board. */
+  connections?: readonly Readonly<{ via: string; summary: string }>[];
   capabilities: readonly Readonly<{ name: string; kind: "sense" | "action"; summary: string }>[];
   notes: string;
   origin: "curated" | "proposed";
   provenCapabilities: number;
+}>;
+
+type ModelLabel = Readonly<{ id: string; manufacturer: string; model: string }>;
+
+export type FoundParts = Readonly<{
+  reportedAt: string;
+  needsConfirming: boolean;
+  parts: readonly Readonly<{
+    model: ModelLabel | null;
+    candidates: readonly ModelLabel[];
+    description: string;
+    checks: readonly Readonly<{ summary: string; ok: boolean; result: string }>[];
+  }>[];
 }>;
 
 export type WorldView = Readonly<{
@@ -64,6 +79,10 @@ export type WorldView = Readonly<{
         detail: string;
       }>[];
       lastReportedAt: string | null;
+      /** The board it runs from, when one is paired. */
+      board?: Readonly<{ name: string | null; online: boolean; lastSeenAt: string | null }> | null;
+      /** What that board found on it; owners only. */
+      found?: FoundParts | null;
     }>[];
     /** The World's Channel, oldest first. */
     channel: readonly ChannelEntry[];
@@ -438,6 +457,7 @@ export function SmallWorld({ world, episodes, speak }: Readonly<{ world: WorldVi
                     {device.placement ? ` · ${device.placement}` : ""}
                   </p>
                   <p className="muted">{device.lastReportedAt === null ? "Has not reported yet" : `Last reported ${formatWhen(device.lastReportedAt)}`}</p>
+                  {device.board && <p className="muted">{boardLine(device.board)}</p>}
                 </div>
                 <span className="connection">{connectionLabel(device.model.connection)}</span>
               </div>
@@ -469,6 +489,16 @@ export function SmallWorld({ world, episodes, speak }: Readonly<{ world: WorldVi
   );
 }
 
+/** The registry's starting model for something built, before its board reports its parts. */
+export const BUILT_MODEL = "something-built";
+
+/** Where a device runs from: "Runs from Raspberry Pi Zero W Rev 1.1 · online". */
+export function boardLine(board: Readonly<{ name: string | null; online: boolean; lastSeenAt: string | null }>): string {
+  const name = board.name ?? "its board";
+  if (board.online) return `Runs from ${name} · online`;
+  return board.lastSeenAt === null ? `Runs from ${name}` : `Runs from ${name} · offline since ${formatWhen(board.lastSeenAt)}`;
+}
+
 export function proofLabel(model: Pick<DeviceModel, "provenCapabilities" | "capabilities">): string {
   if (model.provenCapabilities === 0) return "Not yet proven on a real device";
   return `${model.provenCapabilities} of ${model.capabilities.length} capabilities proven on a real device`;
@@ -491,7 +521,7 @@ function Registry({ world, session, navigate, onChanged }: Readonly<{
         </p>
       </header>
       <div className="registry-grid">
-        {world.registry.map((model) => (
+        {world.registry.filter((model) => model.id !== BUILT_MODEL).map((model) => (
           <article className="device-card" key={model.id}>
             <div className="device-head">
               <div>
@@ -501,6 +531,11 @@ function Registry({ world, session, navigate, onChanged }: Readonly<{
               <span className="connection">{connectionLabel(model.connection)}</span>
             </div>
             <p className="muted">{model.connectionDetail}</p>
+            {(model.connections ?? []).length > 1 && (
+              <ul className="connection-ways" aria-label={`Ways to connect a ${model.model}`}>
+                {(model.connections ?? []).map((way) => <li key={way.via}>{way.summary}</li>)}
+              </ul>
+            )}
             <ul className="capability-list">
               {model.capabilities.map((capability) => (
                 <li key={capability.name}>

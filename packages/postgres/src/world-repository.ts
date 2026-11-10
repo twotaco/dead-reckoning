@@ -12,6 +12,8 @@ export type RegistryDeviceModel = Readonly<{
   category: string | null;
   connectionType: "direct" | "vendor_cloud" | "local_bridge" | null;
   connectionDetail: string | null;
+  /** Ways to connect, and how a board recognizes the model. */
+  connections: readonly Readonly<{ via: string; protocol?: string; summary?: string }>[];
   capabilities: readonly Readonly<{ name: string; kind: string; summary?: string }>[];
   notes: string | null;
   /** Curated by Animates, or proposed by a maker. */
@@ -54,6 +56,10 @@ export type WorkspaceSnapshot = Readonly<{
     modelId: string;
     /** Further registry parts the device is built from. */
     partModelIds: readonly string[];
+    /** The board it runs from, when one is paired. */
+    controller: Readonly<{ board: string | null; lastSeenAt: string | null }> | null;
+    /** What that board last found, and whether the owner has confirmed it. */
+    found: Readonly<{ inventory: unknown; reportedAt: string; confirmedAt: string | null }> | null;
   }>[];
   capabilities: readonly Readonly<{
     providerId: string;
@@ -118,10 +124,14 @@ export class PgWorldRepository implements WorldRepository {
     const devices = await this.client.query<Row>(`
         SELECT p.id, p.display_alias, p.placement, p.status, p.paused_at, d.device_model_id,
                coalesce((SELECT array_agg(part.device_model_id::text ORDER BY part.created_at)
-                 FROM app.installed_device_part AS part WHERE part.provider_id = p.id), '{}') AS part_model_ids
+                 FROM app.installed_device_part AS part WHERE part.provider_id = p.id), '{}') AS part_model_ids,
+               c.id AS controller_id, c.board, c.last_seen_at,
+               i.inventory, i.reported_at AS inventory_reported_at, i.confirmed_at AS inventory_confirmed_at
         FROM app.provider AS p
         JOIN app.installed_device AS d
           ON d.provider_id = p.id AND d.organization_id = p.organization_id AND d.environment_id = p.environment_id
+        LEFT JOIN app.controller AS c ON c.provider_id = p.id AND c.revoked_at IS NULL
+        LEFT JOIN app.device_inventory AS i ON i.provider_id = p.id
         WHERE p.organization_id = $1 AND p.environment_id = $2 AND p.removed_at IS NULL
         ORDER BY p.created_at, p.display_alias
       `, scope);
@@ -135,7 +145,7 @@ export class PgWorldRepository implements WorldRepository {
       `, scope);
     const registry = await this.client.query<Row>(`
         SELECT m.id, m.slug, m.manufacturer, m.model, m.category, m.connection_type, m.connection_detail,
-               m.capability_definitions, m.public_notes, m.origin, coalesce(proof.proven_capabilities, 0) AS proven
+               m.connections, m.capability_definitions, m.public_notes, m.origin, coalesce(proof.proven_capabilities, 0) AS proven
         FROM catalog.device_model AS m
         LEFT JOIN catalog.device_model_proof() AS proof ON proof.device_model_id = m.id
         ORDER BY m.origin, m.manufacturer, m.model
@@ -216,6 +226,16 @@ export class PgWorldRepository implements WorldRepository {
         paused: row.paused_at !== null && row.paused_at !== undefined,
         modelId: String(row.device_model_id),
         partModelIds: Array.isArray(row.part_model_ids) ? row.part_model_ids.map(String) : [],
+        controller: row.controller_id === null || row.controller_id === undefined ? null : {
+          board: nullableText(row.board),
+          lastSeenAt: row.last_seen_at === null || row.last_seen_at === undefined ? null : isoTime(row.last_seen_at),
+        },
+        found: row.inventory === null || row.inventory === undefined ? null : {
+          inventory: row.inventory,
+          reportedAt: isoTime(row.inventory_reported_at),
+          confirmedAt: row.inventory_confirmed_at === null || row.inventory_confirmed_at === undefined
+            ? null : isoTime(row.inventory_confirmed_at),
+        },
       })),
       capabilities: capabilities.rows.map((row) => ({
         providerId: String(row.provider_id),
@@ -232,6 +252,13 @@ export class PgWorldRepository implements WorldRepository {
         category: nullableText(row.category),
         connectionType: nullableText(row.connection_type) as RegistryDeviceModel["connectionType"],
         connectionDetail: nullableText(row.connection_detail),
+        connections: Array.isArray(row.connections)
+          ? (row.connections as Record<string, unknown>[]).map((item) => ({
+              via: String(item.via ?? ""),
+              ...(typeof item.protocol === "string" ? { protocol: item.protocol } : {}),
+              ...(typeof item.summary === "string" ? { summary: item.summary } : {}),
+            }))
+          : [],
         capabilities: Array.isArray(row.capability_definitions)
           ? (row.capability_definitions as RegistryDeviceModel["capabilities"])
           : [],

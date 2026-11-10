@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 
 import {
-  formatWhen, Skinned, SmallWorld, STATUS_LABELS, WORLD_REFRESH_MS, type DeviceModel, type Route, type WorldView,
+  boardLine, BUILT_MODEL, formatWhen, Skinned, SmallWorld, STATUS_LABELS, WORLD_REFRESH_MS,
+  type DeviceModel, type FoundParts, type Route, type WorldView,
 } from "./Platform.js";
 import { useBackdrop, type WorldTheme } from "./skin.js";
 import { EpisodeReview } from "./Episodes.js";
@@ -491,7 +492,7 @@ function DeviceFields({ id, registry, value, onChange }: Readonly<{
 }>) {
   const [search, setSearch] = useState("");
   const byId = new Map(registry.map((model) => [model.id, model]));
-  const addable = registry.filter((model) => model.id !== value.model && !value.parts.includes(model.id));
+  const addable = registry.filter((model) => model.id !== value.model && model.id !== BUILT_MODEL && !value.parts.includes(model.id));
   const addPart = (text: string) => {
     const match = addable.find((model) => modelName(model).toLowerCase() === text.trim().toLowerCase());
     setSearch(match ? "" : text);
@@ -503,7 +504,11 @@ function DeviceFields({ id, registry, value, onChange }: Readonly<{
       <label htmlFor={`${id}-model`}>What it is</label>
       <select id={`${id}-model`} value={value.model}
         onChange={(event) => onChange({ ...value, model: event.target.value, parts: value.parts.filter((part) => part !== event.target.value) })}>
-        {registry.map((model) => <option key={model.id} value={model.id}>{modelName(model)}</option>)}
+        {[...registry].sort((a, b) => Number(b.id === BUILT_MODEL) - Number(a.id === BUILT_MODEL)).map((model) => (
+          <option key={model.id} value={model.id}>
+            {model.id === BUILT_MODEL ? "Something I built, on a Raspberry Pi or other board" : modelName(model)}
+          </option>
+        ))}
       </select>
       <label htmlFor={`${id}-part`}>Other parts it is built from</label>
       {value.parts.length > 0 && (
@@ -590,6 +595,90 @@ export function DeviceForm({ id, registry, initial, mate, submitLabel, onSubmit,
   );
 }
 
+/** True when the device runs from a board that can pair and report its parts. */
+function runsFromBoard(device: Device, registry: readonly DeviceModel[]): boolean {
+  const byId = new Map(registry.map((model) => [model.id, model]));
+  return device.board != null
+    || [device.model.id, ...device.parts.map((part) => part.id)].some((id) =>
+      (byId.get(id)?.connections ?? []).some((way) => way.via === "board"));
+}
+
+/** The one line to paste on the board, shown once after Connect. */
+function ConnectLine({ command, onDone }: Readonly<{ command: string; onDone: () => void }>) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="connect-line">
+      <p>Paste this on the board, in its terminal or over SSH:</p>
+      <div className="connect-command">
+        <code>{command}</code>
+        <button type="button" className="small-button" onClick={() => {
+          void navigator.clipboard?.writeText(command).then(() => setCopied(true), () => undefined);
+        }}>{copied ? "Copied" : "Copy"}</button>
+      </div>
+      <p className="muted">
+        The line works once, for 15 minutes. The board looks for everything wired to it, tries each part, and this card fills in.
+      </p>
+      <button type="button" className="link-button" onClick={onDone}>Hide</button>
+    </div>
+  );
+}
+
+/** What the board found, for the owner to confirm with one press. */
+export function FoundPanel({ device, found, change }: Readonly<{ device: Device; found: FoundParts; change: Change }>) {
+  const [chosen, setChosen] = useState<(string | null)[]>(() => found.parts.map((part) => part.model?.id ?? null));
+  const picks = chosen.filter((pick): pick is string => pick !== null);
+  const firstTime = device.model.id === BUILT_MODEL;
+  return (
+    <div className="found-panel">
+      <h5>{firstTime ? "Found on this device" : "The board found a different set of parts"}</h5>
+      <ul className="found-list">
+        {found.parts.map((part, index) => {
+          const key = `${device.id}-found-${index}`;
+          const set = (value: string | null) => setChosen(chosen.map((item, at) => (at === index ? value : item)));
+          return (
+            <li key={key} className={part.model === null && part.candidates.length === 0 ? "found-unknown" : undefined}>
+              {part.model !== null ? (
+                <label htmlFor={key}>
+                  <input id={key} type="checkbox" checked={chosen[index] !== null}
+                    onChange={(event) => set(event.target.checked ? part.model!.id : null)} />
+                  <strong>{part.model.manufacturer} {part.model.model}</strong>
+                </label>
+              ) : part.candidates.length > 0 ? (
+                <label htmlFor={key}>
+                  <span className="found-mark">?</span>
+                  <select id={key} value={chosen[index] ?? ""} onChange={(event) => set(event.target.value || null)}>
+                    <option value="">Which one is it?</option>
+                    {part.candidates.map((candidate) => (
+                      <option key={candidate.id} value={candidate.id}>{candidate.manufacturer} {candidate.model}</option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <span><span className="found-mark">?</span> Animates doesn't know this one yet.{" "}
+                  <a href={`/registry?found=${encodeURIComponent(part.description)}`}>Add it to the registry</a>
+                </span>
+              )}
+              <span className="muted found-detail">{part.description}</span>
+              {part.checks.map((item) => (
+                <span key={item.summary} className={`found-check ${item.ok ? "found-ok" : "found-failed"}`}>
+                  {item.ok ? "✓" : "✗"} {item.result || item.summary}
+                </span>
+              ))}
+            </li>
+          );
+        })}
+      </ul>
+      <p className="muted device-note">
+        Sensors on a plain GPIO pin, such as a DHT22, can't be found by the board. Add them with Edit.
+      </p>
+      <button type="button" className="small-button" disabled={picks.length === 0}
+        onClick={() => { void change(`/devices/${device.id}/found`, "POST", { parts: picks }); }}>
+        Looks right
+      </button>
+    </div>
+  );
+}
+
 const draftOfMate = (mate: Mate): MateDraft =>
   ({ name: mate.name, identitySummary: mate.identitySummary, traits: mate.traits.join(", ") });
 
@@ -597,7 +686,8 @@ const draftOfMate = (mate: Mate): MateDraft =>
  * One device in setup: what it is, its Mate or that it is a shared tool, its
  * abilities, and one row of actions: Try it, Edit, Pause, Detach, Remove.
  */
-function DeviceCard({ device, mate, waiting, registry, change }: Readonly<{
+function DeviceCard({ worldId, device, mate, waiting, registry, change }: Readonly<{
+  worldId: string;
   device: Device;
   mate: Mate | undefined;
   waiting: readonly Mate[];
@@ -605,8 +695,22 @@ function DeviceCard({ device, mate, waiting, registry, change }: Readonly<{
   change: Change;
 }>) {
   const [mode, setMode] = useState<"view" | "edit" | "new-mate">("view");
+  const [command, setCommand] = useState<string | null>(null);
+  const [connectError, setConnectError] = useState<string>();
   const close = () => setMode("view");
-  const built = [device.model, ...device.parts].map(modelName).join(" + ");
+  const built = device.model.id === BUILT_MODEL && device.parts.length === 0
+    ? "Something I built"
+    : [device.model, ...device.parts].filter((part) => part.id !== BUILT_MODEL).map(modelName).join(" + ");
+  const hasBoard = runsFromBoard(device, registry);
+  const connect = async () => {
+    setConnectError(undefined);
+    try {
+      const line = await apiRequest<{ command: string }>(`/api/worlds/${worldId}/devices/${device.id}/connect`, { method: "POST" });
+      setCommand(line.command);
+    } catch (failure) {
+      setConnectError(messageOf(failure));
+    }
+  };
 
   if (mode === "edit") {
     return (
@@ -636,6 +740,20 @@ function DeviceCard({ device, mate, waiting, registry, change }: Readonly<{
         </div>
         {device.paused && <span className="device-badge">Paused</span>}
       </div>
+      {device.board && <p className={`muted board-line${device.board.online ? " board-online" : ""}`}>{boardLine(device.board)}</p>}
+
+      {command !== null ? (
+        <ConnectLine command={command} onDone={() => setCommand(null)} />
+      ) : hasBoard && !device.board ? (
+        <div className="connect-line">
+          <p>Connect the board this runs from, and it tells Animates everything wired to it.</p>
+          <button type="button" className="small-button" onClick={() => { void connect(); }}>Connect its board</button>
+        </div>
+      ) : null}
+      {connectError !== undefined && <p className="form-error" role="alert">{connectError}</p>}
+      {device.found?.needsConfirming && (
+        <FoundPanel key={device.found.reportedAt} device={device} found={device.found} change={change} />
+      )}
 
       {mode === "new-mate" ? (
         <MateForm id={`new-mate-${device.id}`} initial={EMPTY_MATE} submitLabel={`Make it ${device.alias}`}
@@ -689,6 +807,11 @@ function DeviceCard({ device, mate, waiting, registry, change }: Readonly<{
             : `Keep it but switch it off in this world: it wakes no one and nothing acts through it${mate ? `, and ${mate.name} sleeps` : ""}`}>
           {device.paused ? "Resume" : "Pause"}
         </button>
+        {device.board && (
+          <button type="button" title="Pair a new or reinstalled board. The Mate and its memories stay." onClick={() => { void connect(); }}>
+            Reconnect board
+          </button>
+        )}
         {mate && (
           <button type="button" title={`${mate.name} keeps their memories and waits for a device`} onClick={() => {
             if (window.confirm(`Detach ${mate.name} from ${device.alias}? ${mate.name} keeps their memories and waits for a device; you can put them back or in another one later. ${device.alias} becomes a shared tool.`)) {
@@ -751,7 +874,8 @@ export function WorldSetup({ view, change, error }: Readonly<{ view: MemberWorld
       </div>
       <ul className="setup-list">
         {smallWorld.devices.map((device) => (
-          <DeviceCard key={device.id} device={device} mate={device.mateId === null ? undefined : mates.get(device.mateId)}
+          <DeviceCard key={device.id} worldId={view.world.id} device={device}
+            mate={device.mateId === null ? undefined : mates.get(device.mateId)}
             waiting={waiting} registry={view.registry} change={change} />
         ))}
         {smallWorld.devices.length === 0 && adding !== "device" && (
@@ -760,7 +884,10 @@ export function WorldSetup({ view, change, error }: Readonly<{ view: MemberWorld
         {adding === "device" && (
           <li className="device-row">
             <DeviceForm id="new-device" registry={view.registry}
-              initial={{ model: view.registry[0]?.id ?? "", parts: [], alias: "", placement: "" }}
+              initial={{
+                model: view.registry.some((model) => model.id === BUILT_MODEL) ? BUILT_MODEL : view.registry[0]?.id ?? "",
+                parts: [], alias: "", placement: "",
+              }}
               submitLabel="Add device" onSubmit={(draft) => change("/devices", "POST", draft)} onCancel={() => setAdding(null)} />
           </li>
         )}
@@ -824,8 +951,14 @@ export function ProposeModel({ session, navigate, onProposed }: Readonly<{
   navigate: Navigate;
   onProposed: () => void;
 }>) {
-  const [draft, setDraft] = useState({
-    manufacturer: "", model: "", category: "", connectionType: "local_bridge", connectionDetail: "", notes: "",
+  // A part a board found but the registry doesn't know arrives as ?found=<what the board saw>.
+  const [draft, setDraft] = useState(() => {
+    const found = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("found");
+    return {
+      manufacturer: "", model: found?.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)$/iu, "").slice(0, 80) ?? "", category: "",
+      connectionType: found ? "direct" : "local_bridge", connectionDetail: found ? "Wired to a board." : "",
+      notes: found ? `Found by a board as: ${found}`.slice(0, 500) : "",
+    };
   });
   const [capabilities, setCapabilities] = useState<CapabilityDraft[]>([{ ...EMPTY_CAPABILITY }]);
   const [error, setError] = useState<string>();

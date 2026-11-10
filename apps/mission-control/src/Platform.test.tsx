@@ -111,6 +111,15 @@ describe("Platform", () => {
     expect(html).not.toContain("Deck cam");
     expect(html).toContain("Proposed by a maker");
     expect(html).toContain("Not yet proven on a real device");
+    const ways = renderToStaticMarkup(<Platform initialRoute="/registry" initialWorld={{ ...world, registry: [
+      { ...world.registry[0]!, id: "roomba", manufacturer: "iRobot", model: "Roomba 960", connections: [
+        { via: "wifi", summary: "Over Wi-Fi, through the World's gateway." },
+        { via: "serial", summary: "By serial cable from a board, in iRobot's Open Interface." },
+      ] },
+      { ...world.registry[0]!, id: "something-built", manufacturer: "Maker", model: "Something I built" },
+    ] }} />);
+    expect(ways).toContain("By serial cable from a board");
+    expect(ways).not.toContain("Something I built");
   });
 
   it("dresses the world page in its owner's skin and painted background, refusing anything else", () => {
@@ -182,6 +191,58 @@ describe("Platform", () => {
     }} />);
     expect(paused).toContain(">Resume<");
     expect(paused).toContain("Deep Focus is asleep while the device is paused.");
+  });
+
+  it("connects something built through its board, then shows what the board found to confirm", () => {
+    const registry = [
+      ...world.registry,
+      { ...world.registry[0]!, id: "something-built", manufacturer: "Maker", model: "Something I built", capabilities: [],
+        connections: [{ via: "board", summary: "Its board reports what is attached." }] },
+      { ...world.registry[0]!, id: "raspberry-pi-zero-w", manufacturer: "Raspberry Pi", model: "Zero W",
+        connections: [{ via: "board", summary: "Runs the Animates device agent." }] },
+    ];
+    const built = {
+      ...world.smallWorld.devices[0]!, id: "bot", alias: "Workshop robot", mateId: null, capabilities: [],
+      model: { id: "something-built", manufacturer: "Maker", model: "Something I built", category: "", connection: "direct" as const },
+    };
+    const member: MemberWorldView = {
+      ...world,
+      registry,
+      smallWorld: { ...world.smallWorld, devices: [built] },
+      world: { id: "w1", role: "administrator", canEdit: true, canSpeak: true, themePrompt: null, scenario: "", heartbeatMinutes: null },
+    };
+    const waiting = renderToStaticMarkup(<WorldSetup view={member} change={async () => true} />);
+    expect(waiting).toContain("Something I built");
+    expect(waiting).toContain("Connect its board");
+    expect(waiting).not.toContain("Reconnect board");
+
+    const reported = renderToStaticMarkup(<WorldSetup change={async () => true} view={{
+      ...member,
+      smallWorld: { ...member.smallWorld, devices: [{
+        ...built,
+        board: { name: "Raspberry Pi Zero W Rev 1.1", online: true, lastSeenAt: "2026-11-07T02:15:00.000Z" },
+        found: {
+          reportedAt: "2026-11-07T02:15:00.000Z",
+          needsConfirming: true,
+          parts: [
+            { model: { id: "irobot-roomba-960", manufacturer: "iRobot", model: "Roomba 960" }, candidates: [], description: "Roomba on /dev/ttyUSB0",
+              checks: [{ summary: "Battery and mission state.", ok: true, result: "Battery 82%." }] },
+            { model: null, candidates: [{ id: "bme280", manufacturer: "Bosch", model: "BME280" }, { id: "bmp280", manufacturer: "Bosch", model: "BMP280" }],
+              description: "I²C device at 0x76", checks: [] },
+            { model: null, candidates: [], description: "Logitech Webcam C270 (046d:0825)", checks: [] },
+          ],
+        },
+      }] },
+    }} />);
+    expect(reported).toContain("Runs from Raspberry Pi Zero W Rev 1.1 · online");
+    expect(reported).toContain("Found on this device");
+    expect(reported).toContain("iRobot Roomba 960");
+    expect(reported).toContain("✓ Battery 82%.");
+    expect(reported).toContain("Which one is it?");
+    expect(reported).toContain('href="/registry?found=Logitech%20Webcam%20C270%20(046d%3A0825)"');
+    expect(reported).toContain("Looks right");
+    expect(reported).toContain("Reconnect board");
+    expect(reported).not.toContain("Connect its board");
   });
 
   it("shows a device's further parts as chips and offers only parts not already chosen", () => {

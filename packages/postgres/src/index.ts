@@ -127,3 +127,13 @@ export {
   type ObservationRouting,
   type WorldDirection,
 } from "./channel-repository.js";
+
+export {
+  ControllerReportError,
+  PgControllerRepository,
+  type ControllerRepository,
+  type DeviceInventory,
+  type InventoryCheck,
+  type InventoryPart,
+  type RecognitionRule,
+} from "./controller-repository.js";

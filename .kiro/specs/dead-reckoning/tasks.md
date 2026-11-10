@@ -374,9 +374,10 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Add `device_check` and `POST /api/worlds/:id/devices/:deviceId/checks`. Check now asks the gateway for a fresh reading; Try it creates an Action Record for the registry's test action, approved by the press for one execution, and runs through tasks 7.3 and 7.4. Show the result on the device card; a pass marks the capability Available with its evidence, and a failure records why.
     - Start with the smart light through Home Assistant, the deck camera's frame, and the Roomba's telemetry, then the Roomba's start-and-stop once task 7.4 is in place. No unlock is ever offered.
     - _Requirements: 2.1-2.4, 2.8, 6.4-6.6, 22.16_
-  - [ ] 17.10 Controllers report their parts
-    - Add `controller_pairing` and `device_inventory`, pairing with a one-time code, and a gateway token bound to one device. Write the Animates device agent: it checks what is attached using recognition rules from the registry and posts the inventory with each check's result. The owner confirms the parts on the device card; unknown parts open a prefilled registry proposal.
-    - For Moulder's Pi Zero W, which current Node.js does not support, either write the agent in Python or let the iMac gateway reach the Pi and report for it; decide once the Pi's connection to the Roomba is confirmed.
+  - [-] 17.10 Controllers report their parts
+    - Add `controller_pairing`, `controller`, and `device_inventory`, and `connections` (ways to connect and recognition rules) on `catalog.device_model`. Pair with a one-time code from Connect on the device card; the board gets a controller token bound to that device, kept only as a hash. Reconnect replaces it; removing the device revokes it.
+    - Write the Animates device agent as one Python 3 file (it runs on Moulder's Pi Zero W): find the board, camera, USB, I²C, 1-Wire, and a Roomba on serial using the registry's rules, check each part once, and post the inventory every few minutes. The owner confirms the parts on the card; checked capabilities start Available. Unknown parts link to a prefilled registry proposal.
+    - Later: the agent sends readings and stills as Observations and runs approved actions (tasks 6.7, 7.3, 7.4, 17.9).
     - _Requirements: 19.10, 22.9, 22.17_
 
 - [ ] 14. Final checkpoint - Ensure all tests pass

@@ -27,6 +27,7 @@ import {
 } from "./mission-control.js";
 import type { WorldService } from "./animates-world.js";
 import { UserWorldsError, type UserWorldsService } from "./user-worlds.js";
+import { ControllerError, type ControllerService } from "./controllers.js";
 import { episodeDate } from "./episodes.js";
 import { isImageId, type SkinImage } from "./skin-images.js";
 import { WorldThemeError } from "@dead-reckoning/application";
@@ -87,6 +88,12 @@ export type CreateApiOptions = Readonly<{
   gatewayAuthentication?: GatewayAuthenticationBoundary;
   gatewayObservationIngest?: GatewayObservationIngestBoundary;
   gatewayInvestigations?: GatewayInvestigationBoundary;
+  /** Boards paired to devices: pairing, recognition rules, and inventories. */
+  controllers?: ControllerService;
+  /** The device agent and its installer, served to boards. */
+  deviceAgent?: Readonly<{ installer: string; agent: string }>;
+  /** This site's public origin, for the line an owner pastes on a board; otherwise from the request. */
+  publicOrigin?: string;
 }>;
 
 export function createApi(options: CreateApiOptions = {}): FastifyInstance {
@@ -162,7 +169,8 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
     auth: options.publicConfig ?? null,
   }));
 
-  if (options.users !== undefined) registerUserWorldRoutes(api, options.users);
+  if (options.users !== undefined) registerUserWorldRoutes(api, options.users, options.publicOrigin);
+  registerControllerRoutes(api, options);
 
   api.post<{ Body: SubmitObservationInput }>(
     "/api/observations",
@@ -337,7 +345,7 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
 
 type WorldParams = { environmentId: string };
 
-function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService): void {
+function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService, publicOrigin: string | undefined): void {
   const send = async (reply: FastifyReply, work: () => Promise<unknown>) => {
     try {
       return await work();
@@ -485,11 +493,69 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService)
       setup.setDevicePaused(request.params.environmentId, request.params.providerId, request.body?.paused === true))),
   );
 
+  // A one-time line to paste on the device's board, which pairs it.
+  api.post<{ Params: WorldParams & { providerId: string } }>(
+    "/api/worlds/:environmentId/devices/:providerId/connect",
+    (request, reply) => send(reply, () => users.connectDevice(
+      bearerToken(request), request.params.environmentId, request.params.providerId, publicOrigin ?? requestOrigin(request),
+    )),
+  );
+
+  // The owner confirms which of the parts the board found belong to the device.
+  api.post<{ Params: WorldParams & { providerId: string }; Body: Record<string, unknown> }>(
+    "/api/worlds/:environmentId/devices/:providerId/found",
+    (request, reply) => send(reply, () => users.setup(bearerToken(request), request.params.environmentId, (setup) =>
+      setup.confirmFound(request.params.environmentId, request.params.providerId,
+        Array.isArray(request.body?.parts) ? request.body.parts.map(stringField).filter(Boolean) : []))),
+  );
+
   api.delete<{ Params: WorldParams & { providerId: string } }>(
     "/api/worlds/:environmentId/devices/:providerId",
     (request, reply) => send(reply, () => users.setup(bearerToken(request), request.params.environmentId, (setup) =>
       setup.removeDevice(request.params.environmentId, request.params.providerId))),
   );
+}
+
+function registerControllerRoutes(api: FastifyInstance, options: CreateApiOptions): void {
+  const { controllers, deviceAgent } = options;
+  if (deviceAgent !== undefined) {
+    api.get("/pi", async (request, reply) => reply
+      .type("text/x-shellscript; charset=utf-8")
+      .header("cache-control", "no-store")
+      .send(deviceAgent.installer.replaceAll("__ANIMATES_ORIGIN__", options.publicOrigin ?? requestOrigin(request))));
+    api.get("/api/controller/agent.py", async (_request, reply) => reply
+      .type("text/x-python; charset=utf-8")
+      .header("cache-control", "no-store")
+      .send(deviceAgent.agent));
+  }
+  if (controllers === undefined) return;
+  const send = async (reply: FastifyReply, work: () => Promise<unknown>) => {
+    try {
+      return await work();
+    } catch (error) {
+      if (error instanceof ControllerError) {
+        return reply.code(error.code === "unauthenticated" ? 401 : 400).send({ status: "error", message: error.message });
+      }
+      api.log.error(error);
+      return reply.code(503).send({ status: "error", message: "Animates is temporarily unavailable." });
+    }
+  };
+  api.post<{ Body: Record<string, unknown> }>("/api/controller/pair", (request, reply) =>
+    send(reply, () => controllers.pair(request.body ?? {})));
+  api.get("/api/controller/recognition", (request, reply) =>
+    send(reply, async () => ({ rules: await controllers.recognition(bearerToken(request)) })));
+  api.post("/api/controller/inventory", (request, reply) =>
+    send(reply, async () => {
+      await controllers.report(bearerToken(request), request.body);
+      return { status: "ok" };
+    }));
+}
+
+/** The origin the browser used, behind the load balancer. */
+function requestOrigin(request: FastifyRequest): string {
+  const forwarded = request.headers["x-forwarded-proto"];
+  const protocol = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(",")[0]?.trim() || request.protocol;
+  return `${protocol === "https" ? "https" : "http"}://${request.host}`;
 }
 
 function deviceInput(body: Record<string, unknown> | undefined) {

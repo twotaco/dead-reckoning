@@ -50,6 +50,13 @@ export interface WorldSetupRepository {
   updateDevice(environmentId: string, providerId: string, input: NewDeviceInput): Promise<void>;
   /** Pauses a device, or resumes it: while paused it wakes no one, nothing acts through it, and its Mate sleeps. */
   setDevicePaused(environmentId: string, providerId: string, paused: boolean): Promise<void>;
+  /** Starts pairing a board to a device: stores a one-time code's hash, replacing any unused one. */
+  createPairing(environmentId: string, providerId: string, codeHash: Uint8Array, expiresAt: Date): Promise<void>;
+  /**
+   * The owner confirms what the device's board found: the chosen models become
+   * the device's parts, and the board's checks become their capabilities' evidence.
+   */
+  confirmFound(environmentId: string, providerId: string, chosen: readonly string[]): Promise<void>;
   /** Removes a device from the world; its Mate, if any, stays without a Body. */
   removeDevice(environmentId: string, providerId: string): Promise<void>;
   /** The Director's Scenario and Heartbeat interval (minutes; null for none). */
@@ -250,7 +257,7 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
 
   async #model(key: string): Promise<Row> {
     const model = await this.client.query<Row>(`
-      SELECT id, capability_definitions FROM catalog.device_model
+      SELECT id, slug, capability_definitions FROM catalog.device_model
       WHERE slug = $1 OR id::text = $1
     `, [key]);
     const row = model.rows[0];
@@ -284,6 +291,110 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
     // Its Mate, if any, stays in the world without a Body.
     await this.#query(`DELETE FROM app.embodiment WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3`,
       [org, environmentId, providerId]);
+    // Its board can no longer report.
+    await this.#query(`
+      UPDATE app.controller SET revoked_at = now()
+      WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3 AND revoked_at IS NULL
+    `, [org, environmentId, providerId]);
+    await this.#query(`
+      DELETE FROM app.controller_pairing
+      WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3 AND used_at IS NULL
+    `, [org, environmentId, providerId]);
+  }
+
+  async createPairing(environmentId: string, providerId: string, codeHash: Uint8Array, expiresAt: Date): Promise<void> {
+    this.#assertScope(environmentId);
+    if (!isUuid(providerId)) throw new WorldSetupError("not_found", "Device not found.");
+    if (codeHash.length !== 32) throw new WorldSetupError("invalid_input", "A pairing code hash is 32 bytes.");
+    const org = this.context.organizationId;
+    const device = await this.client.query(`
+      SELECT 1 FROM app.provider
+      WHERE organization_id = $1 AND environment_id = $2 AND id = $3 AND kind = 'installed_device' AND removed_at IS NULL
+    `, [org, environmentId, providerId]);
+    if (device.rowCount !== 1) throw new WorldSetupError("not_found", "Device not found.");
+    await this.#query(`
+      DELETE FROM app.controller_pairing
+      WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3 AND used_at IS NULL
+    `, [org, environmentId, providerId]);
+    await this.#query(`
+      INSERT INTO app.controller_pairing (organization_id, environment_id, provider_id, code_hash, expires_at)
+      VALUES ($1, $2, $3, $4, $5)
+    `, [org, environmentId, providerId, Buffer.from(codeHash), expiresAt]);
+  }
+
+  async confirmFound(environmentId: string, providerId: string, chosen: readonly string[]): Promise<void> {
+    this.#assertScope(environmentId);
+    if (!isUuid(providerId)) throw new WorldSetupError("not_found", "Device not found.");
+    const org = this.context.organizationId;
+    const found = await this.client.query<Row>(`
+      SELECT i.inventory, i.reported_at, m.slug AS primary_slug,
+             coalesce((SELECT array_agg(pm.slug) FROM app.installed_device_part AS part
+               JOIN catalog.device_model AS pm ON pm.id = part.device_model_id
+               WHERE part.provider_id = i.provider_id
+                 AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(pm.connections) AS c WHERE c.value ? 'match')), '{}') AS hand_added
+      FROM app.device_inventory AS i
+      JOIN app.provider AS p ON p.id = i.provider_id AND p.organization_id = i.organization_id AND p.environment_id = i.environment_id
+      JOIN app.installed_device AS d ON d.provider_id = i.provider_id
+      JOIN catalog.device_model AS m ON m.id = d.device_model_id
+      WHERE i.organization_id = $1 AND i.environment_id = $2 AND i.provider_id = $3 AND p.removed_at IS NULL
+    `, [org, environmentId, providerId]);
+    const row = found.rows[0];
+    if (row === undefined) throw new WorldSetupError("not_found", "This device's board hasn't reported yet.");
+    const inventory = row.inventory as { parts?: { model?: unknown; candidates?: unknown; via?: unknown; checks?: unknown }[] };
+    const parts = Array.isArray(inventory.parts) ? inventory.parts : [];
+    const offered = (part: (typeof parts)[number]): string[] => [
+      ...(typeof part.model === "string" ? [part.model] : []),
+      ...(Array.isArray(part.candidates) ? part.candidates.filter((item): item is string => typeof item === "string") : []),
+    ];
+    const picks = [...new Set((Array.isArray(chosen) ? chosen : []).map(String))];
+    if (picks.length === 0) throw new WorldSetupError("invalid_input", "Choose at least one part.");
+    for (const pick of picks) {
+      if (!parts.some((part) => offered(part).includes(pick))) {
+        throw new WorldSetupError("invalid_input", "That part isn't one the board found.");
+      }
+    }
+    // Keep the device's main model if it was found; otherwise the board itself leads.
+    const primarySlug = String(row.primary_slug ?? "");
+    const boardPick = parts.find((part) => part.via === "board" && offered(part).some((slug) => picks.includes(slug)));
+    const primary = picks.includes(primarySlug)
+      ? primarySlug
+      : (boardPick ? offered(boardPick).find((slug) => picks.includes(slug)) : undefined) ?? picks[0]!;
+    // Parts added by hand that no board can find, such as a sensor on a GPIO pin, stay.
+    const handAdded = Array.isArray(row.hand_added) ? row.hand_added.map(String) : [];
+    const { model, parts: partRows } = await this.#modelAndParts({
+      alias: "unused",
+      model: primary,
+      parts: [...picks.filter((slug) => slug !== primary), ...handAdded],
+    });
+    await this.#query(`
+      UPDATE app.installed_device SET device_model_id = $4
+      WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3 AND device_model_id <> $4
+    `, [org, environmentId, providerId, model.id]);
+    await this.#query(`
+      DELETE FROM app.installed_device_part WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3
+    `, [org, environmentId, providerId]);
+    await this.#setParts(environmentId, providerId, model, partRows);
+
+    // Each check the board ran on a chosen part is evidence for that capability.
+    const definitions = new Map([model, ...partRows].map((item) => [String(item.slug), capabilityDefinitions(item)]));
+    for (const part of parts) {
+      const slug = offered(part).find((item) => picks.includes(item));
+      const names = new Set((slug === undefined ? [] : definitions.get(slug) ?? []).map((definition) => definition.name));
+      for (const check of Array.isArray(part.checks) ? part.checks as { capability?: unknown; ok?: unknown; result?: unknown }[] : []) {
+        if (typeof check.capability !== "string" || !names.has(check.capability)) continue;
+        await this.#query(`
+          UPDATE app.provider_capability
+          SET status = $5, behavior_checked = 'Checked by its board when it was found', observed_result = $6,
+              evidence_time = $7, version = version + 1, updated_at = now()
+          WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3 AND name = $4 AND removed_at IS NULL
+        `, [org, environmentId, providerId, check.capability, check.ok === true ? "available" : "unavailable",
+          typeof check.result === "string" ? check.result.slice(0, 300) : null, row.reported_at]);
+      }
+    }
+    await this.#query(`
+      UPDATE app.device_inventory SET confirmed_at = now()
+      WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3
+    `, [org, environmentId, providerId]);
   }
 
   async setDirector(environmentId: string, input: Readonly<{ scenario: string; heartbeatMinutes: number | null }>): Promise<void> {

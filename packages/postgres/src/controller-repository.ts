@@ -1,0 +1,104 @@
+import type { QueryResultRow } from "pg";
+
+import type { RepositoryTransactionClient } from "./repositories.js";
+import type { VerifiedPrincipalContext } from "./transaction-runner.js";
+
+/** One check a Controller ran on a part when it found it. */
+export type InventoryCheck = Readonly<{ capability: string; ok: boolean; result: string }>;
+
+/** One part a Controller found wired to its board. */
+export type InventoryPart = Readonly<{
+  /** The registry model it recognized, by slug, or null. */
+  model: string | null;
+  /** Models it could be, when a rule fits more than one (an I2C address shared by two sensors). */
+  candidates: readonly string[];
+  /** What the board saw, for the owner and for a registry proposal when nothing matched. */
+  description: string;
+  /** How it is wired: board, camera, usb, i2c, one-wire, serial. */
+  via: string;
+  checks: readonly InventoryCheck[];
+}>;
+
+export type DeviceInventory = Readonly<{
+  board: string | null;
+  agentVersion: string | null;
+  parts: readonly InventoryPart[];
+  /** Which parts were found, without check results, so a new battery reading doesn't ask the owner again. */
+  signature: string;
+}>;
+
+/** A registry model's public rules for recognizing it on a board. */
+export type RecognitionRule = Readonly<{ model: string; via: string; protocol: string | null; match: unknown }>;
+
+export class ControllerReportError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ControllerReportError";
+  }
+}
+
+/**
+ * What a paired board may do: read the registry's recognition rules and
+ * report what it found on its own device. Runs as the board's
+ * environment_gateway principal under RLS; the database limits it to the one
+ * device it was paired to.
+ */
+export interface ControllerRepository {
+  recognition(): Promise<readonly RecognitionRule[]>;
+  report(providerId: string, inventory: DeviceInventory): Promise<void>;
+}
+
+type Row = QueryResultRow & Record<string, unknown>;
+
+export class PgControllerRepository implements ControllerRepository {
+  constructor(
+    private readonly client: RepositoryTransactionClient,
+    private readonly context: VerifiedPrincipalContext,
+  ) {}
+
+  async recognition(): Promise<readonly RecognitionRule[]> {
+    this.#assertController();
+    const result = await this.client.query<Row>(`
+      SELECT m.slug, c.value AS connection
+      FROM catalog.device_model AS m, jsonb_array_elements(m.connections) AS c
+      WHERE m.slug IS NOT NULL AND c.value ? 'match'
+      ORDER BY m.slug
+    `);
+    return result.rows.map((row) => {
+      const connection = row.connection as { via?: unknown; protocol?: unknown; match?: unknown };
+      return {
+        model: String(row.slug),
+        via: typeof connection.via === "string" ? connection.via : "",
+        protocol: typeof connection.protocol === "string" ? connection.protocol : null,
+        match: connection.match ?? null,
+      };
+    });
+  }
+
+  async report(providerId: string, inventory: DeviceInventory): Promise<void> {
+    this.#assertController();
+    const [environmentId] = this.context.environmentIds;
+    const org = this.context.organizationId;
+    // A report that matches what the owner already confirmed stays confirmed.
+    const written = await this.client.query(`
+      INSERT INTO app.device_inventory (organization_id, environment_id, provider_id, inventory, reported_at)
+      VALUES ($1, $2, $3, $4::jsonb, now())
+      ON CONFLICT (provider_id) DO UPDATE SET
+        reported_at = now(),
+        confirmed_at = CASE WHEN app.device_inventory.inventory->'signature' = EXCLUDED.inventory->'signature'
+          THEN app.device_inventory.confirmed_at END,
+        inventory = EXCLUDED.inventory
+    `, [org, environmentId, providerId, JSON.stringify(inventory)]);
+    if (written.rowCount !== 1) throw new ControllerReportError("This board is not paired to that device.");
+    await this.client.query(`
+      UPDATE app.controller SET last_seen_at = now(), board = coalesce($4, board)
+      WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3 AND revoked_at IS NULL
+    `, [org, environmentId, providerId, inventory.board]);
+  }
+
+  #assertController(): void {
+    if (this.context.principalType !== "environment_gateway" || this.context.operation !== "controller_report") {
+      throw new ControllerReportError("Only a paired board can report its parts.");
+    }
+  }
+}

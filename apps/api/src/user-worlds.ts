@@ -8,6 +8,7 @@ import type {
 import { mentionedMates, parseWorldTheme, validateWorldTheme, WorldThemeError, type WorldTheme, type WorldThemeDesign } from "@dead-reckoning/application";
 
 import { projectWorld, type WorldView } from "./animates-world.js";
+import { installCommand, newPairingCode } from "./controllers.js";
 import { postMemberMessage } from "./channel-work.js";
 import { projectEpisode, type EpisodeLauncher, type EpisodeMedia, type EpisodeView } from "./episodes.js";
 import { isImageId, memberImagePath, themeView, type SkinImage, type SkinImageStore, type ThemeView } from "./skin-images.js";
@@ -243,6 +244,23 @@ export class UserWorldsService {
   }
 
   /**
+   * Starts connecting a device's board: a one-time code, shown once inside the
+   * line the owner pastes on the board. Pressing it again replaces the code.
+   */
+  async connectDevice(
+    accessToken: string | undefined,
+    environmentId: string,
+    providerId: string,
+    origin: string,
+  ): Promise<Readonly<{ command: string; expiresAt: string }>> {
+    const pairing = newPairingCode();
+    const membership = await this.#owner(accessToken, environmentId);
+    await this.runner.run(contextFor(membership, "tenant_admin"), (repositories) =>
+      repositories.worldSetup.createPairing(environmentId, providerId, pairing.codeHash, pairing.expiresAt));
+    return { command: installCommand(origin, pairing.code), expiresAt: pairing.expiresAt.toISOString() };
+  }
+
+  /**
    * Designs a skin from a description: the palette, fonts, and a painted
    * background. The picture is stored with the world's media right away so
    * the preview can show it; the skin itself is only saved on request.
@@ -327,7 +345,7 @@ export class UserWorldsService {
   async #owner(accessToken: string | undefined, environmentId: string): Promise<MemberWorld> {
     const membership = await this.#membership(accessToken, environmentId);
     if (membership.role !== "administrator") {
-      throw new UserWorldsError("forbidden", "Only the world's owner can change its look.");
+      throw new UserWorldsError("forbidden", "Only the world's owner can change its setup.");
     }
     return membership;
   }

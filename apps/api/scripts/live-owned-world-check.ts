@@ -13,6 +13,7 @@ import pg from "pg";
 import { PgTenantTransactionRunner } from "@dead-reckoning/postgres";
 
 import { PgWorldDirectory, UserWorldsError, UserWorldsService } from "../src/user-worlds.js";
+import { ControllerError, ControllerService } from "../src/controllers.js";
 
 const runtimeUrl = process.env.SUPABASE_RUNTIME_DATABASE_URL;
 const ownerUrl = process.env.SUPABASE_MIGRATION_DATABASE_URL;
@@ -30,6 +31,8 @@ const users = new UserWorldsService(
   new PgWorldDirectory(pool),
   new PgTenantTransactionRunner(pool),
 );
+
+const controllers = new ControllerService(pool, new PgTenantTransactionRunner(pool));
 
 function check(condition: unknown, label: string): void {
   if (!condition) throw new Error(`FAILED: ${label}`);
@@ -85,7 +88,85 @@ try {
   view = await users.setup("maker-token", id, (setup) => setup.setDevicePaused(id, device!.id, false));
   check(view.smallWorld.devices[0]?.paused === false, "a paused device can be resumed");
 
+  // A board pairs with a one-time code and reports what is wired to it.
+  const line = await users.connectDevice("maker-token", id, device!.id, "https://animates.example");
+  const code = line.command.split(" ").at(-1)!;
+  const paired = await controllers.pair({ code, board: "Raspberry Pi Zero W Rev 1.1" });
+  check(paired.deviceAlias === "Bench bot", "a board pairs with the code from the device card");
+  try {
+    await controllers.pair({ code });
+    check(false, "a pairing code works once");
+  } catch (error) {
+    check(error instanceof ControllerError && error.code === "invalid_input", "a pairing code works once");
+  }
+  const rules = await controllers.recognition(paired.token);
+  check(rules.some((rule) => rule.model === "irobot-roomba-960" && rule.via === "serial"), "the board reads the registry's recognition rules");
+  await controllers.report(paired.token, {
+    board: "Raspberry Pi Zero W Rev 1.1",
+    parts: [
+      { model: "raspberry-pi-zero-w", via: "board", description: "Raspberry Pi Zero W Rev 1.1", checks: [] },
+      { model: "irobot-roomba-960", via: "serial", description: "Roomba on /dev/ttyUSB0",
+        checks: [{ capability: "local.telemetry.robot-state", ok: true, result: "Battery 82%." }] },
+      { model: "raspberry-pi-camera", via: "camera", description: "Camera ov5647",
+        checks: [{ capability: "pi.camera.frame-observation", ok: true, result: "Took a still." }] },
+      { model: null, candidates: ["bme280", "bmp280"], via: "i2c", description: "I²C device at 0x76", checks: [] },
+    ],
+  });
+  view = await users.getWorld("maker-token", id);
+  const reported = view.smallWorld.devices[0];
+  check(reported?.board?.online === true && reported.found?.needsConfirming === true && reported.found.parts.length === 4,
+    "the device card shows the board online and what it found");
+  view = await users.setup("maker-token", id, (setup) =>
+    setup.confirmFound(id, device!.id, ["raspberry-pi-zero-w", "irobot-roomba-960", "raspberry-pi-camera", "bme280"]));
+  const confirmed = view.smallWorld.devices[0]!;
+  check(confirmed.model.id === "irobot-roomba-960" && confirmed.parts.map((item) => item.id).sort().join() === "bme280,raspberry-pi-camera,raspberry-pi-zero-w"
+    && confirmed.found?.needsConfirming === false, "confirming makes the found parts the device's parts");
+  check(confirmed.capabilities.find((item) => item.name === "local.telemetry.robot-state")?.status === "available"
+    && confirmed.capabilities.find((item) => item.name === "i2c.reading.humidity")?.status === "unverified",
+    "checked capabilities start available, unchecked ones unverified");
+  await controllers.report(paired.token, {
+    board: "Raspberry Pi Zero W Rev 1.1",
+    parts: [
+      { model: "raspberry-pi-zero-w", via: "board", description: "Raspberry Pi Zero W Rev 1.1", checks: [] },
+      { model: "irobot-roomba-960", via: "serial", description: "Roomba on /dev/ttyUSB0",
+        checks: [{ capability: "local.telemetry.robot-state", ok: true, result: "Battery 80%." }] },
+      { model: "raspberry-pi-camera", via: "camera", description: "Camera ov5647", checks: [] },
+      { model: null, candidates: ["bme280", "bmp280"], via: "i2c", description: "I²C device at 0x76", checks: [] },
+    ],
+  });
+  view = await users.getWorld("maker-token", id);
+  check(view.smallWorld.devices[0]?.found?.needsConfirming === false, "a new reading from the same parts doesn't ask again");
+  try {
+    await controllers.report("x".repeat(43), { parts: [] });
+    check(false, "an unknown board is refused");
+  } catch (error) {
+    check(error instanceof ControllerError && error.code === "unauthenticated", "an unknown board is refused");
+  }
+  const strangerWorld = await users.createWorld("stranger-token", { name: "Stranger shed", description: "" });
+  const strangerView = await users.setup("stranger-token", strangerWorld.environmentId, (setup) =>
+    setup.addDevice(strangerWorld.environmentId, { alias: "Shed thing", model: "something-built" }));
+  const strangerLine = await users.connectDevice("stranger-token", strangerWorld.environmentId, strangerView.smallWorld.devices[0]!.id, "https://x");
+  const strangerBoard = await controllers.pair({ code: strangerLine.command.split(" ").at(-1)! });
+  await controllers.report(strangerBoard.token, { parts: [{ model: "ds18b20", via: "one-wire", description: "28-x", checks: [] }] });
+  view = await users.getWorld("maker-token", id);
+  check(view.smallWorld.devices[0]?.found?.parts.length === 4, "a board reports only for its own device");
+
+  const again = await users.connectDevice("maker-token", id, device!.id, "https://animates.example");
+  const replaced = await controllers.pair({ code: again.command.split(" ").at(-1)! });
+  try {
+    await controllers.report(paired.token, { parts: [] });
+    check(false, "reconnecting replaces the old board");
+  } catch (error) {
+    check(error instanceof ControllerError && error.code === "unauthenticated", "reconnecting replaces the old board");
+  }
+
   view = await users.setup("maker-token", id, (setup) => setup.removeDevice(id, device!.id));
+  try {
+    await controllers.report(replaced.token, { parts: [] });
+    check(false, "removing a device revokes its board");
+  } catch (error) {
+    check(error instanceof ControllerError && error.code === "unauthenticated", "removing a device revokes its board");
+  }
   check(view.smallWorld.devices.length === 0 && view.smallWorld.mates.find((item) => item.id === mate!.id)?.bodyDeviceId === null,
     "removing a device leaves its Mate without a Body");
 
@@ -95,7 +176,7 @@ try {
   } catch (error) {
     check(error instanceof UserWorldsError && error.code === "not_found", "stranger is refused");
   }
-  check((await users.listWorlds("stranger-token")).length === 0, "stranger lists no worlds");
+  check((await users.listWorlds("stranger-token")).every((item) => item.environmentId !== id), "stranger doesn't list the maker's world");
 
   const proposal = await users.proposeModel("maker-token", {
     manufacturer: "Live Check", model: `Cam ${randomUUID().slice(0, 8)}`, connectionType: "local_bridge",
@@ -127,7 +208,8 @@ async function cleanUp(): Promise<void> {
       WHERE u.auth_subject = ANY($1)`, [[maker, stranger]]);
     const ids = orgs.rows.map((row) => row.id);
     for (const table of [
-      "channel_message", "pending_work", "embodiment", "installed_device_part", "provider_capability", "installed_device",
+      "channel_message", "pending_work", "embodiment", "device_inventory", "controller", "controller_pairing",
+      "installed_device_part", "provider_capability", "installed_device",
       "provider", "character_turn", "mate",
       "service_principal_environment", "service_principal", "environment", "membership",
     ]) {

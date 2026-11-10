@@ -52,6 +52,10 @@ export type WorldView = Readonly<{
       capabilities: readonly Readonly<{ name: string; kind: Kind; summary: string; status: CapabilityStatus; detail: string }>[];
       /** When the device last sent an Observation, or null if it never has. */
       lastReportedAt: string | null;
+      /** The board it runs from, when one is paired. */
+      board: Readonly<{ name: string | null; online: boolean; lastSeenAt: string | null }> | null;
+      /** What that board found on it; owners only. */
+      found: FoundParts | null;
     }>[];
     timeline: readonly TimelineEntry[];
     /** The World's Channel, oldest first. */
@@ -65,6 +69,8 @@ export type WorldView = Readonly<{
     category: string;
     connection: ConnectionType | null;
     connectionDetail: string;
+    /** Ways to connect, such as Wi-Fi through the gateway or a serial cable from a board. */
+    connections: readonly Readonly<{ via: string; summary: string }>[];
     capabilities: readonly Readonly<{ name: string; kind: Kind; summary: string }>[];
     notes: string;
     origin: "curated" | "proposed";
@@ -72,6 +78,24 @@ export type WorldView = Readonly<{
     provenCapabilities: number;
   }>[];
 }>;
+
+type ModelLabel = Readonly<{ id: string; manufacturer: string; model: string }>;
+
+export type FoundParts = Readonly<{
+  reportedAt: string;
+  /** True until the owner confirms this set of parts. */
+  needsConfirming: boolean;
+  parts: readonly Readonly<{
+    model: ModelLabel | null;
+    /** Models it could be, for the owner to choose. */
+    candidates: readonly ModelLabel[];
+    description: string;
+    checks: readonly Readonly<{ summary: string; ok: boolean; result: string }>[];
+  }>[];
+}>;
+
+/** A board that reported within this long is online; it reports every five minutes. */
+const ONLINE_MS = 12 * 60_000;
 
 export type ChannelEntry = Readonly<{
   id: string;
@@ -162,6 +186,8 @@ export class PgWorldService implements WorldService {
       ...world,
       smallWorld: {
         ...world.smallWorld,
+        // What a board found is for the owner's setup screen.
+        devices: world.smallWorld.devices.map((device) => ({ ...device, found: null })),
         episodes: episodes.flatMap((episode) => (episode.dayNumber === null || episode.title === null ? [] : [{
           id: episode.id,
           dayNumber: episode.dayNumber,
@@ -220,8 +246,20 @@ export function publicViewerFromEnvironment(environment: NodeJS.ProcessEnv): Rea
 }
 
 /** Projects a workspace for a page; `imagePath` says where this viewer loads the skin's picture. */
-export function projectWorld(snapshot: WorkspaceSnapshot, imagePath: (imageId: string) => string): WorldView {
+export function projectWorld(
+  snapshot: WorkspaceSnapshot,
+  imagePath: (imageId: string) => string,
+  now: Date = new Date(),
+): WorldView {
   const models = new Map(snapshot.registry.map((model) => [model.id, model]));
+  const bySlug = new Map(snapshot.registry.flatMap((model) => (model.slug === null ? [] : [[model.slug, model] as const])));
+  const label = (slug: unknown): ModelLabel | null => {
+    const model = typeof slug === "string" ? bySlug.get(slug) : undefined;
+    return model === undefined ? null : { id: model.slug ?? model.id, manufacturer: model.manufacturer, model: model.model };
+  };
+  const capabilitySummaries = new Map(snapshot.registry.flatMap((model) => model.capabilities)
+    .map((capability) => [capability.name, capability.summary ?? capability.name]));
+  const summaryOf = (capability: string) => capabilitySummaries.get(capability) ?? capability;
   const lastReports = new Map(snapshot.deviceReports.map((report) => [report.providerId, report.lastReportedAt]));
   const mateNames = new Map(snapshot.mates.map((mate) => [mate.id, mate.name]));
   const mateByDevice = new Map(snapshot.mates.flatMap((mate) => (mate.bodyProviderId === null ? [] : [[mate.bodyProviderId, mate.id] as const])));
@@ -259,6 +297,13 @@ export function projectWorld(snapshot: WorkspaceSnapshot, imagePath: (imageId: s
             : "Not connected to Animates yet.",
         })),
       lastReportedAt: lastReports.get(device.providerId) ?? null,
+      board: device.controller === null ? null : {
+        name: device.controller.board,
+        lastSeenAt: device.controller.lastSeenAt,
+        online: device.controller.lastSeenAt !== null
+          && now.getTime() - Date.parse(device.controller.lastSeenAt) < ONLINE_MS,
+      },
+      found: device.found === null ? null : projectFound(device.found, label, summaryOf),
     };
   });
 
@@ -312,6 +357,7 @@ export function projectWorld(snapshot: WorkspaceSnapshot, imagePath: (imageId: s
       category: model.category ?? "",
       connection: model.connectionType,
       connectionDetail: model.connectionDetail ?? "",
+      connections: model.connections.map((connection) => ({ via: connection.via, summary: connection.summary ?? connection.via })),
       capabilities: model.capabilities.map((capability) => ({
         name: capability.name,
         kind: toKind(capability.kind),
@@ -357,6 +403,32 @@ function toTimelineEntry(item: TimelineRecord, mateNames: ReadonlyMap<string, st
         : [];
     }),
   }];
+}
+
+function projectFound(
+  found: NonNullable<WorkspaceSnapshot["devices"][number]["found"]>,
+  label: (slug: unknown) => ModelLabel | null,
+  summaryOf: (capability: string) => string,
+): FoundParts {
+  const inventory = (found.inventory ?? {}) as { parts?: unknown };
+  const parts = Array.isArray(inventory.parts) ? inventory.parts as Record<string, unknown>[] : [];
+  return {
+    reportedAt: found.reportedAt,
+    needsConfirming: found.confirmedAt === null,
+    parts: parts.map((part) => ({
+      model: label(part.model),
+      candidates: (Array.isArray(part.candidates) ? part.candidates : []).flatMap((slug) => {
+        const model = label(slug);
+        return model === null ? [] : [model];
+      }),
+      description: typeof part.description === "string" ? part.description : "",
+      checks: (Array.isArray(part.checks) ? part.checks as Record<string, unknown>[] : []).map((item) => ({
+        summary: summaryOf(String(item.capability ?? "")),
+        ok: item.ok === true,
+        result: typeof item.result === "string" ? item.result : "",
+      })),
+    })),
+  };
 }
 
 function toKind(kind: string): Kind {

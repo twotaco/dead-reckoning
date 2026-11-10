@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import type {
   TenantRepositories,
   TenantTransactionRunner,
@@ -70,6 +72,8 @@ function setupHarness(worlds: MemberWorld[] = [world(OWNED, "administrator"), wo
     updateDevice: vi.fn(async () => undefined),
     updateMate: vi.fn(async () => undefined),
     setDevicePaused: vi.fn(async () => undefined),
+    createPairing: vi.fn(async () => undefined),
+    confirmFound: vi.fn(async () => undefined),
     removeDevice: vi.fn(async () => undefined),
     setMateBody: vi.fn(async () => undefined),
     setDirector: vi.fn(async () => undefined),
@@ -213,6 +217,35 @@ describe("signed-in makers", () => {
     });
     expect(viewerAttempt.statusCode).toBe(403);
     expect(setup.setMateBody).toHaveBeenCalledTimes(1);
+    await api.close();
+  });
+
+  it("gives the owner a one-time line for the device's board, and confirms what it found", async () => {
+    const { api, setup } = setupHarness();
+    const connect = await api.inject({
+      method: "POST", url: `/api/worlds/${OWNED}/devices/device-id/connect`,
+      headers: { ...auth, host: "animates.example", "x-forwarded-proto": "https" },
+    });
+    expect(connect.statusCode).toBe(200);
+    const { command, expiresAt } = connect.json() as { command: string; expiresAt: string };
+    expect(command).toMatch(/^curl -fsSL https:\/\/animates\.example\/pi \| sh -s -- [A-Za-z0-9_-]{24}$/u);
+    const code = command.split(" ").at(-1)!;
+    const [, , codeHash, expires] = vi.mocked(setup.createPairing).mock.calls[0]!;
+    // Only the hash is stored, and the code works for 15 minutes.
+    expect(Buffer.from(codeHash).toString("hex")).toBe(createHash("sha256").update(code).digest("hex"));
+    expect(expires.toISOString()).toBe(expiresAt);
+    expect(Date.parse(expiresAt) - Date.now()).toBeGreaterThan(14 * 60_000);
+
+    const found = await api.inject({
+      method: "POST", url: `/api/worlds/${OWNED}/devices/device-id/found`, headers: auth,
+      payload: { parts: ["raspberry-pi-zero-w", "irobot-roomba-960", 7] },
+    });
+    expect(found.statusCode).toBe(200);
+    expect(setup.confirmFound).toHaveBeenCalledWith(OWNED, "device-id", ["raspberry-pi-zero-w", "irobot-roomba-960"]);
+
+    const notOwner = await api.inject({ method: "POST", url: `/api/worlds/${SHARED}/devices/device-id/connect`, headers: auth });
+    expect(notOwner.statusCode).toBe(403);
+    expect(setup.createPairing).toHaveBeenCalledTimes(1);
     await api.close();
   });
 

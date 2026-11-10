@@ -17,8 +17,27 @@ const snapshot: WorkspaceSnapshot = {
     { id: "m2", name: "Scullery", identitySummary: "Forensic skeptic.", traits: ["skeptical"], bodyProviderId: null },
   ],
   devices: [
-    { providerId: "p-cam", alias: "Garage cam", placement: "Over the bench", status: "active", modelId: "model-cam", partModelIds: ["model-pi"] },
-    { providerId: "p-sensor", alias: "Bench sensor", placement: null, status: "inactive", modelId: "model-sensor", partModelIds: [] },
+    {
+      providerId: "p-cam", alias: "Garage cam", placement: "Over the bench", status: "active", paused: false, modelId: "model-cam",
+      partModelIds: ["model-pi"],
+      controller: { board: "Raspberry Pi Zero W Rev 1.1", lastSeenAt: "2026-11-06T05:00:00.000Z" },
+      found: {
+        reportedAt: "2026-11-06T05:00:00.000Z",
+        confirmedAt: null,
+        inventory: {
+          board: "Raspberry Pi Zero W Rev 1.1",
+          parts: [
+            { model: "tplink-tapo-c520ws", candidates: [], via: "camera", description: "Camera ov5647",
+              checks: [{ capability: "rtsp.frame-observation", ok: true, result: "Took a 640×480 still." }] },
+            { model: null, candidates: ["tuya-temperature-humidity", "not-in-registry"], via: "i2c", description: "I²C device at 0x76", checks: [] },
+          ],
+        },
+      },
+    },
+    {
+      providerId: "p-sensor", alias: "Bench sensor", placement: null, status: "inactive", paused: false, modelId: "model-sensor",
+      partModelIds: [], controller: null, found: null,
+    },
   ],
   capabilities: [
     { providerId: "p-cam", name: "rtsp.frame-observation", kind: "read", status: "available", observedResult: "Two frames captured." },
@@ -54,6 +73,7 @@ const snapshot: WorkspaceSnapshot = {
     {
       id: "model-cam", slug: "tplink-tapo-c520ws", manufacturer: "TP-Link", model: "Tapo C520WS", category: "Camera",
       connectionType: "local_bridge", connectionDetail: "RTSP through the bridge.", notes: null,
+      connections: [{ via: "wifi", protocol: "rtsp-onvif", summary: "Over Wi-Fi, through the World's gateway." }],
       origin: "curated", provenCapabilities: 1,
       capabilities: [
         { name: "rtsp.frame-observation", kind: "read", summary: "Capture a still frame." },
@@ -62,7 +82,7 @@ const snapshot: WorkspaceSnapshot = {
     },
     {
       id: "model-sensor", slug: "tuya-temperature-humidity", manufacturer: "Tuya", model: "Climate sensor", category: null,
-      connectionType: "vendor_cloud", connectionDetail: null, notes: null,
+      connectionType: "vendor_cloud", connectionDetail: null, notes: null, connections: [],
       origin: "proposed", provenCapabilities: 0,
       capabilities: [{ name: "tuya.reading.temperature", kind: "read", summary: "Temperature reading." }],
     },
@@ -115,6 +135,29 @@ describe("projectWorld", () => {
       { id: "t0", at: "2026-11-06T04:00:00.000Z", genuine: false, source: "Typed in Mission Control", summary: "Typed note.", lines: [] },
     ]);
     expect(devices.map((device) => device.lastReportedAt)).toEqual(["2026-11-06T05:00:00.000Z", null]);
+  });
+
+  it("shows a device's board, whether it is online, and what it found for the owner to confirm", () => {
+    const soon = new Date("2026-11-06T05:05:00.000Z");
+    const [camera, sensor] = projectWorld(snapshot, publicImagePath, soon).smallWorld.devices;
+    expect(camera?.board).toEqual({ name: "Raspberry Pi Zero W Rev 1.1", online: true, lastSeenAt: "2026-11-06T05:00:00.000Z" });
+    expect(camera?.found).toEqual({
+      reportedAt: "2026-11-06T05:00:00.000Z",
+      needsConfirming: true,
+      parts: [
+        {
+          model: { id: "tplink-tapo-c520ws", manufacturer: "TP-Link", model: "Tapo C520WS" }, candidates: [], description: "Camera ov5647",
+          checks: [{ summary: "Capture a still frame.", ok: true, result: "Took a 640×480 still." }],
+        },
+        {
+          model: null, candidates: [{ id: "tuya-temperature-humidity", manufacturer: "Tuya", model: "Climate sensor" }],
+          description: "I²C device at 0x76", checks: [],
+        },
+      ],
+    });
+    expect(sensor?.board).toBeNull();
+    const later = projectWorld(snapshot, publicImagePath, new Date("2026-11-06T06:00:00.000Z")).smallWorld.devices[0];
+    expect(later?.board?.online).toBe(false);
   });
 
   it("features only the experience the workspace runs", () => {

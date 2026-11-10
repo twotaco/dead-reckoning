@@ -27,6 +27,7 @@ import { episodeServicesFromEnvironment } from "./episodes.js";
 import { S3SkinImageStore } from "./skin-images.js";
 import { PendingWorkWorker } from "./worker.js";
 import { channelWorkHandlers } from "./channel-work.js";
+import { ControllerService } from "./controllers.js";
 
 const host = process.env.HOST ?? "0.0.0.0";
 const port = Number.parseInt(process.env.PORT ?? "3000", 10);
@@ -116,8 +117,20 @@ const users = pool && runner && supabaseUrl && supabaseIssuer && supabasePublish
     )
   : undefined;
 
+// The device agent a board downloads when its owner pastes the line from the device card.
+const deviceAgentDir = new URL("../../../packages/device-agent/", import.meta.url);
+const deviceAgent = existsSync(new URL("animates_agent.py", deviceAgentDir))
+  ? {
+      installer: await readFile(new URL("install.sh", deviceAgentDir), "utf8"),
+      agent: await readFile(new URL("animates_agent.py", deviceAgentDir), "utf8"),
+    }
+  : undefined;
+
 const api = createApi({
   missionControl,
+  ...(pool && runner ? { controllers: new ControllerService(pool, runner) } : {}),
+  ...(deviceAgent ? { deviceAgent } : {}),
+  ...(process.env.ANIMATES_PUBLIC_ORIGIN ? { publicOrigin: process.env.ANIMATES_PUBLIC_ORIGIN } : {}),
   ...(world ? { world } : {}),
   ...(users && supabaseUrl && supabasePublishableKey
     ? {

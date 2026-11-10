@@ -1,0 +1,48 @@
+#!/bin/sh
+# Installs the Animates device agent on a board and pairs it with one device.
+# The device card gives the line that runs this, with its one-time code:
+#   curl -fsSL __ANIMATES_ORIGIN__/pi | sh -s -- CODE
+set -eu
+
+ORIGIN="__ANIMATES_ORIGIN__"
+CODE="${1:-}"
+if [ -z "$CODE" ]; then
+  echo "Paste the whole line from the device card; it ends with this board's code." >&2
+  exit 1
+fi
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "This board needs Python 3. Raspberry Pi OS includes it; on others, install python3 first." >&2
+  exit 1
+fi
+
+DIR="$HOME/.animates"
+mkdir -p "$DIR"
+curl -fsSL "$ORIGIN/api/controller/agent.py" -o "$DIR/animates_agent.py.new"
+mv "$DIR/animates_agent.py.new" "$DIR/animates_agent.py"
+
+python3 "$DIR/animates_agent.py" pair --server "$ORIGIN" --code "$CODE"
+
+if command -v systemctl >/dev/null 2>&1 && [ -d /etc/systemd/system ] && command -v sudo >/dev/null 2>&1; then
+  PYTHON="$(command -v python3)"
+  sudo tee /etc/systemd/system/animates-agent.service >/dev/null <<EOF
+[Unit]
+Description=Animates device agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=$(id -un)
+ExecStart=$PYTHON $DIR/animates_agent.py run
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  sudo systemctl daemon-reload
+  sudo systemctl enable animates-agent >/dev/null 2>&1
+  sudo systemctl restart animates-agent
+  echo "The agent now runs in the background and starts with the board."
+else
+  echo "Start the agent with: python3 $DIR/animates_agent.py run"
+fi

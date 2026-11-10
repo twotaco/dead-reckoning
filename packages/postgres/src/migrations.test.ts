@@ -59,6 +59,9 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       { table_schema: "app", table_name: "app_user" },
       { table_schema: "app", table_name: "channel_message" },
       { table_schema: "app", table_name: "character_turn" },
+      { table_schema: "app", table_name: "controller" },
+      { table_schema: "app", table_name: "controller_pairing" },
+      { table_schema: "app", table_name: "device_inventory" },
       { table_schema: "app", table_name: "embodiment" },
       { table_schema: "app", table_name: "environment" },
       { table_schema: "app", table_name: "episode" },
@@ -256,6 +259,8 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       "connection_detail",
       "origin",
       "proposed_by_user_id",
+      // Ways to connect and how a board recognizes the model (migration 16).
+      "connections",
     ]);
 
     const model = await pool.query<{
@@ -410,7 +415,7 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       ORDER BY relation.relname
     `);
 
-    expect(tables.rows).toHaveLength(23);
+    expect(tables.rows).toHaveLength(26);
     for (const table of tables.rows) {
       expect(table, table.table_name).toMatchObject({
         row_security: true,

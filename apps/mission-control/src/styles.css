@@ -366,6 +366,24 @@ textarea, select { font: inherit; }
 .part-chips li { display: inline-flex; gap: 0.4rem; align-items: center; padding: 0.3rem 0.35rem 0.3rem 0.7rem; background: var(--field); border: 1px solid var(--border); font-size: 0.8rem; }
 .part-chips button { padding: 0 0.4rem; color: var(--muted); background: none; border: 0; cursor: pointer; font: inherit; font-size: 1rem; line-height: 1; }
 .part-chips button:hover { color: var(--caution); }
+.board-line { font-size: 0.78rem; }
+.board-online::before { content: "●"; margin-right: 0.4rem; color: var(--positive); }
+.connect-line, .found-panel { display: grid; gap: 0.6rem; justify-items: start; padding: 0.9rem 1rem; background: var(--field); border: 1px solid var(--border); }
+.connect-command { display: flex; gap: 0.5rem; align-items: stretch; width: 100%; }
+.connect-command code { flex: 1; min-width: 0; padding: 0.5rem 0.7rem; overflow-x: auto; white-space: nowrap; background: var(--surface); border: 1px solid var(--rule); font-size: 0.8rem; }
+.found-panel h5 { margin: 0; font-size: 0.95rem; }
+.found-list { display: grid; gap: 0.5rem; width: 100%; margin: 0; padding: 0; list-style: none; }
+.found-list li { display: flex; flex-wrap: wrap; gap: 0.25rem 0.9rem; align-items: baseline; padding-bottom: 0.5rem; border-bottom: 1px solid var(--rule); font-size: 0.85rem; }
+.found-list li:last-child { padding-bottom: 0; border-bottom: 0; }
+.found-list label { display: inline-flex; gap: 0.5rem; align-items: center; margin: 0; }
+.found-list select { padding: 0.3rem 0.5rem; color: var(--text); background: var(--surface); border: 1px solid var(--border); }
+.found-mark { display: inline-block; width: 1rem; color: var(--caution); font-weight: 700; text-align: center; }
+.found-detail { font-size: 0.75rem; }
+.found-check { font-size: 0.78rem; }
+.found-ok { color: var(--positive); }
+.found-failed { color: var(--caution); }
+.small-button:disabled { cursor: not-allowed; opacity: 0.5; }
+.connection-ways { margin: 0; padding-left: 1.1rem; font-size: 0.8rem; color: var(--text-soft); }
 
 /* World timeline */
 .channel { display: grid; gap: 0.5rem; margin: 0 0 1rem; padding: 0; list-style: none; }
