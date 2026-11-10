@@ -48,6 +48,8 @@ export interface WorldSetupRepository {
   addDevice(environmentId: string, input: NewDeviceInput): Promise<string>;
   /** Renames, moves, or changes what a device is built from. */
   updateDevice(environmentId: string, providerId: string, input: NewDeviceInput): Promise<void>;
+  /** Pauses a device, or resumes it: while paused it wakes no one, nothing acts through it, and its Mate sleeps. */
+  setDevicePaused(environmentId: string, providerId: string, paused: boolean): Promise<void>;
   /** Removes a device from the world; its Mate, if any, stays without a Body. */
   removeDevice(environmentId: string, providerId: string): Promise<void>;
   /** The Director's Scenario and Heartbeat interval (minutes; null for none). */
@@ -254,6 +256,17 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
     const row = model.rows[0];
     if (row === undefined) throw new WorldSetupError("not_found", "That device model isn't in the registry.");
     return row;
+  }
+
+  async setDevicePaused(environmentId: string, providerId: string, paused: boolean): Promise<void> {
+    this.#assertScope(environmentId);
+    if (!isUuid(providerId)) throw new WorldSetupError("not_found", "Device not found.");
+    const result = await this.#query(`
+      UPDATE app.provider
+      SET paused_at = CASE WHEN $4 THEN coalesce(paused_at, now()) END, updated_at = now()
+      WHERE organization_id = $1 AND environment_id = $2 AND id = $3 AND removed_at IS NULL
+    `, [this.context.organizationId, environmentId, providerId, paused]);
+    if (result.rowCount !== 1) throw new WorldSetupError("not_found", "Device not found.");
   }
 
   async removeDevice(environmentId: string, providerId: string): Promise<void> {

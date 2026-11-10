@@ -80,6 +80,11 @@ try {
   check(renamed?.name === "Checkers" && renamed.identitySummary === "Renamed for the check." && renamed.bodyDeviceId === device!.id,
     "editing a Mate changes its name and personality and keeps its Body");
 
+  view = await users.setup("maker-token", id, (setup) => setup.setDevicePaused(id, device!.id, true));
+  check(view.smallWorld.devices[0]?.paused === true, "a device can be paused");
+  view = await users.setup("maker-token", id, (setup) => setup.setDevicePaused(id, device!.id, false));
+  check(view.smallWorld.devices[0]?.paused === false, "a paused device can be resumed");
+
   view = await users.setup("maker-token", id, (setup) => setup.removeDevice(id, device!.id));
   check(view.smallWorld.devices.length === 0 && view.smallWorld.mates.find((item) => item.id === mate!.id)?.bodyDeviceId === null,
     "removing a device leaves its Mate without a Body");

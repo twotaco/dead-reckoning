@@ -69,6 +69,7 @@ function setupHarness(worlds: MemberWorld[] = [world(OWNED, "administrator"), wo
     addDevice: vi.fn(async () => "device-id"),
     updateDevice: vi.fn(async () => undefined),
     updateMate: vi.fn(async () => undefined),
+    setDevicePaused: vi.fn(async () => undefined),
     removeDevice: vi.fn(async () => undefined),
     setMateBody: vi.fn(async () => undefined),
     setDirector: vi.fn(async () => undefined),

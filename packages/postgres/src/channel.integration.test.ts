@@ -18,6 +18,7 @@ const seed = Object.freeze({
 const ids = Object.freeze({
   observer: "79000000-0000-4000-8000-000000000001",
   provider: "79000000-0000-4000-8000-000000000002",
+  sleeper: "79000000-0000-4000-8000-000000000003",
 });
 
 const context = (
@@ -114,6 +115,29 @@ describeDatabase("PostgreSQL Channel", () => {
       .toEqual({ kind: "event", summary: "Motion in view." });
   });
 
+  it("routes nothing from a paused device, and the paused device's Mate sleeps", async () => {
+    const agent = context("background_agent", seed.agent, "character_write");
+    const before = await runner.run(agent, (repositories) => repositories.channel.routing(seed.environment, ids.provider));
+    expect(before).not.toBeNull();
+    await pool.query(`
+      INSERT INTO app.mate (id, organization_id, environment_id, display_name, profile, continuity)
+      VALUES ($1, $2, $3, 'Sleeper', '{}'::jsonb, '{}'::jsonb)
+    `, [ids.sleeper, seed.organization, seed.environment]);
+    await pool.query("INSERT INTO app.embodiment (organization_id, environment_id, mate_id, provider_id) VALUES ($1, $2, $3, $4)",
+      [seed.organization, seed.environment, ids.sleeper, ids.provider]);
+    expect((await runner.run(agent, (repositories) => repositories.channel.crew(seed.environment))).map((mate) => mate.id))
+      .toContain(ids.sleeper);
+    await runner.run(context("interactive_user", seed.owner, "tenant_admin", "administrator"), (repositories) =>
+      repositories.worldSetup.setDevicePaused(seed.environment, ids.provider, true));
+    expect(await runner.run(agent, (repositories) => repositories.channel.routing(seed.environment, ids.provider))).toBeNull();
+    const crew = await runner.run(agent, (repositories) => repositories.channel.crew(seed.environment));
+    expect(crew.map((mate) => mate.id)).not.toContain(ids.sleeper);
+
+    await runner.run(context("interactive_user", seed.owner, "tenant_admin", "administrator"), (repositories) =>
+      repositories.worldSetup.setDevicePaused(seed.environment, ids.provider, false));
+    expect(await runner.run(agent, (repositories) => repositories.channel.routing(seed.environment, ids.provider))).not.toBeNull();
+  });
+
   it("queues a Heartbeat only for Worlds whose interval has passed", async () => {
     await pool.query(`UPDATE app.environment SET director = '{"scenario":"Rounds.","heartbeatMinutes":30}'::jsonb WHERE id = $1`, [seed.environment]);
     const first = await pool.query("SELECT app.enqueue_due_heartbeats() AS queued");
@@ -128,6 +152,8 @@ describeDatabase("PostgreSQL Channel", () => {
 async function cleanup(pool: Pool): Promise<void> {
   await pool.query("DELETE FROM app.channel_message WHERE environment_id = $1", ["f6f357b8-490c-437a-83ea-f0fb88a421de"]);
   await pool.query("DELETE FROM app.pending_work WHERE environment_id = $1", ["f6f357b8-490c-437a-83ea-f0fb88a421de"]);
+  await pool.query("DELETE FROM app.embodiment WHERE provider_id = $1", [ids.provider]);
+  await pool.query("DELETE FROM app.mate WHERE id = $1", [ids.sleeper]);
   await pool.query("DELETE FROM app.observation WHERE provider_id = $1", [ids.provider]);
   await pool.query("DELETE FROM app.provider_capability WHERE provider_id = $1", [ids.provider]);
   await pool.query("DELETE FROM app.installed_device WHERE provider_id = $1", [ids.provider]);

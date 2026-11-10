@@ -47,6 +47,8 @@ export type WorldView = Readonly<{
       parts: readonly Readonly<{ id: string; manufacturer: string; model: string }>[];
       /** The Mate that is this device, or null for a Shared Tool. */
       mateId: string | null;
+      /** Paused by the owner: it wakes no one, nothing acts through it, and its Mate sleeps. */
+      paused: boolean;
       capabilities: readonly Readonly<{ name: string; kind: Kind; summary: string; status: CapabilityStatus; detail: string }>[];
       /** When the device last sent an Observation, or null if it never has. */
       lastReportedAt: string | null;
@@ -244,6 +246,7 @@ export function projectWorld(snapshot: WorkspaceSnapshot, imagePath: (imageId: s
       },
       parts: parts.map((part) => ({ id: part.slug ?? part.id, manufacturer: part.manufacturer, model: part.model })),
       mateId: mateByDevice.get(device.providerId) ?? null,
+      paused: device.paused,
       capabilities: snapshot.capabilities
         .filter((capability) => capability.providerId === device.providerId)
         .map((capability) => ({

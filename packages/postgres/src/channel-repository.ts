@@ -141,6 +141,8 @@ export class PgChannelRepository implements ChannelRepository {
       LEFT JOIN app.embodiment AS e ON e.mate_id = m.id
       LEFT JOIN app.provider AS p ON p.id = e.provider_id AND p.removed_at IS NULL
       WHERE m.organization_id = $1 AND m.environment_id = $2
+        -- A Mate whose device is paused sleeps: it is not part of the conversation.
+        AND (p.id IS NULL OR p.paused_at IS NULL)
       ORDER BY m.display_name
     `, [this.context.organizationId, environmentId]);
     const crew: ChannelMate[] = [];
@@ -182,6 +184,7 @@ export class PgChannelRepository implements ChannelRepository {
       JOIN app.installed_device AS d ON d.provider_id = p.id
       LEFT JOIN app.embodiment AS e ON e.provider_id = p.id
       WHERE p.organization_id = $1 AND p.environment_id = $2 AND p.id = $3 AND p.removed_at IS NULL
+        AND p.paused_at IS NULL
     `, [this.context.organizationId, environmentId, providerId]);
     const row = result.rows[0];
     if (row === undefined) return null;
@@ -217,7 +220,7 @@ export class PgChannelRepository implements ChannelRepository {
         o.id, o.provider_id, p.display_alias, o.observation_type, o.fact, o.received_at, o.media_ids
       FROM app.observation AS o
       JOIN app.provider AS p ON p.id = o.provider_id AND p.organization_id = o.organization_id AND p.environment_id = o.environment_id
-      WHERE o.organization_id = $1 AND o.environment_id = $2 AND p.removed_at IS NULL
+      WHERE o.organization_id = $1 AND o.environment_id = $2 AND p.removed_at IS NULL AND p.paused_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM app.embodiment AS e WHERE e.provider_id = o.provider_id)
       ORDER BY o.provider_id, o.received_at DESC
     `, [this.context.organizationId, environmentId]);

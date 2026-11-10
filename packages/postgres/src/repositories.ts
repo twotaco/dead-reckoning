@@ -805,7 +805,8 @@ class PgActionProposalRepository implements ActionProposalRepository {
         provider.display_alias,
         provider.status,
         provider.version,
-        (installed_device.provider_id IS NOT NULL) AS has_installed_device
+        (installed_device.provider_id IS NOT NULL) AS has_installed_device,
+        (provider.paused_at IS NOT NULL) AS paused
       FROM app.provider AS provider
       LEFT JOIN app.installed_device AS installed_device
         ON installed_device.organization_id = provider.organization_id
@@ -841,7 +842,9 @@ class PgActionProposalRepository implements ActionProposalRepository {
       WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3
     `, [this.context.organizationId, investigationRow.environment_id, input.providerId]);
     const owner = body.rows[0]?.mate_id;
-    const permitted = providerRow.has_installed_device && (owner === undefined || owner === input.mateId);
+    // Nothing acts through a paused device.
+    const paused = (providerRow as { paused?: boolean }).paused === true;
+    const permitted = providerRow.has_installed_device && !paused && (owner === undefined || owner === input.mateId);
     const permissionRow: PermissionRow | undefined = permitted
       ? {
           organization_id: this.context.organizationId,

@@ -54,6 +54,8 @@ export type WorldView = Readonly<{
       parts: readonly Readonly<{ id: string; manufacturer: string; model: string }>[];
       /** The Mate that is this device, or null for a Shared Tool. */
       mateId: string | null;
+      /** Paused by the owner: it wakes no one, nothing acts through it, and its Mate sleeps. */
+      paused: boolean;
       capabilities: readonly Readonly<{
         name: string;
         kind: "sense" | "action";
@@ -427,7 +429,10 @@ export function SmallWorld({ world, episodes, speak }: Readonly<{ world: WorldVi
               <div className="device-head">
                 <div>
                   <h3>{device.alias}</h3>
-                  <p className="card-kicker">{device.mateId === null ? "Shared tool" : `This is ${mateNames.get(device.mateId) ?? "a Mate"}`}</p>
+                  <p className="card-kicker">
+                    {device.mateId === null ? "Shared tool" : `This is ${mateNames.get(device.mateId) ?? "a Mate"}`}
+                    {device.paused ? " · Paused" : ""}
+                  </p>
                   <p className="muted">
                     {[device.model, ...device.parts].map((part) => `${part.manufacturer} ${part.model}`).join(" + ")}
                     {device.placement ? ` · ${device.placement}` : ""}

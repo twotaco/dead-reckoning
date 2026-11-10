@@ -49,6 +49,8 @@ export type WorkspaceSnapshot = Readonly<{
     alias: string;
     placement: string | null;
     status: "active" | "inactive" | "unavailable";
+    /** Paused by the owner: it wakes no one and nothing acts through it. */
+    paused: boolean;
     modelId: string;
     /** Further registry parts the device is built from. */
     partModelIds: readonly string[];
@@ -114,7 +116,7 @@ export class PgWorldRepository implements WorldRepository {
         WHERE m.organization_id = $1 AND m.environment_id = $2 ORDER BY m.display_name, m.id
       `, scope);
     const devices = await this.client.query<Row>(`
-        SELECT p.id, p.display_alias, p.placement, p.status, d.device_model_id,
+        SELECT p.id, p.display_alias, p.placement, p.status, p.paused_at, d.device_model_id,
                coalesce((SELECT array_agg(part.device_model_id::text ORDER BY part.created_at)
                  FROM app.installed_device_part AS part WHERE part.provider_id = p.id), '{}') AS part_model_ids
         FROM app.provider AS p
@@ -211,6 +213,7 @@ export class PgWorldRepository implements WorldRepository {
         alias: String(row.display_alias),
         placement: nullableText(row.placement),
         status: row.status as "active" | "inactive" | "unavailable",
+        paused: row.paused_at !== null && row.paused_at !== undefined,
         modelId: String(row.device_model_id),
         partModelIds: Array.isArray(row.part_model_ids) ? row.part_model_ids.map(String) : [],
       })),

@@ -332,12 +332,21 @@ textarea, select { font: inherit; }
 .link-button { padding: 0; color: var(--accent); background: none; border: 0; cursor: pointer; font: inherit; text-decoration: underline; }
 .nav-button { color: var(--muted); font-size: inherit; letter-spacing: inherit; text-transform: inherit; text-decoration: none; }
 .nav-button:hover { color: var(--text); }
-.device-list { display: grid; gap: 1px; margin: 0.75rem 0 1rem; padding: 0; list-style: none; background: var(--border); border: 1px solid var(--border); }
+.setup-list { display: grid; gap: 1px; margin: 0.75rem 0 1rem; padding: 0; list-style: none; background: var(--border); border: 1px solid var(--border); }
 .device-row { display: grid; gap: 0.75rem; padding: 1.1rem 1.25rem; background: var(--surface); }
 .device-row p { margin: 0; }
 .device-row-head { display: flex; gap: 1rem; justify-content: space-between; align-items: baseline; }
 .device-row-head h4 { margin: 0 0 0.2rem; font-size: 1.05rem; }
 .device-mate { display: grid; gap: 0.4rem; }
+.device-badge { padding: 0.2rem 0.55rem; color: var(--caution); border: 1px solid var(--caution); font-size: 0.68rem; letter-spacing: 0.08em; text-transform: uppercase; }
+.device-paused h4, .device-paused .device-abilities { opacity: 0.6; }
+.device-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; padding-top: 0.75rem; border-top: 1px solid var(--rule); }
+.device-actions button { padding: 0.45rem 0.9rem; color: var(--text); background: transparent; border: 1px solid var(--border); cursor: pointer; font: inherit; font-size: 0.85rem; }
+.device-actions button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.device-actions button:disabled { cursor: not-allowed; opacity: 0.45; }
+.device-actions .danger { margin-left: auto; color: var(--caution); border-color: color-mix(in srgb, var(--caution) 60%, transparent); }
+.device-note { font-size: 0.72rem; }
+.form-section { margin: 0.75rem 0 0; font-size: 0.95rem; }
 .row-actions { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; align-items: center; }
 .row-actions select { padding: 0.45rem 0.6rem; color: var(--text); background: var(--field); border: 1px solid var(--border); }
 .device-abilities { display: grid; gap: 0.3rem; margin: 0; padding: 0.6rem 0 0; list-style: none; border-top: 1px solid var(--rule); font-size: 0.82rem; }
@@ -424,7 +433,7 @@ textarea, select { font: inherit; }
   text-shadow: none;
 }
 .world-skin .world-card, .world-skin .device-card, .world-skin .mate-card, .world-skin .stat, .world-skin .empty-state,
-.world-skin .setup-form, .world-skin .device-list, .world-skin .timeline, .world-skin .episode-list, .world-skin .button-link,
+.world-skin .setup-form, .world-skin .setup-list, .world-skin .timeline, .world-skin .episode-list, .world-skin .button-link,
 .world-skin button, .world-skin input, .world-skin textarea, .world-skin select { border-radius: var(--radius); }
 
 /* Skin designer */

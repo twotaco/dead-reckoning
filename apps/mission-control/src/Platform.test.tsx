@@ -34,6 +34,7 @@ const world: WorldView = {
       model: { id: "tapo", manufacturer: "TP-Link", model: "Tapo C520WS", category: "Camera", connection: "local_bridge" },
       parts: [],
       mateId: "m3",
+      paused: false,
       capabilities: [
         { name: "rtsp.frame-observation", kind: "sense", summary: "Capture a still frame.", status: "unverified", detail: "Probe built." },
         { name: "onvif.ptz-control", kind: "action", summary: "Pan and tilt.", status: "not_connected", detail: "Not covered." },
@@ -170,10 +171,17 @@ describe("Platform", () => {
     const html = renderToStaticMarkup(<WorldSetup view={member} change={async () => true} />);
     expect(html).toContain("Devices and Mates");
     expect(html).toContain("This is <strong>Deep Focus</strong>");
-    for (const label of ["Edit Deep Focus", "Take Deep Focus out", "Add a device", "Waiting for a device", "Edit Gizmo"]) {
+    for (const label of ["Try it", ">Edit<", ">Pause<", "Detach Deep Focus", ">Remove<", "Add a device", "Waiting for a device", "Edit Gizmo"]) {
       expect(html).toContain(label);
     }
     expect(html).not.toContain("Register a device");
+    expect(html).not.toContain("Edit Deep Focus");
+    const paused = renderToStaticMarkup(<WorldSetup change={async () => true} view={{
+      ...member,
+      smallWorld: { ...member.smallWorld, devices: member.smallWorld.devices.map((device) => ({ ...device, paused: true })) },
+    }} />);
+    expect(paused).toContain(">Resume<");
+    expect(paused).toContain("Deep Focus is asleep while the device is paused.");
   });
 
   it("shows a device's further parts as chips and offers only parts not already chosen", () => {

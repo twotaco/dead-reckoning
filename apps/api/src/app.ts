@@ -478,6 +478,13 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService)
       setup.updateDevice(request.params.environmentId, request.params.providerId, deviceInput(request.body)))),
   );
 
+  // Pauses a device with { paused: true }, or resumes it with { paused: false }.
+  api.put<{ Params: WorldParams & { providerId: string }; Body: Record<string, unknown> }>(
+    "/api/worlds/:environmentId/devices/:providerId/paused",
+    (request, reply) => send(reply, () => users.setup(bearerToken(request), request.params.environmentId, (setup) =>
+      setup.setDevicePaused(request.params.environmentId, request.params.providerId, request.body?.paused === true))),
+  );
+
   api.delete<{ Params: WorldParams & { providerId: string } }>(
     "/api/worlds/:environmentId/devices/:providerId",
     (request, reply) => send(reply, () => users.setup(bearerToken(request), request.params.environmentId, (setup) =>
