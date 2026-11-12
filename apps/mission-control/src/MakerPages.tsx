@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 
 import {
-  boardLine, BUILT_MODEL, formatWhen, Skinned, SmallWorld, STATUS_LABELS, WORLD_REFRESH_MS,
+  boardLine, BUILT_MODEL, Channel, DeviceCards, EarlierTurns, formatWhen, MateCards, Skinned, STATUS_LABELS, WorldHead,
+  WORLD_REFRESH_MS,
   type DeviceActionView, type DeviceModel, type FoundParts, type Route, type WorldView,
 } from "./Platform.js";
 import { useBackdrop, type WorldTheme } from "./skin.js";
@@ -177,6 +178,7 @@ export function OwnedWorld({ session, navigate, environmentId }: Readonly<{
   const [view, setView] = useState<MemberWorldView>();
   const [error, setError] = useState<string>();
   const [preview, setPreview] = useState<WorldTheme | null>();
+  const [tab, setTab] = useWorldTab();
 
   useEffect(() => {
     if (session.kind !== "signed_in") return;
@@ -213,26 +215,119 @@ export function OwnedWorld({ session, navigate, environmentId }: Readonly<{
     }
   };
 
+  const tabs = WORLD_TABS.filter((item) => item.id !== "settings" || view.world.canEdit);
+  const shown = tabs.some((item) => item.id === tab) ? tab : "channel";
   return (
     <Skinned theme={preview === undefined ? view.theme : preview}>
       <p className="breadcrumb"><a href="/my-worlds" onClick={navigate("/my-worlds")}>My worlds</a> / {view.smallWorld.name}</p>
-      <SmallWorld
-        world={view}
-        episodes={<EpisodeReview environmentId={environmentId} canReview={view.world.role !== "observer"} />}
-        speak={view.world.canSpeak ? <SpeakBox environmentId={environmentId} onSpoken={setView} /> : undefined}
-        decide={view.world.canApprove ? (actionId, approve) => { void change(`/actions/${actionId}/decision`, "POST", { approve }); } : undefined}
-      />
-      {view.world.canEdit && (
-        <SkinDesigner
-          view={view}
-          preview={preview}
-          onPreview={setPreview}
-          onSaved={(next) => { setView(next); setPreview(undefined); }}
-          environmentId={environmentId}
-        />
+      <WorldHead world={view}>
+        <p className="world-status">
+          <a href="#settings" className={`mode-badge mode-${view.world.mode ?? "setup"}`}
+            onClick={(event) => { if (view.world.canEdit) { event.preventDefault(); setTab("settings"); } }}>
+            {modeLine(view.world)}
+          </a>
+        </p>
+      </WorldHead>
+      <nav className="world-tabs" aria-label="World">
+        {tabs.map((item) => (
+          <a key={item.id} href={`#${item.id}`} aria-current={item.id === shown ? "page" : undefined}
+            onClick={(event) => { event.preventDefault(); setTab(item.id); }}>{item.label}</a>
+        ))}
+      </nav>
+      {error !== undefined && <p className="form-error" role="alert">{error}</p>}
+
+      {shown === "channel" && (
+        <>
+          <section aria-label="Channel">
+            <Channel entries={view.smallWorld.channel}
+              speak={view.world.canSpeak ? <SpeakBox environmentId={environmentId} onSpoken={setView} /> : undefined}
+              decide={view.world.canApprove ? (actionId, approve) => { void change(`/actions/${actionId}/decision`, "POST", { approve }); } : undefined} />
+          </section>
+          <details className="earlier-turns">
+            <summary>Earlier turns</summary>
+            <EarlierTurns world={view} />
+          </details>
+        </>
       )}
-      {view.world.canEdit && <WorldSetup view={view} change={change} error={error} />}
+      {shown === "crew" && (view.world.canEdit ? <WorldSetup view={view} change={change} /> : (
+        <>
+          <section aria-label="Mates"><MateCards world={view} /></section>
+          <section aria-label="Devices"><DeviceCards world={view} /></section>
+        </>
+      ))}
+      {shown === "episodes" && (
+        <section aria-label="Episodes">
+          <EpisodeReview environmentId={environmentId} canReview={view.world.role !== "observer"} />
+        </section>
+      )}
+      {shown === "settings" && view.world.canEdit && (
+        <>
+          <WorldSettings view={view} change={change} />
+          <SkinDesigner
+            view={view}
+            preview={preview}
+            onPreview={setPreview}
+            onSaved={(next) => { setView(next); setPreview(undefined); }}
+            environmentId={environmentId}
+          />
+        </>
+      )}
     </Skinned>
+  );
+}
+
+type WorldTab = "channel" | "crew" | "episodes" | "settings";
+const WORLD_TABS: readonly Readonly<{ id: WorldTab; label: string }>[] = [
+  { id: "channel", label: "Channel" },
+  { id: "crew", label: "Mates & devices" },
+  { id: "episodes", label: "Episodes" },
+  { id: "settings", label: "Settings" },
+];
+
+/** The open tab lives in the address (#settings), so it survives a reload and can be linked. */
+function useWorldTab(): [WorldTab, (tab: WorldTab) => void] {
+  const read = (): WorldTab => {
+    const hash = window.location.hash.slice(1);
+    return WORLD_TABS.some((item) => item.id === hash) ? hash as WorldTab : "channel";
+  };
+  const [tab, setTab] = useState<WorldTab>(read);
+  useEffect(() => {
+    const follow = () => setTab(read());
+    window.addEventListener("hashchange", follow);
+    return () => window.removeEventListener("hashchange", follow);
+  }, []);
+  return [tab, (next) => {
+    window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}#${next}`);
+    setTab(next);
+  }];
+}
+
+/** "Setting up" or "Live · 08:00–18:00": how the World acts, at a glance. */
+export function modeLine(world: MemberWorldView["world"]): string {
+  const hours = world.hours ? ` · ${world.hours.from}–${world.hours.to}` : "";
+  return world.mode === "live" ? `Live${hours}` : `Setting up${hours}`;
+}
+
+/** The World's details and how it runs. */
+function WorldSettings({ view, change }: Readonly<{ view: MemberWorldView; change: Change }>) {
+  const { smallWorld } = view;
+  const [details, setDetails] = useState({ name: smallWorld.name, description: smallWorld.description });
+  return (
+    <section aria-label="Settings" className="setup">
+      <div className="setup-grid">
+        <DirectorSettings view={view} change={change} />
+        <form className="setup-form" onSubmit={(event) => { event.preventDefault(); void change("", "PATCH", details); }}>
+          <h3>Details</h3>
+          <label htmlFor="setup-name">Name</label>
+          <input id="setup-name" required maxLength={80} value={details.name}
+            onChange={(event) => setDetails({ ...details, name: event.target.value })} />
+          <label htmlFor="setup-description">What's there</label>
+          <textarea id="setup-description" maxLength={500} value={details.description}
+            onChange={(event) => setDetails({ ...details, description: event.target.value })} />
+          <button type="submit">Save details</button>
+        </form>
+      </div>
+    </section>
   );
 }
 
@@ -1066,13 +1161,11 @@ function DeviceCard({ worldId, device, mate, waiting, registry, change }: Readon
 }
 
 /**
- * Owner setup: the World's details and Director, then one list of its
- * devices, each with its Mate or as a shared tool, and the Mates waiting
- * for a device.
+ * Owner setup of the crew: one list of the World's devices, each with its
+ * Mate or as a shared tool, then the Mates waiting for a device.
  */
-export function WorldSetup({ view, change, error }: Readonly<{ view: MemberWorldView; change: Change; error?: string | undefined }>) {
+export function WorldSetup({ view, change }: Readonly<{ view: MemberWorldView; change: Change }>) {
   const { smallWorld } = view;
-  const [details, setDetails] = useState({ name: smallWorld.name, description: smallWorld.description });
   const [adding, setAdding] = useState<"device" | "mate" | null>(null);
   const [editingMate, setEditingMate] = useState<string | null>(null);
   const waiting = smallWorld.mates.filter((item) => item.bodyDeviceId === null);
@@ -1080,25 +1173,7 @@ export function WorldSetup({ view, change, error }: Readonly<{ view: MemberWorld
   const freeDevices = smallWorld.devices.filter((item) => item.mateId === null);
 
   return (
-    <section aria-labelledby="setup-title" className="setup">
-      <div className="section-heading"><p className="section-number">05</p><h2 id="setup-title">Set up this world</h2></div>
-      {error !== undefined && <p className="form-error" role="alert">{error}</p>}
-
-      <div className="setup-grid">
-        <form className="setup-form" onSubmit={(event) => { event.preventDefault(); void change("", "PATCH", details); }}>
-          <h3>Details</h3>
-          <label htmlFor="setup-name">Name</label>
-          <input id="setup-name" required maxLength={80} value={details.name}
-            onChange={(event) => setDetails({ ...details, name: event.target.value })} />
-          <label htmlFor="setup-description">What's there</label>
-          <textarea id="setup-description" maxLength={500} value={details.description}
-            onChange={(event) => setDetails({ ...details, description: event.target.value })} />
-          <button type="submit">Save details</button>
-        </form>
-
-        <DirectorSettings view={view} change={change} />
-      </div>
-
+    <section aria-label="Mates and devices" className="setup">
       <div className="devices-head">
         <h3>Devices and Mates</h3>
         <p className="muted">Give a device a character and it becomes a Mate. A device without one is a shared tool.</p>

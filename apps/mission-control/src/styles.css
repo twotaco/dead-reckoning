@@ -303,6 +303,46 @@ code { font-size: 0.75rem; color: var(--muted); }
 textarea, select { font: inherit; }
 .breadcrumb { margin: 0 0 1rem; color: var(--muted); font-size: 0.78rem; }
 .breadcrumb a { color: var(--accent); }
+
+/* A World's tabs: the page shows one at a time. */
+.world-status { margin: 1rem 0 0; }
+.mode-badge {
+  display: inline-block;
+  padding: 0.3rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text-soft);
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  text-decoration: none;
+  text-transform: uppercase;
+}
+.mode-badge.mode-live { color: var(--positive); border-color: var(--positive); }
+.world-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  gap: 0.25rem;
+  margin: 1.5rem 0 1.5rem;
+  overflow-x: auto;
+  background: var(--bg);
+  border-bottom: 1px solid var(--rule);
+}
+.world-tabs a {
+  flex: none;
+  padding: 0.75rem 1rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+.world-tabs a:hover { color: var(--text); }
+.world-tabs a[aria-current="page"] { color: var(--text); border-bottom-color: var(--accent); }
+.earlier-turns { margin-top: 2rem; }
+.earlier-turns > summary { cursor: pointer; color: var(--muted); font-size: 0.85rem; }
+.earlier-turns[open] > summary { margin-bottom: 1rem; }
 .setup { margin-top: 3rem; }
 .setup h3 { margin: 0 0 0.75rem; font-size: 1.1rem; }
 .setup > h3 { margin-top: 2rem; }

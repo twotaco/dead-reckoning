@@ -468,111 +468,135 @@ export function SmallWorld({ world, episodes, speak, decide }: Readonly<{
   speak?: ReactNode;
   decide?: DecideAction | undefined;
 }>) {
-  const { smallWorld } = world;
-  const devices = new Map(smallWorld.devices.map((device) => [device.id, device]));
-  const mateNames = new Map(smallWorld.mates.map((mate) => [mate.id, mate.name]));
   return (
     <>
-      <header className="page-head">
-        <p className="eyebrow">World</p>
-        <h1>{smallWorld.name}</h1>
-        <p className="lede-small">{smallWorld.description}</p>
-      </header>
-
+      <WorldHead world={world} />
       <section aria-labelledby="channel-title">
         <div className="section-heading"><p className="section-number">01</p><h2 id="channel-title">Channel</h2></div>
-        <Channel entries={smallWorld.channel} speak={speak} decide={decide} />
+        <Channel entries={world.smallWorld.channel} speak={speak} decide={decide} />
       </section>
-
       <section aria-labelledby="timeline-title">
         <div className="section-heading"><p className="section-number">·</p><h2 id="timeline-title">Earlier turns</h2></div>
-        {smallWorld.timeline.length === 0 ? (
-          <p className="empty-state">Nothing has happened here yet. Observations and the Mates' takes on them appear as they come in.</p>
-        ) : (
-          <ol className="timeline">
-            {smallWorld.timeline.map((entry) => (
-              <li key={entry.id}>
-                <p className="timeline-meta">
-                  <time dateTime={entry.at}>{formatWhen(entry.at)}</time> · {entry.source}
-                  {!entry.genuine && <span className="timeline-typed"> · typed, not from a device</span>}
-                </p>
-                <p className="timeline-summary">{entry.summary}</p>
-                {entry.lines.map((line) => (
-                  <p className="timeline-line" key={line.mateName}><strong>{line.mateName}:</strong> {line.text}</p>
-                ))}
-              </li>
-            ))}
-          </ol>
-        )}
+        <EarlierTurns world={world} />
       </section>
-
       <section aria-labelledby="mates-title">
         <div className="section-heading"><p className="section-number">02</p><h2 id="mates-title">Mates</h2></div>
-        <div className="mate-grid">
-          {smallWorld.mates.map((mate) => (
-            <article className="mate-card" key={mate.id}>
-              <p className="card-kicker">
-                {mate.bodyDeviceId === null ? "No device yet" : devices.get(mate.bodyDeviceId)?.alias ?? "Device"}
-              </p>
-              <h3>{mate.name}</h3>
-              <p>{mate.identitySummary}</p>
-              <p className="muted">{mate.traits.join(" · ")}</p>
-              <p className="muted">
-                {mate.bodyDeviceId === null
-                  ? "Can talk with the others, but cannot sense or act yet."
-                  : "Senses and acts only through its own device; asks the others for the rest."}
-              </p>
-            </article>
-          ))}
-        </div>
+        <MateCards world={world} />
       </section>
-
       <section aria-labelledby="devices-title">
         <div className="section-heading"><p className="section-number">03</p><h2 id="devices-title">Devices and capabilities</h2></div>
-        <div className="device-list">
-          {smallWorld.devices.map((device) => (
-            <article className="device-card" key={device.id}>
-              <div className="device-head">
-                <div>
-                  <h3>{device.alias}</h3>
-                  <p className="card-kicker">
-                    {device.mateId === null ? "Shared tool" : `This is ${mateNames.get(device.mateId) ?? "a Mate"}`}
-                    {device.paused ? " · Paused" : ""}
-                  </p>
-                  <p className="muted">
-                    {[device.model, ...device.parts].map((part) => `${part.manufacturer} ${part.model}`).join(" + ")}
-                    {device.placement ? ` · ${device.placement}` : ""}
-                  </p>
-                  <p className="muted">{device.lastReportedAt === null ? "Has not reported yet" : `Last reported ${formatWhen(device.lastReportedAt)}`}</p>
-                  {device.board && <p className="muted">{boardLine(device.board)}</p>}
-                </div>
-                <span className="connection">{connectionLabel(device.model.connection)}</span>
-              </div>
-              <ul className="capability-list">
-                {device.capabilities.map((capability) => (
-                  <li key={capability.name}>
-                    <span className={`cap-status cap-${capability.status}`}>{STATUS_LABELS[capability.status]}</span>
-                    <span className="cap-kind">{capability.kind === "sense" ? "Sense" : "Action"}</span>
-                    <span>{capability.summary}</span>
-                    <small>{capability.detail}</small>
-                  </li>
-                ))}
-              </ul>
-            </article>
-          ))}
-        </div>
+        <DeviceCards world={world} />
       </section>
-
       <section aria-labelledby="episodes-title">
         <div className="section-heading"><p className="section-number">04</p><h2 id="episodes-title">Episodes</h2></div>
-        {episodes ?? (
-          <PublicEpisodes
-            episodes={smallWorld.episodes}
-            empty="No episodes yet. The first one is made from real footage once the deck camera is connected."
-          />
-        )}
+        {episodes ?? <WorldEpisodes world={world} />}
       </section>
     </>
+  );
+}
+
+/** A World's name and what's there, with room for a status line under it. */
+export function WorldHead({ world, children }: Readonly<{ world: WorldView; children?: ReactNode }>) {
+  return (
+    <header className="page-head">
+      <p className="eyebrow">World</p>
+      <h1>{world.smallWorld.name}</h1>
+      <p className="lede-small">{world.smallWorld.description}</p>
+      {children}
+    </header>
+  );
+}
+
+export function EarlierTurns({ world }: Readonly<{ world: WorldView }>) {
+  const { timeline } = world.smallWorld;
+  if (timeline.length === 0) {
+    return <p className="empty-state">Nothing has happened here yet. Observations and the Mates' takes on them appear as they come in.</p>;
+  }
+  return (
+    <ol className="timeline">
+      {timeline.map((entry) => (
+        <li key={entry.id}>
+          <p className="timeline-meta">
+            <time dateTime={entry.at}>{formatWhen(entry.at)}</time> · {entry.source}
+            {!entry.genuine && <span className="timeline-typed"> · typed, not from a device</span>}
+          </p>
+          <p className="timeline-summary">{entry.summary}</p>
+          {entry.lines.map((line) => (
+            <p className="timeline-line" key={line.mateName}><strong>{line.mateName}:</strong> {line.text}</p>
+          ))}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+export function MateCards({ world }: Readonly<{ world: WorldView }>) {
+  const devices = new Map(world.smallWorld.devices.map((device) => [device.id, device]));
+  return (
+    <div className="mate-grid">
+      {world.smallWorld.mates.map((mate) => (
+        <article className="mate-card" key={mate.id}>
+          <p className="card-kicker">
+            {mate.bodyDeviceId === null ? "No device yet" : devices.get(mate.bodyDeviceId)?.alias ?? "Device"}
+          </p>
+          <h3>{mate.name}</h3>
+          <p>{mate.identitySummary}</p>
+          <p className="muted">{mate.traits.join(" · ")}</p>
+          <p className="muted">
+            {mate.bodyDeviceId === null
+              ? "Can talk with the others, but cannot sense or act yet."
+              : "Senses and acts only through its own device; asks the others for the rest."}
+          </p>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+export function DeviceCards({ world }: Readonly<{ world: WorldView }>) {
+  const mateNames = new Map(world.smallWorld.mates.map((mate) => [mate.id, mate.name]));
+  return (
+    <div className="device-list">
+      {world.smallWorld.devices.map((device) => (
+        <article className="device-card" key={device.id}>
+          <div className="device-head">
+            <div>
+              <h3>{device.alias}</h3>
+              <p className="card-kicker">
+                {device.mateId === null ? "Shared tool" : `This is ${mateNames.get(device.mateId) ?? "a Mate"}`}
+                {device.paused ? " · Paused" : ""}
+              </p>
+              <p className="muted">
+                {[device.model, ...device.parts].map((part) => `${part.manufacturer} ${part.model}`).join(" + ")}
+                {device.placement ? ` · ${device.placement}` : ""}
+              </p>
+              <p className="muted">{device.lastReportedAt === null ? "Has not reported yet" : `Last reported ${formatWhen(device.lastReportedAt)}`}</p>
+              {device.board && <p className="muted">{boardLine(device.board)}</p>}
+            </div>
+            <span className="connection">{connectionLabel(device.model.connection)}</span>
+          </div>
+          <ul className="capability-list">
+            {device.capabilities.map((capability) => (
+              <li key={capability.name}>
+                <span className={`cap-status cap-${capability.status}`}>{STATUS_LABELS[capability.status]}</span>
+                <span className="cap-kind">{capability.kind === "sense" ? "Sense" : "Action"}</span>
+                <span>{capability.summary}</span>
+                <small>{capability.detail}</small>
+              </li>
+            ))}
+          </ul>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+export function WorldEpisodes({ world }: Readonly<{ world: WorldView }>) {
+  return (
+    <PublicEpisodes
+      episodes={world.smallWorld.episodes}
+      empty="No episodes yet. The first one is made from real footage once the deck camera is connected."
+    />
   );
 }
 

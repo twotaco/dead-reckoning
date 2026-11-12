@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { ActionStatus, ConnectedNote, ConnectLine, DeviceForm, SkinDesigner, sshLine, WorldSetup, type MemberWorldView } from "./MakerPages.js";
+import { ActionStatus, ConnectedNote, ConnectLine, DeviceForm, modeLine, SkinDesigner, sshLine, WorldSetup, type MemberWorldView } from "./MakerPages.js";
 import { Channel, Platform, routeFor, type ChannelEntry, type WorldView } from "./Platform.js";
 
 const world: WorldView = {
@@ -360,5 +360,10 @@ describe("Platform", () => {
     expect(html).toContain('<option value="TP-Link Tapo C520WS">');
     expect(html).not.toContain('<option value="Raspberry Pi Zero W">');
     expect(html).not.toContain('<option value="iRobot Roomba 960">');
+  });
+  it("says at a glance whether a world is being set up or live, and when it runs", () => {
+    const world = { id: "w1", role: "administrator", canEdit: true, canSpeak: true, themePrompt: null, scenario: "", heartbeatMinutes: null } as const;
+    expect(modeLine({ ...world, mode: "setup", hours: null })).toBe("Setting up");
+    expect(modeLine({ ...world, mode: "live", hours: { from: "08:00", to: "18:00" } })).toBe("Live · 08:00–18:00");
   });
 });
