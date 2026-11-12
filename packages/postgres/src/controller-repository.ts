@@ -14,7 +14,7 @@ export type InventoryPart = Readonly<{
   candidates: readonly string[];
   /** What the board saw, for the owner and for a registry proposal when nothing matched. */
   description: string;
-  /** How it is wired: board, camera, usb, i2c, one-wire, serial. */
+  /** How it is reached: board, camera, usb, i2c, one-wire, serial, gpio, or wifi (on the same network as the board). */
   via: string;
   checks: readonly InventoryCheck[];
 }>;

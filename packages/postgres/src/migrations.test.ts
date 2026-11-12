@@ -278,9 +278,10 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       model: "Roomba 960",
       capability_definitions: [
         {
-          name: "local.telemetry.robot-state", kind: "read", summary: "Battery, charging, bumpers, and mission state.",
-          trigger: { kind: "event", summary: "Stuck, bumped, bin full, or docked." },
+          name: "local.telemetry.robot-state", kind: "read", summary: "Battery, mission phase, errors, and bin.",
+          trigger: { kind: "event", summary: "Started, stuck, an error, bin full, or back on the dock." },
         },
+        { name: "local.telemetry.robot-path", kind: "read", summary: "The path of a run, as positions from the dock." },
         { name: "local.action.bounded-start-stop", kind: "physical_action", summary: "Start, then stop after a short bounded time." },
       ],
     }]);

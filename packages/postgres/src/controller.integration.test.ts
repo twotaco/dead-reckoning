@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Pool } from "pg";
 
+import { ObservationIngestService } from "./observation-ingest.js";
 import { PgTenantTransactionRunner, type VerifiedPrincipalContext } from "./transaction-runner.js";
 import type { DeviceInventory } from "./controller-repository.js";
 
@@ -93,6 +94,33 @@ describeDatabase("PostgreSQL Controllers", () => {
     expect(shed.principalId).not.toBe(robot.principalId);
   });
 
+  it("lets a paired board record Observations for its device and queue them for the World", async () => {
+    const robot = await pairBoard(ids.robot);
+    const envelope = {
+      schemaVersion: 1 as const,
+      idempotencyKey: `controller:${robot.principalId}:state-1`,
+      providerId: ids.robot,
+      providerKind: "installed_device" as const,
+      sourceIdentity: `controller:${robot.principalId}`,
+      sourceTimeStatus: "available" as const,
+      sourceTime: new Date().toISOString(),
+      observationType: "local.telemetry.robot-state",
+      fact: { summary: "Docked and charging, battery 100%.", phase: "charge", battery: 100 },
+      mediaIds: [],
+    };
+    const ingest = new ObservationIngestService(runner);
+    const created = await ingest.ingest(asBoard(robot.principalId, "observation_ingest"), envelope);
+    expect(created.disposition).toBe("created");
+    const again = await ingest.ingest(asBoard(robot.principalId, "observation_ingest"), envelope);
+    expect(again).toMatchObject({ disposition: "existing", observation: { id: created.observation.id } });
+    const queued = await pool.query("SELECT 1 FROM app.pending_work WHERE dedupe_key = $1",
+      [`observation:${created.observation.id}`]);
+    expect(queued.rowCount).toBe(1);
+    // Only under the ingest operation.
+    await expect(ingest.ingest(asBoard(robot.principalId), { ...envelope, idempotencyKey: "other" }))
+      .rejects.toMatchObject({ code: "principal_not_authorized" });
+  });
+
   it("refuses an expired or reused code, and forgets a replaced or revoked board", async () => {
     const code = randomBytes(18).toString("base64url");
     await runner.run(owner, (repositories) =>
@@ -117,6 +145,10 @@ async function cleanup(pool: Pool): Promise<void> {
   await pool.query("DELETE FROM app.device_inventory WHERE provider_id = ANY($1)", devices);
   await pool.query("DELETE FROM app.controller WHERE provider_id = ANY($1)", devices);
   await pool.query("DELETE FROM app.controller_pairing WHERE provider_id = ANY($1)", devices);
+  const observations = await pool.query<{ id: string }>("SELECT id FROM app.observation WHERE provider_id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.pending_work WHERE dedupe_key = ANY($1)",
+    [observations.rows.map((row) => `observation:${row.id}`)]);
+  await pool.query("DELETE FROM app.observation WHERE provider_id = ANY($1)", devices);
   const principalIds = [principals.rows.map((row) => row.service_principal_id)];
   await pool.query("DELETE FROM app.service_principal_environment WHERE service_principal_id = ANY($1)", principalIds);
   await pool.query("DELETE FROM app.service_principal WHERE id = ANY($1)", principalIds);

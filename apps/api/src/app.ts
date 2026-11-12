@@ -549,6 +549,16 @@ function registerControllerRoutes(api: FastifyInstance, options: CreateApiOption
       await controllers.report(bearerToken(request), request.body);
       return { status: "ok" };
     }));
+  // What the board's own device sensed, such as the Roomba it rides on.
+  api.post("/api/controller/observations", (request, reply) =>
+    send(reply, async () => {
+      const result = await controllers.observe(bearerToken(request), request.body);
+      if (result.disposition === "created" && options.missionControl?.acceptGenuineObservation !== undefined) {
+        await options.missionControl.acceptGenuineObservation(result.observation, "authenticated");
+      }
+      reply.code(result.disposition === "created" ? 201 : 200);
+      return { status: "ok", observationId: result.observation.id, disposition: result.disposition };
+    }));
 }
 
 /** The origin the browser used, behind the load balancer. */

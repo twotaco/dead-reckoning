@@ -1,11 +1,14 @@
 import { createHash, randomBytes } from "node:crypto";
 
-import type {
-  DeviceInventory,
-  InventoryPart,
-  RecognitionRule,
-  TenantTransactionRunner,
-  VerifiedPrincipalContext,
+import {
+  ObservationIngestError,
+  ObservationIngestService,
+  type DeviceInventory,
+  type InventoryPart,
+  type ObservationIngestResult,
+  type RecognitionRule,
+  type TenantTransactionRunner,
+  type VerifiedPrincipalContext,
 } from "@dead-reckoning/postgres";
 
 /** How long a pairing code works. */
@@ -83,7 +86,41 @@ export class ControllerService {
     await this.runner.run(context, (repositories) => repositories.controller.report(providerId, inventory));
   }
 
-  async #authenticate(token: string | undefined): Promise<Readonly<{ context: VerifiedPrincipalContext; providerId: string }>> {
+  /**
+   * An Observation from the board's own device, such as the state of the
+   * Roomba it rides on. The device is always the one the board was paired
+   * to; the board can't name another.
+   */
+  async observe(token: string | undefined, body: unknown): Promise<ObservationIngestResult> {
+    const { context, providerId } = await this.#authenticate(token, "observation_ingest");
+    const input = parseControllerObservation(body);
+    try {
+      return await new ObservationIngestService(this.runner).ingest(context, {
+        schemaVersion: 1,
+        idempotencyKey: `controller:${context.principalId}:${input.key}`,
+        providerId,
+        providerKind: "installed_device",
+        sourceIdentity: `controller:${context.principalId}`,
+        sourceTimeStatus: "available",
+        sourceTime: input.sourceTime,
+        observationType: input.observationType,
+        fact: input.fact,
+        mediaIds: [],
+      });
+    } catch (error) {
+      if (error instanceof ObservationIngestError && error.code !== "principal_not_authorized") {
+        throw new ControllerError("invalid_input", error.code === "idempotency_conflict"
+          ? "That report was already sent with different contents."
+          : error.message);
+      }
+      throw error;
+    }
+  }
+
+  async #authenticate(
+    token: string | undefined,
+    operation: "controller_report" | "observation_ingest" = "controller_report",
+  ): Promise<Readonly<{ context: VerifiedPrincipalContext; providerId: string }>> {
     if (token === undefined || token.length < 32 || token.length > 128) {
       throw new ControllerError("unauthenticated", "This board isn't paired. Run the line from the device card again.");
     }
@@ -102,15 +139,45 @@ export class ControllerService {
         principalType: "environment_gateway",
         organizationId: row.organization_id,
         environmentIds: [row.environment_id],
-        operation: "controller_report",
+        operation,
       },
     };
   }
 }
 
+const OBSERVATION_TYPE = /^[a-z0-9-]+(\.[a-z0-9-]+)*$/u;
+const REPORT_KEY = /^[A-Za-z0-9:._-]{1,120}$/u;
+/** Room for a short run's path; a board sends facts, not media. */
+const MAX_FACT_BYTES = 24 * 1024;
+
+/** Validates an Observation a board sent. It is untrusted input, so everything is bounded. */
+export function parseControllerObservation(body: unknown): Readonly<{
+  key: string;
+  observationType: string;
+  sourceTime: string;
+  fact: Record<string, unknown>;
+}> {
+  const input = (body ?? {}) as Record<string, unknown>;
+  const key = typeof input.key === "string" && REPORT_KEY.test(input.key) ? input.key : null;
+  if (key === null) throw new ControllerError("invalid_input", "Each report needs a short key, unique to it.");
+  const observationType = typeof input.observationType === "string" && input.observationType.length <= 80
+    && OBSERVATION_TYPE.test(input.observationType) ? input.observationType : null;
+  if (observationType === null) throw new ControllerError("invalid_input", "observationType must be a dotted name such as local.telemetry.robot-state.");
+  const at = typeof input.at === "string" ? new Date(input.at) : new Date(Number.NaN);
+  if (Number.isNaN(at.valueOf())) throw new ControllerError("invalid_input", "at must be when the board saw it, as an ISO time.");
+  const fact = input.fact;
+  if (fact === null || typeof fact !== "object" || Array.isArray(fact)) {
+    throw new ControllerError("invalid_input", "fact must be an object.");
+  }
+  if (Buffer.byteLength(JSON.stringify(fact), "utf8") > MAX_FACT_BYTES) {
+    throw new ControllerError("invalid_input", "That report is too large.");
+  }
+  return { key, observationType, sourceTime: at.toISOString(), fact: fact as Record<string, unknown> };
+}
+
 const SLUG = /^[a-z0-9-]{1,80}$/u;
 const CAPABILITY = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/u;
-const VIA = new Set(["board", "camera", "usb", "i2c", "one-wire", "serial", "gpio", "other"]);
+const VIA = new Set(["board", "camera", "usb", "i2c", "one-wire", "serial", "gpio", "wifi", "other"]);
 
 /** Validates what a board sent. It is untrusted input, so everything is bounded. */
 export function parseInventory(body: unknown): DeviceInventory {

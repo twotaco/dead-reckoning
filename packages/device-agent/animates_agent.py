@@ -9,6 +9,12 @@ reports it to Animates, where the owner confirms it on the device card.
     python3 animates_agent.py pair --server https://... --code CODE
     python3 animates_agent.py run      # report every few minutes (the service)
     python3 animates_agent.py scan     # print what it finds, send nothing
+    python3 animates_agent.py roomba   # watch the Roomba on Wi-Fi, print what it would send
+
+A Roomba on the same Wi-Fi is part of the device too, when its local login is
+in ~/.animates/roomba-local.json (made by roomba_wifi_setup.py). While the
+agent runs it holds the Roomba's one local connection and sends what happens
+(started, stuck, errors, bin full, docked, and each run's path) as Observations.
 
 Standard library only, Python 3.7 or later, so it runs on a Pi Zero W.
 The registry says how to recognize each part; the drivers below are the code
@@ -22,10 +28,13 @@ import glob
 import json
 import os
 import re
+import queue
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -355,6 +364,335 @@ def irobot_open_interface(port: str) -> dict | None:
 SERIAL_PROBES = {"irobot-open-interface": irobot_open_interface}
 
 
+# ---------------------------------------------------------- Roomba Wi-Fi ---
+# A Roomba on the same network, reached by iRobot's local MQTT over TLS, the
+# way roomba_wifi_setup.py left it. Its address and login live in
+# ~/.animates/roomba-local.json on this board, never on the server. The robot
+# allows one local connection, so while the agent runs it holds that one.
+
+ROOMBA_LOGIN = os.path.expanduser(os.environ.get("ANIMATES_ROOMBA_LOGIN", "~/.animates/roomba-local.json"))
+ROOMBA_STATUS_SECONDS = 1800  # a routine status report while nothing happens
+ROOMBA_PATH_POINTS = 300  # the most positions one run's path sends
+
+
+def mqtt_length(n: int) -> bytes:
+    out = bytearray()
+    while True:
+        byte, n = n % 128, n // 128
+        out.append(byte | (0x80 if n else 0))
+        if not n:
+            return bytes(out)
+
+
+def mqtt_text(value) -> bytes:
+    data = value if isinstance(value, bytes) else value.encode("utf-8")
+    return len(data).to_bytes(2, "big") + data
+
+
+class Roomba:
+    """One local connection to a Roomba: read what it reports, send it commands."""
+
+    def __init__(self, login: dict):
+        self.login = login
+        self.sock = None
+        self.state = {}
+        self.buffer = b""
+
+    def connect(self) -> None:
+        import ssl
+        import warnings
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        # Its old TLS stack needs legacy renegotiation and weak ciphers.
+        context.options |= getattr(ssl, "OP_LEGACY_SERVER_CONNECT", 0x4)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            try:
+                context.minimum_version = ssl.TLSVersion.TLSv1
+            except (AttributeError, ValueError):
+                pass
+        context.set_ciphers("DEFAULT:AES128-SHA256:AES256-SHA:AES128-SHA@SECLEVEL=0")
+        raw = socket.create_connection((self.login["ip"], 8883), timeout=10)
+        try:
+            self.sock = context.wrap_socket(raw)
+        except Exception:
+            raw.close()
+            raise
+        blid, password = self.login["blid"], self.login["password"]
+        body = (mqtt_text("MQTT") + bytes([4, 0xC2]) + (60).to_bytes(2, "big")
+                + mqtt_text(blid) + mqtt_text(blid) + mqtt_text(password))
+        self.sock.sendall(bytes([0x10]) + mqtt_length(len(body)) + body)
+        kind, reply = self.packet(10)
+        if kind is None or kind >> 4 != 2 or len(reply) < 2 or reply[1] != 0:
+            self.close()
+            raise OSError("The Roomba refused the login.")
+        self.state = {}
+
+    def packet(self, seconds: float):
+        """The next MQTT packet as (type byte, body), or (None, b"") if nothing came in time."""
+        deadline = time.time() + seconds
+        while True:
+            if len(self.buffer) >= 2:
+                length, multiplier, index = 0, 1, 1
+                while index < len(self.buffer):
+                    byte = self.buffer[index]
+                    length += (byte & 0x7F) * multiplier
+                    multiplier *= 128
+                    index += 1
+                    if not byte & 0x80:
+                        break
+                else:
+                    index = None
+                if index is not None and len(self.buffer) >= index + length:
+                    kind, body = self.buffer[0], self.buffer[index:index + length]
+                    self.buffer = self.buffer[index + length:]
+                    return kind, body
+            left = deadline - time.time()
+            if left <= 0:
+                return None, b""
+            self.sock.settimeout(left)
+            try:
+                chunk = self.sock.recv(4096)
+            except socket.timeout:
+                return None, b""
+            if not chunk:
+                raise OSError("The Roomba closed the connection.")
+            self.buffer += chunk
+
+    def read(self, seconds: float) -> dict:
+        """What the robot reported in the next few seconds, merged into self.state."""
+        changed = {}
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            kind, body = self.packet(deadline - time.time())
+            if kind is None:
+                break
+            if kind >> 4 == 3 and len(body) > 2:
+                topic_length = int.from_bytes(body[:2], "big")
+                offset = 2 + topic_length + (2 if kind & 0x06 else 0)
+                try:
+                    reported = json.loads(body[offset:].decode("utf-8")).get("state", {}).get("reported", {})
+                except ValueError:
+                    continue
+                if isinstance(reported, dict):
+                    changed.update(reported)
+        self.state.update(changed)
+        return changed
+
+    def command(self, name: str) -> None:
+        payload = json.dumps({"command": name, "time": int(time.time()), "initiator": "localApp"}).encode("utf-8")
+        body = mqtt_text("cmd") + payload
+        self.sock.sendall(bytes([0x30]) + mqtt_length(len(body)) + body)
+
+    def ping(self) -> None:
+        self.sock.sendall(b"\xc0\x00")
+
+    def close(self) -> None:
+        if self.sock is not None:
+            try:
+                self.sock.sendall(b"\xe0\x00")
+                self.sock.close()
+            except OSError:
+                pass
+        self.sock = None
+
+
+def roomba_login() -> dict | None:
+    try:
+        with open(ROOMBA_LOGIN, encoding="utf-8") as handle:
+            login = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    return login if all(isinstance(login.get(k), str) and login.get(k) for k in ("ip", "blid", "password")) else None
+
+
+def roomba_summary(state: dict) -> dict:
+    mission = state.get("cleanMissionStatus") or {}
+    pose = state.get("pose") or {}
+    point = pose.get("point") or {}
+    return {
+        "battery": state.get("batPct"),
+        "phase": mission.get("phase"),
+        "cycle": mission.get("cycle"),
+        "error": mission.get("error"),
+        "binFull": (state.get("bin") or {}).get("full"),
+        "position": {"x": point.get("x"), "y": point.get("y"), "heading": pose.get("theta")} if point else None,
+    }
+
+
+PHASES = {
+    "charge": "on the dock, charging",
+    "run": "cleaning",
+    "stop": "stopped",
+    "pause": "paused",
+    "stuck": "stuck",
+    "hmUsrDock": "heading home",
+    "hmMidMsn": "heading home to recharge",
+    "hmPostMsn": "heading home after cleaning",
+    "evac": "emptying its bin",
+    "chargingerror": "having a charging problem",
+}
+
+
+def describe_roomba(summary: dict) -> str:
+    phase = PHASES.get(summary.get("phase") or "", summary.get("phase") or "in an unknown state")
+    text = f"The Roomba is {phase}, battery {summary.get('battery')}%"
+    if summary.get("error"):
+        text += f", error {summary['error']}"
+    if summary.get("binFull"):
+        text += ", bin full"
+    return text + "."
+
+
+HOME_PHASES = {"hmUsrDock", "hmMidMsn", "hmPostMsn"}
+
+
+class RoombaWatcher:
+    """Holds the Roomba's one local connection and turns what it reports into Observations."""
+
+    def __init__(self, login: dict, send):
+        self.login = login
+        self.send = send  # send(observation_type, fact)
+        self.robot = None
+        self.connected = False
+        self.path = []
+        self.run_started = None
+        self.last = {}
+        self.status_at = 0.0
+
+    def snapshot(self) -> dict | None:
+        return roomba_summary(self.robot.state) if self.connected and self.robot and self.robot.state else None
+
+    def forever(self) -> None:
+        delay = 10
+        while True:
+            self.robot = Roomba(self.login)
+            try:
+                self.robot.connect()
+                self.connected = True
+                log(f"Connected to the Roomba at {self.login['ip']}.")
+                delay = 10
+                self.watch()
+            except Exception as error:  # noqa: BLE001 - keep trying; the robot may be asleep or busy
+                log(f"Roomba connection: {error}")
+            finally:
+                self.connected = False
+                self.robot.close()
+            time.sleep(delay)
+            delay = min(delay * 2, 300)
+
+    def watch(self) -> None:
+        ping_at = time.time() + 30
+        self.robot.read(5)
+        self.last = roomba_summary(self.robot.state)
+        self.report_status()
+        while True:
+            changed = self.robot.read(1)
+            if time.time() >= ping_at:
+                self.robot.ping()
+                ping_at = time.time() + 30
+            if changed:
+                self.notice(changed)
+            if time.time() - self.status_at >= ROOMBA_STATUS_SECONDS:
+                self.report_status()
+
+    def notice(self, changed: dict) -> None:
+        now = roomba_summary(self.robot.state)
+        before, self.last = self.last, now
+        if "pose" in changed and self.run_started is not None and now["position"]:
+            position = now["position"]
+            point = [position["x"], position["y"], position["heading"]]
+            if not self.path or self.path[-1] != point:
+                self.path.append(point)
+                if len(self.path) > ROOMBA_PATH_POINTS * 4:
+                    self.path = self.path[::2]
+        phase, was = now["phase"], before.get("phase")
+        happened, docked = [], False  # one Observation for everything that changed at once
+        if phase != was:
+            if phase == "run" and was not in ("pause", "stuck") and self.run_started is None:
+                self.run_started = iso_now()
+                self.path = []
+                happened.append("Started cleaning.")
+            elif phase == "run" and was == "stuck":
+                happened.append("Free again and cleaning.")
+            elif phase == "stuck":
+                happened.append("Stuck.")
+            elif phase == "charge" and (self.run_started is not None or was in HOME_PHASES):
+                happened.append("Back on the dock.")
+                docked = True
+            elif phase in HOME_PHASES:
+                self.report_status(now)
+        if now.get("error") and now.get("error") != before.get("error") and phase != "stuck":
+            happened.append("An error.")
+        if now.get("binFull") and not before.get("binFull"):
+            happened.append("Bin full.")
+        if happened:
+            self.event(" ".join(happened), now)
+        if docked:
+            self.finish_run()
+
+    def event(self, what: str, summary: dict) -> None:
+        fact = dict(summary, capability="local.telemetry.robot-state",
+                    summary=f"{what} {describe_roomba(summary)}")
+        self.send("local.telemetry.robot-state", fact)
+        self.status_at = time.time()
+
+    def report_status(self, summary: dict | None = None) -> None:
+        summary = summary or roomba_summary(self.robot.state)
+        self.send("local.telemetry.robot-status", dict(summary, summary=describe_roomba(summary)))
+        self.status_at = time.time()
+
+    def finish_run(self) -> None:
+        points, started = self.path, self.run_started
+        self.path, self.run_started = [], None
+        if len(points) < 2:
+            return
+        step = max(1, -(-len(points) // ROOMBA_PATH_POINTS))
+        sampled = points[::step]
+        if sampled[-1] != points[-1]:
+            sampled.append(points[-1])
+        travelled = sum(((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5 for a, b in zip(points, points[1:]))
+        xs, ys = [p[0] for p in points], [p[1] for p in points]
+        self.send("local.telemetry.robot-path", {
+            "capability": "local.telemetry.robot-path",
+            "summary": f"The run's path: about {travelled / 100:.1f} m across an area "
+                       f"{(max(xs) - min(xs)) / 100:.1f} m by {(max(ys) - min(ys)) / 100:.1f} m.",
+            "startedAt": started, "endedAt": iso_now(), "unit": "cm",
+            "origin": "where the run started, just off the dock", "points": sampled,
+        })
+
+
+def iso_now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+ROOMBA_WATCHER = None  # set while `run` holds the Roomba's connection
+
+
+def find_wifi(rules: list) -> list:
+    login = roomba_login()
+    models = [rule["model"] for rule in rules_for(rules, "wifi") if rule["match"].get("wifi") == "irobot-local-mqtt"]
+    if login is None or not models:
+        return []
+    summary = ROOMBA_WATCHER.snapshot() if ROOMBA_WATCHER is not None else None
+    if summary is None and ROOMBA_WATCHER is None:
+        robot = Roomba(login)
+        try:
+            robot.connect()
+            robot.read(4)
+            summary = roomba_summary(robot.state) if robot.state else None
+        except Exception:  # noqa: BLE001 - not answering is a finding, not a crash
+            summary = None
+        finally:
+            robot.close()
+    if summary is None:
+        checks = [check("local.telemetry.robot-state", False, "The Roomba didn't answer on Wi-Fi.")]
+    else:
+        checks = [check("local.telemetry.robot-state", True, describe_roomba(summary))]
+    return [part("wifi", f"Roomba at {login['ip']} (Wi-Fi)", models[0], checks=checks)]
+
+
 def find_serial(rules: list) -> list:
     ports, seen = [], set()
     for pattern in ("/dev/serial0", "/dev/ttyUSB*", "/dev/ttyACM*"):
@@ -378,7 +716,7 @@ def find_serial(rules: list) -> list:
 
 def inventory(rules: list) -> dict:
     board, parts = find_board(rules)
-    for finder in (find_cameras, find_usb, find_i2c, find_one_wire, find_serial):
+    for finder in (find_cameras, find_usb, find_i2c, find_one_wire, find_serial, find_wifi):
         try:
             parts.extend(finder(rules))
         except Exception as error:  # noqa: BLE001 - one broken bus must not hide the rest
@@ -391,6 +729,51 @@ def report(config: dict) -> dict:
     found = inventory(rules)
     call(config["server"], "POST", "/api/controller/inventory", found, token=config["token"])
     return found
+
+
+class ObservationSender:
+    """Sends Observations in the background, so the Roomba's connection never waits on the internet."""
+
+    def __init__(self, config: dict):
+        self.config = config
+        self.outbox = queue.Queue(maxsize=200)
+        self.count = 0
+
+    def send(self, observation_type: str, fact: dict) -> None:
+        self.count += 1
+        item = {"key": f"{int(time.time() * 1000)}-{self.count}", "observationType": observation_type,
+                "at": iso_now(), "fact": fact}
+        try:
+            self.outbox.put_nowait(item)
+        except queue.Full:
+            log("Too many unsent Observations; dropping the oldest.")
+            try:
+                self.outbox.get_nowait()
+                self.outbox.put_nowait(item)
+            except (queue.Empty, queue.Full):
+                pass
+
+    def forever(self) -> None:
+        while True:
+            item = self.outbox.get()
+            delay = 5
+            while True:
+                try:
+                    call(self.config["server"], "POST", "/api/controller/observations", item, token=self.config["token"])
+                    log(f"Sent: {item['fact'].get('summary', item['observationType'])}")
+                    break
+                except AgentError as error:
+                    log(f"Animates refused an Observation: {error}")
+                    if error.status != 401 and error.status < 500:
+                        break  # it won't get better by sending it again
+                except (urllib.error.URLError, OSError) as error:
+                    log(f"Couldn't send an Observation yet: {error}")
+                time.sleep(delay)
+                delay = min(delay * 2, 300)
+
+
+def start_background(target) -> None:
+    threading.Thread(target=target, daemon=True).start()
 
 
 def describe(found: dict) -> str:
@@ -412,7 +795,16 @@ def main() -> int:
     commands.add_parser("run", help="report what is attached every few minutes")
     scan = commands.add_parser("scan", help="print what is attached, send nothing")
     scan.add_argument("--server")
+    commands.add_parser("roomba", help="watch the Roomba on Wi-Fi and print the Observations it would send")
     args = parser.parse_args()
+
+    if args.command == "roomba":
+        login = roomba_login()
+        if login is None:
+            log(f"No Roomba login at {ROOMBA_LOGIN}. Copy it from the computer that set the Roomba up.")
+            return 1
+        RoombaWatcher(login, lambda kind, fact: print(json.dumps({"observationType": kind, "fact": fact},
+                                                                 ensure_ascii=False), flush=True)).forever()
 
     if args.command == "pair":
         board = read_text("/proc/device-tree/model")
@@ -443,6 +835,14 @@ def main() -> int:
         return 0
 
     config = load_config()
+    login = roomba_login()
+    if login is not None:
+        global ROOMBA_WATCHER
+        sender = ObservationSender(config)
+        ROOMBA_WATCHER = RoombaWatcher(login, sender.send)
+        start_background(sender.forever)
+        start_background(ROOMBA_WATCHER.forever)
+        time.sleep(8)  # let it connect, so the first inventory includes the Roomba
     while True:
         try:
             found = report(config)
