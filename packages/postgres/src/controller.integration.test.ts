@@ -119,10 +119,22 @@ describeDatabase("PostgreSQL Controllers", () => {
       fact: { summary: "Docked and charging, battery 100%.", phase: "charge", battery: 100 },
       mediaIds: [],
     };
+    // A still the board took rides on the Observation.
+    const mediaId = "7a000000-0000-4000-8000-0000000000aa";
+    await runner.run(asBoard(robot.principalId, "media_upload"), (repositories) => repositories.controller.registerStill({
+      mediaId, objectKey: `org/${seed.organization}/env/${seed.environment}/stills/${mediaId}.jpg`,
+      byteSize: 90_249, sha256: "a".repeat(64), capturedAt: new Date(),
+    }));
+    await expect(runner.run(asBoard(robot.principalId), (repositories) => repositories.controller.registerStill({
+      mediaId: "7a000000-0000-4000-8000-0000000000ab", objectKey: "x", byteSize: 1, sha256: "a".repeat(64), capturedAt: new Date(),
+    }))).rejects.toThrow();
     const ingest = new ObservationIngestService(runner);
-    const created = await ingest.ingest(asBoard(robot.principalId, "observation_ingest"), envelope);
+    const created = await ingest.ingest(asBoard(robot.principalId, "observation_ingest"), { ...envelope, mediaIds: [mediaId] });
+    const still = await runner.run(asBoard(robot.principalId, "observation_ingest"), (repositories) =>
+      repositories.channel.stillKey(seed.environment, [mediaId]));
+    expect(still).toBe(`org/${seed.organization}/env/${seed.environment}/stills/${mediaId}.jpg`);
     expect(created.disposition).toBe("created");
-    const again = await ingest.ingest(asBoard(robot.principalId, "observation_ingest"), envelope);
+    const again = await ingest.ingest(asBoard(robot.principalId, "observation_ingest"), { ...envelope, mediaIds: [mediaId] });
     expect(again).toMatchObject({ disposition: "existing", observation: { id: created.observation.id } });
     const queued = await pool.query("SELECT 1 FROM app.pending_work WHERE dedupe_key = $1",
       [`observation:${created.observation.id}`]);
@@ -202,6 +214,7 @@ async function cleanup(pool: Pool): Promise<void> {
   await pool.query("DELETE FROM app.device_inventory WHERE provider_id = ANY($1)", devices);
   await pool.query("DELETE FROM app.controller WHERE provider_id = ANY($1)", devices);
   await pool.query("DELETE FROM app.controller_pairing WHERE provider_id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.media_object WHERE object_key LIKE '%/stills/7a000000-%'");
   const observations = await pool.query<{ id: string }>("SELECT id FROM app.observation WHERE provider_id = ANY($1)", devices);
   await pool.query("DELETE FROM app.pending_work WHERE dedupe_key = ANY($1)",
     [observations.rows.map((row) => `observation:${row.id}`)]);

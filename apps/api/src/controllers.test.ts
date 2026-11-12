@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { ControllerError, parseControllerObservation, parseInventory } from "./controllers.js";
+import type { TenantRepositories, TenantTransactionRunner } from "@dead-reckoning/postgres";
+
+import { ControllerError, ControllerService, parseControllerObservation, parseInventory } from "./controllers.js";
 
 describe("what a board sends", () => {
   const observation = {
@@ -16,6 +18,7 @@ describe("what a board sends", () => {
       observationType: "local.telemetry.robot-state",
       sourceTime: "2026-11-12T03:28:54.000Z",
       fact: observation.fact,
+      mediaIds: [],
     });
   });
 
@@ -40,6 +43,30 @@ describe("what a board sends", () => {
     const reading = (result: string) => parseInventory({ parts: [{ via: "wifi", model: "irobot-roomba-960", description: "Roomba",
       checks: [{ capability: "local.telemetry.robot-state", ok: true, result }] }] });
     expect(reading("Battery 100%.").signature).toBe(reading("Battery 82%.").signature);
+  });
+
+  it("lets an Observation carry up to four of the board's stills", () => {
+    const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`;
+    const parsed = parseControllerObservation({ ...observation, mediaIds: [id(1), id(1), "nope", id(2), id(3), id(4), id(5)] });
+    expect(parsed.mediaIds).toEqual([id(1), id(2), id(3), id(4)]);
+  });
+
+  it("stores a JPEG still under the board's World and registers it, refusing anything else", async () => {
+    const stored: string[] = [];
+    const registered: unknown[] = [];
+    const database = { query: async () => ({ rows: [{
+      principal_id: "p1", organization_id: "org1", environment_id: "env1", provider_id: "dev1" }] as never[] }) };
+    const runner = { run: async (context: { operation: string }, work: (repositories: TenantRepositories) => Promise<unknown>) => {
+      expect(context.operation).toBe("media_upload");
+      return work({ controller: { registerStill: async (input: unknown) => { registered.push(input); } } } as unknown as TenantRepositories);
+    } } as unknown as TenantTransactionRunner;
+    const service = new ControllerService(database, runner, { put: async (key) => { stored.push(key); } });
+    const jpeg = new Uint8Array(500).fill(7);
+    jpeg[0] = 0xff; jpeg[1] = 0xd8;
+    const mediaId = await service.addStill("t".repeat(43), jpeg);
+    expect(stored).toEqual([`org/org1/env/env1/stills/${mediaId}.jpg`]);
+    expect(registered).toMatchObject([{ mediaId, byteSize: 500 }]);
+    await expect(service.addStill("t".repeat(43), new Uint8Array(500))).rejects.toThrow(ControllerError);
   });
 
   it("keeps a part reached over Wi-Fi as wifi", () => {

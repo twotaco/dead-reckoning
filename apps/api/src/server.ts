@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import fastifyStatic from "@fastify/static";
 import pg from "pg";
 
-import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import {
   BedrockChannelModel,
   createBedrockCharacterModelFromEnvironment,
@@ -117,6 +117,9 @@ const users = pool && runner && supabaseUrl && supabaseIssuer && supabasePublish
     )
   : undefined;
 
+// Stills boards send from their cameras, kept with the World's evidence.
+const boardStills = new S3Client({ region: awsRegion });
+
 // The device agent a board downloads when its owner pastes the line from the device card.
 const deviceAgentDir = new URL("../../../packages/device-agent/", import.meta.url);
 const deviceAgent = existsSync(new URL("animates_agent.py", deviceAgentDir))
@@ -128,7 +131,15 @@ const deviceAgent = existsSync(new URL("animates_agent.py", deviceAgentDir))
 
 const api = createApi({
   missionControl,
-  ...(pool && runner ? { controllers: new ControllerService(pool, runner) } : {}),
+  ...(pool && runner ? {
+    controllers: new ControllerService(pool, runner, process.env.EVIDENCE_BUCKET ? {
+      put: async (objectKey, jpeg) => {
+        await boardStills.send(new PutObjectCommand({
+          Bucket: process.env.EVIDENCE_BUCKET, Key: objectKey, Body: jpeg, ContentType: "image/jpeg",
+        }));
+      },
+    } : undefined),
+  } : {}),
   ...(deviceAgent ? { deviceAgent } : {}),
   ...(process.env.ANIMATES_PUBLIC_ORIGIN ? { publicOrigin: process.env.ANIMATES_PUBLIC_ORIGIN } : {}),
   ...(world ? { world } : {}),

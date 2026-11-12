@@ -27,7 +27,7 @@ import {
 } from "./mission-control.js";
 import type { WorldService } from "./animates-world.js";
 import { UserWorldsError, type UserWorldsService } from "./user-worlds.js";
-import { ControllerError, type ControllerService } from "./controllers.js";
+import { ControllerError, MAX_STILL_BYTES, type ControllerService } from "./controllers.js";
 import { episodeDate } from "./episodes.js";
 import { isImageId, type SkinImage } from "./skin-images.js";
 import { WorldThemeError } from "@dead-reckoning/application";
@@ -556,6 +556,14 @@ function registerControllerRoutes(api: FastifyInstance, options: CreateApiOption
   };
   api.post<{ Body: Record<string, unknown> }>("/api/controller/pair", (request, reply) =>
     send(reply, () => controllers.pair(request.body ?? {})));
+  // A still from the board's camera, sent as raw JPEG; the reply's id goes on an Observation.
+  api.register(async (stills) => {
+    stills.addContentTypeParser("image/jpeg", { parseAs: "buffer", bodyLimit: MAX_STILL_BYTES },
+      (_request, body, done) => { done(null, body); });
+    stills.post<{ Body: Buffer }>("/api/controller/stills", { bodyLimit: MAX_STILL_BYTES }, (request, reply) =>
+      send(reply, async () => ({ mediaId: await controllers.addStill(bearerToken(request),
+        Buffer.isBuffer(request.body) ? new Uint8Array(request.body) : new Uint8Array()) })));
+  });
   // The board takes the next approved action for its device, and says how it went.
   api.post("/api/controller/actions/claim", (request, reply) =>
     send(reply, async () => ({ action: await controllers.claimAction(bearerToken(request)) })));

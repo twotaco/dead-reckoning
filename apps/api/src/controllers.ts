@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 
 import {
   DeviceActionError,
@@ -51,11 +51,34 @@ export type PairedController = Readonly<{ token: string; worldName: string; devi
  * authenticates with its controller token and every read and write runs as
  * its own principal under RLS, limited to the one device it was paired to.
  */
+/** Where a board's stills are kept: the World's private evidence bucket. */
+export type StillStore = Readonly<{ put(objectKey: string, jpeg: Uint8Array): Promise<void> }>;
+
+/** The largest still a board may send. */
+export const MAX_STILL_BYTES = 1_500_000;
+
 export class ControllerService {
   constructor(
     private readonly database: QueryExecutor,
     private readonly runner: TenantTransactionRunner,
+    private readonly stills?: StillStore,
   ) {}
+
+  /** A still the board took of what its device sees; returns the id to put on an Observation. */
+  async addStill(token: string | undefined, jpeg: Uint8Array): Promise<string> {
+    if (this.stills === undefined) throw new ControllerError("invalid_input", "This server doesn't keep pictures.");
+    if (jpeg.length < 100 || jpeg.length > MAX_STILL_BYTES || jpeg[0] !== 0xff || jpeg[1] !== 0xd8) {
+      throw new ControllerError("invalid_input", "A still must be a JPEG of at most 1.5 MB.");
+    }
+    const { context } = await this.#authenticate(token, "media_upload");
+    const mediaId = randomUUID();
+    const objectKey = `org/${context.organizationId}/env/${context.environmentIds[0]}/stills/${mediaId}.jpg`;
+    await this.stills.put(objectKey, jpeg);
+    await this.runner.run(context, (repositories) => repositories.controller.registerStill({
+      mediaId, objectKey, byteSize: jpeg.length, sha256: createHash("sha256").update(jpeg).digest("hex"), capturedAt: new Date(),
+    }));
+    return mediaId;
+  }
 
   async pair(input: Readonly<{ code?: unknown; board?: unknown; host?: unknown; login?: unknown }>): Promise<PairedController> {
     const code = typeof input.code === "string" ? input.code.trim() : "";
@@ -118,7 +141,7 @@ export class ControllerService {
         sourceTime: input.sourceTime,
         observationType: input.observationType,
         fact: input.fact,
-        mediaIds: [],
+        mediaIds: input.mediaIds,
       });
     } catch (error) {
       if (error instanceof ObservationIngestError && error.code !== "principal_not_authorized") {
@@ -160,7 +183,7 @@ export class ControllerService {
 
   async #authenticate(
     token: string | undefined,
-    operation: "controller_report" | "observation_ingest" | "action_claim" | "action_result" = "controller_report",
+    operation: "controller_report" | "observation_ingest" | "action_claim" | "action_result" | "media_upload" = "controller_report",
   ): Promise<Readonly<{ context: VerifiedPrincipalContext; providerId: string }>> {
     if (token === undefined || token.length < 32 || token.length > 128) {
       throw new ControllerError("unauthenticated", "This board isn't paired. Run the line from the device card again.");
@@ -197,6 +220,7 @@ export function parseControllerObservation(body: unknown): Readonly<{
   observationType: string;
   sourceTime: string;
   fact: Record<string, unknown>;
+  mediaIds: readonly string[];
 }> {
   const input = (body ?? {}) as Record<string, unknown>;
   const key = typeof input.key === "string" && REPORT_KEY.test(input.key) ? input.key : null;
@@ -213,7 +237,11 @@ export function parseControllerObservation(body: unknown): Readonly<{
   if (Buffer.byteLength(JSON.stringify(fact), "utf8") > MAX_FACT_BYTES) {
     throw new ControllerError("invalid_input", "That report is too large.");
   }
-  return { key, observationType, sourceTime: at.toISOString(), fact: fact as Record<string, unknown> };
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+  const mediaIds = Array.isArray(input.mediaIds)
+    ? [...new Set(input.mediaIds.filter((id): id is string => typeof id === "string" && uuid.test(id)))].slice(0, 4)
+    : [];
+  return { key, observationType, sourceTime: at.toISOString(), fact: fact as Record<string, unknown>, mediaIds };
 }
 
 const SLUG = /^[a-z0-9-]{1,80}$/u;

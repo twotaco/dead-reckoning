@@ -43,6 +43,7 @@ VERSION = "0.1.0"
 REPORT_SECONDS = 300
 ROOT = os.environ.get("ANIMATES_ROOT", "")  # lets tests point at a fake /proc, /sys and /dev
 CONFIG = os.path.expanduser(os.environ.get("ANIMATES_CONFIG", "~/.animates/config.json"))
+CAMERA_LOCK = threading.Lock()  # one picture at a time: the camera can't take two
 
 
 def path(p: str) -> str:
@@ -149,7 +150,7 @@ def find_cameras(rules: list) -> list:
 
 
 def still_check(tool: str) -> dict:
-    with tempfile.TemporaryDirectory() as folder:
+    with CAMERA_LOCK, tempfile.TemporaryDirectory() as folder:
         target = os.path.join(folder, "check.jpg")
         try:
             subprocess.run([tool, "-n", "-t", "1000", "--width", "640", "--height", "480", "-o", target],
@@ -561,6 +562,7 @@ class RoombaWatcher:
         self.last = {}
         self.status_at = 0.0
         self.commands = queue.Queue()
+        self.asked = None  # set while a run someone asked for is going, e.g. "a 30-second run asked for with Try it"
 
     def send_command(self, name: str) -> None:
         """Asks the watcher's thread to send a command over the one connection."""
@@ -625,13 +627,13 @@ class RoombaWatcher:
             if phase == "run" and was not in ("pause", "stuck") and self.run_started is None:
                 self.run_started = iso_now()
                 self.path = []
-                happened.append("Started cleaning.")
+                happened.append(f"Started cleaning: {self.asked}." if self.asked else "Started cleaning.")
             elif phase == "run" and was == "stuck":
                 happened.append("Free again and cleaning.")
             elif phase == "stuck":
                 happened.append("Stuck.")
             elif phase == "charge" and (self.run_started is not None or was in HOME_PHASES):
-                happened.append("Back on the dock.")
+                happened.append(f"Back on the dock after {self.asked}." if self.asked else "Back on the dock.")
                 docked = True
             elif phase in HOME_PHASES:
                 self.report_status(now)
@@ -643,11 +645,15 @@ class RoombaWatcher:
             self.event(" ".join(happened), now)
         if docked:
             self.finish_run()
+            self.asked = None
 
     def event(self, what: str, summary: dict) -> None:
         fact = dict(summary, capability="local.telemetry.robot-state",
                     summary=f"{what} {describe_roomba(summary)}")
-        self.send("local.telemetry.robot-state", fact)
+        if self.asked:
+            fact["askedFor"] = self.asked
+        # A picture from the camera riding on it, when it starts, gets stuck, or docks.
+        self.send("local.telemetry.robot-state", fact, still=True)
         self.status_at = time.time()
 
     def report_status(self, summary: dict | None = None) -> None:
@@ -751,10 +757,15 @@ class ObservationSender:
         self.outbox = queue.Queue(maxsize=200)
         self.count = 0
 
-    def send(self, observation_type: str, fact: dict) -> None:
+    def send(self, observation_type: str, fact: dict, still: bool = False) -> None:
         self.count += 1
         item = {"key": f"{int(time.time() * 1000)}-{self.count}", "observationType": observation_type,
                 "at": iso_now(), "fact": fact}
+        if still:
+            # Taken now, so the picture is of the moment; uploaded with the Observation.
+            jpeg = take_still()
+            if jpeg is not None:
+                item["_still"] = jpeg
         try:
             self.outbox.put_nowait(item)
         except queue.Full:
@@ -771,6 +782,13 @@ class ObservationSender:
             delay = 5
             while True:
                 try:
+                    jpeg = item.pop("_still", None)
+                    if jpeg is not None:
+                        try:
+                            media_id = upload_still(self.config, jpeg)
+                            item["mediaIds"] = [media_id]
+                        except (AgentError, urllib.error.URLError, OSError) as error:
+                            log(f"Couldn't send the picture; sending the Observation without it: {error}")
                     call(self.config["server"], "POST", "/api/controller/observations", item, token=self.config["token"])
                     log(f"Sent: {item['fact'].get('summary', item['observationType'])}")
                     break
@@ -847,9 +865,11 @@ class ActionRunner:
             return self.finish(claimed, "not_sent", "failed", "The Roomba wasn't connected, so nothing was sent.")
         seconds = max(10, min(120, int(command.get("seconds") or 45)))
         self.write_ledger({"claimed": claimed, "startedAt": iso_now()})
+        self.watcher.asked = f"a {seconds}-second run asked for with Try it on the device card"
         self.watcher.send_command("start")
         started = self.wait_for(lambda phase: phase == "run", 25)
         if not started:
+            self.watcher.asked = None
             self.watcher.send_command("dock")
             return self.finish(claimed, "sent", "failed", f"It didn't start (it was {self.describe_phase()}), so it was sent home.")
         time.sleep(seconds)
@@ -925,6 +945,35 @@ class ActionRunner:
             pass
 
 
+def take_still() -> bytes | None:
+    """One JPEG from the board's camera, or None if there is no camera or it didn't work."""
+    tool = next((t for t in ("rpicam-still", "libcamera-still") if shutil.which(t)), None)
+    if tool is None:
+        return None
+    with CAMERA_LOCK, tempfile.TemporaryDirectory() as folder:
+        target = os.path.join(folder, "still.jpg")
+        try:
+            subprocess.run([tool, "-n", "-t", "800", "--width", "1024", "--height", "768", "-q", "80", "-o", target],
+                           capture_output=True, timeout=30)
+            with open(target, "rb") as handle:
+                data = handle.read()
+        except (OSError, subprocess.SubprocessError):
+            return None
+    return data if 100 < len(data) <= 1_500_000 else None
+
+
+def upload_still(config: dict, jpeg: bytes) -> str:
+    request = urllib.request.Request(config["server"].rstrip("/") + "/api/controller/stills", data=jpeg, method="POST")
+    request.add_header("user-agent", f"animates-agent/{VERSION}")
+    request.add_header("content-type", "image/jpeg")
+    request.add_header("authorization", f"Bearer {config['token']}")
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return json.loads(response.read().decode("utf-8"))["mediaId"]
+    except urllib.error.HTTPError as error:
+        raise AgentError(error.code, f"Animates answered {error.code} to the picture.") from None
+
+
 def start_background(target) -> None:
     threading.Thread(target=target, daemon=True).start()
 
@@ -956,8 +1005,8 @@ def main() -> int:
         if login is None:
             log(f"No Roomba login at {ROOMBA_LOGIN}. Copy it from the computer that set the Roomba up.")
             return 1
-        RoombaWatcher(login, lambda kind, fact: print(json.dumps({"observationType": kind, "fact": fact},
-                                                                 ensure_ascii=False), flush=True)).forever()
+        RoombaWatcher(login, lambda kind, fact, still=False: print(json.dumps(
+            {"observationType": kind, "fact": fact, "withPicture": still}, ensure_ascii=False), flush=True)).forever()
 
     if args.command == "pair":
         board = read_text("/proc/device-tree/model")

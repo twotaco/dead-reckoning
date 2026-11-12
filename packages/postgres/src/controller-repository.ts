@@ -46,6 +46,8 @@ export class ControllerReportError extends Error {
 export interface ControllerRepository {
   recognition(): Promise<readonly RecognitionRule[]>;
   report(providerId: string, inventory: DeviceInventory): Promise<void>;
+  /** Registers a still the board took and the server stored; its id goes on an Observation. */
+  registerStill(input: Readonly<{ mediaId: string; objectKey: string; byteSize: number; sha256: string; capturedAt: Date }>): Promise<void>;
 }
 
 type Row = QueryResultRow & Record<string, unknown>;
@@ -94,6 +96,17 @@ export class PgControllerRepository implements ControllerRepository {
       UPDATE app.controller SET last_seen_at = now(), board = coalesce($4, board)
       WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3 AND revoked_at IS NULL
     `, [org, environmentId, providerId, inventory.board]);
+  }
+
+  async registerStill(input: Readonly<{ mediaId: string; objectKey: string; byteSize: number; sha256: string; capturedAt: Date }>): Promise<void> {
+    if (this.context.principalType !== "environment_gateway" || this.context.operation !== "media_upload") {
+      throw new ControllerReportError("Only a paired board can add its pictures.");
+    }
+    const [environmentId] = this.context.environmentIds;
+    await this.client.query(`
+      INSERT INTO app.media_object (id, organization_id, environment_id, object_key, media_kind, mime_type, byte_size, sha256, captured_at, status)
+      VALUES ($1, $2, $3, $4, 'still', 'image/jpeg', $5, $6, $7, 'available')
+    `, [input.mediaId, this.context.organizationId, environmentId, input.objectKey, input.byteSize, input.sha256, input.capturedAt]);
   }
 
   #assertController(): void {
