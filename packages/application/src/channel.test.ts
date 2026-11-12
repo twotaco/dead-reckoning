@@ -57,12 +57,22 @@ describe("the Channel", () => {
 
   it("keeps a Mate's turn to real crew, never itself, and its own picture only", () => {
     expect(validateMateTurn({ say: " Stuck again. ", addressMateIds: ["deep-focus", "moulder", "nobody"], showImage: true }, turnInput))
-      .toEqual({ say: "Stuck again.", addressMateIds: ["deep-focus"], showImage: true });
+      .toEqual({ say: "Stuck again.", addressMateIds: ["deep-focus"], showImage: true, propose: null });
     expect(validateMateTurn({ say: "", addressMateIds: ["deep-focus"], showImage: true }, turnInput))
-      .toEqual({ say: null, addressMateIds: [], showImage: false });
+      .toEqual({ say: null, addressMateIds: [], showImage: false, propose: null });
     const unsensed: MateTurnInput = { ...turnInput };
     delete (unsensed as { sensed?: unknown }).sensed;
     expect(validateMateTurn({ say: "Hm.", addressMateIds: [], showImage: true }, unsensed).showImage).toBe(false);
+
+    // A Mate proposes only its own actions, within bounds, and only while saying something.
+    const run = "local.action.bounded-start-stop";
+    const withRun: MateTurnInput = { ...turnInput, mate: { ...turnInput.mate, actions: [{ what: "Short run.", working: true, id: run }] } };
+    expect(validateMateTurn({ say: "Let me look.", addressMateIds: [], showImage: false, propose: { action: run, seconds: 600 } }, withRun).propose)
+      .toEqual({ action: run, seconds: 120 });
+    expect(validateMateTurn({ say: "Let me look.", addressMateIds: [], showImage: false, propose: { action: "onvif.ptz-control", seconds: 30 } }, withRun).propose)
+      .toBeNull();
+    expect(validateMateTurn({ say: "", addressMateIds: [], showImage: false, propose: { action: run, seconds: 30 } }, withRun).propose).toBeNull();
+    expect(validateMateTurn({ say: "Hm.", addressMateIds: [], showImage: false, propose: { action: "", seconds: 30 } }, withRun).propose).toBeNull();
   });
 
   it("keeps the Director's choice to a real Mate", () => {
@@ -85,7 +95,7 @@ describe("the Channel", () => {
     };
     const model = new BedrockChannelModel({ region: "us-east-1", mateModelId: "mate-model", directorModelId: "director-model", client });
     const turn = await model.speak(turnInput);
-    expect(turn).toEqual({ say: "My bumper is engaged. Something is under the couch.", addressMateIds: ["deep-focus"], showImage: false });
+    expect(turn).toEqual({ say: "My bumper is engaged. Something is under the couch.", addressMateIds: ["deep-focus"], showImage: false, propose: null });
     const speakRequest = commands[0]!.input;
     expect(speakRequest.modelId).toBe("mate-model");
     expect(speakRequest.messages?.[0]?.content?.some((block) => "image" in block && block.image !== undefined)).toBe(true);

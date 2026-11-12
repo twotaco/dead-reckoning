@@ -354,7 +354,54 @@ export type ChannelEntry = Readonly<{
   addressedTo: readonly string[];
   wake: "trigger" | "mention" | "member" | "heartbeat" | "director" | "none";
   showedPicture: boolean;
+  /** An action this message proposed, and where it stands; members only. */
+  proposal?: Readonly<{
+    actionId: string;
+    what: string;
+    state: "waiting_for_approval" | "approved" | "running" | "done" | "declined" | "lapsed";
+    outcome: "successful" | "failed" | "inconclusive" | null;
+    summary: string;
+  }> | null;
 }>;
+
+/** Approve or decline a Mate's proposed action; absent for people who can't. */
+export type DecideAction = (actionId: string, approve: boolean) => void;
+
+const PROPOSAL_LABELS: Readonly<Record<NonNullable<ChannelEntry["proposal"]>["state"], string>> = {
+  waiting_for_approval: "Asks to do",
+  approved: "Approved",
+  running: "Doing",
+  done: "Did",
+  declined: "Declined",
+  lapsed: "Didn't do",
+};
+
+/** A Mate's proposed action under its message, with Approve and Decline while it waits. */
+export function ProposalBox({ proposal, speaker, decide }: Readonly<{
+  proposal: NonNullable<ChannelEntry["proposal"]>;
+  speaker: string;
+  decide?: DecideAction | undefined;
+}>) {
+  const outcome = proposal.state === "done" && proposal.outcome !== null
+    ? { successful: "worked", failed: "didn't work", inconclusive: "not sure it worked" }[proposal.outcome]
+    : null;
+  return (
+    <div className={`proposal proposal-${proposal.state}`}>
+      <p>
+        <strong>{PROPOSAL_LABELS[proposal.state]}:</strong> {proposal.what}
+        {outcome ? ` (${outcome})` : ""}. <span className="muted">{proposal.summary}</span>
+      </p>
+      {proposal.state === "waiting_for_approval" && decide && (
+        <div className="found-actions">
+          <button type="button" className="small-button" onClick={() => decide(proposal.actionId, true)}>
+            Approve {speaker}&apos;s run
+          </button>
+          <button type="button" onClick={() => decide(proposal.actionId, false)}>Decline</button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 const WAKE_LABELS: Readonly<Record<ChannelEntry["wake"], string>> = {
   trigger: "its device sensed something",
@@ -366,7 +413,7 @@ const WAKE_LABELS: Readonly<Record<ChannelEntry["wake"], string>> = {
 };
 
 /** The World's shared conversation: device cards with source and time, and each speaker's words attributed to them. */
-export function Channel({ entries, speak }: Readonly<{ entries: readonly ChannelEntry[]; speak?: ReactNode }>) {
+export function Channel({ entries, speak, decide }: Readonly<{ entries: readonly ChannelEntry[]; speak?: ReactNode; decide?: DecideAction | undefined }>) {
   return (
     <>
       {entries.length === 0 ? (
@@ -389,6 +436,7 @@ export function Channel({ entries, speak }: Readonly<{ entries: readonly Channel
                   </p>
                   <p className="channel-text">{entry.text}</p>
                   {entry.showedPicture && <p className="muted">Showed the channel a picture.</p>}
+                  {entry.proposal && <ProposalBox proposal={entry.proposal} speaker={entry.speaker} decide={decide} />}
                 </>
               )}
             </li>
@@ -400,7 +448,12 @@ export function Channel({ entries, speak }: Readonly<{ entries: readonly Channel
   );
 }
 
-export function SmallWorld({ world, episodes, speak }: Readonly<{ world: WorldView; episodes?: ReactNode; speak?: ReactNode }>) {
+export function SmallWorld({ world, episodes, speak, decide }: Readonly<{
+  world: WorldView;
+  episodes?: ReactNode;
+  speak?: ReactNode;
+  decide?: DecideAction | undefined;
+}>) {
   const { smallWorld } = world;
   const devices = new Map(smallWorld.devices.map((device) => [device.id, device]));
   const mateNames = new Map(smallWorld.mates.map((mate) => [mate.id, mate.name]));
@@ -414,7 +467,7 @@ export function SmallWorld({ world, episodes, speak }: Readonly<{ world: WorldVi
 
       <section aria-labelledby="channel-title">
         <div className="section-heading"><p className="section-number">01</p><h2 id="channel-title">Channel</h2></div>
-        <Channel entries={smallWorld.channel} speak={speak} />
+        <Channel entries={smallWorld.channel} speak={speak} decide={decide} />
       </section>
 
       <section aria-labelledby="timeline-title">

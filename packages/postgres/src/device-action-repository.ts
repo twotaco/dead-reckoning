@@ -6,7 +6,14 @@ import type { VerifiedPrincipalContext } from "./transaction-runner.js";
 /** A bounded command a board runs once, e.g. {"action": "bounded-run", "seconds": 45}. */
 export type DeviceCommand = Readonly<Record<string, unknown>>;
 
-export type ClaimedDeviceAction = Readonly<{ actionId: string; claimId: string; command: DeviceCommand }>;
+export type ClaimedDeviceAction = Readonly<{
+  actionId: string;
+  claimId: string;
+  command: DeviceCommand;
+  requestedBy: "mate" | "owner";
+  /** The Mate who proposed it, when one did. */
+  mateName: string | null;
+}>;
 
 export type DeviceActionResult = Readonly<{
   sent: "sent" | "not_sent" | "uncertain";
@@ -28,6 +35,9 @@ export type DeviceActionSummary = Readonly<{
   blockedReason: string | null;
   createdAt: string;
   finishedAt: string | null;
+  /** The Channel message that proposed it, for a Mate's proposal. */
+  channelMessageId: string | null;
+  purpose: string;
 }>;
 
 export class DeviceActionError extends Error {
@@ -46,11 +56,43 @@ export class DeviceActionError extends Error {
 export interface DeviceActionRepository {
   tryAction(environmentId: string, providerId: string, capability: string, requested: Readonly<Record<string, unknown>>): Promise<string>;
   claimNext(): Promise<ClaimedDeviceAction | null>;
+  /** A Mate proposes one of its own body's actions; it waits for an owner or operator. */
+  propose(environmentId: string, mateId: string, capability: string, requested: Readonly<Record<string, unknown>>,
+    reason: string, channelMessageId: string): Promise<string>;
+  /** An owner or operator approves or declines a Mate's proposal. */
+  decide(environmentId: string, actionId: string, approve: boolean): Promise<void>;
+  /** Mates' proposals in the Channel, newest first, for showing under the messages that made them. */
+  proposals(environmentId: string): Promise<readonly DeviceActionSummary[]>;
   finish(actionId: string, claimId: string, result: DeviceActionResult): Promise<void>;
   latest(environmentId: string): Promise<readonly DeviceActionSummary[]>;
 }
 
 type Row = QueryResultRow & Record<string, unknown>;
+
+const SUMMARY_COLUMNS = `a.id, a.provider_id, c.name AS capability, a.requested_by, a.approval_status, a.command_status,
+  a.outcome, a.command, a.device_response, a.blocked_reason, a.created_at, a.finished_at, a.channel_message_id, a.purpose,
+  a.expires_at`;
+
+function summary(row: Row): DeviceActionSummary {
+  // A proposal nobody answered in time has lapsed, even before anything marks it.
+  const lapsed = row.approval_status === "pending" && row.expires_at !== null && new Date(row.expires_at as string).getTime() <= Date.now();
+  return {
+    id: String(row.id),
+    providerId: String(row.provider_id),
+    capability: String(row.capability),
+    requestedBy: row.requested_by as DeviceActionSummary["requestedBy"],
+    approvalStatus: (lapsed ? "expired" : row.approval_status) as DeviceActionSummary["approvalStatus"],
+    commandStatus: row.command_status as DeviceActionSummary["commandStatus"],
+    outcome: (row.outcome ?? null) as DeviceActionSummary["outcome"],
+    command: (row.command ?? null) as DeviceCommand | null,
+    response: (row.device_response ?? null) as DeviceActionSummary["response"],
+    blockedReason: lapsed ? "nobody answered in time" : typeof row.blocked_reason === "string" ? row.blocked_reason : null,
+    createdAt: new Date(row.created_at as string).toISOString(),
+    finishedAt: row.finished_at === null || row.finished_at === undefined ? null : new Date(row.finished_at as string).toISOString(),
+    channelMessageId: row.channel_message_id === null || row.channel_message_id === undefined ? null : String(row.channel_message_id),
+    purpose: String(row.purpose ?? ""),
+  };
+}
 
 export class PgDeviceActionRepository implements DeviceActionRepository {
   constructor(
@@ -66,10 +108,40 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
   }
 
   async claimNext(): Promise<ClaimedDeviceAction | null> {
-    const result = await this.#call<Row>("SELECT action_id, claim_id, command FROM app.claim_device_action()", []);
+    const result = await this.#call<Row>("SELECT action_id, claim_id, command, requested_by, mate_name FROM app.claim_device_action()", []);
     const row = result.rows[0];
     if (row === undefined) return null;
-    return { actionId: String(row.action_id), claimId: String(row.claim_id), command: (row.command ?? {}) as DeviceCommand };
+    return {
+      actionId: String(row.action_id), claimId: String(row.claim_id), command: (row.command ?? {}) as DeviceCommand,
+      requestedBy: row.requested_by === "mate" ? "mate" : "owner",
+      mateName: typeof row.mate_name === "string" ? row.mate_name : null,
+    };
+  }
+
+  async propose(environmentId: string, mateId: string, capability: string, requested: Readonly<Record<string, unknown>>,
+    reason: string, channelMessageId: string): Promise<string> {
+    this.#assertScope(environmentId);
+    const result = await this.#call<{ id: string }>("SELECT app.propose_device_action($1, $2, $3, $4, $5, $6) AS id",
+      [environmentId, mateId, capability, JSON.stringify(requested), reason, channelMessageId]);
+    return String(result.rows[0]!.id);
+  }
+
+  async decide(environmentId: string, actionId: string, approve: boolean): Promise<void> {
+    this.#assertScope(environmentId);
+    await this.#call("SELECT app.decide_device_action($1, $2, $3)", [environmentId, actionId, approve]);
+  }
+
+  async proposals(environmentId: string): Promise<readonly DeviceActionSummary[]> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT ${SUMMARY_COLUMNS}
+      FROM app.action_record AS a
+      JOIN app.provider_capability AS c ON c.id = a.capability_id
+      WHERE a.organization_id = $1 AND a.environment_id = $2 AND a.channel_message_id IS NOT NULL
+      ORDER BY a.created_at DESC
+      LIMIT 50
+    `, [this.context.organizationId, environmentId]);
+    return result.rows.map(summary);
   }
 
   async finish(actionId: string, claimId: string, result: DeviceActionResult): Promise<void> {
@@ -80,28 +152,13 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
   async latest(environmentId: string): Promise<readonly DeviceActionSummary[]> {
     this.#assertScope(environmentId);
     const result = await this.client.query<Row>(`
-      SELECT DISTINCT ON (a.provider_id)
-             a.id, a.provider_id, c.name AS capability, a.requested_by, a.approval_status, a.command_status,
-             a.outcome, a.command, a.device_response, a.blocked_reason, a.created_at, a.finished_at
+      SELECT DISTINCT ON (a.provider_id) ${SUMMARY_COLUMNS}
       FROM app.action_record AS a
       JOIN app.provider_capability AS c ON c.id = a.capability_id
       WHERE a.organization_id = $1 AND a.environment_id = $2
       ORDER BY a.provider_id, a.created_at DESC
     `, [this.context.organizationId, environmentId]);
-    return result.rows.map((row) => ({
-      id: String(row.id),
-      providerId: String(row.provider_id),
-      capability: String(row.capability),
-      requestedBy: row.requested_by as DeviceActionSummary["requestedBy"],
-      approvalStatus: row.approval_status as DeviceActionSummary["approvalStatus"],
-      commandStatus: row.command_status as DeviceActionSummary["commandStatus"],
-      outcome: (row.outcome ?? null) as DeviceActionSummary["outcome"],
-      command: (row.command ?? null) as DeviceCommand | null,
-      response: (row.device_response ?? null) as DeviceActionSummary["response"],
-      blockedReason: typeof row.blocked_reason === "string" ? row.blocked_reason : null,
-      createdAt: new Date(row.created_at as string).toISOString(),
-      finishedAt: row.finished_at === null || row.finished_at === undefined ? null : new Date(row.finished_at as string).toISOString(),
-    }));
+    return result.rows.map(summary);
   }
 
   async #call<T extends QueryResultRow>(sql: string, values: readonly unknown[]): Promise<{ rows: T[] }> {

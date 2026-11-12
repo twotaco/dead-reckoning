@@ -501,6 +501,13 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
     )),
   );
 
+  // An owner or operator approves or declines a Mate's proposed action in the Channel.
+  api.post<{ Params: WorldParams & { actionId: string }; Body: Record<string, unknown> }>(
+    "/api/worlds/:environmentId/actions/:actionId/decision",
+    (request, reply) => send(reply, () => users.decideAction(bearerToken(request), request.params.environmentId,
+      request.params.actionId, request.body?.approve)),
+  );
+
   // The owner tries one of a device's physical actions; its board runs it once.
   api.post<{ Params: WorldParams & { providerId: string }; Body: Record<string, unknown> }>(
     "/api/worlds/:environmentId/devices/:providerId/try",

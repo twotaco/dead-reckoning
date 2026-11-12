@@ -8,7 +8,7 @@ import type {
 
 import { mentionedMates, parseWorldTheme, validateWorldTheme, WorldThemeError, type WorldTheme, type WorldThemeDesign } from "@dead-reckoning/application";
 
-import { deviceActionView, projectWorld, type WorldView } from "./animates-world.js";
+import { deviceActionView, projectWorld, proposalView, type WorldView } from "./animates-world.js";
 import { installCommand, newPairingCode } from "./controllers.js";
 import { postMemberMessage } from "./channel-work.js";
 import { projectEpisode, type EpisodeLauncher, type EpisodeMedia, type EpisodeView } from "./episodes.js";
@@ -123,6 +123,8 @@ export type MemberWorldView = WorldView & Readonly<{
     canEdit: boolean;
     /** Members who may operate the World can speak in its Channel. */
     canSpeak: boolean;
+    /** Owners and operators approve or decline Mates' proposed actions. */
+    canApprove: boolean;
     themePrompt: string | null;
     scenario: string;
     heartbeatMinutes: number | null;
@@ -213,17 +215,20 @@ export class UserWorldsService {
 
   async getWorld(accessToken: string | undefined, environmentId: string): Promise<MemberWorldView> {
     const membership = await this.#membership(accessToken, environmentId);
-    const { snapshot, actions } = await this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => ({
+    const { snapshot, actions, proposals } = await this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => ({
       snapshot: await repositories.world.loadWorkspace(environmentId),
       actions: await repositories.deviceActions.latest(environmentId),
+      proposals: await repositories.deviceActions.proposals(environmentId),
     }));
     if (snapshot === null) throw new UserWorldsError("not_found", "World not found.");
     const world = projectWorld(snapshot, memberImagePath(environmentId));
     const lastActions = new Map(actions.map((action) => [action.providerId, deviceActionView(action)]));
+    const byMessage = new Map(proposals.flatMap((action) => (action.channelMessageId === null ? [] : [[action.channelMessageId, proposalView(action)] as const])));
     return {
       ...world,
       smallWorld: {
         ...world.smallWorld,
+        channel: world.smallWorld.channel.map((entry) => ({ ...entry, proposal: byMessage.get(entry.id) ?? null })),
         devices: world.smallWorld.devices.map((device) => ({ ...device, lastAction: lastActions.get(device.id) ?? null })),
       },
       world: {
@@ -231,6 +236,7 @@ export class UserWorldsService {
         role: membership.role,
         canEdit: membership.role === "administrator",
         canSpeak: membership.role !== "observer",
+        canApprove: membership.role !== "observer",
         themePrompt: snapshot.environment.themePrompt,
         scenario: snapshot.environment.scenario,
         heartbeatMinutes: snapshot.environment.heartbeatMinutes,
@@ -254,6 +260,23 @@ export class UserWorldsService {
     try {
       await this.runner.run(contextFor(membership, "action_approval"), (repositories) =>
         repositories.deviceActions.tryAction(environmentId, providerId, capability, requested));
+    } catch (error) {
+      if (error instanceof DeviceActionError) {
+        throw new UserWorldsError(error.code === "not_allowed" ? "forbidden" : "invalid_input", sentence(error.message));
+      }
+      throw error;
+    }
+    return this.getWorld(accessToken, environmentId);
+  }
+
+  /** An owner or operator approves or declines a Mate's proposed action in the Channel. */
+  async decideAction(accessToken: string | undefined, environmentId: string, actionId: string, approve: unknown): Promise<MemberWorldView> {
+    const membership = await this.#membership(accessToken, environmentId);
+    if (membership.role === "observer") throw new UserWorldsError("forbidden", "Observers can't approve actions.");
+    if (typeof approve !== "boolean") throw new UserWorldsError("invalid_input", "Say whether to approve it.");
+    try {
+      await this.runner.run(contextFor(membership, "action_approval"), (repositories) =>
+        repositories.deviceActions.decide(environmentId, actionId, approve));
     } catch (error) {
       if (error instanceof DeviceActionError) {
         throw new UserWorldsError(error.code === "not_allowed" ? "forbidden" : "invalid_input", sentence(error.message));

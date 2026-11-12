@@ -18,6 +18,7 @@ import type {
   TenantTransactionRunner,
   VerifiedPrincipalContext,
 } from "@dead-reckoning/postgres";
+import { DeviceActionError } from "@dead-reckoning/postgres";
 
 import type { WorkHandler } from "./worker.js";
 
@@ -119,6 +120,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       });
       if (turn.say === null) return;
 
+      let proposedIn: string | null = null;
       await runner.run(as("character_write"), async (repositories) => {
         const message = await repositories.channel.post({
           environmentId: job.environmentId,
@@ -131,6 +133,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           observationIds: sensed === null ? [] : [sensed.id],
           mediaIds: turn.showImage && sensed !== null ? sensed.mediaIds.slice(0, 1) : [],
         });
+        proposedIn = message.id;
         if (chain + 1 >= RUNAWAY_FUSE) {
           log(`fuse: stopped an exchange in ${job.environmentId} after ${chain + 1} turns`);
           return;
@@ -142,6 +145,19 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           ...(turn.addressMateIds.length > 0 ? { addressed: [...turn.addressMateIds], addressedBy: mate.name } : {}),
         }, `director:after:${message.id}`);
       });
+      if (turn.propose !== null && proposedIn !== null) {
+        // Its own transaction, after the message is saved: a refused proposal never costs the Mate its words.
+        // The database checks it's this Mate's own body, within bounds, and nothing else is waiting or running.
+        const proposal = turn.propose;
+        const messageId: string = proposedIn;
+        try {
+          await runner.run(as("character_write"), (repositories) => repositories.deviceActions.propose(
+            job.environmentId, mate.id, proposal.action, { seconds: proposal.seconds }, turn.say!, messageId));
+        } catch (error) {
+          if (!(error instanceof DeviceActionError)) throw error;
+          log(`${mate.name}'s proposal wasn't recorded: ${error.message}`);
+        }
+      }
     },
 
     // After a message: who, if anyone, speaks next.
@@ -289,7 +305,7 @@ function crewMember(mate: ChannelMate): CrewMember {
     senses: capabilities.filter((capability) => capability.kind === "read" || capability.kind === "query")
       .map((capability) => ({ what: capability.summary, working: capability.status === "available" })),
     actions: capabilities.filter((capability) => capability.kind === "physical_action")
-      .map((capability) => ({ what: capability.summary, working: capability.status === "available" })),
+      .map((capability) => ({ what: capability.summary, working: capability.status === "available", id: capability.name })),
   };
 }
 

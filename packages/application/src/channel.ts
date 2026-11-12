@@ -66,7 +66,7 @@ export function mentionedMates(text: string, mates: readonly Readonly<{ id: stri
 export type ChannelLine = Readonly<{ id: string; speaker: string; kind: "mate" | "member" | "director" | "card"; text: string; at: string }>;
 
 /** An ability of a Mate's device, and whether it actually works yet. */
-export type Ability = Readonly<{ what: string; working: boolean }>;
+export type Ability = Readonly<{ what: string; working: boolean; /** For its own actions: the id it proposes them by. */ id?: string }>;
 
 export type CrewMember = Readonly<{
   id: string;
@@ -107,6 +107,8 @@ export type MateTurn = Readonly<{
   addressMateIds: readonly string[];
   /** Whether it shows the Channel the picture it just sensed. */
   showImage: boolean;
+  /** One of its own body's actions it asks to do; it runs only if a person approves it. */
+  propose: Readonly<{ action: string; seconds: number }> | null;
 }>;
 
 export type DirectorInput = Readonly<{
@@ -144,10 +146,18 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput): MateTurn {
   const addressMateIds = Array.isArray(value.addressMateIds)
     ? [...new Set(value.addressMateIds.filter((id): id is string => typeof id === "string" && crewIds.has(id) && id !== input.mate.id))]
     : [];
+  // Only its own actions, and only with something said about it.
+  const proposal = isRecord(value.propose) ? value.propose : {};
+  const ownActions = new Set(input.mate.actions.map((action) => action.id).filter((id): id is string => typeof id === "string"));
+  const seconds = typeof proposal.seconds === "number" && Number.isFinite(proposal.seconds) ? proposal.seconds : 30;
+  const propose = say !== null && typeof proposal.action === "string" && ownActions.has(proposal.action)
+    ? { action: proposal.action, seconds: Math.round(Math.min(120, Math.max(10, seconds))) }
+    : null;
   return {
     say,
     addressMateIds: say === null ? [] : addressMateIds,
     showImage: say !== null && value.showImage === true && input.sensed?.image !== undefined,
+    propose,
   };
 }
 
@@ -168,11 +178,21 @@ export function validateDirectorChoice(raw: unknown, input: DirectorInput): Dire
 const MATE_TURN_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["say", "addressMateIds", "showImage"],
+  required: ["say", "addressMateIds", "showImage", "propose"],
   properties: {
     say: { type: "string", description: "What you say in the channel, in your own voice. Empty string to stay silent." },
     addressMateIds: { type: "array", items: { type: "string" }, description: "Ids of crew you speak to directly, if any." },
     showImage: { type: "boolean", description: "True to show the channel the picture you just sensed." },
+    propose: {
+      type: "object",
+      additionalProperties: false,
+      required: ["action", "seconds"],
+      description: "One of your own actions to ask for, which a person must approve. action is its id; empty string to propose nothing.",
+      properties: {
+        action: { type: "string", description: "The id of one of your own actions, or an empty string." },
+        seconds: { type: "number", description: "How long, in seconds (10 to 120)." },
+      },
+    },
   },
 };
 
@@ -188,7 +208,7 @@ const DIRECTOR_SCHEMA = {
 
 const MATE_SYSTEM = `You are one character in a World of household devices that have come alive. You are your device: you sense and act only through it, and you know nothing else unless someone said it in the channel.
 What you know about yourself is exactly: your abilities (each marked working or not working yet), your device's latest reports, and what you sensed just now, if anything. An ability that is not working yet gives you nothing. If you have no device yet, you can only talk about what others said.
-You cannot carry out physical actions or take new readings during this turn. If asked to do something, say what you intend or what you would need; never describe results, movements, or readings you were not given. Never invent events, visitors, or readings.
+You cannot carry out physical actions or take new readings during this turn. You may propose one of your own actions (propose.action is its id, propose.seconds how long): it happens later, only if a person approves it, and you will hear from your own device what happened. When you propose, say plainly what you want to do and why. Propose only when it serves the moment, not on every turn, and never an action that isn't yours. Never describe results, movements, or readings you were not given. Never invent events, visitors, or readings.
 A request, if present, is private stage direction from the Director, who is not a character: act on it naturally in your own words, and never mention, quote, or address the Director.
 To learn what another device senses, or to get another device to act, ask its character in the channel; they may refuse, misread, or disagree. Speak in your own voice, shaped by your profile, worldview, concerns, and memories. Keep each turn short and spoken: one to three sentences. Underplay the joke. Stay silent (empty say) when you have nothing worth adding, and let a conversation end when it has.`;
 

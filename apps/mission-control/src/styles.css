@@ -508,3 +508,6 @@ textarea, select { font: inherit; }
 .action-running, .action-waiting { color: var(--accent, inherit); }
 .action-successful strong { color: var(--positive); }
 .action-failed strong, .action-inconclusive strong, .action-lapsed strong { color: var(--caution); }
+.proposal { display: grid; gap: 0.4rem; margin-top: 0.4rem; padding: 0.6rem 0.8rem; background: var(--field); border: 1px solid var(--border); }
+.proposal p { margin: 0; }
+.proposal-waiting_for_approval { border-color: var(--accent, var(--border)); }

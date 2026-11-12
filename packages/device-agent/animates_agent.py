@@ -865,7 +865,9 @@ class ActionRunner:
             return self.finish(claimed, "not_sent", "failed", "The Roomba wasn't connected, so nothing was sent.")
         seconds = max(10, min(120, int(command.get("seconds") or 45)))
         self.write_ledger({"claimed": claimed, "startedAt": iso_now()})
-        self.watcher.asked = f"a {seconds}-second run asked for with Try it on the device card"
+        self.watcher.asked = (f"a {seconds}-second run {claimed.get('mateName') or 'its Mate'} asked for, approved in the Channel"
+                              if claimed.get("requestedBy") == "mate"
+                              else f"a {seconds}-second run asked for with Try it on the device card")
         self.watcher.send_command("start")
         started = self.wait_for(lambda phase: phase == "run", 25)
         if not started:

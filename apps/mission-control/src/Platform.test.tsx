@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { ActionStatus, ConnectedNote, ConnectLine, DeviceForm, SkinDesigner, sshLine, WorldSetup, type MemberWorldView } from "./MakerPages.js";
-import { Platform, routeFor, type WorldView } from "./Platform.js";
+import { Channel, Platform, routeFor, type ChannelEntry, type WorldView } from "./Platform.js";
 
 const world: WorldView = {
   theme: null,
@@ -306,6 +306,27 @@ describe("Platform", () => {
       summary: "Started, cleaned for 30 seconds, then went back to the dock.", at: "2026-11-12T09:02:00.000Z" }} />);
     expect(done).toContain("Try it: Worked.");
     expect(done).toContain("Started, cleaned for 30 seconds, then went back to the dock.");
+  });
+
+  it("shows a Mate's proposed run in the Channel, with Approve and Decline only for those who decide", () => {
+    const proposing: ChannelEntry = {
+      id: "m1", at: "2026-11-12T10:00:00.000Z", kind: "mate", speaker: "Moulder", mateId: "moulder",
+      text: "Let me sweep the sunroom.", addressedTo: [], wake: "heartbeat", showedPicture: false,
+      proposal: { actionId: "a1", what: "a 45-second run, then back to the dock", state: "waiting_for_approval", outcome: null,
+        summary: "Waiting for someone to approve it." },
+    };
+    const owner = renderToStaticMarkup(<Channel entries={[proposing]} decide={() => undefined} />);
+    expect(owner).toContain("Asks to do:</strong> a 45-second run, then back to the dock.");
+    expect(owner).toContain("Approve Moulder&#x27;s run");
+    expect(owner).toContain("Decline");
+    const observer = renderToStaticMarkup(<Channel entries={[proposing]} />);
+    expect(observer).toContain("Asks to do:");
+    expect(observer).not.toContain("Approve");
+
+    const done = renderToStaticMarkup(<Channel decide={() => undefined} entries={[{ ...proposing, proposal: {
+      ...proposing.proposal!, state: "done", outcome: "successful", summary: "Started, cleaned for 45 seconds, then went back to the dock." } }]} />);
+    expect(done).toContain("Did:</strong> a 45-second run, then back to the dock (worked).");
+    expect(done).not.toContain("Approve");
   });
 
   it("tells the owner how to reach the board's terminal before pasting the line", () => {

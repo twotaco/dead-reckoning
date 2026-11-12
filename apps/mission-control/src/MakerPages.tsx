@@ -22,6 +22,7 @@ export type MemberWorldView = WorldView & Readonly<{
     role: MemberWorld["role"];
     canEdit: boolean;
     canSpeak: boolean;
+    canApprove?: boolean;
     themePrompt: string | null;
     scenario: string;
     heartbeatMinutes: number | null;
@@ -217,6 +218,7 @@ export function OwnedWorld({ session, navigate, environmentId }: Readonly<{
         world={view}
         episodes={<EpisodeReview environmentId={environmentId} canReview={view.world.role !== "observer"} />}
         speak={view.world.canSpeak ? <SpeakBox environmentId={environmentId} onSpoken={setView} /> : undefined}
+        decide={view.world.canApprove ? (actionId, approve) => { void change(`/actions/${actionId}/decision`, "POST", { approve }); } : undefined}
       />
       {view.world.canEdit && (
         <SkinDesigner

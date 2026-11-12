@@ -93,7 +93,7 @@ function setupHarness(worlds: MemberWorld[] = [world(OWNED, "administrator"), wo
       return operation({
         world: { loadWorkspace: async () => snapshot("Garage", savedTheme) },
         worldSetup: setup,
-        deviceActions: { latest: async () => [] },
+        deviceActions: { latest: async () => [], proposals: async () => [] },
         episodes: episodeRepository,
         channel,
         pendingWork,
@@ -177,7 +177,7 @@ describe("signed-in makers", () => {
     const { api, contexts } = setupHarness();
     const owned = await api.inject({ method: "GET", url: `/api/worlds/${OWNED}`, headers: auth });
     expect(owned.json().world).toEqual({
-      id: OWNED, role: "administrator", canEdit: true, canSpeak: true, themePrompt: null, scenario: "", heartbeatMinutes: null,
+      id: OWNED, role: "administrator", canEdit: true, canSpeak: true, canApprove: true, themePrompt: null, scenario: "", heartbeatMinutes: null,
     });
     expect(contexts[0]).toMatchObject({
       principalId: USER, principalType: "interactive_user", organizationRole: "administrator",

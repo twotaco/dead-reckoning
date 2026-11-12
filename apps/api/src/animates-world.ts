@@ -149,7 +149,35 @@ export type ChannelEntry = Readonly<{
   addressedTo: readonly string[];
   wake: "trigger" | "mention" | "member" | "heartbeat" | "director" | "none";
   showedPicture: boolean;
+  /** An action this message proposed, and where it stands; members only. */
+  proposal?: ProposalView | null;
 }>;
+
+/** A Mate's proposed action in the Channel. */
+export type ProposalView = Readonly<{
+  actionId: string;
+  /** What it would do, e.g. "a 45-second run, then back to the dock". */
+  what: string;
+  state: "waiting_for_approval" | "approved" | "running" | "done" | "declined" | "lapsed";
+  outcome: "successful" | "failed" | "inconclusive" | null;
+  summary: string;
+}>;
+
+export function proposalView(action: DeviceActionSummary): ProposalView {
+  const seconds = typeof action.command?.seconds === "number" ? action.command.seconds : null;
+  const what = action.capability === "local.action.bounded-start-stop" && seconds !== null
+    ? `a ${seconds}-second run, then back to the dock`
+    : action.capability;
+  const said = typeof action.response?.summary === "string" ? action.response.summary : null;
+  const [state, summary]: [ProposalView["state"], string] =
+    action.approvalStatus === "pending" ? ["waiting_for_approval", "Waiting for someone to approve it."]
+      : action.approvalStatus === "rejected" ? ["declined", "Declined."]
+        : action.approvalStatus === "expired" ? ["lapsed", action.blockedReason === null ? "It lapsed." : `It lapsed: ${action.blockedReason}.`]
+          : action.finishedAt !== null ? ["done", said ?? "Done."]
+            : action.commandStatus === "claimed" ? ["running", "Running now."]
+              : ["approved", "Approved; waiting for the board to pick it up."];
+  return { actionId: action.id, what, state, outcome: action.outcome, summary };
+}
 
 export type PublicEpisode = Readonly<{
   id: string;

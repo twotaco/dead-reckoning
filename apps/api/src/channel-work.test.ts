@@ -1,4 +1,5 @@
 import type { ChannelModel, DirectorChoice, DirectorInput, MateTurn, MateTurnInput } from "@dead-reckoning/application";
+import { DeviceActionError } from "@dead-reckoning/postgres";
 import type {
   ChannelMate,
   ChannelObservation,
@@ -42,9 +43,10 @@ const damp: ChannelObservation = {
   fact: { capability: "tuya.reading.humidity", value: 86, unit: "%" }, at: "2026-11-07T03:00:00.000Z", mediaIds: [],
 };
 
-function harness(options: Readonly<{ scenario?: string; observations?: ChannelObservation[] }> = {}) {
+function harness(options: Readonly<{ scenario?: string; observations?: ChannelObservation[]; refuseProposal?: boolean }> = {}) {
   const posted: Record<string, unknown>[] = [];
   const queued: Record<string, unknown>[] = [];
+  const proposed: unknown[][] = [];
   const observations = new Map((options.observations ?? [motion, damp]).map((item) => [item.id, item]));
   const repositories = {
     channel: {
@@ -72,6 +74,13 @@ function harness(options: Readonly<{ scenario?: string; observations?: ChannelOb
       stillKey: async (_env: string, mediaIds: readonly string[]) => (mediaIds.length > 0 ? "org/x/still.jpg" : null),
       sharedReadings: async () => [damp],
     },
+    deviceActions: {
+      propose: async (...args: unknown[]) => {
+        proposed.push(args);
+        if (options.refuseProposal) throw new DeviceActionError("busy", "the device already has an action waiting or running");
+        return "action-1";
+      },
+    },
     pendingWork: {
       enqueue: async (work: Record<string, unknown>) => {
         queued.push(work);
@@ -81,7 +90,7 @@ function harness(options: Readonly<{ scenario?: string; observations?: ChannelOb
   } as unknown as TenantRepositories;
   const runner: TenantTransactionRunner = { run: async (_context, operation) => operation(repositories) };
   const model = {
-    speak: vi.fn<(input: MateTurnInput) => Promise<MateTurn>>(async () => ({ say: "Large. East rail.", addressMateIds: [], showImage: true })),
+    speak: vi.fn<(input: MateTurnInput) => Promise<MateTurn>>(async () => ({ say: "Large. East rail.", addressMateIds: [], showImage: true, propose: null })),
     next: vi.fn<(input: DirectorInput) => Promise<DirectorChoice>>(async () => ({ mateId: null, request: null })),
     heartbeat: vi.fn<(input: DirectorInput) => Promise<DirectorChoice>>(async () => ({ mateId: null, request: null })),
   } satisfies ChannelModel;
@@ -90,7 +99,7 @@ function harness(options: Readonly<{ scenario?: string; observations?: ChannelOb
   const run = (kind: ClaimedWork["kind"], payload: Record<string, unknown>) => handlers[kind]!({
     id: "job", organizationId: "org", environmentId: ENV, kind, payload, attempts: 1, agentPrincipalId: "agent",
   }, as);
-  return { run, posted, queued, model, stills };
+  return { run, posted, queued, proposed, model, stills };
 }
 
 describe("the Channel's work", () => {
@@ -124,7 +133,7 @@ describe("the Channel's work", () => {
     await run("mate_turn", { mateId: "deep-focus", observationId: "obs-motion", wake: "trigger", chain: 0 });
     const input = model.speak.mock.calls[0]![0];
     expect(input.mate).toMatchObject({ id: "deep-focus", body: "Deck cam", senses: [{ what: "Motion events.", working: true }] });
-    expect(input.crew.find((member) => member.name === "Moulder")?.actions).toEqual([{ what: "Start, then stop.", working: false }]);
+    expect(input.crew.find((member) => member.name === "Moulder")?.actions).toEqual([{ what: "Start, then stop.", working: false, id: "local.action.bounded-start-stop" }]);
     expect(input.crew.map((member) => member.name)).toEqual(["Moulder", "Scullery"]);
     // The Director's direction is private stage direction, never a line to answer.
     expect(input.recent.map((line) => line.speaker)).toEqual(["Owner"]);
@@ -138,6 +147,18 @@ describe("the Channel's work", () => {
     expect(queued).toEqual([expect.objectContaining({ kind: "director_turn", payload: { afterMessageId: "msg-1", chain: 1 } })]);
   });
 
+  it("records a Mate's proposal under its message, and keeps the message if the proposal is refused", async () => {
+    for (const refuseProposal of [false, true]) {
+      const { run, model, posted, queued, proposed } = harness({ refuseProposal });
+      model.speak.mockResolvedValueOnce({ say: "Let me sweep the sunroom.", addressMateIds: [], showImage: false,
+        propose: { action: "local.action.bounded-start-stop", seconds: 45 } });
+      await run("mate_turn", { mateId: "moulder", wake: "heartbeat", chain: 0 });
+      expect(posted[0]).toMatchObject({ senderMateId: "moulder", body: "Let me sweep the sunroom." });
+      expect(queued).toEqual([expect.objectContaining({ kind: "director_turn" })]);
+      expect(proposed).toEqual([[ENV, "moulder", "local.action.bounded-start-stop", { seconds: 45 }, "Let me sweep the sunroom.", "msg-1"]]);
+    }
+  });
+
   it("never gives a Mate another device's observation", async () => {
     const { run, model } = harness();
     await run("mate_turn", { mateId: "moulder", observationId: "obs-motion", wake: "director", chain: 3 });
@@ -146,7 +167,7 @@ describe("the Channel's work", () => {
 
   it("lets the Director pace Mates talking to each other, usually handing the turn to the one named", async () => {
     const { run, model, queued } = harness();
-    model.speak.mockResolvedValueOnce({ say: "Deep Focus, what is out there?", addressMateIds: ["deep-focus"], showImage: false });
+    model.speak.mockResolvedValueOnce({ say: "Deep Focus, what is out there?", addressMateIds: ["deep-focus"], showImage: false, propose: null });
     await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
     expect(queued).toEqual([expect.objectContaining({
       kind: "director_turn", payload: { afterMessageId: "msg-1", chain: 1, addressed: ["deep-focus"], addressedBy: "Moulder" },
@@ -157,14 +178,14 @@ describe("the Channel's work", () => {
     expect(model.next.mock.calls[0]![0].addressed).toEqual(["deep-focus"]);
     expect(queued[1]).toMatchObject({ kind: "mate_turn", payload: { mateId: "deep-focus", wake: "mention", chain: 1, addressedBy: "Moulder" } });
 
-    model.speak.mockResolvedValueOnce({ say: null, addressMateIds: [], showImage: false });
+    model.speak.mockResolvedValueOnce({ say: null, addressMateIds: [], showImage: false, propose: null });
     await run("mate_turn", { mateId: "deep-focus", wake: "mention", chain: 1 });
     expect(queued).toHaveLength(2);
   });
 
   it("stops a runaway exchange at the fuse", async () => {
     const { run, model, queued, posted } = harness();
-    model.speak.mockResolvedValueOnce({ say: "Scullery?", addressMateIds: ["scullery"], showImage: false });
+    model.speak.mockResolvedValueOnce({ say: "Scullery?", addressMateIds: ["scullery"], showImage: false, propose: null });
     await run("mate_turn", { mateId: "moulder", wake: "mention", chain: RUNAWAY_FUSE - 1 });
     expect(posted).toHaveLength(1);
     expect(queued).toEqual([]);
