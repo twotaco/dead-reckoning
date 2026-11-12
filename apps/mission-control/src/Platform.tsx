@@ -4,7 +4,7 @@ import { App as MissionControl } from "./App.js";
 import { PublicEpisodes, type PublicEpisode } from "./Episodes.js";
 import { MyWorlds, OwnedWorld, ProposeModel, SignIn } from "./MakerPages.js";
 import { signOut, useSession, type SessionState } from "./session.js";
-import { skinStyle, useBackdrop, useSkinFonts, type WorldTheme } from "./skin.js";
+import { skinStyle, useBackdrop, useSkinFonts, useStill, type WorldTheme } from "./skin.js";
 
 export type CapabilityStatus = "available" | "unverified" | "unavailable" | "not_connected";
 export type ConnectionType = "direct" | "vendor_cloud" | "local_bridge";
@@ -366,6 +366,17 @@ export type ChannelEntry = Readonly<{
   }> | null;
 }>;
 
+/** The picture a Mate showed: loaded with the member's session where it isn't public. */
+export function ChannelPicture({ url, speaker }: Readonly<{ url: string; speaker: string }>) {
+  const src = useStill(url);
+  if (src === null) return <p className="muted">Showed the channel a picture.</p>;
+  return (
+    <a href={src} target="_blank" rel="noreferrer" className="channel-picture">
+      <img src={src} alt={`What ${speaker} saw`} loading="lazy" width={512} height={384} />
+    </a>
+  );
+}
+
 /** Approve or decline a Mate's proposed action; absent for people who can't. */
 export type DecideAction = (actionId: string, approve: boolean) => void;
 
@@ -437,11 +448,8 @@ export function Channel({ entries, speak, decide }: Readonly<{ entries: readonly
                     {entry.kind === "mate" && WAKE_LABELS[entry.wake] ? ` · ${WAKE_LABELS[entry.wake]}` : ""}
                   </p>
                   <p className="channel-text">{entry.text}</p>
-                  {entry.pictureUrl ? (
-                    <a href={entry.pictureUrl} target="_blank" rel="noreferrer" className="channel-picture">
-                      <img src={entry.pictureUrl} alt={`What ${entry.speaker} saw`} loading="lazy" width={512} height={384} />
-                    </a>
-                  ) : entry.showedPicture && <p className="muted">Showed the channel a picture.</p>}
+                  {entry.pictureUrl ? <ChannelPicture url={entry.pictureUrl} speaker={entry.speaker} />
+                    : entry.showedPicture && <p className="muted">Showed the channel a picture.</p>}
                   {entry.proposal && <ProposalBox proposal={entry.proposal} speaker={entry.speaker} decide={decide} />}
                 </>
               )}

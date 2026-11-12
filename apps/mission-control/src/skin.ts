@@ -46,7 +46,19 @@ const memberPictures = new Map<string, Promise<string | null>>();
  */
 export function useBackdrop(theme: WorldTheme | null | undefined): string | null {
   const url = backdropOf(theme);
-  const isPublic = url !== null && PUBLIC_BACKDROP.test(url);
+  return useMemberPicture(url, url !== null && PUBLIC_BACKDROP.test(url));
+}
+
+const PUBLIC_STILL = /^\/api\/world\/stills\/[0-9a-f-]{36}\.jpg$/u;
+const MEMBER_STILL = /^\/api\/worlds\/[0-9a-f-]{36}\/stills\/[0-9a-f-]{36}\.jpg$/u;
+
+/** A device still the page can draw: public as is, a member's fetched with the session. */
+export function useStill(url: string | null | undefined): string | null {
+  const ours = typeof url === "string" && (PUBLIC_STILL.test(url) || MEMBER_STILL.test(url)) ? url : null;
+  return useMemberPicture(ours, ours !== null && PUBLIC_STILL.test(ours));
+}
+
+function useMemberPicture(url: string | null, isPublic: boolean): string | null {
   const [loaded, setLoaded] = useState<Readonly<{ url: string; objectUrl: string | null }>>();
   useEffect(() => {
     if (url === null || isPublic || typeof window === "undefined") return;
