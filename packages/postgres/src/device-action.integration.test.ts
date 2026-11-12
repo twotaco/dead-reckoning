@@ -129,6 +129,8 @@ describeDatabase("PostgreSQL device actions", () => {
     }));
     const propose = () => runner.run(asAgent, (repositories) => repositories.deviceActions.propose(
       seed.environment, ids.mate, RUN, { seconds: 45 }, "Check the sunroom floor.", message.id));
+    // The earlier tries were long ago, as far as this Mate is concerned.
+    await pool.query("UPDATE app.action_record SET created_at = now() - interval '1 hour' WHERE provider_id = $1", [ids.robot]);
 
     const actionId = await propose();
     // Waiting for approval: nothing for the board yet, and nothing else can be proposed.
@@ -152,12 +154,88 @@ describeDatabase("PostgreSQL device actions", () => {
     await runner.run(asBoard(boards.get(ids.robot)!, "action_result"), (repositories) =>
       repositories.deviceActions.finish(actionId, claimed!.claimId, { sent: "sent", outcome: "successful", response: { summary: "Done." } }));
 
+    // Unasked, it doesn't ask again soon after its body acted.
+    await expect(propose()).rejects.toMatchObject({ code: "busy" });
+    await pool.query("UPDATE app.action_record SET created_at = now() - interval '1 hour' WHERE id = $1", [actionId]);
+
     // A declined proposal never reaches the board.
     const declined = await propose();
     await runner.run(asOwner("action_approval"), (repositories) => repositories.deviceActions.decide(seed.environment, declined, false));
     expect(await claim(ids.robot)).toBeNull();
     const after = await pool.query("SELECT approval_status, blocked_reason FROM app.action_record WHERE id = $1", [declined]);
     expect(after.rows[0]).toEqual({ approval_status: "rejected", blocked_reason: "declined in the Channel" });
+  });
+
+  it("runs a Mate's action at once when an owner asked for it, once per asking", async () => {
+    await pool.query("UPDATE app.action_record SET created_at = now() - interval '1 hour' WHERE provider_id = $1", [ids.robot]);
+    const asked = await pool.query<{ id: string }>(`
+      INSERT INTO app.channel_message (organization_id, environment_id, sender_kind, sender_user_id, sender_label, body)
+      VALUES ($1, $2, 'member', $3, 'Owner', 'Take a short look around.') RETURNING id
+    `, [seed.organization, seed.environment, seed.owner]);
+    const message = await runner.run(asAgent, (repositories) => repositories.channel.post({
+      environmentId: seed.environment, senderKind: "mate", senderMateId: ids.mate, senderLabel: "Action test Mate",
+      addresseeMateIds: [], wakeReason: "member", body: "Off I go, thirty seconds.", observationIds: [], mediaIds: [],
+    }));
+    const propose = () => runner.run(asAgent, (repositories) => repositories.deviceActions.propose(
+      seed.environment, ids.mate, RUN, { seconds: 30 }, "A short look around.", message.id, asked.rows[0]!.id));
+
+    const actionId = await propose();
+    const claimed = await claim(ids.robot);
+    expect(claimed).toMatchObject({ actionId, requestedBy: "mate", command: { seconds: 30 } });
+    await runner.run(asBoard(boards.get(ids.robot)!, "action_result"), (repositories) =>
+      repositories.deviceActions.finish(actionId, claimed!.claimId, { sent: "sent", outcome: "successful", response: { summary: "Done." } }));
+    // The same message doesn't authorize a second one; that one waits for approval.
+    const again = await propose();
+    expect(await claim(ids.robot)).toBeNull();
+    const row = await pool.query("SELECT approval_status FROM app.action_record WHERE id = $1", [again]);
+    expect(row.rows[0]).toEqual({ approval_status: "pending" });
+    await runner.run(asOwner("action_approval"), (repositories) => repositories.deviceActions.decide(seed.environment, again, false));
+  });
+
+  it("runs a live World's tested actions on its own, inside its hours, and asks for untested ones", async () => {
+    await pool.query("UPDATE app.action_record SET created_at = now() - interval '1 day' WHERE provider_id = $1", [ids.robot]);
+    const message = await runner.run(asAgent, (repositories) => repositories.channel.post({
+      environmentId: seed.environment, senderKind: "mate", senderMateId: ids.mate, senderLabel: "Action test Mate",
+      addresseeMateIds: [], wakeReason: "heartbeat", body: "A round of the sunroom.", observationIds: [], mediaIds: [],
+    }));
+    const propose = () => runner.run(asAgent, (repositories) => repositories.deviceActions.propose(
+      seed.environment, ids.mate, RUN, { seconds: 20 }, "A round of the sunroom.", message.id));
+    const status = async (id: string) => (await pool.query("SELECT approval_status FROM app.action_record WHERE id = $1", [id])).rows[0].approval_status;
+    const setDirector = (director: object) => pool.query("UPDATE app.environment SET director = $2::jsonb WHERE id = $1",
+      [seed.environment, JSON.stringify(director)]);
+    const decline = (id: string) => runner.run(asOwner("action_approval"), (repositories) => repositories.deviceActions.decide(seed.environment, id, false));
+
+    // Live and tested: it runs without anyone approving it.
+    await setDirector({ scenario: "Rounds.", mode: "live" });
+    await pool.query("UPDATE app.provider_capability SET status = 'available' WHERE provider_id = $1 AND name = $2", [ids.robot, RUN]);
+    const live = await propose();
+    expect(await status(live)).toBe("approved");
+    const claimed = await claim(ids.robot);
+    expect(claimed).toMatchObject({ actionId: live });
+    await runner.run(asBoard(boards.get(ids.robot)!, "action_result"), (repositories) =>
+      repositories.deviceActions.finish(live, claimed!.claimId, { sent: "sent", outcome: "successful", response: {} }));
+    // At most once per heartbeat interval.
+    await setDirector({ scenario: "Rounds.", mode: "live", heartbeatMinutes: 60 });
+    await expect(propose()).rejects.toMatchObject({ code: "busy" });
+    await pool.query("UPDATE app.action_record SET created_at = now() - interval '61 minutes' WHERE id = $1", [live]);
+
+    // Outside its hours, it waits for a person.
+    await setDirector({ scenario: "Rounds.", mode: "live", heartbeatMinutes: 60, hours: { from: "00:00", to: "00:01" } });
+    const night = await propose();
+    expect(await status(night)).toBe("pending");
+    await decline(night);
+    // Untested, or still being set up, it waits too.
+    await setDirector({ scenario: "Rounds.", mode: "live" });
+    await pool.query("UPDATE app.provider_capability SET status = 'unverified' WHERE provider_id = $1 AND name = $2", [ids.robot, RUN]);
+    const untested = await propose();
+    expect(await status(untested)).toBe("pending");
+    await decline(untested);
+    await pool.query("UPDATE app.provider_capability SET status = 'available' WHERE provider_id = $1 AND name = $2", [ids.robot, RUN]);
+    await setDirector({ scenario: "Rounds.", mode: "setup" });
+    const setup = await propose();
+    expect(await status(setup)).toBe("pending");
+    await decline(setup);
+    await setDirector({});
   });
 
   it("lets only the owner try, never on a paused device, and lets a newer try replace one not yet picked up", async () => {

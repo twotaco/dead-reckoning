@@ -155,8 +155,16 @@ describe("the Channel's work", () => {
       await run("mate_turn", { mateId: "moulder", wake: "heartbeat", chain: 0 });
       expect(posted[0]).toMatchObject({ senderMateId: "moulder", body: "Let me sweep the sunroom." });
       expect(queued).toEqual([expect.objectContaining({ kind: "director_turn" })]);
-      expect(proposed).toEqual([[ENV, "moulder", "local.action.bounded-start-stop", { seconds: 45 }, "Let me sweep the sunroom.", "msg-1"]]);
+      expect(proposed).toEqual([[ENV, "moulder", "local.action.bounded-start-stop", { seconds: 45 }, "Let me sweep the sunroom.", "msg-1", null]]);
     }
+  });
+
+  it("passes on the member's message a Mate's proposal answers, so asking counts as approving", async () => {
+    const { run, model, proposed } = harness();
+    model.speak.mockResolvedValueOnce({ say: "Off I go.", addressMateIds: [], showImage: false,
+      propose: { action: "local.action.bounded-start-stop", seconds: 30 } });
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0, askedIn: "owner-msg" });
+    expect(proposed).toEqual([[ENV, "moulder", "local.action.bounded-start-stop", { seconds: 30 }, "Off I go.", "msg-1", "owner-msg"]]);
   });
 
   it("never gives a Mate another device's observation", async () => {

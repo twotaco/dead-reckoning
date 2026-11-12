@@ -147,6 +147,25 @@ describeDatabase("PostgreSQL Channel", () => {
     const jobs = await pool.query("SELECT count(*)::int AS count FROM app.pending_work WHERE environment_id = $1 AND kind = 'heartbeat'", [seed.environment]);
     expect(jobs.rows[0].count).toBe(1);
   });
+
+  it("queues Heartbeats only inside a World's operating hours", async () => {
+    await pool.query("DELETE FROM app.pending_work WHERE environment_id = $1 AND kind = 'heartbeat'", [seed.environment]);
+    // A window that starts two hours from now, in the World's own time zone.
+    const setHours = (fromHours: number, toHours: number) => pool.query(`
+      UPDATE app.environment SET director = jsonb_build_object('scenario', 'Rounds.', 'heartbeatMinutes', 30, 'hours', jsonb_build_object(
+        'from', to_char((now() AT TIME ZONE time_zone) + make_interval(hours => $2), 'HH24:MI'),
+        'to', to_char((now() AT TIME ZONE time_zone) + make_interval(hours => $3), 'HH24:MI')))
+      WHERE id = $1`, [seed.environment, fromHours, toHours]);
+    const queued = async () => {
+      await pool.query("SELECT app.enqueue_due_heartbeats()");
+      const jobs = await pool.query("SELECT count(*)::int AS count FROM app.pending_work WHERE environment_id = $1 AND kind = 'heartbeat'", [seed.environment]);
+      return jobs.rows[0].count as number;
+    };
+    await setHours(2, 3);
+    expect(await queued()).toBe(0);
+    await setHours(-1, 1);
+    expect(await queued()).toBe(1);
+  });
 });
 
 async function cleanup(pool: Pool): Promise<void> {

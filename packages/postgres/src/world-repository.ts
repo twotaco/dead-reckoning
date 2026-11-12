@@ -4,6 +4,8 @@ import { PgChannelRepository, type ChannelMessageRecord } from "./channel-reposi
 import type { RepositoryTransactionClient } from "./repositories.js";
 import type { VerifiedPrincipalContext } from "./transaction-runner.js";
 
+import { operatingHours, worldMode } from "./director-settings.js";
+import type { OperatingHours, WorldMode } from "./world-setup-repository.js";
 export type RegistryDeviceModel = Readonly<{
   id: string;
   slug: string | null;
@@ -35,6 +37,8 @@ export type WorkspaceSnapshot = Readonly<{
     /** The Director's Scenario and Heartbeat interval in minutes. */
     scenario: string;
     heartbeatMinutes: number | null;
+    mode: WorldMode;
+    hours: OperatingHours;
   }>;
   /** The World's Channel, oldest first. */
   channel: readonly ChannelMessageRecord[];
@@ -175,7 +179,7 @@ export class PgWorldRepository implements WorldRepository {
         ORDER BY o.received_at DESC, o.id DESC LIMIT ${TIMELINE_LIMIT}
       `, scope);
     const channel = await new PgChannelRepository(this.client, this.context).recent(environmentId, CHANNEL_LIMIT);
-    const director = (environmentRow.director ?? {}) as { scenario?: unknown; heartbeatMinutes?: unknown };
+    const director = (environmentRow.director ?? {}) as { scenario?: unknown; heartbeatMinutes?: unknown; mode?: unknown; hours?: unknown };
     const timeline: TimelineRecord[] = [
       ...turns.rows.map((row): TimelineRecord => ({
         kind: "turn",
@@ -210,6 +214,8 @@ export class PgWorldRepository implements WorldRepository {
         themePrompt: nullableText(environmentRow.theme_prompt),
         scenario: typeof director.scenario === "string" ? director.scenario : "",
         heartbeatMinutes: Number.isInteger(director.heartbeatMinutes) ? Number(director.heartbeatMinutes) : null,
+        mode: worldMode(director.mode),
+        hours: operatingHours(director.hours),
       },
       channel,
       mates: mates.rows.map((row) => {

@@ -5,6 +5,14 @@ import type { QueryResultRow } from "pg";
 import type { RepositoryTransactionClient } from "./repositories.js";
 import type { VerifiedPrincipalContext } from "./transaction-runner.js";
 
+
+/** Being set up, a Mate's own proposals wait for a person; live, inside the operating hours, tested actions run on their own. */
+export type WorldMode = "setup" | "live";
+/** When heartbeats run and a live World acts on its own, in its time zone; null is all day. */
+export type OperatingHours = Readonly<{ from: string; to: string }> | null;
+export type DirectorSettings = Readonly<{ scenario: string; heartbeatMinutes: number | null; mode: WorldMode; hours: OperatingHours }>;
+const CLOCK = /^([01][0-9]|2[0-3]):[0-5][0-9]$/u;
+
 export type WorldSetupErrorCode = "invalid_input" | "not_found" | "conflict" | "not_authorized";
 
 export class WorldSetupError extends Error {
@@ -65,7 +73,7 @@ export interface WorldSetupRepository {
   /** Removes a device from the world; its Mate, if any, stays without a Body. */
   removeDevice(environmentId: string, providerId: string): Promise<void>;
   /** The Director's Scenario and Heartbeat interval (minutes; null for none). */
-  setDirector(environmentId: string, input: Readonly<{ scenario: string; heartbeatMinutes: number | null }>): Promise<void>;
+  setDirector(environmentId: string, input: DirectorSettings): Promise<void>;
   /** Saves a validated skin, or clears it with null. */
   setTheme(environmentId: string, theme: unknown, prompt: string | null): Promise<void>;
 }
@@ -415,15 +423,23 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
     `, [org, environmentId, providerId]);
   }
 
-  async setDirector(environmentId: string, input: Readonly<{ scenario: string; heartbeatMinutes: number | null }>): Promise<void> {
+  async setDirector(environmentId: string, input: DirectorSettings): Promise<void> {
     this.#assertScope(environmentId);
     const scenario = text(input.scenario, "Scenario", 0, 2_000);
     const minutes = input.heartbeatMinutes;
     if (minutes !== null && (!Number.isInteger(minutes) || minutes < 5 || minutes > 1_440)) {
       throw new WorldSetupError("invalid_input", "The heartbeat must be every 5 to 1440 minutes, or off.");
     }
-    const director: Record<string, unknown> = { scenario };
+    if (input.mode !== "setup" && input.mode !== "live") {
+      throw new WorldSetupError("invalid_input", "A world is either being set up or live.");
+    }
+    const hours = input.hours;
+    if (hours !== null && (!CLOCK.test(hours.from) || !CLOCK.test(hours.to) || hours.from === hours.to)) {
+      throw new WorldSetupError("invalid_input", "Operating hours need a start and an end, like 08:00 to 18:00.");
+    }
+    const director: Record<string, unknown> = { scenario, mode: input.mode };
     if (minutes !== null) director.heartbeatMinutes = minutes;
+    if (hours !== null) director.hours = { from: hours.from, to: hours.to };
     const result = await this.#query(`
       UPDATE app.environment
       SET director = $3::jsonb || CASE WHEN director ? 'lastHeartbeatAt'

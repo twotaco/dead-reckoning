@@ -173,10 +173,11 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Display the requesting Mate, Provider, capability status/limitations, Permission, purpose, parameters, stopping condition, intended result, expiry, one-execution limit, approval status, claim, and blocked/unavailable reason.
     - Keep command transmission, device response, post-action Observation, and outcome as visibly separate stages.
     - _Requirements: 2.6, 6.1, 9.5-9.8_
-  - [ ] 7.7 Add the per-capability Autonomy Setting
-    - Store Ask or Auto on each physical capability, defaulting to Ask, and allow Auto only for an Available capability tested on the exact device. Let Auto proposals move from deciding to command-ready, which the checkpoint transition table currently forbids.
-    - Expose smart door locks as read-only state with no unlock action. Show each setting in Mission Control.
-    - _Requirements: 6.11-6.14_
+  - [-] 7.7 Add the World's Autonomy Setting and Operating Hours
+    - Store Setting up or Live, and optional Operating Hours, with the World's Director settings, defaulting to Setting up and all day. Live runs a Mate's proposal on its own only for an Available capability tested on the exact device, inside the hours. A request from a member who may approve counts as approval for the one action proposed in answer.
+    - Expose smart door locks as read-only state with no unlock action. Show the settings in Mission Control.
+    - Done (2026-11-12): migration 21; mode and hours in the Director form; Heartbeats only inside the hours; the Director asks for actions only when the World acts on its own; unasked, a Body acts at most once per Heartbeat interval. Investigation-era checkpoint transitions are untouched; Channel proposals don't use them.
+    - _Requirements: 6.11-6.16_
   - [ ] 7.8 Add the approval alert
     - After Waiting For Approval commits, attempt one email or push notification containing only a link to Mission Control. Make the approval sheet usable at phone width.
     - _Requirements: 9.11, 18.23, 18.24_
@@ -393,7 +394,7 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Done (2026-11-12): the board's camera sees for the Roomba. When the Roomba starts, gets stuck, has an error, fills its bin, or docks, the agent takes a 1024×768 still (about 2 s on the Pi Zero W), uploads it (`POST /api/controller/stills`, raw JPEG up to 1.5 MB, stored in the World's evidence bucket and registered under the board's `media_upload` operation), and puts its id on the Observation, so Moulder sees it on his turn and the daily episode can use it. A run asked for with Try it says so in its Observations, so Moulder knows who started it.
     - Done (2026-11-12): a Mate proposes one of its own body's actions in its turn (`propose: {action, seconds}`, validated to its own actions and 10 to 120 seconds); migration 20 records it under its Channel message, waiting for approval; the Channel shows "Asks to do: a 45-second run" with Approve and Decline for owners and operators; approved, the board runs it as with Try it, and the Roomba's reports say the Mate asked for it. A refused proposal never costs the Mate its message.
     - Done (2026-11-12): a picture a Mate shows appears in the Channel itself, public in the showcase world for now (task 17.12).
-    - Next: the Auto setting for tested bounded actions. Also pause, dock, and find as actions (tasks 6.7, 7.3, 7.4, 17.9); while the agent runs it holds the robot's one connection, so other local control goes through it. Wi-Fi has no steering. The 960 has no 7-pin port, but forum reports say its micro-USB port shows up as a 115200-baud serial port and that the 980 accepts Open Interface commands through it (drive, motors, bump, cliff and light-bump sensors); our first try showed nothing on the Mac with a cable not known to carry data. Test it from the Pi Zero W through an OTG adapter and a data cable, then keep or drop the 960's serial way.
+    - Next: pause, dock, and find as actions (tasks 6.7, 7.3, 7.4, 17.9); while the agent runs it holds the robot's one connection, so other local control goes through it. Wi-Fi has no steering. The 960 has no 7-pin port, but forum reports say its micro-USB port shows up as a 115200-baud serial port and that the 980 accepts Open Interface commands through it (drive, motors, bump, cliff and light-bump sensors); our first try showed nothing on the Mac with a cable not known to carry data. Test it from the Pi Zero W through an OTG adapter and a data cable, then keep or drop the 960's serial way.
     - _Requirements: 19.10, 22.3, 22.17_
 
   - [ ] 17.12 Get the Yamanakako cottage ready for the real launch

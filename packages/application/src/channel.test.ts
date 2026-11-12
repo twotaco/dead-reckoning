@@ -25,6 +25,7 @@ const turnInput: MateTurnInput = {
   crew: [crew[1]!],
   recent: [],
   wake: "trigger",
+  actsOnItsOwn: false,
   sensed: { id: "o1", source: "Moulder's chassis", at: "2026-11-07T00:00:00.000Z", summary: "Stuck.", image: new Uint8Array([1]) },
 };
 
@@ -76,7 +77,7 @@ describe("the Channel", () => {
   });
 
   it("keeps the Director's choice to a real Mate", () => {
-    const input: DirectorInput = { world: { name: "", description: "" }, scenario: "", crew, recent: [] };
+    const input: DirectorInput = { world: { name: "", description: "" }, scenario: "", crew, recent: [], actsOnItsOwn: false };
     expect(validateDirectorChoice({ mateId: "deep-focus", request: " Check the rail. " }, input))
       .toEqual({ mateId: "deep-focus", request: "Check the rail." });
     expect(validateDirectorChoice({ mateId: "", request: "Anything" }, input)).toEqual({ mateId: null, request: null });
@@ -101,7 +102,7 @@ describe("the Channel", () => {
     expect(speakRequest.messages?.[0]?.content?.some((block) => "image" in block && block.image !== undefined)).toBe(true);
     expect(JSON.stringify(speakRequest.messages?.[0]?.content?.[0])).not.toContain("\"image\"");
 
-    const choice = await model.next({ world: { name: "", description: "" }, scenario: "", crew, recent: [] });
+    const choice = await model.next({ world: { name: "", description: "" }, scenario: "", crew, recent: [], actsOnItsOwn: false });
     expect(choice).toEqual({ mateId: "moulder", request: null });
     expect(commands[1]!.input.modelId).toBe("director-model");
   });

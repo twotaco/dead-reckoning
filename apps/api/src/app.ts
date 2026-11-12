@@ -471,6 +471,8 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
       setup.setDirector(request.params.environmentId, {
         scenario: stringField(request.body?.scenario),
         heartbeatMinutes: typeof request.body?.heartbeatMinutes === "number" ? request.body.heartbeatMinutes : null,
+        mode: request.body?.mode === "live" ? "live" : "setup",
+        hours: hoursField(request.body?.hours),
       }))),
   );
 
@@ -632,6 +634,13 @@ function deviceInput(body: Record<string, unknown> | undefined) {
     parts: Array.isArray(body?.parts) ? body.parts.map(stringField).filter(Boolean) : [],
     placement: stringField(body?.placement),
   };
+}
+
+/** Operating hours from a request body: {from, to}, or null for all day. */
+function hoursField(value: unknown): { from: string; to: string } | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { from, to } = value as { from?: unknown; to?: unknown };
+  return { from: typeof from === "string" ? from : "", to: typeof to === "string" ? to : "" };
 }
 
 function stringField(value: unknown): string {

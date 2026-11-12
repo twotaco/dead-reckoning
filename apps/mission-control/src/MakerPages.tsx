@@ -26,6 +26,8 @@ export type MemberWorldView = WorldView & Readonly<{
     themePrompt: string | null;
     scenario: string;
     heartbeatMinutes: number | null;
+    mode?: "setup" | "live";
+    hours?: Readonly<{ from: string; to: string }> | null;
   }>;
 }>;
 
@@ -424,10 +426,14 @@ const HEARTBEATS: readonly Readonly<{ label: string; minutes: number | null }>[]
 function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldView; change: Change }>) {
   const [scenario, setScenario] = useState(view.world.scenario);
   const [minutes, setMinutes] = useState<number | null>(view.world.heartbeatMinutes);
+  const [mode, setMode] = useState<"setup" | "live">(view.world.mode ?? "setup");
+  const [limited, setLimited] = useState(Boolean(view.world.hours));
+  const [from, setFrom] = useState(view.world.hours?.from ?? "08:00");
+  const [to, setTo] = useState(view.world.hours?.to ?? "18:00");
   return (
     <form className="setup-form" onSubmit={(event) => {
       event.preventDefault();
-      void change("/director", "PUT", { scenario, heartbeatMinutes: minutes });
+      void change("/director", "PUT", { scenario, heartbeatMinutes: minutes, mode, hours: limited ? { from, to } : null });
     }}>
       <h3>Director</h3>
       <p className="muted">
@@ -445,6 +451,33 @@ function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldView; ch
           <option key={option.label} value={option.minutes === null ? "" : String(option.minutes)}>{option.label}</option>
         ))}
       </select>
+      <fieldset className="capability-draft">
+        <legend>Mode</legend>
+        <label className="choice">
+          <input type="radio" name="director-mode" checked={mode === "setup"} onChange={() => setMode("setup")} />
+          <span><strong>Setting up</strong>: Mates ask before they move, and you approve each time.</span>
+        </label>
+        <label className="choice">
+          <input type="radio" name="director-mode" checked={mode === "live"} onChange={() => setMode("live")} />
+          <span><strong>Live</strong>: Mates do things you've already tested with Try it, on their own.</span>
+        </label>
+      </fieldset>
+      <label className="choice">
+        <input type="checkbox" checked={limited} onChange={(event) => setLimited(event.target.checked)} />
+        <span>Only run between certain hours</span>
+      </label>
+      {limited && (
+        <div className="hours-row">
+          <label htmlFor="director-from">From</label>
+          <input id="director-from" type="time" value={from} onChange={(event) => setFrom(event.target.value)} />
+          <label htmlFor="director-to">to</label>
+          <input id="director-to" type="time" value={to} onChange={(event) => setTo(event.target.value)} />
+        </div>
+      )}
+      <p className="muted">
+        Heartbeats only happen in these hours, and a live world acts on its own only then. Anything you ask a Mate to do in the
+        channel runs right away, in any mode.
+      </p>
       <button type="submit">Save director</button>
     </form>
   );

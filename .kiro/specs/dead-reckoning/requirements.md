@@ -45,7 +45,7 @@ The hackathon build should use the smallest mechanisms that make the essential b
 - private Amazon S3 evidence-media storage with only the metadata needed to preserve provenance and access control;
 - one outbound-authenticated Environment_Gateway instead of inbound access to the local environment or IoT fleet management;
 - one concise Action_Record containing approval, command, observation, and outcome information instead of an administrative action state machine;
-- a simple per-capability Autonomy_Setting instead of an autonomy policy engine;
+- a simple per-World Autonomy_Setting (Setting up or Live) with optional Operating_Hours, instead of an autonomy policy engine; finer control is written in the Scenario;
 - defaults from the registry for Triggers and thresholds, so adding a device takes a few choices; and
 - configuration or a small adapter example as the extensibility proof instead of a generalized device or connector platform.
 
@@ -127,7 +127,8 @@ The production mechanisms listed in [Non-Goals and Deferred Work](#non-goals-and
 - **Channel_Message**: One attributed message in a Channel, from a Mate or a member, addressed to the channel or naming particular Mates, with its words, cited Evidence_Items and earlier Channel_Messages, and any shared image or request.
 - **Trigger**: A signal that wakes the World: an event (such as motion, a sound, or the robot getting stuck) or a reading crossing a threshold. The Device_Model declares which capabilities can be Triggers and their default parameters; Triggers are on by default, and the owner may adjust them. A Trigger on a Mate's Body wakes that Mate; a Trigger on a Shared_Tool or External_Source posts a card to the Channel for the Director.
 - **Scenario**: A short brief the owner writes for a World's Director, such as "keep the house safe" or the Dead Reckoning storyline. It is World configuration.
-- **Heartbeat**: A periodic wake of a World's Director, set per World. An uneventful Heartbeat posts nothing.
+- **Heartbeat**: A periodic wake of a World's Director, set per World, only inside its Operating_Hours. An uneventful Heartbeat posts nothing.
+- **Operating_Hours**: An optional daily window, in the World's time zone, when Heartbeats run and a Live World acts on its own. Without one, all day.
 - **Director**: A World's game master, like a dungeon master, with no character of its own. It runs the World's Scenario: on each Heartbeat it reviews the World's state and decides whether to ask a Mate to do something (such as sending Moulder on his rounds) or to let it pass, and after each Channel_Message it decides which Mate, if any, speaks next. Its requests appear in the Channel as direction.
 - **Observation**: A normalized, time-stamped factual record produced from a sensor, Installed_Device, External_Source, human input, or system event with source provenance; a Provider is not itself an Observation.
 - **Provenance**: Organization, Environment, source identity, source type, Source_Time_Status, source time when available, receive time, and evidence references sufficient to trace an Observation to the producing Provider or human input.
@@ -143,10 +144,10 @@ The production mechanisms listed in [Non-Goals and Deferred Work](#non-goals-and
 - **Permission**: The rule for whether a Mate may use a capability: those of its own Body and of its World's Shared_Tools and External_Sources, never those of another Mate's Body. It is derived from the World's setup, not configured per Mate.
 - **Read_Capability**: A Provider capability that retrieves or receives factual data without changing the external or physical world.
 - **External_Write_Action**: A future authorized action that changes state through an External_Source and remains distinct from a physical device action.
-- **Authorized_Action**: A requested physical device action or future External_Write_Action that has passed applicable capability and Permission checks; physical actions additionally require Action_Bounds and, when the capability's Autonomy_Setting is Ask, Human_Approval before command transmission.
+- **Authorized_Action**: A requested physical device action or future External_Write_Action that has passed applicable capability and Permission checks; physical actions additionally require Action_Bounds and, unless the World is Live inside its Operating_Hours and the action is tested, Human_Approval before command transmission. A request to a Mate in the Channel from a member who may approve is that member's Human_Approval for the one action the Mate proposes in answer.
 - **Action_Bounds**: The approved provider, capability, parameters, duration or stopping condition, and single permitted execution for a physical action.
 - **Human_Approval**: A recorded decision by an authenticated Interactive_User_Principal whose Organization_Role permits physical-action approval, approving one proposed physical action within stated Action_Bounds.
-- **Autonomy_Setting**: A per-capability choice of Ask, where the action needs Human_Approval, or Auto, where a tested bounded action may run without it. The default is Ask.
+- **Autonomy_Setting**: A per-World choice of Setting up, where a Mate's proposed action needs Human_Approval, or Live, where a Mate's proposal of a tested bounded action runs without it inside the Operating_Hours. The default is Setting up. Outside the Operating_Hours a Live World behaves as Setting up.
 - **Action_Record**: A concise persisted record containing the proposed action, any Human_Approval or rejection, whether a command was sent, any device response, the post-action Observation, and the reported outcome.
 - **Observed_Outcome**: A success, failure, or inconclusive conclusion based on post-action Observation rather than command transmission or device acknowledgment alone.
 - **Factual_Record**: Measured, received, requested, approved, issued, or observed information without fictional embellishment.
@@ -274,20 +275,22 @@ The production mechanisms listed in [Non-Goals and Deferred Work](#non-goals-and
 
 #### Acceptance Criteria
 
-1. WHEN a Mate proposes a physical action whose Autonomy_Setting is Ask, THE Dead_Reckoning_System SHALL display the requesting Mate, Installed_Device, capability, purpose, parameters, stopping condition, and intended observable result before requesting Human_Approval.
+1. WHEN a Mate proposes a physical action that needs Human_Approval, THE Dead_Reckoning_System SHALL display the requesting Mate, Installed_Device, capability, purpose, parameters, stopping condition, and intended observable result before requesting Human_Approval.
 2. WHEN a user approves a physical action, THE Dead_Reckoning_System SHALL bind the Human_Approval to the displayed Installed_Device, capability, parameters, stopping condition, and one permitted execution.
-3. IF a physical action set to Ask lacks Human_Approval or is rejected, THEN THE Dead_Reckoning_System SHALL send no physical command for the proposed action.
+3. IF a physical action that needs Human_Approval lacks it or is rejected, THEN THE Dead_Reckoning_System SHALL send no physical command for the proposed action.
 4. IF a requested parameter exceeds the approved Action_Bounds, THEN THE Dead_Reckoning_System SHALL send no physical command and explain the violated bound.
 5. WHEN the Dead_Reckoning_System sends a physical command, THE Dead_Reckoning_System SHALL use the approved Installed_Device, capability, parameters, and stopping condition.
-6. WHEN one approved physical execution of a capability set to Ask has been attempted, THE Dead_Reckoning_System SHALL require new Human_Approval before another physical execution of the proposed action.
+6. WHEN one approved physical execution of an action that needed Human_Approval has been attempted, THE Dead_Reckoning_System SHALL require new Human_Approval before another physical execution of the proposed action.
 7. WHEN a physical action is proposed or attempted, THE Dead_Reckoning_System SHALL persist the information in one Action_Record.
 8. WHEN the Dead_Reckoning_System accepts Human_Approval, THE Authorization_Layer SHALL verify that the Interactive_User_Principal has an active Membership and an Organization_Role authorized to approve the physical action in the action's Organization and Environment.
 9. IF the Environment_Gateway restarts while a physical action may still be running, THEN THE Environment_Gateway SHALL attempt one Safe_Stop before other work for that Installed_Device and record the result.
 10. WHEN a Safe_Stop is attempted, THE Dead_Reckoning_System SHALL NOT treat the Safe_Stop as a new physical execution or as evidence of the action's Observed_Outcome.
-11. WHEN a Mate proposes a physical action whose Autonomy_Setting is Auto, THE Dead_Reckoning_System SHALL allow the action without Human_Approval only within recorded Action_Bounds and SHALL record it in an Action_Record.
-12. THE Dead_Reckoning_System SHALL allow an Autonomy_Setting of Auto only for an Available_Capability whose bounded action has been tested on the Installed_Device, and SHALL default every other capability to Ask.
+11. WHEN a Mate in a Live World, inside its Operating_Hours, proposes a tested physical action, THE Dead_Reckoning_System SHALL allow the action without Human_Approval only within recorded Action_Bounds and SHALL record it in an Action_Record.
+12. THE Dead_Reckoning_System SHALL run an action without Human_Approval in a Live World only for an Available_Capability whose bounded action has been tested on the Installed_Device, and SHALL require Human_Approval for every other action.
 13. WHEN a physical action runs, THE Environment_Gateway SHALL enforce a hard time limit on the action.
 14. THE Dead_Reckoning_System SHALL expose smart door locks only as read-only state and SHALL NOT offer an unlock action.
+15. WHEN a member who may approve asks a Mate in the Channel to act, THE Dead_Reckoning_System SHALL treat the request as Human_Approval for the one action that Mate proposes in answer, within its Action_Bounds.
+16. WHEN no person asked, THE Dead_Reckoning_System SHALL let a Mate's Body act at most once per Heartbeat interval (30 minutes without a Heartbeat), and THE Director SHALL ask a Mate for a physical action only in a Live World inside its Operating_Hours.
 
 ### Requirement 7: Report Physical Outcomes Honestly
 
@@ -508,7 +511,7 @@ The production mechanisms listed in [Non-Goals and Deferred Work](#non-goals-and
 4. WHEN a checkpoint-defined Investigation step requires character reasoning, THE Dead_Reckoning_System SHALL invoke character reasoning through the Portable_Model_Interface.
 5. WHEN unattended character reasoning produces a valid continuity change, THE Dead_Reckoning_System SHALL persist the continuity change before reporting the change as durable.
 6. WHEN an unattended Investigation concludes without a physical action, THE Dead_Reckoning_System SHALL persist the Case_History, each participating Mate's Memory_Decision, and resulting changed or preserved character continuity.
-7. WHEN an unattended Investigation proposes a physical action whose Autonomy_Setting is Ask, THE Dead_Reckoning_System SHALL enter Waiting_For_Approval before command transmission.
+7. WHEN an unattended Investigation proposes a physical action that needs Human_Approval, THE Dead_Reckoning_System SHALL enter Waiting_For_Approval before command transmission.
 8. WHILE an Investigation is Waiting_For_Approval, THE Dead_Reckoning_System SHALL prevent physical command transmission until valid Human_Approval is recorded.
 9. WHEN a Bounded_Processing_Invocation gathers evidence for an unattended Investigation, THE Dead_Reckoning_System SHALL gather only read-only evidence the requesting Mate may use.
 10. IF an unattended Investigation cannot proceed without Human_Approval, THEN THE Dead_Reckoning_System SHALL remain Waiting_For_Approval, conclude without the action when the evidence supports a conclusion, or persist an incomplete state with the blocking reason.
@@ -613,7 +616,7 @@ The following concerns are intentionally deferred beyond the five-week hackathon
 - distributed transactions, high-availability storage, multi-region failover, and cross-Organization data sharing;
 - host capacity profiles, generalized workload schedulers, and automatic compute routing;
 - external queue services, orchestration services, generic workflow platforms, and offline queue infrastructure;
-- autonomy beyond each capability's Autonomy_Setting, and autonomous public publishing;
+- autonomy beyond the World's Autonomy_Setting and Operating_Hours, and autonomous public publishing;
 - generalized device discovery, generalized External_Source connectors, universal smart-home support, plugin marketplaces, IoT fleet management, and broad adapter frameworks;
 - profile interfaces beyond sign-in and My Worlds, billing, invitations, organization-administration screens, enterprise RBAC, and commercial SaaS administration;
 - a second robot, outdoor robotics, broad wildlife or security monitoring, and hardware self-modification; and

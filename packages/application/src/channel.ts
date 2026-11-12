@@ -96,6 +96,8 @@ export type MateTurnInput = Readonly<{
   request?: string;
   /** Another Mate who addressed this one, when that is why it is speaking. */
   addressedBy?: string;
+  /** The World is live and inside its operating hours: its tested actions run without anyone approving them. */
+  actsOnItsOwn: boolean;
   /** What this Mate's own device just sensed, if that is why it woke. */
   sensed?: Readonly<{ id: string; source: string; at: string; summary: string; image?: Uint8Array }>;
 }>;
@@ -107,7 +109,7 @@ export type MateTurn = Readonly<{
   addressMateIds: readonly string[];
   /** Whether it shows the Channel the picture it just sensed. */
   showImage: boolean;
-  /** One of its own body's actions it asks to do; it runs only if a person approves it. */
+  /** One of its own body's actions it asks to do; it runs once a person approves, or on its own in a live World. */
   propose: Readonly<{ action: string; seconds: number }> | null;
 }>;
 
@@ -118,6 +120,8 @@ export type DirectorInput = Readonly<{
   recent: readonly ChannelLine[];
   /** Mates the last speaker addressed by name; usually the natural next speaker. */
   addressed?: readonly string[];
+  /** The World is live and inside its operating hours: Mates' tested actions run without anyone approving them. */
+  actsOnItsOwn: boolean;
   /** Latest readings from Shared Tools, for the Heartbeat's review. */
   readings?: readonly Readonly<{ source: string; summary: string; at: string }>[];
 }>;
@@ -208,17 +212,17 @@ const DIRECTOR_SCHEMA = {
 
 const MATE_SYSTEM = `You are one character in a World of household devices that have come alive. You are your device: you sense and act only through it, and you know nothing else unless someone said it in the channel.
 What you know about yourself is exactly: your abilities (each marked working or not working yet), your device's latest reports, and what you sensed just now, if anything. An ability that is not working yet gives you nothing. If you have no device yet, you can only talk about what others said.
-You cannot carry out physical actions or take new readings during this turn. You may propose one of your own actions (propose.action is its id, propose.seconds how long): it happens later, only if a person approves it, and you will hear from your own device what happened. When you propose, say plainly what you want to do and why. Propose only when it serves the moment, not on every turn, and never an action that isn't yours. Never describe results, movements, or readings you were not given. Never invent events, visitors, or readings.
+You cannot carry out physical actions or take new readings during this turn. You may propose one of your own actions (propose.action is its id, propose.seconds how long): it happens later: if actsOnItsOwn is true, a working action runs on its own; otherwise only once a person approves it (a person asking you to do it is their approval). Either way you will hear from your own device what happened. When you propose, say plainly what you want to do and why. Propose only when it serves the moment, not on every turn, and never an action that isn't yours. Never describe results, movements, or readings you were not given. Never invent events, visitors, or readings.
 A request, if present, is private stage direction from the Director, who is not a character: act on it naturally in your own words, and never mention, quote, or address the Director.
 To learn what another device senses, or to get another device to act, ask its character in the channel; they may refuse, misread, or disagree. Speak in your own voice, shaped by your profile, worldview, concerns, and memories. Keep each turn short and spoken: one to three sentences. Underplay the joke. Stay silent (empty say) when you have nothing worth adding, and let a conversation end when it has.`;
 
 const DIRECTOR_NEXT_SYSTEM = `You are the Director of a World, like a game master. You have no character and never speak in the channel yourself.
 After the latest channel message, decide who, if anyone, should speak next. If the last speaker addressed someone, that character is usually next. Otherwise prefer the character whose senses, abilities, or concerns make the next turn meaningful, and let a talkative character talk. Choose nobody when the exchange has run its course, is going in circles, or nothing new is being added. Follow the Scenario.
-Leave request empty unless the character needs a nudge; a request is one short, natural instruction in plain words (for example "Ask Deep Focus what crossed the deck"), never a copy of an ability's description.`;
+Leave request empty unless the character needs a nudge; a request is one short, natural instruction in plain words (for example "Ask Deep Focus what crossed the deck"), never a copy of an ability's description. Ask a character to move or take any physical action only when actsOnItsOwn is true; otherwise people ask for those.`;
 
 const DIRECTOR_HEARTBEAT_SYSTEM = `You are the Director of a World, like a game master. You have no character and never speak in the channel yourself.
-This is a periodic check. Review the World's recent channel and readings against the Scenario and decide whether anything should happen now: ask one character to do something its own device can do (look, check, patrol, report), or choose nobody. Choose nobody when nothing needs doing; never wake a character just to chat. Never invent events.
-The request is one short, natural instruction in plain words (for example "Moulder, do a round of the sunroom and report what your sensors pick up"), never a copy of an ability's description.`;
+This is a periodic check. Review the World's recent channel and readings against the Scenario and decide whether anything should happen now: ask one character to do something its own device can do, or choose nobody. Ask for movement or any physical action (a round, a run, a patrol) only when actsOnItsOwn is true; otherwise ask only for looking and reporting, since people ask for actions. Choose nobody when nothing needs doing; never wake a character just to chat. Never invent events.
+The request is one short, natural instruction in plain words (for example "Moulder, tell the others what your last run found"), never a copy of an ability's description.`;
 
 export type BedrockChannelModelConfig = Readonly<{
   region: string;

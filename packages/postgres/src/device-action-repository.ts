@@ -56,9 +56,9 @@ export class DeviceActionError extends Error {
 export interface DeviceActionRepository {
   tryAction(environmentId: string, providerId: string, capability: string, requested: Readonly<Record<string, unknown>>): Promise<string>;
   claimNext(): Promise<ClaimedDeviceAction | null>;
-  /** A Mate proposes one of its own body's actions; it waits for an owner or operator. */
+  /** A Mate proposes one of its own body's actions; it waits for an owner or operator, unless one just asked for it in askedIn. */
   propose(environmentId: string, mateId: string, capability: string, requested: Readonly<Record<string, unknown>>,
-    reason: string, channelMessageId: string): Promise<string>;
+    reason: string, channelMessageId: string, askedIn?: string | null): Promise<string>;
   /** An owner or operator approves or declines a Mate's proposal. */
   decide(environmentId: string, actionId: string, approve: boolean): Promise<void>;
   /** Mates' proposals in the Channel, newest first, for showing under the messages that made them. */
@@ -119,10 +119,10 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
   }
 
   async propose(environmentId: string, mateId: string, capability: string, requested: Readonly<Record<string, unknown>>,
-    reason: string, channelMessageId: string): Promise<string> {
+    reason: string, channelMessageId: string, askedIn: string | null = null): Promise<string> {
     this.#assertScope(environmentId);
-    const result = await this.#call<{ id: string }>("SELECT app.propose_device_action($1, $2, $3, $4, $5, $6) AS id",
-      [environmentId, mateId, capability, JSON.stringify(requested), reason, channelMessageId]);
+    const result = await this.#call<{ id: string }>("SELECT app.propose_device_action($1, $2, $3, $4, $5, $6, $7) AS id",
+      [environmentId, mateId, capability, JSON.stringify(requested), reason, channelMessageId, askedIn]);
     return String(result.rows[0]!.id);
   }
 

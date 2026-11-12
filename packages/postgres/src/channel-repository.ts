@@ -82,6 +82,8 @@ export type WorldDirection = Readonly<{
   description: string;
   scenario: string;
   heartbeatMinutes: number | null;
+  /** Live and inside its operating hours: Mates' tested actions run without anyone approving them. */
+  actsOnItsOwn: boolean;
 }>;
 
 export interface ChannelRepository {
@@ -199,7 +201,9 @@ export class PgChannelRepository implements ChannelRepository {
   async direction(environmentId: string): Promise<WorldDirection | null> {
     this.#assertScope(environmentId);
     const result = await this.client.query<Row>(`
-      SELECT name, description, director FROM app.environment WHERE organization_id = $1 AND id = $2
+      SELECT name, description, director,
+        director->>'mode' = 'live' AND app.director_in_hours(director, time_zone) AS acts_on_its_own
+      FROM app.environment WHERE organization_id = $1 AND id = $2
     `, [this.context.organizationId, environmentId]);
     const row = result.rows[0];
     if (row === undefined) return null;
@@ -210,6 +214,7 @@ export class PgChannelRepository implements ChannelRepository {
       description: typeof row.description === "string" ? row.description : "",
       scenario: typeof director.scenario === "string" ? director.scenario : "",
       heartbeatMinutes: Number.isInteger(minutes) && minutes > 0 ? minutes : null,
+      actsOnItsOwn: row.acts_on_its_own === true,
     };
   }
 

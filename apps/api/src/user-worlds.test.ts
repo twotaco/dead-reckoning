@@ -39,7 +39,7 @@ function world(environmentId: string, role: MemberWorld["role"], name = "Garage"
 
 function snapshot(name: string, theme: unknown = null): WorkspaceSnapshot {
   return {
-    environment: { id: OWNED, name, description: null, experience: null, timeZone: "UTC", theme, themePrompt: null, scenario: "", heartbeatMinutes: null },
+    environment: { id: OWNED, name, description: null, experience: null, timeZone: "UTC", theme, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null },
     channel: [],
     mates: [],
     devices: [],
@@ -177,7 +177,7 @@ describe("signed-in makers", () => {
     const { api, contexts } = setupHarness();
     const owned = await api.inject({ method: "GET", url: `/api/worlds/${OWNED}`, headers: auth });
     expect(owned.json().world).toEqual({
-      id: OWNED, role: "administrator", canEdit: true, canSpeak: true, canApprove: true, themePrompt: null, scenario: "", heartbeatMinutes: null,
+      id: OWNED, role: "administrator", canEdit: true, canSpeak: true, canApprove: true, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null,
     });
     expect(contexts[0]).toMatchObject({
       principalId: USER, principalType: "interactive_user", organizationRole: "administrator",
@@ -274,10 +274,12 @@ describe("signed-in makers", () => {
 
     const directed = await api.inject({
       method: "PUT", url: `/api/worlds/${OWNED}/director`, headers: auth,
-      payload: { scenario: "Keep the garage safe.", heartbeatMinutes: 30 },
+      payload: { scenario: "Keep the garage safe.", heartbeatMinutes: 30, mode: "live", hours: { from: "08:00", to: "18:00" } },
     });
     expect(directed.statusCode).toBe(200);
-    expect(setup.setDirector).toHaveBeenCalledWith(OWNED, { scenario: "Keep the garage safe.", heartbeatMinutes: 30 });
+    expect(setup.setDirector).toHaveBeenCalledWith(OWNED, {
+      scenario: "Keep the garage safe.", heartbeatMinutes: 30, mode: "live", hours: { from: "08:00", to: "18:00" },
+    });
     await api.close();
   });
 

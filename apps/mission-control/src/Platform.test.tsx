@@ -150,7 +150,7 @@ describe("Platform", () => {
   it("keeps the preview's save, regenerate, and cancel on screen while the page wears the new skin", () => {
     const member: MemberWorldView = {
       ...world,
-      world: { id: "w1", role: "administrator", canEdit: true, canSpeak: true, themePrompt: null, scenario: "", heartbeatMinutes: null },
+      world: { id: "w1", role: "administrator", canEdit: true, canSpeak: true, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null },
     };
     const preview = {
       schemaVersion: 2 as const, name: "Foggy Hill", headingFont: "Creepster", bodyFont: "Nunito",
@@ -175,7 +175,7 @@ describe("Platform", () => {
         ...world.smallWorld,
         mates: [...world.smallWorld.mates, { id: "m9", name: "Gizmo", identitySummary: "Waiting.", traits: [], bodyDeviceId: null }],
       },
-      world: { id: "w1", role: "administrator", canEdit: true, canSpeak: true, themePrompt: null, scenario: "", heartbeatMinutes: null },
+      world: { id: "w1", role: "administrator", canEdit: true, canSpeak: true, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null },
     };
     const html = renderToStaticMarkup(<WorldSetup view={member} change={async () => true} />);
     expect(html).toContain("Devices and Mates");
@@ -209,7 +209,7 @@ describe("Platform", () => {
       ...world,
       registry,
       smallWorld: { ...world.smallWorld, devices: [built] },
-      world: { id: "w1", role: "administrator", canEdit: true, canSpeak: true, themePrompt: null, scenario: "", heartbeatMinutes: null },
+      world: { id: "w1", role: "administrator", canEdit: true, canSpeak: true, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null },
     };
     const waiting = renderToStaticMarkup(<WorldSetup view={member} change={async () => true} />);
     expect(waiting).toContain("Something I built");
@@ -286,7 +286,7 @@ describe("Platform", () => {
     const view = (device: typeof roomba & Record<string, unknown>): MemberWorldView => ({
       ...world,
       smallWorld: { ...world.smallWorld, devices: [device] },
-      world: { id: "w1", role: "administrator", canEdit: true, canSpeak: true, themePrompt: null, scenario: "", heartbeatMinutes: null },
+      world: { id: "w1", role: "administrator", canEdit: true, canSpeak: true, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null },
     });
     const offline = renderToStaticMarkup(<WorldSetup change={async () => true} view={view(roomba)} />);
     expect(offline).toMatch(/<button type="button" disabled="" title="Connect its board first.">Try it<\/button>/u);

@@ -4,6 +4,8 @@ import type {
   TenantTransactionRunner,
   VerifiedPrincipalContext,
   WorldSetupRepository,
+  WorldMode,
+  OperatingHours,
 } from "@dead-reckoning/postgres";
 
 import { mentionedMates, parseWorldTheme, validateWorldTheme, WorldThemeError, type WorldTheme, type WorldThemeDesign } from "@dead-reckoning/application";
@@ -128,6 +130,8 @@ export type MemberWorldView = WorldView & Readonly<{
     themePrompt: string | null;
     scenario: string;
     heartbeatMinutes: number | null;
+    mode: WorldMode;
+    hours: OperatingHours;
   }>;
 }>;
 
@@ -240,6 +244,8 @@ export class UserWorldsService {
         themePrompt: snapshot.environment.themePrompt,
         scenario: snapshot.environment.scenario,
         heartbeatMinutes: snapshot.environment.heartbeatMinutes,
+        mode: snapshot.environment.mode,
+        hours: snapshot.environment.hours,
       },
     };
   }

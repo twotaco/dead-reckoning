@@ -83,6 +83,8 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const mateId = text(job.payload.mateId);
       const chain = Number(job.payload.chain ?? 0);
       const wake = text(job.payload.wake) as MateTurnInput["wake"];
+      // The member's message this turn answers, if any: their asking counts as approving.
+      const askedIn = text(job.payload.askedIn) || null;
       const scene = await runner.run(as("character_write"), (repositories) =>
         loadScene(repositories, job.environmentId, text(job.payload.observationId) || null));
       const mate = scene.crew.find((member) => member.id === mateId);
@@ -109,6 +111,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         // Direction is for the owner to see; to the Mates it is private stage direction.
         recent: scene.lines.filter((line) => line.kind !== "director"),
         wake: ["trigger", "mention", "member", "heartbeat", "director"].includes(wake) ? wake : "director",
+        actsOnItsOwn: scene.actsOnItsOwn,
         ...(job.payload.request ? { request: text(job.payload.request) } : {}),
         ...(job.payload.addressedBy ? { addressedBy: text(job.payload.addressedBy) } : {}),
         ...(sensed === null ? {} : {
@@ -147,12 +150,13 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       });
       if (turn.propose !== null && proposedIn !== null) {
         // Its own transaction, after the message is saved: a refused proposal never costs the Mate its words.
-        // The database checks it's this Mate's own body, within bounds, and nothing else is waiting or running.
+        // The database checks it's this Mate's own body, within bounds, and nothing else is waiting or running;
+        // it approves it when an owner or operator asked, and refuses an unasked one soon after the body last acted.
         const proposal = turn.propose;
         const messageId: string = proposedIn;
         try {
           await runner.run(as("character_write"), (repositories) => repositories.deviceActions.propose(
-            job.environmentId, mate.id, proposal.action, { seconds: proposal.seconds }, turn.say!, messageId));
+            job.environmentId, mate.id, proposal.action, { seconds: proposal.seconds }, turn.say!, messageId, askedIn));
         } catch (error) {
           if (!(error instanceof DeviceActionError)) throw error;
           log(`${mate.name}'s proposal wasn't recorded: ${error.message}`);
@@ -171,11 +175,12 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         scenario: scene.scenario,
         crew: scene.crew.map(crewMember),
         recent: scene.lines,
+        actsOnItsOwn: scene.actsOnItsOwn,
         ...(addressed.length > 0 ? { addressed } : {}),
       });
       const answering = choice.mateId !== null && addressed.includes(choice.mateId);
       await direct(job, as, choice, answering ? "mention" : "director", chain, scene.crew,
-        answering ? text(job.payload.addressedBy) : undefined);
+        answering ? text(job.payload.addressedBy) : undefined, text(job.payload.askedIn) || undefined);
     },
 
     // The World's periodic check under its Scenario. Usually nothing happens.
@@ -190,6 +195,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         scenario: scene.scenario,
         crew: scene.crew.map(crewMember),
         recent: scene.lines,
+        actsOnItsOwn: scene.actsOnItsOwn,
         readings: scene.readings.map((reading) => ({
           source: reading.providerAlias, summary: observationSummary(reading), at: reading.at,
         })),
@@ -206,6 +212,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
     chain: number,
     crew: readonly ChannelMate[],
     addressedBy?: string,
+    askedIn?: string,
   ): Promise<void> {
     if (choice.mateId === null) return;
     if (chain >= RUNAWAY_FUSE) {
@@ -230,6 +237,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         mateId: choice.mateId, wake, chain,
         ...(choice.request === null ? {} : { request: choice.request }),
         ...(addressedBy ? { addressedBy } : {}),
+        ...(askedIn ? { askedIn } : {}),
       }, `turn:${choice.mateId}:${job.id}`);
     });
   }
@@ -253,13 +261,13 @@ export async function postMemberMessage(
     for (const mateId of input.mentionedMateIds) {
       await repositories.pendingWork.enqueue({
         environmentId: input.environmentId, kind: "mate_turn",
-        payload: { mateId, wake: "member", chain: 0 }, dedupeKey: `turn:${mateId}:after:${message.id}`,
+        payload: { mateId, wake: "member", chain: 0, askedIn: message.id }, dedupeKey: `turn:${mateId}:after:${message.id}`,
       });
     }
   } else {
     await repositories.pendingWork.enqueue({
       environmentId: input.environmentId, kind: "director_turn",
-      payload: { afterMessageId: message.id, chain: 0 }, dedupeKey: `director:after:${message.id}`,
+      payload: { afterMessageId: message.id, chain: 0, askedIn: message.id }, dedupeKey: `director:after:${message.id}`,
     });
   }
   return message;
@@ -284,6 +292,7 @@ async function loadScene(repositories: TenantRepositories, environmentId: string
   return {
     world: { name: direction?.name ?? "", description: direction?.description ?? "" },
     scenario: direction?.scenario ?? "",
+    actsOnItsOwn: direction?.actsOnItsOwn ?? false,
     crew,
     lines: recent.map(toLine),
     observation,

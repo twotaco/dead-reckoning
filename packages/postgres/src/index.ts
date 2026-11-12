@@ -90,6 +90,9 @@ export {
   type NewMateInput,
   type WorldSetupErrorCode,
   type WorldSetupRepository,
+  type WorldMode,
+  type OperatingHours,
+  type DirectorSettings,
 } from "./world-setup-repository.js";
 
 export {

@@ -329,6 +329,11 @@ textarea, select { font: inherit; }
 }
 .setup-form > button:disabled { cursor: wait; opacity: 0.55; }
 .setup-form .form-row { margin-top: 0.25rem; }
+.setup-form .choice { display: flex; gap: 0.6rem; align-items: baseline; color: var(--text); font-size: 0.9rem; letter-spacing: 0; text-transform: none; }
+.setup-form .choice input { width: auto; flex: none; padding: 0; }
+.hours-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.hours-row label { margin-top: 0; }
+.setup-form .hours-row input { width: auto; }
 .link-button { padding: 0; color: var(--accent); background: none; border: 0; cursor: pointer; font: inherit; text-decoration: underline; }
 .nav-button { color: var(--muted); font-size: inherit; letter-spacing: inherit; text-transform: inherit; text-decoration: none; }
 .nav-button:hover { color: var(--text); }
