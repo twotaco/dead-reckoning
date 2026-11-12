@@ -32,7 +32,11 @@ EPISODES_SG="$(aws ec2 describe-security-groups --filters Name=group-name,Values
 
 echo "== Building and pushing $IMAGE"
 aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY" >/dev/null
-docker buildx build --platform linux/amd64 -t "$IMAGE" --push .
+# Plain gzip Docker layers and no attestation manifest: with Docker Desktop's
+# containerd image store, reused layers were once pushed in a form Fargate
+# refused ("mismatched image rootfs and manifest layers").
+docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
+  --output "type=image,name=$IMAGE,push=true,compression=gzip,force-compression=true,oci-mediatypes=false" .
 
 echo "== Registering the episode task definition"
 EPISODES_CONTAINER=$(cat <<JSON
