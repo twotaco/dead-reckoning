@@ -27,7 +27,19 @@ mkdir -p "$DIR"
 curl -fsSL "$ORIGIN/api/controller/agent.py" -o "$DIR/animates_agent.py.new"
 mv "$DIR/animates_agent.py.new" "$DIR/animates_agent.py"
 
-python3 "$DIR/animates_agent.py" pair --server "$ORIGIN" --code "$CODE"
+# A running agent holds parts that allow one connection (a Roomba on Wi-Fi), so pause it while pairing checks them.
+PAUSED=""
+if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet animates-agent 2>/dev/null; then
+  echo "Pausing the agent that's already running, so pairing can check every part…"
+  sudo systemctl stop animates-agent
+  PAUSED=1
+fi
+
+if ! python3 "$DIR/animates_agent.py" pair --server "$ORIGIN" --code "$CODE"; then
+  # Nothing changed: the agent that was running goes back to work.
+  [ -n "$PAUSED" ] && sudo systemctl start animates-agent
+  exit 1
+fi
 
 if command -v systemctl >/dev/null 2>&1 && [ -d /etc/systemd/system ] && command -v sudo >/dev/null 2>&1; then
   PYTHON="$(command -v python3)"

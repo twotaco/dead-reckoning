@@ -675,7 +675,7 @@ export function ConnectedNote({ found, onDone }: Readonly<{ found: FoundParts; o
           </li>
         ))}
       </ul>
-      <button type="button" className="link-button" onClick={onDone}>OK</button>
+      <button type="button" className="small-button" onClick={onDone}>OK</button>
     </div>
   );
 }

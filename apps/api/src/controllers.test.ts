@@ -32,6 +32,16 @@ describe("what a board sends", () => {
     }
   });
 
+  it("asks the owner again when a part's check starts or stops working", () => {
+    const roomba = (ok: boolean) => parseInventory({ parts: [{ via: "wifi", model: "irobot-roomba-960", description: "Roomba",
+      checks: [{ capability: "local.telemetry.robot-state", ok, result: ok ? "On the dock." : "Didn't answer." }] }] });
+    expect(roomba(true).signature).not.toBe(roomba(false).signature);
+    // A different reading from a working part doesn't.
+    const reading = (result: string) => parseInventory({ parts: [{ via: "wifi", model: "irobot-roomba-960", description: "Roomba",
+      checks: [{ capability: "local.telemetry.robot-state", ok: true, result }] }] });
+    expect(reading("Battery 100%.").signature).toBe(reading("Battery 82%.").signature);
+  });
+
   it("keeps a part reached over Wi-Fi as wifi", () => {
     const inventory = parseInventory({ parts: [{ via: "wifi", model: "irobot-roomba-960", description: "Roomba at 192.168.11.50 (Wi-Fi)", checks: [] }] });
     expect(inventory.parts[0]).toMatchObject({ via: "wifi", model: "irobot-roomba-960" });

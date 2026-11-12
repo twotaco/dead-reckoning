@@ -219,8 +219,10 @@ export function parseInventory(body: unknown): DeviceInventory {
       : [];
     return { model, candidates: model === null ? candidates : [], description: shortText(part.description, 200) ?? "", via, checks };
   });
+  // Whether each check worked is part of it: a part that starts or stops working asks the owner again.
   const signature = parts
-    .map((part) => [part.via, part.model ?? `?${part.candidates.join("|")}`, part.model === null ? part.description : ""].join(":"))
+    .map((part) => [part.via, part.model ?? `?${part.candidates.join("|")}`, part.model === null ? part.description : "",
+      part.checks.map((check) => `${check.capability}=${check.ok ? "ok" : "failed"}`).sort().join(",")].join(":"))
     .sort()
     .join("\n");
   return {
