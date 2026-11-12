@@ -656,6 +656,30 @@ export function ConnectLine({ command, waiting, reach, onDone }: Readonly<{
   );
 }
 
+/** The board connected and found the parts already confirmed: say so, with what each check returned. */
+export function ConnectedNote({ found, onDone }: Readonly<{ found: FoundParts; onDone: () => void }>) {
+  return (
+    <div className="found-panel" role="status">
+      <h5>Connected</h5>
+      <p>The board found the same parts as before, so there&apos;s nothing to confirm:</p>
+      <ul className="found-list">
+        {found.parts.map((part, index) => (
+          <li key={`connected-${index}`}>
+            <strong>{part.model === null ? part.description : modelName(part.model)}</strong>{" "}
+            {part.model !== null && <span className="muted found-detail">{part.description}</span>}
+            {part.checks.map((item) => (
+              <span key={item.summary} className={`found-check ${item.ok ? "found-ok" : "found-failed"}`}>
+                {item.ok ? "✓" : "✗"} {item.result}
+              </span>
+            ))}
+          </li>
+        ))}
+      </ul>
+      <button type="button" className="link-button" onClick={onDone}>OK</button>
+    </div>
+  );
+}
+
 /** A different board paired while the device's board was online: the owner chooses which one runs it. */
 export function HeldBoardPanel({ device, change }: Readonly<{ device: Device; change: Change }>) {
   const board = device.board;
@@ -763,6 +787,8 @@ function DeviceCard({ worldId, device, mate, waiting, registry, change }: Readon
   const held = device.board?.held?.since ?? "";
   // A new report, or a different board now waiting for the owner's choice.
   const heard = waitingFor !== null && (reported !== waitingFor.reported || held !== waitingFor.held);
+  // After the board answers with nothing new to confirm, say so instead of closing quietly.
+  const [connected, setConnected] = useState(false);
   const refresh = useRef(change);
   refresh.current = change;
   useEffect(() => {
@@ -771,6 +797,7 @@ function DeviceCard({ worldId, device, mate, waiting, registry, change }: Readon
       // The board answered: show what it found in place of the line.
       setCommand(null);
       setWaitingFor(null);
+      setConnected(true);
       return;
     }
     const timer = window.setInterval(() => {
@@ -793,6 +820,7 @@ function DeviceCard({ worldId, device, mate, waiting, registry, change }: Readon
       const line = await apiRequest<{ command: string }>(`/api/worlds/${worldId}/devices/${device.id}/connect`, { method: "POST" });
       setCommand(line.command);
       setWaitingFor({ reported, held, started: Date.now() });
+      setConnected(false);
     } catch (failure) {
       setConnectError(messageOf(failure));
     }
@@ -839,6 +867,9 @@ function DeviceCard({ worldId, device, mate, waiting, registry, change }: Readon
       ) : null}
       {connectError !== undefined && <p className="form-error" role="alert">{connectError}</p>}
       {device.board?.held && waitingFor === null && <HeldBoardPanel device={device} change={change} />}
+      {connected && !device.board?.held && device.found && !device.found.needsConfirming && (
+        <ConnectedNote found={device.found} onDone={() => setConnected(false)} />
+      )}
       {device.found?.needsConfirming && waitingFor === null && (
         <FoundPanel key={device.found.reportedAt} device={device} found={device.found} change={change} />
       )}

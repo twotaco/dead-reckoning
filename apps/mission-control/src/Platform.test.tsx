@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { ConnectLine, DeviceForm, SkinDesigner, sshLine, WorldSetup, type MemberWorldView } from "./MakerPages.js";
+import { ConnectedNote, ConnectLine, DeviceForm, SkinDesigner, sshLine, WorldSetup, type MemberWorldView } from "./MakerPages.js";
 import { Platform, routeFor, type WorldView } from "./Platform.js";
 
 const world: WorldView = {
@@ -260,6 +260,21 @@ describe("Platform", () => {
     expect(held).toContain("A board (Roberts-MacBook-Pro) used the connect line while Raspberry Pi Zero W Rev 1.1 (moulder) is online");
     expect(held).toContain("Switch to Roberts-MacBook-Pro");
     expect(held).toContain("Keep moulder");
+  });
+
+  it("says Connected, with what the board found, when nothing new needs confirming", () => {
+    const note = renderToStaticMarkup(<ConnectedNote onDone={() => undefined} found={{
+      reportedAt: "2026-11-12T08:38:04.000Z",
+      needsConfirming: false,
+      parts: [
+        { model: { id: "raspberry-pi-camera", manufacturer: "Raspberry Pi", model: "Camera" }, candidates: [], description: "Camera ov5647",
+          checks: [{ summary: "Still", ok: true, result: "Took a 640×480 still." }] },
+      ],
+    }} />);
+    expect(note).toContain("Connected");
+    expect(note).toContain("The board found the same parts as before");
+    expect(note).toContain("Raspberry Pi Camera");
+    expect(note).toContain("✓ Took a 640×480 still.");
   });
 
   it("tells the owner how to reach the board's terminal before pasting the line", () => {
