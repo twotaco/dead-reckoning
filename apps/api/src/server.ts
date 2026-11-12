@@ -176,7 +176,8 @@ const worker = queue && runner && process.env.ANIMATES_WORKER !== "off"
       runner,
       model: new BedrockChannelModel({
         region: awsRegion,
-        mateModelId: process.env.BEDROCK_MODEL_ID ?? "",
+        // Mates see their devices' pictures, so their model must take images.
+        mateModelId: process.env.MATE_MODEL_ID ?? process.env.BEDROCK_MODEL_ID ?? "",
         directorModelId: process.env.DIRECTOR_MODEL_ID ?? process.env.THEME_MODEL_ID ?? "qwen.qwen3-next-80b-a3b",
       }),
       ...(evidenceBucket ? {
