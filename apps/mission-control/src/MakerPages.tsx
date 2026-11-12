@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 
 import {
   boardLine, BUILT_MODEL, formatWhen, Skinned, SmallWorld, STATUS_LABELS, WORLD_REFRESH_MS,
@@ -604,7 +604,11 @@ function runsFromBoard(device: Device, registry: readonly DeviceModel[]): boolea
 }
 
 /** The one line to paste on the board, shown once after Connect. */
-function ConnectLine({ command, onDone }: Readonly<{ command: string; onDone: () => void }>) {
+/** How often the card checks for the board while a connect line is open, and for how long. */
+const CONNECT_POLL_MS = 3_000;
+const CONNECT_WAIT_MS = 15 * 60_000;
+
+function ConnectLine({ command, waiting, onDone }: Readonly<{ command: string; waiting: boolean; onDone: () => void }>) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="connect-line">
@@ -618,6 +622,7 @@ function ConnectLine({ command, onDone }: Readonly<{ command: string; onDone: ()
       <p className="muted">
         The line works once, for 15 minutes. The board looks for everything wired to it, tries each part, and this card fills in.
       </p>
+      {waiting && <p className="muted" role="status">Waiting for the board…</p>}
       <button type="button" className="link-button" onClick={onDone}>Hide</button>
     </div>
   );
@@ -697,6 +702,29 @@ function DeviceCard({ worldId, device, mate, waiting, registry, change }: Readon
   const [mode, setMode] = useState<"view" | "edit" | "new-mate">("view");
   const [command, setCommand] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string>();
+  // While a connect line is open: what the card showed before, so a fresh report from the board stands out.
+  const [waitingFor, setWaitingFor] = useState<Readonly<{ reported: string; since: number }> | null>(null);
+  const reported = device.found?.reportedAt ?? "";
+  const heard = waitingFor !== null && reported !== waitingFor.reported;
+  const refresh = useRef(change);
+  refresh.current = change;
+  useEffect(() => {
+    if (waitingFor === null) return;
+    if (heard) {
+      // The board answered: show what it found in place of the line.
+      setCommand(null);
+      setWaitingFor(null);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      if (Date.now() - waitingFor.since > CONNECT_WAIT_MS) {
+        setWaitingFor(null);
+        return;
+      }
+      void refresh.current("", "GET");
+    }, CONNECT_POLL_MS);
+    return () => { window.clearInterval(timer); };
+  }, [waitingFor, heard]);
   const close = () => setMode("view");
   const built = device.model.id === BUILT_MODEL && device.parts.length === 0
     ? "Something I built"
@@ -707,6 +735,7 @@ function DeviceCard({ worldId, device, mate, waiting, registry, change }: Readon
     try {
       const line = await apiRequest<{ command: string }>(`/api/worlds/${worldId}/devices/${device.id}/connect`, { method: "POST" });
       setCommand(line.command);
+      setWaitingFor({ reported, since: Date.now() });
     } catch (failure) {
       setConnectError(messageOf(failure));
     }
@@ -743,7 +772,8 @@ function DeviceCard({ worldId, device, mate, waiting, registry, change }: Readon
       {device.board && <p className={`muted board-line${device.board.online ? " board-online" : ""}`}>{boardLine(device.board)}</p>}
 
       {command !== null ? (
-        <ConnectLine command={command} onDone={() => setCommand(null)} />
+        <ConnectLine command={command} waiting={waitingFor !== null}
+          onDone={() => { setCommand(null); setWaitingFor(null); }} />
       ) : hasBoard && !device.board ? (
         <div className="connect-line">
           <p>Connect the board this runs from, and it tells Animates everything wired to it.</p>
@@ -751,7 +781,7 @@ function DeviceCard({ worldId, device, mate, waiting, registry, change }: Readon
         </div>
       ) : null}
       {connectError !== undefined && <p className="form-error" role="alert">{connectError}</p>}
-      {device.found?.needsConfirming && (
+      {device.found?.needsConfirming && waitingFor === null && (
         <FoundPanel key={device.found.reportedAt} device={device} found={device.found} change={change} />
       )}
 

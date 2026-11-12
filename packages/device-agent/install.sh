@@ -10,6 +10,13 @@ if [ -z "$CODE" ]; then
   echo "Paste the whole line from the device card; it ends with this board's code." >&2
   exit 1
 fi
+if [ "$(uname -s)" = "Darwin" ]; then
+  # Using the code here would make this Mac the device's board and unpair the real one.
+  echo "This is a Mac, not the device's board. Open a terminal on the board first," >&2
+  echo "for example: ssh <user>@<board-name>.local, then paste the line there." >&2
+  echo "The code hasn't been used, so the same line still works." >&2
+  exit 1
+fi
 if ! command -v python3 >/dev/null 2>&1; then
   echo "This board needs Python 3. Raspberry Pi OS includes it; on others, install python3 first." >&2
   exit 1
