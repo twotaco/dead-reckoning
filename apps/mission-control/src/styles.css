@@ -511,3 +511,5 @@ textarea, select { font: inherit; }
 .proposal { display: grid; gap: 0.4rem; margin-top: 0.4rem; padding: 0.6rem 0.8rem; background: var(--field); border: 1px solid var(--border); }
 .proposal p { margin: 0; }
 .proposal-waiting_for_approval { border-color: var(--accent, var(--border)); }
+.channel-picture { display: block; max-width: min(100%, 32rem); margin-top: 0.4rem; }
+.channel-picture img { display: block; width: 100%; height: auto; border: 1px solid var(--border); }

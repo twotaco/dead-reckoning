@@ -323,6 +323,10 @@ describe("Platform", () => {
     expect(observer).toContain("Asks to do:");
     expect(observer).not.toContain("Approve");
 
+    const showed = renderToStaticMarkup(<Channel entries={[{ ...proposing, proposal: null, showedPicture: true,
+      pictureUrl: "/api/world/stills/7a000000-0000-4000-8000-0000000000aa.jpg" }]} />);
+    expect(showed).toContain('<img src="/api/world/stills/7a000000-0000-4000-8000-0000000000aa.jpg" alt="What Moulder saw"');
+
     const done = renderToStaticMarkup(<Channel decide={() => undefined} entries={[{ ...proposing, proposal: {
       ...proposing.proposal!, state: "done", outcome: "successful", summary: "Started, cleaned for 45 seconds, then went back to the dock." } }]} />);
     expect(done).toContain("Did:</strong> a 45-second run, then back to the dock (worked).");

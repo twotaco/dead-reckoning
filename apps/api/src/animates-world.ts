@@ -7,7 +7,7 @@ import type {
 } from "@dead-reckoning/postgres";
 
 import { parseWorldTheme } from "@dead-reckoning/application";
-import { publicImagePath, themeView, type SkinImage, type SkinImageStore, type ThemeView } from "./skin-images.js";
+import { isImageId, publicImagePath, publicStillPath, themeView, type SkinImage, type SkinImageStore, type ThemeView } from "./skin-images.js";
 
 import type { MissionControlView } from "./mission-control.js";
 import type { EpisodeMedia } from "./episodes.js";
@@ -149,6 +149,8 @@ export type ChannelEntry = Readonly<{
   addressedTo: readonly string[];
   wake: "trigger" | "mention" | "member" | "heartbeat" | "director" | "none";
   showedPicture: boolean;
+  /** The picture it showed, when it showed one. */
+  pictureUrl: string | null;
   /** An action this message proposed, and where it stands; members only. */
   proposal?: ProposalView | null;
 }>;
@@ -224,6 +226,8 @@ export interface WorldService {
   episodeVideo?(episodeId: string, download: boolean): Promise<Readonly<{ url: string; expiresInSeconds: number }>>;
   /** The public world's saved skin picture, and nothing else. */
   skinImage?(imageId: string): Promise<SkinImage | null>;
+  /** A still a Mate showed in the public world's Channel. */
+  still?(mediaId: string): Promise<SkinImage | null>;
 }
 
 export class WorkspaceUnavailableError extends Error {
@@ -286,6 +290,12 @@ export class PgWorldService implements WorldService {
     );
   }
 
+  async still(mediaId: string): Promise<SkinImage | null> {
+    if (this.images?.readStill === undefined || !isImageId(mediaId)) return null;
+    const key = await this.runner.run(this.viewer, (repositories) => repositories.channel.stillKey(this.environmentId, [mediaId]));
+    return key === null ? null : this.images.readStill(key);
+  }
+
   async episodeVideo(episodeId: string, download: boolean): Promise<Readonly<{ url: string; expiresInSeconds: number }>> {
     const record = await this.runner.run(this.viewer, (repositories) =>
       repositories.episodes.find(this.environmentId, episodeId));
@@ -323,6 +333,7 @@ export function projectWorld(
   snapshot: WorkspaceSnapshot,
   imagePath: (imageId: string) => string,
   now: Date = new Date(),
+  stillPath: (mediaId: string) => string = publicStillPath,
 ): WorldView {
   const models = new Map(snapshot.registry.map((model) => [model.id, model]));
   const bySlug = new Map(snapshot.registry.flatMap((model) => (model.slug === null ? [] : [[model.slug, model] as const])));
@@ -424,6 +435,7 @@ export function projectWorld(
         }),
         wake: message.wakeReason,
         showedPicture: message.mediaIds.length > 0,
+        pictureUrl: message.mediaIds[0] === undefined ? null : stillPath(message.mediaIds[0]),
       })),
       episodes: [],
     },

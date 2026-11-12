@@ -354,6 +354,8 @@ export type ChannelEntry = Readonly<{
   addressedTo: readonly string[];
   wake: "trigger" | "mention" | "member" | "heartbeat" | "director" | "none";
   showedPicture: boolean;
+  /** The picture it showed, when it showed one. */
+  pictureUrl?: string | null;
   /** An action this message proposed, and where it stands; members only. */
   proposal?: Readonly<{
     actionId: string;
@@ -435,7 +437,11 @@ export function Channel({ entries, speak, decide }: Readonly<{ entries: readonly
                     {entry.kind === "mate" && WAKE_LABELS[entry.wake] ? ` · ${WAKE_LABELS[entry.wake]}` : ""}
                   </p>
                   <p className="channel-text">{entry.text}</p>
-                  {entry.showedPicture && <p className="muted">Showed the channel a picture.</p>}
+                  {entry.pictureUrl ? (
+                    <a href={entry.pictureUrl} target="_blank" rel="noreferrer" className="channel-picture">
+                      <img src={entry.pictureUrl} alt={`What ${entry.speaker} saw`} loading="lazy" width={512} height={384} />
+                    </a>
+                  ) : entry.showedPicture && <p className="muted">Showed the channel a picture.</p>}
                   {entry.proposal && <ProposalBox proposal={entry.proposal} speaker={entry.speaker} decide={decide} />}
                 </>
               )}

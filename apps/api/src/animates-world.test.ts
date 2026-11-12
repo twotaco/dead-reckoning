@@ -112,9 +112,9 @@ describe("projectWorld", () => {
     const { channel } = projectWorld(snapshot, publicImagePath).smallWorld;
     expect(channel).toEqual([
       { id: "c1", at: "2026-11-06T05:02:00.000Z", kind: "mate", speaker: "Scullery", mateId: "m2", text: "Moulder, that is a deer.",
-        addressedTo: ["Moulder"], wake: "director", showedPicture: false },
+        addressedTo: ["Moulder"], wake: "director", showedPicture: false, pictureUrl: null },
       { id: "c2", at: "2026-11-06T05:03:00.000Z", kind: "card", speaker: "Bench sensor", mateId: null, text: "Humidity 86%. 86 is above 80.",
-        addressedTo: [], wake: "trigger", showedPicture: false },
+        addressedTo: [], wake: "trigger", showedPicture: false, pictureUrl: null },
     ]);
   });
 

@@ -12,7 +12,7 @@ import { deviceActionView, projectWorld, proposalView, type WorldView } from "./
 import { installCommand, newPairingCode } from "./controllers.js";
 import { postMemberMessage } from "./channel-work.js";
 import { projectEpisode, type EpisodeLauncher, type EpisodeMedia, type EpisodeView } from "./episodes.js";
-import { isImageId, memberImagePath, themeView, type SkinImage, type SkinImageStore, type ThemeView } from "./skin-images.js";
+import { isImageId, memberImagePath, memberStillPath, themeView, type SkinImage, type SkinImageStore, type ThemeView } from "./skin-images.js";
 
 export type OrganizationRole = "administrator" | "operator" | "observer";
 
@@ -221,7 +221,7 @@ export class UserWorldsService {
       proposals: await repositories.deviceActions.proposals(environmentId),
     }));
     if (snapshot === null) throw new UserWorldsError("not_found", "World not found.");
-    const world = projectWorld(snapshot, memberImagePath(environmentId));
+    const world = projectWorld(snapshot, memberImagePath(environmentId), new Date(), memberStillPath(environmentId));
     const lastActions = new Map(actions.map((action) => [action.providerId, deviceActionView(action)]));
     const byMessage = new Map(proposals.flatMap((action) => (action.channelMessageId === null ? [] : [[action.channelMessageId, proposalView(action)] as const])));
     return {
@@ -387,6 +387,15 @@ export class UserWorldsService {
     // The replaced picture is no longer shown anywhere.
     if (previous !== null && previous !== next) await this.skins?.images.remove(picture(previous)).catch(() => undefined);
     return view;
+  }
+
+  /** A still from one of the world's devices, for its members. */
+  async still(accessToken: string | undefined, environmentId: string, mediaId: string): Promise<SkinImage | null> {
+    const membership = await this.#membership(accessToken, environmentId);
+    if (this.skins?.images.readStill === undefined || !isImageId(mediaId)) return null;
+    const key = await this.runner.run(contextFor(membership, "tenant_read"), (repositories) =>
+      repositories.channel.stillKey(environmentId, [mediaId]));
+    return key === null ? null : this.skins.images.readStill(key);
   }
 
   /** A skin picture for members of the world; drafts only for its owner, who designed them. */

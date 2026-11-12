@@ -24,6 +24,8 @@ export interface SkinImageStore {
   keep(address: SkinImageAddress): Promise<boolean>;
   read(address: SkinImageAddress, options: Readonly<{ includeDraft: boolean }>): Promise<SkinImage | null>;
   remove(address: SkinImageAddress): Promise<void>;
+  /** A device's still, by the key its media record holds. */
+  readStill?(objectKey: string): Promise<SkinImage | null>;
 }
 
 export function isImageId(value: string): boolean {
@@ -45,6 +47,10 @@ export function themeView(theme: WorldTheme | null, imagePath: (imageId: string)
 export const memberImagePath = (environmentId: string) => (imageId: string) =>
   `/api/worlds/${environmentId}/skin/${imageId}.jpg`;
 export const publicImagePath = (imageId: string) => `/api/world/skin/${imageId}.jpg`;
+/** Where a device's still loads from: the public world, or a member's world. */
+export const publicStillPath = (mediaId: string) => `/api/world/stills/${mediaId}.jpg`;
+export const memberStillPath = (environmentId: string) => (mediaId: string) =>
+  `/api/worlds/${environmentId}/stills/${mediaId}.jpg`;
 
 /** Drafts live under their own prefix so a bucket lifecycle rule can expire them. */
 export const SKIN_DRAFT_PREFIX = "skin-drafts/";
@@ -79,6 +85,21 @@ export class S3SkinImageStore implements SkinImageStore {
     }
     await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: S3SkinImageStore.draftKey(address) })).catch(() => undefined);
     return true;
+  }
+
+  async readStill(objectKey: string): Promise<SkinImage | null> {
+    // Only devices' stills, never anything else in the bucket.
+    if (!/^org\/[0-9a-f-]{36}\/env\/[0-9a-f-]{36}\/stills\/[0-9a-f-]{36}\.jpg$/u.test(objectKey)) return null;
+    try {
+      const result = await this.s3.send(new GetObjectCommand({ Bucket: this.bucket, Key: objectKey }));
+      if (result.Body === undefined) return null;
+      return {
+        body: result.Body as NodeJS.ReadableStream,
+        ...(result.ContentLength === undefined ? {} : { length: result.ContentLength }),
+      };
+    } catch {
+      return null;
+    }
   }
 
   async read(address: SkinImageAddress, options: Readonly<{ includeDraft: boolean }>): Promise<SkinImage | null> {

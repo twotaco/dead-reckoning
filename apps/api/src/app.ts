@@ -165,6 +165,16 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
     return sendImage(reply, image, "public, max-age=31536000, immutable");
   });
 
+  // A still a Mate showed in the public world's Channel. Public while the MVP is tested; see task 17.12.
+  api.get<{ Params: { file: string } }>("/api/world/stills/:file", async (request, reply) => {
+    const image = options.world?.still !== undefined
+      ? await options.world.still(request.params.file.replace(/\.jpg$/u, "")).catch(() => null)
+      : null;
+    if (image === null) return reply.code(404).send({ status: "error", message: "Not found." });
+    // A still never changes under its id.
+    return sendImage(reply, image, "public, max-age=31536000, immutable");
+  });
+
   api.get("/api/config", async () => ({
     auth: options.publicConfig ?? null,
   }));
@@ -396,6 +406,13 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
     send(reply, async () => {
       await users.makeEpisode(bearerToken(request), request.params.environmentId, episodeDate(request.body?.localDate));
       return reply.code(202).send({ status: "started" });
+    }));
+
+  api.get<{ Params: WorldParams & { file: string } }>("/api/worlds/:environmentId/stills/:file", (request, reply) =>
+    send(reply, async () => {
+      const image = await users.still(bearerToken(request), request.params.environmentId, request.params.file.replace(/\.jpg$/u, ""));
+      if (image === null) throw new UserWorldsError("not_found", "Not found.");
+      return sendImage(reply, image, "private, max-age=86400");
     }));
 
   api.get<{ Params: WorldParams & { file: string } }>("/api/worlds/:environmentId/skin/:file", (request, reply) =>
