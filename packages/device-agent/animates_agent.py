@@ -772,6 +772,31 @@ class ObservationSender:
                 delay = min(delay * 2, 300)
 
 
+def login_name() -> str | None:
+    try:
+        import getpass
+        return getpass.getuser()
+    except Exception:  # noqa: BLE001 - only a hint for the device card
+        return None
+
+
+def wait_until_chosen(config: dict, minutes: int = 15) -> bool:
+    """While the owner decides on the device card: True once this board is chosen, False if it isn't."""
+    deadline = time.time() + minutes * 60
+    while time.time() < deadline:
+        try:
+            state = call(config["server"], "GET", "/api/controller/state", token=config["token"]).get("state")
+        except (AgentError, urllib.error.URLError, OSError) as error:
+            log(f"Couldn't ask Animates yet: {error}")
+            state = "held"
+        if state == "active":
+            return True
+        if state != "held":
+            return False
+        time.sleep(5)
+    return False
+
+
 def start_background(target) -> None:
     threading.Thread(target=target, daemon=True).start()
 
@@ -809,11 +834,21 @@ def main() -> int:
     if args.command == "pair":
         board = read_text("/proc/device-tree/model")
         try:
-            paired = call(args.server, "POST", "/api/controller/pair", {"code": args.code, "board": board})
+            paired = call(args.server, "POST", "/api/controller/pair", {
+                "code": args.code, "board": board,
+                # So the device card can show the line that opens this board's terminal.
+                "host": socket.gethostname().split(".")[0], "login": login_name(),
+            })
         except (AgentError, urllib.error.URLError) as error:
             log(str(error))
             return 1
         config = {"server": args.server, "token": paired["token"]}
+        if paired.get("held"):
+            print(f"{paired['deviceAlias']} in {paired['worldName']} already runs from another board that's online.", flush=True)
+            print("Choose on its device card whether this board replaces it. Waiting…", flush=True)
+            if not wait_until_chosen(config):
+                print("The device card kept the other board, so this one isn't paired.", flush=True)
+                return 1
         save_config(config)
         print(f"Paired with {paired['deviceAlias']} in {paired['worldName']}. Looking for parts…", flush=True)
         try:

@@ -57,7 +57,9 @@ export type WorkspaceSnapshot = Readonly<{
     /** Further registry parts the device is built from. */
     partModelIds: readonly string[];
     /** The board it runs from, when one is paired. */
-    controller: Readonly<{ board: string | null; lastSeenAt: string | null }> | null;
+    controller: Readonly<{ board: string | null; host: string | null; login: string | null; lastSeenAt: string | null }> | null;
+    /** A different board that paired while this one was online, waiting for the owner. */
+    heldController: Readonly<{ board: string | null; host: string | null; since: string }> | null;
     /** What that board last found, and whether the owner has confirmed it. */
     found: Readonly<{ inventory: unknown; reportedAt: string; confirmedAt: string | null }> | null;
   }>[];
@@ -125,12 +127,14 @@ export class PgWorldRepository implements WorldRepository {
         SELECT p.id, p.display_alias, p.placement, p.status, p.paused_at, d.device_model_id,
                coalesce((SELECT array_agg(part.device_model_id::text ORDER BY part.created_at)
                  FROM app.installed_device_part AS part WHERE part.provider_id = p.id), '{}') AS part_model_ids,
-               c.id AS controller_id, c.board, c.last_seen_at,
+               c.id AS controller_id, c.board, c.host, c.login, c.last_seen_at,
+               h.id AS held_id, h.board AS held_board, h.host AS held_host, h.held_at,
                i.inventory, i.reported_at AS inventory_reported_at, i.confirmed_at AS inventory_confirmed_at
         FROM app.provider AS p
         JOIN app.installed_device AS d
           ON d.provider_id = p.id AND d.organization_id = p.organization_id AND d.environment_id = p.environment_id
-        LEFT JOIN app.controller AS c ON c.provider_id = p.id AND c.revoked_at IS NULL
+        LEFT JOIN app.controller AS c ON c.provider_id = p.id AND c.revoked_at IS NULL AND c.held_at IS NULL
+        LEFT JOIN app.controller AS h ON h.provider_id = p.id AND h.revoked_at IS NULL AND h.held_at IS NOT NULL
         LEFT JOIN app.device_inventory AS i ON i.provider_id = p.id
         WHERE p.organization_id = $1 AND p.environment_id = $2 AND p.removed_at IS NULL
         ORDER BY p.created_at, p.display_alias
@@ -228,7 +232,14 @@ export class PgWorldRepository implements WorldRepository {
         partModelIds: Array.isArray(row.part_model_ids) ? row.part_model_ids.map(String) : [],
         controller: row.controller_id === null || row.controller_id === undefined ? null : {
           board: nullableText(row.board),
+          host: nullableText(row.host),
+          login: nullableText(row.login),
           lastSeenAt: row.last_seen_at === null || row.last_seen_at === undefined ? null : isoTime(row.last_seen_at),
+        },
+        heldController: row.held_id === null || row.held_id === undefined ? null : {
+          board: nullableText(row.held_board),
+          host: nullableText(row.held_host),
+          since: isoTime(row.held_at),
         },
         found: row.inventory === null || row.inventory === undefined ? null : {
           inventory: row.inventory,

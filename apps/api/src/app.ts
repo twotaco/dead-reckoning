@@ -501,6 +501,13 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
     )),
   );
 
+  // A different board paired while this one was online: the owner replaces the current board with it, or keeps it.
+  api.post<{ Params: WorldParams & { providerId: string }; Body: Record<string, unknown> }>(
+    "/api/worlds/:environmentId/devices/:providerId/held-board",
+    (request, reply) => send(reply, () => users.setup(bearerToken(request), request.params.environmentId, (setup) =>
+      setup.decideHeldBoard(request.params.environmentId, request.params.providerId, request.body?.replace === true))),
+  );
+
   // The owner confirms which of the parts the board found belong to the device.
   api.post<{ Params: WorldParams & { providerId: string }; Body: Record<string, unknown> }>(
     "/api/worlds/:environmentId/devices/:providerId/found",
@@ -542,6 +549,9 @@ function registerControllerRoutes(api: FastifyInstance, options: CreateApiOption
   };
   api.post<{ Body: Record<string, unknown> }>("/api/controller/pair", (request, reply) =>
     send(reply, () => controllers.pair(request.body ?? {})));
+  // A board waiting for the owner asks whether it has been chosen.
+  api.get("/api/controller/state", (request, reply) =>
+    send(reply, async () => ({ state: await controllers.state(bearerToken(request)) })));
   api.get("/api/controller/recognition", (request, reply) =>
     send(reply, async () => ({ rules: await controllers.recognition(bearerToken(request)) })));
   api.post("/api/controller/inventory", (request, reply) =>

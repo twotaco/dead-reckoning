@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { DeviceForm, SkinDesigner, WorldSetup, type MemberWorldView } from "./MakerPages.js";
+import { ConnectLine, DeviceForm, SkinDesigner, sshLine, WorldSetup, type MemberWorldView } from "./MakerPages.js";
 import { Platform, routeFor, type WorldView } from "./Platform.js";
 
 const world: WorldView = {
@@ -243,6 +243,37 @@ describe("Platform", () => {
     expect(reported).toContain("Looks right");
     expect(reported).toContain("Reconnect board");
     expect(reported).not.toContain("Connect its board");
+
+    // A different board used the line while this one was online: the owner chooses.
+    const held = renderToStaticMarkup(<WorldSetup change={async () => true} view={{
+      ...member,
+      smallWorld: { ...member.smallWorld, devices: [{
+        ...built,
+        board: {
+          name: "Raspberry Pi Zero W Rev 1.1", online: true, lastSeenAt: "2026-11-07T02:15:00.000Z",
+          reach: { host: "moulder", login: "rwillson" },
+          held: { name: null, host: "Roberts-MacBook-Pro", since: "2026-11-07T02:20:00.000Z" },
+        },
+      }] },
+    }} />);
+    expect(held).toContain("Another board wants to run Workshop robot");
+    expect(held).toContain("A board (Roberts-MacBook-Pro) used the connect line while Raspberry Pi Zero W Rev 1.1 (moulder) is online");
+    expect(held).toContain("Switch to Roberts-MacBook-Pro");
+    expect(held).toContain("Keep moulder");
+  });
+
+  it("tells the owner how to reach the board's terminal before pasting the line", () => {
+    expect(sshLine({ host: "moulder", login: "rwillson" })).toBe("ssh rwillson@moulder.local");
+    expect(sshLine({ host: "moulder", login: null })).toBe("ssh moulder.local");
+    const known = renderToStaticMarkup(
+      <ConnectLine command="curl -fsSL https://x/pi | sh -s -- CODE" waiting reach={{ host: "moulder", login: "rwillson" }} onDone={() => undefined} />);
+    expect(known).toContain("1. On your computer, open the board&#x27;s terminal:");
+    expect(known).toContain("<code>ssh rwillson@moulder.local</code>");
+    expect(known).toContain("2. Paste this there, in the board&#x27;s terminal, not your computer&#x27;s:");
+    expect(known).toContain("Waiting for the board…");
+    const first = renderToStaticMarkup(
+      <ConnectLine command="curl -fsSL https://x/pi | sh -s -- CODE" waiting={false} reach={null} onDone={() => undefined} />);
+    expect(first).toContain("ssh &lt;user&gt;@&lt;board name&gt;.local");
   });
 
   it("shows a device's further parts as chips and offers only parts not already chosen", () => {

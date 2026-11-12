@@ -372,6 +372,7 @@ textarea, select { font: inherit; }
 .connect-command { display: flex; gap: 0.5rem; align-items: stretch; width: 100%; }
 .connect-command code { flex: 1; min-width: 0; padding: 0.5rem 0.7rem; overflow-x: auto; white-space: nowrap; background: var(--surface); border: 1px solid var(--rule); font-size: 0.8rem; }
 .found-panel h5 { margin: 0; font-size: 0.95rem; }
+.found-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .found-list { display: grid; gap: 0.5rem; width: 100%; margin: 0; padding: 0; list-style: none; }
 .found-list li { display: flex; flex-wrap: wrap; gap: 0.25rem 0.9rem; align-items: baseline; padding-bottom: 0.5rem; border-bottom: 1px solid var(--rule); font-size: 0.85rem; }
 .found-list li:last-child { padding-bottom: 0; border-bottom: 0; }

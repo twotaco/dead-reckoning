@@ -53,6 +53,11 @@ export interface WorldSetupRepository {
   /** Starts pairing a board to a device: stores a one-time code's hash, replacing any unused one. */
   createPairing(environmentId: string, providerId: string, codeHash: Uint8Array, expiresAt: Date): Promise<void>;
   /**
+   * A different board paired while the device's board was online and waits:
+   * replace the current board with it, or keep the current one.
+   */
+  decideHeldBoard(environmentId: string, providerId: string, replaceCurrent: boolean): Promise<void>;
+  /**
    * The owner confirms what the device's board found: the chosen models become
    * the device's parts, and the board's checks become their capabilities' evidence.
    */
@@ -320,6 +325,19 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
       INSERT INTO app.controller_pairing (organization_id, environment_id, provider_id, code_hash, expires_at)
       VALUES ($1, $2, $3, $4, $5)
     `, [org, environmentId, providerId, Buffer.from(codeHash), expiresAt]);
+  }
+
+  async decideHeldBoard(environmentId: string, providerId: string, replaceCurrent: boolean): Promise<void> {
+    this.#assertScope(environmentId);
+    if (!isUuid(providerId)) throw new WorldSetupError("not_found", "Device not found.");
+    try {
+      await this.client.query("SELECT app.decide_held_controller($1, $2, $3)", [environmentId, providerId, replaceCurrent]);
+    } catch (error) {
+      if ((error as { code?: string }).code === "P0002") {
+        throw new WorldSetupError("not_found", "No other board is waiting for this device.");
+      }
+      throw error;
+    }
   }
 
   async confirmFound(environmentId: string, providerId: string, chosen: readonly string[]): Promise<void> {

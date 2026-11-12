@@ -40,7 +40,8 @@ export function installCommand(origin: string, code: string): string {
   return `curl -fsSL ${origin}/pi | sh -s -- ${code}`;
 }
 
-export type PairedController = Readonly<{ token: string; worldName: string; deviceAlias: string }>;
+/** held: a different board was online, so this one waits until the owner chooses it on the device card. */
+export type PairedController = Readonly<{ token: string; worldName: string; deviceAlias: string; held: boolean }>;
 
 /**
  * What a paired board talks to. Pairing has no session yet, so it goes
@@ -54,15 +55,16 @@ export class ControllerService {
     private readonly runner: TenantTransactionRunner,
   ) {}
 
-  async pair(input: Readonly<{ code?: unknown; board?: unknown }>): Promise<PairedController> {
+  async pair(input: Readonly<{ code?: unknown; board?: unknown; host?: unknown; login?: unknown }>): Promise<PairedController> {
     const code = typeof input.code === "string" ? input.code.trim() : "";
     if (code.length < 16 || code.length > 64) throw new ControllerError("invalid_input", "That code has expired or was already used.");
     const token = randomBytes(32).toString("base64url");
-    let row: { world_name: string; device_alias: string } | undefined;
+    let row: { world_name: string; device_alias: string; held: boolean } | undefined;
     try {
-      const result = await this.database.query<{ world_name: string; device_alias: string }>(
-        "SELECT world_name, device_alias FROM app.pair_controller($1, $2, $3)",
-        [Buffer.from(sha256(code)), Buffer.from(sha256(token)), shortText(input.board, 120)],
+      const result = await this.database.query<{ world_name: string; device_alias: string; held: boolean }>(
+        "SELECT world_name, device_alias, held FROM app.pair_controller($1, $2, $3, $4, $5)",
+        [Buffer.from(sha256(code)), Buffer.from(sha256(token)), shortText(input.board, 120),
+         matching(input.host, HOST, 64), matching(input.login, LOGIN, 32)],
       );
       row = result.rows[0];
     } catch (error) {
@@ -72,7 +74,16 @@ export class ControllerService {
       throw error;
     }
     if (row === undefined) throw new Error("Pairing returned no device");
-    return { token, worldName: row.world_name, deviceAlias: row.device_alias };
+    return { token, worldName: row.world_name, deviceAlias: row.device_alias, held: row.held === true };
+  }
+
+  /** Whether a board is active, still waiting for the owner, or gone (refused or replaced). */
+  async state(token: string | undefined): Promise<"active" | "held" | "gone"> {
+    if (token === undefined || token.length < 32 || token.length > 128) return "gone";
+    const result = await this.database.query<{ state: string }>(
+      "SELECT app.controller_state($1) AS state", [Buffer.from(sha256(token))]);
+    const state = result.rows[0]?.state;
+    return state === "active" || state === "held" ? state : "gone";
   }
 
   async recognition(token: string | undefined): Promise<readonly RecognitionRule[]> {
@@ -176,6 +187,12 @@ export function parseControllerObservation(body: unknown): Readonly<{
 }
 
 const SLUG = /^[a-z0-9-]{1,80}$/u;
+const HOST = /^[A-Za-z0-9][A-Za-z0-9.-]*$/u;
+const LOGIN = /^[A-Za-z0-9._-]+$/u;
+
+function matching(value: unknown, pattern: RegExp, max: number): string | null {
+  return typeof value === "string" && value.length <= max && pattern.test(value) ? value : null;
+}
 const CAPABILITY = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/u;
 const VIA = new Set(["board", "camera", "usb", "i2c", "one-wire", "serial", "gpio", "wifi", "other"]);
 

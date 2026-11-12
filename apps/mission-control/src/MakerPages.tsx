@@ -603,27 +603,82 @@ function runsFromBoard(device: Device, registry: readonly DeviceModel[]): boolea
       (byId.get(id)?.connections ?? []).some((way) => way.via === "board"));
 }
 
-/** The one line to paste on the board, shown once after Connect. */
 /** How often the card checks for the board while a connect line is open, and for how long. */
 const CONNECT_POLL_MS = 3_000;
 const CONNECT_WAIT_MS = 15 * 60_000;
 
-function ConnectLine({ command, waiting, onDone }: Readonly<{ command: string; waiting: boolean; onDone: () => void }>) {
+/** The line that opens a board's terminal from the owner's computer, once the board has said where it is. */
+export function sshLine(reach: Readonly<{ host: string; login: string | null }>): string {
+  return `ssh ${reach.login === null ? "" : `${reach.login}@`}${reach.host}.local`;
+}
+
+/** A command with a Copy button. */
+function CopyCommand({ command }: Readonly<{ command: string }>) {
   const [copied, setCopied] = useState(false);
   return (
+    <div className="connect-command">
+      <code>{command}</code>
+      <button type="button" className="small-button" onClick={() => {
+        void navigator.clipboard?.writeText(command).then(() => setCopied(true), () => undefined);
+      }}>{copied ? "Copied" : "Copy"}</button>
+    </div>
+  );
+}
+
+/** The one line to paste on the board, shown once after Connect, with how to get to the board's terminal first. */
+export function ConnectLine({ command, waiting, reach, onDone }: Readonly<{
+  command: string;
+  waiting: boolean;
+  reach: Readonly<{ host: string; login: string | null }> | null;
+  onDone: () => void;
+}>) {
+  return (
     <div className="connect-line">
-      <p>Paste this on the board, in its terminal or over SSH:</p>
-      <div className="connect-command">
-        <code>{command}</code>
-        <button type="button" className="small-button" onClick={() => {
-          void navigator.clipboard?.writeText(command).then(() => setCopied(true), () => undefined);
-        }}>{copied ? "Copied" : "Copy"}</button>
-      </div>
+      {reach === null ? (
+        <p>
+          1. Open a terminal on the board: on the board itself, or from your computer
+          with <code>ssh &lt;user&gt;@&lt;board name&gt;.local</code>.
+        </p>
+      ) : (
+        <>
+          <p>1. On your computer, open the board&apos;s terminal:</p>
+          <CopyCommand command={sshLine(reach)} />
+        </>
+      )}
+      <p>2. Paste this there, in the board&apos;s terminal, not your computer&apos;s:</p>
+      <CopyCommand command={command} />
       <p className="muted">
         The line works once, for 15 minutes. The board looks for everything wired to it, tries each part, and this card fills in.
       </p>
       {waiting && <p className="muted" role="status">Waiting for the board…</p>}
       <button type="button" className="link-button" onClick={onDone}>Hide</button>
+    </div>
+  );
+}
+
+/** A different board paired while the device's board was online: the owner chooses which one runs it. */
+export function HeldBoardPanel({ device, change }: Readonly<{ device: Device; change: Change }>) {
+  const board = device.board;
+  const held = board?.held;
+  if (!board || !held) return null;
+  const named = (name: string | null, host: string | null | undefined) =>
+    [name ?? "A board", host ? `(${host})` : null].filter(Boolean).join(" ");
+  const decide = (replace: boolean) => { void change(`/devices/${device.id}/held-board`, "POST", { replace }); };
+  return (
+    <div className="found-panel" role="alert">
+      <h5>Another board wants to run {device.alias}</h5>
+      <p>
+        {named(held.name, held.host)} used the connect line while {named(board.name, board.reach?.host)} is
+        {board.online ? " online" : " paired"}. Which one should run it?
+      </p>
+      <div className="found-actions">
+        <button type="button" className="small-button" onClick={() => decide(true)}>
+          Switch to {held.host ?? "the new board"}
+        </button>
+        <button type="button" className="small-button" onClick={() => decide(false)}>
+          Keep {board.reach?.host ?? "the current board"}
+        </button>
+      </div>
     </div>
   );
 }
@@ -703,9 +758,11 @@ function DeviceCard({ worldId, device, mate, waiting, registry, change }: Readon
   const [command, setCommand] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string>();
   // While a connect line is open: what the card showed before, so a fresh report from the board stands out.
-  const [waitingFor, setWaitingFor] = useState<Readonly<{ reported: string; since: number }> | null>(null);
+  const [waitingFor, setWaitingFor] = useState<Readonly<{ reported: string; held: string; started: number }> | null>(null);
   const reported = device.found?.reportedAt ?? "";
-  const heard = waitingFor !== null && reported !== waitingFor.reported;
+  const held = device.board?.held?.since ?? "";
+  // A new report, or a different board now waiting for the owner's choice.
+  const heard = waitingFor !== null && (reported !== waitingFor.reported || held !== waitingFor.held);
   const refresh = useRef(change);
   refresh.current = change;
   useEffect(() => {
@@ -717,7 +774,7 @@ function DeviceCard({ worldId, device, mate, waiting, registry, change }: Readon
       return;
     }
     const timer = window.setInterval(() => {
-      if (Date.now() - waitingFor.since > CONNECT_WAIT_MS) {
+      if (Date.now() - waitingFor.started > CONNECT_WAIT_MS) {
         setWaitingFor(null);
         return;
       }
@@ -735,7 +792,7 @@ function DeviceCard({ worldId, device, mate, waiting, registry, change }: Readon
     try {
       const line = await apiRequest<{ command: string }>(`/api/worlds/${worldId}/devices/${device.id}/connect`, { method: "POST" });
       setCommand(line.command);
-      setWaitingFor({ reported, since: Date.now() });
+      setWaitingFor({ reported, held, started: Date.now() });
     } catch (failure) {
       setConnectError(messageOf(failure));
     }
@@ -772,7 +829,7 @@ function DeviceCard({ worldId, device, mate, waiting, registry, change }: Readon
       {device.board && <p className={`muted board-line${device.board.online ? " board-online" : ""}`}>{boardLine(device.board)}</p>}
 
       {command !== null ? (
-        <ConnectLine command={command} waiting={waitingFor !== null}
+        <ConnectLine command={command} waiting={waitingFor !== null} reach={device.board?.reach ?? null}
           onDone={() => { setCommand(null); setWaitingFor(null); }} />
       ) : hasBoard && !device.board ? (
         <div className="connect-line">
@@ -781,6 +838,7 @@ function DeviceCard({ worldId, device, mate, waiting, registry, change }: Readon
         </div>
       ) : null}
       {connectError !== undefined && <p className="form-error" role="alert">{connectError}</p>}
+      {device.board?.held && waitingFor === null && <HeldBoardPanel device={device} change={change} />}
       {device.found?.needsConfirming && waitingFor === null && (
         <FoundPanel key={device.found.reportedAt} device={device} found={device.found} change={change} />
       )}

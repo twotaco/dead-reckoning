@@ -53,7 +53,15 @@ export type WorldView = Readonly<{
       /** When the device last sent an Observation, or null if it never has. */
       lastReportedAt: string | null;
       /** The board it runs from, when one is paired. */
-      board: Readonly<{ name: string | null; online: boolean; lastSeenAt: string | null }> | null;
+      board: Readonly<{
+        name: string | null;
+        online: boolean;
+        lastSeenAt: string | null;
+        /** Where to open its terminal, as it reported when pairing; owners only. */
+        reach: Readonly<{ host: string; login: string | null }> | null;
+        /** A different board that paired while this one was online, waiting for the owner; owners only. */
+        held: Readonly<{ name: string | null; host: string | null; since: string }> | null;
+      }> | null;
       /** What that board found on it; owners only. */
       found: FoundParts | null;
     }>[];
@@ -187,7 +195,11 @@ export class PgWorldService implements WorldService {
       smallWorld: {
         ...world.smallWorld,
         // What a board found is for the owner's setup screen.
-        devices: world.smallWorld.devices.map((device) => ({ ...device, found: null })),
+        devices: world.smallWorld.devices.map((device) => ({
+          ...device,
+          found: null,
+          board: device.board === null ? null : { ...device.board, reach: null, held: null },
+        })),
         episodes: episodes.flatMap((episode) => (episode.dayNumber === null || episode.title === null ? [] : [{
           id: episode.id,
           dayNumber: episode.dayNumber,
@@ -302,6 +314,10 @@ export function projectWorld(
         lastSeenAt: device.controller.lastSeenAt,
         online: device.controller.lastSeenAt !== null
           && now.getTime() - Date.parse(device.controller.lastSeenAt) < ONLINE_MS,
+        reach: device.controller.host === null ? null : { host: device.controller.host, login: device.controller.login },
+        held: device.heldController === null ? null : {
+          name: device.heldController.board, host: device.heldController.host, since: device.heldController.since,
+        },
       },
       found: device.found === null ? null : projectFound(device.found, label, summaryOf),
     };

@@ -20,7 +20,8 @@ const snapshot: WorkspaceSnapshot = {
     {
       providerId: "p-cam", alias: "Garage cam", placement: "Over the bench", status: "active", paused: false, modelId: "model-cam",
       partModelIds: ["model-pi"],
-      controller: { board: "Raspberry Pi Zero W Rev 1.1", lastSeenAt: "2026-11-06T05:00:00.000Z" },
+      controller: { board: "Raspberry Pi Zero W Rev 1.1", host: "moulder", login: "rwillson", lastSeenAt: "2026-11-06T05:00:00.000Z" },
+      heldController: null,
       found: {
         reportedAt: "2026-11-06T05:00:00.000Z",
         confirmedAt: null,
@@ -36,7 +37,7 @@ const snapshot: WorkspaceSnapshot = {
     },
     {
       providerId: "p-sensor", alias: "Bench sensor", placement: null, status: "inactive", paused: false, modelId: "model-sensor",
-      partModelIds: [], controller: null, found: null,
+      partModelIds: [], controller: null, heldController: null, found: null,
     },
   ],
   capabilities: [
@@ -140,7 +141,10 @@ describe("projectWorld", () => {
   it("shows a device's board, whether it is online, and what it found for the owner to confirm", () => {
     const soon = new Date("2026-11-06T05:05:00.000Z");
     const [camera, sensor] = projectWorld(snapshot, publicImagePath, soon).smallWorld.devices;
-    expect(camera?.board).toEqual({ name: "Raspberry Pi Zero W Rev 1.1", online: true, lastSeenAt: "2026-11-06T05:00:00.000Z" });
+    expect(camera?.board).toEqual({
+      name: "Raspberry Pi Zero W Rev 1.1", online: true, lastSeenAt: "2026-11-06T05:00:00.000Z",
+      reach: { host: "moulder", login: "rwillson" }, held: null,
+    });
     expect(camera?.found).toEqual({
       reportedAt: "2026-11-06T05:00:00.000Z",
       needsConfirming: true,

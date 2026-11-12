@@ -59,18 +59,29 @@ describeDatabase("PostgreSQL Controllers", () => {
     await pool.end();
   });
 
-  async function pairBoard(providerId: string): Promise<Readonly<{ token: string; principalId: string }>> {
+  async function pairBoard(providerId: string, host: string | null = null): Promise<Readonly<{ token: string; principalId: string }>> {
+    const { token } = await pairAs(providerId, host);
+    const resolvedRows = await pool.query<{ principal_id: string; provider_id: string }>(
+      "SELECT principal_id, provider_id FROM app.resolve_controller($1)", [sha(token)]);
+    expect(resolvedRows.rows).toHaveLength(1);
+    return { token, principalId: resolvedRows.rows[0]!.principal_id };
+  }
+
+  /** Pairs a board with a fresh code; held when a different board was online. */
+  async function pairAs(providerId: string, host: string | null): Promise<Readonly<{ token: string; held: boolean }>> {
     const code = randomBytes(18).toString("base64url");
     await runner.run(owner, (repositories) =>
       repositories.worldSetup.createPairing(seed.environment, providerId, sha(code), new Date(Date.now() + 60_000)));
     const token = randomBytes(32).toString("base64url");
-    await pool.query("SELECT * FROM app.pair_controller($1, $2, 'Raspberry Pi Zero W Rev 1.1')", [sha(code), sha(token)]);
-    const resolved = await pool.query<{ principal_id: string; provider_id: string }>(
-      "SELECT principal_id, provider_id FROM app.resolve_controller($1)", [sha(token)]);
-    expect(resolved.rows).toHaveLength(1);
-    expect(resolved.rows[0]?.provider_id).toBe(providerId);
-    return { token, principalId: resolved.rows[0]!.principal_id };
+    const paired = await pool.query<{ held: boolean }>(
+      "SELECT held FROM app.pair_controller($1, $2, 'Raspberry Pi Zero W Rev 1.1', $3, 'rwillson')", [sha(code), sha(token), host]);
+    return { token, held: paired.rows[0]!.held };
   }
+
+  async function stateOf(token: string): Promise<string> {
+    return (await pool.query<{ state: string }>("SELECT app.controller_state($1) AS state", [sha(token)])).rows[0]!.state;
+  }
+
 
   it("pairs a board once per code, connects its device, and lets it report only for that device", async () => {
     const robot = await pairBoard(ids.robot);
@@ -119,6 +130,52 @@ describeDatabase("PostgreSQL Controllers", () => {
     // Only under the ingest operation.
     await expect(ingest.ingest(asBoard(robot.principalId), { ...envelope, idempotencyKey: "other" }))
       .rejects.toMatchObject({ code: "principal_not_authorized" });
+  });
+
+  it("holds a different board while the current one is online, until the owner chooses", async () => {
+    // Earlier tests left a board online on this device; start from a quiet one.
+    await pool.query("UPDATE app.controller SET last_seen_at = now() - interval '1 hour' WHERE provider_id = $1", [ids.robot]);
+    const pi = await pairBoard(ids.robot, "moulder");
+    // The same board pairing again goes straight through.
+    const again = await pairAs(ids.robot, "Moulder");
+    expect(again.held).toBe(false);
+    expect(await stateOf(pi.token)).toBe("gone");
+    expect(await stateOf(again.token)).toBe("active");
+
+    // A different board is held, can't act, and the online board keeps working.
+    const mac = await pairAs(ids.robot, "Roberts-MacBook-Pro");
+    expect(mac.held).toBe(true);
+    expect(await stateOf(mac.token)).toBe("held");
+    expect((await pool.query("SELECT 1 FROM app.resolve_controller($1)", [sha(mac.token)])).rowCount).toBe(0);
+    expect(await stateOf(again.token)).toBe("active");
+
+    // Keeping the current board drops the held one.
+    await runner.run(owner, (repositories) => repositories.worldSetup.decideHeldBoard(seed.environment, ids.robot, false));
+    expect(await stateOf(mac.token)).toBe("gone");
+    expect(await stateOf(again.token)).toBe("active");
+    await expect(runner.run(owner, (repositories) => repositories.worldSetup.decideHeldBoard(seed.environment, ids.robot, true)))
+      .rejects.toMatchObject({ code: "not_found" });
+
+    // Switching makes the held board the device's board.
+    const replacement = await pairAs(ids.robot, "pi-zero-2");
+    expect(replacement.held).toBe(true);
+    // Only the owner chooses: a board can't.
+    await expect(runner.run(asBoard(seed.gateway), (repositories) =>
+      repositories.worldSetup.decideHeldBoard(seed.environment, ids.robot, true))).rejects.toThrow();
+    await runner.run(owner, (repositories) => repositories.worldSetup.decideHeldBoard(seed.environment, ids.robot, true));
+    expect(await stateOf(replacement.token)).toBe("active");
+    expect(await stateOf(again.token)).toBe("gone");
+    const board = await pool.query<{ host: string; login: string }>(
+      "SELECT host, login FROM app.controller WHERE token_hash = $1", [sha(replacement.token)]);
+    expect(board.rows[0]).toEqual({ host: "pi-zero-2", login: "rwillson" });
+
+    // A board that went quiet isn't protected: a different one replaces it directly.
+    await pool.query("UPDATE app.controller SET last_seen_at = now() - interval '1 hour' WHERE token_hash = $1", [sha(replacement.token)]);
+    const later = await pairAs(ids.robot, "another-board");
+    expect(later.held).toBe(false);
+    expect(await stateOf(replacement.token)).toBe("gone");
+    // Leave the device's board quiet for the tests after this one.
+    await pool.query("UPDATE app.controller SET last_seen_at = now() - interval '1 hour' WHERE provider_id = $1", [ids.robot]);
   });
 
   it("refuses an expired or reused code, and forgets a replaced or revoked board", async () => {

@@ -80,7 +80,15 @@ export type WorldView = Readonly<{
       }>[];
       lastReportedAt: string | null;
       /** The board it runs from, when one is paired. */
-      board?: Readonly<{ name: string | null; online: boolean; lastSeenAt: string | null }> | null;
+      board?: Readonly<{
+        name: string | null;
+        online: boolean;
+        lastSeenAt: string | null;
+        /** Where to open its terminal; owners only. */
+        reach?: Readonly<{ host: string; login: string | null }> | null;
+        /** A different board waiting to replace it; owners only. */
+        held?: Readonly<{ name: string | null; host: string | null; since: string }> | null;
+      }> | null;
       /** What that board found on it; owners only. */
       found?: FoundParts | null;
     }>[];
