@@ -1,8 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 
 import {
+  DeviceActionError,
   ObservationIngestError,
   ObservationIngestService,
+  type ClaimedDeviceAction,
   type DeviceInventory,
   type InventoryPart,
   type ObservationIngestResult,
@@ -128,9 +130,37 @@ export class ControllerService {
     }
   }
 
+  /** The next approved action for the board's own device, claimed once; null when there is none. */
+  async claimAction(token: string | undefined): Promise<ClaimedDeviceAction | null> {
+    const { context } = await this.#authenticate(token, "action_claim");
+    return this.runner.run(context, (repositories) => repositories.deviceActions.claimNext());
+  }
+
+  /** How a claimed action went, as the board saw it. */
+  async finishAction(token: string | undefined, actionId: unknown, body: unknown): Promise<void> {
+    const { context } = await this.#authenticate(token, "action_result");
+    const input = (body ?? {}) as Record<string, unknown>;
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+    const sent = input.sent === "sent" || input.sent === "not_sent" || input.sent === "uncertain" ? input.sent : null;
+    const outcome = input.outcome === "successful" || input.outcome === "failed" || input.outcome === "inconclusive" ? input.outcome : null;
+    const response = input.response !== null && typeof input.response === "object" && !Array.isArray(input.response)
+      ? input.response as Record<string, unknown> : {};
+    if (typeof actionId !== "string" || !uuid.test(actionId) || typeof input.claimId !== "string" || !uuid.test(input.claimId)
+        || sent === null || outcome === null || JSON.stringify(response).length > 4_000) {
+      throw new ControllerError("invalid_input", "That isn't a result for an action.");
+    }
+    try {
+      await this.runner.run(context, (repositories) =>
+        repositories.deviceActions.finish(actionId, input.claimId as string, { sent, outcome, response }));
+    } catch (error) {
+      if (error instanceof DeviceActionError && error.code !== "not_allowed") throw new ControllerError("invalid_input", error.message);
+      throw error;
+    }
+  }
+
   async #authenticate(
     token: string | undefined,
-    operation: "controller_report" | "observation_ingest" = "controller_report",
+    operation: "controller_report" | "observation_ingest" | "action_claim" | "action_result" = "controller_report",
   ): Promise<Readonly<{ context: VerifiedPrincipalContext; providerId: string }>> {
     if (token === undefined || token.length < 32 || token.length > 128) {
       throw new ControllerError("unauthenticated", "This board isn't paired. Run the line from the device card again.");

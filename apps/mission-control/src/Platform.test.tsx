@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { ConnectedNote, ConnectLine, DeviceForm, SkinDesigner, sshLine, WorldSetup, type MemberWorldView } from "./MakerPages.js";
+import { ActionStatus, ConnectedNote, ConnectLine, DeviceForm, SkinDesigner, sshLine, WorldSetup, type MemberWorldView } from "./MakerPages.js";
 import { Platform, routeFor, type WorldView } from "./Platform.js";
 
 const world: WorldView = {
@@ -275,6 +275,37 @@ describe("Platform", () => {
     expect(note).toContain("The board found the same parts as before");
     expect(note).toContain("Raspberry Pi Camera");
     expect(note).toContain("✓ Took a 640×480 still.");
+  });
+
+  it("offers Try it only when the device's board can run it, and shows how the action went", () => {
+    const roomba = {
+      ...world.smallWorld.devices[0]!, id: "moulder", alias: "Moulder's chassis", mateId: null,
+      capabilities: [{ name: "local.action.bounded-start-stop", kind: "action" as const, summary: "Start, then stop after a short bounded time.",
+        status: "unverified" as const, detail: "" }],
+    };
+    const view = (device: typeof roomba & Record<string, unknown>): MemberWorldView => ({
+      ...world,
+      smallWorld: { ...world.smallWorld, devices: [device] },
+      world: { id: "w1", role: "administrator", canEdit: true, canSpeak: true, themePrompt: null, scenario: "", heartbeatMinutes: null },
+    });
+    const offline = renderToStaticMarkup(<WorldSetup change={async () => true} view={view(roomba)} />);
+    expect(offline).toMatch(/<button type="button" disabled="" title="Connect its board first.">Try it<\/button>/u);
+
+    const online = { ...roomba, board: { name: "Raspberry Pi Zero W Rev 1.1", online: true, lastSeenAt: "2026-11-12T09:00:00.000Z" } };
+    const ready = renderToStaticMarkup(<WorldSetup change={async () => true} view={view(online)} />);
+    expect(ready).toMatch(/<button type="button" title="Run one of its actions once and see what happens.">Try it<\/button>/u);
+
+    const running = renderToStaticMarkup(<WorldSetup change={async () => true} view={view({ ...online, lastAction: {
+      id: "a1", capability: "local.action.bounded-start-stop", requestedBy: "owner", state: "running", outcome: null,
+      summary: "The board is doing a 30-second run.", at: "2026-11-12T09:01:00.000Z" } })} />);
+    expect(running).toContain("Try it: Running.");
+    expect(running).toContain("It&#x27;s still doing the last one.");
+
+    const done = renderToStaticMarkup(<ActionStatus action={{
+      id: "a1", capability: "local.action.bounded-start-stop", requestedBy: "owner", state: "done", outcome: "successful",
+      summary: "Started, cleaned for 30 seconds, then went back to the dock.", at: "2026-11-12T09:02:00.000Z" }} />);
+    expect(done).toContain("Try it: Worked.");
+    expect(done).toContain("Started, cleaned for 30 seconds, then went back to the dock.");
   });
 
   it("tells the owner how to reach the board's terminal before pasting the line", () => {

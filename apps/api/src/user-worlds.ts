@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { DeviceActionError } from "@dead-reckoning/postgres";
 import type {
   TenantTransactionRunner,
   VerifiedPrincipalContext,
@@ -7,7 +8,7 @@ import type {
 
 import { mentionedMates, parseWorldTheme, validateWorldTheme, WorldThemeError, type WorldTheme, type WorldThemeDesign } from "@dead-reckoning/application";
 
-import { projectWorld, type WorldView } from "./animates-world.js";
+import { deviceActionView, projectWorld, type WorldView } from "./animates-world.js";
 import { installCommand, newPairingCode } from "./controllers.js";
 import { postMemberMessage } from "./channel-work.js";
 import { projectEpisode, type EpisodeLauncher, type EpisodeMedia, type EpisodeView } from "./episodes.js";
@@ -212,11 +213,19 @@ export class UserWorldsService {
 
   async getWorld(accessToken: string | undefined, environmentId: string): Promise<MemberWorldView> {
     const membership = await this.#membership(accessToken, environmentId);
-    const snapshot = await this.runner.run(contextFor(membership, "tenant_read"), (repositories) =>
-      repositories.world.loadWorkspace(environmentId));
+    const { snapshot, actions } = await this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => ({
+      snapshot: await repositories.world.loadWorkspace(environmentId),
+      actions: await repositories.deviceActions.latest(environmentId),
+    }));
     if (snapshot === null) throw new UserWorldsError("not_found", "World not found.");
+    const world = projectWorld(snapshot, memberImagePath(environmentId));
+    const lastActions = new Map(actions.map((action) => [action.providerId, deviceActionView(action)]));
     return {
-      ...projectWorld(snapshot, memberImagePath(environmentId)),
+      ...world,
+      smallWorld: {
+        ...world.smallWorld,
+        devices: world.smallWorld.devices.map((device) => ({ ...device, lastAction: lastActions.get(device.id) ?? null })),
+      },
       world: {
         id: environmentId,
         role: membership.role,
@@ -227,6 +236,31 @@ export class UserWorldsService {
         heartbeatMinutes: snapshot.environment.heartbeatMinutes,
       },
     };
+  }
+
+  /**
+   * The owner tries one of a device's physical actions, within its bounds.
+   * Asking is the approval; the device's board picks it up and runs it once.
+   */
+  async tryAction(
+    accessToken: string | undefined,
+    environmentId: string,
+    providerId: string,
+    input: Readonly<{ capability?: unknown; seconds?: unknown }>,
+  ): Promise<MemberWorldView> {
+    const membership = await this.#owner(accessToken, environmentId);
+    const capability = typeof input.capability === "string" ? input.capability : "";
+    const requested = typeof input.seconds === "number" && Number.isFinite(input.seconds) ? { seconds: Math.round(input.seconds) } : {};
+    try {
+      await this.runner.run(contextFor(membership, "action_approval"), (repositories) =>
+        repositories.deviceActions.tryAction(environmentId, providerId, capability, requested));
+    } catch (error) {
+      if (error instanceof DeviceActionError) {
+        throw new UserWorldsError(error.code === "not_allowed" ? "forbidden" : "invalid_input", sentence(error.message));
+      }
+      throw error;
+    }
+    return this.getWorld(accessToken, environmentId);
   }
 
   /** Runs one owner setup change, then returns the updated world. */
@@ -464,7 +498,7 @@ export class UserWorldsService {
 
 function contextFor(
   membership: MemberWorld,
-  operation: "tenant_read" | "tenant_admin" | "episode_review" | "channel_speak",
+  operation: "tenant_read" | "tenant_admin" | "episode_review" | "channel_speak" | "action_approval",
 ): VerifiedPrincipalContext {
   return {
     principalId: membership.userId,
@@ -492,4 +526,10 @@ async function makerQuery<T>(run: () => Promise<T>): Promise<T> {
 function capitalize(message: string): string {
   const trimmed = message.trim();
   return trimmed.length === 0 ? trimmed : `${trimmed[0]?.toUpperCase()}${trimmed.slice(1)}${trimmed.endsWith(".") ? "" : "."}`;
+}
+
+/** A database message as a sentence for the owner. */
+function sentence(message: string): string {
+  const text = message.trim();
+  return text.length === 0 ? "That action can't run." : `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?]$/u.test(text) ? "" : "."}`;
 }

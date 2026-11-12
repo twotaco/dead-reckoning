@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type Reac
 
 import {
   boardLine, BUILT_MODEL, formatWhen, Skinned, SmallWorld, STATUS_LABELS, WORLD_REFRESH_MS,
-  type DeviceModel, type FoundParts, type Route, type WorldView,
+  type DeviceActionView, type DeviceModel, type FoundParts, type Route, type WorldView,
 } from "./Platform.js";
 import { useBackdrop, type WorldTheme } from "./skin.js";
 import { EpisodeReview } from "./Episodes.js";
@@ -656,6 +656,63 @@ export function ConnectLine({ command, waiting, reach, onDone }: Readonly<{
   );
 }
 
+/** Actions this site can run from Try it, with what to ask for. */
+const TRYABLE: ReadonlyMap<string, Readonly<{ label: string; ask: string }>> = new Map([
+  ["local.action.bounded-start-stop", { label: "Short run", ask: "Clean for a short while, then go back to the dock." }],
+]);
+
+/** Try it: one bounded action, run once by the device's board. */
+export function TryPanel({ device, capability, change, onDone }: Readonly<{
+  device: Device;
+  capability: Readonly<{ name: string; summary: string }>;
+  change: Change;
+  onDone: () => void;
+}>) {
+  const [seconds, setSeconds] = useState(30);
+  const known = TRYABLE.get(capability.name);
+  return (
+    <form className="found-panel" onSubmit={(event) => {
+      event.preventDefault();
+      void change(`/devices/${device.id}/try`, "POST", { capability: capability.name, seconds }).then((ok) => { if (ok) onDone(); });
+    }}>
+      <h5>Try it: {known?.label ?? capability.summary}</h5>
+      <p>{known?.ask ?? capability.summary}</p>
+      <label className="inline-field">
+        For{" "}
+        <input type="number" min={10} max={120} step={5} value={seconds}
+          onChange={(event) => setSeconds(Number(event.target.value))} aria-label="Seconds" />{" "}
+        seconds (10 to 120), then home.
+      </label>
+      <p className="muted">It runs once, as soon as the board picks it up. Make sure the floor around it is clear.</p>
+      <div className="found-actions">
+        <button type="submit" className="small-button">Start</button>
+        <button type="button" onClick={onDone}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+const ACTION_STATE_LABELS: Readonly<Record<DeviceActionView["state"], string>> = {
+  waiting: "Waiting for the board",
+  running: "Running",
+  done: "Done",
+  lapsed: "Didn't run",
+};
+
+/** Where the device's latest action stands. */
+export function ActionStatus({ action }: Readonly<{ action: DeviceActionView }>) {
+  const label = action.state === "done" && action.outcome !== null
+    ? { successful: "Worked", failed: "Didn't work", inconclusive: "Not sure it worked" }[action.outcome]
+    : ACTION_STATE_LABELS[action.state];
+  return (
+    <p className={`muted action-status action-${action.state}${action.outcome ? ` action-${action.outcome}` : ""}`}
+      role={action.state === "waiting" || action.state === "running" ? "status" : undefined}>
+      <strong>{action.requestedBy === "owner" ? "Try it" : "Last action"}: {label}.</strong>{" "}
+      {action.summary} <span className="muted">{formatWhen(action.at)}</span>
+    </p>
+  );
+}
+
 /** The board connected and found the parts already confirmed: say so, with what each check returned. */
 export function ConnectedNote({ found, onDone }: Readonly<{ found: FoundParts; onDone: () => void }>) {
   return (
@@ -778,7 +835,7 @@ function DeviceCard({ worldId, device, mate, waiting, registry, change }: Readon
   registry: readonly DeviceModel[];
   change: Change;
 }>) {
-  const [mode, setMode] = useState<"view" | "edit" | "new-mate">("view");
+  const [mode, setMode] = useState<"view" | "edit" | "new-mate" | "try">("view");
   const [command, setCommand] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string>();
   // While a connect line is open: what the card showed before, so a fresh report from the board stands out.
@@ -787,10 +844,24 @@ function DeviceCard({ worldId, device, mate, waiting, registry, change }: Readon
   const held = device.board?.held?.since ?? "";
   // A new report, or a different board now waiting for the owner's choice.
   const heard = waitingFor !== null && (reported !== waitingFor.reported || held !== waitingFor.held);
+  // Try it: the device's first action this site knows how to run, and why it can't run right now.
+  const tryable = device.capabilities.find((capability) => capability.kind === "action" && TRYABLE.has(capability.name));
+  const busy = device.lastAction?.state === "waiting" || device.lastAction?.state === "running";
+  const tryBlocked = tryable === undefined ? "Nothing on this device can be tried from here yet."
+    : device.paused ? "Paused: nothing acts through it."
+      : !device.board ? "Connect its board first."
+        : !device.board.online ? "Its board is offline."
+          : busy ? "It's still doing the last one." : null;
   // After the board answers with nothing new to confirm, say so instead of closing quietly.
   const [connected, setConnected] = useState(false);
   const refresh = useRef(change);
   refresh.current = change;
+  // While an action is waiting or running, follow it every few seconds.
+  useEffect(() => {
+    if (!busy) return;
+    const timer = window.setInterval(() => { void refresh.current("", "GET"); }, CONNECT_POLL_MS);
+    return () => { window.clearInterval(timer); };
+  }, [busy]);
   useEffect(() => {
     if (waitingFor === null) return;
     if (heard) {
@@ -912,8 +983,14 @@ function DeviceCard({ worldId, device, mate, waiting, registry, change }: Readon
         {device.lastReportedAt === null ? "Has not reported yet." : `Last reported ${formatWhen(device.lastReportedAt)}.`}
       </p>
 
+      {mode === "try" && tryable !== undefined && (
+        <TryPanel device={device} capability={tryable} change={change} onDone={close} />
+      )}
+      {device.lastAction && mode !== "try" && <ActionStatus action={device.lastAction} />}
+
       <div className="device-actions">
-        <button type="button" disabled title="Coming soon: send a test reading or action to this device and see the result.">
+        <button type="button" disabled={tryBlocked !== null} title={tryBlocked ?? "Run one of its actions once and see what happens."}
+          onClick={() => setMode("try")}>
           Try it
         </button>
         <button type="button" onClick={() => setMode("edit")}
@@ -948,7 +1025,7 @@ function DeviceCard({ worldId, device, mate, waiting, registry, change }: Readon
           Remove
         </button>
       </div>
-      {device.capabilities.length > 0 && <p className="muted device-note">Try it is coming soon.</p>}
+      {tryBlocked !== null && tryable !== undefined && <p className="muted device-note">{tryBlocked}</p>}
     </li>
   );
 }

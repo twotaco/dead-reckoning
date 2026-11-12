@@ -26,6 +26,16 @@ export type DeviceModel = Readonly<{
 
 type ModelLabel = Readonly<{ id: string; manufacturer: string; model: string }>;
 
+export type DeviceActionView = Readonly<{
+  id: string;
+  capability: string;
+  requestedBy: "mate" | "owner";
+  state: "waiting" | "running" | "done" | "lapsed";
+  outcome: "successful" | "failed" | "inconclusive" | null;
+  summary: string;
+  at: string;
+}>;
+
 export type FoundParts = Readonly<{
   reportedAt: string;
   needsConfirming: boolean;
@@ -91,6 +101,8 @@ export type WorldView = Readonly<{
       }> | null;
       /** What that board found on it; owners only. */
       found?: FoundParts | null;
+      /** The latest physical action on it (Try it, or a Mate's); members only. */
+      lastAction?: DeviceActionView | null;
     }>[];
     /** The World's Channel, oldest first. */
     channel: readonly ChannelEntry[];

@@ -1,4 +1,5 @@
 import type {
+  DeviceActionSummary,
   TenantTransactionRunner,
   TimelineRecord,
   VerifiedPrincipalContext,
@@ -64,6 +65,8 @@ export type WorldView = Readonly<{
       }> | null;
       /** What that board found on it; owners only. */
       found: FoundParts | null;
+      /** The latest physical action on it (Try it, or a Mate's); members only. */
+      lastAction?: DeviceActionView | null;
     }>[];
     timeline: readonly TimelineEntry[];
     /** The World's Channel, oldest first. */
@@ -101,6 +104,36 @@ export type FoundParts = Readonly<{
     checks: readonly Readonly<{ summary: string; ok: boolean; result: string }>[];
   }>[];
 }>;
+
+/** Where a device's latest physical action stands, in words the card can show. */
+export type DeviceActionView = Readonly<{
+  id: string;
+  capability: string;
+  requestedBy: "mate" | "owner";
+  state: "waiting" | "running" | "done" | "lapsed";
+  outcome: "successful" | "failed" | "inconclusive" | null;
+  summary: string;
+  at: string;
+}>;
+
+export function deviceActionView(action: DeviceActionSummary): DeviceActionView {
+  const response = action.response ?? {};
+  const said = typeof response.summary === "string" ? response.summary : null;
+  const seconds = typeof action.command?.seconds === "number" ? action.command.seconds : null;
+  const run = seconds === null ? "the action" : `a ${seconds}-second run`;
+  const [state, summary]: [DeviceActionView["state"], string] =
+    action.approvalStatus === "expired" || action.approvalStatus === "rejected"
+      ? ["lapsed", action.blockedReason === null ? "It didn't run." : `It didn't run: ${action.blockedReason}.`]
+      : action.finishedAt !== null
+        ? ["done", said ?? (action.outcome === "successful" ? "It worked." : action.outcome === "failed" ? "It didn't work." : "Not sure it worked.")]
+        : action.commandStatus === "claimed"
+          ? ["running", `The board is doing ${run}.`]
+          : ["waiting", `Waiting for the board to pick up ${run}.`];
+  return {
+    id: action.id, capability: action.capability, requestedBy: action.requestedBy,
+    state, outcome: action.outcome, summary, at: action.finishedAt ?? action.createdAt,
+  };
+}
 
 /** A board that reported within this long is online; it reports every five minutes. */
 const ONLINE_MS = 12 * 60_000;

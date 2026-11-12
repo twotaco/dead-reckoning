@@ -501,6 +501,13 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
     )),
   );
 
+  // The owner tries one of a device's physical actions; its board runs it once.
+  api.post<{ Params: WorldParams & { providerId: string }; Body: Record<string, unknown> }>(
+    "/api/worlds/:environmentId/devices/:providerId/try",
+    (request, reply) => send(reply, () => users.tryAction(bearerToken(request), request.params.environmentId,
+      request.params.providerId, request.body ?? {})),
+  );
+
   // A different board paired while this one was online: the owner replaces the current board with it, or keeps it.
   api.post<{ Params: WorldParams & { providerId: string }; Body: Record<string, unknown> }>(
     "/api/worlds/:environmentId/devices/:providerId/held-board",
@@ -549,6 +556,14 @@ function registerControllerRoutes(api: FastifyInstance, options: CreateApiOption
   };
   api.post<{ Body: Record<string, unknown> }>("/api/controller/pair", (request, reply) =>
     send(reply, () => controllers.pair(request.body ?? {})));
+  // The board takes the next approved action for its device, and says how it went.
+  api.post("/api/controller/actions/claim", (request, reply) =>
+    send(reply, async () => ({ action: await controllers.claimAction(bearerToken(request)) })));
+  api.post<{ Params: { actionId: string } }>("/api/controller/actions/:actionId/result", (request, reply) =>
+    send(reply, async () => {
+      await controllers.finishAction(bearerToken(request), request.params.actionId, request.body);
+      return { status: "ok" };
+    }));
   // A board waiting for the owner asks whether it has been chosen.
   api.get("/api/controller/state", (request, reply) =>
     send(reply, async () => ({ state: await controllers.state(bearerToken(request)) })));

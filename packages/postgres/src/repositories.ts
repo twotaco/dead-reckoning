@@ -27,6 +27,7 @@ import { PgPendingWorkRepository, type PendingWorkRepository } from "./pending-w
 import { PgChannelRepository, type ChannelRepository } from "./channel-repository.js";
 import { PgEpisodeRepository, type EpisodeRepository } from "./episode-repository.js";
 import { PgControllerRepository, type ControllerRepository } from "./controller-repository.js";
+import { PgDeviceActionRepository, type DeviceActionRepository } from "./device-action-repository.js";
 
 import { ObservationIngestError } from "./observation-ingest.js";
 import {
@@ -225,6 +226,7 @@ export type TenantRepositories = Readonly<{
   pendingWork: PendingWorkRepository;
   channel: ChannelRepository;
   controller: ControllerRepository;
+  deviceActions: DeviceActionRepository;
 }>;
 
 const repositoryTransaction = Symbol("repositoryTransaction");
@@ -1746,5 +1748,6 @@ export function createTenantRepositories(
     pendingWork: new PgPendingWorkRepository(client, context),
     channel: new PgChannelRepository(client, context),
     controller: new PgControllerRepository(client, context),
+    deviceActions: new PgDeviceActionRepository(client, context),
   });
 }

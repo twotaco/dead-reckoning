@@ -137,3 +137,12 @@ export {
   type InventoryPart,
   type RecognitionRule,
 } from "./controller-repository.js";
+export {
+  DeviceActionError,
+  PgDeviceActionRepository,
+  type ClaimedDeviceAction,
+  type DeviceActionRepository,
+  type DeviceActionResult,
+  type DeviceActionSummary,
+  type DeviceCommand,
+} from "./device-action-repository.js";

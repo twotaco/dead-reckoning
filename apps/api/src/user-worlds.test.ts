@@ -93,6 +93,7 @@ function setupHarness(worlds: MemberWorld[] = [world(OWNED, "administrator"), wo
       return operation({
         world: { loadWorkspace: async () => snapshot("Garage", savedTheme) },
         worldSetup: setup,
+        deviceActions: { latest: async () => [] },
         episodes: episodeRepository,
         channel,
         pendingWork,

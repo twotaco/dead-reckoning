@@ -560,6 +560,14 @@ class RoombaWatcher:
         self.run_started = None
         self.last = {}
         self.status_at = 0.0
+        self.commands = queue.Queue()
+
+    def send_command(self, name: str) -> None:
+        """Asks the watcher's thread to send a command over the one connection."""
+        self.commands.put(name)
+
+    def phase(self):
+        return roomba_summary(self.robot.state).get("phase") if self.connected and self.robot else None
 
     def snapshot(self) -> dict | None:
         return roomba_summary(self.robot.state) if self.connected and self.robot and self.robot.state else None
@@ -589,6 +597,10 @@ class RoombaWatcher:
         self.report_status()
         while True:
             changed = self.robot.read(1)
+            while not self.commands.empty():
+                name = self.commands.get_nowait()
+                self.robot.command(name)
+                log(f"Sent the Roomba '{name}'.")
             if time.time() >= ping_at:
                 self.robot.ping()
                 ping_at = time.time() + 30
@@ -797,6 +809,122 @@ def wait_until_chosen(config: dict, minutes: int = 15) -> bool:
     return False
 
 
+ACTION_LEDGER = os.path.join(os.path.dirname(CONFIG), "action-ledger.json")
+ACTION_POLL_SECONDS = 5
+
+
+class ActionRunner:
+    """
+    Runs approved actions for this board's device, each at most once. Before
+    any command goes to the device the action is written to a ledger on disk;
+    if the agent restarts mid-action, it sends the device home (a Safe Stop)
+    before anything else and reports that it can't be sure how it went.
+    """
+
+    def __init__(self, config: dict, watcher):
+        self.config = config
+        self.watcher = watcher
+
+    def forever(self) -> None:
+        self.recover()
+        while True:
+            try:
+                claimed = call(self.config["server"], "POST", "/api/controller/actions/claim", {}, token=self.config["token"]).get("action")
+            except (AgentError, urllib.error.URLError, OSError) as error:
+                if not isinstance(error, AgentError) or error.status != 401:
+                    log(f"Couldn't check for actions: {error}")
+                claimed = None
+            if claimed:
+                self.run(claimed)
+            time.sleep(ACTION_POLL_SECONDS)
+
+    def run(self, claimed: dict) -> None:
+        command = claimed.get("command") or {}
+        log(f"Running action {claimed['actionId']}: {command}")
+        if command.get("action") != "bounded-run":
+            return self.finish(claimed, "not_sent", "failed", "This board doesn't know that action.")
+        if self.watcher is None or not self.watcher.connected:
+            return self.finish(claimed, "not_sent", "failed", "The Roomba wasn't connected, so nothing was sent.")
+        seconds = max(10, min(120, int(command.get("seconds") or 45)))
+        self.write_ledger({"claimed": claimed, "startedAt": iso_now()})
+        self.watcher.send_command("start")
+        started = self.wait_for(lambda phase: phase == "run", 25)
+        if not started:
+            self.watcher.send_command("dock")
+            return self.finish(claimed, "sent", "failed", f"It didn't start (it was {self.describe_phase()}), so it was sent home.")
+        time.sleep(seconds)
+        self.watcher.send_command("dock")
+        docked = self.wait_for(lambda phase: phase == "charge", 240)
+        if docked:
+            return self.finish(claimed, "sent", "successful", f"Started, cleaned for {seconds} seconds, then went back to the dock.")
+        return self.finish(claimed, "sent", "inconclusive",
+                           f"Started and cleaned for {seconds} seconds, but it wasn't back on the dock after 4 minutes (it was {self.describe_phase()}).")
+
+    def recover(self) -> None:
+        """A ledger entry without a result means the agent stopped mid-action: send the device home first."""
+        entry = self.read_ledger()
+        if not entry:
+            return
+        claimed = entry.get("claimed") or {}
+        log("Found an action that was running when the agent stopped; sending the Roomba home first.")
+        if self.watcher is not None:
+            self.wait_for(lambda phase: phase is not None, 60)
+            self.watcher.send_command("dock")
+        if claimed.get("actionId") and claimed.get("claimId"):
+            self.finish(claimed, "uncertain", "inconclusive",
+                        "The agent restarted during the action. It sent the Roomba home; check it's on the dock.")
+        else:
+            self.clear_ledger()
+
+    def wait_for(self, test, seconds: int) -> bool:
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            if self.watcher is not None and test(self.watcher.phase()):
+                return True
+            time.sleep(1)
+        return False
+
+    def describe_phase(self) -> str:
+        phase = self.watcher.phase() if self.watcher is not None else None
+        return PHASES.get(phase or "", phase or "not answering")
+
+    def finish(self, claimed: dict, sent: str, outcome: str, summary: str) -> None:
+        body = {"claimId": claimed["claimId"], "sent": sent, "outcome": outcome, "response": {"summary": summary}}
+        for attempt in range(20):
+            try:
+                call(self.config["server"], "POST", f"/api/controller/actions/{claimed['actionId']}/result", body, token=self.config["token"])
+                log(f"Action {claimed['actionId']}: {summary}")
+                break
+            except AgentError as error:
+                log(f"Animates refused the action's result: {error}")
+                break  # already finished, or not ours: nothing to retry
+            except (urllib.error.URLError, OSError) as error:
+                log(f"Couldn't report the action's result yet: {error}")
+                time.sleep(min(60, 5 * (attempt + 1)))
+        self.clear_ledger()
+
+    def read_ledger(self) -> dict | None:
+        try:
+            with open(ACTION_LEDGER, encoding="utf-8") as handle:
+                return json.load(handle)
+        except (OSError, ValueError):
+            return None
+
+    def write_ledger(self, entry: dict) -> None:
+        fd = os.open(ACTION_LEDGER + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(entry, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(ACTION_LEDGER + ".tmp", ACTION_LEDGER)
+
+    def clear_ledger(self) -> None:
+        try:
+            os.remove(ACTION_LEDGER)
+        except OSError:
+            pass
+
+
 def start_background(target) -> None:
     threading.Thread(target=target, daemon=True).start()
 
@@ -878,6 +1006,7 @@ def main() -> int:
         start_background(sender.forever)
         start_background(ROOMBA_WATCHER.forever)
         time.sleep(8)  # let it connect, so the first inventory includes the Roomba
+    start_background(ActionRunner(config, ROOMBA_WATCHER).forever)
     while True:
         try:
             found = report(config)

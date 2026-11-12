@@ -503,3 +503,8 @@ textarea, select { font: inherit; }
   .skin-preview-actions button { flex: 1 1 auto; padding-inline: 0.6rem; }
 }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.inline-field input { width: 5rem; }
+.action-status { margin: 0; }
+.action-running, .action-waiting { color: var(--accent, inherit); }
+.action-successful strong { color: var(--positive); }
+.action-failed strong, .action-inconclusive strong, .action-lapsed strong { color: var(--caution); }
