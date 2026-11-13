@@ -21,7 +21,7 @@ type WorkspaceConfig = {
   /** The service principal the web app's characters run as in this workspace. */
   characterAgent?: { id: string; tokenSubject: string };
   /** The Director's brief and how often it checks in (minutes); omit for none. */
-  director?: { scenario: string; heartbeatMinutes?: number };
+  director?: { scenario: string; heartbeatMinutes?: number; mode?: "setup" | "live"; hours?: { from: string; to: string } | null };
   devices: { alias: string; model: string; parts?: string[]; placement: string; connected: boolean; manifest?: string }[];
   /** A Mate and the device it is (null while its Body is not connected). New Mates need a profile. */
   mates: {
@@ -31,6 +31,9 @@ type WorkspaceConfig = {
     traits?: string[];
     recurringConcerns?: string[];
     establishedFacts?: string[];
+    voice?: string;
+    lens?: string;
+    sampleLines?: string[];
   }[];
 };
 
@@ -72,11 +75,12 @@ try {
       experience = EXCLUDED.experience, time_zone = EXCLUDED.time_zone, updated_at = now()
   `, [env, org, config.name, config.description, config.experience, config.timeZone ?? "UTC"]);
 
-  // Keep the last Heartbeat time so re-applying does not trigger one at once.
+  // The config sets the Scenario and Heartbeat. What the owner set on the site (Live or setting up,
+  // the hours) and the last Heartbeat time stay, unless the config gives them.
   await client.query(`
     UPDATE app.environment
-    SET director = $3::jsonb || CASE WHEN director ? 'lastHeartbeatAt'
-      THEN jsonb_build_object('lastHeartbeatAt', director->'lastHeartbeatAt') ELSE '{}'::jsonb END
+    SET director = (SELECT coalesce(jsonb_object_agg(key, value), '{}'::jsonb) FROM jsonb_each(director)
+                    WHERE key IN ('mode', 'hours', 'lastHeartbeatAt')) || $3::jsonb
     WHERE organization_id = $1 AND id = $2
   `, [org, env, JSON.stringify(config.director ?? {})]);
 
@@ -187,6 +191,20 @@ try {
       RETURNING id
     `, [org, mate.name, env]);
     let mateId = existing.rows[0]?.id;
+    // Who the Mate is, as the config describes it; only the fields it gives.
+    const described = {
+      ...(mate.identitySummary ? { identitySummary: mate.identitySummary } : {}),
+      ...(mate.traits ? { personalityTraits: mate.traits } : {}),
+      ...(mate.recurringConcerns ? { recurringConcerns: mate.recurringConcerns } : {}),
+      ...(mate.establishedFacts ? { establishedFacts: mate.establishedFacts } : {}),
+      ...(mate.voice ? { voice: mate.voice } : {}),
+      ...(mate.lens ? { lens: mate.lens } : {}),
+      ...(mate.sampleLines ? { sampleLines: mate.sampleLines } : {}),
+    };
+    if (mateId && Object.keys(described).length > 0) {
+      await client.query("UPDATE app.mate SET profile = profile || $2::jsonb, version = version + 1, updated_at = now() WHERE id = $1",
+        [mateId, JSON.stringify(described)]);
+    }
     if (!mateId) {
       if (!mate.identitySummary) throw new Error(`New Mate ${mate.name} needs an identitySummary.`);
       mateId = randomUUID();
@@ -194,10 +212,10 @@ try {
         schemaVersion: 1,
         mateId,
         displayName: mate.name,
-        identitySummary: mate.identitySummary,
-        personalityTraits: mate.traits ?? [],
-        recurringConcerns: mate.recurringConcerns ?? [],
-        establishedFacts: mate.establishedFacts ?? [],
+        personalityTraits: [],
+        recurringConcerns: [],
+        establishedFacts: [],
+        ...described,
       };
       await client.query(`
         INSERT INTO app.mate (id, organization_id, environment_id, display_name, profile, continuity)

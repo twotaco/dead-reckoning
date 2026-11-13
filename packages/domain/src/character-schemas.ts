@@ -79,6 +79,12 @@ export type CharacterProfile = Readonly<{
   personalityTraits: readonly string[];
   recurringConcerns: readonly string[];
   establishedFacts: readonly string[];
+  /** How the Mate talks: rhythm, register, habits. */
+  voice?: string;
+  /** How its kind of device makes sense of the world, which shapes its theories. */
+  lens?: string;
+  /** A few lines in its voice, as examples, never to be repeated word for word. */
+  sampleLines?: readonly string[];
 }>;
 
 export type Belief = Readonly<{

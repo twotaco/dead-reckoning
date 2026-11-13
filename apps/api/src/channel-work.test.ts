@@ -31,7 +31,9 @@ const camera = {
 };
 const crew: ChannelMate[] = [
   { id: "moulder", name: "Moulder", profile: { identitySummary: "Suspicious.", personalityTraits: ["dramatic"] }, continuity: {}, body: roomba },
-  { id: "deep-focus", name: "Deep Focus", profile: { identitySummary: "Terse informant." }, continuity: {}, body: camera },
+  { id: "deep-focus", name: "Deep Focus", profile: {
+    identitySummary: "Terse informant.", voice: "Clipped log entries.", lens: "The world is a frame.", sampleLines: ["I record. I don't explain."],
+  }, continuity: {}, body: camera },
   { id: "scullery", name: "Scullery", profile: { identitySummary: "Skeptic." }, continuity: {}, body: null },
 ];
 const motion: ChannelObservation = {
@@ -132,7 +134,8 @@ describe("the Channel's work", () => {
     const { run, model, posted, queued, stills } = harness();
     await run("mate_turn", { mateId: "deep-focus", observationId: "obs-motion", wake: "trigger", chain: 0 });
     const input = model.speak.mock.calls[0]![0];
-    expect(input.mate).toMatchObject({ id: "deep-focus", body: "Deck cam", senses: [{ what: "Motion events.", working: true }] });
+    expect(input.mate).toMatchObject({ id: "deep-focus", body: "Deck cam", senses: [{ what: "Motion events.", working: true }],
+      voice: "Clipped log entries.", lens: "The world is a frame.", sampleLines: ["I record. I don't explain."] });
     expect(input.crew.find((member) => member.name === "Moulder")?.actions).toEqual([{ what: "Start, then stop.", working: false, id: "local.action.bounded-start-stop" }]);
     expect(input.crew.map((member) => member.name)).toEqual(["Moulder", "Scullery"]);
     // The Director's direction is private stage direction, never a line to answer.
