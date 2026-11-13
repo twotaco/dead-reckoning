@@ -20,6 +20,32 @@
         "command": "node .kiro/scripts/turn-log.mjs kiro"
       },
       "timeout": 5
+    },
+    {
+      "name": "GoodVibes sync check",
+      "description": "At the end of a turn, once 10 or more requests are waiting, ask whether to bring the specs up to date. The check is a shell command, so it costs no credits; on most turns it asks nothing.",
+      "trigger": "Stop",
+      "action": {
+        "type": "command",
+        "command": "node .kiro/scripts/goodvibes-due.mjs kiro-run"
+      },
+      "confirm": {
+        "question": "GoodVibes: requests are waiting. Review the spec changes they imply now?",
+        "options": [
+          {
+            "id": "sync",
+            "label": "Yes, propose spec updates",
+            "run": true
+          },
+          {
+            "id": "later",
+            "label": "Not now",
+            "run": false
+          }
+        ],
+        "confirmCommand": "node .kiro/scripts/goodvibes-due.mjs kiro-confirm"
+      },
+      "timeout": 5
     }
   ]
 }
