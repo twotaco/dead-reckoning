@@ -118,7 +118,7 @@ The production mechanisms listed in [Non-Goals and Deferred Work](#non-goals-and
 - **Goal**: A persisted outcome that a Mate currently seeks.
 - **Relationship_State**: A persisted description of one Mate's relationship with another Mate, including changes supported by shared experiences.
 - **Memory**: A selectively created persisted character recollection for a Noteworthy_Experience, linked to cited Factual_Records or the Case_History and preserving applicable fact, interpretation, and speculation labels; a Memory grounded in an Environment-specific experience retains both Organization and Environment ownership.
-- **Memory_Decision**: A persisted decision for one Mate, made in its nightly diary or when an Investigation closes, that records whether an experience created a lasting Memory and the character-specific reason.
+- **Memory_Decision**: A persisted decision for one Mate, made when it reflects on an exchange it took part in or when an Investigation closes, that records whether an experience created a lasting Memory and the character-specific reason.
 - **Noteworthy_Experience**: An experience whose novelty, relevance to current beliefs, goals, or relationships, emotional or narrative significance, or likely future usefulness warrants a lasting Memory for a specific Mate without numeric scoring.
 - **Body**: The Installed_Device a Mate wraps. Setup is two steps: register the device, then put a Mate in it or leave it without one.
 - **Embodiment**: The association between one Mate and its Body. Replacing the Body changes the Embodiment, never the Mate's identity.
@@ -246,7 +246,7 @@ The production mechanisms listed in [Non-Goals and Deferred Work](#non-goals-and
 12. WHEN an Investigation contains only routine Observations that warrant no continuity change, THE Dead_Reckoning_System SHALL persist the Case_History, unchanged character continuity, and Memory_Decisions that explain why no lasting Memory was created.
 13. WHEN evidence does not warrant a belief, goal, or relationship change, THE Dead_Reckoning_System SHALL preserve the current state and record why the current state remains warranted.
 14. IF available evidence is insufficient for a conclusion, THEN THE Dead_Reckoning_System SHALL preserve uncertainty without inventing evidence or forced agreement.
-15. WHEN a World's day ends, THE Dead_Reckoning_System SHALL let each Mate review that day's Channel in a nightly diary and persist its Memory_Decisions and any grounded Belief, Goal, or Relationship_State changes.
+15. WHEN an exchange in the Channel winds down, THE Dead_Reckoning_System SHALL fold it into the World's running summary and let each Mate that took part reflect on it, persisting its Memory_Decisions and any grounded Belief, Goal, or Relationship_State changes.
 
 ### Requirement 5: Complete an Authentic Investigation Experience
 

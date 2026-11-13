@@ -878,8 +878,9 @@ class ActionRunner:
         if self.watcher.phase() == "charge":
             return self.finish(claimed, "not_sent", "failed", "It's on the dock, where a Roomba 960 doesn't play its sound.")
         self.watcher.send_command("find")
-        time.sleep(3)
-        return self.finish(claimed, "sent", "successful", "It played its sound.")
+        # The Roomba never says whether it played the sound, and sending isn't evidence that it did.
+        return self.finish(claimed, "sent", "inconclusive",
+                           "Asked it to play its sound. A Roomba doesn't report whether it did, so only someone nearby can tell.")
 
     def send_home(self, claimed: dict, keep_ledger: bool = False) -> bool:
         """Sends the Roomba to its dock and reports how that went; True once it's there."""

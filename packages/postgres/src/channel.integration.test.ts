@@ -166,9 +166,45 @@ describeDatabase("PostgreSQL Channel", () => {
     await setHours(-1, 1);
     expect(await queued()).toBe(1);
   });
+
+  it("keeps the World's running summary and a Mate's growing inner life, written only by the World's agent", async () => {
+    const agent = context("background_agent", seed.agent, "character_write");
+    const post = (body: string) => runner.run(agent, (repositories) => repositories.channel.post({
+      environmentId: seed.environment, senderKind: "mate", senderMateId: seed.moulder, senderLabel: "Moulder", body,
+    }));
+    const first = await post("Case note: the chair has moved.");
+    const second = await post("Possibly deliberate.");
+
+    // Lines since a point, oldest first, and the newest message under the conversation hold.
+    const since = await runner.run(agent, (repositories) => repositories.channel.since(seed.environment, first.sequence));
+    expect(since.map((line) => line.id)).toEqual([second.id]);
+    expect(await runner.run(agent, (repositories) => repositories.channel.holdConversation(seed.environment))).toBe(second.id);
+
+    const save = (summary: string, throughSequence: number) => runner.run(agent, (repositories) =>
+      repositories.channel.saveSummary(seed.environment, { summary, throughSequence }));
+    expect(await save("Moulder suspects the chair.", second.sequence)).toBe(true);
+    // An older summary never replaces a newer one.
+    expect(await save("Stale.", first.sequence)).toBe(false);
+    expect(await runner.run(agent, (repositories) => repositories.channel.summary(seed.environment)))
+      .toEqual({ summary: "Moulder suspects the chair.", throughSequence: second.sequence });
+    // Members read it, but only the agent writes it.
+    await expect(runner.run(context("interactive_user", seed.owner, "tenant_admin", "administrator"), (repositories) =>
+      repositories.channel.saveSummary(seed.environment, { summary: "Mine.", throughSequence: second.sequence + 1 }))).rejects.toThrow();
+
+    const [moulder] = (await runner.run(agent, (repositories) => repositories.channel.crew(seed.environment)))
+      .filter((mate) => mate.id === seed.moulder);
+    const grown = { ...moulder!.continuity, memories: [{ title: "The chair", recollection: [{ text: "It moved.", label: "character_interpretation" }] }] };
+    expect(await runner.run(agent, (repositories) =>
+      repositories.channel.saveContinuity(seed.environment, seed.moulder, grown, moulder!.version))).toBe(true);
+    // Saved from an older version: refused, so a change made meanwhile isn't lost.
+    expect(await runner.run(agent, (repositories) =>
+      repositories.channel.saveContinuity(seed.environment, seed.moulder, {}, moulder!.version))).toBe(false);
+    await pool.query("UPDATE app.mate SET continuity = $2::jsonb WHERE id = $1", [seed.moulder, JSON.stringify(moulder!.continuity)]);
+  });
 });
 
 async function cleanup(pool: Pool): Promise<void> {
+  await pool.query("DELETE FROM app.world_summary WHERE environment_id = $1", ["f6f357b8-490c-437a-83ea-f0fb88a421de"]);
   await pool.query("DELETE FROM app.channel_message WHERE environment_id = $1", ["f6f357b8-490c-437a-83ea-f0fb88a421de"]);
   await pool.query("DELETE FROM app.pending_work WHERE environment_id = $1", ["f6f357b8-490c-437a-83ea-f0fb88a421de"]);
   await pool.query("DELETE FROM app.embodiment WHERE provider_id = $1", [ids.provider]);
