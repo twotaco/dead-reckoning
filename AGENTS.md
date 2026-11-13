@@ -11,7 +11,15 @@ Read these before reviewing, planning, or changing this project:
 
 The steering documents explain intent. The specs define accepted engineering decisions. If they appear to conflict, surface the conflict instead of silently changing either one.
 
+## Checks before you report work as done
+
+Run all three and report the results, including the number of tests that ran:
+
+- `npm run build`
+- `npm run lint`
+- `npm test`
+
 ## Running the tests
 
 - Run `npm run build` before `npm test`. The tests import the workspace packages from their built output, so on a fresh clone they fail to load until the build has run.
-- The database tests run only when `POSTGRES_TEST_DATABASE_URL` is set, and are skipped silently without it. Point it at a throwaway PostgreSQL with the migrations applied, never at production.
+- The database tests run only when `POSTGRES_TEST_DATABASE_URL` is set, and are skipped silently without it. Point it at a throwaway PostgreSQL with the migrations applied, never at production. If your work touches the database, confirm the variable is set and say in your report that the database tests ran.
