@@ -6,3 +6,4 @@ dist/
 cloud-baseline-report.json
 .DS_Store
 supabase/.temp/
+__pycache__/
