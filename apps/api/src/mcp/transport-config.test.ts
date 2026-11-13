@@ -11,7 +11,7 @@
  * - createMcpTransportConfig() calls the version guard (startup drift check)
  */
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   assertMcpSdkVersion,
   createMcpTransportConfig,
