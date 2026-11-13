@@ -133,16 +133,19 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Cover offline spooling, equivalent replay, lost API response after commit, gateway restart, and reconstruction from PostgreSQL without an open browser or web service background loop.
     - Verify the committed checkpoint prefix and character effects are not duplicated.
     - _Requirements: 10.5, 18.11-18.13, 18.18-18.20_
-  - [ ] 6.7 Connect one thin real path over HTTP
+  - [-] 6.7 Connect one thin real path over HTTP
+    - Checked against the code on 2026-11-13: partly done. The board path delivers real Observations over HTTP. Missing: an explicit fixture flag (the API falls back silently), removal of the in-memory path, and a route that starts an Investigation.
     - Wire the server to PostgreSQL, authentication, Bedrock, and the bounded coordinator, requiring an explicit local flag for fixture mode. Add a runnable gateway process with an HTTP client, gateway token issuance, seeded Provider and capability records, and a route that starts an Investigation from a qualifying Observation.
     - Show the result on the World page from PostgreSQL through Supabase sign-in and ordinary polling, then remove the in-memory path. Target: a real Observation reaches the Mate whose Body captured it and appears in the hosted UI by November 15.
     - Done so far: the hosted Mission Control keeps Mate continuity and every character turn in PostgreSQL (`app.character_turn`), written by the workspace's character agent under RLS. Turns record whether the input was a genuine Observation or typed in Mission Control. The in-memory path remains for local runs without a database.
     - _Requirements: 5.1-5.3, 10.5, 16.1-16.5, 18.1-18.4, 18.19_
-  - [ ] 6.8 Add Mate conversations and the decision rule
+  - [-] 6.8 Add Mate conversations and the decision rule
+    - Checked against the code on 2026-11-13: partly done. `channel-work.ts` runs the capturing Mate first and the Director one turn at a time. Missing: `make_decision` with a cited challenge, image bytes for Mates an image is shared with, interpretation and speculation labels, and an Incomplete state.
     - Run cases inside the Channel from tasks 17.3 and 17.4: the capturing Mate says what it sensed, the Director gives the next turns one message at a time, and `make_decision` runs for the Mate whose Body or Shared Tool would act, requiring a physical proposal to address another Mate's cited challenge when they disagree. Send Visual Evidence as image bytes only to the capturing Mate and to Mates it shares the image with, and label any description of it as interpretation or speculation.
     - Persist bounded retry state so a repeatedly failing model step reaches Incomplete, and let one stuck Investigation not block others during pending-work recovery.
     - _Requirements: 4.14, 5.4, 5.9, 5.11-5.13, 8.10, 18.10, 18.11_
-  - [ ] 6.9 Develop character voice and a provider-valid schema
+  - [-] 6.9 Develop character voice and a provider-valid schema
+    - Checked against the code on 2026-11-13: partly done. Voice, lens and sample lines are in `packages/application/src/channel.ts`. Missing: temperature on Channel calls, and a smoke check that sends the real schema.
     - Align the seeded profiles and continuity with `.kiro/steering/dead-reckoning-world.md`, including each Mate's worldview and voice. Write profile-driven voice guidance and use a non-zero temperature for narrative turns. Review output by hand against a small fixed set of Observations.
     - Restrict the Bedrock schema to its supported subset, keep the removed constraints in application validation, set a 120-second model timeout, and make the smoke check send the production schema.
     - _Requirements: 3.2, 3.4, 3.7, 8.4, 16.10_
@@ -152,28 +155,34 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Require the selected physical Installed Device, exact Available capability, same-scope Mate/Provider/Environment, explicit Permission, schema-valid parameters, hard limits, stopping condition, purpose, and intended observable result.
     - Persist a concise proposal and blocked reason without exposing private Provider configuration.
     - _Requirements: 2.5, 5.5, 6.1, 6.4, 6.7, 10.4, 11.4, 19.10, 19.11_
-  - [-] 7.2 Implement exact Human Approval and rejection endpoints
+  - [x] 7.2 Implement exact Human Approval and rejection endpoints
+    - Checked against the code on 2026-11-13: done. `decide_device_action` (migration 20) with role, expiry and pending-only checks; the route is in `apps/api/src/app.ts`. It covers Channel proposals; the command is fixed when proposed.
     - Add simple approve and reject endpoints for capabilities set to Ask, verifying an active Administrator or Operator Membership and storing the decision with the action's bounds, expiry, and one execution.
     - Refuse a claim when approval is absent, expired, already used, or the action changed. No canonical hashing is needed.
     - _Requirements: 6.1-6.4, 6.6, 6.8, 18.7, 18.8_
-  - [ ] 7.3 Implement atomic command claim without spanning network or device I/O
+  - [x] 7.3 Implement atomic command claim without spanning network or device I/O
+    - Checked against the code on 2026-11-13: done. `claim_device_action` (migration 19) claims in one statement with `SKIP LOCKED`; a claim is never issued twice, and a restart reports the action as uncertain.
     - Use one short contextual compare-and-swap transaction to authorize and persist a one-time server claim, then commit and close before returning the bounded command to the gateway.
     - Never hold a PostgreSQL transaction or row lock while waiting on gateway polling, network delivery, device response, or physical execution; resume uncertain/transmitted commands with observation instead of retransmission.
     - _Requirements: 6.5, 6.6, 7.6, 7.7, 18.14, 18.21_
-  - [ ] 7.4 Implement the gateway command ledger and selected physical adapter execution
+  - [-] 7.4 Implement the gateway command ledger and selected physical adapter execution
+    - Checked against the code on 2026-11-13: partly done, nearly complete. The device agent writes a ledger before any device I/O, clamps runs to 10-120 seconds and docks on restart. Missing: the ledger covers the bounded run only, not Find or Send home; the Safe Stop result is not confirmed; result reporting gives up after 20 tries.
     - Persist the command ID and a pre-execution marker before device I/O, and enforce a hard time limit on the action at the gateway.
     - Perform physical-device I/O outside every PostgreSQL transaction, execute a command ID at most once, and spool the sanitized response or uncertainty after the call returns.
     - On restart with a started command and no durable result, attempt one Safe Stop before other work for that device, record the result, and tell the operator to use the physical controls if it is unconfirmed.
     - _Requirements: 6.4-6.6, 6.9, 6.10, 7.1, 7.2, 7.6, 7.7, 18.14, 18.21_
-  - [ ] 7.5 Add the focused single-execution safety test
+  - [-] 7.5 Add the focused single-execution safety test
+    - Checked against the code on 2026-11-13: partly done. `device-action.integration.test.ts` covers claimed-once, no approval, busy and wrong board. Missing: concurrent claims, a lost response, restart with Safe Stop, and an unavailable capability.
     - Use a fake device to exercise a concurrent claim, a lost response, and gateway restart with one Safe Stop, plus an Ask action with no approval and an unavailable capability.
     - Prove device I/O occurs at most once per command, with no transaction or row lock held during delayed fake device I/O.
     - _Requirements: 2.5, 6.3, 6.6, 6.9, 18.14, 18.21_
-  - [ ] 7.6 Implement the minimal approval sheet and action timeline
+  - [-] 7.6 Implement the minimal approval sheet and action timeline
+    - Checked against the code on 2026-11-13: partly done. The Channel shows a proposal with what, state, outcome and summary. Missing: Provider, capability status, Permission, parameters, stop condition, expiry, the one-execution limit and the separate stages.
     - Display the requesting Mate, Provider, capability status/limitations, Permission, purpose, parameters, stopping condition, intended result, expiry, one-execution limit, approval status, claim, and blocked/unavailable reason.
     - Keep command transmission, device response, post-action Observation, and outcome as visibly separate stages.
     - _Requirements: 2.6, 6.1, 9.5-9.8_
-  - [-] 7.7 Add the World's Autonomy Setting and Operating Hours
+  - [x] 7.7 Add the World's Autonomy Setting and Operating Hours
+    - Checked against the code on 2026-11-13: done. Every bullet is built and tested (migration 21, the Director form, `device-action.integration.test.ts`).
     - Store Setting up or Live, and optional Operating Hours, with the World's Director settings, defaulting to Setting up and all day. Live runs a Mate's proposal on its own only for an Available capability tested on the exact device, inside the hours. A request from a member who may approve counts as approval for the one action proposed in answer.
     - Expose smart door locks as read-only state with no unlock action. Show the settings in Mission Control.
     - Done (2026-11-12): migration 21; mode and hours in the Director form; Heartbeats only inside the hours; the Director asks for actions only when the World acts on its own; unasked, a Body acts at most once per Heartbeat interval. Investigation-era checkpoint transitions are untouched; Channel proposals don't use them.
@@ -183,7 +192,8 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - _Requirements: 9.11, 18.23, 18.24_
 
 - [ ] 8. Observe the result and complete the compelling vertical slice
-  - [ ] 8.1 Implement post-action Observation ingest and the pure outcome classifier
+  - [-] 8.1 Implement post-action Observation ingest and the pure outcome classifier
+    - Checked against the code on 2026-11-13: partly done. The board judges an outcome from Roomba telemetry and `finish_device_action` stores it. Missing: a pure classifier, a preference for evidence from a different source, and a link from Observations to the Action Record. Find reports `successful` once the command is sent, with no evidence, which Property 7 forbids.
     - Ingest post-action evidence, preferring a different source than the commanded device, through the normalized Observation boundary after network/device calls have completed.
     - Return Successful only for sufficient matching evidence, Failed only for sufficient contradictory evidence, and Inconclusive for missing, stale, ambiguous, or insufficient evidence.
     - _Requirements: 7.1-7.7, 18.14_
@@ -207,26 +217,31 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
   - Ensure all tests pass, ask the user if questions arise.
 
 - [ ] 10. Harden tenancy, references, media, and safe projections
-  - [ ] 10.1 Complete the lean schema and same-scope reference constraints needed by the working slice
+  - [-] 10.1 Complete the lean schema and same-scope reference constraints needed by the working slice
+    - Checked against the code on 2026-11-13: partly done. `media_object`, `embodiment` and `external_source` exist with composite Organization and Environment keys. Missing: a foreign key from media to Observations, and immutability guards.
     - Add evidence/media metadata, embodiments, external-source subtype, remaining ownership columns, immutable factual-record guards, and compact validated Investigation/continuity aggregates only where the working flow uses them.
     - Enforce matching Organization and applicable Environment across Observations, evidence/media, permissions, embodiments, investigations, checkpoints, and actions.
     - _Requirements: 1.1-1.3, 10.3, 17.5-17.9, 17.16-17.18, 19.1-19.6_
-  - [ ]* 10.2 Extend the focused RLS integration matrix to all implemented tenant tables
+  - [-]* 10.2 Extend the focused RLS integration matrix to all implemented tenant tables
+    - Checked against the code on 2026-11-13: partly done. Isolation tests cover organization, environment, mate, provider and observation. Missing: media, episodes, the Channel, embodiments, pending work, controllers and actions.
     - Reuse the existing pooled-context test across the completed schema and verify unauthorized reads, writes, ownership changes, deletes, and references fail atomically for all three principal types.
     - Keep this suite focused on database-boundary isolation rather than broad generated application combinations.
     - _Requirements: 17.10-17.17, 17.20-17.24_
-  - [ ] 10.3 Implement private S3 evidence-media flows with no transaction spanning transfer (moved earlier)
+  - [-] 10.3 Implement private S3 evidence-media flows with no transaction spanning transfer (moved earlier)
+    - Checked against the code on 2026-11-13: partly done. Stills are stored in S3 and served, and no transaction spans the transfer. Missing: the pending-then-finalize flow, presigned transfer, and the unavailable state.
     - Add only the media metadata table this flow needs. This runs before the vertical slice because the Tapo capability cannot be marked Available without evidence upload, and the Mates need the frames.
     - In one short contextual transaction, authorize and create server-keyed pending metadata, then commit before issuing or using a short-lived constrained presigned transfer.
     - After S3 transfer completes outside PostgreSQL, use a new short contextual transaction to verify/finalize metadata; retain explicit unavailable-artifact state and never expose bucket listing, object keys, credentials, or signed URLs in model/public/log projections.
     - _Requirements: 1.4, 9.8, 9.9, 10.3, 16.7, 17.6_
-  - [ ] 10.4 Implement centralized redacted projections and privacy smoke checks
+  - [-] 10.4 Implement centralized redacted projections and privacy smoke checks
+    - Checked against the code on 2026-11-13: partly done. Redaction and canary tests exist in several places. Missing: one central projection, and coverage of Action Records, Case Histories, logs and exports.
     - Produce safe DTOs for Device Models, Mates, Providers, Observations, Action Records, Case Histories, logs, Bedrock requests, Mission Control, and demo exports.
     - Add canary smoke checks for credentials, private addresses, installation details, secret references, and presigned URLs without creating a broad generated suite.
     - _Requirements: 1.2-1.4, 8.1, 8.9, 17.18_
 
 - [ ] 11. Polish continuity, Mission Control, deployment, and the Release Gate
-  - [ ] 11.1 Complete the character-centered Mission Control views
+  - [-] 11.1 Complete the character-centered Mission Control views
+    - Checked against the code on 2026-11-13: partly done. Mate cards, the timeline and Bodies are built. Missing: the active Investigation, prior-Memory influence, the action timeline and the Case History views.
     - Add the Mate cards, Bodies, goals, salient beliefs, relationships, recent Memories, active Investigation, prior-Memory influence, unavailable states, action timeline, and completed/incomplete/routine Case History views.
     - Distinguish fact cards from attributed speech by form and text, not color alone, and restore all views from persisted API projections after restart.
     - _Requirements: 3.7, 3.8, 8.5-8.8, 9.1-9.10, 10.5_
@@ -235,11 +250,13 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Record the scope test for new work: it must appear in the video, protect physical safety or honesty, or be needed for judge access. Honest `no_memory` decisions remain valid when another meaningful continuity outcome exists.
     - _Requirements: 12.1-12.8_
   - [-] 11.3 Add the ECS Express Mode deployment and managed-service smoke automation
+    - Checked against the code on 2026-11-13: still partly done. `infra/aws/deploy.sh` now wires the Supabase values, so that is no longer remaining. Missing: a budget alert, and deployed-service smoke checks for restart restoration and the media flow.
     - Package Mission Control and the Fastify API as one container in ECR, deployed on ECS Express Mode in `us-east-1` within the existing AWS account under its own IAM deployment role and task role, with resources named and tagged `Project=animates` and a budget alert on that tag. Do not touch faxi's resources. Use non-bypass PostgreSQL runtime credentials and least-privilege workload permissions for Bedrock and the private S3 evidence prefix. Rename the App Runner references in the README, `.env.example`, and cloud-baseline checks.
     - Done: `Dockerfile`, `infra/aws/bootstrap.sh` (bucket, ECR, log group, `animates/web` secret, execution/infrastructure/task roles, cluster), `infra/aws/deploy.sh`, Mission Control served by the API, App Runner references renamed. Remaining: a Supabase project and its values in the `animates/web` secret wired into the service, the budget alert, and the smoke checks below.
     - Verify bounded request behavior, restart restoration, Supabase Auth, contextual transactions, Bedrock validation, and private media flow, with no progress held only in process memory.
     - _Requirements: 10.5, 16.1-16.8, 18.12, 18.18, 18.19_
-  - [ ] 11.4 Add the final practical browserless restart smoke scenario
+  - [-] 11.4 Add the final practical browserless restart smoke scenario
+    - Checked against the code on 2026-11-13: partly done. `gateway-restart.integration.test.ts` covers the gateway. Missing: replacing the web service, restoring Memory Decisions and Case History, and the uncertain-command check.
     - Run the working slice with the browser closed, restart the gateway and replace the web/API process at safe boundaries, and verify PostgreSQL restores checkpoints, Mates, continuity, Memory Decisions, and Case History.
     - Verify an uncertain physical command is never repeated and remains Inconclusive until evidence supports another result.
     - _Requirements: 3.6, 5.9, 5.10, 10.5-10.8, 12.2, 18.10-18.22_
@@ -260,7 +277,8 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Keep a reviewed written checklist covering the public repository, `.kiro`, license, setup and operating instructions, category and bonus declarations, URL and video duration, third-party names and marks in the video, third-party and pre-existing-work disclosures, access notes, English materials, and a dated live-rules review.
     - Do not claim that publication, rights, eligibility, credentials, live rules, or hardware access were automatically verified.
     - _Requirements: 13.9, 13.10, 14.1-14.13_
-  - [ ] 12.4 Add the Kiro steering and hooks actually used
+  - [-] 12.4 Add the Kiro steering and hooks actually used
+    - Checked against the code on 2026-11-13: partly done and superseded. Four steering documents and two hook files are in use, and Kiro Crew delivered its first pull request. The hooks that run the database tests and check capability claims are superseded by `docs/kiroween-2026/kiro-checkpoint-2026-11-13.md`, which keeps hooks few and decided against a claim-check hook.
     - Keep the steering documents in use and add agent hooks that run the database-backed tests and check capability claims. Use Kiro Crew where it genuinely helps development, and only claim what was actually used, so the write-up reports real effects.
     - _Requirements: 15.1-15.3, 15.6, 15.7_
   - [ ] 12.6 Show a second World
@@ -356,13 +374,16 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Write the Dead Reckoning Scenario and Heartbeat in the cottage World's configuration, including Moulder's rounds. Add a spending alarm; set no fixed limit on talk until real runs show what to tune.
     - Done: the Director's next-speaker and Heartbeat decisions, `environment.director` (Scenario and Heartbeat) set from the owner's setup page and the cottage World file, `app.enqueue_due_heartbeats()`, and the fuse. Remaining: opening a case from the Channel (with task 6.8) and the spending alarm.
     - _Requirements: 3.12, 3.15, 5.14, 22.13, 22.14_
-  - [ ] 17.5 Add the nightly diary
-    - At the end of each World day, alongside the Daily Episode, let each Mate review that day's Channel and persist its Memory Decisions and grounded Belief, Goal, or Relationship changes.
+  - [x] 17.5 Give the Channel a running summary and each Mate a growing inner life
+    - When an exchange winds down, fold it into the World's running summary and let each Mate that took part reflect on it, persisting its Memory Decisions and grounded Belief, Goal, or Relationship changes. Every turn works from the summary, the latest lines, and the Mate's inner life; the Director takes its role from the Scenario and never writes a Mate's lines; one exchange goes on at a time.
+    - Done (2026-11-13): migration 23 (`world_summary`, the `wrap_up` job). This replaces the nightly diary.
     - _Requirements: 4.15_
-  - [ ] 17.6 One World page for every World
+  - [-] 17.6 One World page for every World
+    - Checked against the code on 2026-11-13: partly done. The owned World page has Channel, Crew, Episodes and Settings tabs. Missing: the merge into one `/worlds/:id` route; `/dead-reckoning`, `/world` and `/my-worlds/:id` are still separate pages.
     - Merge `/dead-reckoning`, `/world`, and `/my-worlds/:id` into one World page at `/worlds/:id`: the Channel at the center with fact cards and attributed Mate speech, the Mates and devices beside it, members speaking in the Channel, episodes, approvals, and owner setup. `/world` opens the Dead Reckoning World.
     - _Requirements: 8.5-8.7, 9.1, 9.12, 22.2, 22.4, 22.5, 22.8, 22.10_
   - [-] 17.7 One list for devices and Mates
+    - Checked against the code on 2026-11-13: still partly done. Try it is now live (task 17.9), so the note that it is disabled is out of date. Missing: the AI-drafted Mate name and personality.
     - Replace the separate "Register a device" and "Put a Mate in a device" sections with one list of the World's devices. Each card shows the device's parts and place, its Mate or that it is a Shared Tool, each capability's status and latest reading, and Edit, Give it a character / Edit / Take out, and Remove. Mates without a device sit in a "Waiting for a device" strip.
     - Add editing: a device's name, placement, and parts, and a Mate's name and personality. Replace the parts checkboxes with an "Add a part" search that shows chosen parts as removable chips.
     - The AI-drafted Mate name and personality from the device and its placement are still to come.
@@ -371,11 +392,13 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
   - [ ] 17.8 Add External Sources to the registry and Worlds
     - Let the registry describe External Source types reached as an HTTP API (pushed alerts become cards in the Channel) or an MCP server (a Mate looks something up), and let an owner add one to a World. Builds on task 12.1.
     - _Requirements: 19.2, 19.10, 20.2, 22.12_
-  - [ ] 17.9 Check now and Try it
+  - [-] 17.9 Check now and Try it
+    - Checked against the code on 2026-11-13: partly done. Try it is built end to end for the Roomba through its board (migration 19, the device card, the agent). Missing: Check now and the `device_check` table, and Try it for the smart light and the deck camera.
     - Add `device_check` and `POST /api/worlds/:id/devices/:deviceId/checks`. Check now asks the gateway for a fresh reading; Try it creates an Action Record for the registry's test action, approved by the press for one execution, and runs through tasks 7.3 and 7.4. Show the result on the device card; a pass marks the capability Available with its evidence, and a failure records why.
     - Start with the smart light through Home Assistant, the deck camera's frame, and the Roomba's telemetry, then the Roomba's start-and-stop once task 7.4 is in place. No unlock is ever offered.
     - _Requirements: 2.1-2.4, 2.8, 6.4-6.6, 22.16_
-  - [-] 17.10 Controllers report their parts
+  - [x] 17.10 Controllers report their parts
+    - Checked against the code on 2026-11-13: done in code. The "Remaining" items below are now built: the board sends readings and stills as Observations and runs approved actions. Pairing the real Pi is a hardware step the code cannot prove.
     - Add `controller_pairing`, `controller`, and `device_inventory`, and `connections` (ways to connect and recognition rules) on `catalog.device_model`. Pair with a one-time code from Connect on the device card; the board gets a controller token bound to that device, kept only as a hash. Reconnect replaces it; removing the device revokes it.
     - Write the Animates device agent as one Python 3 file (it runs on Moulder's Pi Zero W): find the board, camera, USB, I²C, 1-Wire, and a Roomba on serial using the registry's rules, check each part once, and post the inventory every few minutes. The owner confirms the parts on the card; checked capabilities start Available. Unknown parts link to a prefilled registry proposal.
     - Done: migration `1762100000016_controllers.sql`, `PgControllerRepository`, `ControllerService` with `/pi`, `/api/controller/{agent.py,pair,recognition,inventory}`, Connect, Reconnect, and "Found on this device" on the card, and `packages/device-agent/` (`animates_agent.py`, `install.sh`). Verified on a fresh local PostgreSQL (all tests, `apps/api/scripts/live-owned-world-check.ts`, migration down and up) and by running the real agent against a fake board tree.
