@@ -15,7 +15,9 @@ Related: [checkpoint of November 13](kiro-checkpoint-2026-11-13.md), [epic layer
 | Steering | Product vision, world canon, episode format, the epics convention | `.kiro/steering/` | In use; always-on and file-matched |
 | Skills | `story` and `epic-page`, which add epics to the spec flow | `.kiro/skills/` | Ran in the Kiro IDE on November 13 |
 | Custom agent | `epic`, a product owner that can write only in `docs/epics/` | `.kiro/agents/epic.md` | Ran in the Kiro IDE as a sub-agent; visible to Kiro Crew |
-| Hooks | A no-credit check that every spec is placed in an epic | `.kiro/hooks/` | Fired in the Kiro IDE; does not run under Crew (see below) |
+| Hooks | A no-credit check that every spec is placed in an epic | `.kiro/hooks/story-needs-epic.json` | Fired in the Kiro IDE; does not run under Crew (see below) |
+| Hooks | GoodVibes capture and a turn log, both shell commands | `.kiro/hooks/evidence.json` | Built and tested with simulated input; not yet run in Kiro |
+| Evidence reporter | Logs what the property tests catch | `.kiro/scripts/property-reporter.mjs` | Wired into the test run; tested with a deliberate failure |
 | Analyze Requirements | Kiro's built-in review of a requirements document | Kiro IDE | Used on the first story |
 | Kiro Crew | A hosted crew that implements a story's tasks | AWS, launched with `kirocrew cloud launch` | First job started November 13 |
 | MCP | An Animates MCP server for makers | Epic and first story specified | Not built yet |
@@ -94,7 +96,21 @@ What we learned about Crew on the first day:
 - **An old Kiro CLI drops an agent's own prompt.** The machine came with a CLI older than Crew wanted, and Crew warned that the conductor was running without its prompt. This first job tests the plumbing more than the conductor's judgement.
 - **Tool approval is per session.** Trusting the conductor's tools did not extend to its crew member.
 
+### Evening: evidence that collects itself
+
+While the crew worked, Claude built the logging the checkpoint asked for. None of it uses a model call.
+
+- **What the property tests catch.** A Vitest reporter appends a line to `evidence/property-catches.jsonl` whenever a fast-check property fails: the property, the shrunk counterexample, the seed, the commit and the agent that ran the tests.
+- **GoodVibes capture.** A Prompt Submit hook saves each request to a local inbox that git ignores. This is the first half of GoodVibes; the sync that folds requests back into a spec comes later.
+- **A turn log.** A Stop hook records each turn locally.
+- **A usage log.** `npm run kiro:usage` rolls those up into `kiro-usage-log.md`, with counts and names only.
+
+The first time the usage log ran, it told us something we had not measured: of the eleven correctness properties in the foundation design, one has a test that names it. The nine properties of the new story have none yet, which is expected, since the crew is still on its first task group.
+
 ## Open threads
+
+- Run the two evidence hooks in a real Kiro session and confirm what Kiro passes to them.
+- Write tests for the foundation properties that have none.
 
 - Record the result of the crew's first job, and review its pull request against the spec.
 - Update the Kiro CLI on the crew machine and repeat the job, to see the conductor with its prompt.

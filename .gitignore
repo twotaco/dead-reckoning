@@ -7,3 +7,4 @@ cloud-baseline-report.json
 .DS_Store
 supabase/.temp/
 __pycache__/
+.goodvibes/
