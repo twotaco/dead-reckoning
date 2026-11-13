@@ -6,7 +6,7 @@ Read these before reviewing, planning, or changing this project:
 
 - `.kiro/steering/product-vision.md`: product hierarchy, audience, strategy, and decision compass.
 - `.kiro/steering/dead-reckoning-world.md`: world and character canon. Read it for anything touching characters, memory, investigations, Mission Control, stories, or the demo.
-- `.kiro/specs/dead-reckoning/`: the approved `requirements.md`, `design.md`, and `tasks.md`.
+- `.kiro/specs/dead-reckoning/`: the frozen proof-of-concept spec, with the approved `requirements.md`, `design.md`, and `tasks.md` as built to November 13. Do not edit it; open work lives in the epics, and its "Replaced requirements" table says which story now owns a requirement.
 - `docs/epics/`: the epics above the specs. Each spec is a story in an epic; see `docs/epics/README.md`.
 
 The steering documents explain intent. The specs define accepted engineering decisions. If they appear to conflict, surface the conflict instead of silently changing either one.

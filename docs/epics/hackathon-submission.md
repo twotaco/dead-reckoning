@@ -1,0 +1,28 @@
+# Hackathon Submission
+
+Status: proposed
+
+## The epic
+
+Hackathon Submission is for judges who need to understand and verify Dead Reckoning without access to the cottage hardware. They can see one genuine causal run, continuity across days, a persisted read-only case, honest evidence and limitations, and a concise account of how Kiro contributed.
+
+The foundation supplies the working product, Daily Episode pipeline, deployment baseline, and records needed for that proof. This epic turns them into a disciplined release decision and submission package, prioritizing what appears in the video, protects safety or honesty, or enables judge access.
+
+## Not in this epic
+
+- New product capabilities that do not strengthen the judged demonstration.
+- Claims that eligibility, rights, live rules, credentials, publication, or hardware access were automatically verified.
+- Automatic Devpost submission, public posting, or final human approval decisions.
+- Hiding fallbacks, unavailable hardware, uncertain outcomes, or pre-existing work.
+
+## Builds on
+
+- [Foundation](foundation.md): frozen Dead Reckoning Requirements 2.1–10.8, 12.1–15.7, 18.1–18.24, and 21.1–21.9.
+
+## Stories
+
+- Run the complete demonstration and build real history — planned. Exercise the same causal slice with fakes and selected hardware, then capture a later real investigation that visibly uses an earlier memory. [8.4, 8.5]
+- Apply the Release Gate and final checkpoints — planned. Review the first character experience, the complete vertical slice, all tests, and the written gate before optional work or submission. [4, 9, 11.2, 14]
+- Provide judge access — planned. Keep the hosted service available and give judges a read-only Observer path to a persisted genuine Case History without household hardware. [11.5]
+- Produce the Kiro record and evidence export — planned. Connect actual Kiro use to artifacts and outcomes, and export the real observation, character turns, action bounds, outcome, case, memory decisions, continuity, and fallback without private data. [12.2]
+- Finish the submission checklist and future framing — planned. Review every human submission obligation and present Built, Designed for, and Vision honestly in the README and closing video. [12.3, 12.5]

@@ -1,5 +1,9 @@
 # Implementation Plan: Dead Reckoning
 
+> **Frozen on 2026-11-13.** This spec records the Dead Reckoning proof of concept as built to that date, and is the one story in the [Foundation epic](../../../docs/epics/foundation.md). The implementation moved from the gateway and Investigation design described here to a board and Channel design; the dated notes in `tasks.md` say where.
+>
+> Do not edit it. Open work now lives in the epics under `docs/epics/`. A change to anything described here becomes a story in an epic; that story says which requirements it replaces, and the "Replaced requirements" table in `requirements.md` records it. Adding a row to that table is the only edit this spec receives.
+
 ## Overview
 
 This plan implements the approved TypeScript design in fast experiential increments. Work starts with hardware and cloud truth, a minimal forced-RLS tenant foundation, and a small local experience in which seeded Moulder and Scullery respond separately to one fixed or manually supplied Observation through Amazon Bedrock and appear in Mission Control with persisted continuity. The next increments connect one validated real Observation, add browser-independent checkpoint driving, execute one exactly approved bounded physical action, and classify its result from independent post-action evidence.
@@ -38,6 +42,7 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Promote only the selected viable paths into narrow adapter modules. If no pair is viable, keep fake input enabled and record the real-device slice as Incomplete rather than simulating success.
     - _Requirements: 2.5-2.7, 5.5, 5.9, 11.2, 12.1, 12.5_
   - [ ] 1.8 Run the probes on the real devices and tighten what counts as proof
+    - Moved on 2026-11-13 to the Devices and Bodies epic, story "Prove Moulder’s Body on the real path" (`docs/epics/devices-and-bodies.md`).
     - Run `packages/hardware-probes/scripts/roomba_usb_check.py` on the Pi to learn whether the USB port accepts Open Interface commands. Then run Roomba telemetry, the Tapo frame capture, and the supervised bounded command with real configuration, and commit the sanitized manifests. Tasks 1.4 to 1.6 built the probes, but every recorded finding is still `attempted: false`.
     - Require the command check to demonstrate that the robot stopped, using telemetry or direct observation. Disclose a fallback only when Moulder actually asks another Mate's Body to act instead of his own.
     - _Requirements: 2.1-2.4, 2.8, 12.1_
@@ -87,6 +92,7 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - _Requirements: 1.4, 3.6, 3.8, 8.7-8.9, 10.5-10.8_
 
 - [ ] 4. Checkpoint - Ensure the first character experience works
+  - Moved on 2026-11-13 to the Hackathon Submission epic, story "Apply the Release Gate and final checkpoints" (`docs/epics/hackathon-submission.md`).
   - Ensure all tests pass, ask the user if questions arise.
 
 - [x] 5. Connect one validated real Observation source
@@ -134,17 +140,20 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Verify the committed checkpoint prefix and character effects are not duplicated.
     - _Requirements: 10.5, 18.11-18.13, 18.18-18.20_
   - [-] 6.7 Connect one thin real path over HTTP
+    - Moved on 2026-11-13 to the Devices and Bodies epic, story "Prove Moulder’s Body on the real path" (`docs/epics/devices-and-bodies.md`).
     - Checked against the code on 2026-11-13: partly done. The board path delivers real Observations over HTTP. Missing: an explicit fixture flag (the API falls back silently), removal of the in-memory path, and a route that starts an Investigation.
     - Wire the server to PostgreSQL, authentication, Bedrock, and the bounded coordinator, requiring an explicit local flag for fixture mode. Add a runnable gateway process with an HTTP client, gateway token issuance, seeded Provider and capability records, and a route that starts an Investigation from a qualifying Observation.
     - Show the result on the World page from PostgreSQL through Supabase sign-in and ordinary polling, then remove the in-memory path. Target: a real Observation reaches the Mate whose Body captured it and appears in the hosted UI by November 15.
     - Done so far: the hosted Mission Control keeps Mate continuity and every character turn in PostgreSQL (`app.character_turn`), written by the workspace's character agent under RLS. Turns record whether the input was a genuine Observation or typed in Mission Control. The in-memory path remains for local runs without a database.
     - _Requirements: 5.1-5.3, 10.5, 16.1-16.5, 18.1-18.4, 18.19_
   - [-] 6.8 Add Mate conversations and the decision rule
+    - Moved on 2026-11-13 to the Mates and the Channel epic, story "Complete Channel decisions and investigation openings" (`docs/epics/mates-and-the-channel.md`).
     - Checked against the code on 2026-11-13: partly done. `channel-work.ts` runs the capturing Mate first and the Director one turn at a time. Missing: `make_decision` with a cited challenge, image bytes for Mates an image is shared with, interpretation and speculation labels, and an Incomplete state.
     - Run cases inside the Channel from tasks 17.3 and 17.4: the capturing Mate says what it sensed, the Director gives the next turns one message at a time, and `make_decision` runs for the Mate whose Body or Shared Tool would act, requiring a physical proposal to address another Mate's cited challenge when they disagree. Send Visual Evidence as image bytes only to the capturing Mate and to Mates it shares the image with, and label any description of it as interpretation or speculation.
     - Persist bounded retry state so a repeatedly failing model step reaches Incomplete, and let one stuck Investigation not block others during pending-work recovery.
     - _Requirements: 4.14, 5.4, 5.9, 5.11-5.13, 8.10, 18.10, 18.11_
   - [-] 6.9 Develop character voice and a provider-valid schema
+    - Moved on 2026-11-13 to the Mates and the Channel epic, story "Complete character voice validation" (`docs/epics/mates-and-the-channel.md`).
     - Checked against the code on 2026-11-13: partly done. Voice, lens and sample lines are in `packages/application/src/channel.ts`. Missing: temperature on Channel calls, and a smoke check that sends the real schema.
     - Align the seeded profiles and continuity with `.kiro/steering/dead-reckoning-world.md`, including each Mate's worldview and voice. Write profile-driven voice guidance and use a non-zero temperature for narrative turns. Review output by hand against a small fixed set of Observations.
     - Restrict the Bedrock schema to its supported subset, keep the removed constraints in application validation, set a 120-second model timeout, and make the smoke check send the production schema.
@@ -166,17 +175,20 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Never hold a PostgreSQL transaction or row lock while waiting on gateway polling, network delivery, device response, or physical execution; resume uncertain/transmitted commands with observation instead of retransmission.
     - _Requirements: 6.5, 6.6, 7.6, 7.7, 18.14, 18.21_
   - [-] 7.4 Implement the gateway command ledger and selected physical adapter execution
+    - Moved on 2026-11-13 to the Devices and Bodies epic, story "Complete the gateway command ledger and safety proof" (`docs/epics/devices-and-bodies.md`).
     - Checked against the code on 2026-11-13: partly done, nearly complete. The device agent writes a ledger before any device I/O, clamps runs to 10-120 seconds and docks on restart. Missing: the ledger covers the bounded run only, not Find or Send home; the Safe Stop result is not confirmed; result reporting gives up after 20 tries.
     - Persist the command ID and a pre-execution marker before device I/O, and enforce a hard time limit on the action at the gateway.
     - Perform physical-device I/O outside every PostgreSQL transaction, execute a command ID at most once, and spool the sanitized response or uncertainty after the call returns.
     - On restart with a started command and no durable result, attempt one Safe Stop before other work for that device, record the result, and tell the operator to use the physical controls if it is unconfirmed.
     - _Requirements: 6.4-6.6, 6.9, 6.10, 7.1, 7.2, 7.6, 7.7, 18.14, 18.21_
   - [-] 7.5 Add the focused single-execution safety test
+    - Moved on 2026-11-13 to the Devices and Bodies epic, story "Complete the gateway command ledger and safety proof" (`docs/epics/devices-and-bodies.md`).
     - Checked against the code on 2026-11-13: partly done. `device-action.integration.test.ts` covers claimed-once, no approval, busy and wrong board. Missing: concurrent claims, a lost response, restart with Safe Stop, and an unavailable capability.
     - Use a fake device to exercise a concurrent claim, a lost response, and gateway restart with one Safe Stop, plus an Ask action with no approval and an unavailable capability.
     - Prove device I/O occurs at most once per command, with no transaction or row lock held during delayed fake device I/O.
     - _Requirements: 2.5, 6.3, 6.6, 6.9, 18.14, 18.21_
   - [-] 7.6 Implement the minimal approval sheet and action timeline
+    - Moved on 2026-11-13 to the Devices and Bodies epic, story "Complete approvals and mobile alerting" (`docs/epics/devices-and-bodies.md`).
     - Checked against the code on 2026-11-13: partly done. The Channel shows a proposal with what, state, outcome and summary. Missing: Provider, capability status, Permission, parameters, stop condition, expiry, the one-execution limit and the separate stages.
     - Display the requesting Mate, Provider, capability status/limitations, Permission, purpose, parameters, stopping condition, intended result, expiry, one-execution limit, approval status, claim, and blocked/unavailable reason.
     - Keep command transmission, device response, post-action Observation, and outcome as visibly separate stages.
@@ -188,52 +200,63 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Done (2026-11-12): migration 21; mode and hours in the Director form; Heartbeats only inside the hours; the Director asks for actions only when the World acts on its own; unasked, a Body acts at most once per Heartbeat interval. Investigation-era checkpoint transitions are untouched; Channel proposals don't use them.
     - _Requirements: 6.11-6.16_
   - [ ] 7.8 Add the approval alert
+    - Moved on 2026-11-13 to the Devices and Bodies epic, story "Complete approvals and mobile alerting" (`docs/epics/devices-and-bodies.md`).
     - After Waiting For Approval commits, attempt one email or push notification containing only a link to Mission Control. Make the approval sheet usable at phone width.
     - _Requirements: 9.11, 18.23, 18.24_
 
 - [ ] 8. Observe the result and complete the compelling vertical slice
   - [-] 8.1 Implement post-action Observation ingest and the pure outcome classifier
+    - Moved on 2026-11-13 to the Devices and Bodies epic, story "Classify outcomes from post-action evidence" (`docs/epics/devices-and-bodies.md`).
     - Checked against the code on 2026-11-13: partly done. The board judges an outcome from Roomba telemetry and `finish_device_action` stores it. Missing: a pure classifier, a preference for evidence from a different source, and a link from Observations to the Action Record. Find reports `successful` once the command is sent, with no evidence, which Property 7 forbids.
     - Ingest post-action evidence, preferring a different source than the commanded device, through the normalized Observation boundary after network/device calls have completed.
     - Return Successful only for sufficient matching evidence, Failed only for sufficient contradictory evidence, and Inconclusive for missing, stale, ambiguous, or insufficient evidence.
     - _Requirements: 7.1-7.7, 18.14_
   - [ ] 8.2 Add the focused acknowledgment-versus-outcome safety test
+    - Moved on 2026-11-13 to the Devices and Bodies epic, story "Classify outcomes from post-action evidence" (`docs/epics/devices-and-bodies.md`).
     - Generate concise deterministic cases for no transmission, transmission only, acknowledgment only, matching evidence, contradictory evidence, missing evidence, and post-send connectivity loss.
     - Prove transmission or device acknowledgment alone can never produce Successful or Failed.
     - _Requirements: 7.1-7.7_
   - [ ] 8.3 Implement grounded continuity, per-Mate Memory Decisions, and Case History finalization
+    - Moved on 2026-11-13 to the Mates and the Channel epic, story "Grounded memory and continuity" (`docs/epics/mates-and-the-channel.md`).
     - Validate known citations, Mate attribution, allowed Belief/Goal/Relationship changes, prior-Memory influence, uncertainty, and fact/interpretation/speculation labels.
     - Persist exactly one qualitative Memory Decision per participant, create a Memory only for `create_memory`, and atomically finalize completed or incomplete Case History, continuity, Investigation, and checkpoint state in a short transaction.
     - _Requirements: 4.1-4.14, 5.6-5.10, 10.3, 10.6-10.8, 18.5, 18.6, 18.13, 18.17_
   - [ ] 8.4 Wire the fake-backed and selected-hardware vertical-slice runners
+    - Moved on 2026-11-13 to the Hackathon Submission epic, story "Run the complete demonstration and build real history" (`docs/epics/hackathon-submission.md`).
     - Exercise genuine Observation, separate Mate turns, disagreement/decision, the action's Ask or Auto path, one command attempt, result Observation, honest outcome, Case History, both Memory Decisions, and at least one grounded continuity outcome.
     - Preserve the same workflow with deterministic fakes; when selected hardware becomes unavailable, disclose fallback or finalize Incomplete instead of simulating success.
     - _Requirements: 5.1-5.10, 12.1-12.3, 13.1-13.8, 16.15, 18.1-18.9_
   - [ ] 8.5 Run at home and build real history
+    - Moved on 2026-11-13 to the Hackathon Submission epic, story "Run the complete demonstration and build real history" (`docs/epics/hackathon-submission.md`).
     - Keep the gateway running at home so genuine Investigations accumulate, and capture one later Investigation on a separate day that visibly uses a Memory from an earlier one. This cannot be recreated in the final days.
     - _Requirements: 4.5, 9.4, 12.7, 13.3_
 
 - [ ] 9. Checkpoint - Ensure the vertical slice works end to end
+  - Moved on 2026-11-13 to the Hackathon Submission epic, story "Apply the Release Gate and final checkpoints" (`docs/epics/hackathon-submission.md`).
   - Ensure all tests pass, ask the user if questions arise.
 
 - [ ] 10. Harden tenancy, references, media, and safe projections
   - [-] 10.1 Complete the lean schema and same-scope reference constraints needed by the working slice
+    - Moved on 2026-11-13 to the Keeping Worlds Private epic, story "Close database and media privacy constraints" (`docs/epics/keeping-worlds-private.md`).
     - Checked against the code on 2026-11-13: partly done. `media_object`, `embodiment` and `external_source` exist with composite Organization and Environment keys. Missing: a foreign key from media to Observations, and immutability guards.
     - Add evidence/media metadata, embodiments, external-source subtype, remaining ownership columns, immutable factual-record guards, and compact validated Investigation/continuity aggregates only where the working flow uses them.
     - Enforce matching Organization and applicable Environment across Observations, evidence/media, permissions, embodiments, investigations, checkpoints, and actions.
     - _Requirements: 1.1-1.3, 10.3, 17.5-17.9, 17.16-17.18, 19.1-19.6_
   - [-]* 10.2 Extend the focused RLS integration matrix to all implemented tenant tables
+    - Moved on 2026-11-13 to the Keeping Worlds Private epic, story "Complete tenancy and redaction coverage" (`docs/epics/keeping-worlds-private.md`).
     - Checked against the code on 2026-11-13: partly done. Isolation tests cover organization, environment, mate, provider and observation. Missing: media, episodes, the Channel, embodiments, pending work, controllers and actions.
     - Reuse the existing pooled-context test across the completed schema and verify unauthorized reads, writes, ownership changes, deletes, and references fail atomically for all three principal types.
     - Keep this suite focused on database-boundary isolation rather than broad generated application combinations.
     - _Requirements: 17.10-17.17, 17.20-17.24_
   - [-] 10.3 Implement private S3 evidence-media flows with no transaction spanning transfer (moved earlier)
+    - Moved on 2026-11-13 to the Keeping Worlds Private epic, story "Close database and media privacy constraints" (`docs/epics/keeping-worlds-private.md`).
     - Checked against the code on 2026-11-13: partly done. Stills are stored in S3 and served, and no transaction spans the transfer. Missing: the pending-then-finalize flow, presigned transfer, and the unavailable state.
     - Add only the media metadata table this flow needs. This runs before the vertical slice because the Tapo capability cannot be marked Available without evidence upload, and the Mates need the frames.
     - In one short contextual transaction, authorize and create server-keyed pending metadata, then commit before issuing or using a short-lived constrained presigned transfer.
     - After S3 transfer completes outside PostgreSQL, use a new short contextual transaction to verify/finalize metadata; retain explicit unavailable-artifact state and never expose bucket listing, object keys, credentials, or signed URLs in model/public/log projections.
     - _Requirements: 1.4, 9.8, 9.9, 10.3, 16.7, 17.6_
   - [-] 10.4 Implement centralized redacted projections and privacy smoke checks
+    - Moved on 2026-11-13 to the Keeping Worlds Private epic, story "Complete tenancy and redaction coverage" (`docs/epics/keeping-worlds-private.md`).
     - Checked against the code on 2026-11-13: partly done. Redaction and canary tests exist in several places. Missing: one central projection, and coverage of Action Records, Case Histories, logs and exports.
     - Produce safe DTOs for Device Models, Mates, Providers, Observations, Action Records, Case Histories, logs, Bedrock requests, Mission Control, and demo exports.
     - Add canary smoke checks for credentials, private addresses, installation details, secret references, and presigned URLs without creating a broad generated suite.
@@ -241,62 +264,76 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
 
 - [ ] 11. Polish continuity, Mission Control, deployment, and the Release Gate
   - [-] 11.1 Complete the character-centered Mission Control views
+    - Moved on 2026-11-13 to the Mates and the Channel epic, story "Character continuity and case views" (`docs/epics/mates-and-the-channel.md`).
     - Checked against the code on 2026-11-13: partly done. Mate cards, the timeline and Bodies are built. Missing: the active Investigation, prior-Memory influence, the action timeline and the Case History views.
     - Add the Mate cards, Bodies, goals, salient beliefs, relationships, recent Memories, active Investigation, prior-Memory influence, unavailable states, action timeline, and completed/incomplete/routine Case History views.
     - Distinguish fact cards from attributed speech by form and text, not color alone, and restore all views from persisted API projections after restart.
     - _Requirements: 3.7, 3.8, 8.5-8.8, 9.1-9.10, 10.5_
   - [ ] 11.2 Write the Release Gate checklist
+    - Moved on 2026-11-13 to the Hackathon Submission epic, story "Apply the Release Gate and final checkpoints" (`docs/epics/hackathon-submission.md`).
     - Keep a reviewed written checklist rather than executable evaluation: genuine physical Observation, separate Mate participation, approved bounded action, cited Observed Outcome, persisted and restorable Case History, one Memory Decision per Mate, at least one grounded continuity outcome, and two Investigations on separate days.
     - Record the scope test for new work: it must appear in the video, protect physical safety or honesty, or be needed for judge access. Honest `no_memory` decisions remain valid when another meaningful continuity outcome exists.
     - _Requirements: 12.1-12.8_
   - [-] 11.3 Add the ECS Express Mode deployment and managed-service smoke automation
+    - Moved on 2026-11-13 to the Keeping Worlds Private epic, story "Verify deployed recovery and private media" (`docs/epics/keeping-worlds-private.md`).
     - Checked against the code on 2026-11-13: still partly done. `infra/aws/deploy.sh` now wires the Supabase values, so that is no longer remaining. Missing: a budget alert, and deployed-service smoke checks for restart restoration and the media flow.
     - Package Mission Control and the Fastify API as one container in ECR, deployed on ECS Express Mode in `us-east-1` within the existing AWS account under its own IAM deployment role and task role, with resources named and tagged `Project=animates` and a budget alert on that tag. Do not touch faxi's resources. Use non-bypass PostgreSQL runtime credentials and least-privilege workload permissions for Bedrock and the private S3 evidence prefix. Rename the App Runner references in the README, `.env.example`, and cloud-baseline checks.
     - Done: `Dockerfile`, `infra/aws/bootstrap.sh` (bucket, ECR, log group, `animates/web` secret, execution/infrastructure/task roles, cluster), `infra/aws/deploy.sh`, Mission Control served by the API, App Runner references renamed. Remaining: a Supabase project and its values in the `animates/web` secret wired into the service, the budget alert, and the smoke checks below.
     - Verify bounded request behavior, restart restoration, Supabase Auth, contextual transactions, Bedrock validation, and private media flow, with no progress held only in process memory.
     - _Requirements: 10.5, 16.1-16.8, 18.12, 18.18, 18.19_
   - [-] 11.4 Add the final practical browserless restart smoke scenario
+    - Moved on 2026-11-13 to the Keeping Worlds Private epic, story "Verify deployed recovery and private media" (`docs/epics/keeping-worlds-private.md`).
     - Checked against the code on 2026-11-13: partly done. `gateway-restart.integration.test.ts` covers the gateway. Missing: replacing the web service, restoring Memory Decisions and Case History, and the uncertain-command check.
     - Run the working slice with the browser closed, restart the gateway and replace the web/API process at safe boundaries, and verify PostgreSQL restores checkpoints, Mates, continuity, Memory Decisions, and Case History.
     - Verify an uncertain physical command is never repeated and remains Inconclusive until evidence supports another result.
     - _Requirements: 3.6, 5.9, 5.10, 10.5-10.8, 12.2, 18.10-18.22_
   - [ ] 11.5 Provide judge access without household hardware
+    - Moved on 2026-11-13 to the Hackathon Submission epic, story "Provide judge access" (`docs/epics/hackathon-submission.md`).
     - Provide a read-only Observer login to a persisted genuine Case History and keep the hosted service available through January 29, 2027. Document this in the private Devpost instructions.
     - _Requirements: 14.4, 14.5, 14.14_
 
 - [ ] 12. Add lean extensibility and submission evidence support
   - [ ] 12.1 Implement the configured External Source extensibility proof
+    - Moved on 2026-11-13 to the World Management epic, story "External Sources in the registry and Worlds" (`docs/epics/world-management.md`).
     - Add one non-device Provider subtype, explicit read Permission, and example normalized earthquake or fire alert Observation for the Yamanakako cottage through seed/test configuration without a live connector, write method, marketplace, or generic plugin framework.
     - Verify existing Mate IDs, Device Models, Installed Devices, histories, ownership, and Provider-kind distinctions remain unchanged.
     - _Requirements: 11.1-11.6, 16.12-16.14, 19.2, 19.3, 19.9, 19.10, 19.13, 19.14_
   - [ ] 12.2 Implement the Kiro Usage Record and redacted demo-evidence export
+    - Moved on 2026-11-13 to the Hackathon Submission epic, story "Produce the Kiro record and evidence export" (`docs/epics/hackathon-submission.md`).
     - Keep the record as a short Markdown document rather than a schema: each used capability, development activity, artifact/code/test/verification reference, observed effect, claim link, and explored-but-excluded reason.
     - Export reviewable evidence for the real Observation, separate character turns, approval/bounds, command-versus-outcome distinction, Case History, Memory Decisions, meaningful continuity, and disclosed fallback without private data.
     - _Requirements: 13.1-13.8, 13.11, 15.1-15.6_
   - [ ] 12.3 Write the submission checklist
+    - Moved on 2026-11-13 to the Hackathon Submission epic, story "Finish the submission checklist and future framing" (`docs/epics/hackathon-submission.md`).
     - Keep a reviewed written checklist covering the public repository, `.kiro`, license, setup and operating instructions, category and bonus declarations, URL and video duration, third-party names and marks in the video, third-party and pre-existing-work disclosures, access notes, English materials, and a dated live-rules review.
     - Do not claim that publication, rights, eligibility, credentials, live rules, or hardware access were automatically verified.
     - _Requirements: 13.9, 13.10, 14.1-14.13_
   - [-] 12.4 Add the Kiro steering and hooks actually used
+    - Closed on 2026-11-13: superseded by `docs/kiroween-2026/kiro-checkpoint-2026-11-13.md`, which plans how we use Kiro from here.
     - Checked against the code on 2026-11-13: partly done and superseded. Four steering documents and two hook files are in use, and Kiro Crew delivered its first pull request. The hooks that run the database tests and check capability claims are superseded by `docs/kiroween-2026/kiro-checkpoint-2026-11-13.md`, which keeps hooks few and decided against a claim-check hook.
     - Keep the steering documents in use and add agent hooks that run the database-backed tests and check capability claims. Use Kiro Crew where it genuinely helps development, and only claim what was actually used, so the write-up reports real effects.
     - _Requirements: 15.1-15.3, 15.6, 15.7_
   - [ ] 12.6 Show a second World
+    - Moved on 2026-11-13 to the World Management epic, story "Cottage Guardian as a second World" (`docs/epics/world-management.md`).
     - Owner task, configuration only: set up Cottage Guardian as its own World with its own sensors and data, a plain-spoken Mate, and a "keep the house safe" Scenario. Development only fixes anything that stops a configured World from working. Cut this first if time runs short.
     - _Requirements: 19.3, 19.13, 20.1-20.7_
   - [ ] 12.5 Present the future without building it
+    - Moved on 2026-11-13 to the Hackathon Submission epic, story "Finish the submission checklist and future framing" (`docs/epics/hackathon-submission.md`).
     - Add the README table with Built, Designed for, and Vision columns, a one-paragraph audience and problem statement, and one architecture diagram. Plan the closing 15 seconds of the video around more devices, external signals, and characters that move between homes.
     - _Requirements: 11.5, 13.11, 13.12_
 
 - [ ] 13. Add optional post-slice hardening
   - [ ]* 13.1 Add broader continuity, persistence, and checkpoint combination tests
+    - Moved on 2026-11-13 to the Keeping Worlds Private epic, story "Add optional broad release hardening" (`docs/epics/keeping-worlds-private.md`).
     - Expand deterministic/generated coverage for routine and no-change cases, invalid model proposals, commit failures, many participant/citation combinations, web service replacement timing, and restart boundaries.
     - Keep physical hardware and paid model calls out of generated tests.
     - _Requirements: 4.6-4.14, 5.7-5.10, 10.5-10.8, 18.10-18.22_
   - [ ]* 13.2 Add broader UI, adapter-substitution, and accessibility regression tests
+    - Moved on 2026-11-13 to the Keeping Worlds Private epic, story "Add optional broad release hardening" (`docs/epics/keeping-worlds-private.md`).
     - Cover keyboard/focus behavior, reduced motion, grayscale distinction, missing-data combinations, Provider/model adapter substitution, and safe projections across less common states.
     - _Requirements: 1.6-1.8, 3.6-3.8, 8.5-8.9, 9.1-9.10, 16.11-16.14_
   - [ ]* 13.3 Add comprehensive clean-checkout and submission-validator CI
+    - Moved on 2026-11-13 to the Keeping Worlds Private epic, story "Add optional broad release hardening" (`docs/epics/keeping-worlds-private.md`).
     - Run install, migration, build, type-check, full single-run tests, tracked-file checks, secret/private-canary scans, and submission-manifest validation from a clean checkout.
     - Keep actual video recording, publication, Devpost submission, credential entry, rights decisions, and live-rules review as human release activities.
     - _Requirements: 14.3-14.13, 15.2, 15.5_
@@ -325,6 +362,7 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Done on the world's page under My worlds; approved episodes appear on the public Small World page.
     - _Requirements: 21.8_
   - [ ] 15.7 Capture short clips at the gateway
+    - Moved on 2026-11-13 to the Feed Management epic, story "Capture event clips for Daily Episodes" (`docs/epics/feed-management.md`).
     - For a qualifying camera event, record about 10 seconds of video alongside the still and upload it through the media flow.
     - _Requirements: 21.1, 21.3_
 
@@ -339,6 +377,7 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Show the crew, devices, capabilities, connections, and episodes, and the registry of Device Models, read-only, with plain unavailable states.
     - _Requirements: 22.2, 22.3, 22.5-22.7_
   - [ ] 16.4 Serve the platform at animates.world
+    - Moved on 2026-11-13 to the World Management epic, story "Serve Animates at its domain" (`docs/epics/world-management.md`).
     - Point the domain at the ECS Express Mode service with a certificate, once the owner provides DNS access.
     - _Requirements: 22.1_
   - [x] 16.5 Add sign-in and owned worlds
@@ -370,6 +409,7 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Done: migration `1762100000013_channel.sql` (`app.channel_message`, Trigger declarations in the registry), `PgChannelRepository`, routing through an `observation` job queued at ingest, per-Mate turns (`BedrockChannelModel.speak`), and the Channel on the World page with a box for members to speak. Checked live against Bedrock on a local database.
     - _Requirements: 1.7, 3.9-3.11, 3.13, 3.16, 5.3, 5.5, 5.11, 5.13_
   - [-] 17.4 Add the Director, Scenario, and Heartbeat
+    - Moved on 2026-11-13 to the Mates and the Channel epic, story "Complete Channel decisions and investigation openings" (`docs/epics/mates-and-the-channel.md`).
     - After each Channel message, the Director picks who speaks next, if anyone; a named Mate always gets a turn, and a Mate may speak several times in a row. On each Heartbeat, the Director reviews the World against its Scenario and either asks a Mate to do something or lets it pass silently. The worker checks which Worlds' Heartbeats are due. A case (Investigation) opens only when a Mate or the Director decides something needs looking into or acting on.
     - Write the Dead Reckoning Scenario and Heartbeat in the cottage World's configuration, including Moulder's rounds. Add a spending alarm; set no fixed limit on talk until real runs show what to tune.
     - Done: the Director's next-speaker and Heartbeat decisions, `environment.director` (Scenario and Heartbeat) set from the owner's setup page and the cottage World file, `app.enqueue_due_heartbeats()`, and the fuse. Remaining: opening a case from the Channel (with task 6.8) and the spending alarm.
@@ -379,10 +419,12 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Done (2026-11-13): migration 23 (`world_summary`, the `wrap_up` job). This replaces the nightly diary.
     - _Requirements: 4.15_
   - [-] 17.6 One World page for every World
+    - Moved on 2026-11-13 to the World Management epic, story "One page for every World" (`docs/epics/world-management.md`).
     - Checked against the code on 2026-11-13: partly done. The owned World page has Channel, Crew, Episodes and Settings tabs. Missing: the merge into one `/worlds/:id` route; `/dead-reckoning`, `/world` and `/my-worlds/:id` are still separate pages.
     - Merge `/dead-reckoning`, `/world`, and `/my-worlds/:id` into one World page at `/worlds/:id`: the Channel at the center with fact cards and attributed Mate speech, the Mates and devices beside it, members speaking in the Channel, episodes, approvals, and owner setup. `/world` opens the Dead Reckoning World.
     - _Requirements: 8.5-8.7, 9.1, 9.12, 22.2, 22.4, 22.5, 22.8, 22.10_
   - [-] 17.7 One list for devices and Mates
+    - Moved on 2026-11-13 to the Devices and Bodies epic, story "Finish character creation from the device list" (`docs/epics/devices-and-bodies.md`).
     - Checked against the code on 2026-11-13: still partly done. Try it is now live (task 17.9), so the note that it is disabled is out of date. Missing: the AI-drafted Mate name and personality.
     - Replace the separate "Register a device" and "Put a Mate in a device" sections with one list of the World's devices. Each card shows the device's parts and place, its Mate or that it is a Shared Tool, each capability's status and latest reading, and Edit, Give it a character / Edit / Take out, and Remove. Mates without a device sit in a "Waiting for a device" strip.
     - Add editing: a device's name, placement, and parts, and a Mate's name and personality. Replace the parts checkboxes with an "Add a part" search that shows chosen parts as removable chips.
@@ -390,9 +432,11 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Done: `WorldSetup` in `MakerPages.tsx` is one list of device cards with editing, and a "Waiting for a device" list; `PATCH /api/worlds/:id/devices/:deviceId` and `PATCH /api/worlds/:id/mates/:mateId`; migration `1762100000014_device_editing.sql` marks a removed part's capabilities removed, and a part put back starts unverified. Each card has one action row: Try it (disabled until task 17.9), Edit (the device and its Mate's character together), Pause or Resume (`1762100000015_device_pause.sql`), Detach, and Remove. Verified on a fresh local PostgreSQL with `apps/api/scripts/live-owned-world-check.ts`. Remaining: the AI-drafted Mate.
     - _Requirements: 22.2, 22.6, 22.13-22.15_
   - [ ] 17.8 Add External Sources to the registry and Worlds
+    - Moved on 2026-11-13 to the World Management epic, story "External Sources in the registry and Worlds" (`docs/epics/world-management.md`).
     - Let the registry describe External Source types reached as an HTTP API (pushed alerts become cards in the Channel) or an MCP server (a Mate looks something up), and let an owner add one to a World. Builds on task 12.1.
     - _Requirements: 19.2, 19.10, 20.2, 22.12_
   - [-] 17.9 Check now and Try it
+    - Moved on 2026-11-13 to the Devices and Bodies epic, story "Complete Check now and Try it across selected devices" (`docs/epics/devices-and-bodies.md`).
     - Checked against the code on 2026-11-13: partly done. Try it is built end to end for the Roomba through its board (migration 19, the device card, the agent). Missing: Check now and the `device_check` table, and Try it for the smart light and the deck camera.
     - Add `device_check` and `POST /api/worlds/:id/devices/:deviceId/checks`. Check now asks the gateway for a fresh reading; Try it creates an Action Record for the registry's test action, approved by the press for one execution, and runs through tasks 7.3 and 7.4. Show the result on the device card; a pass marks the capability Available with its evidence, and a failure records why.
     - Start with the smart light through Home Assistant, the deck camera's frame, and the Roomba's telemetry, then the Roomba's start-and-stop once task 7.4 is in place. No unlock is ever offered.
@@ -406,6 +450,7 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - Remaining: pair Moulder's real Pi from the device card and confirm what it found; the agent sends readings and stills as Observations and runs approved actions (tasks 6.7, 7.3, 7.4, 17.9).
     - _Requirements: 19.10, 22.9, 22.17_
   - [-] 17.11 Connect Moulder's Roomba 960
+    - Moved on 2026-11-13 to the Devices and Bodies epic, story "Prove Moulder’s Body on the real path" (`docs/epics/devices-and-bodies.md`).
     - Done (2026-11-11): the Roomba 960 (R960060, firmware v2.4.6-3, discovery protocol "3") is on the home Wi-Fi at 192.168.11.50 without the iRobot app or cloud, and answers locally: MQTT over TLS on port 8883 with its robot id `3117440C10925780` as username and client id, reporting its full state (battery, mission phase, firmware). The iRobot app's own setup failed on two routers. `packages/device-agent/roomba_wifi_setup.py` does the setup and records what this robot needed: OpenSSL 3 needs `OP_LEGACY_SERVER_CONNECT` and `SECLEVEL=0`; the Wi-Fi name goes hex-encoded and the password as plain text; one connection at a time. The robot's local login is in `~/.animates/roomba-local.json` (mode 600) on the MacBook, not in git; move it to AWS Secrets Manager when the gateway uses it.
     - Done (2026-11-12): local control works from the MacBook with `packages/device-agent/roomba_control.py` (state, find, start, pause, resume, stop, dock): a QoS 0 PUBLISH to topic `cmd` with `{"command", "time", "initiator": "localApp"}`. Tested: state, start, and dock; find plays a sound only off the dock. A first failed return home (Error 9) was a jammed bumper, now fixed. An Error 15 (internal communication error) was also seen once; watch whether it recurs with our connection.
     - Decided (2026-11-12): the Roomba is part of Moulder's body together with the Pi Zero W riding on it: one device, one Mate. Its Wi-Fi connection is a second way into that same body.
@@ -422,11 +467,13 @@ The plan deliberately avoids holding PostgreSQL transactions or row locks across
     - _Requirements: 19.10, 22.3, 22.17_
 
   - [ ] 17.12 Get the Yamanakako cottage ready for the real launch
+    - Moved on 2026-11-13 to the World Management epic, story "Prepare the cottage World for launch" (`docs/epics/world-management.md`).
     - While the MVP is tested at home in Tokyo, pictures Mates show in the cottage's Channel are public (`/api/world/stills/:id.jpg`), and the Channel and timeline hold test runs, test photos of people at home, and the Mates' guesses about them.
     - Before launch: delete the test stills (S3 `org/<org>/env/<env>/stills/` and their `app.media_object` rows), clear the test Channel, timeline, Observations, Action Records, and unapproved episodes, and reset the Mates' continuity to their seeded profiles; then decide whether public pictures stay public or become members-only, and whether Mates may describe people they see.
     - _Requirements: 19.10, 22.3_
 
 - [ ] 14. Final checkpoint - Ensure all tests pass
+  - Moved on 2026-11-13 to the Hackathon Submission epic, story "Apply the Release Gate and final checkpoints" (`docs/epics/hackathon-submission.md`).
   - Ensure all tests pass, ask the user if questions arise.
 
 ## Notes

@@ -1,5 +1,16 @@
 # Requirements Document
 
+> **Frozen on 2026-11-13.** This spec records the Dead Reckoning proof of concept as built to that date, and is the one story in the [Foundation epic](../../../docs/epics/foundation.md). The implementation moved from the gateway and Investigation design described here to a board and Channel design; the dated notes in `tasks.md` say where.
+>
+> Do not edit it. Open work now lives in the epics under `docs/epics/`. A change to anything described here becomes a story in an epic; that story says which requirements it replaces, and the "Replaced requirements" table in `requirements.md` records it. Adding a row to that table is the only edit this spec receives.
+
+## Replaced requirements
+
+Requirements here that a later story has taken over. The story named in a row is the only place that requirement is now edited. Stories add their own rows; nothing else in this spec changes.
+
+| Requirement | Replaced by | Date |
+|---|---|---|
+
 ## Introduction
 
 Dead Reckoning is a working software experience about a society of persistent AI characters, each of which is one real household device. A character senses and acts only through its own Body; to learn what another device senses, or to get something done that its own Body cannot do, it asks the character that is that device in the World's shared Channel, and they converse, help each other, and disagree. Moulder is a retired iRobot Roomba 960 together with the Raspberry Pi and camera it carries. Scullery is planned to be a Braava, bought once the Roomba is confirmed controllable; until her Body is connected she can converse but cannot sense or act. Deep Focus is the outdoor deck camera. Their shared investigations ground their emerging identities in real events, but the product is broader than an investigation workflow: characters remember experiences, maintain relationships and goals, revise beliefs, and create characterful interpretations of life around them.

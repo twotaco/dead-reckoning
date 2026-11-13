@@ -73,11 +73,17 @@ it builds on.>
 
 - <What is deliberately left out>
 
+## Builds on
+
+- <Frozen spec and the requirement numbers this epic stands on, if any>
+
 ## Stories
 
 - [<Story name>](../../.kiro/specs/<spec-folder>/) — in progress
 - <Story name> — planned
 ```
+
+"Builds on" is optional. Use it when the epic continues work that a frozen spec already describes. It is a pointer for readers, not a story: the epic does not own those requirements.
 
 A one-line announcement headline may open "The epic" when the user wants words for the homepage or launch messaging. It is optional.
 
@@ -89,4 +95,4 @@ A one-line announcement headline may open "The epic" when the user wants words f
 - **No architecture section.** A story's architecture lives in its `design.md`, and product-wide architecture lives in the vision. A cross-cutting architecture change can be an epic of its own.
 - **A story can appear in more than one epic.** Stories are not nested inside epics; each epic links to the specs that deliver it.
 - **Story statuses** are `planned`, `in progress`, `done` and `frozen`. A story gets its link once its spec folder exists.
-- **Frozen stories are history.** Do not edit the spec of a story marked `frozen`. A change to something only a frozen story covers becomes a new story, which notes the requirements it replaces.
+- **Frozen stories are history.** Do not edit the spec of a story marked `frozen`. A change to something only a frozen story covers becomes a new story. That story says which requirements it replaces, and the frozen spec's "Replaced requirements" table records it, so each requirement lives in one place. The `story` skill has the steps.

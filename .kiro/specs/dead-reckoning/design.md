@@ -1,5 +1,9 @@
 # Design Document: Dead Reckoning
 
+> **Frozen on 2026-11-13.** This spec records the Dead Reckoning proof of concept as built to that date, and is the one story in the [Foundation epic](../../../docs/epics/foundation.md). The implementation moved from the gateway and Investigation design described here to a board and Channel design; the dated notes in `tasks.md` say where.
+>
+> Do not edit it. Open work now lives in the epics under `docs/epics/`. A change to anything described here becomes a story in an epic; that story says which requirements it replaces, and the "Replaced requirements" table in `requirements.md` records it. Adding a row to that table is the only edit this spec receives.
+
 ## Overview
 
 Dead Reckoning is the primary experience built on a small reusable Animates core; product intent lives in `.kiro/steering/product-vision.md`. Animates hosts many self-contained Worlds. Everything specific to one World (its devices, Mates, personalities, voices, Scenario, and skin) is configuration, and the platform code contains nothing specific to Dead Reckoning. It uses a small hybrid architecture. One container on Amazon ECS Express Mode hosts the World pages and the application API, plus a small worker that claims pending work from PostgreSQL; no progress is ever held only in process memory, so a replaced container loses nothing. EventBridge Scheduler starts the nightly Daily Episode render. Supabase provides PostgreSQL and browser authentication. Amazon Bedrock supplies character reasoning behind a portable model interface. Private Amazon S3 stores evidence media. One always-on outbound local Environment Gateway per World connects devices that cannot reach Animates themselves, persists a tiny local outbox, submits observations, and executes approved commands.
