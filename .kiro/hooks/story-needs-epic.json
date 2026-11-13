@@ -1,0 +1,16 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Story needs an epic",
+      "description": "When Kiro creates a spec, list any specs that are in no epic and not marked standalone. A shell command, so it uses no credits.",
+      "trigger": "PostFileCreate",
+      "matcher": "\\.kiro/specs/[^/]+/(requirements|bugfix)\\.md$",
+      "action": {
+        "type": "command",
+        "command": "sh .kiro/skills/story/scripts/check-epics.sh"
+      },
+      "timeout": 10
+    }
+  ]
+}
