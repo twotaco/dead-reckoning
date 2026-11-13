@@ -135,14 +135,12 @@ GRANT SELECT ON app.agent_security_event        TO dead_reckoning_runtime;
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- Narrow SECURITY DEFINER introspection view (Task 2.1)
--- Returns the connection row + permission rows only when all three parameters match.
+-- Serves only the caller's own connection. It takes no arguments: the
+-- connection, Organization and World all come from the transaction context,
+-- and the context must be a validated agent_client.
 -- ─────────────────────────────────────────────────────────────────────────────
 
-CREATE OR REPLACE FUNCTION app.agent_connection_introspection_view(
-  p_connection_id   uuid,
-  p_organization_id uuid,
-  p_environment_id  uuid
-)
+CREATE OR REPLACE FUNCTION app.agent_connection_introspection_view()
 RETURNS TABLE (
   connection_id   uuid,
   organization_id uuid,
@@ -152,11 +150,32 @@ RETURNS TABLE (
   permission      text
 )
 LANGUAGE plpgsql
-STABLE
+VOLATILE
 SECURITY DEFINER
 SET search_path = pg_catalog, app
 AS $$
+DECLARE
+  ctx_connection   uuid := app.context_uuid('app.principal_id');
+  ctx_organization uuid := app.context_uuid('app.organization_id');
+  ctx_environment  uuid;
 BEGIN
+  -- Anything but a validated agent_client gets an empty result.
+  IF app.current_principal_type() IS DISTINCT FROM 'agent_client'
+    OR ctx_connection IS NULL
+    OR ctx_organization IS NULL
+  THEN
+    RETURN;
+  END IF;
+
+  BEGIN
+    PERFORM app.validate_runtime_context();
+    ctx_environment :=
+      (pg_catalog.current_setting('app.environment_ids', true)::jsonb ->> 0)::uuid;
+  EXCEPTION
+    WHEN OTHERS THEN
+      RETURN;
+  END;
+
   RETURN QUERY
     SELECT
       ac.id              AS connection_id,
@@ -166,15 +185,15 @@ BEGIN
       ac.name            AS name,
       acp.permission     AS permission
     FROM app.agent_connection AS ac
-    JOIN app.agent_connection_permission AS acp
+    LEFT JOIN app.agent_connection_permission AS acp
       ON acp.connection_id = ac.id
-    WHERE ac.id              = p_connection_id
-      AND ac.organization_id = p_organization_id
-      AND ac.environment_id  = p_environment_id;
+    WHERE ac.id              = ctx_connection
+      AND ac.organization_id = ctx_organization
+      AND ac.environment_id  = ctx_environment;
 END;
 $$;
 
-REVOKE ALL ON FUNCTION app.agent_connection_introspection_view(uuid, uuid, uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION app.agent_connection_introspection_view() FROM PUBLIC;
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- Task 2.2: Extend app.validate_runtime_context() with agent_client branch
@@ -468,7 +487,7 @@ GRANT INSERT ON app.agent_security_event        TO dead_reckoning_runtime;
 GRANT UPDATE ON app.agent_connection  TO dead_reckoning_runtime;
 GRANT UPDATE ON app.agent_credential  TO dead_reckoning_runtime;
 
-GRANT EXECUTE ON FUNCTION app.agent_connection_introspection_view(uuid, uuid, uuid)
+GRANT EXECUTE ON FUNCTION app.agent_connection_introspection_view()
   TO dead_reckoning_runtime;
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -477,7 +496,7 @@ GRANT EXECUTE ON FUNCTION app.agent_connection_introspection_view(uuid, uuid, uu
 
 -- To revert, run the following in a privileged (migration-owner) connection:
 --
--- REVOKE EXECUTE ON FUNCTION app.agent_connection_introspection_view(uuid, uuid, uuid)
+-- REVOKE EXECUTE ON FUNCTION app.agent_connection_introspection_view()
 --   FROM dead_reckoning_runtime;
 -- REVOKE INSERT, UPDATE ON app.agent_connection FROM dead_reckoning_runtime;
 -- REVOKE INSERT ON app.agent_connection_permission FROM dead_reckoning_runtime;
@@ -503,7 +522,7 @@ GRANT EXECUTE ON FUNCTION app.agent_connection_introspection_view(uuid, uuid, uu
 -- ALTER TABLE app.agent_connection_permission DISABLE ROW LEVEL SECURITY;
 -- ALTER TABLE app.agent_connection            DISABLE ROW LEVEL SECURITY;
 --
--- DROP FUNCTION app.agent_connection_introspection_view(uuid, uuid, uuid);
+-- DROP FUNCTION app.agent_connection_introspection_view();
 --
 -- -- Restore previous three-branch validate_runtime_context (from migration 1762100000003):
 -- CREATE OR REPLACE FUNCTION app.validate_runtime_context() ...;

@@ -568,4 +568,209 @@ describePostgres("Agent Connection RLS and validate_runtime_context integration"
       client.release();
     }
   });
+
+  // ── Helpers for the added tests ──────────────────────────────────────────
+  type AnyPrincipal = "agent_client" | "interactive_user" | "background_agent" | "environment_gateway";
+
+  async function setContext(
+    client: PoolClient,
+    principalType: AnyPrincipal,
+    principalId: string,
+    organizationId: string,
+    environmentId: string,
+    operation: string,
+    role = "",
+  ): Promise<void> {
+    await client.query("SET LOCAL ROLE dead_reckoning_runtime");
+    await client.query(
+      `SELECT
+         set_config('app.principal_id',      $1, true),
+         set_config('app.principal_type',    $2, true),
+         set_config('app.organization_id',   $3, true),
+         set_config('app.environment_ids',   $4, true),
+         set_config('app.organization_role', $5, true),
+         set_config('app.operation',         $6, true)`,
+      [principalId, principalType, organizationId, JSON.stringify([environmentId]), role, operation],
+    );
+  }
+
+  const introspect = (query: RuntimeQuery) =>
+    query<{ connection_id: string; name: string; permission: string | null }>(
+      "SELECT connection_id, name, permission FROM app.agent_connection_introspection_view()",
+    ).then((r) => r.rows);
+
+  async function expectNoResidualContext(): Promise<void> {
+    // Fresh checkout from the pool (max 2) must carry no context, and RLS must show nothing.
+    const client = await pool.connect();
+    try {
+      const result = await client.query(`
+        SELECT
+          NULLIF(current_setting('app.principal_id',   true), '') AS principal_id,
+          NULLIF(current_setting('app.principal_type', true), '') AS principal_type,
+          NULLIF(current_setting('app.operation',      true), '') AS operation
+      `);
+      expect(result.rows[0]).toEqual({ principal_id: null, principal_type: null, operation: null });
+      await client.query("BEGIN");
+      await client.query("SET LOCAL ROLE dead_reckoning_runtime");
+      expect((await client.query("SELECT id FROM app.agent_connection")).rows).toEqual([]);
+      expect(await introspect(client.query.bind(client) as RuntimeQuery)).toEqual([]);
+      await client.query("ROLLBACK");
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+      client.release();
+    }
+  }
+
+  const agentSetup = (client: PoolClient) =>
+    establishAgentClientContext(client, ids.connectionActive, ids.organization, ids.environment);
+
+  // ── Introspection function serves only the caller's own connection ───────
+  it("introspection returns the caller's own connection and permissions", async () => {
+    const rows = await runRuntimeTransaction(pool, introspect, agentSetup);
+    expect(rows.map((r) => r.permission).sort()).toEqual(["inspect_registry", "inspect_world_setup"]);
+    expect(new Set(rows.map((r) => r.connection_id))).toEqual(new Set([ids.connectionActive]));
+  });
+
+  it("introspection returns nothing with no context", async () => {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL ROLE dead_reckoning_runtime");
+      expect(await introspect(client.query.bind(client) as RuntimeQuery)).toEqual([]);
+      await client.query("ROLLBACK");
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+      client.release();
+    }
+  });
+
+  it("introspection never shows another agent_client's connection", async () => {
+    const rows = await runRuntimeTransaction(pool, introspect, (client) =>
+      establishAgentClientContext(client, ids.connectionOrg2, ids.organization2, ids.environment2),
+    );
+    expect(rows.map((r) => r.connection_id)).not.toContain(ids.connectionActive);
+  });
+
+  it("introspection returns nothing for an agent_client with a mismatched Organization or World", async () => {
+    const wrongOrg = await runRuntimeTransaction(pool, introspect, (client) =>
+      establishAgentClientContext(client, ids.connectionActive, ids.organization2, ids.environment),
+    );
+    const wrongEnv = await runRuntimeTransaction(pool, introspect, (client) =>
+      establishAgentClientContext(client, ids.connectionActive, ids.organization, ids.environment2),
+    );
+    expect(wrongOrg).toEqual([]);
+    expect(wrongEnv).toEqual([]);
+  });
+
+  it("introspection returns nothing for an interactive_user", async () => {
+    const rows = await runRuntimeTransaction(pool, introspect, (client) =>
+      establishInteractiveContext(client, ids.appUser, ids.organization, ids.environment),
+    );
+    expect(rows).toEqual([]);
+  });
+
+  it("introspection returns nothing for an environment_gateway", async () => {
+    const rows = await runRuntimeTransaction(pool, introspect, (client) =>
+      setContext(client, "environment_gateway", ids.connectionActive, ids.organization, ids.environment, "agent_connection_introspect"),
+    );
+    expect(rows).toEqual([]);
+  });
+
+  it("introspection returns nothing for a background_agent", async () => {
+    const rows = await runRuntimeTransaction(pool, introspect, (client) =>
+      setContext(client, "background_agent", ids.connectionActive, ids.organization, ids.environment, "agent_connection_introspect"),
+    );
+    expect(rows).toEqual([]);
+  });
+
+  // ── Other principals cannot read agent rows ──────────────────────────────
+  const agentTables = [
+    "app.agent_connection",
+    "app.agent_connection_permission",
+    "app.agent_credential",
+    "app.agent_security_event",
+  ];
+
+  const readAllAgentTables = async (query: RuntimeQuery) => {
+    const counts: Record<string, number> = {};
+    for (const table of agentTables) {
+      counts[table] = (await query(`SELECT 1 FROM ${table}`)).rows.length;
+    }
+    return counts;
+  };
+  const allZero = Object.fromEntries(agentTables.map((t) => [t, 0]));
+
+  for (const type of ["background_agent", "environment_gateway"] as const) {
+    it(`${type} in the same Organization reads no agent rows`, async () => {
+      const counts = await runRuntimeTransaction(pool, readAllAgentTables, (client) =>
+        setContext(client, type, ids.connectionActive, ids.organization, ids.environment, "agent_connection_manage"),
+      );
+      expect(counts).toEqual(allZero);
+    });
+
+    it(`${type} from another Organization reads no agent rows`, async () => {
+      const counts = await runRuntimeTransaction(pool, readAllAgentTables, (client) =>
+        setContext(client, type, ids.connectionOrg2, ids.organization2, ids.environment2, "agent_connection_manage"),
+      );
+      expect(counts).toEqual(allZero);
+    });
+  }
+
+  it("interactive_user from another Organization sees no rows of this Organization", async () => {
+    const rows = await runRuntimeTransaction(pool, async (query) =>
+      (await query<{ organization_id: string }>("SELECT organization_id FROM app.agent_connection")).rows,
+      (client) => establishInteractiveContext(client, ids.appUser2, ids.organization2, ids.environment2),
+    );
+    expect(rows.map((r) => r.organization_id)).not.toContain(ids.organization);
+    const other = await runRuntimeTransaction(pool, async (query) => {
+      const counts: Record<string, number> = {};
+      for (const table of agentTables) {
+        counts[table] = (await query(`SELECT 1 FROM ${table} WHERE organization_id = $1`, [ids.organization])).rows.length;
+      }
+      return counts;
+    }, (client) => establishInteractiveContext(client, ids.appUser2, ids.organization2, ids.environment2));
+    expect(other).toEqual(allZero);
+  });
+
+  // ── Pooled connection reuse after every way a transaction can end ────────
+  it("pool reuse: no residual context after rollback", async () => {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await agentSetup(client);
+      await client.query("SELECT id FROM app.agent_connection");
+      await client.query("ROLLBACK");
+    } finally {
+      client.release();
+    }
+    await expectNoResidualContext();
+  });
+
+  it("pool reuse: no residual context after a thrown callback", async () => {
+    await expect(
+      runRuntimeTransaction(pool, async () => { throw new Error("callback failed"); }, agentSetup),
+    ).rejects.toThrow("callback failed");
+    await expectNoResidualContext();
+  });
+
+  it("pool reuse: no residual context after cancellation", async () => {
+    await expect(
+      runRuntimeTransaction(pool, async (query) => {
+        await query("SET LOCAL statement_timeout = '100ms'");
+        await query("SELECT pg_sleep(10)");
+      }, agentSetup),
+    ).rejects.toMatchObject({ code: "57014" });
+    await expectNoResidualContext();
+  });
+
+  it("pool reuse: no residual context after a validation failure", async () => {
+    await expect(
+      runRuntimeTransaction(
+        pool,
+        async (query) => query("SELECT app.validate_runtime_context()"),
+        (client) => establishAgentClientContext(client, ids.connectionActive, ids.organization2, ids.environment),
+      ),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expectNoResidualContext();
+  });
 });
