@@ -251,6 +251,50 @@ describeDatabase("PostgreSQL device actions", () => {
     const replaced = await pool.query("SELECT approval_status FROM app.action_record WHERE id = $1", [first]);
     expect(replaced.rows[0]?.approval_status).toBe("expired");
   });
+
+  it("sends a device home at once, even mid-run and unapproved, and lets nothing else in meanwhile", async () => {
+    for (const id of [ids.robot, ids.shed]) {
+      await pool.query(`
+        INSERT INTO app.provider_capability (organization_id, environment_id, provider_id, name, kind)
+        VALUES ($1, $2, $3, 'local.action.dock', 'physical_action'), ($1, $2, $3, 'local.action.find', 'physical_action')
+      `, [seed.organization, seed.environment, id]);
+    }
+    const tryOn = (providerId: string, capability: string) => runner.run(asOwner("action_approval"), (repositories) =>
+      repositories.deviceActions.tryAction(seed.environment, providerId, capability, {}));
+    const finish = (providerId: string, actionId: string, claimId: string) => runner.run(asBoard(boards.get(providerId)!, "action_result"),
+      (repositories) => repositories.deviceActions.finish(actionId, claimId, { sent: "sent", outcome: "successful", response: {} }));
+
+    // The shed is mid-run (the last test's try, claimed): Find waits, Send home doesn't.
+    await expect(tryOn(ids.shed, "local.action.find")).rejects.toMatchObject({ code: "busy" });
+    const pressed = await tryOn(ids.shed, "local.action.dock");
+    // Pressed twice before the board picked it up: the newer one stands.
+    const home = await tryOn(ids.shed, "local.action.dock");
+    expect(home).not.toBe(pressed);
+    const recall = await claim(ids.shed);
+    expect(recall).toMatchObject({ actionId: home, command: { action: "dock" } });
+    await finish(ids.shed, home, recall!.claimId);
+
+    // A Mate going home needs nobody, even just after acting, and replaces what was waiting.
+    await pool.query("UPDATE app.action_record SET created_at = now() - interval '1 day' WHERE provider_id = $1", [ids.robot]);
+    const message = await runner.run(asAgent, (repositories) => repositories.channel.post({
+      environmentId: seed.environment, senderKind: "mate", senderMateId: ids.mate, senderLabel: "Action test Mate",
+      addresseeMateIds: [], wakeReason: "member", body: "Heading home.", observationIds: [], mediaIds: [],
+    }));
+    const propose = (capability: string) => runner.run(asAgent, (repositories) => repositories.deviceActions.propose(
+      seed.environment, ids.mate, capability, { seconds: 30 }, "Home time.", message.id));
+    const waiting = await propose(RUN);
+    const homeward = await propose("local.action.dock");
+    const rows = await pool.query("SELECT id, approval_status, blocked_reason, approval->>'how' AS how FROM app.action_record WHERE id = ANY($1)",
+      [[waiting, homeward]]);
+    expect(rows.rows.find((row) => row.id === waiting)).toMatchObject({ approval_status: "expired", blocked_reason: "it was sent home instead" });
+    expect(rows.rows.find((row) => row.id === homeward)).toMatchObject({ approval_status: "approved", how: "going home needs nobody" });
+    const claimed = await claim(ids.robot);
+    expect(claimed).toMatchObject({ actionId: homeward, command: { action: "dock" } });
+    await finish(ids.robot, homeward, claimed!.claimId);
+    // Going home doesn't count as acting: the Mate may still propose its next run.
+    const next = await propose(RUN);
+    await runner.run(asOwner("action_approval"), (repositories) => repositories.deviceActions.decide(seed.environment, next, false));
+  });
 });
 
 async function cleanup(pool: Pool): Promise<void> {

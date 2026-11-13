@@ -442,12 +442,13 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
   api.get<{ Params: WorldParams }>("/api/worlds/:environmentId", (request, reply) =>
     send(reply, () => users.getWorld(bearerToken(request), request.params.environmentId)));
 
-  api.patch<{ Params: WorldParams; Body: { name?: unknown; description?: unknown } }>(
+  api.patch<{ Params: WorldParams; Body: { name?: unknown; description?: unknown; timeZone?: unknown } }>(
     "/api/worlds/:environmentId",
     (request, reply) => send(reply, () => users.setup(bearerToken(request), request.params.environmentId, (setup) =>
       setup.updateWorld(request.params.environmentId, {
         name: stringField(request.body?.name),
         description: stringField(request.body?.description),
+        timeZone: stringField(request.body?.timeZone),
       }))),
   );
 

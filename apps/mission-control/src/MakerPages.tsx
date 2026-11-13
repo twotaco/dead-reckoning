@@ -29,6 +29,8 @@ export type MemberWorldView = WorldView & Readonly<{
     heartbeatMinutes: number | null;
     mode?: "setup" | "live";
     hours?: Readonly<{ from: string; to: string }> | null;
+    /** The world's time zone; its hours are in it. */
+    timeZone: string;
   }>;
 }>;
 
@@ -311,12 +313,15 @@ export function modeLine(world: MemberWorldView["world"]): string {
 /** The World's details and how it runs. */
 function WorldSettings({ view, change }: Readonly<{ view: MemberWorldView; change: Change }>) {
   const { smallWorld } = view;
-  const [details, setDetails] = useState({ name: smallWorld.name, description: smallWorld.description });
+  const saved = { name: smallWorld.name, description: smallWorld.description, timeZone: view.world.timeZone };
+  const [details, setDetails] = useState(saved);
+  const [state, save] = useSave(change);
+  const zones = timeZones(details.timeZone);
   return (
     <section aria-label="Settings" className="setup">
       <div className="setup-grid">
         <DirectorSettings view={view} change={change} />
-        <form className="setup-form" onSubmit={(event) => { event.preventDefault(); void change("", "PATCH", details); }}>
+        <form className="setup-form" onSubmit={(event) => { event.preventDefault(); void save("", "PATCH", details); }}>
           <h3>Details</h3>
           <label htmlFor="setup-name">Name</label>
           <input id="setup-name" required maxLength={80} value={details.name}
@@ -324,7 +329,13 @@ function WorldSettings({ view, change }: Readonly<{ view: MemberWorldView; chang
           <label htmlFor="setup-description">What's there</label>
           <textarea id="setup-description" maxLength={500} value={details.description}
             onChange={(event) => setDetails({ ...details, description: event.target.value })} />
-          <button type="submit">Save details</button>
+          <label htmlFor="setup-time-zone">Time zone</label>
+          <select id="setup-time-zone" value={details.timeZone}
+            onChange={(event) => setDetails({ ...details, timeZone: event.target.value })}>
+            {zones.map((zone) => <option key={zone} value={zone}>{zone.replaceAll("_", " ")}</option>)}
+          </select>
+          <p className="muted">Where the world is. Its operating hours and its day for episodes follow this clock.</p>
+          <SaveButton state={state} dirty={JSON.stringify(details) !== JSON.stringify(saved)}>Save details</SaveButton>
         </form>
       </div>
     </section>
@@ -332,6 +343,51 @@ function WorldSettings({ view, change }: Readonly<{ view: MemberWorldView; chang
 }
 
 type Change = (path: string, method: string, body?: unknown) => Promise<boolean>;
+
+type SaveState = "idle" | "saving" | "saved";
+
+/** A form's save: "saving" while it goes, then "saved" for a few seconds. */
+function useSave(change: Change) {
+  const [state, setState] = useState<SaveState>("idle");
+  useEffect(() => {
+    if (state !== "saved") return;
+    const timer = window.setTimeout(() => setState("idle"), 3000);
+    return () => { window.clearTimeout(timer); };
+  }, [state]);
+  const save = async (path: string, method: string, body?: unknown) => {
+    setState("saving");
+    setState(await change(path, method, body) ? "saved" : "idle");
+  };
+  return [state, save] as const;
+}
+
+/** Disabled until something changed; says when it's saving and when it's saved. */
+function SaveButton({ state, dirty, children }: Readonly<{ state: SaveState; dirty: boolean; children: ReactNode }>) {
+  return (
+    <div className="save-row">
+      <button type="submit" disabled={!dirty || state === "saving"} aria-busy={state === "saving"}>
+        {state === "saving" && <span className="spinner" aria-hidden="true" />}
+        {state === "saving" ? "Saving…" : children}
+      </button>
+      <span className="save-note" role="status">{state === "saved" && !dirty ? "Saved ✓" : !dirty && state === "idle" ? "No changes" : ""}</span>
+    </div>
+  );
+}
+
+/** Every IANA time zone the browser knows, with the given one first if it's missing. */
+function timeZones(current: string): readonly string[] {
+  const known = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
+  return known.includes(current) ? known : [current, ...known];
+}
+
+/** The time now in a time zone, as HH:MM. */
+export function clockIn(timeZone: string, now = new Date()): string {
+  try {
+    return new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
+  } catch {
+    return "";
+  }
+}
 
 const SKIN_IDEAS = [
   "A haunted house on a foggy hill",
@@ -525,10 +581,16 @@ function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldView; ch
   const [limited, setLimited] = useState(Boolean(view.world.hours));
   const [from, setFrom] = useState(view.world.hours?.from ?? "08:00");
   const [to, setTo] = useState(view.world.hours?.to ?? "18:00");
+  const [state, save] = useSave(change);
+  const draft = { scenario, heartbeatMinutes: minutes, mode, hours: limited ? { from, to } : null };
+  const saved = { scenario: view.world.scenario, heartbeatMinutes: view.world.heartbeatMinutes,
+    mode: view.world.mode ?? "setup", hours: view.world.hours ? { from: view.world.hours.from, to: view.world.hours.to } : null };
+  const zone = view.world.timeZone;
+  const yours = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return (
     <form className="setup-form" onSubmit={(event) => {
       event.preventDefault();
-      void change("/director", "PUT", { scenario, heartbeatMinutes: minutes, mode, hours: limited ? { from, to } : null });
+      void save("/director", "PUT", draft);
     }}>
       <h3>Director</h3>
       <p className="muted">
@@ -569,11 +631,17 @@ function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldView; ch
           <input id="director-to" type="time" value={to} onChange={(event) => setTo(event.target.value)} />
         </div>
       )}
+      {limited && (
+        <p className="muted">
+          In the world's time zone, {zone.replaceAll("_", " ")}, where it's {clockIn(zone)} now
+          {zone !== yours ? ` (${clockIn(yours)} where you are)` : ""}. Change it under Details.
+        </p>
+      )}
       <p className="muted">
         Heartbeats only happen in these hours, and a live world acts on its own only then. Anything you ask a Mate to do in the
         channel runs right away, in any mode.
       </p>
-      <button type="submit">Save director</button>
+      <SaveButton state={state} dirty={JSON.stringify(draft) !== JSON.stringify(saved)}>Save director</SaveButton>
     </form>
   );
 }
@@ -787,32 +855,51 @@ export function ConnectLine({ command, waiting, reach, onDone }: Readonly<{
 }
 
 /** Actions this site can run from Try it, with what to ask for. */
-const TRYABLE: ReadonlyMap<string, Readonly<{ label: string; ask: string }>> = new Map([
-  ["local.action.bounded-start-stop", { label: "Short run", ask: "Clean for a short while, then go back to the dock." }],
+const TRYABLE: ReadonlyMap<string, Readonly<{ label: string; ask: string; timed?: boolean }>> = new Map([
+  ["local.action.bounded-start-stop", { label: "Short run", ask: "Clean for a short while, then go back to the dock.", timed: true }],
+  ["local.action.find", { label: "Find", ask: "Play its sound so you can find it. A Roomba on its dock stays quiet." }],
+  ["local.action.dock", { label: "Send home", ask: "Stop whatever it's doing and go back to the dock." }],
 ]);
+const SEND_HOME = "local.action.dock";
 
 /** Try it: one bounded action, run once by the device's board. */
-export function TryPanel({ device, capability, change, onDone }: Readonly<{
+export function TryPanel({ device, capabilities, change, onDone }: Readonly<{
   device: Device;
-  capability: Readonly<{ name: string; summary: string }>;
+  capabilities: readonly Readonly<{ name: string; summary: string }>[];
   change: Change;
   onDone: () => void;
 }>) {
   const [seconds, setSeconds] = useState(30);
+  const [chosen, setChosen] = useState(capabilities[0]?.name ?? "");
+  const capability = capabilities.find((item) => item.name === chosen) ?? capabilities[0];
+  if (capability === undefined) return null;
   const known = TRYABLE.get(capability.name);
   return (
     <form className="found-panel" onSubmit={(event) => {
       event.preventDefault();
       void change(`/devices/${device.id}/try`, "POST", { capability: capability.name, seconds }).then((ok) => { if (ok) onDone(); });
     }}>
-      <h5>Try it: {known?.label ?? capability.summary}</h5>
+      <h5>Try it{capabilities.length === 1 ? `: ${known?.label ?? capability.summary}` : ""}</h5>
+      {capabilities.length > 1 && (
+        <div className="try-choices" role="radiogroup" aria-label="Which action">
+          {capabilities.map((item) => (
+            <label key={item.name} className="choice">
+              <input type="radio" name={`try-${device.id}`} checked={item.name === capability.name}
+                onChange={() => setChosen(item.name)} />
+              <span>{TRYABLE.get(item.name)?.label ?? item.summary}</span>
+            </label>
+          ))}
+        </div>
+      )}
       <p>{known?.ask ?? capability.summary}</p>
-      <label className="inline-field">
-        For{" "}
-        <input type="number" min={10} max={120} step={5} value={seconds}
-          onChange={(event) => setSeconds(Number(event.target.value))} aria-label="Seconds" />{" "}
-        seconds (10 to 120), then home.
-      </label>
+      {known?.timed === true && (
+        <label className="inline-field">
+          For{" "}
+          <input type="number" min={10} max={120} step={5} value={seconds}
+            onChange={(event) => setSeconds(Number(event.target.value))} aria-label="Seconds" />{" "}
+          seconds (10 to 120), then home.
+        </label>
+      )}
       <p className="muted">It runs once, as soon as the board picks it up. Make sure the floor around it is clear.</p>
       <div className="found-actions">
         <button type="submit" className="small-button">Start</button>
@@ -974,14 +1061,17 @@ function DeviceCard({ worldId, device, mate, waiting, registry, change }: Readon
   const held = device.board?.held?.since ?? "";
   // A new report, or a different board now waiting for the owner's choice.
   const heard = waitingFor !== null && (reported !== waitingFor.reported || held !== waitingFor.held);
-  // Try it: the device's first action this site knows how to run, and why it can't run right now.
-  const tryable = device.capabilities.find((capability) => capability.kind === "action" && TRYABLE.has(capability.name));
+  // Try it: the device's actions this site knows how to run, and why they can't run right now.
+  const tryables = device.capabilities.filter((capability) => capability.kind === "action" && TRYABLE.has(capability.name));
   const busy = device.lastAction?.state === "waiting" || device.lastAction?.state === "running";
-  const tryBlocked = tryable === undefined ? "Nothing on this device can be tried from here yet."
-    : device.paused ? "Paused: nothing acts through it."
-      : !device.board ? "Connect its board first."
-        : !device.board.online ? "Its board is offline."
-          : busy ? "It's still doing the last one." : null;
+  const unreachable = device.paused ? "Paused: nothing acts through it."
+    : !device.board ? "Connect its board first."
+      : !device.board.online ? "Its board is offline." : null;
+  const tryBlocked = tryables.length === 0 ? "Nothing on this device can be tried from here yet."
+    : unreachable ?? (busy ? "It's still doing the last one. Send home stops it." : null);
+  // Send home works even mid-action: it's how to stop the device.
+  const canGoHome = tryables.some((capability) => capability.name === SEND_HOME);
+  const homeBlocked = unreachable ?? (busy && device.lastAction?.capability === SEND_HOME ? "It's already on its way home." : null);
   // After the board answers with nothing new to confirm, say so instead of closing quietly.
   const [connected, setConnected] = useState(false);
   const refresh = useRef(change);
@@ -1113,8 +1203,8 @@ function DeviceCard({ worldId, device, mate, waiting, registry, change }: Readon
         {device.lastReportedAt === null ? "Has not reported yet." : `Last reported ${formatWhen(device.lastReportedAt)}.`}
       </p>
 
-      {mode === "try" && tryable !== undefined && (
-        <TryPanel device={device} capability={tryable} change={change} onDone={close} />
+      {mode === "try" && tryables.length > 0 && (
+        <TryPanel device={device} capabilities={tryables} change={change} onDone={close} />
       )}
       {device.lastAction && mode !== "try" && <ActionStatus action={device.lastAction} />}
 
@@ -1123,6 +1213,12 @@ function DeviceCard({ worldId, device, mate, waiting, registry, change }: Readon
           onClick={() => setMode("try")}>
           Try it
         </button>
+        {canGoHome && (
+          <button type="button" disabled={homeBlocked !== null} title={homeBlocked ?? "Stop and go back to the dock, now."}
+            onClick={() => { void change(`/devices/${device.id}/try`, "POST", { capability: SEND_HOME }); }}>
+            Send home
+          </button>
+        )}
         <button type="button" onClick={() => setMode("edit")}
           title={mate ? `Change the device and ${mate.name}'s character` : "Change what the device is, its name, and where it is"}>
           Edit
@@ -1155,7 +1251,7 @@ function DeviceCard({ worldId, device, mate, waiting, registry, change }: Readon
           Remove
         </button>
       </div>
-      {tryBlocked !== null && tryable !== undefined && <p className="muted device-note">{tryBlocked}</p>}
+      {tryBlocked !== null && tryables.length > 0 && <p className="muted device-note">{tryBlocked}</p>}
     </li>
   );
 }

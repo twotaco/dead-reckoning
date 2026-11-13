@@ -283,6 +283,8 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
         },
         { name: "local.telemetry.robot-path", kind: "read", summary: "The path of a run, as positions from the dock." },
         { name: "local.action.bounded-start-stop", kind: "physical_action", summary: "Start, then stop after a short bounded time." },
+        { name: "local.action.find", kind: "physical_action", summary: "Play a sound so it can be found (only off the dock)." },
+        { name: "local.action.dock", kind: "physical_action", summary: "Stop and go back to the dock." },
       ],
     }]);
   });

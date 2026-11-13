@@ -132,6 +132,8 @@ export type MemberWorldView = WorldView & Readonly<{
     heartbeatMinutes: number | null;
     mode: WorldMode;
     hours: OperatingHours;
+    /** The World's own time zone (IANA); its operating hours are in it. */
+    timeZone: string;
   }>;
 }>;
 
@@ -246,6 +248,7 @@ export class UserWorldsService {
         heartbeatMinutes: snapshot.environment.heartbeatMinutes,
         mode: snapshot.environment.mode,
         hours: snapshot.environment.hours,
+        timeZone: snapshot.environment.timeZone,
       },
     };
   }

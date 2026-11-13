@@ -418,6 +418,16 @@ textarea, select { font: inherit; }
 .connect-command code { flex: 1; min-width: 0; padding: 0.5rem 0.7rem; overflow-x: auto; white-space: nowrap; background: var(--surface); border: 1px solid var(--rule); font-size: 0.8rem; }
 .found-panel h5 { margin: 0; font-size: 0.95rem; }
 .found-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.save-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.save-row button { display: inline-flex; align-items: center; gap: 0.5rem; }
+.save-row button:disabled { opacity: 0.55; cursor: default; }
+.save-note { color: var(--muted, inherit); font-size: 0.85rem; }
+.spinner { width: 0.9em; height: 0.9em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
+.try-choices { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; }
+.try-choices .choice { display: flex; gap: 0.4rem; align-items: center; }
+.try-choices .choice input { width: auto; }
 .found-list { display: grid; gap: 0.5rem; width: 100%; margin: 0; padding: 0; list-style: none; }
 .found-list li { display: flex; flex-wrap: wrap; gap: 0.25rem 0.9rem; align-items: baseline; padding-bottom: 0.5rem; border-bottom: 1px solid var(--rule); font-size: 0.85rem; }
 .found-list li:last-child { padding-bottom: 0; border-bottom: 0; }

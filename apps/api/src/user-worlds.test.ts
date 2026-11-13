@@ -177,7 +177,7 @@ describe("signed-in makers", () => {
     const { api, contexts } = setupHarness();
     const owned = await api.inject({ method: "GET", url: `/api/worlds/${OWNED}`, headers: auth });
     expect(owned.json().world).toEqual({
-      id: OWNED, role: "administrator", canEdit: true, canSpeak: true, canApprove: true, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null,
+      id: OWNED, role: "administrator", canEdit: true, canSpeak: true, canApprove: true, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null, timeZone: "UTC",
     });
     expect(contexts[0]).toMatchObject({
       principalId: USER, principalType: "interactive_user", organizationRole: "administrator",

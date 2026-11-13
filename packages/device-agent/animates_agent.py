@@ -834,9 +834,10 @@ ACTION_POLL_SECONDS = 5
 class ActionRunner:
     """
     Runs approved actions for this board's device, each at most once. Before
-    any command goes to the device the action is written to a ledger on disk;
-    if the agent restarts mid-action, it sends the device home (a Safe Stop)
-    before anything else and reports that it can't be sure how it went.
+    a run starts it is written to a ledger on disk; if the agent restarts
+    mid-run, it sends the device home (a Safe Stop) before anything else and
+    reports that it can't be sure how it went. Sending it home can cut a run
+    short: the runner keeps checking for that while a run goes on.
     """
 
     def __init__(self, config: dict, watcher):
@@ -846,23 +847,69 @@ class ActionRunner:
     def forever(self) -> None:
         self.recover()
         while True:
-            try:
-                claimed = call(self.config["server"], "POST", "/api/controller/actions/claim", {}, token=self.config["token"]).get("action")
-            except (AgentError, urllib.error.URLError, OSError) as error:
-                if not isinstance(error, AgentError) or error.status != 401:
-                    log(f"Couldn't check for actions: {error}")
-                claimed = None
+            claimed = self.claim()
             if claimed:
                 self.run(claimed)
             time.sleep(ACTION_POLL_SECONDS)
 
+    def claim(self) -> dict | None:
+        try:
+            return call(self.config["server"], "POST", "/api/controller/actions/claim", {}, token=self.config["token"]).get("action")
+        except (AgentError, urllib.error.URLError, OSError) as error:
+            if not isinstance(error, AgentError) or error.status != 401:
+                log(f"Couldn't check for actions: {error}")
+            return None
+
     def run(self, claimed: dict) -> None:
         command = claimed.get("command") or {}
         log(f"Running action {claimed['actionId']}: {command}")
-        if command.get("action") != "bounded-run":
+        action = command.get("action")
+        if action not in ("bounded-run", "find", "dock"):
             return self.finish(claimed, "not_sent", "failed", "This board doesn't know that action.")
         if self.watcher is None or not self.watcher.connected:
             return self.finish(claimed, "not_sent", "failed", "The Roomba wasn't connected, so nothing was sent.")
+        if action == "find":
+            return self.find(claimed)
+        if action == "dock":
+            return self.send_home(claimed)
+        return self.bounded_run(claimed, command)
+
+    def find(self, claimed: dict) -> None:
+        if self.watcher.phase() == "charge":
+            return self.finish(claimed, "not_sent", "failed", "It's on the dock, where a Roomba 960 doesn't play its sound.")
+        self.watcher.send_command("find")
+        time.sleep(3)
+        return self.finish(claimed, "sent", "successful", "It played its sound.")
+
+    def send_home(self, claimed: dict, keep_ledger: bool = False) -> bool:
+        """Sends the Roomba to its dock and reports how that went; True once it's there."""
+        if self.watcher.phase() == "charge":
+            self.finish(claimed, "not_sent", "successful", "It was already on the dock.", keep_ledger)
+            return True
+        self.watcher.asked = None
+        self.watcher.send_command("dock")
+        if self.wait_for(lambda phase: phase == "charge", 240):
+            self.finish(claimed, "sent", "successful", "It went back to the dock.", keep_ledger)
+            return True
+        self.finish(claimed, "sent", "inconclusive",
+                    f"It was sent home, but wasn't on the dock after 4 minutes (it was {self.describe_phase()}).", keep_ledger)
+        return False
+
+    def run_for(self, seconds: int) -> dict | None:
+        """Lets a run go on for its time unless someone sends it home first; returns that request."""
+        end, check_at = time.time() + seconds, time.time() + ACTION_POLL_SECONDS
+        while time.time() < end:
+            if time.time() >= check_at:
+                check_at = time.time() + ACTION_POLL_SECONDS
+                claimed = self.claim()
+                if claimed and (claimed.get("command") or {}).get("action") == "dock":
+                    return claimed
+                if claimed:
+                    self.finish(claimed, "not_sent", "failed", "It was busy with another action.", keep_ledger=True)
+            time.sleep(1)
+        return None
+
+    def bounded_run(self, claimed: dict, command: dict) -> None:
         seconds = max(10, min(120, int(command.get("seconds") or 45)))
         self.write_ledger({"claimed": claimed, "startedAt": iso_now()})
         self.watcher.asked = (f"a {seconds}-second run {claimed.get('mateName') or 'its Mate'} asked for, approved in the Channel"
@@ -874,7 +921,14 @@ class ActionRunner:
             self.watcher.asked = None
             self.watcher.send_command("dock")
             return self.finish(claimed, "sent", "failed", f"It didn't start (it was {self.describe_phase()}), so it was sent home.")
-        time.sleep(seconds)
+        began = time.time()
+        recall = self.run_for(seconds)
+        if recall is not None:
+            ran = int(time.time() - began)
+            docked = self.send_home(recall, keep_ledger=True)
+            return self.finish(claimed, "sent", "successful" if docked else "inconclusive",
+                               f"Started and cleaned for {ran} seconds, then was sent home early"
+                               + ("." if docked else f", and wasn't on the dock after 4 minutes (it was {self.describe_phase()})."))
         self.watcher.send_command("dock")
         docked = self.wait_for(lambda phase: phase == "charge", 240)
         if docked:
@@ -910,7 +964,7 @@ class ActionRunner:
         phase = self.watcher.phase() if self.watcher is not None else None
         return PHASES.get(phase or "", phase or "not answering")
 
-    def finish(self, claimed: dict, sent: str, outcome: str, summary: str) -> None:
+    def finish(self, claimed: dict, sent: str, outcome: str, summary: str, keep_ledger: bool = False) -> None:
         body = {"claimId": claimed["claimId"], "sent": sent, "outcome": outcome, "response": {"summary": summary}}
         for attempt in range(20):
             try:
@@ -923,7 +977,8 @@ class ActionRunner:
             except (urllib.error.URLError, OSError) as error:
                 log(f"Couldn't report the action's result yet: {error}")
                 time.sleep(min(60, 5 * (attempt + 1)))
-        self.clear_ledger()
+        if not keep_ledger:
+            self.clear_ledger()
 
     def read_ledger(self) -> dict | None:
         try:
