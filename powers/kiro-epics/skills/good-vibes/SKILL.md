@@ -1,13 +1,13 @@
 ---
 name: good-vibes
-description: Bring the specs up to date with the small changes made while iterating. Use when the user asks to sync GoodVibes, update the spec from recent changes, catch the requirements up with the code, or is told that requests are waiting to be synced. Also use to set up GoodVibes capture in a project.
+description: Bring the specs up to date with the small changes made while iterating. Use only when the user asks for it, for example to sync GoodVibes, update the specs from recent changes, or catch the requirements up with the code. Also use to set up GoodVibes capture in a project.
 ---
 
 # GoodVibes
 
 Once a spec is built and people can see the result, plans change. They ask for a small change here and another there, and the requirements quietly fall behind. That is a normal way to work, and GoodVibes supports it instead of fighting it.
 
-A code change alone cannot tell a changed requirement from drifted code. The request that led to the change can. GoodVibes captures each request as it is made, and this skill turns the ones that changed what the product does into reviewed spec updates.
+A code change alone cannot tell a changed requirement from drifted code. The request that led to the change can. GoodVibes captures each request in the background as it is made. This skill runs only when the user asks, once their work is finished and ready, and turns the requests that changed what the product does into reviewed spec updates.
 
 The requests live in `.goodvibes/inbox.jsonl`, one JSON object per line with at least `time` and `prompt`, and usually `commit` and `source`. The folder holds raw chat, so it is never committed.
 
@@ -23,7 +23,9 @@ Do this in the current session. Never start a new session or workflow for it.
 
 ### 2. Drop the noise
 
-Set aside, without discussion, requests that cannot change what the product does: approvals and replies such as "yes" or "go ahead", questions that were only answered, requests about this sync or about tooling, and anything later reverted by another request. Count them; you will report the number.
+Set aside requests whose work is not finished. A request is finished once the work it led to is committed. Anything about uncommitted changes, or about a spec that is still being written (untracked, or with uncommitted edits), is work in progress: leave it unsynced and say how many you left, so a later sync picks it up.
+
+Also set aside, without discussion, requests that cannot change what the product does: approvals and replies such as "yes" or "go ahead", questions that were only answered, requests about this sync or about tooling, and anything later reverted by another request. Count them; you will report the number.
 
 ### 3. See what changed
 
@@ -79,7 +81,7 @@ Ask the user to approve all, approve some, or revise. Do not edit any spec befor
 
 ### 8. Mark the sync
 
-Write the time of the newest request you considered, including those set aside or not approved, to `.goodvibes/synced-through`. Report what changed in each spec, what was declined, and how many requests were noise.
+Write to `.goodvibes/synced-through` the time of the newest request you considered, including those set aside as noise or not approved. Stop before the first request left unsynced as work in progress, so it is considered again next time. Report what changed in each spec, what was declined, and how many requests were noise.
 
 ## Set up capture
 
@@ -106,7 +108,7 @@ If the user asks to set up GoodVibes, or `.goodvibes/inbox.jsonl` does not exist
    }
    ```
 
-3. Tell the user that capture starts with the next request, and that `/good-vibes` runs a sync whenever they like.
+3. Tell the user that capture starts with the next request, and that GoodVibes never runs on its own: when a piece of work is finished, they type `/good-vibes` to bring the specs up to date.
 
 ## Rules
 
