@@ -8,19 +8,19 @@ The plan preserves the accepted transport decisions: JSON-only Streamable HTTP a
 
 ## Tasks
 
-- [ ] 1. Establish closed authority and protocol contracts
-  - [ ] 1.1 Pin the MCP dependency and define immutable transport configuration
+- [x] 1. Establish closed authority and protocol contracts
+  - [x] 1.1 Pin the MCP dependency and define immutable transport configuration
     - Add `@modelcontextprotocol/sdk` as an exact production dependency at version `1.32.2`, update the lockfile, and add build/startup checks that reject any other resolved version.
     - Define the canonical `/mcp` resource, supported protocol-version set, JSON-only transport limits, trusted public origin, and request-dispatch factory without adding protocol sessions, SSE, or shared MCP server/transport state.
     - _Requirements: 7.3, 7.4, 7.9, 7.10_
 
-  - [ ] 1.2 Define Agent Client, permission, operation, manifest, and lifecycle types
+  - [x] 1.2 Define Agent Client, permission, operation, manifest, and lifecycle types
     - Add the distinct `agent_client` principal discriminant, exactly-one-World request context, the three connection states, the exact six-value `SetupPermission` union, credential metadata types, lifecycle event types, and Access Manifest DTOs.
     - Define the immutable operation registry separately from grants. Keep all six setup operations `Unavailable` in this story and keep Connection Introspection outside the permission catalog.
     - Add exhaustive fail-closed parsing and startup catalog checks that reject unknown values, duplicates, omissions, additions, wildcard values, and database/application catalog drift.
     - _Requirements: 1.26, 1.27, 3.4, 3.5, 3.11, 3.12, 3.17, 6.10, 6.12, 7.1, 8.16, 8.21_
 
-  - [ ]* 1.3 Add contract tests for the closed catalog and fail-closed types
+  - [x]* 1.3 Add contract tests for the closed catalog and fail-closed types
     - Verify the six permission identifiers occur exactly once, every setup operation is unavailable, Connection Introspection is not a seventh permission, and wildcard or aggregate scope values never add authority.
     - Verify unknown connection state, permission, operation, principal, and World scope values deny rather than fall back, and verify dependency/protocol configuration drift fails startup.
     - _Requirements: 1.3, 3.5, 3.11, 3.12, 6.10, 6.12, 8.16, 8.21_
