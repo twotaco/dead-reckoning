@@ -10,3 +10,8 @@ Read these before reviewing, planning, or changing this project:
 - `docs/epics/`: the epics above the specs. Each spec is a story in an epic; see `docs/epics/README.md`.
 
 The steering documents explain intent. The specs define accepted engineering decisions. If they appear to conflict, surface the conflict instead of silently changing either one.
+
+## Running the tests
+
+- Run `npm run build` before `npm test`. The tests import the workspace packages from their built output, so on a fresh clone they fail to load until the build has run.
+- The database tests run only when `POSTGRES_TEST_DATABASE_URL` is set, and are skipped silently without it. Point it at a throwaway PostgreSQL with the migrations applied, never at production.
