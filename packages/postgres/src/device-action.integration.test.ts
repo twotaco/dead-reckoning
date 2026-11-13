@@ -295,6 +295,23 @@ describeDatabase("PostgreSQL device actions", () => {
     const next = await propose(RUN);
     await runner.run(asOwner("action_approval"), (repositories) => repositories.deviceActions.decide(seed.environment, next, false));
   });
+
+  it("closes an action the board took but never reported, so the device isn't busy forever", async () => {
+    // The shed's run from earlier was taken and never reported, as if the board restarted mid-run.
+    const open = await pool.query<{ id: string }>(
+      "SELECT id FROM app.action_record WHERE provider_id = $1 AND finished_at IS NULL AND command_status = 'claimed'", [ids.shed]);
+    expect(open.rows).toHaveLength(1);
+    const lost = open.rows[0]!.id;
+    // Soon after, the device is still busy.
+    await expect(tryIt(ids.shed)).rejects.toMatchObject({ code: "busy" });
+    // Long past the longest action, the board's next check closes it as inconclusive.
+    await pool.query("UPDATE app.action_record SET claimed_at = now() - interval '16 minutes' WHERE id = $1", [lost]);
+    expect(await claim(ids.shed)).toBeNull();
+    const row = await pool.query("SELECT command_status, outcome, finished_at IS NOT NULL AS finished FROM app.action_record WHERE id = $1", [lost]);
+    expect(row.rows[0]).toEqual({ command_status: "uncertain", outcome: "inconclusive", finished: true });
+    // And the device can act again.
+    await expect(tryIt(ids.shed)).resolves.toEqual(expect.any(String));
+  });
 });
 
 async function cleanup(pool: Pool): Promise<void> {

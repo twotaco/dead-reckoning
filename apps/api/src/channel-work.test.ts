@@ -90,7 +90,7 @@ function harness(options: Readonly<{
       since: async () => options.since ?? [],
       saveContinuity: async (...args: unknown[]) => { continuities.push(args); return true; },
       holdConversation: async () => options.newest ?? "l2",
-      direction: async () => ({ name: "Cottage", description: "A cottage.", scenario: options.scenario ?? "", heartbeatMinutes: 30 }),
+      direction: async () => ({ name: "Cottage", description: "A cottage.", scenario: options.scenario ?? "", heartbeatMinutes: 30, timeZone: "Asia/Tokyo" }),
       stillKey: async (_env: string, mediaIds: readonly string[]) => (mediaIds.length > 0 ? "org/x/still.jpg" : null),
       sharedReadings: async () => [damp],
     },
@@ -342,7 +342,8 @@ describe("the Channel's work", () => {
     const cottage = harness({ scenario: "Moulder does rounds looking for bugs and deer." });
     await cottage.run("heartbeat", {});
     expect(cottage.model.heartbeat.mock.calls[0]![0].readings).toEqual([
-      { source: "Humidity sensor", summary: "reading 86%", at: "2026-11-07T03:00:00.000Z" },
+      // Told in the World's own clock: 03:00 UTC is noon in Tokyo.
+      { source: "Humidity sensor", summary: "reading 86%", at: "Sat 7 Nov 12:00" },
     ]);
     expect([...cottage.posted, ...cottage.queued]).toEqual([]);
 

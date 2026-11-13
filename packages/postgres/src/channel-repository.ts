@@ -86,6 +86,8 @@ export type WorldDirection = Readonly<{
   heartbeatMinutes: number | null;
   /** Live and inside its operating hours: Mates' tested actions run without anyone approving them. */
   actsOnItsOwn: boolean;
+  /** The World's own clock (IANA); times are told in it. */
+  timeZone: string;
 }>;
 
 /** The World's running summary of its Channel, and the last message folded into it. */
@@ -272,7 +274,7 @@ export class PgChannelRepository implements ChannelRepository {
   async direction(environmentId: string): Promise<WorldDirection | null> {
     this.#assertScope(environmentId);
     const result = await this.client.query<Row>(`
-      SELECT name, description, director,
+      SELECT name, description, director, time_zone,
         director->>'mode' = 'live' AND app.director_in_hours(director, time_zone) AS acts_on_its_own
       FROM app.environment WHERE organization_id = $1 AND id = $2
     `, [this.context.organizationId, environmentId]);
@@ -286,6 +288,7 @@ export class PgChannelRepository implements ChannelRepository {
       scenario: typeof director.scenario === "string" ? director.scenario : "",
       heartbeatMinutes: Number.isInteger(minutes) && minutes > 0 ? minutes : null,
       actsOnItsOwn: row.acts_on_its_own === true,
+      timeZone: typeof row.time_zone === "string" && row.time_zone ? row.time_zone : "UTC",
     };
   }
 

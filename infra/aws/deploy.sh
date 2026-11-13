@@ -12,10 +12,11 @@ CLUSTER="animates"
 TAG="$(git rev-parse --short HEAD)$(git diff --quiet HEAD -- . ':!.kiro' || echo "-dirty-$(date +%s)")"
 IMAGE="$REGISTRY/animates-web:$TAG"
 BEDROCK_MODEL_ID="${BEDROCK_MODEL_ID:-global.moonshotai.kimi-k3}"
-# The Mates' voices in the Channel; it must take images, since Mates see their devices' pictures.
-MATE_MODEL_ID="${MATE_MODEL_ID:-qwen.qwen3-vl-235b-a22b}"
-# The Director, who picks who speaks and runs each Heartbeat; Qwen3-Next repeated itself.
-DIRECTOR_MODEL_ID="${DIRECTOR_MODEL_ID:-qwen.qwen3-vl-235b-a22b}"
+# The Mates' voices in the Channel and their reflections; it must take images, since Mates see their
+# devices' pictures. Chosen with apps/api/scripts/scene-test.ts: Qwen3-VL mixed up who was who.
+MATE_MODEL_ID="${MATE_MODEL_ID:-us.anthropic.claude-sonnet-4-6}"
+# The Director, who picks who speaks and runs each Heartbeat, and keeps each World's running summary.
+DIRECTOR_MODEL_ID="${DIRECTOR_MODEL_ID:-us.anthropic.claude-haiku-4-5-20251001-v1:0}"
 # The public workspace the site shows: read by a read-only observer, with the
 # characters running as the workspace's character agent.
 WORKSPACE="${WORKSPACE:-workspaces/yamanakako-cottage.json}"

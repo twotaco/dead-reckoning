@@ -49,6 +49,8 @@ export interface StillReader {
 type Dependencies = Readonly<{
   runner: TenantTransactionRunner;
   model: ChannelModel;
+  /** The current time, in milliseconds; the real clock unless a test plays a scene. */
+  now?: () => number;
   stills?: StillReader;
   log?: (message: string) => void;
 }>;
@@ -57,6 +59,7 @@ type Dependencies = Readonly<{
 export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<PendingWorkKind, WorkHandler>> {
   const { runner, model } = dependencies;
   const log = dependencies.log ?? (() => undefined);
+  const now = dependencies.now ?? Date.now;
 
   return {
     // A new Observation: does it wake anyone, and who?
@@ -97,7 +100,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       // The member's message this turn answers, if any: their asking counts as approving.
       const askedIn = text(job.payload.askedIn) || null;
       const scene = await runner.run(as("character_write"), (repositories) =>
-        loadScene(repositories, job.environmentId, text(job.payload.observationId) || null));
+        loadScene(repositories, job.environmentId, text(job.payload.observationId) || null, now()));
       const mate = scene.crew.find((member) => member.id === mateId);
       if (mate === undefined) return;
 
@@ -121,18 +124,18 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           ...(typeof profile.voice === "string" && profile.voice.trim() ? { voice: profile.voice.trim() } : {}),
           ...(typeof profile.lens === "string" && profile.lens.trim() ? { lens: profile.lens.trim() } : {}),
           ...(strings(profile.sampleLines).length > 0 ? { sampleLines: strings(profile.sampleLines) } : {}),
-          latestReports: (mate.body?.latest ?? []).map((report) => ({ at: report.at, summary: observationSummary(report) })),
+          latestReports: (mate.body?.latest ?? []).map((report) => ({ at: scene.clock(report.at), summary: observationSummary(report) })),
         },
         crew: scene.crew.filter((member) => member.id !== mate.id).map(crewMember),
         // Direction is for the owner to see; to the Mates it is private stage direction.
-        recent: scene.lines.filter((line) => line.kind !== "director"),
+        recent: scene.told.filter((line) => line.kind !== "director"),
         wake: ["trigger", "mention", "member", "heartbeat", "director"].includes(wake) ? wake : "director",
         actsOnItsOwn: scene.actsOnItsOwn,
         ...(job.payload.request ? { request: text(job.payload.request) } : {}),
         ...(job.payload.addressedBy ? { addressedBy: text(job.payload.addressedBy) } : {}),
         ...(sensed === null ? {} : {
           sensed: {
-            id: sensed.id, source: sensed.providerAlias, at: sensed.at, summary: observationSummary(sensed),
+            id: sensed.id, source: sensed.providerAlias, at: scene.clock(sensed.at), summary: observationSummary(sensed),
             ...(image === null ? {} : { image }),
           },
         }),
@@ -188,7 +191,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
     // After a message: who, if anyone, speaks next.
     director_turn: async (job, as) => {
       const chain = Number(job.payload.chain ?? 0);
-      const scene = await runner.run(as("character_write"), (repositories) => loadScene(repositories, job.environmentId, null));
+      const scene = await runner.run(as("character_write"), (repositories) => loadScene(repositories, job.environmentId, null, now()));
       if (scene.crew.length === 0) return;
       // One conversation at a time: if someone spoke since this message, the newer exchange carries on instead.
       const after = text(job.payload.afterMessageId);
@@ -200,7 +203,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         scenario: scene.scenario,
         situation: scene.situation,
         crew: scene.crew.map(crewMember),
-        recent: scene.lines,
+        recent: scene.told,
         actsOnItsOwn: scene.actsOnItsOwn,
         turnsSoFar: chain,
         ...(addressed.length > 0 ? { addressed } : {}),
@@ -224,9 +227,10 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       });
       const said = gathered.lines.filter((line) => line.senderKind !== "director");
       if (said.length < WRAP_UP_MIN_LINES) return;
-      const world = { name: gathered.direction?.name ?? "", description: gathered.direction?.description ?? "" };
+      const clock = worldClock(gathered.direction?.timeZone ?? "UTC");
+      const world = { name: gathered.direction?.name ?? "", description: gathered.direction?.description ?? "", now: clock(new Date(now()).toISOString()) };
       const scenario = gathered.direction?.scenario ?? "";
-      const lines = said.map(toLine);
+      const lines = said.map((line) => ({ ...toLine(line), at: clock(line.createdAt) }));
       const situation = await model.summarize({
         world, scenario, crew: gathered.crew.map((mate) => mate.name), previous: gathered.summary?.summary ?? "", lines,
       });
@@ -244,6 +248,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           mate: {
             name: mate.name,
             identitySummary: typeof profile.identitySummary === "string" ? profile.identitySummary : "",
+            body: mate.body?.alias ?? null,
             traits: strings(profile.personalityTraits),
             ...(typeof profile.voice === "string" ? { voice: profile.voice } : {}),
             ...(typeof profile.lens === "string" ? { lens: profile.lens } : {}),
@@ -266,13 +271,13 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
     // The World's periodic check under its Scenario. Usually nothing happens.
     heartbeat: async (job, as) => {
       const scene = await runner.run(as("character_write"), async (repositories) => ({
-        ...await loadScene(repositories, job.environmentId, null),
+        ...await loadScene(repositories, job.environmentId, null, now()),
         readings: await repositories.channel.sharedReadings(job.environmentId),
       }));
       if (scene.scenario === "" || scene.crew.length === 0) return;
       // A conversation is going on: let it carry on instead of starting another beside it.
       const spoken = scene.lines.filter((line) => line.kind !== "director").at(-1);
-      if (spoken !== undefined && Date.now() - Date.parse(spoken.at) < CONVERSATION_QUIET_MS) {
+      if (spoken !== undefined && now() - Date.parse(spoken.at) < CONVERSATION_QUIET_MS) {
         log(`heartbeat in ${job.environmentId}: a conversation is going on, so it waits`);
         return;
       }
@@ -281,10 +286,10 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         scenario: scene.scenario,
         situation: scene.situation,
         crew: scene.crew.map(crewMember),
-        recent: scene.lines,
+        recent: scene.told,
         actsOnItsOwn: scene.actsOnItsOwn,
         readings: scene.readings.map((reading) => ({
-          source: reading.providerAlias, summary: observationSummary(reading), at: reading.at,
+          source: reading.providerAlias, summary: observationSummary(reading), at: scene.clock(reading.at),
         })),
       });
       const asked = scene.crew.find((member) => member.id === choice.mateId);
@@ -378,20 +383,24 @@ const enqueue = async (
   await repositories.pendingWork.enqueue({ environmentId: job.environmentId, kind, payload, ...(dedupeKey ? { dedupeKey } : {}) });
 };
 
-async function loadScene(repositories: TenantRepositories, environmentId: string, observationId: string | null) {
+async function loadScene(repositories: TenantRepositories, environmentId: string, observationId: string | null, now = Date.now()) {
   const direction = await repositories.channel.direction(environmentId);
   const crew = await repositories.channel.crew(environmentId);
   const recent = await repositories.channel.recent(environmentId, RECENT_LINES);
   const summary = await repositories.channel.summary(environmentId);
   const observation = observationId === null ? null : await repositories.channel.observation(environmentId, observationId);
   const stillKey = observation === null ? null : await repositories.channel.stillKey(environmentId, observation.mediaIds);
+  const clock = worldClock(direction?.timeZone ?? "UTC");
   return {
-    world: { name: direction?.name ?? "", description: direction?.description ?? "" },
+    world: { name: direction?.name ?? "", description: direction?.description ?? "", now: clock(new Date(now).toISOString()) },
+    clock,
     scenario: direction?.scenario ?? "",
     situation: summary?.summary ?? "",
     actsOnItsOwn: direction?.actsOnItsOwn ?? false,
     crew,
+    /** Times in the World's own clock, for the models; `at` stays exact for the code's own checks. */
     lines: recent.map(toLine),
+    told: recent.map((message) => ({ ...toLine(message), at: clock(message.createdAt) })),
     observation,
     stillKey,
   };
@@ -514,4 +523,18 @@ function strings(value: unknown): string[] {
 
 function text(value: unknown): string {
   return typeof value === "string" ? value : "";
+}
+
+/** Tells a time in the World's own clock, e.g. "Sat 14 Nov 06:12". */
+export function worldClock(timeZone: string): (iso: string) => string {
+  let format: Intl.DateTimeFormat;
+  try {
+    format = new Intl.DateTimeFormat("en-GB", { timeZone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  } catch {
+    format = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  }
+  return (iso) => {
+    const time = Date.parse(iso);
+    return Number.isNaN(time) ? iso : format.format(time).replace(",", "");
+  };
 }
