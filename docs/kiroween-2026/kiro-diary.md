@@ -19,7 +19,7 @@ Related: [checkpoint of November 13](kiro-checkpoint-2026-11-13.md), [epic layer
 | Hooks | GoodVibes capture and a turn log, both shell commands | `.kiro/hooks/evidence.json` | Built and tested with simulated input; not yet run in Kiro |
 | Evidence reporter | Logs what the property tests catch | `.kiro/scripts/property-reporter.mjs` | Wired into the test run; tested with a deliberate failure |
 | Analyze Requirements | Kiro's built-in review of a requirements document | Kiro IDE | Used on the first story |
-| Kiro Crew | A hosted crew that implements a story's tasks | AWS, launched with `kirocrew cloud launch` | First job started November 13 |
+| Kiro Crew | A hosted crew that implements a story's tasks | AWS, launched with `kirocrew cloud launch` | First task group delivered as pull request #1 on November 13 |
 | MCP | An Animates MCP server for makers | Epic and first story specified | Not built yet |
 | Powers | Packaging the epic layer and the onboarding guide | Planned | Not started |
 
@@ -87,7 +87,25 @@ Claude then prepared the machine for this project:
 
 **The first job.** In a Crew mode chat on the conductor agent, we asked for task group 1 of `agent-world-permissions` on its own branch, ending in a pull request and no merge. The conductor read the spec, recorded the goal in its work ledger, and wrote a brief for a crew member that carried over every rule, quoted the three tasks with their requirement numbers, and told the crew member to read the existing code conventions first. The crew member started by creating the branch.
 
-The outcome of this job is not recorded yet.
+**The result.** The crew delivered task group 1 as [pull request #1](https://github.com/twotaco/dead-reckoning/pull/1): the MCP dependency pinned to an exact version with a guard against drift, the immutable transport configuration, the Agent Client types with the six-value permission catalog, and contract tests. It worked on its own branch, left `main` alone, ticked its tasks and stopped where it was told to.
+
+It also reported its own doubt. The crew member flagged that its version guard found the dependency through a fixed relative path and might break under a different install layout.
+
+**The review.** Claude reviewed the branch and re-ran everything on the crew machine before the pull request was opened. Four things came out of it:
+
+- **The crew's test run had skipped the database tests.** It reported 345 passing. With the test database connected, 380 run. The tests skip silently without the database address, so the crew had no way to notice.
+- **The linter had not been run.** One unused import failed it.
+- **The version guard was brittle,** as the crew had suspected.
+- **The crew could not open its own pull request.** Its GitHub token lacked that permission.
+
+We sent the first three back to the conductor. The crew fixed them on the same branch in one round, using Node's module resolution for the guard, and reported lint clean and 380 of 380 tests with the database. That round took 5 minutes 27 seconds and 1.67 credits. While fixing lint it also corrected two lint errors that were already on `main`, in files outside its task.
+
+What this showed us about working with a crew:
+
+- **A good brief carries the rules.** The conductor's handoff repeated every constraint, and the crew member kept all of them.
+- **A crew verifies what it is told to verify.** It ran the tests we named and not the linter we did not. The checks have to be written down where every agent reads them.
+- **Silent skips are the dangerous kind.** A test that skips without a database looks the same as a test that passes.
+- **Review is still a human-and-agent job.** The crew's report was accurate about what it did. What it had not done only showed up when someone else ran the checks.
 
 What we learned about Crew on the first day:
 
@@ -95,6 +113,7 @@ What we learned about Crew on the first day:
 - **Crew does not run a project's hooks.** It cannot confirm a checkout is trusted, so only hooks installed on the crew machine itself run. Our evidence hooks will have to live there.
 - **An old Kiro CLI drops an agent's own prompt.** The machine came with a CLI older than Crew wanted, and Crew warned that the conductor was running without its prompt. This first job tests the plumbing more than the conductor's judgement.
 - **Tool approval is per session.** Trusting the conductor's tools did not extend to its crew member.
+- **A crew needs a name.** The machine had no git identity, so the first commits are authored as "EC2 Default User". We set it to "Kiro Crew" afterwards, so its work is labelled in the history.
 
 ### Evening: evidence that collects itself
 
@@ -107,13 +126,61 @@ While the crew worked, Claude built the logging the checkpoint asked for. None o
 
 The first time the usage log ran, it told us something we had not measured: of the eleven correctness properties in the foundation design, one has a test that names it. The nine properties of the new story have none yet, which is expected, since the crew is still on its first task group.
 
+### Evening: Moulder finds the rhino
+
+Moulder's body is a Raspberry Pi Zero W with a camera, wired by USB to a Roomba 960. This was the first time anything drove it. Claude did all of it from the Mac, over SSH to the Pi; Kiro was not involved.
+
+**The instruction, word for word:** "try using the pi on teh camera to navigate the roomba in the room to find the stool that looks like a rhino"
+
+**What happened:**
+
+1. **Survey.** Claude spun the Roomba in place in seven steps of about 47° and took a photo at each. The rhino stool showed up beside the sofa in two of them.
+2. **Aim.** It turned back 70° to put the rhino in the centre of the frame.
+3. **A surprise.** It drove 40 cm "forward" and the rhino got smaller. The camera faces the Roomba's rear.
+4. **Approach.** It reversed 1 m, corrected its aim by 7°, and reversed another 0.9 m, with a photo after each move.
+5. **Stop.** It parked about 0.9 m from the stool, with the rhino filling the frame, instead of bumping it.
+
+![The rhino stool, seen from Moulder's camera at the end of the run](evidence/2026-11-13-moulder-finds-rhino/01-rhino-stool-found.jpg)
+
+What made it possible, found the same evening:
+
+- **The Roomba's micro-USB port is a plain serial port.** It needed no driver on the Mac or the Pi, and it speaks iRobot's Open Interface at 115200 baud.
+- **Each wheel takes its own speed.** That is full steering, which the Roomba's Wi-Fi control does not give.
+- **The wheel encoders are accurate.** Every straight leg landed within 1 cm of the commanded distance, and spins overshot by 1 to 2°.
+- **USB carries data only.** It does not charge the Roomba, and the Roomba does not power the Pi.
+
+What it showed us:
+
+- **Claude was the navigator.** Each step was a photo, a look, and a choice of the next move. Nothing on the Pi recognises a rhino yet.
+- **Reversing is blind to touch.** The bumper and proximity sensors are on the front, so backing toward a target relies on the camera and the cliff sensors.
+- **The camera is loose.** Some survey photos came out tilted.
+
+### Late evening: keeping the crew signed in
+
+Group 2 nearly did not happen. The crew's machine had been signed in with a free Kiro account, which ran low on credits after group 1. What followed took most of the evening, and is worth recording because anyone running a hosted crew will meet some of it.
+
+- **Updating the Kiro CLI to the latest version broke every crew session.** Crew asked for at least 2.33.1, and the update jumped to 3.3.0, which no longer accepts an option Crew passes when it starts an agent. Pinning 2.35.2, the version Crew's own source names, fixed it.
+- **An organization (IAM Identity Center) account would not start sessions.** Every chat failed after 90 seconds waiting for Crew's tool servers. Crew's own issue tracker has the same symptom open. Reading Crew's source let us test the account directly, and the root cause turned out to be simpler: Kiro refused the user outright ("User is not authorized to make this call"), most likely because the seat was pending removal. The 90-second timeout was only how Crew reported it.
+- **What worked:** signing the Kiro CLI on the crew machine in with the same account the Kiro IDE uses, and leaving Crew's own sign-in vault empty so Crew uses the CLI's sign-in. The crew and the IDE now share one credit balance.
+
+What we would tell another team:
+
+- **Test the account before the tool.** One prompt through the Kiro CLI on the machine would have found the real problem hours earlier than debugging Crew did.
+- **Pin versions on a crew machine.** "Update to the latest" is the wrong instruction when two tools have to agree.
+- **We chose Kiro credits over running the crew on Amazon Bedrock,** even though Bedrock is covered by our AWS credits. On Bedrock, Crew hands each turn to a different engine, so the work would no longer be done by Kiro, and our epic layer in `.kiro/` might not apply. Bedrock stays a disclosed fallback if credits run out.
+
 ## Open threads
+
+- Turn Moulder's camera to face the Roomba's front and fix it in place, so it drives toward what it sees with its bumper leading.
+- Move the look-and-move loop onto the platform, so a Mate can do what Claude did by hand.
 
 - Run the two evidence hooks in a real Kiro session and confirm what Kiro passes to them.
 - Write tests for the foundation properties that have none.
 
-- Record the result of the crew's first job, and review its pull request against the spec.
-- Update the Kiro CLI on the crew machine and repeat the job, to see the conductor with its prompt.
+- Decide on pull request #1 and merge it.
+- The Kiro CLI on the crew machine is now updated. Run the next task group to see the conductor working with its own prompt.
+- Add `npm run lint` to the checks in `AGENTS.md`, and make the database tests fail loudly when a crew is expected to run them.
+- Give the crew's GitHub token permission to open pull requests.
 - Install the evidence hooks on the crew machine.
 - Try the epic layer in an empty project, where the agent has no code to research.
 - Give the crew agile roles and a board, once one bot works.
