@@ -10,7 +10,19 @@ export type OrganizationRole = "administrator" | "operator" | "observer";
 export type PrincipalType =
   | "interactive_user"
   | "background_agent"
-  | "environment_gateway";
+  | "environment_gateway"
+  | "agent_client";
+
+/** An Agent Client is scoped to exactly one World. */
+export type AgentClientContext = Readonly<{
+  principalId: string;
+  principalType: "agent_client";
+  organizationId: string;
+  /** Exactly one element: the agent connection's persisted World (environment). */
+  environmentIds: readonly [string];
+  operation: string;
+  organizationRole?: never;
+}>;
 
 export type VerifiedPrincipalContext = Readonly<{
   principalId: string;
@@ -26,6 +38,7 @@ export type VerifiedPrincipalContext = Readonly<{
       principalType: "background_agent" | "environment_gateway";
       organizationRole?: never;
     }>
+  | AgentClientContext
 );
 
 export interface TenantTransactionRunner {
@@ -41,6 +54,7 @@ const principalTypes: ReadonlySet<string> = new Set([
   "interactive_user",
   "background_agent",
   "environment_gateway",
+  "agent_client",
 ]);
 const organizationRoles: ReadonlySet<string> = new Set([
   "administrator",
@@ -85,6 +99,13 @@ export function assertVerifiedPrincipalContext(
     if (!organizationRoles.has(context.organizationRole)) {
       throw new TypeError("an Interactive User must have a valid Organization role");
     }
+  } else if (context.principalType === "agent_client") {
+    if ((context as { organizationRole?: unknown }).organizationRole !== undefined) {
+      throw new TypeError("an Agent Client must not claim an Organization role");
+    }
+    if (context.environmentIds.length !== 1) {
+      throw new TypeError("an Agent Client must have exactly one authorized Environment");
+    }
   } else if ((context as { organizationRole?: unknown }).organizationRole !== undefined) {
     throw new TypeError("service principals must not claim an Organization role");
   }
@@ -114,6 +135,16 @@ function snapshotContext(context: VerifiedPrincipalContext): VerifiedPrincipalCo
       organizationRole: context.organizationRole,
       operation: context.operation,
     });
+  }
+
+  if (context.principalType === "agent_client") {
+    return Object.freeze({
+      principalId: context.principalId,
+      principalType: "agent_client" as const,
+      organizationId: context.organizationId,
+      environmentIds: environmentIds as readonly [string],
+      operation: context.operation,
+    } satisfies AgentClientContext);
   }
 
   return Object.freeze({
