@@ -25,26 +25,26 @@ The plan preserves the accepted transport decisions: JSON-only Streamable HTTP a
     - Verify unknown connection state, permission, operation, principal, and World scope values deny rather than fall back, and verify dependency/protocol configuration drift fails startup.
     - _Requirements: 1.3, 3.5, 3.11, 3.12, 6.10, 6.12, 8.16, 8.21_
 
-- [ ] 2. Add Agent Connection persistence and forced-RLS boundaries
-  - [ ] 2.1 Create the agent authority migration
+- [x] 2. Add Agent Connection persistence and forced-RLS boundaries
+  - [x] 2.1 Create the agent authority migration
     - Add tenant-owned `agent_connection`, `agent_connection_permission`, `agent_credential`, and append-only `agent_security_event` tables using UUIDs, UTC timestamps, non-null Organization and World ownership, composite same-scope references, lifecycle versions, per-connection event sequences, and idempotency keys.
     - Enforce one non-null World per connection, trimmed name length 1–100, only Active/Revoked/Expired states, the closed permission domain, unique grants, unique credential lookup IDs and generations, `/mcp` route binding, and credential lifetime bounds of 1 minute through 30 days.
     - Store only nonrecoverable credential metadata. Enable and force RLS on every new tenant table without broad runtime DML grants.
     - _Requirements: 1.7-1.11, 1.17-1.21, 1.26, 1.27, 2.2, 2.30-2.32, 7.11-7.13, 8.7-8.9, 8.21, 8.22_
 
-  - [ ] 2.2 Extend transaction-local principal context for Agent Clients
+  - [x] 2.2 Extend transaction-local principal context for Agent Clients
     - Extend runtime context parsing and `app.validate_runtime_context()` with an explicit `agent_client` branch requiring the Agent Connection ID, persisted Organization, exactly one persisted World, no Organization Role assertion, and one registered operation.
     - Keep Interactive User, Background Agent, and Environment Gateway meanings unchanged. Reject absent, malformed, stale, mismatched, foreign, substituted, and prior-request Agent Client context.
     - Ensure commit, rollback, callback failure, cancellation, and pool release remove all Agent Client and operation settings before connection reuse.
     - _Requirements: 3.13, 3.17, 3.18, 7.1, 7.4-7.10, 7.14, 7.15_
 
-  - [ ] 2.3 Add least-privilege Agent Client RLS policies and repository entry points
+  - [x] 2.3 Add least-privilege Agent Client RLS policies and repository entry points
     - Add explicit Agent Client policies and a narrow introspection function or view limited to the authenticated connection's own manifest source and grants; do not make credential or Security Event rows directly readable by an Agent Client.
     - Require matching principal ID, Organization, exact World, and operation context for every allowed read, write, and reference. Add no World, registry, setup mutation, approval, Device Check, or physical-action access merely because a permission is granted.
     - Bind Agent repositories only after validated transaction-local context and prevent them from accepting a bare pooled database client.
     - _Requirements: 3.5, 4.6, 4.10, 6.1, 7.7-7.18_
 
-  - [ ]* 2.4 Add migration, forced-RLS, and pooled-context integration tests
+  - [x]* 2.4 Add migration, forced-RLS, and pooled-context integration tests
     - Apply the complete migrations to isolated PostgreSQL and run Agent Client access as the non-owner `dead_reckoning_runtime` role.
     - Verify same-scope introspection works while cross-Organization, cross-World, cross-principal, missing-context, stale-context, and direct-reference attempts return or change nothing.
     - Reuse pooled connections after commit, rollback, thrown callbacks, cancellation, and validation failure and prove that prior request context grants no later access.
