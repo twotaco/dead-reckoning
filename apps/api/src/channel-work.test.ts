@@ -182,7 +182,7 @@ describe("the Channel's work", () => {
     })]);
 
     model.next.mockResolvedValueOnce({ mateId: "deep-focus", request: null });
-    await run("director_turn", { afterMessageId: "msg-1", chain: 1, addressed: ["deep-focus"], addressedBy: "Moulder" });
+    await run("director_turn", { afterMessageId: "l2", chain: 1, addressed: ["deep-focus"], addressedBy: "Moulder" });
     expect(model.next.mock.calls[0]![0].addressed).toEqual(["deep-focus"]);
     expect(queued[1]).toMatchObject({ kind: "mate_turn", payload: { mateId: "deep-focus", wake: "mention", chain: 1, addressedBy: "Moulder" } });
 
@@ -202,13 +202,25 @@ describe("the Channel's work", () => {
   it("shows the Director's direction and wakes the Mate it chose", async () => {
     const { run, model, posted, queued } = harness({ scenario: "Dead Reckoning." });
     model.next.mockResolvedValueOnce({ mateId: "scullery", request: "Ask for the frame." });
-    await run("director_turn", { afterMessageId: "msg-0", chain: 2 });
+    await run("director_turn", { afterMessageId: "l2", chain: 2 });
     expect(posted).toEqual([expect.objectContaining({
       senderKind: "director", senderLabel: "Director", body: "Scullery: Ask for the frame.", addresseeMateIds: ["scullery"],
     })]);
     expect(queued).toEqual([expect.objectContaining({
       kind: "mate_turn", payload: { mateId: "scullery", wake: "director", chain: 2, request: "Ask for the frame." },
     })]);
+  });
+
+  it("keeps one conversation going at a time: an older exchange stops once someone spoke since", async () => {
+    const { run, model, posted, queued } = harness({ scenario: "Dead Reckoning." });
+    await run("director_turn", { afterMessageId: "l1-older", chain: 3 });
+    expect(model.next).not.toHaveBeenCalled();
+    expect(posted).toEqual([]);
+    expect(queued).toEqual([]);
+    // The newest exchange carries on, and the Director knows how long it has run.
+    model.next.mockResolvedValueOnce({ mateId: null, request: null });
+    await run("director_turn", { afterMessageId: "l2", chain: 3 });
+    expect(model.next.mock.calls[0]![0].turnsSoFar).toBe(3);
   });
 
   it("lets an uneventful Heartbeat pass silently, and skips Worlds without a Scenario", async () => {

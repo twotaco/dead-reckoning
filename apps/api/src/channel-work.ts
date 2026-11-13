@@ -27,7 +27,8 @@ import type { WorkHandler } from "./worker.js";
  * anything new happened (a device, a member, or a Heartbeat) is almost
  * certainly two Mates naming each other in a loop, so it stops there.
  */
-export const RUNAWAY_FUSE = 40;
+/** Turns in one exchange before it's stopped, whatever the Director says. */
+export const RUNAWAY_FUSE = 10;
 const RECENT_LINES = 30;
 
 /** Reads a private still so a Mate can look at what its own device captured. */
@@ -169,6 +170,10 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const chain = Number(job.payload.chain ?? 0);
       const scene = await runner.run(as("character_write"), (repositories) => loadScene(repositories, job.environmentId, null));
       if (scene.crew.length === 0) return;
+      // One conversation at a time: if someone spoke since this message, the newer exchange carries on instead.
+      const after = text(job.payload.afterMessageId);
+      const newest = scene.lines.filter((line) => line.kind !== "director").at(-1);
+      if (after !== "" && newest !== undefined && newest.id !== after) return;
       const addressed = Array.isArray(job.payload.addressed) ? job.payload.addressed.map(String) : [];
       const choice = await model.next({
         world: scene.world,
@@ -176,6 +181,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         crew: scene.crew.map(crewMember),
         recent: scene.lines,
         actsOnItsOwn: scene.actsOnItsOwn,
+        turnsSoFar: chain,
         ...(addressed.length > 0 ? { addressed } : {}),
       });
       const answering = choice.mateId !== null && addressed.includes(choice.mateId);
@@ -200,6 +206,8 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           source: reading.providerAlias, summary: observationSummary(reading), at: reading.at,
         })),
       });
+      const asked = scene.crew.find((member) => member.id === choice.mateId);
+      log(`heartbeat in ${job.environmentId}: ${asked === undefined ? "nothing needed doing" : `asked ${asked.name}: ${choice.request ?? "(no request)"}`}`);
       await direct(job, as, choice, "heartbeat", 0, scene.crew);
     },
   };
