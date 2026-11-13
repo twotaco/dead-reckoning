@@ -56,6 +56,7 @@ function harness(options: Readonly<{
   summary?: { summary: string; throughSequence: number } | null;
   since?: Record<string, unknown>[];
   recentAt?: string;
+  actions?: Record<string, unknown>[];
 }> = {}) {
   const posted: Record<string, unknown>[] = [];
   const summaries: unknown[] = [];
@@ -95,6 +96,7 @@ function harness(options: Readonly<{
       sharedReadings: async () => [damp],
     },
     deviceActions: {
+      latest: async () => options.actions ?? [],
       propose: async (...args: unknown[]) => {
         proposed.push(args);
         if (options.refuseProposal) throw new DeviceActionError("busy", "the device already has an action waiting or running");
@@ -274,6 +276,18 @@ describe("the Channel's work", () => {
       feelings: [{ about: "Moulder", summary: "Asks too much." }],
       memories: ["02:14, east rail. Moulder made it a case."],
     });
+  });
+
+  it("tells a Mate when one of its own actions is still waiting for a person, so it doesn't keep asking", async () => {
+    const { run, model } = harness({ actions: [
+      { providerId: "p-roomba", capability: "local.action.bounded-start-stop", approvalStatus: "pending", commandStatus: "not_claimed",
+        finishedAt: null, command: { action: "bounded-run", seconds: 45 } },
+      { providerId: "p-cam", capability: "x", approvalStatus: "approved", commandStatus: "sent", finishedAt: "2026-11-07T01:00:00.000Z", command: null },
+    ] });
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(model.speak.mock.calls[0]![0].myAction).toBe("a 45-second run: waiting for a person to approve it");
+    await run("mate_turn", { mateId: "deep-focus", wake: "member", chain: 0 });
+    expect(model.speak.mock.calls[1]![0].myAction).toBeUndefined();
   });
 
   it("decides who speaks next under the World's conversation hold, so two exchanges can't both carry on", async () => {

@@ -16,6 +16,7 @@ import type {
   ChannelMessageRecord,
   ChannelObservation,
   ClaimedWork,
+  DeviceActionSummary,
   PendingWorkKind,
   TenantRepositories,
   TenantTransactionRunner,
@@ -99,8 +100,10 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const wake = text(job.payload.wake) as MateTurnInput["wake"];
       // The member's message this turn answers, if any: their asking counts as approving.
       const askedIn = text(job.payload.askedIn) || null;
-      const scene = await runner.run(as("character_write"), (repositories) =>
-        loadScene(repositories, job.environmentId, text(job.payload.observationId) || null, now()));
+      const scene = await runner.run(as("character_write"), async (repositories) => ({
+        ...await loadScene(repositories, job.environmentId, text(job.payload.observationId) || null, now()),
+        actions: await repositories.deviceActions.latest(job.environmentId),
+      }));
       const mate = scene.crew.find((member) => member.id === mateId);
       if (mate === undefined) return;
 
@@ -131,6 +134,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         recent: scene.told.filter((line) => line.kind !== "director"),
         wake: ["trigger", "mention", "member", "heartbeat", "director"].includes(wake) ? wake : "director",
         actsOnItsOwn: scene.actsOnItsOwn,
+        ...openAction(scene.actions, mate),
         ...(job.payload.request ? { request: text(job.payload.request) } : {}),
         ...(job.payload.addressedBy ? { addressedBy: text(job.payload.addressedBy) } : {}),
         ...(sensed === null ? {} : {
@@ -433,6 +437,24 @@ function observationSummary(observation: ChannelObservation): string {
 
 function cardText(observation: ChannelObservation, reason: string): string {
   return `${observationSummary(observation)}. ${reason}`.slice(0, 2_000);
+}
+
+/** One of the Mate's own actions that is still waiting for a person or running, told plainly. */
+function openAction(actions: readonly DeviceActionSummary[], mate: ChannelMate): { myAction?: string } {
+  const open = actions.find((action) => action.providerId === mate.body?.providerId && action.finishedAt === null
+    && (action.approvalStatus === "pending" || action.approvalStatus === "approved"));
+  if (open === undefined) return {};
+  const what = proposalWhat(open);
+  return { myAction: open.approvalStatus === "pending" ? `${what}: waiting for a person to approve it`
+    : open.commandStatus === "claimed" ? `${what}: running now` : `${what}: approved, about to start` };
+}
+
+function proposalWhat(action: DeviceActionSummary): string {
+  const seconds = typeof action.command?.seconds === "number" ? action.command.seconds : null;
+  return action.capability === "local.action.bounded-start-stop" && seconds !== null ? `a ${seconds}-second run`
+    : action.capability === "local.action.dock" ? "going back to the dock"
+      : action.capability === "local.action.find" ? "playing its sound"
+        : action.capability;
 }
 
 /** Folds the World's lines in later, once the exchange has had a moment to finish. */

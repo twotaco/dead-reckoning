@@ -8,3 +8,4 @@ cloud-baseline-report.json
 supabase/.temp/
 __pycache__/
 .goodvibes/
+scene-results/

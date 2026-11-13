@@ -16,7 +16,8 @@ BEDROCK_MODEL_ID="${BEDROCK_MODEL_ID:-global.moonshotai.kimi-k3}"
 # devices' pictures. Chosen with apps/api/scripts/scene-test.ts: Qwen3-VL mixed up who was who.
 MATE_MODEL_ID="${MATE_MODEL_ID:-us.anthropic.claude-sonnet-4-6}"
 # The Director, who picks who speaks and runs each Heartbeat, and keeps each World's running summary.
-DIRECTOR_MODEL_ID="${DIRECTOR_MODEL_ID:-us.anthropic.claude-haiku-4-5-20251001-v1:0}"
+# Haiku 4.5 left a member's question unanswered in the house-watching scene; Sonnet didn't.
+DIRECTOR_MODEL_ID="${DIRECTOR_MODEL_ID:-us.anthropic.claude-sonnet-4-6}"
 # The public workspace the site shows: read by a read-only observer, with the
 # characters running as the workspace's character agent.
 WORKSPACE="${WORKSPACE:-workspaces/yamanakako-cottage.json}"
