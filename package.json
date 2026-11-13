@@ -2,6 +2,7 @@
   "name": "dead-reckoning",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -30,6 +31,7 @@
     "probe:host": "npm run probe:host --workspace @dead-reckoning/hardware-probes",
     "test": "vitest --run",
     "kiro:usage": "node .kiro/scripts/usage-summary.mjs",
+    "power:build": "node .kiro/scripts/build-power.mjs",
     "workspace:add-member": "tsx packages/postgres/scripts/add-member.ts",
     "workspace:pair-code": "tsx packages/postgres/scripts/pair-code.ts"
   },

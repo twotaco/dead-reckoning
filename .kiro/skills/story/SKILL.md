@@ -19,7 +19,7 @@ If you were started with the epic and the story already chosen, for example as a
 
 Do this before asking what the feature is, and before any other spec question.
 
-Be quick here. Run `sh .kiro/skills/story/scripts/list-epics.sh`, which lists every epic with its summary in one call. Do not read any other file, list any directory or run any other check before asking.
+Be quick here. Run `scripts/list-epics.sh` from this skill's folder with `sh`, from the project root; it lists every epic with its summary in one call. If you cannot find or run it, read the title and the first paragraph under "The epic" of each file in `docs/epics/` instead. Do not read any other file, list any directory or run any other check before asking.
 
 Then ask the user one question, with these choices:
 
@@ -58,7 +58,7 @@ Set it to `done` when the spec's tasks are complete.
 
 ## Other uses
 
-- **A hook or the user reports specs in no epic.** Run `sh .kiro/skills/story/scripts/check-epics.sh` to list them, then place each one with the user: in an existing epic, in a new epic, or in `docs/epics/standalone.md`.
+- **A hook or the user reports specs in no epic.** Run `scripts/check-epics.sh` from this skill's folder with `sh`, from the project root, to list them, then place each one with the user: in an existing epic, in a new epic, or in `docs/epics/standalone.md`.
 
 ## Rules
 
@@ -67,6 +67,7 @@ Set it to `done` when the spec's tasks are complete.
 - A story can belong to more than one epic. List it in each epic it helps deliver.
 - Offer the epic choice once per spec. If the user picks no epic, do not ask again for that spec.
 - Do not edit the spec of a story marked `frozen`, except to add a row to its "Replaced requirements" table as described below.
+- Product strategy, go-to-market and messaging go in the epic. Keep them out of `requirements.md`.
 
 ## One place for every requirement
 
@@ -77,4 +78,3 @@ A requirement lives in exactly one spec at a time. Work that changes something a
 3. **Record it in the index.** Add one row per replaced requirement to the frozen spec's "Replaced requirements" table: the requirement number, the story that replaces it, and the date. This is the only edit a frozen spec ever receives.
 
 When two stories would replace the same requirement, stop and ask the user which one owns it.
-- Product strategy, go-to-market and messaging go in the epic. Keep them out of `requirements.md`.
