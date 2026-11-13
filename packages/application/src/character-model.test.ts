@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { CharacterTurnInput } from "@dead-reckoning/domain";
 import {
   SEED_MATE_IDS,
   createCharacterTurnInput,
@@ -9,9 +10,8 @@ import {
   observationId,
   organizationId,
   providerId,
-  type CharacterTurnInput,
 } from "@dead-reckoning/domain";
-import { ConverseCommand } from "@aws-sdk/client-bedrock-runtime";
+import type { ConverseCommand } from "@aws-sdk/client-bedrock-runtime";
 import {
   BedrockCharacterModel,
   createBedrockCharacterModelFromEnvironment,

@@ -16,7 +16,6 @@ import {
   type LabeledContent,
   type MateId,
   type MemoryId,
-  type ObservationId,
 } from "@dead-reckoning/domain";
 
 export interface CharacterModel {
