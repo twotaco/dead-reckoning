@@ -88,44 +88,44 @@ The plan preserves the accepted transport decisions: JSON-only Streamable HTTP a
     - Recreate application services and database pools after creation, rotation, expiry, and revocation and verify authority comes only from committed PostgreSQL state.
     - _Requirements: 1.14-1.25, 2.11-2.30, 2.40, 2.41, 5.2-5.10, 7.19, 7.20, 8.12-8.15, 8.18-8.22_
 
-- [ ] 4. Enforce current Effective Authorization in one tenant transaction
-  - [ ] 4.1 Implement exact Authorization header parsing
+- [x] 4. Enforce current Effective Authorization in one tenant transaction
+  - [x] 4.1 Implement exact Authorization header parsing
     - Inspect raw HTTP header entries before framework normalization and accept a credential only from exactly one `Authorization` header containing exactly one case-sensitive `Bearer <credential>` value.
     - Reject absent headers, duplicate raw entries, comma-lists, empty values, extra authentication values, malformed schemes, and overlong tokens before creating an Agent Client Principal.
     - Return the same fixed generic authentication result for all failures without exposing tenant, World, connection, or operation existence and without logging the header value.
     - _Requirements: 2.3-2.7, 2.31, 2.34, 7.2, 7.3_
 
-  - [ ] 4.2 Implement in-transaction credential and current-authority evaluation
+  - [x] 4.2 Implement in-transaction credential and current-authority evaluation
     - In one locked committed snapshot, verify credential digest, route binding, current generation, invalidation, expiry, connection state, exact persisted World, grants, current owner Membership and role, requested operation, equivalent web authority, and current availability.
     - Authorize exactly one operation against exactly one persisted World only when every required input is current and valid. Give caller-supplied owner, Organization, wildcard, all-World, multi-World, substituted, malformed, stale, unknown, and unavailable values no authority.
     - Handle Connection Introspection through the same credential, connection, World, owner-Membership, transaction, and RLS path without requiring a setup permission.
     - _Requirements: 2.8-2.10, 3.1-3.18, 4.6, 4.13, 6.12, 7.4-7.8_
 
-  - [ ] 4.3 Implement the Agent tenant transaction runner and request bookkeeping
+  - [x] 4.3 Implement the Agent tenant transaction runner and request bookkeeping
     - Resolve credential and Effective Authorization before binding repositories, set the local runtime role plus Agent Client principal, Organization, one-element World array, and operation, then invoke context validation before the first tenant-owned query.
     - Execute the registered operation under RLS, update `last_successful_use_at` before reporting success, and persist one non-secret denial event before returning a post-verification denial.
     - Deactivate repositories and clear or discard context on commit, rollback, callback failure, cancellation, and uncertain cleanup; keep browser interaction and unrelated network work outside the transaction.
     - _Requirements: 3.1, 3.5, 3.13-3.17, 7.4-7.10, 7.14, 7.15, 8.5, 8.6_
 
-  - [ ] 4.4 Implement indistinguishable World-scope denial
+  - [x] 4.4 Implement indistinguishable World-scope denial
     - Parse a bounded requested World UUID into fixed bytes, compare it only with the authenticated connection's persisted World using a constant-time comparison, and do not query whether the requested World exists.
     - Persist the same `scope_denied` event shape and serialize one immutable 403 response with identical application-controlled status, headers, length, code, message, and body for inaccessible and nonexistent Worlds.
     - Release the response through the configured monotonic floor and fixed deadline buckets while omitting dynamic timing and protected identifiers.
     - _Requirements: 3.7, 3.9, 8.9, 8.17_
 
-  - [ ]* 4.5 Write the property test for the exact authorization intersection
+  - [x]* 4.5 Write the property test for the exact authorization intersection
     - **Property 3: Effective Authorization is the exact current intersection**
     - Generate credential/header, connection, World, operation, grant, availability, owner Membership/role, principal kind, substitution, and malformed-value cross-products and compare the result with a conjunction oracle.
     - Run at least 100 cases and retain the failing seed using the design's required property comment format.
     - **Validates: Requirements 2.3-2.6, 2.9, 2.34, 3.2-3.6, 3.9-3.12, 3.17, 3.18, 6.10, 6.12, 7.1, 7.2, 7.4-7.8**
 
-  - [ ]* 4.6 Write the property test for indistinguishable World denials
+  - [x]* 4.6 Write the property test for indistinguishable World denials
     - **Property 4: Inaccessible and nonexistent World denials are application-indistinguishable**
     - Generate paired inaccessible and nonexistent valid UUIDs with equal remaining request bytes, a fake monotonic clock and sleeper, and fixed authorization results; compare status, headers, content length, serialized body bytes, denial category, and release deadline exactly.
     - Run at least 100 cases and retain the failing seed using the design's required property comment format.
     - **Validates: Requirements 3.7, 3.9, 8.17**
 
-  - [ ]* 4.7 Add current-authority, timing, and transaction integration tests
+  - [x]* 4.7 Add current-authority, timing, and transaction integration tests
     - Cover owner Membership removal and role downgrade between requests, concurrent revocation and rotation around the authorization linearization point, prior-token rejection, unknown values, unavailable operations, scope substitution, and denial-event persistence failure.
     - Compare matched inaccessible/nonexistent requests over loopback under controlled load for identical application bytes, bucket assignment, and predeclared distribution tolerance; calibrate the floor above measured local p99 and record only aggregate over-floor metrics.
     - Verify last-success persistence and denial-event persistence complete before their corresponding responses and that no denied operation handler runs.
