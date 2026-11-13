@@ -50,39 +50,39 @@ The plan preserves the accepted transport decisions: JSON-only Streamable HTTP a
     - Reuse pooled connections after commit, rollback, thrown callbacks, cancellation, and validation failure and prove that prior request context grants no later access.
     - _Requirements: 7.1-7.15, 7.18_
 
-- [ ] 3. Implement direct connection creation and credential lifecycle
-  - [ ] 3.1 Implement opaque credential generation and verification primitives
+- [x] 3. Implement direct connection creation and credential lifecycle
+  - [x] 3.1 Implement opaque credential generation and verification primitives
     - Generate a versioned bearer credential with a random non-secret lookup identifier and at least 32 cryptographically random secret bytes. Persist only the lookup identifier, generation, issue/expiry times, `/mcp` route binding, invalidation time, and fixed-length server-peppered keyed digest.
     - Bound token parsing before cryptographic work, execute the same fixed-length digest comparison path for unknown lookup identifiers, compare digests in constant time, and fail closed when the application pepper is absent.
     - Keep raw credentials out of return types except the one-use request-local holder consumed by successful creation or rotation responses.
     - _Requirements: 1.16, 1.20, 2.2, 2.7-2.10, 2.30-2.34_
 
-  - [ ] 3.2 Implement direct atomic Active connection creation and one-time delivery
+  - [x] 3.2 Implement direct atomic Active connection creation and one-time delivery
     - Build an Interactive User service that derives owner and Organization from the authenticated session, trims and validates the agent name, accepts exactly one owned World, validates a non-empty subset of the six permissions, validates expiry against the server clock, and rechecks current Administrator Membership inside the creation transaction.
     - In that transaction, create exactly one Active connection, the exact confirmed grants, one credential metadata row, one connection-created event, and one connection-activated event with consecutive sequence numbers. Roll back every record and reveal no credential on validation, authority, or write failure.
     - Use a unique setup submission identifier for idempotency. After commit, allow only the original handler to consume the request-local raw credential; retries and later reads return committed metadata without the secret and direct the maker to rotate if delivery was lost.
     - Apply no-store response headers, clear the request-local holder after serialization attempt, and provide no recovery, redisplay, or reissue path for a lost raw credential.
     - _Requirements: 1.6-1.27, 2.24-2.30, 2.33, 2.40, 8.1, 8.12_
 
-  - [ ] 3.3 Implement atomic rotation, expiry finalization, and revocation
+  - [x] 3.3 Implement atomic rotation, expiry finalization, and revocation
     - Recheck current Administrator Membership inside rotation, lock the Active connection, generate replacement metadata, invalidate every prior generation, update expiry, preserve connection identity/scope/grants and `last_successful_use_at`, and append exactly one rotation event in one transaction.
     - Reveal the replacement credential only from the original successful post-commit response. On pre-commit failure preserve the prior credential and expiry, persist no replacement metadata or event, and reveal no replacement; on response loss keep the committed replacement authoritative and require a fresh rotation.
     - At `now >= expires_at`, deny the credential even before idempotent expiry finalization succeeds. Revoke by atomically setting the absorbing Revoked state, invalidating every generation, and appending one revocation event without requiring the credential; reject later rotation and create a new connection ID for reconnection.
     - _Requirements: 2.10-2.29, 2.41, 5.2-5.10, 8.2-8.4, 8.13-8.15, 8.20, 8.22_
 
-  - [ ]* 3.4 Write the property test for normalized connection creation
+  - [x]* 3.4 Write the property test for normalized connection creation
     - **Property 1: Connection setup normalizes to one explicit authority boundary**
     - Generate names, ownership and Membership graphs, World selections, expiry values, permission arrays, and invalid commands; compare with the validity oracle and require no partial authority or credential output from invalid input.
     - Run at least 100 cases and retain the failing seed using the design's required property comment format.
     - **Validates: Requirements 1.6-1.11, 1.19, 1.23, 1.26, 1.27**
 
-  - [ ]* 3.5 Write the property test for finite and monotonic credential lifecycle
+  - [x]* 3.5 Write the property test for finite and monotonic credential lifecycle
     - **Property 2: Credential lifecycle and one-time delivery are finite, atomic, and monotonic**
     - Generate create, delivery, retry, reload, successful use, time advance, rotation, revocation, and injected pre-commit failure sequences against a small reference model, including expiry equality, prior-generation rejection, response loss, last-use preservation, and absorbing revocation.
     - Run at least 100 cases and retain the failing seed using the design's required property comment format.
     - **Validates: Requirements 1.16, 1.17, 2.2, 2.10, 2.11, 2.14, 2.16, 2.19, 2.21, 2.23-2.26, 2.31, 2.32, 2.40, 2.41, 5.4-5.6**
 
-  - [ ]* 3.6 Add lifecycle transaction, one-time-response, and restart integration tests
+  - [x]* 3.6 Add lifecycle transaction, one-time-response, and restart integration tests
     - Inject failure at each creation, grant, credential, event, rotation, revocation, and expiry-finalization write and verify the required all-or-nothing result under the runtime role.
     - Cover idempotent setup and rotation retries, one-time post-commit display, simulated lost responses, inability to recover a raw token, old-token rejection after rotation, unchanged last-use on rotation, repeated revocation, revoked rotation rejection, and new-ID reconnection.
     - Recreate application services and database pools after creation, rotation, expiry, and revocation and verify authority comes only from committed PostgreSQL state.
