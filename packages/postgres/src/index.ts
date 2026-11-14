@@ -150,3 +150,60 @@ export {
   type DeviceActionSummary,
   type DeviceCommand,
 } from "./device-action-repository.js";
+
+export {
+  AGENT_CONNECTION_OPERATION,
+  AgentConnectionError,
+  AgentConnectionService,
+  MAX_CREDENTIAL_LIFETIME_MS,
+  MIN_CREDENTIAL_LIFETIME_MS,
+  credentialExpiryIsValid,
+  validateAgentName,
+  validatePermissions,
+  type AgentConnectionFailureCode,
+  type AgentConnectionField,
+  type AgentConnectionServiceOptions,
+  type AgentSession,
+  type ConnectionTarget,
+  type CreateAgentConnectionInput,
+  type CredentialDelivery,
+  type RotateCredentialInput,
+} from "./agent-connection-service.js";
+
+export type {
+  AgentConnectionMetadata,
+  AgentConnectionRepository,
+} from "./agent-connection-repository.js";
+
+export {
+  AgentRequestCancelledError,
+  AgentTenantTransactionRunner,
+  defaultAgentOperationRules,
+  evaluateAgentAuthorization,
+  parseRequestedWorld,
+  requestedWorldMatches,
+  type AgentAuthoritySnapshot,
+  type AgentDecision,
+  type AgentDecisionInput,
+  type AgentDenialCategory,
+  type AgentOperationRule,
+  type AgentRequest,
+  type AgentRunResult,
+  type AgentTenantTransactionRunnerOptions,
+  type EffectiveAgentAuthorization,
+  type RequestedWorld,
+} from "./agent-tenant-transaction-runner.js";
+
+export {
+  CREDENTIAL_MAX_LENGTH,
+  CREDENTIAL_ROUTE_BINDING,
+  CredentialPepperError,
+  OneTimeCredential,
+  createCredentialPepper,
+  generateCredential,
+  parseCredential,
+  verifyCredentialDigest,
+  type CredentialPepper,
+  type GeneratedCredential,
+  type ParsedCredential,
+} from "./agent-credential.js";

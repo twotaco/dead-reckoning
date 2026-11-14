@@ -25,107 +25,107 @@ The plan preserves the accepted transport decisions: JSON-only Streamable HTTP a
     - Verify unknown connection state, permission, operation, principal, and World scope values deny rather than fall back, and verify dependency/protocol configuration drift fails startup.
     - _Requirements: 1.3, 3.5, 3.11, 3.12, 6.10, 6.12, 8.16, 8.21_
 
-- [ ] 2. Add Agent Connection persistence and forced-RLS boundaries
-  - [ ] 2.1 Create the agent authority migration
+- [x] 2. Add Agent Connection persistence and forced-RLS boundaries
+  - [x] 2.1 Create the agent authority migration
     - Add tenant-owned `agent_connection`, `agent_connection_permission`, `agent_credential`, and append-only `agent_security_event` tables using UUIDs, UTC timestamps, non-null Organization and World ownership, composite same-scope references, lifecycle versions, per-connection event sequences, and idempotency keys.
     - Enforce one non-null World per connection, trimmed name length 1–100, only Active/Revoked/Expired states, the closed permission domain, unique grants, unique credential lookup IDs and generations, `/mcp` route binding, and credential lifetime bounds of 1 minute through 30 days.
     - Store only nonrecoverable credential metadata. Enable and force RLS on every new tenant table without broad runtime DML grants.
     - _Requirements: 1.7-1.11, 1.17-1.21, 1.26, 1.27, 2.2, 2.30-2.32, 7.11-7.13, 8.7-8.9, 8.21, 8.22_
 
-  - [ ] 2.2 Extend transaction-local principal context for Agent Clients
+  - [x] 2.2 Extend transaction-local principal context for Agent Clients
     - Extend runtime context parsing and `app.validate_runtime_context()` with an explicit `agent_client` branch requiring the Agent Connection ID, persisted Organization, exactly one persisted World, no Organization Role assertion, and one registered operation.
     - Keep Interactive User, Background Agent, and Environment Gateway meanings unchanged. Reject absent, malformed, stale, mismatched, foreign, substituted, and prior-request Agent Client context.
     - Ensure commit, rollback, callback failure, cancellation, and pool release remove all Agent Client and operation settings before connection reuse.
     - _Requirements: 3.13, 3.17, 3.18, 7.1, 7.4-7.10, 7.14, 7.15_
 
-  - [ ] 2.3 Add least-privilege Agent Client RLS policies and repository entry points
+  - [x] 2.3 Add least-privilege Agent Client RLS policies and repository entry points
     - Add explicit Agent Client policies and a narrow introspection function or view limited to the authenticated connection's own manifest source and grants; do not make credential or Security Event rows directly readable by an Agent Client.
     - Require matching principal ID, Organization, exact World, and operation context for every allowed read, write, and reference. Add no World, registry, setup mutation, approval, Device Check, or physical-action access merely because a permission is granted.
     - Bind Agent repositories only after validated transaction-local context and prevent them from accepting a bare pooled database client.
     - _Requirements: 3.5, 4.6, 4.10, 6.1, 7.7-7.18_
 
-  - [ ]* 2.4 Add migration, forced-RLS, and pooled-context integration tests
+  - [x]* 2.4 Add migration, forced-RLS, and pooled-context integration tests
     - Apply the complete migrations to isolated PostgreSQL and run Agent Client access as the non-owner `dead_reckoning_runtime` role.
     - Verify same-scope introspection works while cross-Organization, cross-World, cross-principal, missing-context, stale-context, and direct-reference attempts return or change nothing.
     - Reuse pooled connections after commit, rollback, thrown callbacks, cancellation, and validation failure and prove that prior request context grants no later access.
     - _Requirements: 7.1-7.15, 7.18_
 
-- [ ] 3. Implement direct connection creation and credential lifecycle
-  - [ ] 3.1 Implement opaque credential generation and verification primitives
+- [x] 3. Implement direct connection creation and credential lifecycle
+  - [x] 3.1 Implement opaque credential generation and verification primitives
     - Generate a versioned bearer credential with a random non-secret lookup identifier and at least 32 cryptographically random secret bytes. Persist only the lookup identifier, generation, issue/expiry times, `/mcp` route binding, invalidation time, and fixed-length server-peppered keyed digest.
     - Bound token parsing before cryptographic work, execute the same fixed-length digest comparison path for unknown lookup identifiers, compare digests in constant time, and fail closed when the application pepper is absent.
     - Keep raw credentials out of return types except the one-use request-local holder consumed by successful creation or rotation responses.
     - _Requirements: 1.16, 1.20, 2.2, 2.7-2.10, 2.30-2.34_
 
-  - [ ] 3.2 Implement direct atomic Active connection creation and one-time delivery
+  - [x] 3.2 Implement direct atomic Active connection creation and one-time delivery
     - Build an Interactive User service that derives owner and Organization from the authenticated session, trims and validates the agent name, accepts exactly one owned World, validates a non-empty subset of the six permissions, validates expiry against the server clock, and rechecks current Administrator Membership inside the creation transaction.
     - In that transaction, create exactly one Active connection, the exact confirmed grants, one credential metadata row, one connection-created event, and one connection-activated event with consecutive sequence numbers. Roll back every record and reveal no credential on validation, authority, or write failure.
     - Use a unique setup submission identifier for idempotency. After commit, allow only the original handler to consume the request-local raw credential; retries and later reads return committed metadata without the secret and direct the maker to rotate if delivery was lost.
     - Apply no-store response headers, clear the request-local holder after serialization attempt, and provide no recovery, redisplay, or reissue path for a lost raw credential.
     - _Requirements: 1.6-1.27, 2.24-2.30, 2.33, 2.40, 8.1, 8.12_
 
-  - [ ] 3.3 Implement atomic rotation, expiry finalization, and revocation
+  - [x] 3.3 Implement atomic rotation, expiry finalization, and revocation
     - Recheck current Administrator Membership inside rotation, lock the Active connection, generate replacement metadata, invalidate every prior generation, update expiry, preserve connection identity/scope/grants and `last_successful_use_at`, and append exactly one rotation event in one transaction.
     - Reveal the replacement credential only from the original successful post-commit response. On pre-commit failure preserve the prior credential and expiry, persist no replacement metadata or event, and reveal no replacement; on response loss keep the committed replacement authoritative and require a fresh rotation.
     - At `now >= expires_at`, deny the credential even before idempotent expiry finalization succeeds. Revoke by atomically setting the absorbing Revoked state, invalidating every generation, and appending one revocation event without requiring the credential; reject later rotation and create a new connection ID for reconnection.
     - _Requirements: 2.10-2.29, 2.41, 5.2-5.10, 8.2-8.4, 8.13-8.15, 8.20, 8.22_
 
-  - [ ]* 3.4 Write the property test for normalized connection creation
+  - [x]* 3.4 Write the property test for normalized connection creation
     - **Property 1: Connection setup normalizes to one explicit authority boundary**
     - Generate names, ownership and Membership graphs, World selections, expiry values, permission arrays, and invalid commands; compare with the validity oracle and require no partial authority or credential output from invalid input.
     - Run at least 100 cases and retain the failing seed using the design's required property comment format.
     - **Validates: Requirements 1.6-1.11, 1.19, 1.23, 1.26, 1.27**
 
-  - [ ]* 3.5 Write the property test for finite and monotonic credential lifecycle
+  - [x]* 3.5 Write the property test for finite and monotonic credential lifecycle
     - **Property 2: Credential lifecycle and one-time delivery are finite, atomic, and monotonic**
     - Generate create, delivery, retry, reload, successful use, time advance, rotation, revocation, and injected pre-commit failure sequences against a small reference model, including expiry equality, prior-generation rejection, response loss, last-use preservation, and absorbing revocation.
     - Run at least 100 cases and retain the failing seed using the design's required property comment format.
     - **Validates: Requirements 1.16, 1.17, 2.2, 2.10, 2.11, 2.14, 2.16, 2.19, 2.21, 2.23-2.26, 2.31, 2.32, 2.40, 2.41, 5.4-5.6**
 
-  - [ ]* 3.6 Add lifecycle transaction, one-time-response, and restart integration tests
+  - [x]* 3.6 Add lifecycle transaction, one-time-response, and restart integration tests
     - Inject failure at each creation, grant, credential, event, rotation, revocation, and expiry-finalization write and verify the required all-or-nothing result under the runtime role.
     - Cover idempotent setup and rotation retries, one-time post-commit display, simulated lost responses, inability to recover a raw token, old-token rejection after rotation, unchanged last-use on rotation, repeated revocation, revoked rotation rejection, and new-ID reconnection.
     - Recreate application services and database pools after creation, rotation, expiry, and revocation and verify authority comes only from committed PostgreSQL state.
     - _Requirements: 1.14-1.25, 2.11-2.30, 2.40, 2.41, 5.2-5.10, 7.19, 7.20, 8.12-8.15, 8.18-8.22_
 
-- [ ] 4. Enforce current Effective Authorization in one tenant transaction
-  - [ ] 4.1 Implement exact Authorization header parsing
+- [x] 4. Enforce current Effective Authorization in one tenant transaction
+  - [x] 4.1 Implement exact Authorization header parsing
     - Inspect raw HTTP header entries before framework normalization and accept a credential only from exactly one `Authorization` header containing exactly one case-sensitive `Bearer <credential>` value.
     - Reject absent headers, duplicate raw entries, comma-lists, empty values, extra authentication values, malformed schemes, and overlong tokens before creating an Agent Client Principal.
     - Return the same fixed generic authentication result for all failures without exposing tenant, World, connection, or operation existence and without logging the header value.
     - _Requirements: 2.3-2.7, 2.31, 2.34, 7.2, 7.3_
 
-  - [ ] 4.2 Implement in-transaction credential and current-authority evaluation
+  - [x] 4.2 Implement in-transaction credential and current-authority evaluation
     - In one locked committed snapshot, verify credential digest, route binding, current generation, invalidation, expiry, connection state, exact persisted World, grants, current owner Membership and role, requested operation, equivalent web authority, and current availability.
     - Authorize exactly one operation against exactly one persisted World only when every required input is current and valid. Give caller-supplied owner, Organization, wildcard, all-World, multi-World, substituted, malformed, stale, unknown, and unavailable values no authority.
     - Handle Connection Introspection through the same credential, connection, World, owner-Membership, transaction, and RLS path without requiring a setup permission.
     - _Requirements: 2.8-2.10, 3.1-3.18, 4.6, 4.13, 6.12, 7.4-7.8_
 
-  - [ ] 4.3 Implement the Agent tenant transaction runner and request bookkeeping
+  - [x] 4.3 Implement the Agent tenant transaction runner and request bookkeeping
     - Resolve credential and Effective Authorization before binding repositories, set the local runtime role plus Agent Client principal, Organization, one-element World array, and operation, then invoke context validation before the first tenant-owned query.
     - Execute the registered operation under RLS, update `last_successful_use_at` before reporting success, and persist one non-secret denial event before returning a post-verification denial.
     - Deactivate repositories and clear or discard context on commit, rollback, callback failure, cancellation, and uncertain cleanup; keep browser interaction and unrelated network work outside the transaction.
     - _Requirements: 3.1, 3.5, 3.13-3.17, 7.4-7.10, 7.14, 7.15, 8.5, 8.6_
 
-  - [ ] 4.4 Implement indistinguishable World-scope denial
+  - [x] 4.4 Implement indistinguishable World-scope denial
     - Parse a bounded requested World UUID into fixed bytes, compare it only with the authenticated connection's persisted World using a constant-time comparison, and do not query whether the requested World exists.
     - Persist the same `scope_denied` event shape and serialize one immutable 403 response with identical application-controlled status, headers, length, code, message, and body for inaccessible and nonexistent Worlds.
     - Release the response through the configured monotonic floor and fixed deadline buckets while omitting dynamic timing and protected identifiers.
     - _Requirements: 3.7, 3.9, 8.9, 8.17_
 
-  - [ ]* 4.5 Write the property test for the exact authorization intersection
+  - [x]* 4.5 Write the property test for the exact authorization intersection
     - **Property 3: Effective Authorization is the exact current intersection**
     - Generate credential/header, connection, World, operation, grant, availability, owner Membership/role, principal kind, substitution, and malformed-value cross-products and compare the result with a conjunction oracle.
     - Run at least 100 cases and retain the failing seed using the design's required property comment format.
     - **Validates: Requirements 2.3-2.6, 2.9, 2.34, 3.2-3.6, 3.9-3.12, 3.17, 3.18, 6.10, 6.12, 7.1, 7.2, 7.4-7.8**
 
-  - [ ]* 4.6 Write the property test for indistinguishable World denials
+  - [x]* 4.6 Write the property test for indistinguishable World denials
     - **Property 4: Inaccessible and nonexistent World denials are application-indistinguishable**
     - Generate paired inaccessible and nonexistent valid UUIDs with equal remaining request bytes, a fake monotonic clock and sleeper, and fixed authorization results; compare status, headers, content length, serialized body bytes, denial category, and release deadline exactly.
     - Run at least 100 cases and retain the failing seed using the design's required property comment format.
     - **Validates: Requirements 3.7, 3.9, 8.17**
 
-  - [ ]* 4.7 Add current-authority, timing, and transaction integration tests
+  - [x]* 4.7 Add current-authority, timing, and transaction integration tests
     - Cover owner Membership removal and role downgrade between requests, concurrent revocation and rotation around the authorization linearization point, prior-token rejection, unknown values, unavailable operations, scope substitution, and denial-event persistence failure.
     - Compare matched inaccessible/nonexistent requests over loopback under controlled load for identical application bytes, bucket assignment, and predeclared distribution tolerance; calibrate the floor above measured local p99 and record only aggregate over-floor metrics.
     - Verify last-success persistence and denial-event persistence complete before their corresponding responses and that no denied operation handler runs.
