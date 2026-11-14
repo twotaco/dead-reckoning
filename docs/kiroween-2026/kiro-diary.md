@@ -19,8 +19,8 @@ Related: [checkpoint of November 13](kiro-checkpoint-2026-11-13.md), [epic layer
 | Hooks | GoodVibes capture and a turn log, both shell commands | `.kiro/hooks/evidence.json` | Built and tested with simulated input; not yet run in Kiro |
 | Evidence reporter | Logs what the property tests catch | `.kiro/scripts/property-reporter.mjs` | Wired into the test run; tested with a deliberate failure |
 | Analyze Requirements | Kiro's built-in review of a requirements document | Kiro IDE | Used on the first story |
-| Kiro Crew | A hosted crew that implements a story's tasks | AWS, launched with `kirocrew cloud launch` | First task group delivered as pull request #1 on November 13 |
-| MCP | An Animates MCP server for makers | Epic and first story specified | Not built yet |
+| Kiro Crew | A hosted crew that implements a story's tasks | AWS, launched with `kirocrew cloud launch` | Delivered the whole first MCP story, nine task groups as pull requests #1 to #9, by November 14 |
+| MCP | An Animates MCP server for makers | `POST /mcp` in production | Live since November 14; Kiro IDE connects to it with a per-World token |
 | Powers | Packaging the epic layer and the onboarding guide | Planned | Not started |
 
 ## Before November 13
@@ -169,6 +169,32 @@ What we would tell another team:
 - **Pin versions on a crew machine.** "Update to the latest" is the wrong instruction when two tools have to agree.
 - **We chose Kiro credits over running the crew on Amazon Bedrock,** even though Bedrock is covered by our AWS credits. On Bedrock, Crew hands each turn to a different engine, so the work would no longer be done by Kiro, and our epic layer in `.kiro/` might not apply. Bedrock stays a disclosed fallback if credits run out.
 
+## November 14, 2026
+
+### The crew finishes the first MCP story
+
+Between the evening of November 13 and the afternoon of November 14, Kiro Crew built all nine task groups of `agent-world-permissions`. The result is live: a maker connects an agent to one World with named permissions, an expiry, rotation and revocation, and the agent can ask what it has been granted. The suite went from 380 tests to 619.
+
+**The loop was the same for every group.** We gave the conductor a short prompt: one task group, its own branch, the next free migration number, the checks in `AGENTS.md`, a pull request and no merge, then stop and report anything the spec did not settle. The crew did the work and ticked its tasks. Claude reviewed each pull request and re-ran it against a database built from empty, which the crew's machine does not allow it to do itself. The prompts stayed short because the spec, the ticked `tasks.md` and the merged code carried the context from one group to the next.
+
+**What the reviews caught:**
+
+- **A database function that trusted its caller (group 2).** It returned a connection chosen by its arguments, so any session could have asked for another agent's connection. Claude showed it with a query; the crew rewrote it to read only from the verified request.
+- **A collision from parallel work (group 5).** While the crew worked, new migrations landed on `main` for other features and the agent migrations were renumbered. The crew's new migration took a number that was now in use. Git flagged only a text conflict; the clash only showed up when the migrations ran from empty.
+- **A small bug for later (group 5).** The helper that decides whether an approval is out of date treated every date as identical. Nothing used it yet, so the fix went into the next group's prompt.
+
+**The crew followed the spec where our prompt was wrong.** In group 5 we told it the agent should see only what it could use right now. The spec said to list every permission granted, each marked available or not, so a grant is never mistaken for a working tool. The crew followed the spec. That is the behaviour we want: the spec is the contract, and a prompt does not override it.
+
+**Sessions, not a Bot.** Midway we asked whether one of Crew's always-on Bots would do better than a new session per group, since a Bot keeps context between tasks. For this story, no: the context already lived in the repository, and the pause between groups was where review caught problems. We plan to try a Bot on the next story.
+
+### Kiro connects to what the crew built
+
+The last check of the story was a live one: Kiro IDE 1.4.86 as the MCP client of Animates in production. We created a connection in the new Agent access tab, gave Kiro the token, and asked it what access it had. It named the World, the agent, the expiry, and six permissions, all granted and none yet available. We then rotated the token, which cut the old one off at once and left the "last used" time alone until the new token's first success, and revoked it, which held across a restart of the service. The record is in [the runbook](../agent-access/kiro-static-header-smoke.md).
+
+**Kiro found a problem no test had.** The first connection failed with `Unexpected token '<'`. A mistyped token got the expected refusal, after which Kiro looked for an OAuth sign-in under `/.well-known/`. The site answered those addresses with the web app's HTML page, and Kiro tried to read it as JSON. The final task group made those addresses return a JSON "not found", so a client now sees a plain authentication failure. Two small screen fixes from the same run went in with it.
+
+**One rule carried forward.** The crew noticed that an agent keeps working if its owner is demoted. That is harmless for an agent that can only read its own access, and not for the setup tools that come next. We wrote the rule into the epic, beside the next story: an agent can never do more than its owner could do in the web app at that moment. The `story` skill brings the epic into the requirements discussion, so the next spec starts from that decision instead of meeting the question by accident.
+
 ## Open threads
 
 - Turn Moulder's camera to face the Roomba's front and fix it in place, so it drives toward what it sees with its bumper leading.
@@ -177,10 +203,9 @@ What we would tell another team:
 - Run the two evidence hooks in a real Kiro session and confirm what Kiro passes to them.
 - Write tests for the foundation properties that have none.
 
-- Decide on pull request #1 and merge it.
-- The Kiro CLI on the crew machine is now updated. Run the next task group to see the conductor working with its own prompt.
-- Add `npm run lint` to the checks in `AGENTS.md`, and make the database tests fail loudly when a crew is expected to run them.
-- Give the crew's GitHub token permission to open pull requests.
+- Make the database tests fail loudly when a crew is expected to run them.
 - Install the evidence hooks on the crew machine.
+- Try a Bot on the next story, "Setup-focused Animates MCP tools", stopping at every pull request for review.
+- Point animates.world at the service, so the MCP address is `animates.world/mcp`.
 - Try the epic layer in an empty project, where the agent has no code to research.
 - Give the crew agile roles and a board, once one bot works.
