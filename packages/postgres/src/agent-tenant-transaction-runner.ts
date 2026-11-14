@@ -159,7 +159,12 @@ export type AgentDecisionInput = Readonly<{
   snapshot: AgentAuthoritySnapshot | null;
   /** True only when the keyed digest of the presented secret matched. */
   digestValid: boolean;
-  requestedWorld: RequestedWorld;
+  /**
+   * Null when the request names no World (an MCP call carries none): the
+   * request then means the connection's own persisted World, and there is
+   * nothing caller-supplied to compare.
+   */
+  requestedWorld: RequestedWorld | null;
   operation: unknown;
   rules: ReadonlyMap<string, AgentOperationRule>;
   now: Date;
@@ -192,7 +197,7 @@ export function evaluateAgentAuthorization(input: AgentDecisionInput): AgentDeci
   }
 
   if (
-    !requestedWorldMatches(input.requestedWorld, snapshot.environmentId)
+    (input.requestedWorld !== null && !requestedWorldMatches(input.requestedWorld, snapshot.environmentId))
     || snapshot.environmentStatus !== "active"
     || snapshot.organizationStatus !== "active"
   ) {
@@ -243,8 +248,12 @@ export function evaluateAgentAuthorization(input: AgentDecisionInput): AgentDeci
 export type AgentRequest = Readonly<{
   /** The raw bearer credential, already extracted from exactly one Authorization header. */
   credential: string;
-  /** Caller-supplied; compared with the connection's persisted World and never looked up. */
-  requestedWorldId: string;
+  /**
+   * Caller-supplied; compared with the connection's persisted World and never
+   * looked up. Omitted when the request names no World, such as an MCP call:
+   * authority then comes only from the connection's persisted World.
+   */
+  requestedWorldId?: string;
   operation: string;
   signal?: AbortSignal;
 }>;
@@ -317,7 +326,9 @@ export class AgentTenantTransactionRunner {
     if (parsed === null) {
       return Object.freeze({ outcome: "unauthenticated" });
     }
-    const requestedWorld = parseRequestedWorld(request.requestedWorldId);
+    const requestedWorld = request.requestedWorldId === undefined
+      ? null
+      : parseRequestedWorld(request.requestedWorldId);
 
     const client = await this.options.pool.connect();
     let transactionOpen = false;
