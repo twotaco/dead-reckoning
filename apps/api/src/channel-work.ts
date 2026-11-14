@@ -135,6 +135,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         wake: ["trigger", "mention", "member", "heartbeat", "director"].includes(wake) ? wake : "director",
         actsOnItsOwn: scene.actsOnItsOwn,
         ...openAction(scene.actions, mate),
+        ...refusedAction(scene.refusals, scene.actions, mate),
         ...(job.payload.request ? { request: text(job.payload.request) } : {}),
         ...(job.payload.addressedBy ? { addressedBy: text(job.payload.addressedBy) } : {}),
         ...(sensed === null ? {} : {
@@ -188,6 +189,17 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         } catch (error) {
           if (!(error instanceof DeviceActionError)) throw error;
           log(`${mate.name}'s proposal wasn't recorded: ${error.message}`);
+          // Said in the Channel, so the owner sees why nothing happened, and kept so the Mate hears it next turn.
+          const what = proposedWhat(proposal.action, proposal.seconds);
+          await runner.run(as("character_write"), (repositories) => repositories.channel.post({
+            environmentId: job.environmentId,
+            senderKind: "director",
+            senderLabel: "Director",
+            addresseeMateIds: [mate.id],
+            wakeReason: "none",
+            body: `${mate.name}: ${what} didn't go ahead. ${error.message}`,
+            request: { refused: { what, reason: error.message } },
+          }));
         }
       }
     },
@@ -404,6 +416,9 @@ async function loadScene(repositories: TenantRepositories, environmentId: string
     crew,
     /** Times in the World's own clock, for the models; `at` stays exact for the code's own checks. */
     lines: recent.map(toLine),
+    /** Proposals the database refused, newest last, from the notes the worker posted. */
+    refusals: recent.filter((message) => message.senderKind === "director" && isRefusal(message.request?.refused))
+      .map((message) => ({ mateIds: message.addresseeMateIds, at: message.createdAt, ...(message.request!.refused as Refusal) })),
     told: recent.map((message) => ({ ...toLine(message), at: clock(message.createdAt) })),
     observation,
     stillKey,
@@ -450,11 +465,34 @@ function openAction(actions: readonly DeviceActionSummary[], mate: ChannelMate):
 }
 
 function proposalWhat(action: DeviceActionSummary): string {
-  const seconds = typeof action.command?.seconds === "number" ? action.command.seconds : null;
-  return action.capability === "local.action.bounded-start-stop" && seconds !== null ? `a ${seconds}-second run`
-    : action.capability === "local.action.dock" ? "going back to the dock"
-      : action.capability === "local.action.find" ? "playing its sound"
-        : action.capability;
+  return proposedWhat(action.capability, typeof action.command?.seconds === "number" ? action.command.seconds : null);
+}
+
+function proposedWhat(capability: string, seconds: number | null): string {
+  return capability === "local.action.bounded-start-stop" && seconds !== null ? `a ${seconds}-second run`
+    : capability === "local.action.dock" ? "going back to the dock"
+      : capability === "local.action.find" ? "playing its sound"
+        : capability;
+}
+
+type Refusal = { what: string; reason: string };
+
+function isRefusal(value: unknown): value is Refusal {
+  return typeof value === "object" && value !== null
+    && typeof (value as Refusal).what === "string" && typeof (value as Refusal).reason === "string";
+}
+
+/** Its latest refused proposal, unless it has had an action recorded since or one is still open. */
+function refusedAction(
+  refusals: readonly (Refusal & { mateIds: readonly string[]; at: string })[],
+  actions: readonly DeviceActionSummary[],
+  mate: ChannelMate,
+): { myRefusal?: string } {
+  const refused = refusals.filter((refusal) => refusal.mateIds.includes(mate.id)).at(-1);
+  if (refused === undefined || mate.body === null) return {};
+  const since = actions.some((action) => action.providerId === mate.body?.providerId && action.createdAt > refused.at);
+  const open = Object.keys(openAction(actions, mate)).length > 0;
+  return since || open ? {} : { myRefusal: `${refused.what}: ${refused.reason}` };
 }
 
 /** Folds the World's lines in later, once the exchange has had a moment to finish. */

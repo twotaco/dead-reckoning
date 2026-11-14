@@ -57,6 +57,8 @@ function harness(options: Readonly<{
   since?: Record<string, unknown>[];
   recentAt?: string;
   actions?: Record<string, unknown>[];
+  /** Extra recent lines, after the two every scene has. */
+  recent?: Record<string, unknown>[];
 }> = {}) {
   const posted: Record<string, unknown>[] = [];
   const summaries: unknown[] = [];
@@ -85,6 +87,7 @@ function harness(options: Readonly<{
       recent: async () => [
         { id: "l1", senderKind: "director", senderLabel: "Director", body: "Moulder: Look around.", createdAt: "2026-11-07T01:00:00.000Z" },
         { id: "l2", senderKind: "member", senderLabel: "Owner", body: "Anyone awake?", createdAt: options.recentAt ?? "2026-11-07T01:01:00.000Z" },
+        ...(options.recent ?? []),
       ],
       summary: async () => options.summary ?? null,
       saveSummary: async (_env: string, summary: unknown) => { summaries.push(summary); return true; },
@@ -99,7 +102,7 @@ function harness(options: Readonly<{
       latest: async () => options.actions ?? [],
       propose: async (...args: unknown[]) => {
         proposed.push(args);
-        if (options.refuseProposal) throw new DeviceActionError("busy", "the device already has an action waiting or running");
+        if (options.refuseProposal) throw new DeviceActionError("busy", "The device already has an action waiting or running.");
         return "action-1";
       },
     },
@@ -186,7 +189,32 @@ describe("the Channel's work", () => {
       expect(posted[0]).toMatchObject({ senderMateId: "moulder", body: "Let me sweep the sunroom." });
       expect(queued).toEqual([expect.objectContaining({ kind: "director_turn" })]);
       expect(proposed).toEqual([[ENV, "moulder", "local.action.bounded-start-stop", { seconds: 45 }, "Let me sweep the sunroom.", "msg-1", null]]);
+      // A refusal is said in the Channel, to the Mate, and wakes nobody.
+      expect(posted.slice(1)).toEqual(refuseProposal ? [expect.objectContaining({
+        senderKind: "director", addresseeMateIds: ["moulder"], wakeReason: "none",
+        body: "Moulder: a 45-second run didn't go ahead. The device already has an action waiting or running.",
+        request: { refused: { what: "a 45-second run", reason: "The device already has an action waiting or running." } },
+      })] : []);
     }
+  });
+
+  it("tells a Mate its last proposal was refused, until it has had an action since", async () => {
+    const refusal = { id: "l3", senderKind: "director", senderLabel: "Director", addresseeMateIds: ["moulder"],
+      body: "Moulder: a 45-second run didn't go ahead. The device already has an action waiting or running.",
+      request: { refused: { what: "a 45-second run", reason: "The device already has an action waiting or running." } },
+      createdAt: "2026-11-07T01:02:00.000Z" };
+    const refused = harness({ recent: [refusal] });
+    await refused.run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(refused.model.speak.mock.calls[0]![0].myRefusal).toBe("a 45-second run: The device already has an action waiting or running.");
+    await refused.run("mate_turn", { mateId: "deep-focus", wake: "member", chain: 0 });
+    expect(refused.model.speak.mock.calls[1]![0].myRefusal).toBeUndefined();
+
+    const ranSince = harness({ recent: [refusal], actions: [
+      { providerId: "p-roomba", capability: "local.action.bounded-start-stop", approvalStatus: "approved", commandStatus: "sent",
+        finishedAt: "2026-11-07T01:06:00.000Z", createdAt: "2026-11-07T01:03:00.000Z", command: { action: "bounded-run", seconds: 30 } },
+    ] });
+    await ranSince.run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(ranSince.model.speak.mock.calls[0]![0].myRefusal).toBeUndefined();
   });
 
   it("passes on the member's message a Mate's proposal answers, so asking counts as approving", async () => {

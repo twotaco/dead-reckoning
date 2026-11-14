@@ -167,10 +167,12 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
     } catch (error) {
       const code = (error as { code?: string }).code;
       const message = error instanceof Error ? error.message : "That action can't run.";
-      if (code === "42501") throw new DeviceActionError("not_allowed", message);
-      if (code === "22023") throw new DeviceActionError("invalid_input", message);
-      if (code === "55006" || code === "23505") throw new DeviceActionError("busy", "The device is still doing the last action.");
-      if (code === "P0002") throw new DeviceActionError("not_found", message);
+      // The database's own reason, as a sentence: it is what the owner and the Mate are told.
+      if (code === "42501") throw new DeviceActionError("not_allowed", sentence(message));
+      if (code === "22023") throw new DeviceActionError("invalid_input", sentence(message));
+      if (code === "55006") throw new DeviceActionError("busy", sentence(message));
+      if (code === "23505") throw new DeviceActionError("busy", "The device already has an action waiting or running.");
+      if (code === "P0002") throw new DeviceActionError("not_found", sentence(message));
       throw error;
     }
   }
@@ -180,4 +182,12 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
       throw new DeviceActionError("not_allowed", "That world is outside this request's scope.");
     }
   }
+}
+
+/** "the device is busy" → "The device is busy." */
+function sentence(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed === "") return trimmed;
+  const capital = trimmed[0]!.toUpperCase() + trimmed.slice(1);
+  return /[.!?]$/.test(capital) ? capital : `${capital}.`;
 }

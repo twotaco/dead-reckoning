@@ -49,7 +49,7 @@ Tasks 1 to 4 are done: they came with the Scene Evals in the Dead Reckoning desi
   - _Requirements: 5.1-5.3_
 
 - [ ] 10. Turn a real day into a fixture
-  - Write the 2026-11-13 Moulder captures (`docs/kiroween-2026/evidence/2026-11-13-moulder-finds-rhino/`) as Steps in a third fixture, and keep it in every Scene_Eval run as a regression case.
+  - The first real day, the 2026-11-13 rhino run (`docs/kiroween-2026/evidence/2026-11-13-moulder-finds-rhino/`), becomes the `moving-search` fixture with the steering build: Mates Choose to Move, task 8. It needs a Mate that moves, which that story builds. Once it exists, keep it in every Scene_Eval run as a regression case.
   - _Requirements: 1.4_
 
 - [ ] 11. Checkpoint: run the full Scene_Eval three times per fixture and record the Scorecard in this spec's design

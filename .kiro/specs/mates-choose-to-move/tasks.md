@@ -82,7 +82,7 @@ Tasks 1 to 4 can ship before the Safe Return Home and Bounded Movement changes l
   - _Requirements: 8.1-8.3_
 
 - [ ] 9. Record the replaced requirements
-  - Add rows for Dead Reckoning requirements 6.15 and 6.16 to the frozen spec's "Replaced requirements" table, naming this story and the date.
+  - Add the row for Dead Reckoning requirement 6.15 to the frozen spec's "Replaced requirements" table, naming this story and the date, beside the row for 6.16.
   - _Requirements: 6.1-6.5_
 
 - [ ] 10. Final checkpoint: supervised Roomba check

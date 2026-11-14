@@ -17,6 +17,8 @@ export type ChannelMessageRecord = Readonly<{
   body: string;
   observationIds: readonly string[];
   mediaIds: readonly string[];
+  /** Structured detail the code reads back, such as a refused proposal; never shown to models as-is. */
+  request?: Readonly<Record<string, unknown>> | null;
   createdAt: string;
 }>;
 
@@ -377,6 +379,7 @@ function toMessage(row: Row): ChannelMessageRecord {
     body: String(row.body),
     observationIds: uuidArray(row.observation_ids),
     mediaIds: uuidArray(row.media_ids),
+    request: isRecord(row.request) ? row.request : null,
     createdAt: isoTime(row.created_at),
   };
 }

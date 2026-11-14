@@ -152,7 +152,7 @@ async function play(file: string): Promise<Played> {
         const providerId = crew().find((mate) => mate.id === mateId)?.body?.providerId;
         if (waiting.some((item) => item.providerId === providerId)) {
           refused.push(`${mates.get(mateId)?.name} asked for ${action} again while one was waiting`);
-          throw new DeviceActionError("busy", "the device already has an action waiting or running");
+          throw new DeviceActionError("busy", "The device already has an action waiting or running.");
         }
         waiting.push({ providerId: providerId ?? "", action, command: action === "local.action.bounded-start-stop"
           ? { action: "bounded-run", seconds: requested.seconds ?? 45 } : { action: action.replace("local.action.", "") } });
