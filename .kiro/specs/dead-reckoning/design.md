@@ -1000,10 +1000,6 @@ Use focused examples for:
 
 UI tests assert semantic text labels, not color alone. Manual accessibility review covers keyboard flow, focus, grayscale distinction, reduced motion, and readable demo scale.
 
-### Scene evals
-
-What the Mates and the Director say can't be checked by examples alone, so `npm run scene:eval` plays seeded events through the real Channel worker and the real instructions against an in-memory World and grades the result. Scenes live in `apps/api/scripts/scenes/`: the cottage (a story World, from its workspace file) and a plain house-watching World, so a change that improves the story can't quietly make a watching World chatty. Each step is a device report, a member message, or a Heartbeat, and runs until it settles, followed by the wrap-up. Code checks count turns per step, speech on steps that should stay quiet, repeated lines, clock times no input gave, and asking again while an action waits. A judge model (Claude Opus 4.6) scores each step from 1 to 5 for being in character, grounded, purposeful, and fitting the World, with the lines at fault quoted. Model output varies, so decisions compare the average of several runs (`--runs 3`). It calls Bedrock and is run by hand before changing the Channel's instructions or models, not in CI. It chose the models: Claude Sonnet 4.6 for Mates and the Director; Qwen3-VL mixed up which character was which, and Haiku 4.5 as Director left a member's question unanswered.
-
 ### Adapter contract tests
 
 Every Physical Device Adapter fake must prove:
