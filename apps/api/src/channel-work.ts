@@ -163,6 +163,8 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           body: turn.say!,
           observationIds: sensed === null ? [] : [sensed.id],
           mediaIds: turn.showImage && sensed !== null ? sensed.mediaIds.slice(0, 1) : [],
+          // What the picture shows, for the other Mates and the Director; people see the picture itself.
+          ...(turn.showImage && turn.picture !== null ? { request: { picture: turn.picture } } : {}),
         });
         proposedIn = message.id;
         if (chain + 1 >= RUNAWAY_FUSE) {
@@ -430,7 +432,12 @@ async function loadScene(repositories: TenantRepositories, environmentId: string
 }
 
 function toLine(message: ChannelMessageRecord): ChannelLine {
-  return { id: message.id, speaker: message.senderLabel, kind: message.senderKind, text: message.body, at: message.createdAt };
+  // Kept only with a shown picture.
+  const picture = message.request?.picture;
+  return {
+    id: message.id, speaker: message.senderLabel, kind: message.senderKind, text: message.body, at: message.createdAt,
+    ...(typeof picture === "string" ? { picture } : {}),
+  };
 }
 
 function crewMember(mate: ChannelMate, actions: readonly DeviceActionSummary[] = []): CrewMember {

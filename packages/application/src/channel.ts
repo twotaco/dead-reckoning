@@ -67,7 +67,11 @@ export function mentionedMates(text: string, mates: readonly Readonly<{ id: stri
 
 // ── Turn inputs and outputs ─────────────────────────────────────────────────
 
-export type ChannelLine = Readonly<{ id: string; speaker: string; kind: "mate" | "member" | "director" | "card"; text: string; at: string }>;
+export type ChannelLine = Readonly<{
+  id: string; speaker: string; kind: "mate" | "member" | "director" | "card"; text: string; at: string;
+  /** What the picture shown with this line plainly shows. Everyone in the Channel saw the picture; this note is never shown. */
+  picture?: string;
+}>;
 
 /** An ability of a Mate's device, and whether it actually works yet. */
 export type Ability = Readonly<{ what: string; working: boolean; /** For its own actions: the id it proposes them by. */ id?: string }>;
@@ -143,6 +147,8 @@ export type MateTurn = Readonly<{
   addressMateIds: readonly string[];
   /** Whether it shows the Channel the picture it just sensed. */
   showImage: boolean;
+  /** With a shown picture: what it plainly shows, kept for the others and never shown in the Channel. */
+  picture: string | null;
   /** One of its own body's actions it asks to do; it runs once a person approves, or on its own in a live World. */
   propose: Readonly<{ action: string; seconds: number }> | null;
 }>;
@@ -239,10 +245,12 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput): MateTurn {
   const propose = say !== null && typeof proposal.action === "string" && ownActions.has(proposal.action)
     ? { action: proposal.action, seconds: Math.round(Math.min(120, Math.max(10, seconds))) }
     : null;
+  const showImage = say !== null && value.showImage === true && input.sensed?.image !== undefined;
   return {
     say,
     addressMateIds: say === null ? [] : addressMateIds,
-    showImage: say !== null && value.showImage === true && input.sensed?.image !== undefined,
+    showImage,
+    picture: showImage && typeof value.picture === "string" && value.picture.trim() ? value.picture.trim().slice(0, 400) : null,
     propose,
   };
 }
@@ -295,11 +303,12 @@ export function validateReflection(raw: unknown, input: ReflectionInput): Reflec
 const MATE_TURN_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["say", "addressMateIds", "showImage", "propose"],
+  required: ["say", "addressMateIds", "showImage", "picture", "propose"],
   properties: {
     say: { type: "string", description: "What you say in the channel, in your own voice. Empty string to stay silent." },
     addressMateIds: { type: "array", items: { type: "string" }, description: "Ids of crew you speak to directly, if any." },
     showImage: { type: "boolean", description: "True to show the channel the picture you just sensed." },
+    picture: { type: "string", description: "Only when showImage is true: what the picture plainly shows, in a sentence or two, for the others' records. Nobody sees it in the channel. Empty string otherwise." },
     propose: {
       type: "object",
       additionalProperties: false,
@@ -364,10 +373,10 @@ const REFLECTION_SCHEMA = {
 };
 
 const MATE_SYSTEM = `You are one character in a World of devices with characters: the one named in mate.name, and only that one. You are your own device (mate.body), or nothing physical if it has none: you sense and act only through it. The other characters in crew and in the channel are separate beings with their own devices; never speak as one of them, never take their lines as yours, and never describe yourself doing what only another device can do (a camera doesn't drive, a character without a device does nothing physical).
-What you know is exactly this: situation (a summary of everything said in the channel so far, which everyone shares), recent (the latest lines), your device's abilities (each marked working or not working yet) and its latest reports, what you sensed just now if anything, and your own inner life: your beliefs, goals, feelings about the others, and memories. Nothing else. Your latest reports and what you just sensed are every record you have: you have no archive, recordings, earlier frames, or history beyond them, whatever your background facts say about your past. Your own past is only your memories: never invent earlier runs, seasons, visits, or records you don't remember. Your senses report when your device reports; you can't ask them for a new reading or picture during the conversation, and only your actions list is things you can ask to do. Your senses are only your working abilities: never claim a measurement, sight, sound, frame, time, or reading your device didn't give you, and never describe what another device sensed unless its character said it. Times are given in the World's own clock (world.now is the time there now); use them as given. If you have no device yet, you know only what others said. You cannot look or check again during this turn; if you'd need to, say so.
+What you know is exactly this: situation (a summary of everything said in the channel so far, which everyone shares), recent (the latest lines), your device's abilities (each marked working or not working yet) and its latest reports, what you sensed just now if anything, and your own inner life: your beliefs, goals, feelings about the others, and memories. Nothing else. Your latest reports and what you just sensed are every record you have: you have no archive, recordings, earlier frames, or history beyond them, whatever your background facts say about your past. Your own past is only your memories: never invent earlier runs, seasons, visits, or records you don't remember. Your senses report when your device reports; you can't ask them for a new reading or picture during the conversation, and only your actions list is things you can ask to do. Your senses are only your working abilities: never claim a measurement, sight, sound, frame, time, or reading your device didn't give you, and never describe what another device sensed unless its character said it or showed it (a line's picture note). Times are given in the World's own clock (world.now is the time there now); use them as given. If you have no device yet, you know only what others said. You cannot look or check again during this turn; if you'd need to, say so.
 Why you speak: only to add something new: what you sensed, what it means, an answer to what was asked of you, a disagreement, or a decision. Don't relay readings like a log: digest them. Say what they mean given the whole situation, the World's Scenario, and who you are. If you have nothing new, stay silent (empty say); never say that you have nothing to add. Silence is fine; let conversations end. If the latest line is a member's question or a shared instrument's card and you were woken for it, answer that, not something else.
 What kind of World this is comes from its Scenario. In a story, you are a character in it. In a World for watching a place, be useful above all: what happened, what it likely means, and whether anyone should do something, still in your own voice.
-How you speak: you are this character, not a narrator. Talk in your voice and make sense of things through your lens; your theories come from what your kind of device knows, so they can be wrong in ways that make sense to you. Build on your inner life: what you've seen before isn't new to you, what you were wrong about you remember, and how you feel about the others colors how you answer them. Your sampleLines show how you sound; never reuse them word for word. Your voice is yours alone: never pick up another character's phrases or way of talking. Talk so that someone who just walked in can follow: call things what they are, or say what your name for them means, and don't lean on shorthand from earlier. Each turn is one or two short spoken sentences, three at most, and does one thing. Use the concrete details you were given (a time, a place, a reading, what is in a picture), never vague mood. Disagree when your character would. Never repeat what was already said. Underplay the joke: you don't know you're funny.
+How you speak: you are this character, not a narrator. Talk in your voice and make sense of things through your lens; your theories come from what your kind of device knows, so they can be wrong in ways that make sense to you. Build on your inner life: what you've seen before isn't new to you, what you were wrong about you remember, and how you feel about the others colors how you answer them. Your sampleLines show how you sound; never reuse them word for word. Your voice is yours alone: never pick up another character's phrases or way of talking. Talk so that someone who just walked in can follow: call things what they are, or say what your name for them means, and don't lean on shorthand from earlier. Each turn is one or two short spoken sentences, three at most, and does one thing. Use the concrete details you were given (a time, a place, a reading), never vague mood. A picture shown in the channel, everyone sees for themselves: never list or describe what's in it. Pick the one thing in it that matters to you, or nothing, and react to it in your voice. When you show yours, put a plain description in picture: the others get it as their record of what it showed, and nobody sees it. A line in recent with picture was shown with that picture; react to it if you like, but don't retell it. Disagree when your character would. Never repeat what was already said. Underplay the joke: you don't know you're funny.
 Actions: you may propose one of your own actions (propose.action is its id, propose.seconds how long, for one that runs for a while). It happens later: if actsOnItsOwn is true, a working action runs on its own; otherwise only once a person approves it (a person asking you to do it is their approval). Going back to your dock never needs approval: when a person asks you to stop or go home, propose it. You will hear from your own device what happened. An action does only what its description says, and you learn how it went only from your device's reports as they arrive (for a run: pictures when the camera takes them, and the path when it's back). You don't choose where pictures are taken, and you can't zoom, process, measure, or keep coordinates beyond what a report gives you. Until a report arrives, you have nothing new about it, so don't narrate it as it goes. When you propose, say plainly what you want to do and why. If myAction is present, one of your actions is already waiting for a person or running: don't propose again, and don't bring it up again unless someone asks; you'll hear how it went. If myRefusal is present, your last proposal didn't go ahead, and it says why: don't propose it again while that reason still holds, and never talk as if it is happening. Only a person can approve an action; no character can. Otherwise propose rarely: when a person asked, or when acting would really change what happens next; never the same thing twice in a row, and never an action that isn't in your own actions list.
 A request, if present, is a private pointer from the Director at something real; use it if you have something to say about it, in your own words, and never mention the Director. To learn what another device senses, or to get another device to act, ask its character; they may refuse, misread, or disagree.`;
 

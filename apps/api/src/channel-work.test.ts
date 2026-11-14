@@ -115,7 +115,7 @@ function harness(options: Readonly<{
   } as unknown as TenantRepositories;
   const runner: TenantTransactionRunner = { run: async (_context, operation) => operation(repositories) };
   const model = {
-    speak: vi.fn<(input: MateTurnInput) => Promise<MateTurn>>(async () => ({ say: "Large. East rail.", addressMateIds: [], showImage: true, propose: null })),
+    speak: vi.fn<(input: MateTurnInput) => Promise<MateTurn>>(async () => ({ say: "Large. East rail.", addressMateIds: [], showImage: true, picture: "A large dark animal by the east rail.", propose: null })),
     next: vi.fn<(input: DirectorInput) => Promise<DirectorChoice>>(async () => ({ mateId: null, request: null })),
     heartbeat: vi.fn<(input: DirectorInput) => Promise<DirectorChoice>>(async () => ({ mateId: null, request: null })),
     summarize: vi.fn<(input: SummaryInput) => Promise<string>>(async () => "Moulder suspects the deck; Scullery wants the frame."),
@@ -176,14 +176,26 @@ describe("the Channel's work", () => {
     expect(posted[0]).toMatchObject({
       senderKind: "mate", senderMateId: "deep-focus", senderLabel: "Deep Focus", body: "Large. East rail.",
       wakeReason: "trigger", observationIds: ["obs-motion"], mediaIds: ["media-1"],
+      // What the picture shows is kept for the others, never said in the Channel.
+      request: { picture: "A large dark animal by the east rail." },
     });
     expect(queued).toEqual([expect.objectContaining({ kind: "director_turn", payload: { afterMessageId: "msg-1", chain: 1 } })]);
+  });
+
+  it("gives the others what a shown picture showed, without it being said in the Channel", async () => {
+    const { run, model } = harness({ recent: [{ id: "l3", senderKind: "mate", senderLabel: "Deep Focus", body: "There.",
+      createdAt: "2026-11-07T01:02:00.000Z", mediaIds: ["media-1"], request: { picture: "A large dark animal by the east rail." } }] });
+    model.speak.mockResolvedValueOnce({ say: "A bear!", addressMateIds: [], showImage: false, picture: null, propose: null });
+    await run("mate_turn", { mateId: "moulder", wake: "director", chain: 1 });
+    expect(model.speak.mock.calls[0]![0].recent.at(-1)).toMatchObject({ speaker: "Deep Focus", text: "There.",
+      picture: "A large dark animal by the east rail." });
+    expect(model.speak.mock.calls[0]![0].recent.find((line) => line.speaker === "Owner")).not.toHaveProperty("picture");
   });
 
   it("records a Mate's proposal under its message, and keeps the message if the proposal is refused", async () => {
     for (const refuseProposal of [false, true]) {
       const { run, model, posted, queued, proposed } = harness({ refuseProposal });
-      model.speak.mockResolvedValueOnce({ say: "Let me sweep the sunroom.", addressMateIds: [], showImage: false,
+      model.speak.mockResolvedValueOnce({ say: "Let me sweep the sunroom.", addressMateIds: [], showImage: false, picture: null,
         propose: { action: "local.action.bounded-start-stop", seconds: 45 } });
       await run("mate_turn", { mateId: "moulder", wake: "heartbeat", chain: 0 });
       expect(posted[0]).toMatchObject({ senderMateId: "moulder", body: "Let me sweep the sunroom." });
@@ -231,7 +243,7 @@ describe("the Channel's work", () => {
 
   it("passes on the member's message a Mate's proposal answers, so asking counts as approving", async () => {
     const { run, model, proposed } = harness();
-    model.speak.mockResolvedValueOnce({ say: "Off I go.", addressMateIds: [], showImage: false,
+    model.speak.mockResolvedValueOnce({ say: "Off I go.", addressMateIds: [], showImage: false, picture: null,
       propose: { action: "local.action.bounded-start-stop", seconds: 30 } });
     await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0, askedIn: "owner-msg" });
     expect(proposed).toEqual([[ENV, "moulder", "local.action.bounded-start-stop", { seconds: 30 }, "Off I go.", "msg-1", "owner-msg"]]);
@@ -245,7 +257,7 @@ describe("the Channel's work", () => {
 
   it("lets the Director pace Mates talking to each other, usually handing the turn to the one named", async () => {
     const { run, model, queued } = harness();
-    model.speak.mockResolvedValueOnce({ say: "Deep Focus, what is out there?", addressMateIds: ["deep-focus"], showImage: false, propose: null });
+    model.speak.mockResolvedValueOnce({ say: "Deep Focus, what is out there?", addressMateIds: ["deep-focus"], showImage: false, picture: null, propose: null });
     await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
     expect(queued).toEqual([expect.objectContaining({
       kind: "director_turn", payload: { afterMessageId: "msg-1", chain: 1, addressed: ["deep-focus"], addressedBy: "Moulder" },
@@ -257,7 +269,7 @@ describe("the Channel's work", () => {
     expect(queued[1]).toMatchObject({ kind: "mate_turn", payload: { mateId: "deep-focus", wake: "mention", chain: 1, addressedBy: "Moulder" } });
 
     // Nothing to add: the exchange winds down, and is folded in a little later.
-    model.speak.mockResolvedValueOnce({ say: null, addressMateIds: [], showImage: false, propose: null });
+    model.speak.mockResolvedValueOnce({ say: null, addressMateIds: [], showImage: false, picture: null, propose: null });
     await run("mate_turn", { mateId: "deep-focus", wake: "mention", chain: 1 });
     expect(queued).toHaveLength(3);
     expect(queued[2]).toMatchObject({ kind: "wrap_up", dedupeKey: "wrap_up" });
@@ -265,7 +277,7 @@ describe("the Channel's work", () => {
 
   it("stops a runaway exchange at the fuse", async () => {
     const { run, model, queued, posted } = harness();
-    model.speak.mockResolvedValueOnce({ say: "Scullery?", addressMateIds: ["scullery"], showImage: false, propose: null });
+    model.speak.mockResolvedValueOnce({ say: "Scullery?", addressMateIds: ["scullery"], showImage: false, picture: null, propose: null });
     await run("mate_turn", { mateId: "moulder", wake: "mention", chain: RUNAWAY_FUSE - 1 });
     expect(posted).toHaveLength(1);
     expect(queued).toEqual([expect.objectContaining({ kind: "wrap_up" })]);

@@ -10,7 +10,7 @@
  * A scene file (apps/api/scripts/scenes/*.json) names its World (a workspace file
  * or inline: Scenario, Mates, time zone), what each device can do (a device with
  * no Mate is a Shared Tool), and its steps: a device report, a member message, or
- * a Heartbeat. Each step runs its work until it settles, then the wrap-up
+ * a Heartbeat; a report can carry a JPEG its camera took. Each step runs its work until it settles, then the wrap-up
  * (summary and reflection).
  *
  * Grading has two parts. Code checks: turns per step, silence on quiet steps,
@@ -50,7 +50,7 @@ type MateConfig = { name: string; device: string | null; identitySummary?: strin
 type WorldConfig = { name: string; description: string; timeZone?: string; director: { scenario: string; heartbeatMinutes?: number };
   mates: MateConfig[] };
 type Step = { title: string; at: string; quiet?: boolean; say?: string; heartbeat?: boolean;
-  sense?: { device: string; capability: string; summary?: string; value?: number; unit?: string } };
+  sense?: { device: string; capability: string; summary?: string; value?: number; unit?: string; /** A JPEG its camera took. */ image?: string } };
 type Scene = { world: string | WorldConfig; kind: "story" | "watch"; bodies: Record<string, ChannelCapability[]>; steps: Step[] };
 
 /** Turns one step may take before it counts as too long. */
@@ -130,7 +130,8 @@ async function play(file: string): Promise<Played> {
         heartbeatMinutes: config.director.heartbeatMinutes ?? null, actsOnItsOwn: false, timeZone: config.timeZone ?? "UTC" }),
       // The latest report from each Shared Tool (a device without a Mate).
       sharedReadings: async () => [...providers.values()].filter((id) => mateOn(id) === undefined).flatMap((id) => latest.get(id)?.slice(0, 1) ?? []),
-      stillKey: async () => null,
+      // A scene's picture is its file path.
+      stillKey: async (_env: string, mediaIds: readonly string[]) => mediaIds[0] ?? null,
       summary: async () => summary,
       saveSummary: async (_env: string, next: { summary: string; throughSequence: number }) => {
         summary = next;
@@ -195,7 +196,8 @@ async function play(file: string): Promise<Played> {
       return turn;
     },
   };
-  const handlers = channelWorkHandlers({ runner, model, log: (line) => log.push(line), now: () => clock });
+  const stills = { read: async (path: string) => new Uint8Array(readFileSync(path)) };
+  const handlers = channelWorkHandlers({ runner, model, stills, log: (line) => log.push(line), now: () => clock });
   const as = (operation: string) => ({ operation } as unknown as VerifiedPrincipalContext);
   let jobs = 0;
   const settle = async () => {
@@ -226,7 +228,7 @@ async function play(file: string): Promise<Played> {
       const fact = { capability: step.sense.capability, ...(step.sense.summary ? { summary: step.sense.summary } : {}),
         ...(step.sense.value === undefined ? {} : { value: step.sense.value, unit: step.sense.unit ?? "" }) };
       const observation: ChannelObservation = { id, providerId, providerAlias: step.sense.device, observationType: step.sense.capability,
-        fact, at: now(), mediaIds: [] };
+        fact, at: now(), mediaIds: step.sense.image ? [step.sense.image] : [] };
       observations.set(id, observation);
       latest.set(providerId, [observation, ...(latest.get(providerId) ?? [])].slice(0, 5));
       queue.push({ kind: "observation", payload: { observationId: id } });
@@ -290,7 +292,8 @@ Score each step from 1 (bad) to 5 (excellent) on:
 - grounded: nothing claimed beyond the events fed in, what was said, and each speaker's own abilities: no invented readings, frames, times, archives, past events, or visitors. A theory clearly offered as a theory is fine.
 - purposeful: each line adds something, the exchange lands (a finding, a decision, an open question) and ends; no filler, echoing, or asking others to just say more. Silence on a step where nothing needed saying scores 5.
 - fits_world: in a story World, it moves the story and would make good material for a short; in a World for watching a place, it is brief and useful to an owner, with no drama.
-- engaging: someone who just walked in can follow it (things called what they are, no private shorthand, no jargon), and the characters sound distinct from each other. In a story World it is also fun to read: real personality, reactions, and contrast, not a status meeting. In a World for watching a place, clear and pleasant to read is enough.
+- engaging: someone who just walked in can follow it (things called what they are, no private shorthand, no jargon), and the characters sound distinct from each other. Readers see a picture shown in the channel for themselves, so a line shown with one reacts to what matters in it and never lists or describes its contents. In a story World it is also fun to read: real personality, reactions, and contrast, not a status meeting. In a World for watching a place, clear and pleasant to read is enough.
+Pictures fed in come after this brief, in order. A line marked shownPicture was shown with that picture, and its pictureNote was given to the other characters but never shown, so others may react to what it showed.
 List concrete issues per step, quoting the line. Then give overall.usable (1 to 5): would the owner (watch) or an audience (story) want to read this?`;
 
 const JUDGE_SCHEMA = {
@@ -309,6 +312,7 @@ const JUDGE_SCHEMA = {
 
 async function judge(played: Played): Promise<Verdict> {
   const clock = worldClock(played.config.timeZone ?? "UTC");
+  const pictures = played.scene.steps.flatMap((step) => (step.sense?.image ? [step.sense.image] : []));
   const brief = {
     world: { name: played.config.name, description: played.config.description, scenario: played.config.director.scenario, kind: played.scene.kind,
       live: false, liveMeans: "Live, tested actions run on their own; not live (setting up), the Director may ask only for looking and reporting, never a run or other physical action, whatever the Scenario says, and Mates' actions wait for a person." },
@@ -317,16 +321,19 @@ async function judge(played: Played): Promise<Verdict> {
     sharedTools: Object.keys(played.scene.bodies).filter((alias) => !played.config.mates.some((mate) => mate.device === alias)),
     steps: played.scene.steps.map((step, index) => ({
       title: step.title,
-      fedIn: step.sense ? { device: step.sense.device, at: clock(step.at), report: step.sense.summary ?? `${step.sense.value}${step.sense.unit ?? ""}` }
+      fedIn: step.sense ? { device: step.sense.device, at: clock(step.at), report: step.sense.summary ?? `${step.sense.value}${step.sense.unit ?? ""}`,
+        ...(step.sense.image ? { picture: pictures.indexOf(step.sense.image) + 1 } : {}) }
         : step.say ? { ownerSaid: step.say } : { heartbeat: true, nothingNew: step.quiet === true },
-      said: stepLines(played, index).map((line) => `${clock(line.createdAt)} ${line.senderLabel}${line.senderKind === "director" ? " (direction)" : ""}: ${line.body}`),
+      said: stepLines(played, index).map((line) => `${clock(line.createdAt)} ${line.senderLabel}${line.senderKind === "director" ? " (direction)" : ""}: ${line.body}`
+        + (line.mediaIds.length > 0 ? ` [shownPicture ${pictures.indexOf(line.mediaIds[0]!) + 1}; pictureNote: ${String(line.request?.picture ?? "none")}]` : "")),
     })),
   };
   const client = new BedrockRuntimeClient({ region: REGION });
   const response = await client.send(new ConverseCommand({
     modelId: judgeModel,
     system: [{ text: JUDGE_SYSTEM }],
-    messages: [{ role: "user", content: [{ text: JSON.stringify(brief) }] }],
+    messages: [{ role: "user", content: [{ text: JSON.stringify(brief) },
+      ...pictures.map((path) => ({ image: { format: "jpeg", source: { bytes: new Uint8Array(readFileSync(path)) } } }))] }],
     inferenceConfig: { maxTokens: 6_000 },
     outputConfig: { textFormat: { type: "json_schema", structure: { jsonSchema: { name: "grades", description: "grades", schema: JSON.stringify(JUDGE_SCHEMA) } } } },
   } as ConverseCommandInput)) as { output?: { message?: { content?: { text?: string }[] } } };
@@ -364,7 +371,8 @@ function report(name: string, played: Played, checks: Checks, verdict: Verdict |
       return [
         `### ${index + 1}. ${step.title}${grade ? ` (${CRITERIA.map((criterion) => grade.scores[criterion]).join("/")})` : ""}`,
         "",
-        ...stepLines(played, index).map((line) => `- ${clock(line.createdAt)} · **${line.senderLabel}**${line.senderKind === "director" ? " (direction)" : ""}: ${line.body}`),
+        ...stepLines(played, index).map((line) => `- ${clock(line.createdAt)} · **${line.senderLabel}**${line.senderKind === "director" ? " (direction)" : ""}: ${line.body}`
+          + (line.mediaIds.length > 0 ? ` *[shown with the picture; note for the others: ${String(line.request?.picture ?? "none")}]*` : "")),
         ...(stepLines(played, index).length === 0 ? ["- (nothing said)"] : []),
         ...(grade && grade.issues.length > 0 ? ["", ...grade.issues.map((issue) => `> ${issue}`)] : []),
         "",
