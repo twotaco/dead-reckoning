@@ -251,12 +251,12 @@ The plan preserves the accepted transport decisions: JSON-only Streamable HTTP a
     - _Requirements: 1.1-1.27, 2.1, 2.24-2.41, 4.1-4.12, 5.1-5.10, 6.3, 8.9-8.11, 8.17_
 
 - [ ] 8. Integrate and validate the complete static-bearer boundary
-  - [ ]* 8.1 Add the complete automated restart and fail-closed scenario
+  - [x]* 8.1 Add the complete automated restart and fail-closed scenario
     - Drive confirmed Active connection creation, one-time token capture, initialization, initialized notification, tool discovery, introspection, current-role change, rotation, expiry, revocation, and service/database-pool recreation using the real API, migrations, runtime role, and web authorization path.
     - Verify PostgreSQL alone restores connection scope, grants, credential expiry and invalidation, lifecycle/event order, last-success time, and inactive history; unreadable or inconsistent records must deny before tenant World access.
     - _Requirements: 2.8-2.11, 2.40, 2.41, 3.1-3.18, 4.6-4.13, 5.2-5.9, 7.19, 7.20, 8.1-8.22_
 
-  - [ ]* 8.2 Add final secret-exclusion and operation-surface validation
+  - [x]* 8.2 Add final secret-exclusion and operation-surface validation
     - Scan persisted rows, application and HTTP logs, URLs, headers, JSON/MCP bodies, Access Manifests, Security Events, snapshots, browser persistence, and errors after successful, failed, retried, and lost-response flows; require raw credentials to occur only in an original successful creation or rotation response.
     - Assert that the MCP surface exposes no setup mutation, approval, Device Check execution, physical action, direct database access, protocol session, SSE, or unadvertised capability and that all six setup operations remain unavailable.
     - _Requirements: 2.25-2.34, 4.10, 6.1, 6.6-6.12, 7.16-7.18, 8.9, 8.17_
