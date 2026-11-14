@@ -21,7 +21,7 @@ Related: [checkpoint of November 13](kiro-checkpoint-2026-11-13.md), [epic layer
 | Analyze Requirements | Kiro's built-in review of a requirements document | Kiro IDE | Used on the first story |
 | Kiro Crew | A hosted crew that implements a story's tasks | AWS, launched with `kirocrew cloud launch` | Delivered the whole first MCP story, nine task groups as pull requests #1 to #9, by November 14 |
 | MCP | An Animates MCP server for makers | `POST /mcp` in production | Live since November 14; Kiro IDE connects to it with a per-World token |
-| Powers | Packaging the epic layer and the onboarding guide | Planned | Not started |
+| Powers | `kiro-epics` packages the epic layer and GoodVibes; an Animates power for device onboarding comes later | `powers/kiro-epics` | Installed and run in a fresh project on November 14 |
 
 ## Before November 13
 
@@ -195,17 +195,25 @@ The last check of the story was a live one: Kiro IDE 1.4.86 as the MCP client of
 
 **One rule carried forward.** The crew noticed that an agent keeps working if its owner is demoted. That is harmless for an agent that can only read its own access, and not for the setup tools that come next. We wrote the rule into the epic, beside the next story: an agent can never do more than its owner could do in the web app at that moment. The `story` skill brings the epic into the requirements discussion, so the next spec starts from that decision instead of meeting the question by accident.
 
+### The epic layer in a fresh project
+
+The epic layer had only ever run in this repository. In the evening we installed it as a power, `kiro-epics`, in an empty project and started a spec with "Let's build an MCP factory."
+
+**It did not ask about an epic.** Kiro asked its own two questions and its requirements sub-agent wrote nine requirements, about 11 credits, none of them tied to an epic. Adding the phrases people use to start specs to the power's activation keywords changed nothing. In a Spec session, Kiro's Spec agent goes straight into its own flow without checking installed powers. In this repository the layer had always worked because of an always-on steering file that a fresh project does not have, and a power cannot install one.
+
+**The fix uses Kiro's own steering.** The `story` skill now writes `.kiro/steering/epics.md` first, and the power's README says to type "set up epics in this project" once. After that, a plain "i want to build an mcp factory" led to an epic discussion: Kiro said the project gave it nothing to build on, asked four questions, and turned "MCP factory" into an MCP registry with six stories, leaving MCP generation out on purpose. A new spec session then asked which epic and which story, with a recommendation, before any of Kiro's own spec questions.
+
+Screenshots and the files Kiro wrote are in the [evidence folder](evidence/2026-11-14-epic-layer-fresh-project/README.md).
+
 ## Open threads
 
 - Turn Moulder's camera to face the Roomba's front and fix it in place, so it drives toward what it sees with its bumper leading.
 - Move the look-and-move loop onto the platform, so a Mate can do what Claude did by hand.
 
-- Run the two evidence hooks in a real Kiro session and confirm what Kiro passes to them.
 - Write tests for the foundation properties that have none.
 
 - Make the database tests fail loudly when a crew is expected to run them.
 - Install the evidence hooks on the crew machine.
 - Try a Bot on the next story, "Setup-focused Animates MCP tools", stopping at every pull request for review.
 - Point animates.world at the service, so the MCP address is `animates.world/mcp`.
-- Try the epic layer in an empty project, where the agent has no code to research.
 - Give the crew agile roles and a board, once one bot works.
