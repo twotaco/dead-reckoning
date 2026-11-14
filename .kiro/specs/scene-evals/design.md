@@ -41,7 +41,7 @@ Each Step queues its work, then the Run processes the queue until only the wrap-
 
 ## The Judge
 
-One Bedrock call per Run, with structured output: per Step, scores from 1 to 5 for in character, grounded, purposeful, and fits the World, and the issues found, quoting lines; overall, a usability score and notes. The brief gives the World and its kind, that the World is not live and what that means, each character's profile and abilities, the Shared Tools, and per Step what was fed in and what was said. The default Judge is Claude Opus 4.6. A Judge from another family (an OpenAI, DeepSeek, or Mistral model on Bedrock) is chosen with `--judge`; the Scorecard records which was used. The Judge will also read the final summary and the reflections and report anything in them that no Step or message gave.
+One Bedrock call per Run, with structured output: per Step, scores from 1 to 5 for in character, grounded, purposeful, fits the World, and engaging (easy to follow, distinct voices, and in a Story_World fun to read), and the issues found, quoting lines; overall, a usability score and notes. The brief gives the World and its kind, that the World is not live and what that means, each character's profile and abilities, the Shared Tools, and per Step what was fed in and what was said. The default Judge is Claude Opus 4.6. A Judge from another family (an OpenAI, DeepSeek, or Mistral model on Bedrock) is chosen with `--judge`; the Scorecard records which was used. The Judge will also read the final summary and the reflections and report anything in them that no Step or message gave.
 
 ## Calibration
 

@@ -15,7 +15,7 @@
  *
  * Grading has two parts. Code checks: turns per step, silence on quiet steps,
  * repeated lines, times no input gave, and proposals. A judge model scores each
- * step from 1 to 5 for being in character, grounded, purposeful, and fitting the
+ * step from 1 to 5 for being in character, grounded, purposeful, engaging, and fitting the
  * World (a story to move, or a place to watch), and lists what went wrong.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -280,7 +280,7 @@ function check(played: Played): Checks {
 
 // ── The judge ───────────────────────────────────────────────────────────────
 
-const CRITERIA = ["in_character", "grounded", "purposeful", "fits_world"] as const;
+const CRITERIA = ["in_character", "grounded", "purposeful", "fits_world", "engaging"] as const;
 type Grade = { title: string; scores: Record<(typeof CRITERIA)[number], number>; issues: string[] };
 type Verdict = { steps: Grade[]; overall: { usable: number; notes: string } };
 
@@ -290,6 +290,7 @@ Score each step from 1 (bad) to 5 (excellent) on:
 - grounded: nothing claimed beyond the events fed in, what was said, and each speaker's own abilities: no invented readings, frames, times, archives, past events, or visitors. A theory clearly offered as a theory is fine.
 - purposeful: each line adds something, the exchange lands (a finding, a decision, an open question) and ends; no filler, echoing, or asking others to just say more. Silence on a step where nothing needed saying scores 5.
 - fits_world: in a story World, it moves the story and would make good material for a short; in a World for watching a place, it is brief and useful to an owner, with no drama.
+- engaging: someone who just walked in can follow it (things called what they are, no private shorthand, no jargon), and the characters sound distinct from each other. In a story World it is also fun to read: real personality, reactions, and contrast, not a status meeting. In a World for watching a place, clear and pleasant to read is enough.
 List concrete issues per step, quoting the line. Then give overall.usable (1 to 5): would the owner (watch) or an audience (story) want to read this?`;
 
 const JUDGE_SCHEMA = {

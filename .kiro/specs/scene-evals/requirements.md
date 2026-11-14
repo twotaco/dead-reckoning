@@ -22,7 +22,7 @@ It builds on the Channel, Director, Heartbeat, running World summary, and Mate r
 - **Run**: One play of one Scene_Fixture from its first Step to its last.
 - **Code_Check**: A deterministic measurement of a Run's transcript and records.
 - **Judge**: A model that scores a Run against the Judge_Rubric and quotes the lines at fault.
-- **Judge_Rubric**: The criteria the Judge scores each Step on: in character, grounded, purposeful, and fitting the World.
+- **Judge_Rubric**: The criteria the Judge scores each Step on: in character, grounded, purposeful, fitting the World, and engaging (easy to follow for someone who just walked in, with distinct voices, and in a Story_World fun to read).
 - **Validator_Rescue**: A time a validator in the Channel code changed or discarded a model's output (for example a proposal of an action the Mate doesn't have, or an address to someone not in the crew).
 - **Calibration_Set**: Run transcripts the owner has rated by hand, used to check that the Judge agrees with them.
 - **Scorecard**: The summary of every Run of a Scene_Eval: averages and pass rates per Scene_Fixture and per model, with links to each Run's report.
