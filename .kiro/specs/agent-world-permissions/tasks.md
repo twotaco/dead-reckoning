@@ -273,7 +273,7 @@ The plan preserves the accepted transport decisions: JSON-only Streamable HTTP a
     - Revoke through Animates and verify the replacement token is denied after reconnect and after service restart. Record the Kiro build, protocol version, and redacted results without recording credentials.
     - _Requirements: 2.3-2.11, 2.14-2.20, 2.31-2.39, 2.41, 3.1-3.18, 4.6-4.13, 5.2-5.4, 7.19, 7.20_
 
-- [ ] 9. Final checkpoint - Ensure all tests pass
+- [x] 9. Final checkpoint - Ensure all tests pass
   - Ensure all tests pass, ask the user if questions arise.
 
 ## Notes
