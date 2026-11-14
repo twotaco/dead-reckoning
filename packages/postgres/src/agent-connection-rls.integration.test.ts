@@ -1,6 +1,6 @@
 /**
  * Integration tests for Agent Connection RLS policies and validate_runtime_context()
- * agent_client branch (migration 1762100000023_agent_authority.sql).
+ * agent_client branch (migration 1762100000026_agent_authority.sql).
  *
  * These tests run only when POSTGRES_TEST_DATABASE_URL is set and points at an
  * isolated PostgreSQL with all migrations applied. They run as the

@@ -29,3 +29,4 @@ try {
   // Logging is best effort.
 }
 process.exit(0);
+

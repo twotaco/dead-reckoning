@@ -9,7 +9,7 @@ export default tseslint.config(
   ...tseslint.configs.recommended,
   {
     // Evidence scripts run directly under Node.
-    files: [".kiro/scripts/**/*.mjs"],
+    files: [".kiro/scripts/**/*.mjs", ".kiro/skills/**/*.mjs", "powers/**/*.mjs"],
     languageOptions: {
       globals: { process: "readonly", console: "readonly", setTimeout: "readonly", clearTimeout: "readonly" },
     },

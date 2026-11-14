@@ -121,6 +121,7 @@ export {
   PgChannelRepository,
   type ChannelCapability,
   type ChannelMate,
+  type WorldSummary,
   type ChannelMessageRecord,
   type ChannelObservation,
   type ChannelRepository,

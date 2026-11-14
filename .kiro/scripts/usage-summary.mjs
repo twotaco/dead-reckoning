@@ -34,7 +34,10 @@ const count = (items, key) => items.reduce((map, item) => map.set(key(item), (ma
 
 // Sessions, turns and requests per day and agent.
 const turns = readJsonLines(".goodvibes/turns.jsonl");
-const requests = readJsonLines(".goodvibes/inbox.jsonl");
+const sessionsDir = join(root, ".goodvibes/sessions");
+const requests = existsSync(sessionsDir)
+  ? readdirSync(sessionsDir).filter((name) => name.endsWith(".jsonl")).flatMap((name) => readJsonLines(`.goodvibes/sessions/${name}`))
+  : [];
 const activity = new Map();
 const row = (time, source) => {
   const key = `${day(time)}|${source ?? "unknown"}`;

@@ -14,6 +14,7 @@ Writing an epic is a design conversation, in the same way that writing requireme
 - One Markdown file per epic in `docs/epics/`, named in kebab-case, for example `docs/epics/tools-and-mcps.md`.
 - `docs/epics/standalone.md` lists specs that deliberately belong to no epic.
 - `docs/epics/README.md` explains the layer and is not an epic.
+- If `docs/epics/` does not exist yet, create it when you save the first epic.
 
 ## How to work
 
@@ -52,6 +53,22 @@ Then ask a small number of open questions, the ones whose answers would change t
 
 Only now write the page, in the format below, and show it to the user.
 
+If this is the project's first epic and `.kiro/steering/epics.md` does not exist, offer once to create it, so that every new spec starts by choosing its epic. Its content is:
+
+```markdown
+---
+inclusion: always
+---
+
+# Epics and stories
+
+This project plans in three levels: the product vision, epics (`docs/epics/`), and stories. A story is an ordinary Kiro spec.
+
+- Epic first, then story. When the user starts any new spec, load the `story` skill and ask its first question before the other spec questions: which epic the work belongs to, an existing one, a new one, or none. Do all of this in the current session. Never open a new session or start a second spec workflow for it.
+- To write or change an epic, follow the `epic-page` skill.
+- A story marked `frozen` in its epic is history. Do not edit its spec. A requirement lives in one spec at a time: to change something a frozen spec covers, check its "Replaced requirements" table, then follow the `story` skill.
+```
+
 Then break the epic into stories. Propose the full set of stories that together would make the epic true, each small enough to be one Kiro spec, with one line on what each delivers. Discuss the split with the user, say which story you would start with and why, and save the agreed list in the epic as `planned`.
 
 Do not write requirements here, and do not start a spec unless the user asks for one.
@@ -73,11 +90,17 @@ it builds on.>
 
 - <What is deliberately left out>
 
+## Builds on
+
+- <Frozen spec and the requirement numbers this epic stands on, if any>
+
 ## Stories
 
 - [<Story name>](../../.kiro/specs/<spec-folder>/) — in progress
 - <Story name> — planned
 ```
+
+"Builds on" is optional. Use it when the epic continues work that a frozen spec already describes. It is a pointer for readers, not a story: the epic does not own those requirements.
 
 A one-line announcement headline may open "The epic" when the user wants words for the homepage or launch messaging. It is optional.
 
@@ -89,4 +112,4 @@ A one-line announcement headline may open "The epic" when the user wants words f
 - **No architecture section.** A story's architecture lives in its `design.md`, and product-wide architecture lives in the vision. A cross-cutting architecture change can be an epic of its own.
 - **A story can appear in more than one epic.** Stories are not nested inside epics; each epic links to the specs that deliver it.
 - **Story statuses** are `planned`, `in progress`, `done` and `frozen`. A story gets its link once its spec folder exists.
-- **Frozen stories are history.** Do not edit the spec of a story marked `frozen`. A change to something only a frozen story covers becomes a new story, which notes the requirements it replaces.
+- **Frozen stories are history.** Do not edit the spec of a story marked `frozen`. A change to something only a frozen story covers becomes a new story. That story says which requirements it replaces, and the frozen spec's "Replaced requirements" table records it, so each requirement lives in one place. The `story` skill has the steps.

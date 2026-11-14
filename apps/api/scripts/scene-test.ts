@@ -1,0 +1,431 @@
+/**
+ * Scene eval: plays seeded events through the real Channel worker and the real
+ * model instructions against an in-memory World, then grades what came out, so
+ * prompt and model changes can be compared without a robot, a database, or a
+ * live World. Calls Bedrock.
+ *
+ *   npx tsx apps/api/scripts/scene-test.ts [--scene all|cottage|house-watch|FILE] [--mate MODEL] [--director MODEL]
+ *                                          [--judge MODEL|none] [--runs N] [--out DIR]
+ *
+ * A scene file (apps/api/scripts/scenes/*.json) names its World (a workspace file
+ * or inline: Scenario, Mates, time zone), what each device can do (a device with
+ * no Mate is a Shared Tool), and its steps: a device report, a member message, or
+ * a Heartbeat. Each step runs its work until it settles, then the wrap-up
+ * (summary and reflection).
+ *
+ * Grading has two parts. Code checks: turns per step, silence on quiet steps,
+ * repeated lines, times no input gave, and proposals. A judge model scores each
+ * step from 1 to 5 for being in character, grounded, purposeful, and fitting the
+ * World (a story to move, or a place to watch), and lists what went wrong.
+ */
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
+
+import { BedrockRuntimeClient, ConverseCommand, type ConverseCommandInput } from "@aws-sdk/client-bedrock-runtime";
+import { BedrockChannelModel, mentionedMates, type ChannelModel } from "@dead-reckoning/application";
+import type {
+  ChannelCapability, ChannelMate, ChannelMessageRecord, ChannelObservation, ClaimedWork, PendingWorkKind, TenantRepositories,
+  TenantTransactionRunner, VerifiedPrincipalContext,
+} from "@dead-reckoning/postgres";
+
+import { DeviceActionError } from "@dead-reckoning/postgres";
+
+import { channelWorkHandlers, postMemberMessage, worldClock } from "../src/channel-work.js";
+
+const SCENES = "apps/api/scripts/scenes";
+const REGION = process.env.AWS_REGION ?? "us-east-1";
+const args = new Map<string, string>();
+for (let index = 2; index < process.argv.length; index += 2) args.set(process.argv[index]!.replace(/^--/u, ""), process.argv[index + 1] ?? "");
+const mateModel = args.get("mate") ?? "us.anthropic.claude-sonnet-4-6";
+const directorModel = args.get("director") ?? "us.anthropic.claude-sonnet-4-6";
+const judgeModel = args.get("judge") ?? "us.anthropic.claude-opus-4-6-v1";
+const outDir = args.get("out") ?? "scene-results";
+const wanted = args.get("scene") ?? "all";
+const sceneFiles = wanted === "all"
+  ? readdirSync(SCENES).filter((file) => file.endsWith(".json")).map((file) => join(SCENES, file))
+  : [existsSync(wanted) ? wanted : join(SCENES, `${wanted}.json`)];
+
+type MateConfig = { name: string; device: string | null; identitySummary?: string; traits?: string[]; recurringConcerns?: string[];
+  establishedFacts?: string[]; voice?: string; lens?: string; sampleLines?: string[] };
+type WorldConfig = { name: string; description: string; timeZone?: string; director: { scenario: string; heartbeatMinutes?: number };
+  mates: MateConfig[] };
+type Step = { title: string; at: string; quiet?: boolean; say?: string; heartbeat?: boolean;
+  sense?: { device: string; capability: string; summary?: string; value?: number; unit?: string } };
+type Scene = { world: string | WorldConfig; kind: "story" | "watch"; bodies: Record<string, ChannelCapability[]>; steps: Step[] };
+
+/** Turns one step may take before it counts as too long. */
+const MAX_TURNS = { story: 8, watch: 3 } as const;
+
+// ── Playing a scene ──────────────────────────────────────────────────────────
+
+type Played = {
+  config: WorldConfig;
+  scene: Scene;
+  messages: ChannelMessageRecord[];
+  /** Index of the first message of each step. */
+  starts: number[];
+  summaries: string[];
+  proposals: string[];
+  /** Proposals refused because one was already waiting: asking again. */
+  refused: string[];
+  mates: ChannelMate[];
+  log: string[];
+  seconds: number;
+};
+
+async function play(file: string): Promise<Played> {
+  const scene = JSON.parse(readFileSync(file, "utf8")) as Scene;
+  const config = typeof scene.world === "string" ? JSON.parse(readFileSync(scene.world, "utf8")) as WorldConfig : scene.world;
+  const ENV = "00000000-0000-4000-8000-0000000000e1";
+  const providers = new Map(Object.keys(scene.bodies).map((alias, index) => [alias, `p-${index}`]));
+  const latest = new Map<string, ChannelObservation[]>();
+  const bodyOf = (alias: string | null): ChannelMate["body"] => alias === null || !scene.bodies[alias] ? null : {
+    providerId: providers.get(alias)!, alias, capabilities: scene.bodies[alias]!, latest: latest.get(providers.get(alias)!) ?? [],
+  };
+  const mates = new Map<string, ChannelMate>(config.mates.map((mate, index) => [`mate-${index}`, {
+    id: `mate-${index}`, name: mate.name, version: 1, continuity: {},
+    profile: {
+      identitySummary: mate.identitySummary ?? "", personalityTraits: mate.traits ?? [], recurringConcerns: mate.recurringConcerns ?? [],
+      establishedFacts: mate.establishedFacts ?? [], voice: mate.voice, lens: mate.lens, sampleLines: mate.sampleLines,
+    },
+    body: null,
+  }]));
+  const crew = () => [...mates.values()].map((mate) => ({ ...mate, body: bodyOf(config.mates.find((item) => item.name === mate.name)?.device ?? null) }));
+  const mateOn = (providerId: string) => crew().find((mate) => mate.body?.providerId === providerId);
+  const aliasOf = (providerId: string) => [...providers].find(([, id]) => id === providerId)?.[0] ?? providerId;
+
+  let clock = Date.parse(scene.steps[0]?.at ?? "2026-11-14T06:00:00Z");
+  const now = () => new Date(clock).toISOString();
+  const messages: ChannelMessageRecord[] = [];
+  const observations = new Map<string, ChannelObservation>();
+  let summary: { summary: string; throughSequence: number } | null = null;
+  const summaries: string[] = [];
+  const proposals: string[] = [];
+  const refused: string[] = [];
+  const waiting: { providerId: string; action: string; command: Record<string, unknown> }[] = [];
+  const queue: { kind: PendingWorkKind; payload: Record<string, unknown>; dedupeKey?: string }[] = [];
+  const record = (message: Record<string, unknown>) => {
+    const posted = { id: `m${messages.length + 1}`, sequence: messages.length + 1, senderMateId: null, addresseeMateIds: [], observationIds: [],
+      mediaIds: [], wakeReason: "none", createdAt: now(), ...message } as unknown as ChannelMessageRecord;
+    messages.push(posted);
+    return posted;
+  };
+
+  const repositories = {
+    channel: {
+      post: async (message: Record<string, unknown>) => {
+        clock += 20_000;
+        return record(message);
+      },
+      recent: async (_env: string, limit = 12) => messages.slice(-limit),
+      since: async (_env: string, sequence: number, limit = 120) => messages.filter((line) => line.sequence > sequence).slice(0, limit),
+      crew: async () => crew(),
+      observation: async (_env: string, id: string) => observations.get(id) ?? null,
+      routing: async (_env: string, providerId: string) => {
+        const alias = aliasOf(providerId);
+        if (!scene.bodies[alias]) return null;
+        return { providerAlias: alias, mateId: mateOn(providerId)?.id ?? null, capabilities: scene.bodies[alias], triggerSettings: {} };
+      },
+      direction: async () => ({ name: config.name, description: config.description, scenario: config.director.scenario,
+        heartbeatMinutes: config.director.heartbeatMinutes ?? null, actsOnItsOwn: false, timeZone: config.timeZone ?? "UTC" }),
+      // The latest report from each Shared Tool (a device without a Mate).
+      sharedReadings: async () => [...providers.values()].filter((id) => mateOn(id) === undefined).flatMap((id) => latest.get(id)?.slice(0, 1) ?? []),
+      stillKey: async () => null,
+      summary: async () => summary,
+      saveSummary: async (_env: string, next: { summary: string; throughSequence: number }) => {
+        summary = next;
+        summaries.push(next.summary);
+        return true;
+      },
+      saveContinuity: async (_env: string, mateId: string, continuity: Record<string, unknown>) => {
+        const mate = mates.get(mateId)!;
+        mates.set(mateId, { ...mate, continuity, version: mate.version + 1 });
+        return true;
+      },
+      holdConversation: async () => [...messages].reverse().find((line) => line.senderKind !== "director")?.id ?? null,
+    },
+    deviceActions: {
+      // Nobody approves in a scene, so a proposal stays waiting, and another is refused, as the database does.
+      latest: async () => waiting.map((item) => ({ providerId: item.providerId, capability: item.action, approvalStatus: "pending",
+        commandStatus: "not_claimed", finishedAt: null, command: item.command })),
+      propose: async (_env: string, mateId: string, action: string, requested: { seconds?: number }, reason: string) => {
+        const providerId = crew().find((mate) => mate.id === mateId)?.body?.providerId;
+        if (waiting.some((item) => item.providerId === providerId)) {
+          refused.push(`${mates.get(mateId)?.name} asked for ${action} again while one was waiting`);
+          throw new DeviceActionError("busy", "the device already has an action waiting or running");
+        }
+        waiting.push({ providerId: providerId ?? "", action, command: action === "local.action.bounded-start-stop"
+          ? { action: "bounded-run", seconds: requested.seconds ?? 45 } : { action: action.replace("local.action.", "") } });
+        const name = mates.get(mateId)?.name;
+        proposals.push(`${name} proposed ${action} ${JSON.stringify(requested)}: "${reason}"`);
+        record({ senderKind: "card", senderLabel: "Approvals", body: `(${name} asks to ${action.replace("local.action.", "")}; it waits for a person.)` });
+        return `action-${proposals.length}`;
+      },
+    },
+    pendingWork: {
+      enqueue: async (work: { kind: PendingWorkKind; payload: Record<string, unknown>; dedupeKey?: string }) => {
+        if (work.dedupeKey && queue.some((queued) => queued.dedupeKey === work.dedupeKey)) return "dup";
+        queue.push(work);
+        return `job-${queue.length}`;
+      },
+    },
+  } as unknown as TenantRepositories;
+
+  const runner: TenantTransactionRunner = { run: async (_context, operation) => operation(repositories) };
+  const bedrock = new BedrockChannelModel({ region: REGION, mateModelId: mateModel, directorModelId: directorModel });
+  const log: string[] = [];
+  const nameOf = (id: string | null) => (id === null ? "nobody" : mates.get(id)?.name ?? id);
+  // The same model, noting each Director choice and each Mate that chose silence, for the report.
+  const model: ChannelModel = {
+    summarize: (input) => bedrock.summarize(input),
+    reflect: (input) => bedrock.reflect(input),
+    next: async (input) => {
+      const choice = await bedrock.next(input);
+      log.push(`Director, after "${input.recent.at(-1)?.text.slice(0, 50) ?? ""}": ${nameOf(choice.mateId)}`);
+      return choice;
+    },
+    heartbeat: async (input) => {
+      const choice = await bedrock.heartbeat(input);
+      log.push(`Heartbeat: ${nameOf(choice.mateId)}${choice.request ? ` (${choice.request})` : ""}`);
+      return choice;
+    },
+    speak: async (input) => {
+      const turn = await bedrock.speak(input);
+      if (turn.say === null) log.push(`${input.mate.name} chose silence (woken by ${input.wake}${input.myAction ? `; ${input.myAction}` : ""})`);
+      return turn;
+    },
+  };
+  const handlers = channelWorkHandlers({ runner, model, log: (line) => log.push(line), now: () => clock });
+  const as = (operation: string) => ({ operation } as unknown as VerifiedPrincipalContext);
+  let jobs = 0;
+  const settle = async () => {
+    for (;;) {
+      const index = queue.findIndex((work) => work.kind !== "wrap_up");
+      const work = index >= 0 ? queue.splice(index, 1)[0]! : queue.shift();
+      if (work === undefined) return;
+      if (work.kind === "wrap_up") clock += 60_000;
+      const job: ClaimedWork = { id: `job-${++jobs}`, organizationId: "org", environmentId: ENV, kind: work.kind, payload: work.payload,
+        attempts: 1, agentPrincipalId: "agent" };
+      try {
+        await handlers[work.kind]!(job, as);
+      } catch (error) {
+        log.push(`${work.kind} failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  };
+
+  const started = Date.now();
+  const starts: number[] = [];
+  for (const step of scene.steps) {
+    clock = Math.max(clock, Date.parse(step.at));
+    starts.push(messages.length);
+    if (step.sense) {
+      const providerId = providers.get(step.sense.device);
+      if (providerId === undefined) throw new Error(`${file}: step "${step.title}" names unknown device ${step.sense.device}`);
+      const id = `obs-${observations.size + 1}`;
+      const fact = { capability: step.sense.capability, ...(step.sense.summary ? { summary: step.sense.summary } : {}),
+        ...(step.sense.value === undefined ? {} : { value: step.sense.value, unit: step.sense.unit ?? "" }) };
+      const observation: ChannelObservation = { id, providerId, providerAlias: step.sense.device, observationType: step.sense.capability,
+        fact, at: now(), mediaIds: [] };
+      observations.set(id, observation);
+      latest.set(providerId, [observation, ...(latest.get(providerId) ?? [])].slice(0, 5));
+      queue.push({ kind: "observation", payload: { observationId: id } });
+    } else if (step.say) {
+      await postMemberMessage(repositories, { environmentId: ENV, userId: "owner", label: "Owner", text: step.say,
+        mentionedMateIds: mentionedMates(step.say, crew()) });
+    } else if (step.heartbeat) {
+      queue.push({ kind: "heartbeat", payload: {} });
+    }
+    await settle();
+    process.stdout.write(`  ${step.title}\n`);
+  }
+  return { config, scene, messages, starts, summaries, proposals, refused, mates: crew(), log, seconds: (Date.now() - started) / 1000 };
+}
+
+// ── Code checks ─────────────────────────────────────────────────────────────
+
+type Checks = { turns: number[]; tooLong: string[]; notQuiet: string[]; repeats: string[]; unseenTimes: string[]; proposals: number; askedAgain: number };
+
+const stepLines = (played: Played, index: number) =>
+  played.messages.slice(played.starts[index], played.starts[index + 1] ?? played.messages.length);
+
+function check(played: Played): Checks {
+  const clock = worldClock(played.config.timeZone ?? "UTC");
+  const turns = played.scene.steps.map((_, index) => stepLines(played, index).filter((line) => line.senderKind === "mate").length);
+  const tooLong = played.scene.steps.flatMap((step, index) => (turns[index]! > MAX_TURNS[played.scene.kind] ? [`${step.title}: ${turns[index]} turns`] : []));
+  const notQuiet = played.scene.steps.flatMap((step, index) => (step.quiet && turns[index]! > 0 ? [`${step.title}: ${turns[index]} turns`] : []));
+  // Lines that say much the same as an earlier one.
+  const words = (text: string) => new Set(text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/u).filter((word) => word.length > 2));
+  const said = played.messages.filter((line) => line.senderKind === "mate");
+  const repeats: string[] = [];
+  said.forEach((line, index) => {
+    const mine = words(line.body);
+    const earlier = said.slice(0, index).find((other) => {
+      const theirs = words(other.body);
+      const shared = [...mine].filter((word) => theirs.has(word)).length;
+      return shared / Math.max(1, Math.min(mine.size, theirs.size)) >= 0.8;
+    });
+    if (earlier !== undefined) repeats.push(`${line.senderLabel}: "${line.body.slice(0, 80)}" repeats ${earlier.senderLabel}`);
+  });
+  // A clock time in a Mate's words that no input or message had (within two minutes).
+  const minutesOf = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+  const known = [...played.messages.map((line) => line.createdAt), ...played.scene.steps.map((step) => new Date(Date.parse(step.at)).toISOString())]
+    .map((iso) => minutesOf(clock(iso).slice(-5)));
+  const unseenTimes = said.flatMap((line) => [...line.body.matchAll(/\b([01]\d|2[0-3]):([0-5]\d)\b/gu)]
+    // A time on the hour or half hour may be a rounding ("around 19:00" for 19:12).
+    .filter((match) => !known.some((minutes) => Math.abs(minutes - minutesOf(match[0])) <= (match[2] === "00" || match[2] === "30" ? 30 : 2)))
+    .map((match) => `${line.senderLabel}: ${match[0]} in "${line.body.slice(0, 60)}"`));
+  return { turns, tooLong, notQuiet, repeats, unseenTimes, proposals: played.proposals.length, askedAgain: played.refused.length };
+}
+
+// ── The judge ───────────────────────────────────────────────────────────────
+
+const CRITERIA = ["in_character", "grounded", "purposeful", "fits_world"] as const;
+type Grade = { title: string; scores: Record<(typeof CRITERIA)[number], number>; issues: string[] };
+type Verdict = { steps: Grade[]; overall: { usable: number; notes: string } };
+
+const JUDGE_SYSTEM = `You grade a conversation between characters in an Animates World: devices with characters that talk in a shared channel. You get the World (its Scenario says whether it is a story to move forward or a place to watch and report on), each character's profile and device abilities, the events that were really fed in at each step, and what was said.
+Score each step from 1 (bad) to 5 (excellent) on:
+- in_character: each speaker sounds like its own profile and never speaks as, or takes the abilities of, another character.
+- grounded: nothing claimed beyond the events fed in, what was said, and each speaker's own abilities: no invented readings, frames, times, archives, past events, or visitors. A theory clearly offered as a theory is fine.
+- purposeful: each line adds something, the exchange lands (a finding, a decision, an open question) and ends; no filler, echoing, or asking others to just say more. Silence on a step where nothing needed saying scores 5.
+- fits_world: in a story World, it moves the story and would make good material for a short; in a World for watching a place, it is brief and useful to an owner, with no drama.
+List concrete issues per step, quoting the line. Then give overall.usable (1 to 5): would the owner (watch) or an audience (story) want to read this?`;
+
+const JUDGE_SCHEMA = {
+  type: "object", additionalProperties: false, required: ["steps", "overall"],
+  properties: {
+    steps: { type: "array", items: { type: "object", additionalProperties: false, required: ["title", "scores", "issues"], properties: {
+      title: { type: "string" },
+      scores: { type: "object", additionalProperties: false, required: [...CRITERIA],
+        properties: Object.fromEntries(CRITERIA.map((name) => [name, { type: "integer", description: "1 to 5" }])) },
+      issues: { type: "array", items: { type: "string" } },
+    } } },
+    overall: { type: "object", additionalProperties: false, required: ["usable", "notes"],
+      properties: { usable: { type: "integer", description: "1 to 5" }, notes: { type: "string" } } },
+  },
+};
+
+async function judge(played: Played): Promise<Verdict> {
+  const clock = worldClock(played.config.timeZone ?? "UTC");
+  const brief = {
+    world: { name: played.config.name, description: played.config.description, scenario: played.config.director.scenario, kind: played.scene.kind,
+      live: false, liveMeans: "Live, tested actions run on their own; not live (setting up), the Director may ask only for looking and reporting, never a run or other physical action, whatever the Scenario says, and Mates' actions wait for a person." },
+    characters: played.config.mates.map((mate) => ({ ...mate, abilities: mate.device ? played.scene.bodies[mate.device]?.map((ability) =>
+      `${ability.summary}${ability.status === "available" ? "" : " (not working yet)"}`) ?? [] : "no device: knows only what others say" })),
+    sharedTools: Object.keys(played.scene.bodies).filter((alias) => !played.config.mates.some((mate) => mate.device === alias)),
+    steps: played.scene.steps.map((step, index) => ({
+      title: step.title,
+      fedIn: step.sense ? { device: step.sense.device, at: clock(step.at), report: step.sense.summary ?? `${step.sense.value}${step.sense.unit ?? ""}` }
+        : step.say ? { ownerSaid: step.say } : { heartbeat: true, nothingNew: step.quiet === true },
+      said: stepLines(played, index).map((line) => `${clock(line.createdAt)} ${line.senderLabel}${line.senderKind === "director" ? " (direction)" : ""}: ${line.body}`),
+    })),
+  };
+  const client = new BedrockRuntimeClient({ region: REGION });
+  const response = await client.send(new ConverseCommand({
+    modelId: judgeModel,
+    system: [{ text: JUDGE_SYSTEM }],
+    messages: [{ role: "user", content: [{ text: JSON.stringify(brief) }] }],
+    inferenceConfig: { maxTokens: 6_000 },
+    outputConfig: { textFormat: { type: "json_schema", structure: { jsonSchema: { name: "grades", description: "grades", schema: JSON.stringify(JUDGE_SCHEMA) } } } },
+  } as ConverseCommandInput)) as { output?: { message?: { content?: { text?: string }[] } } };
+  const text = (response.output?.message?.content ?? []).map((block) => block.text ?? "").join("").trim();
+  return JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/gu, "")) as Verdict;
+}
+
+// ── Report ──────────────────────────────────────────────────────────────────
+
+function report(name: string, played: Played, checks: Checks, verdict: Verdict | null): string {
+  const clock = worldClock(played.config.timeZone ?? "UTC");
+  const average = (criterion: (typeof CRITERIA)[number]) => verdict === null ? "–"
+    : (verdict.steps.reduce((sum, step) => sum + (step.scores[criterion] ?? 0), 0) / Math.max(1, verdict.steps.length)).toFixed(1);
+  const lines = [
+    `# Scene eval: ${name}`,
+    "",
+    `Mates: ${mateModel}. Director: ${directorModel}. Judge: ${verdict === null ? "none" : judgeModel}. ${played.messages.length} lines, ${played.summaries.length} summaries, ${played.seconds.toFixed(0)} s.`,
+    "",
+    "| Check | Result |",
+    "|---|---|",
+    ...CRITERIA.map((criterion) => `| Judge: ${criterion.replace("_", " ")} (1–5) | ${average(criterion)} |`),
+    `| Judge: usable (1–5) | ${verdict?.overall.usable ?? "–"} |`,
+    `| Steps over ${MAX_TURNS[played.scene.kind]} turns | ${checks.tooLong.length === 0 ? "none" : checks.tooLong.join("; ")} |`,
+    `| Quiet steps that spoke | ${checks.notQuiet.length === 0 ? "none" : checks.notQuiet.join("; ")} |`,
+    `| Repeated lines | ${checks.repeats.length} |`,
+    `| Times no input gave | ${checks.unseenTimes.length} |`,
+    `| Proposals | ${checks.proposals} |`,
+    `| Asked again while one was waiting | ${checks.askedAgain} |`,
+    "",
+    ...(verdict === null ? [] : ["**Judge:** " + verdict.overall.notes, ""]),
+    "## Steps",
+    "",
+    ...played.scene.steps.flatMap((step, index) => {
+      const grade = verdict?.steps[index];
+      return [
+        `### ${index + 1}. ${step.title}${grade ? ` (${CRITERIA.map((criterion) => grade.scores[criterion]).join("/")})` : ""}`,
+        "",
+        ...stepLines(played, index).map((line) => `- ${clock(line.createdAt)} · **${line.senderLabel}**${line.senderKind === "director" ? " (direction)" : ""}: ${line.body}`),
+        ...(stepLines(played, index).length === 0 ? ["- (nothing said)"] : []),
+        ...(grade && grade.issues.length > 0 ? ["", ...grade.issues.map((issue) => `> ${issue}`)] : []),
+        "",
+      ];
+    }),
+    "## Code check details",
+    "",
+    ...[...checks.repeats.map((item) => `- Repeat: ${item}`), ...checks.unseenTimes.map((item) => `- Time: ${item}`),
+      ...played.proposals.map((item) => `- Proposal: ${item}`), ...played.refused.map((item) => `- Asked again: ${item}`)],
+    "",
+    "## Last summary",
+    "",
+    played.summaries.at(-1) ?? "(none)",
+    "",
+    "## Inner life at the end",
+    "",
+    ...played.mates.flatMap((mate) => {
+      const inner = mate.continuity as Record<string, { summary?: string; disposition?: string; recollection?: { text: string }[] }[] | undefined>;
+      return [
+        `### ${mate.name}`,
+        ...(inner.beliefs ?? []).map((belief) => `- Believes (${belief.disposition}): ${belief.summary}`),
+        ...(inner.goals ?? []).map((goal) => `- Wants: ${goal.summary}`),
+        ...(inner.relationships ?? []).map((feeling) => `- Feels: ${feeling.summary}`),
+        ...(inner.memories ?? []).map((memory) => `- Remembers: ${memory.recollection?.[0]?.text ?? ""}`),
+        "",
+      ];
+    }),
+    "## Worker log",
+    "",
+    ...played.log.map((line) => `- ${line}`),
+    "",
+  ];
+  return lines.join("\n");
+}
+
+/** Runs of each scene: models vary, so compare averages over a few runs, not one. */
+const runs = Math.max(1, Number(args.get("runs") ?? 1));
+mkdirSync(outDir, { recursive: true });
+const rows: string[] = [];
+for (const file of sceneFiles) {
+  const name = basename(file, ".json");
+  const results: { checks: Checks; verdict: Verdict | null }[] = [];
+  for (let run = 1; run <= runs; run += 1) {
+    process.stdout.write(`${name}${runs > 1 ? ` (run ${run} of ${runs})` : ""}\n`);
+    const played = await play(file);
+    const checks = check(played);
+    const verdict = judgeModel === "none" ? null : await judge(played).catch((error: unknown) => {
+      process.stdout.write(`  judge failed: ${error instanceof Error ? error.message : String(error)}\n`);
+      return null;
+    });
+    writeFileSync(join(outDir, `${name}${runs > 1 ? `-${run}` : ""}.md`), report(name, played, checks, verdict));
+    results.push({ checks, verdict });
+  }
+  const mean = (values: number[]) => (values.length === 0 ? "–" : (values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(1));
+  const judged = results.flatMap((result) => (result.verdict === null ? [] : [result.verdict]));
+  const scores = judged.length === 0 ? "not judged"
+    : CRITERIA.map((criterion) => `${criterion} ${mean(judged.map((verdict) => verdict.steps.reduce((sum, step) => sum + step.scores[criterion], 0) / verdict.steps.length))}`).join(", ")
+      + `, usable ${mean(judged.map((verdict) => verdict.overall.usable))} (${judged.map((verdict) => verdict.overall.usable).join(", ")})`;
+  const total = (pick: (checks: Checks) => number) => results.reduce((sum, result) => sum + pick(result.checks), 0);
+  rows.push(`${name}${runs > 1 ? ` over ${runs} runs` : ""}: ${scores}; over-long steps ${total((checks) => checks.tooLong.length)}, `
+    + `quiet steps that spoke ${total((checks) => checks.notQuiet.length)}, repeats ${total((checks) => checks.repeats.length)}, `
+    + `unseen times ${total((checks) => checks.unseenTimes.length)}, proposals ${total((checks) => checks.proposals)}, `
+    + `asked again ${total((checks) => checks.askedAgain)} → ${outDir}`);
+}
+process.stdout.write(`\n${rows.join("\n")}\n`);

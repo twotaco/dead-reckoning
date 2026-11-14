@@ -1,0 +1,34 @@
+{
+  "$comment": "Dead Reckoning at the Yamanakako cottage: a story World. The World, its Scenario, and its Mates come from the workspace file; the bodies are as tested on the real devices.",
+  "world": "workspaces/yamanakako-cottage.json",
+  "kind": "story",
+  "bodies": {
+    "Moulder's chassis": [
+      { "name": "local.telemetry.robot-state", "kind": "read", "summary": "Battery, mission phase, errors, and bin.", "status": "available",
+        "trigger": { "kind": "event", "summary": "Started, stuck, an error, bin full, or back on the dock." } },
+      { "name": "local.telemetry.robot-path", "kind": "read", "summary": "The path of a run, as positions from the dock.", "status": "available" },
+      { "name": "pi.camera.frame-observation", "kind": "read", "summary": "Capture a still from the camera.", "status": "available" },
+      { "name": "local.action.bounded-start-stop", "kind": "physical_action", "summary": "Start, then stop after a short bounded time.", "status": "available" },
+      { "name": "local.action.dock", "kind": "physical_action", "summary": "Stop and go back to the dock.", "status": "available" },
+      { "name": "local.action.find", "kind": "physical_action", "summary": "Play a sound so it can be found (only off the dock).", "status": "unverified" }
+    ],
+    "Deck cam": [
+      { "name": "onvif.event-observation", "kind": "read", "summary": "Motion events.", "status": "available", "trigger": { "kind": "event", "summary": "Motion in view." } },
+      { "name": "rtsp.frame-observation", "kind": "read", "summary": "A still frame of the deck and tree line.", "status": "available" }
+    ]
+  },
+  "steps": [
+    { "title": "Deep Focus sees a large animal on the deck", "at": "2026-11-14T06:12:00+09:00",
+      "sense": { "device": "Deck cam", "capability": "onvif.event-observation",
+        "summary": "Motion by the east rail: a large four-legged animal, head down near the planter, for about 40 seconds, then gone toward the trees." } },
+    { "title": "The owner asks about it", "at": "2026-11-14T08:30:00+09:00", "say": "What was that on the deck this morning?" },
+    { "title": "Moulder comes back from a run", "at": "2026-11-14T10:05:00+09:00",
+      "sense": { "device": "Moulder's chassis", "capability": "local.telemetry.robot-state",
+        "summary": "Back on the dock after a 45-second run of the sunroom. Bumped twice near the couch. Battery 92%. No errors." } },
+    { "title": "An afternoon Heartbeat", "at": "2026-11-14T13:00:00+09:00", "heartbeat": true },
+    { "title": "The animal again, the next morning", "at": "2026-11-15T06:20:00+09:00",
+      "sense": { "device": "Deck cam", "capability": "onvif.event-observation",
+        "summary": "Motion by the east rail: a large four-legged animal at the planter again, about a minute, then toward the trees." } },
+    { "title": "The owner asks Scullery", "at": "2026-11-15T08:00:00+09:00", "say": "Scullery, what do you make of all this?" }
+  ]
+}

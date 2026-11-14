@@ -49,6 +49,8 @@ export type ChannelMate = Readonly<{
   name: string;
   profile: Readonly<Record<string, unknown>>;
   continuity: Readonly<Record<string, unknown>>;
+  /** Changes with every save of its profile or continuity. */
+  version: number;
   /** The device this Mate is, or null while its Body is not connected. */
   body: Readonly<{
     providerId: string;
@@ -84,7 +86,12 @@ export type WorldDirection = Readonly<{
   heartbeatMinutes: number | null;
   /** Live and inside its operating hours: Mates' tested actions run without anyone approving them. */
   actsOnItsOwn: boolean;
+  /** The World's own clock (IANA); times are told in it. */
+  timeZone: string;
 }>;
+
+/** The World's running summary of its Channel, and the last message folded into it. */
+export type WorldSummary = Readonly<{ summary: string; throughSequence: number }>;
 
 export interface ChannelRepository {
   post(message: NewChannelMessage): Promise<ChannelMessageRecord>;
@@ -97,6 +104,19 @@ export interface ChannelRepository {
   sharedReadings(environmentId: string): Promise<readonly ChannelObservation[]>;
   /** The private storage key of an available still, for showing a Mate its own picture. */
   stillKey(environmentId: string, mediaIds: readonly string[]): Promise<string | null>;
+  /** The World's running summary, or null before the first one. */
+  summary(environmentId: string): Promise<WorldSummary | null>;
+  /** Saves a newer summary; false if a newer one was saved meanwhile. */
+  saveSummary(environmentId: string, summary: WorldSummary): Promise<boolean>;
+  /** Messages after a point in the Channel, oldest first. */
+  since(environmentId: string, sequence: number, limit?: number): Promise<readonly ChannelMessageRecord[]>;
+  /** Saves what a Mate has come to believe; false if it changed meanwhile. */
+  saveContinuity(environmentId: string, mateId: string, continuity: Readonly<Record<string, unknown>>, expectedVersion: number): Promise<boolean>;
+  /**
+   * Holds the World's conversation until this transaction ends, so only one
+   * exchange goes on at a time, and returns the newest message that isn't direction.
+   */
+  holdConversation(environmentId: string): Promise<string | null>;
 }
 
 type Row = QueryResultRow & Record<string, unknown>;
@@ -135,10 +155,62 @@ export class PgChannelRepository implements ChannelRepository {
     return result.rows.map(toMessage).reverse();
   }
 
+  async summary(environmentId: string): Promise<WorldSummary | null> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT summary, through_sequence FROM app.world_summary WHERE organization_id = $1 AND environment_id = $2
+    `, [this.context.organizationId, environmentId]);
+    const row = result.rows[0];
+    return row === undefined ? null : { summary: String(row.summary), throughSequence: Number(row.through_sequence) };
+  }
+
+  async saveSummary(environmentId: string, summary: WorldSummary): Promise<boolean> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query(`
+      INSERT INTO app.world_summary (organization_id, environment_id, summary, through_sequence)
+      VALUES ($1, $2, $3, $4)
+      ON CONFLICT (organization_id, environment_id) DO UPDATE
+        SET summary = EXCLUDED.summary, through_sequence = EXCLUDED.through_sequence, updated_at = now()
+        WHERE app.world_summary.through_sequence < EXCLUDED.through_sequence
+    `, [this.context.organizationId, environmentId, summary.summary.slice(0, 4_000), summary.throughSequence]);
+    return result.rowCount === 1;
+  }
+
+  async since(environmentId: string, sequence: number, limit = 120): Promise<readonly ChannelMessageRecord[]> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT * FROM app.channel_message
+      WHERE organization_id = $1 AND environment_id = $2 AND sequence > $3
+      ORDER BY sequence LIMIT $4
+    `, [this.context.organizationId, environmentId, sequence, Math.max(1, Math.min(limit, 500))]);
+    return result.rows.map(toMessage);
+  }
+
+  async saveContinuity(environmentId: string, mateId: string, continuity: Readonly<Record<string, unknown>>,
+    expectedVersion: number): Promise<boolean> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query(`
+      UPDATE app.mate SET continuity = $4::jsonb, version = version + 1, updated_at = now()
+      WHERE organization_id = $1 AND environment_id = $2 AND id = $3 AND version = $5
+    `, [this.context.organizationId, environmentId, mateId, JSON.stringify(continuity), expectedVersion]);
+    return result.rowCount === 1;
+  }
+
+  async holdConversation(environmentId: string): Promise<string | null> {
+    this.#assertScope(environmentId);
+    await this.client.query("SELECT pg_advisory_xact_lock(hashtextextended('channel:' || $1::text, 0))", [environmentId]);
+    const result = await this.client.query<Row>(`
+      SELECT id FROM app.channel_message
+      WHERE organization_id = $1 AND environment_id = $2 AND sender_kind <> 'director'
+      ORDER BY sequence DESC LIMIT 1
+    `, [this.context.organizationId, environmentId]);
+    return result.rows[0] === undefined ? null : String(result.rows[0].id);
+  }
+
   async crew(environmentId: string): Promise<readonly ChannelMate[]> {
     this.#assertScope(environmentId);
     const mates = await this.client.query<Row>(`
-      SELECT m.id, m.display_name, m.profile, m.continuity, e.provider_id, p.display_alias
+      SELECT m.id, m.display_name, m.profile, m.continuity, m.version, e.provider_id, p.display_alias
       FROM app.mate AS m
       LEFT JOIN app.embodiment AS e ON e.mate_id = m.id
       LEFT JOIN app.provider AS p ON p.id = e.provider_id AND p.removed_at IS NULL
@@ -155,6 +227,7 @@ export class PgChannelRepository implements ChannelRepository {
         name: String(row.display_name),
         profile: isRecord(row.profile) ? row.profile : {},
         continuity: isRecord(row.continuity) ? row.continuity : {},
+        version: Number(row.version ?? 0),
         body: providerId === null ? null : {
           providerId,
           alias: String(row.display_alias),
@@ -201,7 +274,7 @@ export class PgChannelRepository implements ChannelRepository {
   async direction(environmentId: string): Promise<WorldDirection | null> {
     this.#assertScope(environmentId);
     const result = await this.client.query<Row>(`
-      SELECT name, description, director,
+      SELECT name, description, director, time_zone,
         director->>'mode' = 'live' AND app.director_in_hours(director, time_zone) AS acts_on_its_own
       FROM app.environment WHERE organization_id = $1 AND id = $2
     `, [this.context.organizationId, environmentId]);
@@ -215,6 +288,7 @@ export class PgChannelRepository implements ChannelRepository {
       scenario: typeof director.scenario === "string" ? director.scenario : "",
       heartbeatMinutes: Number.isInteger(minutes) && minutes > 0 ? minutes : null,
       actsOnItsOwn: row.acts_on_its_own === true,
+      timeZone: typeof row.time_zone === "string" && row.time_zone ? row.time_zone : "UTC",
     };
   }
 

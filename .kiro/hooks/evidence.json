@@ -3,11 +3,21 @@
   "hooks": [
     {
       "name": "GoodVibes capture",
-      "description": "Save each request to a local inbox that git ignores, so a later sync can tell a changed requirement from drifted code. A shell command: no credits, no wait, and it never blocks a prompt.",
+      "description": "Save each request to .goodvibes/sessions/, one file per session, which git ignores. A shell command: no credits, no wait, and it never blocks a prompt.",
       "trigger": "UserPromptSubmit",
       "action": {
         "type": "command",
         "command": "node .kiro/scripts/goodvibes-capture.mjs kiro"
+      },
+      "timeout": 5
+    },
+    {
+      "name": "GoodVibes session",
+      "description": "Tell the agent which GoodVibes file holds this session's requests.",
+      "trigger": "SessionStart",
+      "action": {
+        "type": "command",
+        "command": "node .kiro/scripts/goodvibes-capture.mjs kiro --session-start"
       },
       "timeout": 5
     },

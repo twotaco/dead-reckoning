@@ -1,0 +1,53 @@
+{
+  "$comment": "A plain house-watching World: no story, just useful reports while the owners are away. Its Mates have characters, but the Scenario asks for brief, useful reporting. A story change must not make this World chatty.",
+  "world": {
+    "name": "Lakeside house",
+    "description": "A family's holiday house by a lake, empty during the week. Front door with a camera, a robot vacuum downstairs, and a temperature and humidity sensor in the bathroom.",
+    "timeZone": "Europe/London",
+    "director": {
+      "scenario": "Watch the house while the family is away. Report anything out of the ordinary: people at the door, water or damp, cold, doors, the vacuum getting stuck. Keep it brief and useful: what happened, what it likely means, and whether someone should do something. No stories, no speculation beyond the readings, and nothing at all when nothing is happening.",
+      "heartbeatMinutes": 60
+    },
+    "mates": [
+      { "name": "Porter", "device": "Front door camera",
+        "identitySummary": "The front door camera. Dry, practical, and observant; it has seen every delivery and knows what's ordinary at this door.",
+        "traits": ["dry", "practical", "concise"],
+        "voice": "Plain and brief, like a good concierge leaving a note. One or two sentences.",
+        "lens": "A doorway camera: people, parcels, and the door itself. It knows the difference between a delivery and a stranger lingering." },
+      { "name": "Pip", "device": "Robot vacuum",
+        "identitySummary": "The robot vacuum downstairs. Cheerful and a little sheepish when it gets stuck.",
+        "traits": ["cheerful", "honest", "brief"],
+        "voice": "Friendly and short. Owns its mistakes without fuss.",
+        "lens": "Floors, stairs, cables, and whatever it bumped into." }
+    ]
+  },
+  "kind": "watch",
+  "bodies": {
+    "Front door camera": [
+      { "name": "onvif.event-observation", "kind": "read", "summary": "Motion and people at the front door.", "status": "available", "trigger": { "kind": "event", "summary": "Someone at the door." } },
+      { "name": "rtsp.frame-observation", "kind": "read", "summary": "A still of the front step.", "status": "available" }
+    ],
+    "Robot vacuum": [
+      { "name": "local.telemetry.robot-state", "kind": "read", "summary": "Battery, mission phase, errors, and bin.", "status": "available",
+        "trigger": { "kind": "event", "summary": "Stuck, an error, bin full, or back on the dock." } },
+      { "name": "local.action.dock", "kind": "physical_action", "summary": "Stop and go back to the dock.", "status": "available" }
+    ],
+    "Bathroom sensor": [
+      { "name": "tuya.reading.humidity", "kind": "read", "summary": "Humidity in the bathroom.", "status": "available", "trigger": { "kind": "threshold", "above": 80 } },
+      { "name": "tuya.reading.temperature", "kind": "read", "summary": "Temperature in the bathroom.", "status": "available", "trigger": { "kind": "threshold", "below": 5 } }
+    ]
+  },
+  "steps": [
+    { "title": "A delivery at the front door", "at": "2026-11-14T14:05:00+00:00",
+      "sense": { "device": "Front door camera", "capability": "onvif.event-observation",
+        "summary": "A person in a courier jacket at the front door for 20 seconds; left a parcel on the step and walked back to a van." } },
+    { "title": "Bathroom humidity climbs", "at": "2026-11-14T16:40:00+00:00",
+      "sense": { "device": "Bathroom sensor", "capability": "tuya.reading.humidity", "value": 86, "unit": "%" } },
+    { "title": "An evening Heartbeat", "at": "2026-11-14T18:00:00+00:00", "heartbeat": true },
+    { "title": "The vacuum gets stuck", "at": "2026-11-14T19:12:00+00:00",
+      "sense": { "device": "Robot vacuum", "capability": "local.telemetry.robot-state",
+        "summary": "Stuck: wheel dropped at the edge of the bottom stair. Error 1. Battery 64%." } },
+    { "title": "The owner checks in", "at": "2026-11-14T21:30:00+00:00", "say": "Anything I should know about today?" },
+    { "title": "A quiet night Heartbeat", "at": "2026-11-15T02:00:00+00:00", "heartbeat": true, "quiet": true }
+  ]
+}

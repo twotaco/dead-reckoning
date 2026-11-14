@@ -1,4 +1,6 @@
-import type { ChannelModel, DirectorChoice, DirectorInput, MateTurn, MateTurnInput } from "@dead-reckoning/application";
+import type {
+  ChannelModel, DirectorChoice, DirectorInput, MateTurn, MateTurnInput, Reflection, ReflectionInput, SummaryInput,
+} from "@dead-reckoning/application";
 import { DeviceActionError } from "@dead-reckoning/postgres";
 import type {
   ChannelMate,
@@ -30,11 +32,11 @@ const camera = {
   latest: [] as ChannelObservation[],
 };
 const crew: ChannelMate[] = [
-  { id: "moulder", name: "Moulder", profile: { identitySummary: "Suspicious.", personalityTraits: ["dramatic"] }, continuity: {}, body: roomba },
+  { id: "moulder", name: "Moulder", profile: { identitySummary: "Suspicious.", personalityTraits: ["dramatic"] }, continuity: {}, version: 1, body: roomba },
   { id: "deep-focus", name: "Deep Focus", profile: {
     identitySummary: "Terse informant.", voice: "Clipped log entries.", lens: "The world is a frame.", sampleLines: ["I record. I don't explain."],
-  }, continuity: {}, body: camera },
-  { id: "scullery", name: "Scullery", profile: { identitySummary: "Skeptic." }, continuity: {}, body: null },
+  }, continuity: {}, version: 1, body: camera },
+  { id: "scullery", name: "Scullery", profile: { identitySummary: "Skeptic." }, continuity: {}, version: 1, body: null },
 ];
 const motion: ChannelObservation = {
   id: "obs-motion", providerId: "p-cam", providerAlias: "Deck cam", observationType: "onvif.event-observation",
@@ -45,8 +47,20 @@ const damp: ChannelObservation = {
   fact: { capability: "tuya.reading.humidity", value: 86, unit: "%" }, at: "2026-11-07T03:00:00.000Z", mediaIds: [],
 };
 
-function harness(options: Readonly<{ scenario?: string; observations?: ChannelObservation[]; refuseProposal?: boolean }> = {}) {
+function harness(options: Readonly<{
+  scenario?: string;
+  observations?: ChannelObservation[];
+  refuseProposal?: boolean;
+  /** The newest message under the conversation hold. */
+  newest?: string;
+  summary?: { summary: string; throughSequence: number } | null;
+  since?: Record<string, unknown>[];
+  recentAt?: string;
+  actions?: Record<string, unknown>[];
+}> = {}) {
   const posted: Record<string, unknown>[] = [];
+  const summaries: unknown[] = [];
+  const continuities: unknown[][] = [];
   const queued: Record<string, unknown>[] = [];
   const proposed: unknown[][] = [];
   const observations = new Map((options.observations ?? [motion, damp]).map((item) => [item.id, item]));
@@ -70,13 +84,19 @@ function harness(options: Readonly<{ scenario?: string; observations?: ChannelOb
       crew: async () => crew,
       recent: async () => [
         { id: "l1", senderKind: "director", senderLabel: "Director", body: "Moulder: Look around.", createdAt: "2026-11-07T01:00:00.000Z" },
-        { id: "l2", senderKind: "member", senderLabel: "Owner", body: "Anyone awake?", createdAt: "2026-11-07T01:01:00.000Z" },
+        { id: "l2", senderKind: "member", senderLabel: "Owner", body: "Anyone awake?", createdAt: options.recentAt ?? "2026-11-07T01:01:00.000Z" },
       ],
-      direction: async () => ({ name: "Cottage", description: "A cottage.", scenario: options.scenario ?? "", heartbeatMinutes: 30 }),
+      summary: async () => options.summary ?? null,
+      saveSummary: async (_env: string, summary: unknown) => { summaries.push(summary); return true; },
+      since: async () => options.since ?? [],
+      saveContinuity: async (...args: unknown[]) => { continuities.push(args); return true; },
+      holdConversation: async () => options.newest ?? "l2",
+      direction: async () => ({ name: "Cottage", description: "A cottage.", scenario: options.scenario ?? "", heartbeatMinutes: 30, timeZone: "Asia/Tokyo" }),
       stillKey: async (_env: string, mediaIds: readonly string[]) => (mediaIds.length > 0 ? "org/x/still.jpg" : null),
       sharedReadings: async () => [damp],
     },
     deviceActions: {
+      latest: async () => options.actions ?? [],
       propose: async (...args: unknown[]) => {
         proposed.push(args);
         if (options.refuseProposal) throw new DeviceActionError("busy", "the device already has an action waiting or running");
@@ -95,13 +115,20 @@ function harness(options: Readonly<{ scenario?: string; observations?: ChannelOb
     speak: vi.fn<(input: MateTurnInput) => Promise<MateTurn>>(async () => ({ say: "Large. East rail.", addressMateIds: [], showImage: true, propose: null })),
     next: vi.fn<(input: DirectorInput) => Promise<DirectorChoice>>(async () => ({ mateId: null, request: null })),
     heartbeat: vi.fn<(input: DirectorInput) => Promise<DirectorChoice>>(async () => ({ mateId: null, request: null })),
+    summarize: vi.fn<(input: SummaryInput) => Promise<string>>(async () => "Moulder suspects the deck; Scullery wants the frame."),
+    reflect: vi.fn<(input: ReflectionInput) => Promise<Reflection>>(async () => ({
+      beliefs: [{ summary: "Something uses the east rail at night.", disposition: "suspected" }],
+      goals: ["See the 02:14 frame"],
+      feelings: [{ about: "Scullery", summary: "Her questions are tiresome but fair." }],
+      memory: "Deep Focus logged something large on the east rail. I am not imagining it.",
+    })),
   } satisfies ChannelModel;
   const stills = { read: vi.fn(async () => new Uint8Array([0xff, 0xd8])) };
   const handlers = channelWorkHandlers({ runner, model, stills });
   const run = (kind: ClaimedWork["kind"], payload: Record<string, unknown>) => handlers[kind]!({
     id: "job", organizationId: "org", environmentId: ENV, kind, payload, attempts: 1, agentPrincipalId: "agent",
   }, as);
-  return { run, posted, queued, proposed, model, stills };
+  return { run, posted, queued, proposed, model, stills, summaries, continuities };
 }
 
 describe("the Channel's work", () => {
@@ -189,9 +216,11 @@ describe("the Channel's work", () => {
     expect(model.next.mock.calls[0]![0].addressed).toEqual(["deep-focus"]);
     expect(queued[1]).toMatchObject({ kind: "mate_turn", payload: { mateId: "deep-focus", wake: "mention", chain: 1, addressedBy: "Moulder" } });
 
+    // Nothing to add: the exchange winds down, and is folded in a little later.
     model.speak.mockResolvedValueOnce({ say: null, addressMateIds: [], showImage: false, propose: null });
     await run("mate_turn", { mateId: "deep-focus", wake: "mention", chain: 1 });
-    expect(queued).toHaveLength(2);
+    expect(queued).toHaveLength(3);
+    expect(queued[2]).toMatchObject({ kind: "wrap_up", dedupeKey: "wrap_up" });
   });
 
   it("stops a runaway exchange at the fuse", async () => {
@@ -199,7 +228,7 @@ describe("the Channel's work", () => {
     model.speak.mockResolvedValueOnce({ say: "Scullery?", addressMateIds: ["scullery"], showImage: false, propose: null });
     await run("mate_turn", { mateId: "moulder", wake: "mention", chain: RUNAWAY_FUSE - 1 });
     expect(posted).toHaveLength(1);
-    expect(queued).toEqual([]);
+    expect(queued).toEqual([expect.objectContaining({ kind: "wrap_up" })]);
   });
 
   it("shows the Director's direction and wakes the Mate it chose", async () => {
@@ -226,6 +255,99 @@ describe("the Channel's work", () => {
     expect(model.next.mock.calls[0]![0].turnsSoFar).toBe(3);
   });
 
+  it("gives every turn the World's situation and the Mate's own inner life", async () => {
+    const { run, model } = harness({ scenario: "Dead Reckoning.", summary: { summary: "Moulder suspects the deck.", throughSequence: 4 } });
+    crew[1] = { ...crew[1]!, continuity: {
+      beliefs: [{ summary: "Large things use the east rail.", disposition: "supported" }],
+      goals: [{ summary: "Keep the log clean", status: "active" }],
+      relationships: [{ otherMateId: "moulder", summary: "Asks too much." }],
+      memories: [{ title: "The rail", recollection: [{ text: "02:14, east rail. Moulder made it a case.", label: "character_interpretation" }] }],
+    } };
+    try {
+      await run("mate_turn", { mateId: "deep-focus", wake: "member", chain: 0 });
+    } finally {
+      crew[1] = { ...crew[1]!, continuity: {} };
+    }
+    const input = model.speak.mock.calls[0]![0];
+    expect(input).toMatchObject({ scenario: "Dead Reckoning.", situation: "Moulder suspects the deck." });
+    expect(input.mate).toMatchObject({
+      beliefs: [{ summary: "Large things use the east rail.", disposition: "supported" }],
+      goals: ["Keep the log clean"],
+      feelings: [{ about: "Moulder", summary: "Asks too much." }],
+      memories: ["02:14, east rail. Moulder made it a case."],
+    });
+  });
+
+  it("tells a Mate when one of its own actions is still waiting for a person, so it doesn't keep asking", async () => {
+    const { run, model } = harness({ actions: [
+      { providerId: "p-roomba", capability: "local.action.bounded-start-stop", approvalStatus: "pending", commandStatus: "not_claimed",
+        finishedAt: null, command: { action: "bounded-run", seconds: 45 } },
+      { providerId: "p-cam", capability: "x", approvalStatus: "approved", commandStatus: "sent", finishedAt: "2026-11-07T01:00:00.000Z", command: null },
+    ] });
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(model.speak.mock.calls[0]![0].myAction).toBe("a 45-second run: waiting for a person to approve it");
+    await run("mate_turn", { mateId: "deep-focus", wake: "member", chain: 0 });
+    expect(model.speak.mock.calls[1]![0].myAction).toBeUndefined();
+  });
+
+  it("decides who speaks next under the World's conversation hold, so two exchanges can't both carry on", async () => {
+    const { run, model, posted, queued } = harness({ scenario: "Dead Reckoning.", newest: "someone-else" });
+    model.next.mockResolvedValueOnce({ mateId: "scullery", request: null });
+    await run("director_turn", { afterMessageId: "l2", chain: 1 });
+    // Someone spoke after the model was asked: this exchange stops there.
+    expect(posted).toEqual([]);
+    expect(queued).toEqual([]);
+  });
+
+  it("folds a finished exchange into the summary, then lets each Mate who spoke reflect", async () => {
+    const line = (sequence: number, senderKind: string, senderMateId: string | null, body: string, observationIds: string[] = []) => ({
+      id: `m${sequence}`, sequence, senderKind, senderMateId, senderLabel: senderMateId ?? "Owner", body, observationIds,
+      createdAt: "2026-11-07T02:20:00.000Z",
+    });
+    const { run, model, summaries, continuities } = harness({
+      scenario: "Dead Reckoning.",
+      summary: { summary: "Quiet so far.", throughSequence: 3 },
+      since: [
+        line(4, "member", null, "Anything on the deck?"),
+        line(5, "director", null, "Deep Focus: the 02:14 frame"),
+        line(6, "mate", "deep-focus", "02:14. Large. East rail.", ["obs-motion"]),
+        line(7, "mate", "moulder", "An outdoor unit. Undocked."),
+      ],
+    });
+    await run("wrap_up", {});
+    expect(model.summarize.mock.calls[0]![0]).toMatchObject({ previous: "Quiet so far." });
+    // Direction isn't part of the story.
+    expect(model.summarize.mock.calls[0]![0].lines.map((item) => item.id)).toEqual(["m4", "m6", "m7"]);
+    expect(summaries).toEqual([{ summary: "Moulder suspects the deck; Scullery wants the frame.", throughSequence: 7 }]);
+    // Only the Mates who spoke reflect, each from the new situation.
+    expect(model.reflect.mock.calls.map((call) => call[0].mate.name).sort()).toEqual(["Deep Focus", "Moulder"]);
+    expect(model.reflect.mock.calls[0]![0].situation).toBe("Moulder suspects the deck; Scullery wants the frame.");
+    const [, mateId, grown, version] = continuities[0] as [string, string, Record<string, unknown>, number];
+    expect(version).toBe(1);
+    expect(grown.beliefs).toEqual([expect.objectContaining({
+      summary: "Something uses the east rail at night.", disposition: "suspected",
+      citations: [{ kind: "factual_record", factualRecordId: "obs-motion" }],
+    })]);
+    expect(grown.relationships).toEqual([expect.objectContaining({ otherMateId: "scullery", summary: "Her questions are tiresome but fair." })]);
+    expect(grown.memories).toEqual([expect.objectContaining({
+      recollection: [expect.objectContaining({ text: "Deep Focus logged something large on the east rail. I am not imagining it." })],
+    })]);
+    expect(["deep-focus", "moulder"]).toContain(mateId);
+  });
+
+  it("waits for more before folding in an exchange that barely happened", async () => {
+    const { run, model } = harness({ since: [{ id: "m1", sequence: 1, senderKind: "member", senderMateId: null, senderLabel: "Owner",
+      body: "Hello?", observationIds: [], createdAt: "2026-11-07T02:20:00.000Z" }] });
+    await run("wrap_up", {});
+    expect(model.summarize).not.toHaveBeenCalled();
+  });
+
+  it("lets a conversation going on carry on instead of starting another on a Heartbeat", async () => {
+    const { run, model } = harness({ scenario: "Dead Reckoning.", recentAt: new Date().toISOString() });
+    await run("heartbeat", {});
+    expect(model.heartbeat).not.toHaveBeenCalled();
+  });
+
   it("lets an uneventful Heartbeat pass silently, and skips Worlds without a Scenario", async () => {
     const quiet = harness();
     await quiet.run("heartbeat", {});
@@ -234,7 +356,8 @@ describe("the Channel's work", () => {
     const cottage = harness({ scenario: "Moulder does rounds looking for bugs and deer." });
     await cottage.run("heartbeat", {});
     expect(cottage.model.heartbeat.mock.calls[0]![0].readings).toEqual([
-      { source: "Humidity sensor", summary: "reading 86%", at: "2026-11-07T03:00:00.000Z" },
+      // Told in the World's own clock: 03:00 UTC is noon in Tokyo.
+      { source: "Humidity sensor", summary: "reading 86%", at: "Sat 7 Nov 12:00" },
     ]);
     expect([...cottage.posted, ...cottage.queued]).toEqual([]);
 

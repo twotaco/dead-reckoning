@@ -14,6 +14,14 @@ Kiro's requirements, design and tasks are a good shape for a feature. A product 
 
 The page is short, but it comes out of a discussion. The agent first reads the vision, the other epics and what is already built, says what it sees, and asks a few open questions before it writes anything.
 
+## One place for every requirement
+
+A frozen spec is the record of what was built. It gets no new work.
+
+- To change something a frozen spec covers, the change goes in a story. The story's requirements say which frozen requirements it replaces.
+- The frozen spec keeps a "Replaced requirements" table at the top of its requirements. If a requirement is listed there, the story named in that row is the only place it is edited.
+- An epic can list what it stands on under "Builds on". That is a pointer, not ownership.
+
 ## Working with epics in Kiro
 
 - The `epic` agent discusses and writes an epic. Pick it from the agent picker, or type `/epic` in any session to hand the task to it.

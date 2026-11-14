@@ -7,8 +7,11 @@ import {
   mentionedMates,
   validateDirectorChoice,
   validateMateTurn,
+  validateReflection,
+  validateSummary,
   type DirectorInput,
   type MateTurnInput,
+  type ReflectionInput,
 } from "./channel.js";
 
 const humidity = { name: "tuya.reading.humidity", kind: "read", trigger: { kind: "threshold" as const, below: 20, above: 80 } };
@@ -21,7 +24,9 @@ const crew = [
 ];
 const turnInput: MateTurnInput = {
   world: { name: "Cottage", description: "" },
-  mate: { ...crew[0]!, traits: [], recurringConcerns: [], establishedFacts: [], memories: [], latestReports: [] },
+  scenario: "",
+  situation: "",
+  mate: { ...crew[0]!, traits: [], recurringConcerns: [], establishedFacts: [], beliefs: [], goals: [], feelings: [], memories: [], latestReports: [] },
   crew: [crew[1]!],
   recent: [],
   wake: "trigger",
@@ -77,7 +82,7 @@ describe("the Channel", () => {
   });
 
   it("keeps the Director's choice to a real Mate", () => {
-    const input: DirectorInput = { world: { name: "", description: "" }, scenario: "", crew, recent: [], actsOnItsOwn: false };
+    const input: DirectorInput = { world: { name: "", description: "" }, scenario: "", situation: "", crew, recent: [], actsOnItsOwn: false };
     expect(validateDirectorChoice({ mateId: "deep-focus", request: " Check the rail. " }, input))
       .toEqual({ mateId: "deep-focus", request: "Check the rail." });
     expect(validateDirectorChoice({ mateId: "", request: "Anything" }, input)).toEqual({ mateId: null, request: null });
@@ -102,8 +107,45 @@ describe("the Channel", () => {
     expect(speakRequest.messages?.[0]?.content?.some((block) => "image" in block && block.image !== undefined)).toBe(true);
     expect(JSON.stringify(speakRequest.messages?.[0]?.content?.[0])).not.toContain("\"image\"");
 
-    const choice = await model.next({ world: { name: "", description: "" }, scenario: "", crew, recent: [], actsOnItsOwn: false });
+    const choice = await model.next({ world: { name: "", description: "" }, scenario: "", situation: "", crew, recent: [], actsOnItsOwn: false });
     expect(choice).toEqual({ mateId: "moulder", request: null });
     expect(commands[1]!.input.modelId).toBe("director-model");
+  });
+});
+
+describe("growing a Mate's inner life", () => {
+  const input: ReflectionInput = {
+    world: { name: "Cottage", description: "" },
+    scenario: "",
+    situation: "",
+    mate: { name: "Moulder", identitySummary: "Suspicious.", traits: [], beliefs: [], goals: [], feelings: [], memories: [] },
+    others: ["Scullery", "Deep Focus"],
+    lines: [],
+  };
+
+  it("keeps a reflection small, well-formed, and about Mates who exist", () => {
+    const reflection = validateReflection({
+      beliefs: [
+        ...Array.from({ length: 8 }, (_, index) => ({ summary: `Belief ${index}`, disposition: "supported" })),
+      ].concat([{ summary: "", disposition: "suspected" }]),
+      goals: ["a", "b", "c", "d"],
+      feelings: [
+        { about: "scullery", summary: "Fair, if tiresome." },
+        { about: "Scullery", summary: "A second feeling about her." },
+        { about: "The owner", summary: "Not a Mate." },
+      ],
+      memory: "  ",
+    }, input);
+    expect(reflection.beliefs).toHaveLength(6);
+    expect(reflection.goals).toEqual(["a", "b", "c"]);
+    expect(reflection.feelings).toEqual([{ about: "Scullery", summary: "Fair, if tiresome." }]);
+    expect(reflection.memory).toBeNull();
+    expect(validateReflection({ beliefs: [{ summary: "Odd", disposition: "certain" }] }, input).beliefs)
+      .toEqual([{ summary: "Odd", disposition: "unresolved" }]);
+  });
+
+  it("refuses an empty summary", () => {
+    expect(validateSummary({ summary: "  Quiet.  " })).toBe("Quiet.");
+    expect(() => validateSummary({ summary: "" })).toThrow();
   });
 });

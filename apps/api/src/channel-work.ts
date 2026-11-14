@@ -5,14 +5,18 @@ import {
   type ChannelModel,
   type CrewMember,
   type DirectorChoice,
+  type InnerLife,
   type MateTurnInput,
+  type Reflection,
   type TriggerSettings,
 } from "@dead-reckoning/application";
+import { randomUUID } from "node:crypto";
 import type {
   ChannelMate,
   ChannelMessageRecord,
   ChannelObservation,
   ClaimedWork,
+  DeviceActionSummary,
   PendingWorkKind,
   TenantRepositories,
   TenantTransactionRunner,
@@ -23,13 +27,20 @@ import { DeviceActionError } from "@dead-reckoning/postgres";
 import type { WorkHandler } from "./worker.js";
 
 /**
- * A fuse, not a talk limit: an exchange that has passed this many turns since
- * anything new happened (a device, a member, or a Heartbeat) is almost
- * certainly two Mates naming each other in a loop, so it stops there.
+ * A fuse: turns in one exchange before it's stopped, whatever the Director
+ * says. An exchange that runs this long is almost certainly going in circles.
  */
-/** Turns in one exchange before it's stopped, whatever the Director says. */
 export const RUNAWAY_FUSE = 10;
-const RECENT_LINES = 30;
+/** The latest lines everyone sees word for word, after the World's running summary. */
+const RECENT_LINES = 12;
+/** How long after an exchange ends it is folded into the summary and reflected on. */
+export const WRAP_UP_DELAY_MS = 45_000;
+/** Fewer new lines than this since the summary, and the wrap-up waits for more. */
+const WRAP_UP_MIN_LINES = 3;
+/** A Heartbeat lets a conversation this recent carry on rather than starting another. */
+const CONVERSATION_QUIET_MS = 120_000;
+/** Memories a Mate keeps; older ones fade. */
+const MEMORIES_KEPT = 30;
 
 /** Reads a private still so a Mate can look at what its own device captured. */
 export interface StillReader {
@@ -39,6 +50,8 @@ export interface StillReader {
 type Dependencies = Readonly<{
   runner: TenantTransactionRunner;
   model: ChannelModel;
+  /** The current time, in milliseconds; the real clock unless a test plays a scene. */
+  now?: () => number;
   stills?: StillReader;
   log?: (message: string) => void;
 }>;
@@ -47,6 +60,7 @@ type Dependencies = Readonly<{
 export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<PendingWorkKind, WorkHandler>> {
   const { runner, model } = dependencies;
   const log = dependencies.log ?? (() => undefined);
+  const now = dependencies.now ?? Date.now;
 
   return {
     // A new Observation: does it wake anyone, and who?
@@ -86,8 +100,10 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const wake = text(job.payload.wake) as MateTurnInput["wake"];
       // The member's message this turn answers, if any: their asking counts as approving.
       const askedIn = text(job.payload.askedIn) || null;
-      const scene = await runner.run(as("character_write"), (repositories) =>
-        loadScene(repositories, job.environmentId, text(job.payload.observationId) || null));
+      const scene = await runner.run(as("character_write"), async (repositories) => ({
+        ...await loadScene(repositories, job.environmentId, text(job.payload.observationId) || null, now()),
+        actions: await repositories.deviceActions.latest(job.environmentId),
+      }));
       const mate = scene.crew.find((member) => member.id === mateId);
       if (mate === undefined) return;
 
@@ -100,32 +116,39 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const profile = mate.profile;
       const turn = await model.speak({
         world: scene.world,
+        scenario: scene.scenario,
+        situation: scene.situation,
         mate: {
           ...crewMember(mate),
+          ...innerLife(mate.continuity, scene.crew),
           traits: strings(profile.personalityTraits),
           recurringConcerns: strings(profile.recurringConcerns),
           establishedFacts: strings(profile.establishedFacts),
           ...(typeof profile.voice === "string" && profile.voice.trim() ? { voice: profile.voice.trim() } : {}),
           ...(typeof profile.lens === "string" && profile.lens.trim() ? { lens: profile.lens.trim() } : {}),
           ...(strings(profile.sampleLines).length > 0 ? { sampleLines: strings(profile.sampleLines) } : {}),
-          memories: memories(mate.continuity),
-          latestReports: (mate.body?.latest ?? []).map((report) => ({ at: report.at, summary: observationSummary(report) })),
+          latestReports: (mate.body?.latest ?? []).map((report) => ({ at: scene.clock(report.at), summary: observationSummary(report) })),
         },
         crew: scene.crew.filter((member) => member.id !== mate.id).map(crewMember),
         // Direction is for the owner to see; to the Mates it is private stage direction.
-        recent: scene.lines.filter((line) => line.kind !== "director"),
+        recent: scene.told.filter((line) => line.kind !== "director"),
         wake: ["trigger", "mention", "member", "heartbeat", "director"].includes(wake) ? wake : "director",
         actsOnItsOwn: scene.actsOnItsOwn,
+        ...openAction(scene.actions, mate),
         ...(job.payload.request ? { request: text(job.payload.request) } : {}),
         ...(job.payload.addressedBy ? { addressedBy: text(job.payload.addressedBy) } : {}),
         ...(sensed === null ? {} : {
           sensed: {
-            id: sensed.id, source: sensed.providerAlias, at: sensed.at, summary: observationSummary(sensed),
+            id: sensed.id, source: sensed.providerAlias, at: scene.clock(sensed.at), summary: observationSummary(sensed),
             ...(image === null ? {} : { image }),
           },
         }),
       });
-      if (turn.say === null) return;
+      if (turn.say === null) {
+        // Nothing to add: this exchange is winding down.
+        await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
+        return;
+      }
 
       let proposedIn: string | null = null;
       await runner.run(as("character_write"), async (repositories) => {
@@ -143,6 +166,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         proposedIn = message.id;
         if (chain + 1 >= RUNAWAY_FUSE) {
           log(`fuse: stopped an exchange in ${job.environmentId} after ${chain + 1} turns`);
+          await wrapUpLater(repositories, job);
           return;
         }
         // The Director paces Mates talking to each other: the one named is
@@ -171,7 +195,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
     // After a message: who, if anyone, speaks next.
     director_turn: async (job, as) => {
       const chain = Number(job.payload.chain ?? 0);
-      const scene = await runner.run(as("character_write"), (repositories) => loadScene(repositories, job.environmentId, null));
+      const scene = await runner.run(as("character_write"), (repositories) => loadScene(repositories, job.environmentId, null, now()));
       if (scene.crew.length === 0) return;
       // One conversation at a time: if someone spoke since this message, the newer exchange carries on instead.
       const after = text(job.payload.afterMessageId);
@@ -181,32 +205,95 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const choice = await model.next({
         world: scene.world,
         scenario: scene.scenario,
+        situation: scene.situation,
         crew: scene.crew.map(crewMember),
-        recent: scene.lines,
+        recent: scene.told,
         actsOnItsOwn: scene.actsOnItsOwn,
         turnsSoFar: chain,
         ...(addressed.length > 0 ? { addressed } : {}),
       });
       const answering = choice.mateId !== null && addressed.includes(choice.mateId);
       await direct(job, as, choice, answering ? "mention" : "director", chain, scene.crew,
-        answering ? text(job.payload.addressedBy) : undefined, text(job.payload.askedIn) || undefined);
+        answering ? text(job.payload.addressedBy) : undefined, text(job.payload.askedIn) || undefined, after || undefined);
+    },
+
+    // An exchange wound down: fold it into the World's summary, then let each Mate who spoke reflect.
+    wrap_up: async (job, as) => {
+      const gathered = await runner.run(as("character_write"), async (repositories) => {
+        const summary = await repositories.channel.summary(job.environmentId);
+        const through = summary?.throughSequence ?? 0;
+        return {
+          summary,
+          lines: await repositories.channel.since(job.environmentId, through, 120),
+          direction: await repositories.channel.direction(job.environmentId),
+          crew: await repositories.channel.crew(job.environmentId),
+        };
+      });
+      const said = gathered.lines.filter((line) => line.senderKind !== "director");
+      if (said.length < WRAP_UP_MIN_LINES) return;
+      const clock = worldClock(gathered.direction?.timeZone ?? "UTC");
+      const world = { name: gathered.direction?.name ?? "", description: gathered.direction?.description ?? "", now: clock(new Date(now()).toISOString()) };
+      const scenario = gathered.direction?.scenario ?? "";
+      const lines = said.map((line) => ({ ...toLine(line), at: clock(line.createdAt) }));
+      const situation = await model.summarize({
+        world, scenario, crew: gathered.crew.map((mate) => mate.name), previous: gathered.summary?.summary ?? "", lines,
+      });
+      const throughSequence = gathered.lines.at(-1)!.sequence;
+      const saved = await runner.run(as("character_write"), (repositories) =>
+        repositories.channel.saveSummary(job.environmentId, { summary: situation, throughSequence }));
+      if (!saved) return; // Another wrap-up got there first.
+
+      const speakers = new Set(said.flatMap((line) => (line.senderMateId === null ? [] : [line.senderMateId])));
+      const cited = [...new Set(said.flatMap((line) => line.observationIds))].slice(0, 5);
+      for (const mate of gathered.crew.filter((member) => speakers.has(member.id))) {
+        const profile = mate.profile;
+        const reflection = await model.reflect({
+          world, scenario, situation,
+          mate: {
+            name: mate.name,
+            identitySummary: typeof profile.identitySummary === "string" ? profile.identitySummary : "",
+            body: mate.body?.alias ?? null,
+            traits: strings(profile.personalityTraits),
+            ...(typeof profile.voice === "string" ? { voice: profile.voice } : {}),
+            ...(typeof profile.lens === "string" ? { lens: profile.lens } : {}),
+            ...innerLife(mate.continuity, gathered.crew),
+          },
+          others: gathered.crew.filter((other) => other.id !== mate.id).map((other) => other.name),
+          lines,
+        });
+        const continuity = grownContinuity(mate.continuity, reflection, gathered.crew, {
+          organizationId: job.organizationId, environmentId: job.environmentId, cited, at: new Date().toISOString(),
+        });
+        const kept = await runner.run(as("character_write"), (repositories) =>
+          repositories.channel.saveContinuity(job.environmentId, mate.id, continuity, mate.version));
+        if (!kept) log(`${mate.name}'s reflection wasn't saved: its profile changed meanwhile`);
+      }
+      // More waiting than one wrap-up takes: carry on with the rest.
+      if (gathered.lines.length === 120) await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job, 0));
     },
 
     // The World's periodic check under its Scenario. Usually nothing happens.
     heartbeat: async (job, as) => {
       const scene = await runner.run(as("character_write"), async (repositories) => ({
-        ...await loadScene(repositories, job.environmentId, null),
+        ...await loadScene(repositories, job.environmentId, null, now()),
         readings: await repositories.channel.sharedReadings(job.environmentId),
       }));
       if (scene.scenario === "" || scene.crew.length === 0) return;
+      // A conversation is going on: let it carry on instead of starting another beside it.
+      const spoken = scene.lines.filter((line) => line.kind !== "director").at(-1);
+      if (spoken !== undefined && now() - Date.parse(spoken.at) < CONVERSATION_QUIET_MS) {
+        log(`heartbeat in ${job.environmentId}: a conversation is going on, so it waits`);
+        return;
+      }
       const choice = await model.heartbeat({
         world: scene.world,
         scenario: scene.scenario,
+        situation: scene.situation,
         crew: scene.crew.map(crewMember),
-        recent: scene.lines,
+        recent: scene.told,
         actsOnItsOwn: scene.actsOnItsOwn,
         readings: scene.readings.map((reading) => ({
-          source: reading.providerAlias, summary: observationSummary(reading), at: reading.at,
+          source: reading.providerAlias, summary: observationSummary(reading), at: scene.clock(reading.at),
         })),
       });
       const asked = scene.crew.find((member) => member.id === choice.mateId);
@@ -224,14 +311,20 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
     crew: readonly ChannelMate[],
     addressedBy?: string,
     askedIn?: string,
+    afterMessageId?: string,
   ): Promise<void> {
-    if (choice.mateId === null) return;
-    if (chain >= RUNAWAY_FUSE) {
-      log(`fuse: stopped an exchange in ${job.environmentId} after ${chain} turns`);
+    if (choice.mateId === null || chain >= RUNAWAY_FUSE) {
+      if (chain >= RUNAWAY_FUSE) log(`fuse: stopped an exchange in ${job.environmentId} after ${chain} turns`);
+      // The exchange is over (a Heartbeat that wakes nobody had none).
+      if (wake !== "heartbeat") await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
       return;
     }
     const mate = crew.find((member) => member.id === choice.mateId);
     await runner.run(as("character_write"), async (repositories) => {
+      // One conversation at a time, decided under the World's conversation hold:
+      // if anyone spoke since this exchange's last message, the newer one carries on.
+      const newest = await repositories.channel.holdConversation(job.environmentId);
+      if (afterMessageId !== undefined && newest !== null && newest !== afterMessageId) return;
       // Direction is visible, so the owner can see why a Mate spoke.
       if (choice.request !== null && mate !== undefined) {
         await repositories.channel.post({
@@ -294,18 +387,24 @@ const enqueue = async (
   await repositories.pendingWork.enqueue({ environmentId: job.environmentId, kind, payload, ...(dedupeKey ? { dedupeKey } : {}) });
 };
 
-async function loadScene(repositories: TenantRepositories, environmentId: string, observationId: string | null) {
+async function loadScene(repositories: TenantRepositories, environmentId: string, observationId: string | null, now = Date.now()) {
   const direction = await repositories.channel.direction(environmentId);
   const crew = await repositories.channel.crew(environmentId);
   const recent = await repositories.channel.recent(environmentId, RECENT_LINES);
+  const summary = await repositories.channel.summary(environmentId);
   const observation = observationId === null ? null : await repositories.channel.observation(environmentId, observationId);
   const stillKey = observation === null ? null : await repositories.channel.stillKey(environmentId, observation.mediaIds);
+  const clock = worldClock(direction?.timeZone ?? "UTC");
   return {
-    world: { name: direction?.name ?? "", description: direction?.description ?? "" },
+    world: { name: direction?.name ?? "", description: direction?.description ?? "", now: clock(new Date(now).toISOString()) },
+    clock,
     scenario: direction?.scenario ?? "",
+    situation: summary?.summary ?? "",
     actsOnItsOwn: direction?.actsOnItsOwn ?? false,
     crew,
+    /** Times in the World's own clock, for the models; `at` stays exact for the code's own checks. */
     lines: recent.map(toLine),
+    told: recent.map((message) => ({ ...toLine(message), at: clock(message.createdAt) })),
     observation,
     stillKey,
   };
@@ -340,13 +439,104 @@ function cardText(observation: ChannelObservation, reason: string): string {
   return `${observationSummary(observation)}. ${reason}`.slice(0, 2_000);
 }
 
-function memories(continuity: Readonly<Record<string, unknown>>): string[] {
-  const items = Array.isArray(continuity.memories) ? continuity.memories : [];
-  return items.flatMap((item) => {
-    const memory = typeof item === "object" && item !== null ? item as Record<string, unknown> : {};
-    const line = typeof memory.recollection === "string" ? memory.recollection : typeof memory.title === "string" ? memory.title : "";
-    return line ? [line] : [];
-  }).slice(-12);
+/** One of the Mate's own actions that is still waiting for a person or running, told plainly. */
+function openAction(actions: readonly DeviceActionSummary[], mate: ChannelMate): { myAction?: string } {
+  const open = actions.find((action) => action.providerId === mate.body?.providerId && action.finishedAt === null
+    && (action.approvalStatus === "pending" || action.approvalStatus === "approved"));
+  if (open === undefined) return {};
+  const what = proposalWhat(open);
+  return { myAction: open.approvalStatus === "pending" ? `${what}: waiting for a person to approve it`
+    : open.commandStatus === "claimed" ? `${what}: running now` : `${what}: approved, about to start` };
+}
+
+function proposalWhat(action: DeviceActionSummary): string {
+  const seconds = typeof action.command?.seconds === "number" ? action.command.seconds : null;
+  return action.capability === "local.action.bounded-start-stop" && seconds !== null ? `a ${seconds}-second run`
+    : action.capability === "local.action.dock" ? "going back to the dock"
+      : action.capability === "local.action.find" ? "playing its sound"
+        : action.capability;
+}
+
+/** Folds the World's lines in later, once the exchange has had a moment to finish. */
+async function wrapUpLater(repositories: TenantRepositories, job: ClaimedWork, delayMs = WRAP_UP_DELAY_MS): Promise<void> {
+  await repositories.pendingWork.enqueue({
+    environmentId: job.environmentId, kind: "wrap_up", payload: {}, dedupeKey: "wrap_up",
+    runAfter: new Date(Date.now() + delayMs),
+  });
+}
+
+/** What a Mate believes, wants, feels about the others, and remembers, from its stored continuity. */
+export function innerLife(continuity: Readonly<Record<string, unknown>>, crew: readonly ChannelMate[]): InnerLife {
+  const records = (key: string) => (Array.isArray(continuity[key]) ? continuity[key] as unknown[] : [])
+    .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null);
+  const names = new Map(crew.map((mate) => [mate.id, mate.name]));
+  return {
+    beliefs: records("beliefs").flatMap((belief) => typeof belief.summary === "string" && belief.disposition !== "rejected"
+      ? [{ summary: belief.summary, disposition: String(belief.disposition ?? "unresolved") as InnerLife["beliefs"][number]["disposition"] }]
+      : []),
+    goals: records("goals").flatMap((goal) => (typeof goal.summary === "string" && goal.status === "active" ? [goal.summary] : [])),
+    feelings: records("relationships").flatMap((relationship) => {
+      const about = names.get(String(relationship.otherMateId));
+      return about !== undefined && typeof relationship.summary === "string" ? [{ about, summary: relationship.summary }] : [];
+    }),
+    memories: records("memories").flatMap((memory) => {
+      const recollection = Array.isArray(memory.recollection)
+        ? memory.recollection.map((part) => (typeof part === "object" && part !== null ? String((part as Record<string, unknown>).text ?? "") : String(part))).join(" ")
+        : typeof memory.recollection === "string" ? memory.recollection : "";
+      const line = recollection.trim() || (typeof memory.title === "string" ? memory.title : "");
+      return line ? [line] : [];
+    }).slice(-12),
+  };
+}
+
+/**
+ * A Mate's continuity after it reflected on an exchange: its beliefs, goals,
+ * and feelings as it now holds them, and the memory, if any, added to the rest.
+ * Beliefs cite the Observations the exchange was about.
+ */
+export function grownContinuity(
+  continuity: Readonly<Record<string, unknown>>,
+  reflection: Reflection,
+  crew: readonly ChannelMate[],
+  context: Readonly<{ organizationId: string; environmentId: string; cited: readonly string[]; at: string }>,
+): Record<string, unknown> {
+  const earlier = (key: string) => (Array.isArray(continuity[key]) ? continuity[key] as Record<string, unknown>[] : []);
+  const idFor = (key: string, match: (item: Record<string, unknown>) => boolean) => {
+    const found = earlier(key).find(match);
+    return typeof found?.id === "string" ? found.id : randomUUID();
+  };
+  const citations = context.cited.map((factualRecordId) => ({ kind: "factual_record", factualRecordId }));
+  const ids = new Map(crew.map((mate) => [mate.name, mate.id]));
+  const day = context.at.slice(0, 10);
+  const memories = earlier("memories");
+  return {
+    ...continuity,
+    beliefs: reflection.beliefs.map((belief) => ({
+      id: idFor("beliefs", (item) => item.summary === belief.summary),
+      summary: belief.summary,
+      disposition: belief.disposition,
+      reason: `As it stood after the Channel on ${day}.`,
+      citations,
+    })),
+    goals: reflection.goals.map((summary) => ({
+      id: idFor("goals", (item) => item.summary === summary), summary, status: "active", reason: `Set in the Channel on ${day}.`, citations: [],
+    })),
+    relationships: reflection.feelings.flatMap((feeling) => {
+      const otherMateId = ids.get(feeling.about);
+      return otherMateId === undefined ? [] : [{
+        id: idFor("relationships", (item) => item.otherMateId === otherMateId),
+        otherMateId, summary: feeling.summary, reason: `As it stood after the Channel on ${day}.`, citations: [],
+      }];
+    }),
+    memories: reflection.memory === null ? memories : [...memories, {
+      id: randomUUID(),
+      organizationId: context.organizationId,
+      environmentId: context.environmentId,
+      title: reflection.memory.slice(0, 80),
+      recollection: [{ text: reflection.memory, label: "character_interpretation", citations }],
+      createdAt: context.at,
+    }].slice(-MEMORIES_KEPT),
+  };
 }
 
 function strings(value: unknown): string[] {
@@ -355,4 +545,18 @@ function strings(value: unknown): string[] {
 
 function text(value: unknown): string {
   return typeof value === "string" ? value : "";
+}
+
+/** Tells a time in the World's own clock, e.g. "Sat 14 Nov 06:12". */
+export function worldClock(timeZone: string): (iso: string) => string {
+  let format: Intl.DateTimeFormat;
+  try {
+    format = new Intl.DateTimeFormat("en-GB", { timeZone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  } catch {
+    format = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  }
+  return (iso) => {
+    const time = Date.parse(iso);
+    return Number.isNaN(time) ? iso : format.format(time).replace(",", "");
+  };
 }

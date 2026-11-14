@@ -1,5 +1,16 @@
 # Requirements Document
 
+> **Frozen on 2026-11-13.** This spec records the Dead Reckoning proof of concept as built to that date, and is the one story in the [Foundation epic](../../../docs/epics/foundation.md). The implementation moved from the gateway and Investigation design described here to a board and Channel design; the dated notes in `tasks.md` say where.
+>
+> Do not edit it. Open work now lives in the epics under `docs/epics/`. A change to anything described here becomes a story in an epic; that story says which requirements it replaces, and the "Replaced requirements" table in `requirements.md` records it. Adding a row to that table is the only edit this spec receives.
+
+## Replaced requirements
+
+Requirements here that a later story has taken over. The story named in a row is the only place that requirement is now edited. Stories add their own rows; nothing else in this spec changes.
+
+| Requirement | Replaced by | Date |
+|---|---|---|
+
 ## Introduction
 
 Dead Reckoning is a working software experience about a society of persistent AI characters, each of which is one real household device. A character senses and acts only through its own Body; to learn what another device senses, or to get something done that its own Body cannot do, it asks the character that is that device in the World's shared Channel, and they converse, help each other, and disagree. Moulder is a retired iRobot Roomba 960 together with the Raspberry Pi and camera it carries. Scullery is planned to be a Braava, bought once the Roomba is confirmed controllable; until her Body is connected she can converse but cannot sense or act. Deep Focus is the outdoor deck camera. Their shared investigations ground their emerging identities in real events, but the product is broader than an investigation workflow: characters remember experiences, maintain relationships and goals, revise beliefs, and create characterful interpretations of life around them.
@@ -118,7 +129,7 @@ The production mechanisms listed in [Non-Goals and Deferred Work](#non-goals-and
 - **Goal**: A persisted outcome that a Mate currently seeks.
 - **Relationship_State**: A persisted description of one Mate's relationship with another Mate, including changes supported by shared experiences.
 - **Memory**: A selectively created persisted character recollection for a Noteworthy_Experience, linked to cited Factual_Records or the Case_History and preserving applicable fact, interpretation, and speculation labels; a Memory grounded in an Environment-specific experience retains both Organization and Environment ownership.
-- **Memory_Decision**: A persisted decision for one Mate, made in its nightly diary or when an Investigation closes, that records whether an experience created a lasting Memory and the character-specific reason.
+- **Memory_Decision**: A persisted decision for one Mate, made when it reflects on an exchange it took part in or when an Investigation closes, that records whether an experience created a lasting Memory and the character-specific reason.
 - **Noteworthy_Experience**: An experience whose novelty, relevance to current beliefs, goals, or relationships, emotional or narrative significance, or likely future usefulness warrants a lasting Memory for a specific Mate without numeric scoring.
 - **Body**: The Installed_Device a Mate wraps. Setup is two steps: register the device, then put a Mate in it or leave it without one.
 - **Embodiment**: The association between one Mate and its Body. Replacing the Body changes the Embodiment, never the Mate's identity.
@@ -246,7 +257,7 @@ The production mechanisms listed in [Non-Goals and Deferred Work](#non-goals-and
 12. WHEN an Investigation contains only routine Observations that warrant no continuity change, THE Dead_Reckoning_System SHALL persist the Case_History, unchanged character continuity, and Memory_Decisions that explain why no lasting Memory was created.
 13. WHEN evidence does not warrant a belief, goal, or relationship change, THE Dead_Reckoning_System SHALL preserve the current state and record why the current state remains warranted.
 14. IF available evidence is insufficient for a conclusion, THEN THE Dead_Reckoning_System SHALL preserve uncertainty without inventing evidence or forced agreement.
-15. WHEN a World's day ends, THE Dead_Reckoning_System SHALL let each Mate review that day's Channel in a nightly diary and persist its Memory_Decisions and any grounded Belief, Goal, or Relationship_State changes.
+15. WHEN an exchange in the Channel winds down, THE Dead_Reckoning_System SHALL fold it into the World's running summary and let each Mate that took part reflect on it, persisting its Memory_Decisions and any grounded Belief, Goal, or Relationship_State changes.
 
 ### Requirement 5: Complete an Authentic Investigation Experience
 

@@ -2,7 +2,7 @@
 
 -- Task group 3: direct Agent Connection creation and credential lifecycle.
 --
--- Migration 1762100000023 granted INSERT on agent_credential and
+-- Migration 1762100000026 granted INSERT on agent_credential and
 -- agent_security_event and UPDATE on agent_credential, but with forced RLS and
 -- no matching policy those writes were denied. This migration adds only the
 -- policies the creation, rotation, revocation and expiry flows need. It does

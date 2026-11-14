@@ -3,7 +3,7 @@
 -- Task group 5: project current access.
 --
 -- Connection Introspection must return the requesting connection's own Access
--- Manifest. Migration 023's introspection function omits the World name, the
+-- Manifest. Migration 026's introspection function omits the World name, the
 -- timestamps, the revocation time and the last successful use, and an
 -- agent_client has no SELECT on World or Security Event rows. This adds one
 -- narrow SECURITY DEFINER function that returns exactly those facts for the

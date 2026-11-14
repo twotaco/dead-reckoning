@@ -7,8 +7,12 @@ import {
 
 /**
  * The Channel: one shared conversation per World. A Mate senses only through
- * its own device and learns everything else here. The Director, a game master
- * with no character, decides who speaks next and what happens on a Heartbeat.
+ * its own device and learns everything else here. Everyone works from the
+ * World's running summary (the situation) plus the latest lines, and each Mate
+ * from its own inner life: what it believes, wants, feels about the others, and
+ * remembers, which it updates when an exchange winds down. The Director, with no
+ * character, decides who speaks next and what happens on a Heartbeat, in the
+ * way the World's Scenario asks: moving a story, or watching a place.
  */
 
 // ── Triggers ────────────────────────────────────────────────────────────────
@@ -78,9 +82,27 @@ export type CrewMember = Readonly<{
   actions: readonly Ability[];
 }>;
 
+/** What a Mate has come to believe, want, and feel, and what it remembers. */
+export type InnerLife = Readonly<{
+  beliefs: readonly Readonly<{ summary: string; disposition: BeliefDisposition }>[];
+  goals: readonly string[];
+  /** How it feels about each of the others, by name. */
+  feelings: readonly Readonly<{ about: string; summary: string }>[];
+  /** Recent memories, oldest first, in its own words. */
+  memories: readonly string[];
+}>;
+
+export type BeliefDisposition = "suspected" | "supported" | "disputed" | "rejected" | "unresolved";
+export const BELIEF_DISPOSITIONS: readonly BeliefDisposition[] = ["suspected", "supported", "disputed", "rejected", "unresolved"];
+
 export type MateTurnInput = Readonly<{
-  world: Readonly<{ name: string; description: string }>;
-  mate: CrewMember & Readonly<{
+  /** The World, and the time there now in its own clock. */
+  world: Readonly<{ name: string; description: string; now?: string }>;
+  /** What kind of World this is and what it is for. */
+  scenario: string;
+  /** The running summary of the Channel so far, shared by everyone; empty before the first. */
+  situation: string;
+  mate: CrewMember & InnerLife & Readonly<{
     traits: readonly string[];
     recurringConcerns: readonly string[];
     establishedFacts: readonly string[];
@@ -90,20 +112,22 @@ export type MateTurnInput = Readonly<{
     lens?: string;
     /** Examples of how it sounds; never repeated word for word. */
     sampleLines?: readonly string[];
-    memories: readonly string[];
     /** Its own device's latest reports, newest first: all it knows about its own state. */
     latestReports: readonly Readonly<{ at: string; summary: string }>[];
   }>;
   crew: readonly CrewMember[];
+  /** The latest lines, after the situation. */
   recent: readonly ChannelLine[];
   /** Why this Mate is speaking now. */
   wake: "trigger" | "mention" | "member" | "heartbeat" | "director";
-  /** What the Director asked of this Mate, if anything. */
+  /** A private pointer from the Director at something real, if any. */
   request?: string;
   /** Another Mate who addressed this one, when that is why it is speaking. */
   addressedBy?: string;
   /** The World is live and inside its operating hours: its tested actions run without anyone approving them. */
   actsOnItsOwn: boolean;
+  /** One of its own actions still waiting for a person or running, if any. */
+  myAction?: string;
   /** What this Mate's own device just sensed, if that is why it woke. */
   sensed?: Readonly<{ id: string; source: string; at: string; summary: string; image?: Uint8Array }>;
 }>;
@@ -120,8 +144,11 @@ export type MateTurn = Readonly<{
 }>;
 
 export type DirectorInput = Readonly<{
-  world: Readonly<{ name: string; description: string }>;
+  /** The World, and the time there now in its own clock. */
+  world: Readonly<{ name: string; description: string; now?: string }>;
   scenario: string;
+  /** The running summary of the Channel so far; empty before the first. */
+  situation: string;
   crew: readonly CrewMember[];
   recent: readonly ChannelLine[];
   /** Mates the last speaker addressed by name; usually the natural next speaker. */
@@ -137,8 +164,47 @@ export type DirectorInput = Readonly<{
 export type DirectorChoice = Readonly<{
   /** Who speaks next, or null for nobody. */
   mateId: string | null;
-  /** A short direction for that Mate, shown in the Channel, or null. */
+  /** A few words pointing that Mate at something real, shown in the Channel, or null. */
   request: string | null;
+}>;
+
+export type SummaryInput = Readonly<{
+  /** The World, and the time there now in its own clock. */
+  world: Readonly<{ name: string; description: string; now?: string }>;
+  scenario: string;
+  crew: readonly string[];
+  /** The summary so far; empty before the first. */
+  previous: string;
+  /** Lines said since, oldest first. */
+  lines: readonly ChannelLine[];
+}>;
+
+export type ReflectionInput = Readonly<{
+  /** The World, and the time there now in its own clock. */
+  world: Readonly<{ name: string; description: string; now?: string }>;
+  scenario: string;
+  situation: string;
+  mate: Readonly<{
+    name: string;
+    identitySummary: string;
+    /** Its own device, or null if it has none. */
+    body: string | null;
+    traits: readonly string[];
+    voice?: string;
+    lens?: string;
+  }> & InnerLife;
+  /** The others it might feel something about. */
+  others: readonly string[];
+  /** The exchange just past, oldest first. */
+  lines: readonly ChannelLine[];
+}>;
+
+/** A Mate's inner life after an exchange; memory is null when nothing was worth keeping. */
+export type Reflection = Readonly<{
+  beliefs: InnerLife["beliefs"];
+  goals: readonly string[];
+  feelings: InnerLife["feelings"];
+  memory: string | null;
 }>;
 
 export interface ChannelModel {
@@ -148,6 +214,10 @@ export interface ChannelModel {
   next(input: DirectorInput): Promise<DirectorChoice>;
   /** On a Heartbeat: does anything need doing under the Scenario? */
   heartbeat(input: DirectorInput): Promise<DirectorChoice>;
+  /** Folds new lines into the World's running summary. */
+  summarize(input: SummaryInput): Promise<string>;
+  /** What an exchange meant to one Mate: its beliefs, goals, feelings, and maybe a memory. */
+  reflect(input: ReflectionInput): Promise<Reflection>;
 }
 
 /** Keeps model output within what the Mate may do. */
@@ -185,6 +255,37 @@ export function validateDirectorChoice(raw: unknown, input: DirectorInput): Dire
   return { mateId, request };
 }
 
+/** Keeps a summary to plain text of a sane length. */
+export function validateSummary(raw: unknown): string {
+  const value = isRecord(raw) ? raw.summary : raw;
+  if (typeof value !== "string" || value.trim() === "") throw new Error("The summary was empty.");
+  return value.trim().slice(0, 4_000);
+}
+
+/** Keeps a reflection small, well-formed, and about the Mates who exist. */
+export function validateReflection(raw: unknown, input: ReflectionInput): Reflection {
+  const value = isRecord(raw) ? raw : {};
+  const text = (item: unknown, max: number) => (typeof item === "string" && item.trim() ? item.trim().slice(0, max) : null);
+  const beliefs = (Array.isArray(value.beliefs) ? value.beliefs : []).flatMap((item) => {
+    const belief = isRecord(item) ? item : {};
+    const summary = text(belief.summary, 300);
+    const disposition = BELIEF_DISPOSITIONS.find((known) => known === belief.disposition) ?? "unresolved";
+    return summary === null ? [] : [{ summary, disposition }];
+  }).slice(0, 6);
+  const goals = (Array.isArray(value.goals) ? value.goals : []).flatMap((item) => {
+    const goal = text(item, 200);
+    return goal === null ? [] : [goal];
+  }).slice(0, 3);
+  const others = new Map(input.others.map((name) => [name.toLowerCase(), name]));
+  const feelings = (Array.isArray(value.feelings) ? value.feelings : []).flatMap((item) => {
+    const feeling = isRecord(item) ? item : {};
+    const about = typeof feeling.about === "string" ? others.get(feeling.about.trim().toLowerCase()) : undefined;
+    const summary = text(feeling.summary, 300);
+    return about === undefined || summary === null ? [] : [{ about, summary }];
+  }).filter((feeling, index, all) => all.findIndex((other) => other.about === feeling.about) === index);
+  return { beliefs, goals, feelings, memory: text(value.memory, 500) };
+}
+
 // ── Bedrock ─────────────────────────────────────────────────────────────────
 
 const MATE_TURN_SCHEMA = {
@@ -213,28 +314,80 @@ const DIRECTOR_SCHEMA = {
   additionalProperties: false,
   required: ["mateId", "request"],
   properties: {
-    mateId: { type: "string", description: "Id of the Mate who should act or speak next, or an empty string for nobody." },
-    request: { type: "string", description: "A short direction for that Mate, or an empty string." },
+    mateId: { type: "string", description: "Id of the Mate who should speak or act next, or an empty string for nobody." },
+    request: { type: "string", description: "Usually empty. At most a few words pointing that Mate at something real; never lines for it to say." },
   },
 };
 
-const MATE_SYSTEM = `You are one character in a World of household devices that have come alive. You are your device: you sense and act only through it, and you know nothing else unless someone said it in the channel.
-What you know about yourself is exactly: your abilities (each marked working or not working yet), your device's latest reports, and what you sensed just now, if anything. An ability that is not working yet gives you nothing. If you have no device yet, you can only talk about what others said.
-You cannot carry out physical actions or take new readings during this turn. You may propose one of your own actions (propose.action is its id, propose.seconds how long, for one that runs for a while): it happens later: if actsOnItsOwn is true, a working action runs on its own; otherwise only once a person approves it (a person asking you to do it is their approval). Going back to your dock never needs approval: when a person asks you to stop or go home, propose it. Either way you will hear from your own device what happened. When you propose, say plainly what you want to do and why. Propose rarely: when a person asked, or when acting would really change what happens next; not on every turn, never the same thing twice in a row, and never an action that isn't in your own actions list. Never describe results, movements, or readings you were not given: you cannot look, scan, or check again during this turn, so if you'd need to, say so. Never invent events, visitors, or readings.
-A request, if present, is private stage direction from the Director, who is not a character: act on it naturally in your own words, and never mention, quote, or address the Director.
-To learn what another device senses, or to get another device to act, ask its character in the channel; they may refuse, misread, or disagree.
-How to speak: you are this character, not a narrator. Talk in your voice, and make sense of things through your lens: your theories come from what your kind of device knows, so they can be wrong in ways that make sense to you. Your sampleLines show how you sound; never reuse them word for word. Each turn does one thing: notice something specific, offer a theory, push back, decide, or land a line. Use the concrete details you were given (a time, a place, a reading, what is in a picture), never vague mood or atmosphere. Disagree when your character would; agreeing with everyone is dull. Keep each turn short and spoken: one to three sentences. Underplay the joke: you don't know you're funny. Never repeat what you or anyone already said in the channel; say something new or stay silent (empty say). Let a conversation end when it has.`;
+const SUMMARY_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["summary"],
+  properties: { summary: { type: "string", description: "The updated running summary." } },
+};
 
-const DIRECTOR_NEXT_SYSTEM = `You are the Director of a World, like a game master. You have no character and never speak in the channel yourself.
-After the latest channel message, decide who, if anyone, should speak next. If the last speaker addressed someone, that character is usually next. Otherwise prefer the character whose senses, abilities, or concerns make the next turn meaningful, and let a talkative character talk. Follow the Scenario.
-An exchange is a small scene: something is noticed or asked, a character reacts, disagrees, or acts with its own device, and it lands on something: a finding, a decision, a joke, an open question worth coming back to. turnsSoFar counts its turns. Most land in three to six; after six, choose nobody unless something new just happened (a member spoke, a device reported). Choose nobody too when it is going in circles, characters are only asking each other to say more, or nothing new is being added.
-The recent channel includes your own earlier requests (kind "director"). Never repeat one, or ask about the same thing again, unless something new has happened since.
-Leave request empty unless the character needs a nudge. A nudge moves the scene forward: toward a real reading, an action the character's own device can do, a disagreement, or a conclusion; never toward asking someone to elaborate on what they already said, and never toward looking, scanning, or checking that its device can't do right now. A request is one short, natural instruction in plain words (for example "Disagree with Moulder: the readings don't support it"), never a copy of an ability's description. Ask a character to move or take any physical action only when actsOnItsOwn is true; otherwise people ask for those.`;
+const REFLECTION_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["beliefs", "goals", "feelings", "memory"],
+  properties: {
+    beliefs: {
+      type: "array",
+      description: "Everything the character believes now, at most six, kept from before unless the exchange changed them.",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["summary", "disposition"],
+        properties: {
+          summary: { type: "string", description: "The belief, in the character's own terms." },
+          disposition: { type: "string", enum: [...BELIEF_DISPOSITIONS] },
+        },
+      },
+    },
+    goals: { type: "array", items: { type: "string" }, description: "What it wants to find out or do, at most three." },
+    feelings: {
+      type: "array",
+      description: "How it feels about each other character it has dealt with.",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["about", "summary"],
+        properties: { about: { type: "string", description: "The other character's name." }, summary: { type: "string" } },
+      },
+    },
+    memory: { type: "string", description: "One or two sentences in its own voice if this exchange mattered to it; otherwise an empty string." },
+  },
+};
 
-const DIRECTOR_HEARTBEAT_SYSTEM = `You are the Director of a World, like a game master. You have no character and never speak in the channel yourself.
-This is a periodic check. Review the World's recent channel and readings against the Scenario and decide whether anything should happen now. A good scene grows from one real thing (a new reading, a picture, a run, something left unanswered) that characters see differently. So: ask one character to do something its own device can do, or choose nobody. Ask for movement or any physical action (a round, a run, a patrol) only when actsOnItsOwn is true; otherwise ask only for looking and reporting, since people ask for actions. Choose nobody when nothing needs doing; never wake a character just to chat. Never invent events.
-The recent channel includes your own earlier requests (kind "director"). Never repeat one, or ask about the same thing again, unless something new has happened since; if the last check found nothing, choose nobody unless the readings changed.
-The request is one short, natural instruction in plain words (for example "Moulder, tell the others what your last run found"), never a copy of an ability's description.`;
+const MATE_SYSTEM = `You are one character in a World of devices with characters: the one named in mate.name, and only that one. You are your own device (mate.body), or nothing physical if it has none: you sense and act only through it. The other characters in crew and in the channel are separate beings with their own devices; never speak as one of them, never take their lines as yours, and never describe yourself doing what only another device can do (a camera doesn't drive, a character without a device does nothing physical).
+What you know is exactly this: situation (a summary of everything said in the channel so far, which everyone shares), recent (the latest lines), your device's abilities (each marked working or not working yet) and its latest reports, what you sensed just now if anything, and your own inner life: your beliefs, goals, feelings about the others, and memories. Nothing else. Your latest reports and what you just sensed are every record you have: you have no archive, recordings, earlier frames, or history beyond them, whatever your background facts say about your past. Your own past is only your memories: never invent earlier runs, seasons, visits, or records you don't remember. Your senses report when your device reports; you can't ask them for a new reading or picture during the conversation, and only your actions list is things you can ask to do. Your senses are only your working abilities: never claim a measurement, sight, sound, frame, time, or reading your device didn't give you, and never describe what another device sensed unless its character said it. Times are given in the World's own clock (world.now is the time there now); use them as given. If you have no device yet, you know only what others said. You cannot look or check again during this turn; if you'd need to, say so.
+Why you speak: only to add something new: what you sensed, what it means, an answer to what was asked of you, a disagreement, or a decision. Don't relay readings like a log: digest them. Say what they mean given the whole situation, the World's Scenario, and who you are. If you have nothing new, stay silent (empty say); never say that you have nothing to add. Silence is fine; let conversations end. If the latest line is a member's question or a shared instrument's card and you were woken for it, answer that, not something else.
+What kind of World this is comes from its Scenario. In a story, you are a character in it. In a World for watching a place, be useful above all: what happened, what it likely means, and whether anyone should do something, still in your own voice.
+How you speak: you are this character, not a narrator. Talk in your voice and make sense of things through your lens; your theories come from what your kind of device knows, so they can be wrong in ways that make sense to you. Build on your inner life: what you've seen before isn't new to you, what you were wrong about you remember, and how you feel about the others colors how you answer them. Your sampleLines show how you sound; never reuse them word for word. Each turn is one to three spoken sentences and does one thing. Use the concrete details you were given (a time, a place, a reading, what is in a picture), never vague mood. Disagree when your character would. Never repeat what was already said. Underplay the joke: you don't know you're funny.
+Actions: you may propose one of your own actions (propose.action is its id, propose.seconds how long, for one that runs for a while). It happens later: if actsOnItsOwn is true, a working action runs on its own; otherwise only once a person approves it (a person asking you to do it is their approval). Going back to your dock never needs approval: when a person asks you to stop or go home, propose it. You will hear from your own device what happened. When you propose, say plainly what you want to do and why. If myAction is present, one of your actions is already waiting for a person or running: don't propose again, and don't bring it up again unless someone asks; you'll hear how it went. Only a person can approve an action; no character can. Otherwise propose rarely: when a person asked, or when acting would really change what happens next; never the same thing twice in a row, and never an action that isn't in your own actions list.
+A request, if present, is a private pointer from the Director at something real; use it if you have something to say about it, in your own words, and never mention the Director. To learn what another device senses, or to get another device to act, ask its character; they may refuse, misread, or disagree.`;
+
+const DIRECTOR_ROLE = `You are the Director of a World. You have no character and never speak in the channel yourself.
+What kind of World this is comes from its Scenario and description. Some are stories to move forward; some are places to watch and report on, like a house, a garden, or a workshop; some are something else. Follow it. In a story, let the characters' differences carry things toward something: a finding, a decision, an open question worth coming back to. In a World for watching a place, keep to what was sensed, what it means, and whether anyone needs to know or do anything; don't make drama.
+situation is the running summary of everything so far; recent is the latest lines, including your own earlier pointers (kind "director").
+You never write a character's lines or tell it what to say. Ask a character to move or take any physical action (a run, a round, a sweep, a patrol) only when actsOnItsOwn is true; when it is false, people ask for those, and nothing in the Scenario changes that: ask only for looking and reporting. Never invent events, readings, frames, or visitors.`;
+
+const DIRECTOR_NEXT_SYSTEM = `${DIRECTOR_ROLE}
+Now: after the latest message, decide who, if anyone, speaks next. Leave request empty: the character speaks for itself.
+If the latest message is from a member (kind "member"), someone answers it unless it plainly needs no answer: choose whoever can answer best (the one it names, the one whose device it concerns, or whoever can sum things up from the situation). If it is a card from a shared instrument (kind "card"), choose the character best placed to say what the reading means and whether anyone should do something, unless it is plainly ordinary.
+Otherwise, someone should speak only if they have something new to add: a reading or picture only their device has, an answer to a question put to them, a real disagreement, or a decision. If the last speaker addressed someone, that one usually answers. Otherwise choose nobody. Don't choose the character who just spoke unless someone has since asked it something. turnsSoFar counts this exchange's turns; most end within three to six. Choose nobody when it is going in circles, people are only asking each other to say more, or nothing new is being added.`;
+
+const DIRECTOR_HEARTBEAT_SYSTEM = `${DIRECTOR_ROLE}
+Now: this is a periodic check, with readings from the World's shared instruments. In a story World, a heartbeat is a chance to move the story with something real: a short run, a look, an open question from the situation picked back up. In a World for watching a place, it is a check: wake the character whose device has something new or out of the ordinary so it can report; otherwise stay quiet.
+Wake at most one character, and only for something real it can do or report with its own device, or a real open question. request says in a few plain words what you are waking it for, naming only something that is really in its abilities, its device's reports, the readings, or the situation; never a time, frame, or result you were not given. Choose nobody when nothing is new or open; never wake a character just to chat, and never ask about what an earlier request already asked unless something has changed.`;
+
+const SUMMARY_SYSTEM = `You keep the running summary of a World's channel, which every character and the Director work from. Fold the new lines into the previous summary and return the whole updated summary.
+Cover, in plain sentences: what is going on now; what is known, each with who said or sensed it and roughly when (in the times given), keeping device readings and pictures apart from what characters say or think they mean, and marking anything a character claimed without a reading behind it as only its claim; open questions; and where each character stands (its current theory, what it wants, how it gets on with the others). Keep the World's Scenario in mind for what matters.
+Never add anything that isn't in the previous summary or the new lines. Drop what no longer matters. Stay under 250 words.`;
+
+const REFLECTION_SYSTEM = `You are the inner life of one character in a World of devices with characters. An exchange in the channel just ended. Update what this character believes, wants, and feels about the others, and decide whether it keeps a memory of this.
+You reflect for mate.name only. Lines it spoke are its own; everyone else's lines are theirs, never its. It has only its own device (mate.body), or none: a character without a device senses nothing itself and only knows what it was told. Think as the character, through its identity, traits, voice, and lens, not as a neutral observer. Keep everything from before unless the exchange changed it. Change a belief only because of something actually said or sensed in the lines: a suspicion can firm up, be disputed, or be dropped; something seen again becomes familiar rather than new. Feelings shift only a little at a time, and only from what passed between them. Goals are what it now wants to find out or do.
+Keep a memory only if the exchange mattered to the character: one or two sentences in its own voice about what happened and what it made of it. Otherwise leave memory empty. Never invent events, readings, or visitors. Personality grows slowly, and only from what really happened.`;
 
 export type BedrockChannelModelConfig = Readonly<{
   region: string;
@@ -272,7 +425,8 @@ export class BedrockChannelModel implements ChannelModel {
   async next(input: DirectorInput): Promise<DirectorChoice> {
     const raw = await this.#call(this.#config.directorModelId, DIRECTOR_NEXT_SYSTEM,
       [{ text: JSON.stringify({ task: "who_speaks_next", ...input }) }], "director_choice", DIRECTOR_SCHEMA);
-    return validateDirectorChoice(raw, input);
+    // Between turns the Director only picks who speaks; the character speaks for itself.
+    return { ...validateDirectorChoice(raw, input), request: null };
   }
 
   async heartbeat(input: DirectorInput): Promise<DirectorChoice> {
@@ -281,12 +435,24 @@ export class BedrockChannelModel implements ChannelModel {
     return validateDirectorChoice(raw, input);
   }
 
-  async #call(modelId: string, system: string, content: ContentBlock[], name: string, schema: object): Promise<unknown> {
+  async summarize(input: SummaryInput): Promise<string> {
+    const raw = await this.#call(this.#config.directorModelId, SUMMARY_SYSTEM,
+      [{ text: JSON.stringify({ task: "update_the_summary", ...input }) }], "world_summary", SUMMARY_SCHEMA, 1_500);
+    return validateSummary(raw);
+  }
+
+  async reflect(input: ReflectionInput): Promise<Reflection> {
+    const raw = await this.#call(this.#config.mateModelId, REFLECTION_SYSTEM,
+      [{ text: JSON.stringify({ task: "reflect_on_the_exchange", ...input }) }], "reflection", REFLECTION_SCHEMA, 1_500);
+    return validateReflection(raw, input);
+  }
+
+  async #call(modelId: string, system: string, content: ContentBlock[], name: string, schema: object, maxTokens = 1_000): Promise<unknown> {
     const request: ConverseCommandInput = {
       modelId,
       system: [{ text: system }],
       messages: [{ role: "user", content }],
-      inferenceConfig: { maxTokens: 1_000 },
+      inferenceConfig: { maxTokens },
       outputConfig: {
         textFormat: { type: "json_schema", structure: { jsonSchema: { name, description: name, schema: JSON.stringify(schema) } } },
       },

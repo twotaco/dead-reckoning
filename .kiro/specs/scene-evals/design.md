@@ -1,0 +1,63 @@
+# Design Document: Scene Evals
+
+## Overview
+
+`npm run scene:eval` runs `apps/api/scripts/scene-test.ts`. For each Scene_Fixture in `apps/api/scripts/scenes/`, it builds an in-memory World, plays each Step through the production Channel work handlers (`channelWorkHandlers` in `apps/api/src/channel-work.ts`) and `BedrockChannelModel`, runs the Code_Checks, asks the Judge for scores, and writes a report per Run and a Scorecard line per fixture. It calls Bedrock, so it runs by hand, not in `npm test`.
+
+```
+Scene_Fixture ──▶ in-memory World ──▶ real handlers + BedrockChannelModel ──▶ transcript, summaries, inner life, log
+                                                                                  │
+                                                     Code_Checks ◀───────────────┤
+                                                     Judge (Bedrock) ◀───────────┘
+                                                            │
+                                               report per Run + Scorecard
+```
+
+## Scene_Fixtures
+
+A fixture is JSON:
+
+- `world`: a workspace file path (the cottage uses `workspaces/yamanakako-cottage.json`, so the eval always tests the live Scenario and profiles) or an inline World: name, description, `timeZone`, `director.scenario`, and `mates` with their profiles (identity, traits, voice, lens, sample lines) and device.
+- `kind`: `story` or `watch`. It sets the turn limit per Step (8 for a story, 3 for watching) and tells the Judge what "fits the World" means.
+- `bodies`: each device's abilities, in the capability shape the Channel uses (name, kind, summary, status, trigger). A device no Mate is in is a Shared Tool.
+- `steps`: each has a `title`, an `at` time, and one of `sense` (device, capability, and a summary or a numeric value and unit), `say` (a member message, with Mates named in it addressed), or `heartbeat`. `quiet: true` marks a Step on which nothing should be said.
+
+The two fixtures are `cottage` (a Story_World: a deer twice, the owner asking, Moulder's run, a Heartbeat) and `house-watch` (a Watching_World: a delivery, bathroom humidity through a Shared Tool, a Heartbeat, a stuck vacuum, the owner checking in, a quiet night Heartbeat). Real days become fixtures by writing their Observations as Steps in order.
+
+## Playing a Run
+
+The in-memory World implements the repository methods the handlers use: the Channel (posting, recent lines, lines since a point, crew, routing, direction, shared readings, the running summary, continuity, the conversation hold), pending work, and device actions. Device actions keep a waiting list: nobody approves in a Run, so a proposal stays waiting and another for the same Body is refused with the same `busy` error the database raises. The handlers take the Run's clock (`now`), so the Heartbeat's quiet-conversation check and every time told to a model use the Step's time in the World's time zone.
+
+Each Step queues its work, then the Run processes the queue until only the wrap-up is left, then runs the wrap-up a minute later on the Run's clock. A wrapper around the model records each Director choice, each Heartbeat decision, and each Mate that chose silence, without changing them.
+
+## Code_Checks
+
+- **Turns per Step** against the World kind's limit; **speech on quiet Steps**.
+- **Repeats**: a Mate line whose words (longer than two letters) overlap an earlier Mate line's by 80% or more.
+- **Unseen times**: an `HH:MM` in a Mate line more than two minutes from every Step and message time, or more than thirty minutes for a time on the hour or half hour.
+- **Proposals**, and **asked again**: proposals refused because one for the same Body was waiting.
+- **Validator_Rescues** (to build): the validators in `packages/application/src/channel.ts` (`validateMateTurn`, `validateDirectorChoice`, `validateReflection`) count what they drop or clamp; the Run reads the counts per call kind.
+- **Cited beliefs** (to build): every citation in a reflection's beliefs names an Observation from the exchange's lines.
+
+## The Judge
+
+One Bedrock call per Run, with structured output: per Step, scores from 1 to 5 for in character, grounded, purposeful, and fits the World, and the issues found, quoting lines; overall, a usability score and notes. The brief gives the World and its kind, that the World is not live and what that means, each character's profile and abilities, the Shared Tools, and per Step what was fed in and what was said. The default Judge is Claude Opus 4.6. A Judge from another family (an OpenAI, DeepSeek, or Mistral model on Bedrock) is chosen with `--judge`; the Scorecard records which was used. The Judge will also read the final summary and the reflections and report anything in them that no Step or message gave.
+
+## Calibration
+
+The owner rates Run reports on the same criteria in a small file next to each report (`<run>.ratings.json`: per Step, the four scores). A calibration command compares those with the Judge's scores for the same Runs and reports the mean absolute difference per criterion; above 1.0, the Scorecard marks that criterion uncalibrated. Twenty rated Runs are the minimum before trusting a Judge.
+
+## Scorecard and reports
+
+`--runs N` plays each fixture N times (3 for any decision). The Scorecard line per fixture gives each criterion's average and the per-run usability scores, and the totals of each Code_Check; it will add pass rates, token cost, and time per Run, from Bedrock's reported usage. Each Run's report holds the check table, the Judge's notes, the transcript per Step with the Judge's findings under it, the Code_Check details, the final summary, each Mate's beliefs, goals, feelings, and memories, and the worker log. Reports go to `scene-results/` (ignored by git) or `--out`.
+
+## What it has decided so far (2026-11-14)
+
+- Mates on Claude Sonnet 4.6: Qwen3-VL mixed up which character was which and invented repeated events; Haiku 4.5 let Mates slip out of character.
+- The Director on Claude Sonnet 4.6: as Director, Haiku 4.5 left the owner's question in the Watching_World unanswered on every run.
+- Changes to the Channel's instructions it found: times told in the World's clock; no archive or past beyond reports and memories; Mates told when their own action is waiting and that only a person approves; the Director answering members and explaining Shared Tool cards, never ordering a run while the World is setting up, and not giving the turn back to the one who just spoke.
+- Result with those changes, over three runs each: the cottage scored 5.0, 4.9, 4.9, and 5.0 (in character, grounded, purposeful, fits) and usable 5 on every run; the house scored 4.8, 4.7, 4.8, and 4.8 and usable 5 on every run.
+
+## Cost
+
+Both fixtures over three runs, with Sonnet for Mates and Director and Opus 4.6 judging, cost about $2–3 on the AWS credits.
