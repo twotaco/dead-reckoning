@@ -129,7 +129,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           ...(strings(profile.sampleLines).length > 0 ? { sampleLines: strings(profile.sampleLines) } : {}),
           latestReports: (mate.body?.latest ?? []).map((report) => ({ at: scene.clock(report.at), summary: observationSummary(report) })),
         },
-        crew: scene.crew.filter((member) => member.id !== mate.id).map(crewMember),
+        crew: scene.crew.filter((member) => member.id !== mate.id).map((member) => crewMember(member, scene.actions)),
         // Direction is for the owner to see; to the Mates it is private stage direction.
         recent: scene.told.filter((line) => line.kind !== "director"),
         wake: ["trigger", "mention", "member", "heartbeat", "director"].includes(wake) ? wake : "director",
@@ -207,7 +207,10 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
     // After a message: who, if anyone, speaks next.
     director_turn: async (job, as) => {
       const chain = Number(job.payload.chain ?? 0);
-      const scene = await runner.run(as("character_write"), (repositories) => loadScene(repositories, job.environmentId, null, now()));
+      const scene = await runner.run(as("character_write"), async (repositories) => ({
+        ...await loadScene(repositories, job.environmentId, null, now()),
+        actions: await repositories.deviceActions.latest(job.environmentId),
+      }));
       if (scene.crew.length === 0) return;
       // One conversation at a time: if someone spoke since this message, the newer exchange carries on instead.
       const after = text(job.payload.afterMessageId);
@@ -218,7 +221,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         world: scene.world,
         scenario: scene.scenario,
         situation: scene.situation,
-        crew: scene.crew.map(crewMember),
+        crew: scene.crew.map((member) => crewMember(member, scene.actions)),
         recent: scene.told,
         actsOnItsOwn: scene.actsOnItsOwn,
         turnsSoFar: chain,
@@ -289,6 +292,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const scene = await runner.run(as("character_write"), async (repositories) => ({
         ...await loadScene(repositories, job.environmentId, null, now()),
         readings: await repositories.channel.sharedReadings(job.environmentId),
+        actions: await repositories.deviceActions.latest(job.environmentId),
       }));
       if (scene.scenario === "" || scene.crew.length === 0) return;
       // A conversation is going on: let it carry on instead of starting another beside it.
@@ -301,7 +305,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         world: scene.world,
         scenario: scene.scenario,
         situation: scene.situation,
-        crew: scene.crew.map(crewMember),
+        crew: scene.crew.map((member) => crewMember(member, scene.actions)),
         recent: scene.told,
         actsOnItsOwn: scene.actsOnItsOwn,
         readings: scene.readings.map((reading) => ({
@@ -429,9 +433,11 @@ function toLine(message: ChannelMessageRecord): ChannelLine {
   return { id: message.id, speaker: message.senderLabel, kind: message.senderKind, text: message.body, at: message.createdAt };
 }
 
-function crewMember(mate: ChannelMate): CrewMember {
+function crewMember(mate: ChannelMate, actions: readonly DeviceActionSummary[] = []): CrewMember {
   const capabilities = mate.body?.capabilities ?? [];
+  const underway = openAction(actions, mate).myAction;
   return {
+    ...(underway === undefined ? {} : { underway }),
     id: mate.id,
     name: mate.name,
     identitySummary: typeof mate.profile.identitySummary === "string" ? mate.profile.identitySummary : "",

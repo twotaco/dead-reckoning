@@ -198,6 +198,18 @@ describe("the Channel's work", () => {
     }
   });
 
+  it("tells the Director and the other Mates whose action is underway", async () => {
+    const pending = [{ providerId: "p-roomba", capability: "local.action.bounded-start-stop", approvalStatus: "approved",
+      commandStatus: "claimed", finishedAt: null, command: { action: "bounded-run", seconds: 30 } }];
+    const { run, model } = harness({ actions: pending });
+    await run("director_turn", { afterMessageId: "l2", chain: 1 });
+    const crew = model.next.mock.calls[0]![0].crew;
+    expect(crew.find((member) => member.id === "moulder")?.underway).toBe("a 30-second run: running now");
+    expect(crew.find((member) => member.id === "deep-focus")?.underway).toBeUndefined();
+    await run("mate_turn", { mateId: "deep-focus", wake: "member", chain: 0 });
+    expect(model.speak.mock.calls[0]![0].crew.find((member) => member.id === "moulder")?.underway).toBe("a 30-second run: running now");
+  });
+
   it("tells a Mate its last proposal was refused, until it has had an action since", async () => {
     const refusal = { id: "l3", senderKind: "director", senderLabel: "Director", addresseeMateIds: ["moulder"],
       body: "Moulder: a 45-second run didn't go ahead. The device already has an action waiting or running.",

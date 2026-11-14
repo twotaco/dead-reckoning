@@ -39,7 +39,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 REPORT_SECONDS = 300
 ROOT = os.environ.get("ANIMATES_ROOT", "")  # lets tests point at a fake /proc, /sys and /dev
 CONFIG = os.path.expanduser(os.environ.get("ANIMATES_CONFIG", "~/.animates/config.json"))
@@ -364,6 +364,22 @@ def irobot_open_interface(port: str) -> dict | None:
 
 SERIAL_PROBES = {"irobot-open-interface": irobot_open_interface}
 
+# A port whose USB identity already names the protocol is reported from that
+# identity, without opening it. Talking to a Roomba wakes it with a beep, and
+# the agent reports every few minutes; the port is opened when it is used.
+IROBOT_USB = ("27a6", "0002")  # iRobot Corporation, the Roomba's micro-USB port
+SERIAL_BY_USB = {IROBOT_USB: "irobot-open-interface"}
+
+
+def usb_identity(port: str) -> tuple[str, str] | None:
+    """The vendor and product of the USB device behind a tty such as /dev/ttyACM0, read from /sys."""
+    name = os.path.basename(os.path.realpath(path(port)))
+    interface = os.path.realpath(path(f"/sys/class/tty/{name}/device"))
+    device = os.path.dirname(interface)
+    vendor = read_text(device[len(ROOT):] + "/idVendor")
+    product = read_text(device[len(ROOT):] + "/idProduct")
+    return (vendor.lower(), product.lower()) if vendor and product else None
+
 
 # ---------------------------------------------------------- Roomba Wi-Fi ---
 # A Roomba on the same network, reached by iRobot's local MQTT over TLS, the
@@ -642,18 +658,19 @@ class RoombaWatcher:
         if now.get("binFull") and not before.get("binFull"):
             happened.append("Bin full.")
         if happened:
-            self.event(" ".join(happened), now)
+            # A picture only when it's stuck; a run's pictures are taken out on the floor (run_for).
+            self.event(" ".join(happened), now, still=phase == "stuck")
         if docked:
             self.finish_run()
             self.asked = None
 
-    def event(self, what: str, summary: dict) -> None:
+    def event(self, what: str, summary: dict, still: bool = False) -> None:
         fact = dict(summary, capability="local.telemetry.robot-state",
                     summary=f"{what} {describe_roomba(summary)}")
         if self.asked:
             fact["askedFor"] = self.asked
-        # A picture from the camera riding on it, when it starts, gets stuck, or docks.
-        self.send("local.telemetry.robot-state", fact, still=True)
+        # With a picture from the camera riding on it, when there is one worth taking.
+        self.send("local.telemetry.robot-state", fact, still=still)
         self.status_at = time.time()
 
     def report_status(self, summary: dict | None = None) -> None:
@@ -679,6 +696,12 @@ class RoombaWatcher:
             "startedAt": started, "endedAt": iso_now(), "unit": "cm",
             "origin": "where the run started, just off the dock", "points": sampled,
         })
+
+
+def run_shots(seconds: int) -> list[float]:
+    """When to take a picture during a run: about one every 15 seconds, at most four, none at the start or end."""
+    count = max(1, min(4, round(seconds / 15)))
+    return [seconds * index / (count + 1) for index in range(1, count + 1)]
 
 
 def iso_now() -> str:
@@ -721,6 +744,12 @@ def find_serial(rules: list) -> list:
                 ports.append(port)
     found = []
     for port in ports:
+        known = SERIAL_BY_USB.get(usb_identity(port))
+        if known is not None:
+            models = [rule["model"] for rule in rules_for(rules, "serial") if rule["match"].get("serial") == known]
+            if models:
+                found.append(part("serial", f"Roomba on {port} (Open Interface, by USB)", models[0]))
+            continue
         for rule in rules_for(rules, "serial"):
             probe = SERIAL_PROBES.get(str(rule["match"].get("serial")))
             answer = probe(port) if probe else None
@@ -897,9 +926,18 @@ class ActionRunner:
         return False
 
     def run_for(self, seconds: int) -> dict | None:
-        """Lets a run go on for its time unless someone sends it home first; returns that request."""
-        end, check_at = time.time() + seconds, time.time() + ACTION_POLL_SECONDS
+        """Lets a run go on for its time unless someone sends it home first; returns that request.
+
+        Takes a few pictures out on the floor on the way, each reported as it's taken."""
+        began = time.time()
+        end, check_at = began + seconds, began + ACTION_POLL_SECONDS
+        shots = run_shots(seconds)
         while time.time() < end:
+            if shots and time.time() >= began + shots[0]:
+                shots.pop(0)
+                state = self.watcher.snapshot()
+                if state is not None and state.get("phase") == "run":
+                    self.watcher.event(f"{int(time.time() - began)} seconds into the run.", state, still=True)
             if time.time() >= check_at:
                 check_at = time.time() + ACTION_POLL_SECONDS
                 claimed = self.claim()
