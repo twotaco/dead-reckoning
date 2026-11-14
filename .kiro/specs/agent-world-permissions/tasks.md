@@ -180,45 +180,45 @@ The plan preserves the accepted transport decisions: JSON-only Streamable HTTP a
     - Run at least 100 cases and retain the failing seed using the design's required property comment format.
     - **Validates: Requirements 5.4-5.6, 8.7-8.11, 8.16-8.21**
 
-- [ ] 6. Expose an isolated JSON-only MCP resource
-  - [ ] 6.1 Add the exact Fastify MCP route and bounded public boundary
+- [x] 6. Expose an isolated JSON-only MCP resource
+  - [x] 6.1 Add the exact Fastify MCP route and bounded public boundary
     - Register exactly `POST /mcp`; return 405 with fixed `Allow: POST` for `GET /mcp`; accept JSON only; never open SSE, emit `MCP-Session-Id`, or add protocol-session storage.
     - Enforce trusted HTTPS context, canonical Host, exact allowlisted Origin when present, the required dual-value Streamable HTTP Accept input while selecting JSON output, UTF-8 JSON, 1 MiB raw body, bounded headers/token/depth/method/name/arguments, and one non-batch JSON-RPC message before tenant access.
     - Integrate the exact-one Authorization header parser and redact Authorization values and request bodies from access logs, parser errors, telemetry, and error responses.
     - _Requirements: 2.3-2.7, 2.31, 2.32, 2.34, 7.3, 7.4, 7.10_
 
-  - [ ] 6.2 Implement request-scoped SDK construction and disposal
+  - [x] 6.2 Implement request-scoped SDK construction and disposal
     - Create a fresh `McpServer` or protocol dispatcher and fresh stateless `StreamableHTTPServerTransport` with `sessionIdGenerator: undefined`, or an equivalently isolated adapter, for every POST after boundary validation.
     - Keep no server, transport, handler extra, callback, abort controller, request-ID map, protocol-version map, or mutable SDK state across requests; dispose request-owned objects in `finally` after success, notification, denial, parse failure, handler failure, or cancellation.
     - Fail closed when safe construction or disposal cannot be established and never pool an SDK object.
     - _Requirements: 3.1, 3.5, 7.3-7.5, 7.9, 7.10_
 
-  - [ ] 6.3 Implement stateless initialization and protocol-version handling
+  - [x] 6.3 Implement stateless initialization and protocol-version handling
     - Handle authenticated `initialize`, negotiate only the finite reviewed version set, and advertise only tools without list-change notifications, resources, prompts, logging, sampling, elicitation, tasks, subscriptions, sessions, or server-initiated features.
     - Schema-validate `notifications/initialized`, require a supported `MCP-Protocol-Version`, return 202 with no body, and persist no lifecycle state.
     - Require a supported `MCP-Protocol-Version` on every operation-phase POST and return bounded stateless failures for missing, malformed, or unsupported versions without remembered negotiation state.
     - _Requirements: 3.1, 3.5, 6.1, 7.3, 7.4, 7.10_
 
-  - [ ] 6.4 Register only Connection Introspection
+  - [x] 6.4 Register only Connection Introspection
     - Implement `ping`, `tools/list`, and `tools/call` with exactly one advertised tool, `animates_access_manifest`, accepting only an empty argument object.
     - Route every introspection call through independent credential verification, current owner Membership, the Agent tenant transaction runner, RLS, and the MCP Access Manifest projector.
     - Reject unknown methods, tools, capabilities, notifications, client-sent responses, batches, and non-empty arguments without World data or effects; advertise none of the six unavailable setup operations.
     - _Requirements: 3.1-3.6, 4.6-4.13, 6.1, 6.10-6.12, 7.3-7.9_
 
-  - [ ]* 6.5 Add MCP lifecycle, boundary, credential, and capability contract tests
+  - [x]* 6.5 Add MCP lifecycle, boundary, credential, and capability contract tests
     - Exercise authenticated initialize → initialized → operation sequences and operation-phase messages without prior in-memory state, verifying the explicit protocol-version contract and absence of process-memory or database protocol sessions.
     - Verify POST-only handling, fixed GET 405, JSON-only responses, no session ID/SSE/unsolicited messages, exact capability snapshot, boundary limits, exact-one Authorization header behavior, generic pre-principal 401 versus post-verification 403, and no handler invocation after denial.
     - Instrument construction and disposal and require one fresh server and stateless transport per POST with no live object after completion.
     - _Requirements: 2.3-2.7, 2.34, 3.5, 4.13, 6.1, 7.3-7.10, 8.17_
 
-  - [ ]* 6.6 Write the property test for request, principal, and pool isolation
+  - [x]* 6.6 Write the property test for request, principal, and pool isolation
     - **Property 7: MCP and Agent Client request context remain distinct and isolated**
     - Generate concurrent and sequential request sets with different credentials and Worlds, identical and overlapping JSON-RPC identifiers, reversed completion, handler errors, cancellation, and PostgreSQL pool reuse across all principal kinds.
     - Assert response IDs, bodies, errors, aborts, SDK objects, Agent Client/RLS context, and allowed rows remain request-local; assert no unsolicited message is emitted and absent, stale, malformed, foreign, or prior context authorizes nothing.
     - Run at least 100 bounded cases against isolated PostgreSQL with the production migrations/runtime role and retain the failing seed using the design's required property comment format.
     - **Validates: Requirements 7.1, 7.3-7.10, 7.14, 7.15**
 
-  - [ ]* 6.7 Add static-credential cross-client concurrency integration tests
+  - [x]* 6.7 Add static-credential cross-client concurrency integration tests
     - Use the real Fastify route and exact SDK version with two Animates-issued static credentials, then send simultaneous requests with overlapping JSON-RPC IDs, different Worlds, mixed success and failure, cancellation, and reversed completion.
     - Prove each HTTP response, Agent Client, tenant context, error, abort, callback, and event remains with its originating request and that no SDK instance handles more than one POST.
     - Verify route binding, token non-passthrough, six unavailable permissions, introspection-only discovery, expiry, rotation, old-token rejection, revocation, and generic denial behavior.

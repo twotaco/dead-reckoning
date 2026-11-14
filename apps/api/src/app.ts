@@ -31,6 +31,7 @@ import { ControllerError, MAX_STILL_BYTES, type ControllerService } from "./cont
 import { episodeDate } from "./episodes.js";
 import { isImageId, type SkinImage } from "./skin-images.js";
 import { WorldThemeError } from "@dead-reckoning/application";
+import { registerMcpRoute, type McpRouteOptions } from "./mcp/mcp-route.js";
 
 export interface InteractiveAuthenticationBoundary {
   authenticateInteractive(input: Readonly<{
@@ -94,6 +95,8 @@ export type CreateApiOptions = Readonly<{
   deviceAgent?: Readonly<{ installer: string; agent: string }>;
   /** This site's public origin, for the line an owner pastes on a board; otherwise from the request. */
   publicOrigin?: string;
+  /** The Agent Client MCP resource at POST /mcp; absent means the route does not exist. */
+  mcp?: McpRouteOptions;
 }>;
 
 export function createApi(options: CreateApiOptions = {}): FastifyInstance {
@@ -179,6 +182,7 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
     auth: options.publicConfig ?? null,
   }));
 
+  if (options.mcp !== undefined) registerMcpRoute(api, options.mcp);
   if (options.users !== undefined) registerUserWorldRoutes(api, options.users, options.publicOrigin);
   registerControllerRoutes(api, options);
 

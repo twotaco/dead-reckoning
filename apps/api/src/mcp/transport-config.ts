@@ -120,7 +120,7 @@ export interface McpRequestDispatch {
  * Requirements: 7.9, 7.10
  */
 export interface McpRequestDispatchFactory {
-  create(input: Readonly<{ correlationId: string }>): McpRequestDispatch;
+  create(input: Readonly<{ correlationId: string; signal?: AbortSignal }>): McpRequestDispatch;
 }
 
 // ---------------------------------------------------------------------------

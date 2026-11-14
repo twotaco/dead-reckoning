@@ -15,7 +15,14 @@ import {
 } from "@dead-reckoning/application";
 import { createSelectedObservationAdapter } from "@dead-reckoning/environment-gateway";
 import { environmentId, organizationId } from "@dead-reckoning/domain";
-import { PgPendingWorkQueue, PgTenantTransactionRunner } from "@dead-reckoning/postgres";
+import {
+  AgentAccessService,
+  AgentConnectionService,
+  AgentTenantTransactionRunner,
+  PgPendingWorkQueue,
+  PgTenantTransactionRunner,
+  createCredentialPepper,
+} from "@dead-reckoning/postgres";
 
 import { createApi } from "./app.js";
 import { PgWorldService, publicViewerFromEnvironment, type WorldService } from "./animates-world.js";
@@ -129,8 +136,29 @@ const deviceAgent = existsSync(new URL("animates_agent.py", deviceAgentDir))
     }
   : undefined;
 
+// Agent Client MCP resource: on only when the public origin and the credential
+// pepper are both configured, so an unconfigured deploy has no /mcp route.
+const mcpAccess = pool && runner && process.env.ANIMATES_PUBLIC_ORIGIN && process.env.AGENT_CREDENTIAL_PEPPER
+  ? (() => {
+      const pepper = createCredentialPepper(process.env.AGENT_CREDENTIAL_PEPPER);
+      return new AgentAccessService({
+        runner,
+        agentRunner: new AgentTenantTransactionRunner({ pool, pepper }),
+        connections: new AgentConnectionService({ runner, pepper }),
+      });
+    })()
+  : undefined;
+
 const api = createApi({
   missionControl,
+  ...(mcpAccess && process.env.ANIMATES_PUBLIC_ORIGIN ? {
+    mcp: {
+      access: mcpAccess,
+      publicOrigin: process.env.ANIMATES_PUBLIC_ORIGIN,
+      // Only behind the load balancer that sets X-Forwarded-Proto.
+      trustForwardedProto: process.env.ANIMATES_TRUST_FORWARDED_PROTO === "1",
+    },
+  } : {}),
   ...(pool && runner ? {
     controllers: new ControllerService(pool, runner, process.env.EVIDENCE_BUCKET ? {
       put: async (objectKey, jpeg) => {
