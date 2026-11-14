@@ -27,6 +27,7 @@ import {
 } from "./mission-control.js";
 import type { WorldService } from "./animates-world.js";
 import { UserWorldsError, type UserWorldsService } from "./user-worlds.js";
+import { AgentAccessError, type AgentAccessManagement } from "./agent-access.js";
 import { ControllerError, MAX_STILL_BYTES, type ControllerService } from "./controllers.js";
 import { episodeDate } from "./episodes.js";
 import { isImageId, type SkinImage } from "./skin-images.js";
@@ -97,6 +98,8 @@ export type CreateApiOptions = Readonly<{
   publicOrigin?: string;
   /** The Agent Client MCP resource at POST /mcp; absent means the route does not exist. */
   mcp?: McpRouteOptions;
+  /** Maker-facing Agent access management; needs `users` for the signed-in session. */
+  agentAccess?: AgentAccessManagement;
 }>;
 
 export function createApi(options: CreateApiOptions = {}): FastifyInstance {
@@ -184,6 +187,9 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
 
   if (options.mcp !== undefined) registerMcpRoute(api, options.mcp);
   if (options.users !== undefined) registerUserWorldRoutes(api, options.users, options.publicOrigin);
+  if (options.users !== undefined && options.agentAccess !== undefined) {
+    registerAgentAccessRoutes(api, options.agentAccess, options.publicOrigin);
+  }
   registerControllerRoutes(api, options);
 
   api.post<{ Body: SubmitObservationInput }>(
@@ -559,6 +565,52 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
     (request, reply) => send(reply, () => users.setup(bearerToken(request), request.params.environmentId, (setup) =>
       setup.removeDevice(request.params.environmentId, request.params.providerId))),
   );
+}
+
+/**
+ * Agent access management for signed-in makers. Every response is no-store,
+ * and the only response that can hold a raw credential is the original
+ * successful creation or rotation. No path, query or log line carries one.
+ */
+function registerAgentAccessRoutes(api: FastifyInstance, agentAccess: AgentAccessManagement, publicOrigin: string | undefined): void {
+  const send = async (reply: FastifyReply, work: () => Promise<unknown>) => {
+    reply.header("cache-control", "no-store");
+    try {
+      return await work();
+    } catch (error) {
+      if (error instanceof UserWorldsError) {
+        const code = { unauthenticated: 401, not_found: 404, forbidden: 403, invalid_input: 400 }[error.code];
+        return reply.code(code).send({ status: "error", message: error.message });
+      }
+      if (error instanceof AgentAccessError) {
+        const code = { invalid_input: 400, forbidden: 403, not_found: 404, conflict: 409 }[error.code];
+        return reply.code(code).send({ status: "error", message: error.message, ...(error.code === "invalid_input" ? { fields: error.fields } : {}) });
+      }
+      api.log.error({ route: "agent-access", name: error instanceof Error ? error.name : "unknown" }, "agent access failed");
+      return reply.code(503).send({ status: "error", message: "Animates is temporarily unavailable." });
+    }
+  };
+  const endpointOf = (request: FastifyRequest) => `${publicOrigin ?? requestOrigin(request)}/mcp`;
+  type ConnectionParams = WorldParams & { connectionId: string };
+  const base = "/api/worlds/:environmentId/agent-connections";
+
+  api.get<{ Params: WorldParams }>(base, (request, reply) =>
+    send(reply, async () => ({
+      endpoint: endpointOf(request),
+      connections: await agentAccess.list(bearerToken(request), request.params.environmentId),
+    })));
+  api.post<{ Params: WorldParams; Body: Record<string, unknown> }>(`${base}/validate`, (request, reply) =>
+    send(reply, () => agentAccess.validateSetup(bearerToken(request), request.params.environmentId, request.body ?? {})));
+  api.post<{ Params: WorldParams; Body: Record<string, unknown> }>(base, (request, reply) =>
+    send(reply, async () => reply.code(201).send(
+      await agentAccess.create(bearerToken(request), request.params.environmentId, request.body ?? {}, endpointOf(request)))));
+  api.get<{ Params: ConnectionParams }>(`${base}/:connectionId`, (request, reply) =>
+    send(reply, () => agentAccess.view(bearerToken(request), request.params.environmentId, request.params.connectionId)));
+  api.post<{ Params: ConnectionParams; Body: Record<string, unknown> }>(`${base}/:connectionId/rotate`, (request, reply) =>
+    send(reply, () => agentAccess.rotate(
+      bearerToken(request), request.params.environmentId, request.params.connectionId, request.body ?? {}, endpointOf(request))));
+  api.post<{ Params: ConnectionParams }>(`${base}/:connectionId/revoke`, (request, reply) =>
+    send(reply, () => agentAccess.revoke(bearerToken(request), request.params.environmentId, request.params.connectionId)));
 }
 
 function registerControllerRoutes(api: FastifyInstance, options: CreateApiOptions): void {

@@ -224,27 +224,27 @@ The plan preserves the accepted transport decisions: JSON-only Streamable HTTP a
     - Verify route binding, token non-passthrough, six unavailable permissions, introspection-only discovery, expiry, rotation, old-token rejection, revocation, and generic denial behavior.
     - _Requirements: 2.8-2.11, 3.1-3.18, 4.6, 4.10, 5.4, 7.1-7.20, 8.17_
 
-- [ ] 7. Add maker-facing API and web access management
-  - [ ] 7.1 Implement Interactive User management API routes
+- [x] 7. Add maker-facing API and web access management
+  - [x] 7.1 Implement Interactive User management API routes
     - Add Supabase-session-authenticated routes for setup validation and confirmation, connection list/history, current manifest, rotation confirmation, and idempotent revocation using current Membership checks.
     - Derive owner, Organization, and World authority server-side; recheck Administrator authority in creation, rotation, and revocation transactions; allow current owners with active Membership to view their connection and current Organization Administrators to inspect and revoke according to policy.
     - Return field-safe validation, explicit current-manifest unavailable state, and raw credentials only in the original successful post-commit creation or rotation response with no-store headers; omit the secret from retries and every other response.
     - _Requirements: 1.6-1.27, 2.12-2.34, 4.1-4.5, 4.11-4.13, 5.1-5.10, 6.11_
 
-  - [ ] 7.2 Build connection setup, confirmation, and one-time credential views
+  - [x] 7.2 Build connection setup, confirmation, and one-time credential views
     - Add the Agent access section to the existing World page with a separate agent-name field, exactly-one-World selector, the six unique permissions initially unchecked, expiry control bounded to 1 minute through 30 days, and a revocation notice.
     - Render the final confirmation summary with the trimmed name, one World, selected permissions, and expiry date/time/timezone plus an explicit confirmation control.
     - After committed creation or rotation, hold the raw token only in ephemeral component state and show the non-recovery warning, copy control, and instructions to store it as `ANIMATES_AGENT_TOKEN`, send `Authorization: Bearer ${ANIMATES_AGENT_TOKEN}` to `https://animates.world/mcp`, keep it out of committed configuration, reload changed environment or configuration values, and reconnect the MCP client.
     - Clear the token on navigation or reload and direct makers who lose it to perform a fresh rotation.
     - _Requirements: 1.1-1.5, 1.12, 1.13, 2.1, 2.24-2.29, 2.35-2.39_
 
-  - [ ] 7.3 Build connection history, manifest, rotation, and revocation views
+  - [x] 7.3 Build connection history, manifest, rotation, and revocation views
     - Show Active, Revoked, and Expired entries with owner, World, state, grants, availability, creation/expiry/revocation/generated/last-use times, current revocation status, and authorized rotation/revocation controls.
     - Display exactly `Never used` only when the committed last-success timestamp is absent; otherwise display that timestamp. Preserve inactive history and show `Access manifest unavailable` rather than cached data when the current read fails.
     - Render Security Events in ascending event-time order with sequence as the tie-breaker, and distinguish granted permissions from approvals using semantic labels and keyboard-accessible controls.
     - _Requirements: 2.40, 2.41, 4.1-4.5, 4.7-4.12, 5.1, 5.7, 6.3, 8.10, 8.11_
 
-  - [ ]* 7.4 Add API authorization and web component tests
+  - [x]* 7.4 Add API authorization and web component tests
     - Cover Administrator create/rotate/revoke, owner viewing, another Organization Administrator management, and Operator/Observer/inactive/foreign denials using verified Supabase session fixtures and real Membership rows.
     - Verify every setup field, unchecked catalog controls, timezone display, final confirmation, one-time credential state, exact static-header instructions, no-recovery and commit warnings, reload/reconnect guidance, unavailable manifest state, inactive history, sorted events, exact `Never used` behavior, approval distinction, and accessible labels.
     - Scan API/UI snapshots, errors, navigation state, storage, and logs for raw credentials, private addresses, secret references, signed URLs, installation details, and transaction context canaries.

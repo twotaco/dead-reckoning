@@ -568,3 +568,19 @@ textarea, select { font: inherit; }
 .proposal-waiting_for_approval { border-color: var(--accent, var(--border)); }
 .channel-picture { display: block; max-width: min(100%, 32rem); margin-top: 0.4rem; }
 .channel-picture img { display: block; width: 100%; height: auto; border: 1px solid var(--border); }
+
+/* Agent access: connections, the one-time credential, and its setup text. */
+.agent-list { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; background: var(--border); }
+.agent-card h4, .agent-credential h4, .setup-form h4 { margin: 0 0 0.5rem; font-size: 1rem; }
+.agent-card h5 { margin: 1rem 0 0.4rem; font-size: 0.85rem; }
+.agent-facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.3rem 1rem; margin: 0; font-size: 0.85rem; }
+.agent-facts dt { color: var(--muted); }
+.agent-facts dd { margin: 0; }
+.agent-facts ul { margin: 0; padding: 0; list-style: none; }
+.agent-permissions { display: grid; gap: 0.4rem; margin: 0.5rem 0; padding: 0.75rem 1rem; border: 1px solid var(--border); }
+.agent-permissions legend { padding: 0 0.4rem; color: var(--muted); font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; }
+.agent-credential { display: grid; gap: 0.75rem; margin: 1rem 0; padding: 1.25rem; background: var(--surface); border: 1px solid var(--accent); }
+.agent-credential ol { margin: 0; padding-left: 1.2rem; line-height: 1.7; font-size: 0.9rem; }
+.agent-credential .connect-command code { overflow-wrap: anywhere; white-space: normal; }
+.agent-config { flex: 1; min-width: 0; margin: 0; padding: 0.6rem 0.8rem; overflow-x: auto; background: var(--field); border: 1px solid var(--rule); font-size: 0.78rem; }
+.agent-events { display: grid; gap: 0.3rem; margin: 0; padding-left: 1.2rem; font-size: 0.82rem; }
