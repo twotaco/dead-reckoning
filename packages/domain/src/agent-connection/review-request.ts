@@ -43,17 +43,35 @@ export type ApprovalBinding = Readonly<{
   digest: string;
 }>;
 
-/** Stable JSON: object keys sorted, so equal values always serialize equally. */
+/**
+ * Stable JSON: object keys sorted, so equal values always serialize equally.
+ * Only plain objects, arrays and JSON primitives are accepted. Date, Map, Set,
+ * class instances, undefined, functions, symbols, bigints and non-finite
+ * numbers throw instead of collapsing to `{}` or `null`, because two different
+ * proposals must never share one digest.
+ */
 export function canonicalJson(value: unknown): string {
-  if (value === null || typeof value !== "object") {
-    return JSON.stringify(value) ?? "null";
+  if (value === null || typeof value === "string" || typeof value === "boolean") {
+    return JSON.stringify(value);
+  }
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      throw new TypeError("canonicalJson accepts only finite numbers");
+    }
+    return JSON.stringify(value);
   }
   if (Array.isArray(value)) {
     return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
   }
-  const record = value as Record<string, unknown>;
-  const keys = Object.keys(record).sort();
-  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(",")}}`;
+  if (typeof value === "object") {
+    const prototype: unknown = Object.getPrototypeOf(value);
+    if (prototype === Object.prototype || prototype === null) {
+      const record = value as Record<string, unknown>;
+      const keys = Object.keys(record).sort();
+      return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(",")}}`;
+    }
+  }
+  throw new TypeError("canonicalJson accepts only plain objects, arrays and JSON primitives");
 }
 
 export type ApprovalOutcome =
@@ -77,7 +95,9 @@ export function evaluateApproval(
   if (current.status !== "awaiting_decision") {
     return none("not_awaiting_decision");
   }
-  const same =
+  let same = false;
+  try {
+    same =
     current.connectionId === presented.connectionId
     && current.environmentId === presented.environmentId
     && current.originatingOperation === presented.originatingOperation
@@ -86,6 +106,10 @@ export function evaluateApproval(
     && canonicalJson(current.affectedTargets) === canonicalJson(presented.affectedTargets)
     && canonicalJson(current.currentValues) === canonicalJson(presented.currentValues)
     && canonicalJson(current.proposedValues) === canonicalJson(presented.proposedValues);
+  } catch {
+    // A value that is not plain JSON can never match what was approved.
+    same = false;
+  }
   return same ? Object.freeze({ effect: "apply" }) : none("stale_binding");
 }
 

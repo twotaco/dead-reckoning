@@ -180,83 +180,83 @@ The plan preserves the accepted transport decisions: JSON-only Streamable HTTP a
     - Run at least 100 cases and retain the failing seed using the design's required property comment format.
     - **Validates: Requirements 5.4-5.6, 8.7-8.11, 8.16-8.21**
 
-- [ ] 6. Expose an isolated JSON-only MCP resource
-  - [ ] 6.1 Add the exact Fastify MCP route and bounded public boundary
+- [x] 6. Expose an isolated JSON-only MCP resource
+  - [x] 6.1 Add the exact Fastify MCP route and bounded public boundary
     - Register exactly `POST /mcp`; return 405 with fixed `Allow: POST` for `GET /mcp`; accept JSON only; never open SSE, emit `MCP-Session-Id`, or add protocol-session storage.
     - Enforce trusted HTTPS context, canonical Host, exact allowlisted Origin when present, the required dual-value Streamable HTTP Accept input while selecting JSON output, UTF-8 JSON, 1 MiB raw body, bounded headers/token/depth/method/name/arguments, and one non-batch JSON-RPC message before tenant access.
     - Integrate the exact-one Authorization header parser and redact Authorization values and request bodies from access logs, parser errors, telemetry, and error responses.
     - _Requirements: 2.3-2.7, 2.31, 2.32, 2.34, 7.3, 7.4, 7.10_
 
-  - [ ] 6.2 Implement request-scoped SDK construction and disposal
+  - [x] 6.2 Implement request-scoped SDK construction and disposal
     - Create a fresh `McpServer` or protocol dispatcher and fresh stateless `StreamableHTTPServerTransport` with `sessionIdGenerator: undefined`, or an equivalently isolated adapter, for every POST after boundary validation.
     - Keep no server, transport, handler extra, callback, abort controller, request-ID map, protocol-version map, or mutable SDK state across requests; dispose request-owned objects in `finally` after success, notification, denial, parse failure, handler failure, or cancellation.
     - Fail closed when safe construction or disposal cannot be established and never pool an SDK object.
     - _Requirements: 3.1, 3.5, 7.3-7.5, 7.9, 7.10_
 
-  - [ ] 6.3 Implement stateless initialization and protocol-version handling
+  - [x] 6.3 Implement stateless initialization and protocol-version handling
     - Handle authenticated `initialize`, negotiate only the finite reviewed version set, and advertise only tools without list-change notifications, resources, prompts, logging, sampling, elicitation, tasks, subscriptions, sessions, or server-initiated features.
     - Schema-validate `notifications/initialized`, require a supported `MCP-Protocol-Version`, return 202 with no body, and persist no lifecycle state.
     - Require a supported `MCP-Protocol-Version` on every operation-phase POST and return bounded stateless failures for missing, malformed, or unsupported versions without remembered negotiation state.
     - _Requirements: 3.1, 3.5, 6.1, 7.3, 7.4, 7.10_
 
-  - [ ] 6.4 Register only Connection Introspection
+  - [x] 6.4 Register only Connection Introspection
     - Implement `ping`, `tools/list`, and `tools/call` with exactly one advertised tool, `animates_access_manifest`, accepting only an empty argument object.
     - Route every introspection call through independent credential verification, current owner Membership, the Agent tenant transaction runner, RLS, and the MCP Access Manifest projector.
     - Reject unknown methods, tools, capabilities, notifications, client-sent responses, batches, and non-empty arguments without World data or effects; advertise none of the six unavailable setup operations.
     - _Requirements: 3.1-3.6, 4.6-4.13, 6.1, 6.10-6.12, 7.3-7.9_
 
-  - [ ]* 6.5 Add MCP lifecycle, boundary, credential, and capability contract tests
+  - [x]* 6.5 Add MCP lifecycle, boundary, credential, and capability contract tests
     - Exercise authenticated initialize → initialized → operation sequences and operation-phase messages without prior in-memory state, verifying the explicit protocol-version contract and absence of process-memory or database protocol sessions.
     - Verify POST-only handling, fixed GET 405, JSON-only responses, no session ID/SSE/unsolicited messages, exact capability snapshot, boundary limits, exact-one Authorization header behavior, generic pre-principal 401 versus post-verification 403, and no handler invocation after denial.
     - Instrument construction and disposal and require one fresh server and stateless transport per POST with no live object after completion.
     - _Requirements: 2.3-2.7, 2.34, 3.5, 4.13, 6.1, 7.3-7.10, 8.17_
 
-  - [ ]* 6.6 Write the property test for request, principal, and pool isolation
+  - [x]* 6.6 Write the property test for request, principal, and pool isolation
     - **Property 7: MCP and Agent Client request context remain distinct and isolated**
     - Generate concurrent and sequential request sets with different credentials and Worlds, identical and overlapping JSON-RPC identifiers, reversed completion, handler errors, cancellation, and PostgreSQL pool reuse across all principal kinds.
     - Assert response IDs, bodies, errors, aborts, SDK objects, Agent Client/RLS context, and allowed rows remain request-local; assert no unsolicited message is emitted and absent, stale, malformed, foreign, or prior context authorizes nothing.
     - Run at least 100 bounded cases against isolated PostgreSQL with the production migrations/runtime role and retain the failing seed using the design's required property comment format.
     - **Validates: Requirements 7.1, 7.3-7.10, 7.14, 7.15**
 
-  - [ ]* 6.7 Add static-credential cross-client concurrency integration tests
+  - [x]* 6.7 Add static-credential cross-client concurrency integration tests
     - Use the real Fastify route and exact SDK version with two Animates-issued static credentials, then send simultaneous requests with overlapping JSON-RPC IDs, different Worlds, mixed success and failure, cancellation, and reversed completion.
     - Prove each HTTP response, Agent Client, tenant context, error, abort, callback, and event remains with its originating request and that no SDK instance handles more than one POST.
     - Verify route binding, token non-passthrough, six unavailable permissions, introspection-only discovery, expiry, rotation, old-token rejection, revocation, and generic denial behavior.
     - _Requirements: 2.8-2.11, 3.1-3.18, 4.6, 4.10, 5.4, 7.1-7.20, 8.17_
 
-- [ ] 7. Add maker-facing API and web access management
-  - [ ] 7.1 Implement Interactive User management API routes
+- [x] 7. Add maker-facing API and web access management
+  - [x] 7.1 Implement Interactive User management API routes
     - Add Supabase-session-authenticated routes for setup validation and confirmation, connection list/history, current manifest, rotation confirmation, and idempotent revocation using current Membership checks.
     - Derive owner, Organization, and World authority server-side; recheck Administrator authority in creation, rotation, and revocation transactions; allow current owners with active Membership to view their connection and current Organization Administrators to inspect and revoke according to policy.
     - Return field-safe validation, explicit current-manifest unavailable state, and raw credentials only in the original successful post-commit creation or rotation response with no-store headers; omit the secret from retries and every other response.
     - _Requirements: 1.6-1.27, 2.12-2.34, 4.1-4.5, 4.11-4.13, 5.1-5.10, 6.11_
 
-  - [ ] 7.2 Build connection setup, confirmation, and one-time credential views
+  - [x] 7.2 Build connection setup, confirmation, and one-time credential views
     - Add the Agent access section to the existing World page with a separate agent-name field, exactly-one-World selector, the six unique permissions initially unchecked, expiry control bounded to 1 minute through 30 days, and a revocation notice.
     - Render the final confirmation summary with the trimmed name, one World, selected permissions, and expiry date/time/timezone plus an explicit confirmation control.
     - After committed creation or rotation, hold the raw token only in ephemeral component state and show the non-recovery warning, copy control, and instructions to store it as `ANIMATES_AGENT_TOKEN`, send `Authorization: Bearer ${ANIMATES_AGENT_TOKEN}` to `https://animates.world/mcp`, keep it out of committed configuration, reload changed environment or configuration values, and reconnect the MCP client.
     - Clear the token on navigation or reload and direct makers who lose it to perform a fresh rotation.
     - _Requirements: 1.1-1.5, 1.12, 1.13, 2.1, 2.24-2.29, 2.35-2.39_
 
-  - [ ] 7.3 Build connection history, manifest, rotation, and revocation views
+  - [x] 7.3 Build connection history, manifest, rotation, and revocation views
     - Show Active, Revoked, and Expired entries with owner, World, state, grants, availability, creation/expiry/revocation/generated/last-use times, current revocation status, and authorized rotation/revocation controls.
     - Display exactly `Never used` only when the committed last-success timestamp is absent; otherwise display that timestamp. Preserve inactive history and show `Access manifest unavailable` rather than cached data when the current read fails.
     - Render Security Events in ascending event-time order with sequence as the tie-breaker, and distinguish granted permissions from approvals using semantic labels and keyboard-accessible controls.
     - _Requirements: 2.40, 2.41, 4.1-4.5, 4.7-4.12, 5.1, 5.7, 6.3, 8.10, 8.11_
 
-  - [ ]* 7.4 Add API authorization and web component tests
+  - [x]* 7.4 Add API authorization and web component tests
     - Cover Administrator create/rotate/revoke, owner viewing, another Organization Administrator management, and Operator/Observer/inactive/foreign denials using verified Supabase session fixtures and real Membership rows.
     - Verify every setup field, unchecked catalog controls, timezone display, final confirmation, one-time credential state, exact static-header instructions, no-recovery and commit warnings, reload/reconnect guidance, unavailable manifest state, inactive history, sorted events, exact `Never used` behavior, approval distinction, and accessible labels.
     - Scan API/UI snapshots, errors, navigation state, storage, and logs for raw credentials, private addresses, secret references, signed URLs, installation details, and transaction context canaries.
     - _Requirements: 1.1-1.27, 2.1, 2.24-2.41, 4.1-4.12, 5.1-5.10, 6.3, 8.9-8.11, 8.17_
 
 - [ ] 8. Integrate and validate the complete static-bearer boundary
-  - [ ]* 8.1 Add the complete automated restart and fail-closed scenario
+  - [x]* 8.1 Add the complete automated restart and fail-closed scenario
     - Drive confirmed Active connection creation, one-time token capture, initialization, initialized notification, tool discovery, introspection, current-role change, rotation, expiry, revocation, and service/database-pool recreation using the real API, migrations, runtime role, and web authorization path.
     - Verify PostgreSQL alone restores connection scope, grants, credential expiry and invalidation, lifecycle/event order, last-success time, and inactive history; unreadable or inconsistent records must deny before tenant World access.
     - _Requirements: 2.8-2.11, 2.40, 2.41, 3.1-3.18, 4.6-4.13, 5.2-5.9, 7.19, 7.20, 8.1-8.22_
 
-  - [ ]* 8.2 Add final secret-exclusion and operation-surface validation
+  - [x]* 8.2 Add final secret-exclusion and operation-surface validation
     - Scan persisted rows, application and HTTP logs, URLs, headers, JSON/MCP bodies, Access Manifests, Security Events, snapshots, browser persistence, and errors after successful, failed, retried, and lost-response flows; require raw credentials to occur only in an original successful creation or rotation response.
     - Assert that the MCP surface exposes no setup mutation, approval, Device Check execution, physical action, direct database access, protocol session, SSE, or unadvertised capability and that all six setup operations remain unavailable.
     - _Requirements: 2.25-2.34, 4.10, 6.1, 6.6-6.12, 7.16-7.18, 8.9, 8.17_

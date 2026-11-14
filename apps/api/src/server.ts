@@ -15,7 +15,14 @@ import {
 } from "@dead-reckoning/application";
 import { createSelectedObservationAdapter } from "@dead-reckoning/environment-gateway";
 import { environmentId, organizationId } from "@dead-reckoning/domain";
-import { PgPendingWorkQueue, PgTenantTransactionRunner } from "@dead-reckoning/postgres";
+import {
+  AgentAccessService,
+  AgentConnectionService,
+  AgentTenantTransactionRunner,
+  PgPendingWorkQueue,
+  PgTenantTransactionRunner,
+  createCredentialPepper,
+} from "@dead-reckoning/postgres";
 
 import { createApi } from "./app.js";
 import { PgWorldService, publicViewerFromEnvironment, type WorldService } from "./animates-world.js";
@@ -28,6 +35,7 @@ import { S3SkinImageStore } from "./skin-images.js";
 import { PendingWorkWorker } from "./worker.js";
 import { channelWorkHandlers } from "./channel-work.js";
 import { ControllerService } from "./controllers.js";
+import { AgentAccessManagement } from "./agent-access.js";
 
 const host = process.env.HOST ?? "0.0.0.0";
 const port = Number.parseInt(process.env.PORT ?? "3000", 10);
@@ -129,8 +137,36 @@ const deviceAgent = existsSync(new URL("animates_agent.py", deviceAgentDir))
     }
   : undefined;
 
+// Agent Client MCP resource: on only when the public origin and the credential
+// pepper are both configured, so an unconfigured deploy has no /mcp route.
+const agentServices = pool && runner && process.env.ANIMATES_PUBLIC_ORIGIN && process.env.AGENT_CREDENTIAL_PEPPER
+  ? (() => {
+      const pepper = createCredentialPepper(process.env.AGENT_CREDENTIAL_PEPPER);
+      const connections = new AgentConnectionService({ runner, pepper });
+      const access = new AgentAccessService({
+        runner,
+        agentRunner: new AgentTenantTransactionRunner({ pool, pepper }),
+        connections,
+      });
+      return { access, connections };
+    })()
+  : undefined;
+const mcpAccess = agentServices?.access;
+// The maker-facing management routes use the same two services as /mcp.
+const agentAccess = agentServices && users
+  ? new AgentAccessManagement((token, environmentId) => users.membershipOf(token, environmentId), agentServices.connections, agentServices.access)
+  : undefined;
+
 const api = createApi({
   missionControl,
+  ...(mcpAccess && process.env.ANIMATES_PUBLIC_ORIGIN ? {
+    mcp: {
+      access: mcpAccess,
+      publicOrigin: process.env.ANIMATES_PUBLIC_ORIGIN,
+      // Only behind the load balancer that sets X-Forwarded-Proto.
+      trustForwardedProto: process.env.ANIMATES_TRUST_FORWARDED_PROTO === "1",
+    },
+  } : {}),
   ...(pool && runner ? {
     controllers: new ControllerService(pool, runner, process.env.EVIDENCE_BUCKET ? {
       put: async (objectKey, jpeg) => {
@@ -140,6 +176,7 @@ const api = createApi({
       },
     } : undefined),
   } : {}),
+  ...(agentAccess ? { agentAccess } : {}),
   ...(deviceAgent ? { deviceAgent } : {}),
   ...(process.env.ANIMATES_PUBLIC_ORIGIN ? { publicOrigin: process.env.ANIMATES_PUBLIC_ORIGIN } : {}),
   ...(world ? { world } : {}),
