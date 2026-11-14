@@ -181,3 +181,26 @@ describe("credential handling", () => {
     expect(source.match(/rawCredential/gu)?.length).toBeLessThanOrEqual(3);
   });
 });
+
+describe("live-test fixes", () => {
+  const html = renderToStaticMarkup(<CredentialPanel response={delivered} onDone={noop} />);
+
+  it("gives both copy buttons their own Copied state", () => {
+    expect(html).toContain(">Copy<");
+    expect(html).toContain(">Copy configuration<");
+    expect(source).toContain("function CopyButton");
+    expect(source).toContain('copied ? "Copied" : label');
+    expect(source.match(/<CopyButton /gu)).toHaveLength(2);
+  });
+
+  it("makes the credential panel focusable, then scrolls to it and focuses it when it appears", () => {
+    expect(html).toContain('tabindex="-1"');
+    expect(source).toContain("scrollIntoView");
+    expect(source).toContain(".focus(");
+  });
+
+  it("re-runs the scroll and focus for each new credential, so Rotate and Create both bring it into view", () => {
+    expect(source).toContain("}, [response]);");
+    expect(source).toContain("setCopied(false), [text]");
+  });
+});

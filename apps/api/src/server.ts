@@ -36,6 +36,7 @@ import { PendingWorkWorker } from "./worker.js";
 import { channelWorkHandlers } from "./channel-work.js";
 import { ControllerService } from "./controllers.js";
 import { AgentAccessManagement } from "./agent-access.js";
+import { servesWebApp } from "./web-fallback.js";
 
 const host = process.env.HOST ?? "0.0.0.0";
 const port = Number.parseInt(process.env.PORT ?? "3000", 10);
@@ -197,7 +198,7 @@ const missionControlDist = fileURLToPath(
 if (existsSync(missionControlDist)) {
   await api.register(fastifyStatic, { root: missionControlDist });
   api.setNotFoundHandler((request, reply) =>
-    request.method === "GET" && !request.url.startsWith("/api/")
+    servesWebApp(request.method, request.url)
       ? reply.sendFile("index.html")
       : reply.code(404).send({ status: "error", message: "Not found." }),
   );
