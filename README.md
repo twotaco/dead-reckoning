@@ -32,3 +32,7 @@ npm run migrate
 - `packages/environment-gateway`: outbound local gateway boundary
 - `packages/hardware-probes`: disposable, narrow hardware probe contracts
 - `packages/test-support`: deterministic shared test constants
+
+## License
+
+The code is licensed under the [Apache License 2.0](LICENSE). The license does not grant rights to the Animates or Dead Reckoning names (see section 6 of the license).
