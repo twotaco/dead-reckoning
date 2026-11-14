@@ -54,7 +54,7 @@ Once the spec folder exists, turn the story's line in the epic into a link and s
 
 `- [<Story name>](../../.kiro/specs/<spec-folder>/) — in progress`
 
-Set it to `done` when the spec's tasks are complete.
+Set it to `done` when the spec's tasks are complete, or when the user decides the tasks still open are no longer needed.
 
 ## Other uses
 
@@ -66,15 +66,12 @@ Set it to `done` when the spec's tasks are complete.
 - Whenever you give the user a list of choices, make the last choice "Something else" so they can answer in their own words. Never offer a list that has no way out.
 - A story can belong to more than one epic. List it in each epic it helps deliver.
 - Offer the epic choice once per spec. If the user picks no epic, do not ask again for that spec.
-- Do not edit the spec of a story marked `frozen`, except to add a row to its "Replaced requirements" table as described below.
 - Product strategy, go-to-market and messaging go in the epic. Keep them out of `requirements.md`.
 
 ## One place for every requirement
 
-A requirement lives in exactly one spec at a time. Work that changes something a frozen spec covers follows three steps, so nothing is ever described in two places.
+A requirement lives in exactly one spec. When new work changes behaviour that an existing spec already describes, edit the requirement in that spec, where it already lives, and tell the user which spec you changed. Do not restate it in the new story. Refer to it by spec and number instead.
 
-1. **Check the index.** A frozen spec's `requirements.md` opens with a "Replaced requirements" table. If the requirement you want to change is listed there, edit the story named in that row. Do not write a new one.
-2. **Say what the story replaces.** If it is not listed, the change belongs in a story. Open that story's `requirements.md` with a line under the introduction: `Replaces <spec> requirements <numbers>.`, or `Replaces nothing.` for entirely new work. Restate each replaced requirement in full in the new story, so the story stands on its own.
-3. **Record it in the index.** Add one row per replaced requirement to the frozen spec's "Replaced requirements" table: the requirement number, the story that replaces it, and the date. This is the only edit a frozen spec ever receives.
+When two specs could own the same requirement, stop and ask the user which one does.
 
-When two stories would replace the same requirement, stop and ask the user which one owns it.
+If the project's steering gives other rules for a spec, for example that a spec must not be edited, follow the steering.

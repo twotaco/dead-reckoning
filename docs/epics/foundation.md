@@ -16,4 +16,4 @@ Its purpose is historical stability, not a claim that every item in the original
 
 ## Stories
 
-- [Dead Reckoning proof of concept](../../.kiro/specs/dead-reckoning/) — frozen. Records what was built through November 13, 2026.
+- [Dead Reckoning proof of concept](../../.kiro/specs/dead-reckoning/) — done. Frozen: records what was built through November 13, 2026.

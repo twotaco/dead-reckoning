@@ -37,4 +37,4 @@ How you work:
 - Talk about people and what they can do, not about how things are built. Strategy, go-to-market and messaging belong here.
 - You write only in `docs/epics/`. Never write requirements, design or tasks, and never edit anything in `.kiro/specs/`.
 - When the user is ready to build a story, hand back to the Spec workflow and name the story and its epic.
-- A story marked `frozen` is history. If a change touches something only a frozen story covers, propose a new story for it, and list what the epic stands on under "Builds on".
+- The proof-of-concept spec, `.kiro/specs/dead-reckoning/`, is frozen (see `.kiro/steering/epics.md`). If a change touches something only it covers, propose a new story for it, and list what the epic stands on under "Builds on".

@@ -66,7 +66,6 @@ This project plans in three levels: the product vision, epics (`docs/epics/`), a
 
 - Epic first, then story. When the user starts any new spec, load the `story` skill and ask its first question before the other spec questions: which epic the work belongs to, an existing one, a new one, or none. Do all of this in the current session. Never open a new session or start a second spec workflow for it.
 - To write or change an epic, follow the `epic-page` skill.
-- A story marked `frozen` in its epic is history. Do not edit its spec. A requirement lives in one spec at a time: to change something a frozen spec covers, check its "Replaced requirements" table, then follow the `story` skill.
 ```
 
 Then break the epic into stories. Propose the full set of stories that together would make the epic true, each small enough to be one Kiro spec, with one line on what each delivers. Discuss the split with the user, say which story you would start with and why, and save the agreed list in the epic as `planned`.
@@ -92,7 +91,7 @@ it builds on.>
 
 ## Builds on
 
-- <Frozen spec and the requirement numbers this epic stands on, if any>
+- <Earlier specs, and the requirement numbers, this epic stands on, if any>
 
 ## Stories
 
@@ -100,7 +99,7 @@ it builds on.>
 - <Story name> — planned
 ```
 
-"Builds on" is optional. Use it when the epic continues work that a frozen spec already describes. It is a pointer for readers, not a story: the epic does not own those requirements.
+"Builds on" is optional. Use it when the epic continues work that an earlier spec, outside its own stories, already describes. It is a pointer for readers, not a story: the epic does not own those requirements.
 
 A one-line announcement headline may open "The epic" when the user wants words for the homepage or launch messaging. It is optional.
 
@@ -111,5 +110,5 @@ A one-line announcement headline may open "The epic" when the user wants words f
 - **Talk about people.** Describe who it is for and what they can do, not how it is built. Strategy, go-to-market and messaging belong here, never in a spec's `requirements.md`.
 - **No architecture section.** A story's architecture lives in its `design.md`, and product-wide architecture lives in the vision. A cross-cutting architecture change can be an epic of its own.
 - **A story can appear in more than one epic.** Stories are not nested inside epics; each epic links to the specs that deliver it.
-- **Story statuses** are `planned`, `in progress`, `done` and `frozen`. A story gets its link once its spec folder exists.
-- **Frozen stories are history.** Do not edit the spec of a story marked `frozen`. A change to something only a frozen story covers becomes a new story. That story says which requirements it replaces, and the frozen spec's "Replaced requirements" table records it, so each requirement lives in one place. The `story` skill has the steps.
+- **Story statuses** are `planned`, `in progress` and `done`. A story gets its link once its spec folder exists.
+- **Specs stay current.** When a change or a bug fix alters what a story's spec describes, update that spec. Each requirement lives in one spec; the `story` skill has the rule.

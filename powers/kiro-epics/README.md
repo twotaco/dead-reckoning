@@ -5,7 +5,7 @@ Kiro's specs are a great shape for a feature. This power adds the level above, s
 - **Epics.** A large area of your product, written as one short page in `docs/epics/` after a real conversation with Kiro: it reads your project, comes back with a point of view, asks a few good questions, and then breaks the epic into stories.
 - **Stories.** A story is an ordinary Kiro spec. Start a spec the way you always do, and Kiro first asks which epic it belongs to: pick one, create one, or go without.
 - **GoodVibes.** Once you can see what you built, you will ask for a tweak here and a change there. GoodVibes remembers each request, and `/good-vibes` turns the ones that changed what your product does into spec updates for you to approve.
-- **One place for every requirement.** When a new story takes over something an older spec described, it says so, and the older spec keeps an index. Nothing is described twice.
+- **One place for every requirement.** When new work changes something an existing spec describes, Kiro updates that spec instead of restating it in the new story. Nothing is described twice.
 
 ## Install
 

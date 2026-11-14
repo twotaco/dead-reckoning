@@ -51,8 +51,8 @@ Put each remaining request in exactly one group:
 
 For each change in the first two groups, find the one spec whose requirements cover it, using `docs/epics/` and `.kiro/specs/`.
 
-- If that spec is marked frozen, do not edit it. Check its "Replaced requirements" table. If a story already owns the requirement, that story is the owner. If not, the change needs a story: propose adding it to a planned or in-progress story in the right epic, or a new one, following the `story` skill's rules for replacing requirements.
 - If two specs could own it, ask the user which one does.
+- If the project's steering says a spec must not be edited, follow the steering to find where the change belongs instead.
 
 ### 6. Propose, then wait
 
