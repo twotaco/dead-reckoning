@@ -19,7 +19,7 @@ This matters now because adding an unfamiliar real device is where Animates can 
 
 ## Stories
 
-- [Agent connection and World-scoped permissions](../../.kiro/specs/agent-world-permissions/) — in progress. A maker connects a named MCP agent, grants only setup permissions for one World, sees what it can do, and can revoke it.
+- [Agent connection and World-scoped permissions](../../.kiro/specs/agent-world-permissions/) — done. A maker connects a named MCP agent, grants only setup permissions for one World, sees what it can do, and can revoke it.
 - MCP OAuth onboarding — planned. Provide standards-based OAuth onboarding and automatic client authorization later, separate from the current static-bearer Agent connection and World-scoped permissions story.
 - Setup-focused Animates MCP tools — planned. A connected agent can inspect the selected World and registry, guide reversible device and Mate setup, and send approval-requiring decisions back to Animates. Decided: an agent can never do more than its owner could do in the Animates web app at that moment. Each tool names the least Organization Role its owner must hold, matching the web app's rule for the same action, so a tool that drafts or changes setup needs an owner who can edit World setup there. The owner's current role is checked on every request, so a demotion takes effect on the agent's next request, and the Access Manifest shows each tool the owner's role no longer allows as unavailable, with that reason.
 - Draft a missing Device Model — planned. When a device is absent from the registry, Kiro can draft a reusable, secret-free Device Model while keeping the maker's connection details and household data in the private Installed Device.
