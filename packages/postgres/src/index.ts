@@ -175,6 +175,17 @@ export type {
 } from "./agent-connection-repository.js";
 
 export {
+  AGENT_ACCESS_VIEW_OPERATION,
+  AgentAccessService,
+  ManifestUnavailableError,
+  type AccessViewer,
+  type AgentAccessServiceOptions,
+  type MakerViewResult,
+} from "./agent-access-service.js";
+
+export { computeProposalDigest } from "./agent-review-digest.js";
+
+export {
   AgentRequestCancelledError,
   AgentTenantTransactionRunner,
   defaultAgentOperationRules,
