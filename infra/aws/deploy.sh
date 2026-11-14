@@ -27,6 +27,8 @@ ANIMATES_ENVIRONMENT_ID="$(workspace_field environmentId)"
 ANIMATES_VIEWER_USER_ID="$(workspace_field publicViewer.userId)"
 ANIMATES_CHARACTER_AGENT_ID="$(workspace_field characterAgent.id)"
 WORKSPACE_TIME_ZONE="$(workspace_field timeZone)"
+# The address agents and boards use. animates.world does not point here yet.
+PUBLIC_ORIGIN="${PUBLIC_ORIGIN:-https://an-ba0f4766fd634602b6984d2e49017130.ecs.us-east-1.on.aws}"
 export AWS_REGION="$REGION" AWS_PAGER=""
 
 WEB_SECRET="$(aws secretsmanager describe-secret --secret-id animates/web --query ARN --output text)"
@@ -105,12 +107,15 @@ CONTAINER=$(cat <<JSON
   {"name":"ANIMATES_CLUSTER","value":"$CLUSTER"},
   {"name":"ANIMATES_EPISODE_TASK_DEFINITION","value":"animates-episodes"},
   {"name":"ANIMATES_EPISODE_SUBNETS","value":"$SUBNETS"},
-  {"name":"ANIMATES_EPISODE_SECURITY_GROUPS","value":"$EPISODES_SG"}],
+  {"name":"ANIMATES_EPISODE_SECURITY_GROUPS","value":"$EPISODES_SG"},
+  {"name":"ANIMATES_PUBLIC_ORIGIN","value":"$PUBLIC_ORIGIN"},
+  {"name":"ANIMATES_TRUST_FORWARDED_PROTO","value":"1"}],
  "secrets":[
   {"name":"SUPABASE_RUNTIME_DATABASE_URL","valueFrom":"$WEB_SECRET:SUPABASE_RUNTIME_DATABASE_URL::"},
   {"name":"SUPABASE_URL","valueFrom":"$WEB_SECRET:SUPABASE_URL::"},
   {"name":"SUPABASE_AUTH_ISSUER","valueFrom":"$WEB_SECRET:SUPABASE_AUTH_ISSUER::"},
-  {"name":"SUPABASE_PUBLISHABLE_KEY","valueFrom":"$WEB_SECRET:SUPABASE_PUBLISHABLE_KEY::"}]}
+  {"name":"SUPABASE_PUBLISHABLE_KEY","valueFrom":"$WEB_SECRET:SUPABASE_PUBLISHABLE_KEY::"},
+  {"name":"AGENT_CREDENTIAL_PEPPER","valueFrom":"$WEB_SECRET:AGENT_CREDENTIAL_PEPPER::"}]}
 JSON
 )
 
