@@ -528,6 +528,11 @@ export class UserWorldsService {
     return this.getWorld(accessToken, environmentId);
   }
 
+  /** The signed-in member's current Membership of one World; not a member looks like no such World. */
+  membershipOf(accessToken: string | undefined, environmentId: string): Promise<MemberWorld> {
+    return this.#membership(accessToken, environmentId);
+  }
+
   async #membership(accessToken: string | undefined, environmentId: string): Promise<MemberWorld> {
     const worlds = await this.directory.listWorlds(await this.#subject(accessToken));
     const membership = worlds.find((world) => world.environmentId === environmentId);

@@ -83,6 +83,14 @@ export async function signOut(): Promise<void> {
   await supabase?.auth.signOut();
 }
 
+/** A failed API call; `fields` holds field-safe messages when the server sent them. */
+export class ApiError extends Error {
+  constructor(message: string, readonly fields: Readonly<Record<string, string>> = {}) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
 /** JSON request to the Animates API with the session token attached. */
 export async function apiRequest<T>(path: string, init?: Readonly<{ method?: string; body?: unknown }>): Promise<T> {
   await supabaseClient();
@@ -97,13 +105,15 @@ export async function apiRequest<T>(path: string, init?: Readonly<{ method?: str
   });
   if (!response.ok) {
     let message = "Request failed.";
+    let fields: Record<string, string> = {};
     try {
-      const body = await response.json() as { message?: unknown };
+      const body = await response.json() as { message?: unknown; fields?: unknown };
       if (typeof body.message === "string") message = body.message;
+      if (typeof body.fields === "object" && body.fields !== null) fields = body.fields as Record<string, string>;
     } catch {
       // Keep the generic message.
     }
-    throw new Error(message);
+    throw new ApiError(message, fields);
   }
   return response.json() as Promise<T>;
 }

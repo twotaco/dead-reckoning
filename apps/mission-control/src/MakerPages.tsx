@@ -7,6 +7,7 @@ import {
 } from "./Platform.js";
 import { useBackdrop, type WorldTheme } from "./skin.js";
 import { EpisodeReview } from "./Episodes.js";
+import { AgentAccess } from "./AgentAccess.js";
 import { apiRequest, sendSignInLink, type SessionState } from "./session.js";
 
 export type MemberWorld = Readonly<{
@@ -217,7 +218,7 @@ export function OwnedWorld({ session, navigate, environmentId }: Readonly<{
     }
   };
 
-  const tabs = WORLD_TABS.filter((item) => item.id !== "settings" || view.world.canEdit);
+  const tabs = WORLD_TABS.filter((item) => (item.id !== "settings" && item.id !== "access") || view.world.canEdit);
   const shown = tabs.some((item) => item.id === tab) ? tab : "channel";
   return (
     <Skinned theme={preview === undefined ? view.theme : preview}>
@@ -262,6 +263,7 @@ export function OwnedWorld({ session, navigate, environmentId }: Readonly<{
           <EpisodeReview environmentId={environmentId} canReview={view.world.role !== "observer"} />
         </section>
       )}
+      {shown === "access" && view.world.canEdit && <AgentAccess environmentId={environmentId} />}
       {shown === "settings" && view.world.canEdit && (
         <>
           <WorldSettings view={view} change={change} />
@@ -278,11 +280,12 @@ export function OwnedWorld({ session, navigate, environmentId }: Readonly<{
   );
 }
 
-type WorldTab = "channel" | "crew" | "episodes" | "settings";
+type WorldTab = "channel" | "crew" | "episodes" | "access" | "settings";
 const WORLD_TABS: readonly Readonly<{ id: WorldTab; label: string }>[] = [
   { id: "channel", label: "Channel" },
   { id: "crew", label: "Mates & devices" },
   { id: "episodes", label: "Episodes" },
+  { id: "access", label: "Agent access" },
   { id: "settings", label: "Settings" },
 ];
 

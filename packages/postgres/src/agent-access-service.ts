@@ -108,6 +108,41 @@ export class AgentAccessService {
     }
   }
 
+  /**
+   * The maker list for one World: each connection read through viewConnection,
+   * so the list and the single view cannot disagree. An Administrator sees all
+   * of the World's connections; anyone else only their own.
+   */
+  async listConnections(
+    viewer: AccessViewer,
+    environmentId: string,
+  ): Promise<readonly Readonly<{ connectionId: string; result: MakerViewResult }>[]> {
+    const ids = await this.options.runner.run(
+      {
+        principalType: "interactive_user",
+        principalId: viewer.userId,
+        organizationId: viewer.organizationId,
+        environmentIds: [environmentId],
+        organizationRole: viewer.organizationRole,
+        operation: AGENT_ACCESS_VIEW_OPERATION,
+      },
+      ({ agentConnections }) => agentConnections.listConnectionIds(
+        environmentId,
+        viewer.organizationRole === "administrator" ? null : viewer.userId,
+      ),
+    );
+    const items: Array<Readonly<{ connectionId: string; result: MakerViewResult }>> = [];
+    for (const connectionId of ids) {
+      try {
+        items.push({ connectionId, result: await this.viewConnection(viewer, { connectionId, environmentId }) });
+      } catch (error) {
+        // Removed between the two reads: leave it out rather than fail the list.
+        if (!(error instanceof AgentConnectionError && error.code === "not_found")) throw error;
+      }
+    }
+    return Object.freeze(items);
+  }
+
   private async load(viewer: AccessViewer, target: ConnectionTarget) {
     return this.options.runner.run(
       {

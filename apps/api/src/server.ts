@@ -35,6 +35,7 @@ import { S3SkinImageStore } from "./skin-images.js";
 import { PendingWorkWorker } from "./worker.js";
 import { channelWorkHandlers } from "./channel-work.js";
 import { ControllerService } from "./controllers.js";
+import { AgentAccessManagement } from "./agent-access.js";
 
 const host = process.env.HOST ?? "0.0.0.0";
 const port = Number.parseInt(process.env.PORT ?? "3000", 10);
@@ -138,15 +139,22 @@ const deviceAgent = existsSync(new URL("animates_agent.py", deviceAgentDir))
 
 // Agent Client MCP resource: on only when the public origin and the credential
 // pepper are both configured, so an unconfigured deploy has no /mcp route.
-const mcpAccess = pool && runner && process.env.ANIMATES_PUBLIC_ORIGIN && process.env.AGENT_CREDENTIAL_PEPPER
+const agentServices = pool && runner && process.env.ANIMATES_PUBLIC_ORIGIN && process.env.AGENT_CREDENTIAL_PEPPER
   ? (() => {
       const pepper = createCredentialPepper(process.env.AGENT_CREDENTIAL_PEPPER);
-      return new AgentAccessService({
+      const connections = new AgentConnectionService({ runner, pepper });
+      const access = new AgentAccessService({
         runner,
         agentRunner: new AgentTenantTransactionRunner({ pool, pepper }),
-        connections: new AgentConnectionService({ runner, pepper }),
+        connections,
       });
+      return { access, connections };
     })()
+  : undefined;
+const mcpAccess = agentServices?.access;
+// The maker-facing management routes use the same two services as /mcp.
+const agentAccess = agentServices && users
+  ? new AgentAccessManagement((token, environmentId) => users.membershipOf(token, environmentId), agentServices.connections, agentServices.access)
   : undefined;
 
 const api = createApi({
@@ -168,6 +176,7 @@ const api = createApi({
       },
     } : undefined),
   } : {}),
+  ...(agentAccess ? { agentAccess } : {}),
   ...(deviceAgent ? { deviceAgent } : {}),
   ...(process.env.ANIMATES_PUBLIC_ORIGIN ? { publicOrigin: process.env.ANIMATES_PUBLIC_ORIGIN } : {}),
   ...(world ? { world } : {}),

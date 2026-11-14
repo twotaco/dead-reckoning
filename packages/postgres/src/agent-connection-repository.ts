@@ -121,6 +121,12 @@ export interface AgentConnectionRepository {
   listSecurityEvents(connectionId: string): Promise<readonly SecurityEvent[]>;
   /** The caller's own manifest facts, for a validated Agent Client running introspection. */
   readOwnManifestSource(): Promise<ManifestSource | null>;
+  /**
+   * Ids of one World's connections, newest first, for the maker list. With
+   * `ownerUserId` set only that owner's connections are returned. Ids only:
+   * every fact still comes from readManifestSource.
+   */
+  listConnectionIds(environmentId: string, ownerUserId: string | null): Promise<readonly string[]>;
 }
 
 type Row = QueryResultRow & Record<string, unknown>;
@@ -427,6 +433,17 @@ export class PgAgentConnectionRepository implements AgentConnectionRepository {
       lifecycleVersion: row.lifecycle_version === null ? null : Number(row.lifecycle_version),
       idempotencyKey: row.idempotency_key as string,
     })));
+  }
+
+  async listConnectionIds(environmentId: string, ownerUserId: string | null): Promise<readonly string[]> {
+    const result = await this.client.query<Row>(
+      `SELECT id FROM app.agent_connection
+        WHERE environment_id = $1 AND organization_id = $2
+          AND ($3::uuid IS NULL OR owner_user_id = $3::uuid)
+        ORDER BY created_at DESC, id`,
+      [environmentId, this.context.organizationId, ownerUserId],
+    );
+    return Object.freeze(result.rows.map((row) => row.id as string));
   }
 
   async readOwnManifestSource(): Promise<ManifestSource | null> {
