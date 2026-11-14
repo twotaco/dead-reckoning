@@ -3,7 +3,8 @@ import tseslint from "typescript-eslint";
 
 export default tseslint.config(
   {
-    ignores: ["**/dist/**", "**/coverage/**", "node_modules/**"],
+    // Evidence is a frozen record and is not linted.
+    ignores: ["**/dist/**", "**/coverage/**", "node_modules/**", "docs/kiroween-2026/evidence/**"],
   },
   eslint.configs.recommended,
   ...tseslint.configs.recommended,

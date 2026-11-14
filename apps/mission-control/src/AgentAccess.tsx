@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { ApiError, apiRequest } from "./session.js";
 
@@ -143,28 +143,36 @@ export function AgentAccess({ environmentId }: Readonly<{ environmentId: string 
   );
 }
 
+/** A copy button that says "Copied" once its own text is on the clipboard. */
+function CopyButton({ text, label, secondary = false }: Readonly<{ text: string; label: string; secondary?: boolean }>) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => setCopied(false), [text]);
+  return (
+    <button type="button" className={secondary ? "small-button secondary" : "small-button"} onClick={() => {
+      void navigator.clipboard.writeText(text).then(() => setCopied(true), () => setCopied(false));
+    }}>{copied ? "Copied" : label}</button>
+  );
+}
+
 /** The one-time credential, with the endpoint and a ready-to-paste configuration. */
 export function CredentialPanel({ response, onDone }: Readonly<{ response: CredentialResponse; onDone: () => void }>) {
-  const [copied, setCopied] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
   const { endpoint } = response.setupInstructions;
   const raw = response.rawCredential;
-  const copy = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
-  };
+  // A new credential appears at the top of a long page: bring it into view and move focus to it.
+  useEffect(() => {
+    panel.current?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+    panel.current?.focus({ preventScroll: true });
+  }, [response]);
   return (
-    <div className="agent-credential" role="region" aria-label="Connection credential">
+    <div className="agent-credential" role="region" aria-label="Connection credential" tabIndex={-1} ref={panel}>
       {raw.status === "display_once" ? (
         <>
           <h4>Copy your credential now</h4>
           <p role="alert"><strong>It will not be shown again.</strong> Animates keeps no copy it can show you. If you lose it, rotate the credential to get a new one.</p>
           <div className="connect-command">
             <code aria-label="Connection credential" data-testid="raw-credential">{raw.value}</code>
-            <button type="button" className="small-button" onClick={() => { void copy(raw.value); }}>{copied ? "Copied" : "Copy"}</button>
+            <CopyButton text={raw.value} label="Copy" />
           </div>
         </>
       ) : (
@@ -184,7 +192,7 @@ export function CredentialPanel({ response, onDone }: Readonly<{ response: Crede
       <p>MCP endpoint: <code>{endpoint}</code></p>
       <div className="connect-command">
         <pre className="agent-config" aria-label="Client configuration">{clientConfiguration(endpoint)}</pre>
-        <button type="button" className="small-button secondary" onClick={() => { void copy(clientConfiguration(endpoint)); }}>Copy configuration</button>
+        <CopyButton text={clientConfiguration(endpoint)} label="Copy configuration" secondary />
       </div>
       <div className="form-buttons">
         <button type="button" onClick={onDone}>{raw.status === "display_once" ? "I've saved it" : "Close"}</button>
