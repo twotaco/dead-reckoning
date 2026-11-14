@@ -250,7 +250,7 @@ The plan preserves the accepted transport decisions: JSON-only Streamable HTTP a
     - Scan API/UI snapshots, errors, navigation state, storage, and logs for raw credentials, private addresses, secret references, signed URLs, installation details, and transaction context canaries.
     - _Requirements: 1.1-1.27, 2.1, 2.24-2.41, 4.1-4.12, 5.1-5.10, 6.3, 8.9-8.11, 8.17_
 
-- [ ] 8. Integrate and validate the complete static-bearer boundary
+- [x] 8. Integrate and validate the complete static-bearer boundary
   - [x]* 8.1 Add the complete automated restart and fail-closed scenario
     - Drive confirmed Active connection creation, one-time token capture, initialization, initialized notification, tool discovery, introspection, current-role change, rotation, expiry, revocation, and service/database-pool recreation using the real API, migrations, runtime role, and web authorization path.
     - Verify PostgreSQL alone restores connection scope, grants, credential expiry and invalidation, lifecycle/event order, last-success time, and inactive history; unreadable or inconsistent records must deny before tenant World access.
@@ -261,12 +261,12 @@ The plan preserves the accepted transport decisions: JSON-only Streamable HTTP a
     - Assert that the MCP surface exposes no setup mutation, approval, Device Check execution, physical action, direct database access, protocol session, SSE, or unadvertised capability and that all six setup operations remain unavailable.
     - _Requirements: 2.25-2.34, 4.10, 6.1, 6.6-6.12, 7.16-7.18, 8.9, 8.17_
 
-  - [ ]* 8.3 Run repository validation in single-run mode
+  - [x]* 8.3 Run repository validation in single-run mode
     - Run migrations from a clean isolated database, then run build, type-check, lint, all selected Vitest/property/integration/contract suites, and lockfile/version checks without watch mode.
     - Fail validation if the resolved MCP SDK is not exactly `1.32.2`, any request-scoped instance or database context leaks or is reused, an unavailable operation is advertised, a credential leaks, or existing Interactive User, Background Agent, and Environment Gateway tests regress.
     - _Requirements: 3.5, 6.1, 7.1-7.20, 8.9, 8.16, 8.17_
 
-  - [ ]* 8.4 Add and run the live Kiro static-header interoperability smoke test
+  - [x]* 8.4 Add and run the live Kiro static-header interoperability smoke test
     - Add a repeatable smoke harness and secret-free Kiro configuration template for the current selected Kiro IDE or CLI build, using `ANIMATES_AGENT_TOKEN` outside committed configuration and the static header `Authorization: Bearer ${ANIMATES_AGENT_TOKEN}` for `https://animates.world/mcp`.
     - Create an Agent Connection through the Animates web flow, capture its one-time token, initialize, send the initialized notification, list tools, and call Connection Introspection.
     - Rotate through Animates, verify the old token is denied, replace the environment value, reload changed environment or configuration, reconnect Kiro, and verify the replacement token succeeds without changing the earlier last-success timestamp until that successful request commits.
