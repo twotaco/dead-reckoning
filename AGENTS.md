@@ -13,11 +13,13 @@ The steering documents explain intent. The specs define accepted engineering dec
 
 ## Checks before you report work as done
 
-Run all three and report the results, including the number of tests that ran:
+Only when your work changed code, configuration, migrations, or anything else that is built or tested, run all three and report the results, including the number of tests that ran:
 
 - `npm run build`
 - `npm run lint`
 - `npm test`
+
+Skip them when you changed only Markdown documents, such as specs, epics, steering, or docs, and say in your report that you skipped them because nothing built or tested changed.
 
 ## Running the tests
 

@@ -22,7 +22,7 @@ The foundation already has persisted profiles and turns, a shared Channel, Direc
 ## Stories
 
 - Complete Channel decisions and investigation openings — planned. Let evidence-sharing, cited challenges, bounded retries, and the Director’s choices open and advance honest cases. [6.8, 17.4]
-- Mates choose to move — planned. Let a Mate propose a bounded move during an investigation, either on its own or after the Director asks it to act, so the crew can coordinate a look, move, and look-again loop with Deep Focus through the Channel. [new]
+- [Mates choose to move](../../.kiro/specs/mates-choose-to-move/) — in progress. Let a Mate propose a bounded move during an investigation, either on its own or after the Director asks it to act, so the crew can coordinate a look, move, and look-again loop with Deep Focus through the Channel. [new]
 - Grounded memory and continuity — planned. Finalize each case with one Memory Decision per participating Mate and only evidence-supported changes to memories, beliefs, goals, or relationships. [8.3]
 - Complete character voice validation — planned. Add narrative temperature and verify the production Bedrock schema while preserving the character guidance already written. [6.9]
 - [Scene evals](../../.kiro/specs/scene-evals/) — in progress. Play seeded events through the real Channel in a story World and a watching World, check the rules in code, have a judge score character, grounding, and purpose, and report averages over several runs, so instruction and model changes are measured. [new]
