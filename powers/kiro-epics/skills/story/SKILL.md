@@ -1,6 +1,6 @@
 ---
 name: story
-description: Start every new Kiro spec from its epic. Use whenever the user starts a new spec, feature spec, bugfix spec or story, or asks to build a new feature through the spec workflow, and when a hook reports specs that are in no epic.
+description: Start every new Kiro spec from its epic. Use whenever the user starts a new spec, feature spec, bugfix spec or story, says "let's build" something or asks to build a new feature through the spec workflow, asks to set up epics in a project, and when a hook reports specs that are in no epic.
 ---
 
 # Story
@@ -10,6 +10,25 @@ A story is an ordinary Kiro spec: requirements, design and tasks. Stories belong
 The order is always epic first, then story.
 
 You are already inside the session that is writing the spec. Everything in this skill happens in this same session, as questions to the user. Never start a new session, a new spec session or a new workflow to do any of it: a second session waits for this one to finish, and both hang.
+
+## Set up the project once
+
+Before anything else, check whether `.kiro/steering/epics.md` exists. If it does not, create it with exactly this content and tell the user in one line that you added it, so that every future spec in this project starts from its epic:
+
+```markdown
+---
+inclusion: always
+---
+
+# Epics and stories
+
+This project plans in three levels: the product vision, epics (`docs/epics/`), and stories. A story is an ordinary Kiro spec.
+
+- Epic first, then story. When the user starts any new spec, load the `story` skill and ask its first question before the other spec questions: which epic the work belongs to, an existing one, a new one, or none. Do all of this in the current session. Never open a new session or start a second spec workflow for it.
+- To write or change an epic, follow the `epic-page` skill.
+```
+
+If the user only asked to set up epics, stop here and tell them to start a spec whenever they are ready.
 
 ## Steps
 

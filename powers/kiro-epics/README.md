@@ -16,17 +16,18 @@ In Kiro, open the Powers panel, choose **Add Custom Power**, then either:
 
 ## First steps
 
-1. Start a new spec as usual. Kiro asks which epic it belongs to. In a new project, choose **Create a new epic**.
-2. Talk it through. Kiro writes the epic and its stories, then offers to add one steering file so every future spec starts from its epic. Say yes.
-3. Pick a story and carry on with Kiro's normal requirements, design and tasks.
-4. When you want GoodVibes, type `/good-vibes`. The first time, it offers to add a capture hook. From then on, run it whenever you like to bring your specs up to date.
+1. In each project, say **"set up epics in this project"** once. Kiro adds one steering file, `.kiro/steering/epics.md`, so every spec you start there begins with its epic, whatever words you use to start it. Without it, Kiro switches this power on only when your request matches one of its keywords.
+2. Start a new spec as usual. Kiro asks which epic it belongs to. In a new project, choose **Create a new epic**.
+3. Talk it through. Kiro writes the epic and breaks it into stories.
+4. Pick a story and carry on with Kiro's normal requirements, design and tasks.
+5. When you want GoodVibes, type `/good-vibes`. The first time, it offers to add a capture hook. From then on, run it whenever you like to bring your specs up to date.
 
 ## What it adds to your project
 
 | File | Added by | Purpose |
 |---|---|---|
 | `docs/epics/*.md` | You and Kiro | One page per epic |
-| `.kiro/steering/epics.md` | Offered with your first epic | Makes every new spec start from its epic |
+| `.kiro/steering/epics.md` | Added by "set up epics", or by your first spec | Makes every new spec start from its epic |
 | `.kiro/hooks/good-vibes.json` | Offered by `/good-vibes` | Saves each request to `.goodvibes/`, with no credits and no wait. Needs Node.js |
 | `.goodvibes/` | The hook | Your raw requests. Added to `.gitignore`, never committed |
 
