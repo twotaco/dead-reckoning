@@ -131,50 +131,50 @@ The plan preserves the accepted transport decisions: JSON-only Streamable HTTP a
     - Verify last-success persistence and denial-event persistence complete before their corresponding responses and that no denied operation handler runs.
     - _Requirements: 3.5-3.16, 5.4, 7.7-7.10, 8.5, 8.6, 8.15-8.17, 8.22_
 
-- [ ] 5. Project current access, audit lifecycle, and preserve approval boundaries
-  - [ ] 5.1 Implement web and Agent Client Access Manifest projections
+- [x] 5. Project current access, audit lifecycle, and preserve approval boundaries
+  - [x] 5.1 Implement web and Agent Client Access Manifest projections
     - Load the latest committed connection, owner display data, World, grants, credential expiry, lifecycle timestamps, revocation state, last-success timestamp, and ordered events through authorized repositories, then combine each grant with current operation availability.
     - Produce separate web and MCP DTOs. MCP returns only its own connection and no management controls or Security Events; web returns authorized owner/history/control data.
     - Set `lastSuccessfulUseLabel` to exactly `Never used` if and only if `last_successful_use_at` is absent. Preserve the timestamp through rotation, include manifest generation time, and return an explicit unavailable state when a current read fails.
     - _Requirements: 2.40, 2.41, 4.1-4.13, 5.1, 5.7_
 
-  - [ ] 5.2 Implement append-only Security Event history and restoration checks
+  - [x] 5.2 Implement append-only Security Event history and restoration checks
     - Allocate immutable event times, strictly increasing per-connection sequences, deterministic lifecycle idempotency keys, and non-secret actor/outcome fields; present web history by ascending event time and then sequence.
     - Validate connection state against the greatest committed state-bearing event during restoration, apply the timestamp expiry guard, and reject requests when state or event history cannot be loaded or reconciled.
     - Exclude raw and derived credentials, request payload secrets, foreign requested World identifiers, Sensitive Configuration, private installation details, and transaction context from events.
     - _Requirements: 5.2, 5.3, 5.7, 5.8, 7.19, 7.20, 8.1-8.22_
 
-  - [ ] 5.3 Implement explicit allowlist safe-projection infrastructure
+  - [x] 5.3 Implement explicit allowlist safe-projection infrastructure
     - Construct every agent-facing DTO from authorized rows through an explicit operation-specific schema rather than deleting fields from broad objects; reject unknown source shapes instead of returning partial or broad data.
     - Exclude direct, nested, aliased, and referenced credentials, digests, secret references, private addresses, installation details, signed URLs, provider configuration, unrelated records, request secrets, error internals, and transaction context.
     - Require a projector before any future setup operation can be registered as Implemented.
     - _Requirements: 4.10, 7.16, 7.17, 8.9_
 
-  - [ ] 5.4 Add future Review Request policy ports and unavailable-control guards
+  - [x] 5.4 Add future Review Request policy ports and unavailable-control guards
     - Define immutable proposal, revision, digest, exact approval-binding, and originating-operation interfaces without adding a Review Request table or implementing a setup tool in this story.
     - Add pure validators for one-new-Mate drafts and one-device/one-capability check requests, plus guards that deny Agent Client setup application, Review Request decisions, Device Check execution/approval, Human Approval, physical actions, and every Excluded Control.
     - Require any changed requesting agent, World, target, current/proposed value, revision, or digest to invalidate stale approval with no effect or automatic replacement.
     - _Requirements: 6.1-6.9, 6.11, 6.13, 6.14_
 
-  - [ ]* 5.5 Write the property test for Access Manifest locality and neutrality
+  - [x]* 5.5 Write the property test for Access Manifest locality and neutrality
     - **Property 5: Access Manifests are current, connection-local, and authority-neutral**
     - Generate histories, grants, availability, last-use states, unrelated connections and Memberships, credential metadata, and sensitive canaries; assert exact locality, latest state, `Never used` equivalence, grant/availability separation, `approvalsGranted: false`, and output allowlisting.
     - Run at least 100 cases and retain the failing seed using the design's required property comment format.
     - **Validates: Requirements 2.30, 2.31, 2.40, 2.41, 4.2, 4.3, 4.6-4.10, 4.12**
 
-  - [ ]* 5.6 Write the property test for approval and excluded-control immutability
+  - [x]* 5.6 Write the property test for approval and excluded-control immutability
     - **Property 6: Agent proposals cannot approve themselves and stale approval has no effect**
     - Generate every bound proposal-field mutation and Agent Client attempt at decision, application, Device Check approval, Human Approval, and Excluded Control; assert protected state and replacement-request count remain unchanged.
     - Run at least 100 cases and retain the failing seed using the design's required property comment format.
     - **Validates: Requirements 6.1, 6.2, 6.4-6.9, 6.11, 6.13, 6.14**
 
-  - [ ]* 5.7 Write the property test for setup-safe projection allowlists
+  - [x]* 5.7 Write the property test for setup-safe projection allowlists
     - **Property 8: Setup-safe projections contain only operation-allowlisted fields**
     - Recursively generate source aggregates with sensitive aliases and canaries in direct, nested, array, and referenced records; assert output keys are a subset of the declared schema and no canary reaches DTOs, MCP content, events, errors, or logs.
     - Run at least 100 cases and retain the failing seed using the design's required property comment format.
     - **Validates: Requirements 4.10, 7.16, 7.17, 8.9**
 
-  - [ ]* 5.8 Write the property test for security-history ordering and failure behavior
+  - [x]* 5.8 Write the property test for security-history ordering and failure behavior
     - **Property 9: Security history and restored lifecycle are ordered, scope-bound, and fail-closed**
     - Generate lifecycle and request histories, tied timestamps, retries, persistence failures, expiry, restart, and unknown values against a reference reducer; assert event uniqueness/order/scope, last-use ordering, atomic failure, expiry denial, and restoration behavior.
     - Run at least 100 cases and retain the failing seed using the design's required property comment format.

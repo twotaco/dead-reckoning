@@ -3,6 +3,8 @@ import type {
   ActorKind,
   ConnectionState,
   LifecycleEventKind,
+  ManifestSource,
+  SecurityEvent,
   SetupPermission,
 } from "@dead-reckoning/domain";
 
@@ -106,6 +108,19 @@ export interface AgentConnectionRepository {
     lifecycleVersion: number;
   }>): Promise<void>;
   readMetadata(connectionId: string): Promise<AgentConnectionMetadata | null>;
+  /**
+   * Manifest facts for one connection, for an Interactive User. The source holds
+   * no credential or digest column; the owner id is returned beside it so the
+   * caller can decide whether this viewer may see it.
+   */
+  readManifestSource(connectionId: string): Promise<Readonly<{
+    source: ManifestSource;
+    ownerUserId: string;
+  }> | null>;
+  /** Every committed Security Event of one connection, ascending by sequence. */
+  listSecurityEvents(connectionId: string): Promise<readonly SecurityEvent[]>;
+  /** The caller's own manifest facts, for a validated Agent Client running introspection. */
+  readOwnManifestSource(): Promise<ManifestSource | null>;
 }
 
 type Row = QueryResultRow & Record<string, unknown>;
@@ -358,4 +373,81 @@ export class PgAgentConnectionRepository implements AgentConnectionRepository {
       revokedAt: isoOrNull(row.revoked_at),
     });
   }
+
+  async readManifestSource(connectionId: string): Promise<Readonly<{
+    source: ManifestSource;
+    ownerUserId: string;
+  }> | null> {
+    const result = await this.client.query<Row>(
+      `SELECT c.id, c.owner_user_id, c.name, c.state, c.created_at, c.expires_at,
+              c.revoked_at, c.last_successful_use_at,
+              e.id AS world_id, e.name AS world_name,
+              COALESCE((SELECT array_agg(p.permission ORDER BY p.permission)
+                          FROM app.agent_connection_permission p
+                         WHERE p.connection_id = c.id), '{}') AS permissions,
+              (SELECT ev.event_kind
+                 FROM app.agent_security_event ev
+                WHERE ev.connection_id = c.id
+                  AND ev.event_kind IN ('connection_activated', 'connection_revoked', 'connection_expired')
+                ORDER BY ev.sequence DESC
+                LIMIT 1) AS latest_state_event
+         FROM app.agent_connection c
+         JOIN app.environment e
+           ON e.id = c.environment_id AND e.organization_id = c.organization_id
+        WHERE c.id = $1 AND c.organization_id = $2`,
+      [connectionId, this.context.organizationId],
+    );
+    const row = result.rows[0];
+    return row === undefined
+      ? null
+      : Object.freeze({ source: toManifestSource(row), ownerUserId: row.owner_user_id as string });
+  }
+
+  async listSecurityEvents(connectionId: string): Promise<readonly SecurityEvent[]> {
+    const result = await this.client.query<Row>(
+      `SELECT id, connection_id, organization_id, environment_id, sequence, event_time,
+              event_kind, actor_kind, actor_id, outcome_category, lifecycle_version,
+              idempotency_key
+         FROM app.agent_security_event
+        WHERE connection_id = $1 AND organization_id = $2
+        ORDER BY sequence`,
+      [connectionId, this.context.organizationId],
+    );
+    return Object.freeze(result.rows.map((row) => Object.freeze({
+      id: row.id as string,
+      connectionId: row.connection_id as string,
+      organizationId: row.organization_id as string,
+      environmentId: row.environment_id as string,
+      sequence: Number(row.sequence),
+      eventTime: iso(row.event_time),
+      eventKind: row.event_kind as LifecycleEventKind,
+      actorKind: row.actor_kind as ActorKind,
+      actorId: (row.actor_id as string | null) ?? null,
+      outcomeCategory: row.outcome_category as string,
+      lifecycleVersion: row.lifecycle_version === null ? null : Number(row.lifecycle_version),
+      idempotencyKey: row.idempotency_key as string,
+    })));
+  }
+
+  async readOwnManifestSource(): Promise<ManifestSource | null> {
+    const result = await this.client.query<Row>("SELECT * FROM app.agent_manifest_source()");
+    const row = result.rows[0];
+    return row === undefined ? null : toManifestSource(row);
+  }
+}
+
+function toManifestSource(row: Row): ManifestSource {
+  return Object.freeze({
+    connectionId: (row.connection_id ?? row.id) as string,
+    agentName: (row.agent_name ?? row.name) as string,
+    worldId: row.world_id as string,
+    worldName: row.world_name as string,
+    storedState: row.state,
+    latestStateEvent: row.latest_state_event ?? null,
+    createdAt: row.created_at as Date,
+    credentialExpiresAt: row.expires_at as Date,
+    revokedAt: (row.revoked_at as Date | null) ?? null,
+    lastSuccessfulUseAt: (row.last_successful_use_at as Date | null) ?? null,
+    permissions: Object.freeze([...(row.permissions as unknown[])]),
+  });
 }

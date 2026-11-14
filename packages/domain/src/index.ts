@@ -10,3 +10,7 @@ export type UnattendedOutcomeState =
   | "incomplete"
   | "waiting_for_approval";
 export * from "./agent-connection/index.js";
+export * from "./agent-connection/security-history.js";
+export * from "./agent-connection/safe-projection.js";
+export * from "./agent-connection/manifest.js";
+export * from "./agent-connection/review-request.js";
