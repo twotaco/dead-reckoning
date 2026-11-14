@@ -1,0 +1,334 @@
+# Design Document: Mates Choose to Move
+
+## Overview
+
+This story adds a Movement_Loop around the bounded movement capability: look, choose a move, move, look again. It changes three places, and each change is small:
+
+1. **The Channel** (`packages/application/src/channel.ts`, `apps/api/src/channel-work.ts`). It tells a Moving_Mate what it can do and see, accepts a movement proposal with its Move_Grounds, lets the Director ask for a move or a Look with cited grounds, and wakes the Moving_Mate with each Look_Again.
+2. **The device action rules in PostgreSQL** (`app.propose_device_action` and its repository). They link sequences into a loop, apply the Move_Budget, and treat a Loop_Request as approval for the whole loop.
+3. **The Local Device Agent** (`packages/device-agent/`). It refuses a stale Continuation_Sequence and takes a Look_Again after every sequence.
+
+It adds no validation of steps, no session state, no return behaviour and no guard logic. Bounded Movement from Mates validates and runs each sequence. Safe Return Home owns the Movement_Session and every route home.
+
+```text
+member or Director ──▶ Moving_Mate turn ──▶ proposal + Move_Grounds ──▶ device action (loop link, budget, approval)
+        ▲                                                                        │
+        │                                                                        ▼
+  Channel wake ◀── Look_Again Observation ◀── Local_Device_Agent ◀── Bounded Movement sequence in the
+  (own picture)     (still + measured result)  (stale check, look)    Safe Return Home Movement_Session
+```
+
+### Dependency on Safe Return Home and Bounded Movement
+
+This design assumes the three changes listed in the requirements introduction:
+
+- A sequence that completes every step, while its loop is open, leaves the Movement_Session waiting away from Home.
+- A Continuation_Sequence is admitted into that waiting session.
+- `movement_ended` carries whether the loop continues.
+
+Until those changes land, the agent treats every loop as one sequence long. Each sequence ends the loop, and Safe Return Home returns the Body as it does now. The rest of this design still works under that rule, so the Channel and database parts can ship first.
+
+## Architecture
+
+### One loop, step by step
+
+1. A member asks a Mate to find something, or the Director asks a Moving_Mate to move with cited grounds, or a Mate decides on its own from an Observation.
+2. The Moving_Mate's turn proposes an Ordered_Bounded_Sequence with Move_Grounds, purpose and intended observable result. The Channel checks the grounds and passes the sequence unchanged to Bounded Movement validation and binding.
+3. `app.propose_device_action` records the sequence and links it to the open loop, or starts a new loop. It checks the Move_Budget and decides approval: by Loop_Request, by Live World rules, or by waiting for a person.
+4. The agent claims the action. For a Continuation_Sequence, it first checks that the Movement_Session it was planned in is still waiting away from Home. If it isn't, the agent reports the sequence as stale and requests no movement.
+5. Bounded Movement runs the sequence in the Safe Return Home session and calls `movement_ended`.
+6. The agent takes one Look_Again: a still from the Image_Sense if the Body has one, plus the terminal reason and the measured distance and turn. It sends this as an Observation linked to the action.
+7. The Look_Again wakes the Moving_Mate with its own picture. The Mate proposes the next sequence, shows the picture, reports what it found, or ends the loop.
+8. When the loop ends, the agent tells Safe Return Home, which returns the Body.
+
+### Where each rule lives
+
+| Rule | Where |
+|---|---|
+| Move_Grounds must cite something the Mate was given | `validateMateTurn` |
+| Director's move or Look request must cite grounds and name a capable Mate | `validateDirectorChoice` |
+| Move_Budget, one open loop per Body, loop approval | `app.propose_device_action` (database) |
+| Stale Continuation_Sequence | Local Device Agent, before `ReturnSupervisor.admit` |
+| Look_Again after every sequence | Local Device Agent, after `movement_ended` |
+| Valid steps and totals | Bounded Movement from Mates |
+| Waiting away, Idle_Timeout, return, Home | Safe Return Home |
+
+## Components and Interfaces
+
+### Channel types (`packages/application/src/channel.ts`)
+
+`Ability` gains an optional `facing` for an Image_Sense, read from the Body's configuration:
+
+```ts
+export type Ability = Readonly<{
+  what: string;
+  working: boolean;
+  id?: string;
+  /** For a sense that takes pictures: which way it points relative to the Body's front. */
+  facing?: "forward" | "rear" | "left" | "right" | "up" | "down";
+}>;
+```
+
+`MateTurnInput.mate` gains an optional `movement` block. It is present only for a Moving_Mate:
+
+```ts
+movement?: Readonly<{
+  /** From Bounded Movement's reported status (its Requirement 5.6), in plain words. */
+  limits: readonly string[];
+  /** From Safe Return Home's reported status. */
+  bodyState: "home" | "waiting_away" | "returning" | "unknown";
+  loop: Readonly<{
+    used: number;
+    budget: number;
+    /** Each completed sequence's measured result, oldest first, in plain words. */
+    moves: readonly string[];
+  }> | null;
+}>;
+```
+
+`MateTurn.propose` widens to carry a sequence and its grounds:
+
+```ts
+propose: Readonly<{
+  action: string;
+  seconds: number;
+  /** For the movement capability only: the steps exactly as Bounded Movement accepts them. */
+  sequence?: BoundedMovementSequence;
+  /** Ids of Observations or Channel_Messages the Mate was given this turn. */
+  grounds?: readonly string[];
+  /** What the Mate expects or hopes to see afterward; for an Exploratory_Move, the question and what it hopes to see. */
+  intendedResult?: string;
+  /** True to end the open Movement_Loop instead of moving. */
+  endLoop?: boolean;
+}> | null;
+```
+
+`DirectorChoice` gains an optional ask:
+
+```ts
+ask?: Readonly<{
+  kind: "move" | "look";
+  grounds: readonly string[];
+  question: string;
+}> | null;
+```
+
+### Validators
+
+`validateMateTurn` keeps its existing rules and adds three:
+
+- When `propose.action` is the movement capability (`local.action.bounded-movement-sequence`), it requires `sequence`, at least one `grounds` id, and `intendedResult`. Each `grounds` id must be in the turn's given set: the `sensed` Observation id and the ids of the `recent` lines. Unknown ids are removed. If none remain, the proposal is dropped, the words are kept, and a Validator_Rescue is counted.
+- It never edits `sequence`. A sequence that is too long or has the wrong shape is refused later by Bounded Movement's validation, so there is one place that defines a valid sequence.
+- `endLoop: true` is kept only when the Mate has an open loop.
+
+`validateDirectorChoice` keeps `ask` only when all three hold:
+
+- `kind` is "move" and the chosen Mate is a Moving_Mate, or `kind` is "look" and the chosen Mate's Body has a working Image_Sense.
+- At least one `grounds` id is in the Director's `recent` lines or `readings`.
+- `question` is non-empty.
+
+Otherwise it drops `ask`, keeps `mateId` and `request`, and counts a Validator_Rescue.
+
+### Instructions
+
+The Mate instructions in `BedrockChannelModel` gain one paragraph for Moving_Mates. It tells the Mate:
+
+- to move only for a reason it can point to;
+- to cite that reason;
+- to say what it hopes to see;
+- to use its camera's facing to choose a direction;
+- to look before choosing again;
+- to end the loop when it has found the thing or has nothing more to try.
+
+The Director instructions gain one sentence: it may ask a Moving_Mate to move or a Mate with a camera to look, citing what prompted the ask and the question, even when the result is uncertain.
+
+The output JSON schemas add the new optional fields with `additionalProperties: false`.
+
+### Channel work (`apps/api/src/channel-work.ts`)
+
+- `mate_turn` builds the `movement` block from the latest reported Bounded Movement and Safe Return Home status and the open loop row. It passes `sequence`, `grounds`, `intendedResult` and `endLoop` to `deviceActions.propose`.
+- `director_turn` passes `ask` into the woken Mate's job payload as its `request`, with the question and cited grounds in plain words. Under the existing rule the Director ever only points; the Mate decides.
+- A Look_Again Observation (`local.telemetry.look-again`) always wakes its own Body's Mate with `wake: "trigger"`. It is declared with an always-fire trigger, so no owner trigger setting can silence it.
+
+### Device action rules (database)
+
+A new migration extends the action table and `app.propose_device_action`. Columns:
+
+```text
+device_action
+  movement_loop_id        uuid, null for non-movement actions
+  continues_action_id     uuid, the loop's previous sequence, null for the first
+  move_grounds            jsonb, ids and short labels
+  intended_result         text
+  look_again_observation_id  uuid, set when the Look_Again arrives
+
+movement_loop
+  id, environment_id, provider_id, mate_id
+  started_at, ended_at, end_reason
+  budget                  the World's Move_Budget when the loop started
+  used
+  loop_request_message_id null unless a Loop_Request started it
+  approval                'loop_request' | 'live_world' | 'per_sequence'
+```
+
+The function's rules are:
+
+- **Start or continue.** A movement proposal continues the Body's open loop when one exists. Otherwise it starts a new loop. There is never more than one open loop per Body: a partial unique index on `movement_loop (provider_id) WHERE ended_at IS NULL` enforces this.
+- **Budget.** When `used` equals `budget`, the proposal is refused with `not_allowed` and a message the Channel passes back to the Mate.
+- **Approval.** The first sequence follows the existing rules. If `askedIn` is a Loop_Request, the loop records `loop_request` and every continuation is approved by it. If the World is live and inside its hours, every continuation runs as a tested action. Otherwise each continuation waits for a person (Requirement 6.5).
+- **Unasked acts.** Without a person, a loop starts or continues only as a tested action in a Live World inside its hours, and only when nothing else is waiting or running for the Body.
+- **Stop.** A member's stop request (`stopLoop(environmentId, providerId)`) ends the loop with `end_reason = 'stopped'` and declines its waiting continuation.
+
+The World's `move_budget` setting is stored with the World's other settings. It is validated against the range in the acceptance proof.
+
+### Local Device Agent (`packages/device-agent/`)
+
+A small `movement_loop.py` sits between the claimed action and Bounded Movement.
+
+```python
+class MovementLoop(object):
+    def run_sequence(self, action):
+        """Stale check, run through Bounded Movement, then Look_Again. Returns the factual result."""
+```
+
+- **Stale check.** A continuation action carries `continuesActionId`. The agent keeps, in memory and in Safe Return Home's session state, the action id of the last sequence in the waiting session. If the session isn't waiting away from Home, or its last action id differs, the agent reports `stale` and requests no Propulsive_Movement_Effect. This holds after a restart too, because Safe Return Home's recovery always starts return. A planned continuation is therefore never run from Home.
+- **Run.** The agent calls Bounded Movement's executor with the loop's continue-or-end intent. The executor passes the intent to `movement_ended`. "Continue" applies only when every step completed and the action did not ask to end the loop.
+- **Look_Again.** After `movement_ended` returns, and only once the Driver reports the Body stopped, the agent takes one still with the existing `CAMERA_LOCK` and still tool when the Body has a camera. It sends one `local.telemetry.look-again` Observation with `askedFor` set to the action id. The Observation carries the terminal reason, the measured distance and turn from the Sequence_Execution_Result, and the still. If the still fails, the Observation says so, and the agent ends the loop through `movement_ended`.
+- **End.** An `endLoop` proposal is a zero-step action. The agent runs no movement and calls `movement_ended` with "end". Safe Return Home then returns the Body.
+
+### World page (`apps/mission-control/src/MakerPages.tsx`)
+
+The Body card's Bounded movement section adds a Movement_Loop line. It shows the Moving_Mate, used and budget counts, Safe Return Home's body state, the latest Look_Again picture, and, after the loop ends, its end reason. The owner's World settings gain the Move_Budget field with its range.
+
+## Data Models
+
+The loop row and the action columns above are the only new persistent data. The Look_Again is an ordinary Observation, with its still stored like any other. The Movement_Session stays in Safe Return Home's local store. The cloud only knows the loop and its actions, never the route.
+
+Look_Again Observation payload:
+
+```json
+{
+  "capability": "local.telemetry.look-again",
+  "askedFor": "action-id",
+  "terminalReason": "completed | guard_failure | hard_limit | execution_failure | stop_failure | stale",
+  "measured": { "linearDistance": { "value": 487, "unit": "millimetres" }, "turn": { "value": 46.5, "unit": "degrees" } },
+  "facing": "rear",
+  "summary": "Moved back 487 mm and turned 46.5° left; the stool is now centred, about a metre away."
+}
+```
+
+The `summary` gives the measured facts only. What the picture shows is for the Mate to say.
+
+## Correctness Properties
+
+*A property is a behavior that must hold for all valid generated executions. These properties cover the validators and the loop rules. The Channel wiring, database function, agent, and page are covered by example and integration tests.*
+
+### Property 1: A move proposal survives only with grounds the Mate was given
+
+For any turn input and model output, a movement proposal survives `validateMateTurn` only when it keeps at least one grounds id from the turn's given set and has an intended result; its sequence is never changed; and every dropped proposal is counted as exactly one Validator_Rescue.
+
+**Validates: Requirements 2.1, 2.2, 2.3, 2.5**
+
+### Property 2: A Director ask survives only for a capable Mate with grounds and a question
+
+For any Director input and output, `ask` survives only when its kind matches a working capability of the chosen Mate's Body, it cites at least one given id, and its question is non-empty; otherwise `mateId` and `request` are unchanged and one Validator_Rescue is counted.
+
+**Validates: Requirements 3.1, 3.2, 3.3, 3.5**
+
+### Property 3: A loop never exceeds its budget or overlaps another
+
+For any sequence of proposals, stops, and loop endings across Bodies, every Body has at most one open loop and at most one waiting or running sequence, and no loop records more sequences than the budget it started with.
+
+**Validates: Requirements 5.1, 5.2, 5.3, 5.8**
+
+### Property 4: A Loop_Request approves exactly its own loop
+
+For any interleaving of Loop_Requests, unasked proposals, Live World hours, and loop endings, a continuation is approved without a person only when its loop started from a Loop_Request or runs in a Live World inside hours; it is never approved by a Loop_Request from an ended loop; and an unasked loop starts without a person only in a Live World inside hours.
+
+**Validates: Requirements 6.1, 6.2, 6.3, 6.4, 6.5**
+
+### Property 5: A stale continuation never moves
+
+For any Movement_Session state history, including restarts, return, and replacement, a Continuation_Sequence results in a Propulsive_Movement_Effect only when its session is waiting away from Home and its previous action id matches the session's last sequence.
+
+**Validates: Requirements 5.4, 5.5**
+
+### Property 6: Every sequence in a loop is followed by exactly one Look_Again
+
+For any terminal reason and camera outcome, each sequence in a loop produces exactly one Look_Again, after the final Stop_Effect and before any later propulsion; it links to the sequence's action; and a failed Look_Again ends the loop.
+
+**Validates: Requirements 4.1, 4.2, 4.3, 4.7, 5.6**
+
+## Error Handling
+
+| Failure | Behaviour |
+|---|---|
+| Proposal without valid grounds | Proposal dropped, words kept, Validator_Rescue counted |
+| Sequence invalid under Bounded Movement | Refused there before approval; the Mate hears why |
+| Move_Budget reached | Refused before approval; the Mate is told the loop is at its limit |
+| Another sequence waiting or running | Existing `busy` refusal |
+| Continuation dispatched after return started or after a restart | Reported `stale`; no movement; loop ends |
+| Look_Again still fails | Factual Observation without a picture; loop ends; Safe Return Home returns the Body |
+| Look_Again never reaches the cloud | The Mate is not woken. The Idle_Timeout ends the session and the Body returns home. The loop row is closed when the agent next reports status. |
+| Idle_Timeout expires while the Mate is deciding | Safe Return Home returns the Body; any later continuation is stale |
+| Member stops the loop | Loop ends; the waiting continuation is declined; an already-running sequence finishes under Bounded Movement's stop rules |
+| Safe Return Home change not yet shipped | Every loop is one sequence long; the Body returns after each |
+
+## Testing Strategy
+
+### Property-based tests
+
+Use the workspace's existing property-testing setup in TypeScript for Properties 1 to 4, and a development-only property library in Python for Properties 5 and 6, with at least 100 cases each. Tag each test `Feature: mates-choose-to-move, Property {n}: {title}`.
+
+### Unit and example tests
+
+- `validateMateTurn` and `validateDirectorChoice` examples for each drop reason, and a Validator_Rescue count of exactly one per drop.
+- The instructions mention grounds, facing, and ending the loop, and the output schemas reject unknown fields.
+- A Look_Again payload holds the measured facts and no interpretation.
+
+### Database integration tests
+
+Run these with `POSTGRES_TEST_DATABASE_URL` set against a throwaway database with migrations applied:
+
+- the one-open-loop index;
+- budget refusal;
+- Loop_Request approval for continuations only within its loop;
+- a Live World continuation without a person;
+- per-sequence approval otherwise;
+- an unasked loop refused outside a Live World's hours, and while another action is waiting or running;
+- stop declining a waiting continuation.
+
+### Agent integration tests
+
+Use fake Drivers and the real Safe Return Home supervisor to cover:
+
+- a stale continuation after return, after a restart, and after session replacement;
+- a Look_Again after every terminal reason;
+- a failed still ending the loop;
+- an `endLoop` action starting return without movement.
+
+### Scene evals
+
+Add a `moving-search` Scene_Fixture: a member asks the Moving_Mate to find an object, and seeded Look_Agains (with stills from the rhino run evidence folder) answer each move. Add Code_Checks for grounds-less proposals, budget refusals, and ignored Look_Agains, and a Judge criterion for whether each move followed from what was seen.
+
+### Supervised Roomba check
+
+With the Roomba 960 on the floor and the camera facing as configured:
+
+- repeat the rhino run through the Channel, with one Loop_Request;
+- confirm a picture after every move;
+- confirm the Mate ends the loop when it finds the stool;
+- confirm Safe Return Home brings the Body home;
+- confirm the World_Page shows every move, its grounds, and the picture after it.
+
+## Key Decisions
+
+| Decision | Choice | Why |
+|---|---|---|
+| Who validates steps | Bounded Movement only | One definition of a valid sequence |
+| Where loop rules live | The database function that already enforces action rules | Same place as `busy` and approval |
+| Stale continuations | Refused on the device | Only the device knows whether the Body is still where the plan assumed |
+| Loop approval | One Loop_Request approves the loop up to its budget | The rhino run was one instruction and about ten moves; approving each would make the loop unusable |
+| Unasked movement | Only in a Live World inside its hours, one action at a time | How often a Body moves unasked is the Director's and the Mates' judgment, not a timer |
+| Second viewpoint | The Director may ask any Mate with a working camera to look | Optional, never required for a move |
+| What the Look_Again says | Measured facts only | The Mate interprets the picture in its own voice |

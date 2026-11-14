@@ -1,0 +1,155 @@
+# Requirements Document
+
+## Introduction
+
+Mates Choose to Move lets a Mate whose Body can move use that movement during an investigation. The Mate can move on its own initiative or because the Director asked it to. The Mate looks with its Body's senses, chooses a bounded move from what it saw, moves, and looks again from where it stopped. It repeats this until it finds what it was looking for, gives up, or reaches its limits. Other Mates follow and join in through the Channel. Each move is grounded in something the moving Mate actually observed, and the World records every move, its result, and the look that followed.
+
+The loop is the one first run by hand on November 13, 2026: a camera riding on a robot vacuum found a stool across a room through a survey spin, a turn, and a series of short moves, with a photo after each (`docs/devices/roomba-960-usb-open-interface.md`, "The rhino run").
+
+Replaces Dead Reckoning requirements 6.15 and 6.16.
+
+This story builds on two stories in Devices and Bodies and does not redefine them:
+
+- **Bounded Movement from Mates** (`.kiro/specs/bounded-movement-from-mates/`). It owns the movement capability, the Ordered_Bounded_Sequence, its validation and binding (Requirements 1 and 2), its measured execution and guards (Requirements 3 and 4), and the Sequence_Execution_Result (Requirement 3.13). This story decides when a Mate proposes a sequence and what happens around it. It never decides what a valid sequence is.
+- **Safe Return Home** (`.kiro/specs/safe-return-home/`). It owns admission, the Movement_Session, the Idle_Timeout, return, and Home contact. This story never moves a Body home itself and never keeps a Body away from Home longer than Safe Return Home allows.
+
+It also builds on the Channel, Director, Heartbeat, Investigation, and Case_History requirements in the frozen Dead Reckoning spec (Requirements 3, 5, and 6) and on the Scene Evals story in this epic.
+
+### Depends on a change to Safe Return Home and Bounded Movement
+
+As written, Safe Return Home Requirement 3.1 and Bounded Movement Requirement 5.1 start return as soon as any sequence ends. A Movement_Loop needs the Body to wait where it stopped while its Mate looks, and then to move again from there. This story therefore needs three changes in those stories before it can be built:
+
+1. When a sequence ends with every step completed and its Mate's Movement_Loop still open, the Movement_Session waits away from Home under the Idle_Timeout instead of entering Return_In_Progress. Failure, a guard stop, the hard time limit, a low battery, and Idle_Timeout expiry still start return as they do now.
+2. A Continuation_Sequence for the same Body is admitted into the waiting Movement_Session after a fresh battery check, and it does not create a second session. Its Step_Completions append to the same ordered route, so return retraces the whole loop.
+3. `ReturnSupervisor.movement_ended` states whether the Movement_Loop continues or ends.
+
+These changes belong in those stories' own specs, not here. Requirement 5 below states only what this story needs from them.
+
+## Glossary
+
+- **Moving_Mate**: A Mate whose Body exposes the bounded movement capability under Bounded Movement Requirement 1.13.
+- **Movement_Loop**: One Moving_Mate's series of Looks and Ordered_Bounded_Sequences within one Movement_Session, from its first sequence until the loop ends.
+- **Look**: An Observation from the Moving_Mate's own Body, taken while the Body is still, with a picture when the Body has an Image_Sense.
+- **Look_Again**: The Look that the Local_Device_Agent takes after a sequence in a Movement_Loop ends, linked to that sequence's Action_Record.
+- **Image_Sense**: A sense of a Body that produces pictures.
+- **Image_Sense_Facing**: The direction an Image_Sense points relative to its Body's forward direction, recorded in the Body's configuration.
+- **Move_Grounds**: The Observations and Channel_Messages that a move proposal or a Director's move request cites as its reason.
+- **Active_Question**: What the current exchange or Investigation is trying to find out, in the words of the Mate or Director who cites it.
+- **Exploratory_Move**: A move whose observable result cannot be predicted, justified by its Move_Grounds and the Active_Question. An example is a survey turn to see what is nearby.
+- **Continuation_Sequence**: An Ordered_Bounded_Sequence proposed within an open Movement_Loop and planned from the Body's position at the end of the loop's previous sequence.
+- **Move_Budget**: A World setting that limits the number of sequences in one Movement_Loop.
+- **Loop_Request**: A member's message asking a Mate to act, sent by a member who may approve physical actions, when the action that Mate proposes in answer is a movement sequence.
+- **Movement_Session**, **Idle_Timeout**, **Return_In_Progress**, **Home**: As defined in Safe Return Home.
+- **Ordered_Bounded_Sequence**, **Sequence_Execution_Result**, **Action_Bounds**: As defined in Bounded Movement from Mates and the frozen Dead Reckoning spec.
+
+## Requirements
+
+### Requirement 1: Tell the Moving Mate What It Can Do and See
+
+**User Story:** As a follower of a World, I want a Mate that can move to know where it is, what it can see, and what moves it has left, so that its choices make sense.
+
+#### Acceptance Criteria
+
+1. WHEN a Moving_Mate takes a turn, THE Channel SHALL give it its Body's movement readiness and active movement limits, as reported under Bounded Movement Requirement 5.6, in plain words and declared units.
+2. WHEN a Moving_Mate takes a turn, THE Channel SHALL tell it whether its Body is at Home, waiting away from Home in an open Movement_Loop, or returning.
+3. WHILE a Movement_Loop is open, THE Channel SHALL give the Moving_Mate the sequences used and remaining under the Move_Budget, and the measured distance and turn of each completed sequence in the loop.
+4. WHERE a Body has an Image_Sense, THE Channel SHALL tell the Moving_Mate its Image_Sense_Facing, so that moving toward what it sees uses the matching direction.
+5. THE Channel SHALL give a Moving_Mate's turn no movement ability when its Body does not expose the bounded movement capability.
+
+### Requirement 2: Ground Every Move in What the Mate Observed
+
+**User Story:** As an owner, I want every move to cite what the Mate actually saw, so that movement serves the story and never comes from invention.
+
+#### Acceptance Criteria
+
+1. WHEN a Moving_Mate proposes an Ordered_Bounded_Sequence, THE Channel SHALL require Move_Grounds that cite at least one Observation or Channel_Message the Mate was given in that turn.
+2. IF a proposal's Move_Grounds cite nothing the Mate was given in that turn, THEN THE Channel SHALL drop the proposal, keep the Mate's words, and count the drop as a Validator_Rescue.
+3. WHEN a Moving_Mate proposes a sequence, THE Channel SHALL require its purpose and intended observable result, as frozen Dead Reckoning Requirement 6.1 requires for every physical action.
+4. WHERE a move is an Exploratory_Move, THE Channel SHALL accept an intended observable result that names the Active_Question and what the Mate hopes to see, without predicting what it will find.
+5. THE Channel SHALL pass a proposed sequence to Bounded Movement Requirement 2 for validation without changing its steps.
+
+### Requirement 3: Let the Director Ask a Mate to Move or Look
+
+**User Story:** As a follower of a World, I want the Director to send a Mate to look into something, so that investigations can move as well as talk.
+
+#### Acceptance Criteria
+
+1. THE Director SHALL ask a Mate to move only when that Mate is a Moving_Mate and the request cites Move_Grounds and the Active_Question.
+2. THE Director SHALL be permitted to ask for an Exploratory_Move when its Move_Grounds and the Active_Question make looking useful, even when the expected observation is uncertain.
+3. IF the Director's move request names a Mate that is not a Moving_Mate, or cites no Move_Grounds the Director was given, THEN THE Channel SHALL drop the move request, keep any plain turn the Director gave, and count the drop as a Validator_Rescue.
+4. WHEN a Moving_Mate receives a Director's move request, THE Moving_Mate SHALL decide whether to propose a sequence, and it may decline.
+5. THE Director SHALL be permitted to ask another Mate whose Body has an Image_Sense to take a Look, as a second viewpoint on what the Moving_Mate reports.
+6. THE Director SHALL ask a Mate for a move or a Look only in a Live World inside its Operating_Hours, or in answer to a member's request.
+
+### Requirement 4: Look Again After Every Move
+
+**User Story:** As a follower of a World, I want the Mate to look again after each move, so that each step of the search shows what changed.
+
+#### Acceptance Criteria
+
+1. WHEN a sequence in a Movement_Loop ends for any reason, THE Local_Device_Agent SHALL take one Look_Again after the final Stop_Effect and before the next Propulsive_Movement_Effect.
+2. WHERE the Body has an Image_Sense, THE Look_Again SHALL include one picture from it.
+3. THE Look_Again SHALL include the sequence's terminal reason and the measured distance and turn from its Sequence_Execution_Result, and SHALL link to the sequence's Action_Record.
+4. WHEN the Animates_Service receives a Look_Again, THE Channel SHALL wake the Moving_Mate with it, giving the Mate the picture as its own Body's Observation.
+5. WHEN a Moving_Mate receives a Look_Again, THE Moving_Mate SHALL be permitted to propose a Continuation_Sequence, show the picture in the Channel, say what it found, or end the Movement_Loop.
+6. THE Channel SHALL give another Mate the Look_Again's picture only after the Moving_Mate shows it in the Channel, as frozen Dead Reckoning Requirement 5.13 requires.
+7. IF a Look_Again cannot be taken or delivered, THEN THE Local_Device_Agent SHALL report the failure as a factual Observation, and the Movement_Loop SHALL end.
+
+### Requirement 5: Keep Each Loop Bounded and Safe
+
+**User Story:** As an owner, I want a Mate's search to stay within limits I set and to end at Home, so that a long exploration can never strand the Body.
+
+#### Acceptance Criteria
+
+1. THE World SHALL have a Move_Budget setting that the owner can change within the range given in the Initial Acceptance Proof.
+2. IF a Moving_Mate proposes a sequence that would exceed the Move_Budget for its open Movement_Loop, THEN THE Channel SHALL refuse the proposal before approval and tell the Mate that the loop has reached its limit.
+3. THE Channel SHALL allow at most one open Movement_Loop per Body and at most one waiting or running sequence per Body.
+4. WHEN a Continuation_Sequence is dispatched, THE Local_Device_Agent SHALL run it only when the Movement_Session it was planned in is still waiting away from Home.
+5. IF the Movement_Session of a Continuation_Sequence has started return, ended, or been replaced, THEN THE Local_Device_Agent SHALL request no Propulsive_Movement_Effect and report the sequence as stale, and SHALL NOT run it from Home or from any other position.
+6. WHEN the Moving_Mate ends the loop, the Move_Budget is used up, a member stops the loop, a Look_Again fails, or a sequence ends for any reason except completing every step, THE Movement_Loop SHALL end and Safe Return Home SHALL start return.
+7. WHILE a Movement_Loop is open, THE Movement_Session SHALL remain subject to every Safe Return Home rule, including the Idle_Timeout, battery floor, and return deadline. An Idle_Timeout expiry SHALL end the loop.
+8. WHEN a member who may approve physical actions asks a Mate to stop moving, THE Channel SHALL end that Mate's Movement_Loop and refuse its waiting Continuation_Sequence, if any.
+
+### Requirement 6: Approve Loops Without Approving Every Step
+
+**User Story:** As an owner, I want to send a Mate to look for something once, without approving every short move, while unasked movement happens only when the World acts on its own.
+
+This requirement replaces frozen Dead Reckoning Requirements 6.15 and 6.16.
+
+#### Acceptance Criteria
+
+1. WHEN a member who may approve asks a Mate in the Channel to act, THE Dead_Reckoning_System SHALL treat the request as Human_Approval for the one action that Mate proposes in answer, within its Action_Bounds.
+2. WHEN the action proposed in answer to a Loop_Request is an Ordered_Bounded_Sequence, THE Dead_Reckoning_System SHALL treat the Loop_Request as Human_Approval for that sequence and for each Continuation_Sequence in the same Movement_Loop, up to the Move_Budget, each within its own Action_Bounds and Bounded Movement validation.
+3. WHEN no person asked, THE Director SHALL ask a Mate for a physical action only in a Live World inside its Operating_Hours, and THE Dead_Reckoning_System SHALL run an unasked action without Human_Approval only when it is tested and the World is Live inside its Operating_Hours.
+4. WHEN no person asked, THE Dead_Reckoning_System SHALL let a Mate's Body act again as soon as nothing else is waiting or running for it.
+5. WHEN a Movement_Loop needs Human_Approval and no Loop_Request covers it, THE Dead_Reckoning_System SHALL require Human_Approval for each sequence, as frozen Dead Reckoning Requirement 6.6 requires.
+
+### Requirement 7: Record and Show the Loop
+
+**User Story:** As an owner or follower, I want each move, its reason, and what the Mate saw afterward recorded together, so that the search can be followed and replayed.
+
+#### Acceptance Criteria
+
+1. THE Action_Record of each sequence in a Movement_Loop SHALL record its Move_Grounds, intended observable result, Loop_Request if any, the Action_Record of the loop's previous sequence, and its Look_Again.
+2. WHERE an Investigation is open when a Movement_Loop starts, THE Dead_Reckoning_System SHALL add each sequence's proposal, Sequence_Execution_Result, and Look_Again to that Investigation's Case_History.
+3. WHILE a Movement_Loop is open, THE World_Page SHALL show the Moving_Mate, the sequences used and remaining, the Body's state from Safe Return Home, and the latest Look_Again.
+4. WHEN a Movement_Loop ends, THE World_Page SHALL show why it ended.
+
+### Requirement 8: Measure Moving Mates in Scene Evals
+
+**User Story:** As a maker, I want movement decisions measured, so that changes to instructions or models show whether Mates move with purpose.
+
+#### Acceptance Criteria
+
+1. THE Scene_Eval SHALL include at least one Scene_Fixture with a Moving_Mate whose Movement_Loop is driven by seeded Look_Agains.
+2. THE Scene_Eval SHALL count move proposals whose Move_Grounds cite nothing the Mate was given, proposals refused for the Move_Budget, and Look_Agains the Moving_Mate ignored.
+3. THE Judge SHALL score whether each move followed from what the Mate had seen and the Active_Question.
+
+## Initial Acceptance Proof
+
+This section is non-normative. The first Moving_Mate is Moulder in the Dead Reckoning World. Its Body is the Roomba 960 registry entry from Bounded Movement from Mates and Safe Return Home, with a Raspberry Pi camera as its Image_Sense.
+
+- **Move_Budget:** default 10 sequences per Movement_Loop. The owner can choose from 1 to 20. The rhino run used about ten moves: a survey spin in 47° steps, one turn to centre the stool, and several short approaches.
+- **Image_Sense_Facing:** the camera faced the Roomba's rear during the rhino run, so its Body configuration records "rear". Moving toward what Moulder sees then means reversing, limited by the 300 mm reverse ceiling and guarded only by the rear floor sensors. If the camera is turned to face forward, the configuration changes to "forward" and nothing in this story changes.
+- **Timing:** the Idle_Timeout default is 60 seconds and its ceiling is 120 seconds. Each turn of the loop must fit inside the Idle_Timeout: taking the still, delivering it, the Mate's turn, and dispatching the next sequence. In a Live World, or under a Loop_Request, no person needs to approve in between. A loop waiting for per-sequence Human_Approval will often reach the Idle_Timeout and return home. Requirement 5.5 then refuses the stale proposal.
+- **The proof:** the owner asks Moulder in the Channel to find the rhino stool. Moulder proposes a survey turn citing the request. Each Look_Again wakes Moulder with a new picture, and Moulder proposes the next move citing it. Moulder shows the picture that finds the stool and ends the loop, and the Roomba returns home under Safe Return Home. The Channel, the Action_Records, and the World_Page show every move, its grounds, and the picture after it.

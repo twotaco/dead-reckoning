@@ -154,10 +154,7 @@ describeDatabase("PostgreSQL device actions", () => {
     await runner.run(asBoard(boards.get(ids.robot)!, "action_result"), (repositories) =>
       repositories.deviceActions.finish(actionId, claimed!.claimId, { sent: "sent", outcome: "successful", response: { summary: "Done." } }));
 
-    // Unasked, it doesn't ask again soon after its body acted.
-    await expect(propose()).rejects.toMatchObject({ code: "busy" });
-    await pool.query("UPDATE app.action_record SET created_at = now() - interval '1 hour' WHERE id = $1", [actionId]);
-
+    // Once its body is done, it can ask again straight away: there is no cooldown.
     // A declined proposal never reaches the board.
     const declined = await propose();
     await runner.run(asOwner("action_approval"), (repositories) => repositories.deviceActions.decide(seed.environment, declined, false));
@@ -214,10 +211,11 @@ describeDatabase("PostgreSQL device actions", () => {
     expect(claimed).toMatchObject({ actionId: live });
     await runner.run(asBoard(boards.get(ids.robot)!, "action_result"), (repositories) =>
       repositories.deviceActions.finish(live, claimed!.claimId, { sent: "sent", outcome: "successful", response: {} }));
-    // At most once per heartbeat interval.
+    // No cooldown: once it's done, it can act on its own again straight away.
     await setDirector({ scenario: "Rounds.", mode: "live", heartbeatMinutes: 60 });
-    await expect(propose()).rejects.toMatchObject({ code: "busy" });
-    await pool.query("UPDATE app.action_record SET created_at = now() - interval '61 minutes' WHERE id = $1", [live]);
+    const again = await propose();
+    expect(await status(again)).toBe("approved");
+    await pool.query("UPDATE app.action_record SET approval_status = 'expired', finished_at = now() WHERE id = $1", [again]);
 
     // Outside its hours, it waits for a person.
     await setDirector({ scenario: "Rounds.", mode: "live", heartbeatMinutes: 60, hours: { from: "00:00", to: "00:01" } });

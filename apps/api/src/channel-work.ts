@@ -179,7 +179,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       if (turn.propose !== null && proposedIn !== null) {
         // Its own transaction, after the message is saved: a refused proposal never costs the Mate its words.
         // The database checks it's this Mate's own body, within bounds, and nothing else is waiting or running;
-        // it approves it when an owner or operator asked, and refuses an unasked one soon after the body last acted.
+        // it approves it when an owner or operator asked, or when it is a tested action in a live World inside its hours.
         const proposal = turn.propose;
         const messageId: string = proposedIn;
         try {
