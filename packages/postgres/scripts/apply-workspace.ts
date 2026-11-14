@@ -159,10 +159,13 @@ try {
           behavior_checked, observed_result, limitations, evidence_time
         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)
         ON CONFLICT (organization_id, environment_id, provider_id, name) DO UPDATE SET
-          kind = EXCLUDED.kind, status = EXCLUDED.status,
-          behavior_checked = EXCLUDED.behavior_checked, observed_result = EXCLUDED.observed_result,
-          limitations = EXCLUDED.limitations, evidence_time = EXCLUDED.evidence_time,
-          removed_at = NULL, updated_at = now()
+          kind = EXCLUDED.kind, removed_at = NULL, updated_at = now(),
+          -- The file's finding replaces what is known only if it was really tried, and never what the device itself showed (Try it, or its board's checks).
+          status = CASE WHEN $11 AND coalesce(app.provider_capability.behavior_checked, '') NOT IN ('Tried from the device card', 'Checked by its board when it was found') THEN EXCLUDED.status ELSE app.provider_capability.status END,
+          behavior_checked = CASE WHEN $11 AND coalesce(app.provider_capability.behavior_checked, '') NOT IN ('Tried from the device card', 'Checked by its board when it was found') THEN EXCLUDED.behavior_checked ELSE app.provider_capability.behavior_checked END,
+          observed_result = CASE WHEN $11 AND coalesce(app.provider_capability.behavior_checked, '') NOT IN ('Tried from the device card', 'Checked by its board when it was found') THEN EXCLUDED.observed_result ELSE app.provider_capability.observed_result END,
+          limitations = CASE WHEN $11 AND coalesce(app.provider_capability.behavior_checked, '') NOT IN ('Tried from the device card', 'Checked by its board when it was found') THEN EXCLUDED.limitations ELSE app.provider_capability.limitations END,
+          evidence_time = CASE WHEN $11 AND coalesce(app.provider_capability.behavior_checked, '') NOT IN ('Tried from the device card', 'Checked by its board when it was found') THEN EXCLUDED.evidence_time ELSE app.provider_capability.evidence_time END
       `, [
         org, env, providerId, definition.name, definition.kind,
         toStatus(finding?.status),
@@ -170,6 +173,7 @@ try {
         finding ? (finding.attempted ? finding.observedResult ?? null : "Probe built; not yet run on this exact device.") : null,
         JSON.stringify(finding?.limitations ?? []),
         finding?.attempted ? finding.evidenceTime ?? null : null,
+        finding?.attempted === true,
       ]);
     }
   }
