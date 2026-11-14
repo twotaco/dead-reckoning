@@ -123,7 +123,7 @@ export function assertVerifiedPrincipalContext(
   }
 }
 
-function snapshotContext(context: VerifiedPrincipalContext): VerifiedPrincipalContext {
+export function snapshotContext(context: VerifiedPrincipalContext): VerifiedPrincipalContext {
   const environmentIds = Object.freeze([...context.environmentIds]);
 
   if (context.principalType === "interactive_user") {
@@ -156,7 +156,7 @@ function snapshotContext(context: VerifiedPrincipalContext): VerifiedPrincipalCo
   });
 }
 
-async function establishContext(
+export async function establishContext(
   client: PoolClient,
   context: VerifiedPrincipalContext,
 ): Promise<void> {

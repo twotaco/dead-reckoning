@@ -175,6 +175,25 @@ export type {
 } from "./agent-connection-repository.js";
 
 export {
+  AgentRequestCancelledError,
+  AgentTenantTransactionRunner,
+  defaultAgentOperationRules,
+  evaluateAgentAuthorization,
+  parseRequestedWorld,
+  requestedWorldMatches,
+  type AgentAuthoritySnapshot,
+  type AgentDecision,
+  type AgentDecisionInput,
+  type AgentDenialCategory,
+  type AgentOperationRule,
+  type AgentRequest,
+  type AgentRunResult,
+  type AgentTenantTransactionRunnerOptions,
+  type EffectiveAgentAuthorization,
+  type RequestedWorld,
+} from "./agent-tenant-transaction-runner.js";
+
+export {
   CREDENTIAL_MAX_LENGTH,
   CREDENTIAL_ROUTE_BINDING,
   CredentialPepperError,
