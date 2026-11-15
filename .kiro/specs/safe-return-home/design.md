@@ -764,7 +764,7 @@ The first Device Model Registry Entry is fully specified. Its owner-adjustable d
 |---|---|---:|---:|---:|
 | Battery floor | percent | 20 | 30 | 80 |
 | Idle Timeout | seconds | 10 | 60 | 120 |
-| Return deadline | seconds | 60 | 300 | 300 |
+| Return deadline | seconds | 120 | 300 | 300 |
 
 Its fixed, non-owner-adjustable descriptors use equal Safe Minimum, Model Default, and Model Ceiling values:
 
@@ -810,10 +810,10 @@ Self-return retry interval:                                30 s < 300 s
 Gap between local-alert repetitions:                       20 s < 300 s
 ```
 
-The self-return retry schedule fits within the fixed Return Deadline:
+The self-return retry schedule fits within the minimum-allowed Return Deadline (Safe Minimum 120 seconds):
 
 ```text
-3 retries × 30 s = 90 s < 300 s Return Deadline
+3 retries × 30 s = 90 s < 120 s Return Deadline Safe Minimum
 ```
 
 Every declared physical away-from-Home idle-wait ceiling is checked independently against 300 seconds. The self-return retry interval is 30 seconds and therefore passes this strict rule. The same rule automatically applies to any later physical away-from-Home idle wait added to the model. The complete owner-adjustable descriptors, fixed descriptors, timing rules, retry schedules, methods, guards, and Home evidence above make the first registry entry ready for Movement Return Validation without any unapproved numeric values.

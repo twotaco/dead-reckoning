@@ -136,6 +136,14 @@ def _require_dict(d: Dict[str, Any], key: str, context: str) -> Dict[str, Any]:
     return v  # type: ignore[return-value]
 
 
+def _require_bool(d: Dict[str, Any], key: str, context: str) -> bool:
+    """Extract a required boolean field — rejects truthy non-bool values."""
+    v = d.get(key)
+    if not isinstance(v, bool):
+        raise ValueError(f"{context}.{key} must be a bool (got {type(v).__name__!r})")
+    return v
+
+
 def parse_policy(raw: dict) -> ParsedPolicy:
     """
     Parse a registry snapshot (the JSON equivalent of MovementReturnPolicy).
@@ -183,7 +191,7 @@ def parse_policy(raw: dict) -> ParsedPolicy:
             safe_minimum=float(vdef["safeMinimum"]),
             model_default=float(vdef["modelDefault"]),
             model_ceiling=float(vdef["modelCeiling"]),
-            owner_adjustable=bool(vdef.get("ownerAdjustable", False)),
+            owner_adjustable=_require_bool(vdef, "ownerAdjustable", name),
         )
 
     relations_raw = raw.get("relations")
