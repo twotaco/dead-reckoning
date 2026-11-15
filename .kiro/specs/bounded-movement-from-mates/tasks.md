@@ -20,7 +20,7 @@ Safe Return Home creates and owns the sole Movement Session and its route-based 
     - Validate that the complete shared first entry supplies every guard, timing, normalization-input, and return reference. Keep fixed Device Model definitions independent of per-device calibration, pass the active policy into the Safe Return Home-owned Driver rather than embedding values in bounded execution code, and leave battery polling, return retries, local-alert signaling, and cloud-alert delivery implemented only by Safe Return Home.
     - _Requirements: 1.1, 1.2, 1.3, 1.7, 1.8; Initial Acceptance Proof_
 
-  - [x] 1.2 Implement atomic owner-setting resolution and semantic Movement Validation readiness
+  - [ ] 1.2 Implement atomic owner-setting resolution and semantic Movement Validation readiness
     - Implement pure resolution for finite same-unit values inside inclusive registry ranges, Model Defaults for absent selections, registry relations, and complete rejection diagnostics containing the permitted range, Model Default, active value, supplied and required units, and every violated relation.
     - Persist one complete accepted settings snapshot and Durable Owner Enablement atomically; retain the complete prior snapshot after invalid input or persistence failure and do not report enablement complete before durable application.
     - Generate the Movement Validation semantic key from movement-affecting registry policy, Driver manifest, Device Model, and Compatible Return Capability inputs. Require a matching passed result on first configuration and after movement-affecting changes, while retaining it across unrelated UI, logging, prompt, or metadata changes.
