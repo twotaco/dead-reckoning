@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { DeviceActionError, MovementCapabilityError } from "@dead-reckoning/postgres";
+import { DeviceActionError, MovementCapabilityError, ReturnPolicyError } from "@dead-reckoning/postgres";
+import { parseOwnerReturnRequest, returnPolicyFor, returnPolicyView, ReturnPolicyInputError, type ReturnPolicyView } from "./return-policy.js";
 import type {
   TenantTransactionRunner,
   VerifiedPrincipalContext,
@@ -534,6 +535,41 @@ export class UserWorldsService {
       { organizationId: membership.organizationId, environmentId, imageId },
       { includeDraft: membership.role === "administrator" },
     );
+  }
+
+  /** A Body's return settings and the status its board last reported, for any member of the World. */
+  async getReturnPolicy(accessToken: string | undefined, environmentId: string, providerId: string): Promise<ReturnPolicyView> {
+    const membership = await this.#membership(accessToken, environmentId);
+    const state = await this.runner.run(contextFor(membership, "tenant_read"), (repositories) =>
+      repositories.returnPolicy.state(environmentId, providerId));
+    if (state === null) throw new UserWorldsError("not_found", "That device isn't in this world.");
+    return returnPolicyView(state);
+  }
+
+  /**
+   * The owner chooses a Body's return settings within the registry's ranges. The board applies
+   * them and stays the safety authority; until it reports them applied they show as pending.
+   */
+  async setReturnPolicy(accessToken: string | undefined, environmentId: string, providerId: string, body: unknown): Promise<ReturnPolicyView> {
+    const membership = await this.#owner(accessToken, environmentId);
+    try {
+      return await this.runner.run(contextFor(membership, "tenant_admin"), async (repositories) => {
+        const before = await repositories.returnPolicy.state(environmentId, providerId);
+        if (before === null) throw new UserWorldsError("not_found", "That device isn't in this world.");
+        const policy = returnPolicyFor(before.modelSlug);
+        if (policy === null) throw new UserWorldsError("invalid_input", "This device model has no return policy.");
+        const request = parseOwnerReturnRequest(body, policy);
+        await repositories.returnPolicy.request({ environmentId, providerId, requestId: request.requestId, selected: request.selected });
+        return returnPolicyView((await repositories.returnPolicy.state(environmentId, providerId))!);
+      });
+    } catch (error) {
+      if (error instanceof ReturnPolicyInputError) throw new UserWorldsError("invalid_input", error.message);
+      if (error instanceof ReturnPolicyError) {
+        throw new UserWorldsError(error.code === "not_allowed" ? "forbidden" : error.code === "not_found" ? "not_found" : "invalid_input",
+          sentence(error.message));
+      }
+      throw error;
+    }
   }
 
   async #owner(accessToken: string | undefined, environmentId: string): Promise<MemberWorld> {

@@ -87,6 +87,7 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       { table_schema: "app", table_name: "processing_checkpoint" },
       { table_schema: "app", table_name: "provider" },
       { table_schema: "app", table_name: "provider_capability" },
+      { table_schema: "app", table_name: "return_policy_state" },
       { table_schema: "app", table_name: "service_principal" },
       { table_schema: "app", table_name: "service_principal_environment" },
       { table_schema: "app", table_name: "world_summary" },
@@ -428,7 +429,7 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       ORDER BY relation.relname
     `);
 
-    expect(tables.rows).toHaveLength(35);
+    expect(tables.rows).toHaveLength(36);
     for (const table of tables.rows) {
       expect(table, table.table_name).toMatchObject({
         row_security: true,

@@ -12,7 +12,7 @@ Safe Return Home supplies the one authoritative `ReturnSupervisor`. Its sibling-
   - [x] 1.1 Add the generic registry schema, rule validator, and Roomba 960 policy fixture
     - Create reusable TypeScript movement/return policy contracts and strict validators for required methods, return strategies, Home evidence, directional guards, battery rules, timing rules, local alert outputs, retry rules, named values, units, and cross-value relations.
     - Enforce finite fixed `Safe Minimum <= Model Default <= Model Ceiling` definitions, compatible-unit relations, the aggregate Idle Timeout ceiling rule, and independent strict checks that every named away-from-Home idle-wait ceiling, including self-return retry intervals, is below Sleep Unavailability Time.
-    - Encode the fully specified Roomba proof values exactly: battery floor `20/30/80 percent`, Idle Timeout `10/60/120 seconds`, return deadline `60/300/300 seconds`, battery-reading response time `500/500/500 milliseconds`, away-from-Home battery polling interval `10/10/10 seconds`, guard-reading response time `50/50/50 milliseconds`, self-return retry count `3/3/3 retries`, self-return retry interval `30/30/30 seconds`, local-alert repetition cap `3/3/3 repetitions`, local-alert repetition gap `20/20/20 seconds`, Sleep Unavailability Time `300 seconds`, Maximum Idle Detection Delay `5 seconds`, Maximum Return Start Delay `5 seconds`, guard freshness `100 milliseconds`, and moving guard monitoring `50 milliseconds`.
+    - Encode the fully specified Roomba proof values exactly: battery floor `20/30/80 percent`, Idle Timeout `10/60/120 seconds`, return deadline `120/300/300 seconds`, battery-reading response time `500/500/500 milliseconds`, away-from-Home battery polling interval `10/10/10 seconds`, guard-reading response time `50/50/50 milliseconds`, self-return retry count `3/3/3 retries`, self-return retry interval `30/30/30 seconds`, local-alert repetition cap `3/3/3 repetitions`, local-alert repetition gap `20/20/20 seconds`, Sleep Unavailability Time `300 seconds`, Maximum Idle Detection Delay `5 seconds`, Maximum Return Start Delay `5 seconds`, guard freshness `100 milliseconds`, and moving guard monitoring `50 milliseconds`.
     - Encode cloud alert delivery retries separately as `10 seconds`, `30 seconds`, `60 seconds`, then every `300 seconds` without an attempt cap after the Missed Return Alert is durably created; this post-alert delivery schedule is not a physical away-from-Home movement wait.
     - Validate equal Safe Minimum, Model Default, and Model Ceiling for each fixed registry value; every physical away-from-Home wait strictly below `300 seconds`; `120 + 5 + 5 = 130 < 300`; and `3 × 30 = 90 < 300`. Mark the first registry entry fully specified when its complete approved methods, guards, Home evidence, values, and retry schedules pass validation.
     - _Requirements: 1.1, 1.2, 1.6, 1.7_
@@ -241,25 +241,27 @@ Safe Return Home supplies the one authoritative `ReturnSupervisor`. Its sibling-
   - Run the focused Python unit/property test command, `npm run build`, `npm run lint`, and `npm test`.
   - Ensure all tests pass, ask the user if questions arise, and report the number of Python and Vitest tests that ran plus any skipped database tests.
 
-- [ ] 8. Add bounded cloud persistence, APIs, and alert deduplication
-  - [ ] 8.1 Add installed-device return-policy request and status persistence
+- [x] 8. Add bounded cloud persistence, APIs, and alert deduplication
+  - [x] 8.1 Add installed-device return-policy request and status persistence
     - Create the next PostgreSQL migration and repository methods for one bounded owner request, monotonic revision, latest device-reported policy/session/alert status, and report time on the installed device or an equivalent one-row-per-device table.
     - Preserve Organization, World, membership, controller pairing, and RLS boundaries: authorized owners write requests, and paired controllers read and report only for their own installed device.
     - Store no credentials, local paths, raw sensor history, raw route counters, sampled poses, or derived return geometry.
     - _Requirements: 5.1-5.3_
 
-  - [ ] 8.2 Implement strict owner/controller return-policy routes and status contracts
+  - [x] 8.2 Implement strict owner/controller return-policy routes and status contracts
     - Add closed TypeScript DTOs and bounded parsers for `PATCH /api/worlds/:worldId/devices/:deviceId/return-policy`, `GET /api/controller/return-policy`, and `PUT /api/controller/return-policy/status`.
     - Accept only registry-exposed finite values, explicit units, and bounded request IDs; reject unknown, disable, override, bypass, malformed, and oversized fields rather than ignoring them.
     - Project pending owner requests separately from active device-reported values, and expose policy readiness, semantic validation, movement phase, return kind/reason, Home state, immutable deadline, alert, local-signal, cloud-delivery, and report-time fields without implying cloud authority.
     - _Requirements: 1.3-1.5, 1.8-1.12, 5.1-5.3_
+    - Note: a `GET /api/worlds/:worldId/devices/:deviceId/return-policy` for members sits beside the PATCH, for the World page (task 9). The owner request stores only the values the owner chose; the board resolves the rest to Model Defaults and stays the authority. Bounds shown to the owner always come from the registry, whatever a board reports.
 
-  - [ ] 8.3 Make existing Observation ingest idempotent for return alerts
+  - [x] 8.3 Make existing Observation ingest idempotent for return alerts
     - Accept `local.safety.return-alert` through the existing authenticated controller Observation route, commit before acknowledgment, and deduplicate equivalent deliveries by the stable `return-alert:<movement-session-id>` key.
     - Return the existing acknowledgment for an equivalent retry and reject conflicting reuse of the same key while preserving World provenance and tenant isolation.
     - _Requirements: 4.9-4.12_
+    - Note: the existing ingest already committed before acknowledging, returned the stored Observation for an equivalent retry, and refused a conflicting reuse of a key, so this task is covered by integration tests rather than new code. The board's idempotency key is `controller:<board principal>:return-alert:<session>`.
 
-  - [ ]* 8.4 Add migrated PostgreSQL and API integration tests
+  - [x]* 8.4 Add migrated PostgreSQL and API integration tests
     - Require a migrated throwaway PostgreSQL database and a set `POSTGRES_TEST_DATABASE_URL`; never run these tests against production or a developer's non-throwaway database.
     - Verify owner/controller scope, cross-World and cross-device denial, forced RLS, request revision ordering, bounded status projection, pending-versus-active values, and absence of prohibited local details.
     - Deliver the same alert repeatedly and verify one Observation plus acknowledgment; reject conflicting idempotency-key reuse.
