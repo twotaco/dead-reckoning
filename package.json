@@ -32,7 +32,7 @@
     "probe:host": "npm run probe:host --workspace @dead-reckoning/hardware-probes",
     "test": "vitest --run",
     "test:gateway": "python3 -m unittest discover -s packages/gateway -p \"test_animates_gateway.py\" -v",
-    "test:device-agent": "python3 -m pytest packages/device-agent/test_return_home_properties.py -v",
+    "test:device-agent": "python3 -m pytest packages/device-agent -v",
     "kiro:usage": "node .kiro/scripts/usage-summary.mjs",
     "power:build": "node .kiro/scripts/build-power.mjs",
     "workspace:add-member": "tsx packages/postgres/scripts/add-member.ts",

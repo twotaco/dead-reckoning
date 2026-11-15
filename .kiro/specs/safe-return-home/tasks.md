@@ -54,45 +54,46 @@ Safe Return Home supplies the one authoritative `ReturnSupervisor`. Its sibling-
     - Run at least 100 generated cases.
     - **Validates: Requirements 1.11, 1.12**
 
-- [ ] 2. Implement the authoritative Driver and ReturnSupervisor contracts
-  - [ ] 2.1 Add the model-neutral Driver protocol and shared effect value objects
+- [x] 2. Implement the authoritative Driver and ReturnSupervisor contracts
+  - [x] 2.1 Add the model-neutral Driver protocol and shared effect value objects
     - Create `packages/device-agent/device_driver.py` with the model-neutral manifest, battery, directional-guard, effect, transient step-measurement, route-reconstruction, Home-evidence, and local-alert operations defined by the design.
     - Keep policy selection, session persistence, Home confirmation, and direct sibling access to raw movement out of the Driver; represent unavailable, invalid, late, and model-specific responses as factual values for supervisor evaluation.
     - _Requirements: 1.1, 1.8, 2.1, 3.5, 3.6, 3.10, 4.1, 4.6-4.8_
 
-  - [ ] 2.2 Implement the one six-operation ReturnSupervisor API
+  - [x] 2.2 Implement the one six-operation ReturnSupervisor API
     - Implement the authoritative `ReturnSupervisor` in `return_home.py` with exactly these public sibling-facing operations: `admit`, `authorize_effect`, `append_step_completion`, `append_state_transition`, `record_guard_stop`, and `movement_ended`.
     - Own one re-entrant movement lock per Body and serialize admission, active-session selection, immediate guard evaluation, every Driver Movement Effect, persistence barriers, terminal marking, and return advancement under that authority.
     - Make `authorize_effect` accept the optional immediate guard callback and run it under the movement lock directly before the requested Driver effect with no intervening read, write, callback, or effect.
     - Keep timers, startup recovery, return advancement, Home checks, alert work, and status projection private; add no handoff operation, alternate wrapper, direct Driver movement seam, or sibling store writer.
     - _Requirements: 2.3, 2.8, 2.9, 3.4, 3.10-3.12_
+    - Note: `movement_ended` commits `Return_In_Progress` and the one Absolute Return Deadline now; starting the return strategy is the private `_begin_return` hook that task 3.1 fills. `record_guard_stop` accepts `return_in_progress` only until task 4.1 adds the Blocked Return Path and its alert. Guard-to-direction rules are task 4.1. An incomplete session found at startup blocks all propulsion until task 3.1's recovery runs.
 
-  - [ ] 2.3 Implement movement admission and strategy-correct session creation
+  - [x] 2.3 Implement movement admission and strategy-correct session creation
     - In `admit`, require valid local policy/settings, a matching Driver, a compatible return capability, passed semantic validation, and a fresh Battery Reading returned within the fixed `500 milliseconds` response time at or above the active floor.
     - Commit a battery refusal's causal reading before reporting it; for accepted movement, create exactly one action-bound shared Movement Session before propulsion and return the existing session on an idempotent retry.
     - For route-based movement, commit the model-independent zero Departure Point before first propulsion; for self-returning movement, persist no Departure Point or route state.
     - Reject concurrent admission and all first propulsion when any required read or persistence barrier fails.
     - _Requirements: 2.1-2.5_
 
-  - [ ] 2.4 Implement ordered completion and transition persistence barriers
+  - [x] 2.4 Implement ordered completion and transition persistence barriers
     - Make `append_step_completion` accept only the active session, exact next sequence, finite measured linear distance and turn, and registry units; make identical retries idempotent and conflicting sequence reuse invalid.
     - Make `append_state_transition` accept only allowed nonterminal transitions, preserve monotonic state, and treat identical retries idempotently.
     - Return from either operation only after durable commit, freeze later propulsion after a failed required write, and keep all routine battery and guard readings in memory unless they caused refusal or Stop Effect.
     - _Requirements: 2.6-2.9_
 
-  - [ ]* 2.5 Write the property test for admission and one shared session
+  - [x]* 2.5 Write the property test for admission and one shared session
     - **Property 5: Admission creates one strategy-correct shared session before propulsion**
     - Generate battery results at, below, and beyond the fixed `500 milliseconds` response boundary, readiness states, persistence failures, retries, and both strategies; verify refusal ordering, exactly one session, the route-only zero origin, and no propulsion before commit.
     - Run at least 100 generated cases with a fake Driver and effect/write trace.
     - **Validates: Requirements 2.1, 2.2, 2.3, 2.4, 2.5**
 
-  - [ ]* 2.6 Write the property test for minimal ordered operational persistence
+  - [x]* 2.6 Write the property test for minimal ordered operational persistence
     - **Property 6: Operational persistence is minimal and ordered**
     - Generate routine and causal readings, completions, transitions, retries, write failures, and later effects; verify the persistence whitelist and every completion/transition barrier.
     - Run at least 100 generated cases.
     - **Validates: Requirements 2.6, 2.7, 2.8, 2.9**
 
-  - [ ]* 2.7 Add focused contract and atomic-store tests
+  - [x]* 2.7 Add focused contract and atomic-store tests
     - Assert that introspection exposes exactly the six sibling-facing methods and that no separate handoff, direct raw-movement, session-construction, or store-writing API exists.
     - Test atomic snapshot round trips, mode, initialization, corrupt/unknown schema refusal, failed replacement, session and alert idempotency, zero Departure Point serialization, and exclusion of prohibited route and routine-reading fields.
     - _Requirements: 1.12, 2.3-2.9, 3.4, 4.4, 4.12_

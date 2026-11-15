@@ -1,17 +1,34 @@
 """
 return_home.py — Safe Return Home: policy parsing, owner-setting resolution,
-semantic validation key, atomic local store, and safety-state data models.
+semantic validation key, atomic local store, safety-state data models, and the
+one ReturnSupervisor that governs every Agent-Initiated Movement.
 
 Python 3.7-compatible.  Standard library only.
 """
 from __future__ import annotations
 
+import copy
+import datetime
 import hashlib
 import json
 import math
 import os
 import tempfile
-from typing import Any, Dict, List, Optional, Tuple
+import threading
+import time
+import uuid
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from device_driver import (
+    EFFECT_STOP,
+    PURPOSE_MOVEMENT,
+    ROUTE_LINEAR_UNIT,
+    ROUTE_TURN_UNIT,
+    DeviceDriver,
+    stop_effect,
+    unavailable,
+    validate_effect,
+)
 
 # ===========================================================================
 # Section 1: Immutable value objects for parsed registry policy
@@ -1227,3 +1244,646 @@ def store_path_from_config(config_path: str) -> str:
     """
     config_dir = os.path.dirname(config_path)
     return os.path.join(config_dir, "return-home.json")
+
+
+# ===========================================================================
+# Section 11: ReturnSupervisor
+# ===========================================================================
+#
+# The one authority over Agent-Initiated Movement for one Body. Sibling
+# movement capabilities use exactly six public operations: admit,
+# authorize_effect, append_step_completion, append_state_transition,
+# record_guard_stop, and movement_ended. Everything else is private.
+#
+# The store holds the only authoritative copy of the Movement Session. Each
+# change is made on a deep copy and committed with LocalStore.save; memory
+# follows the store only after the write succeeds. The one exception is the
+# in-memory propulsion block, which is set before a stop so nothing can move
+# between detecting a fault and stopping.
+
+PHASE_ADMITTED = "admitted"
+PHASE_MOVING = "moving"
+PHASE_RETURN_IN_PROGRESS = "return_in_progress"
+PHASE_RETURNED = "returned"
+PHASE_ALERTED = "alerted"
+TERMINAL_PHASES = (PHASE_RETURNED, PHASE_ALERTED)
+
+# Nonterminal changes a sibling may append. Entering return goes through
+# movement_ended or a guard stop; terminal phases are internal.
+_SIBLING_TRANSITIONS = {PHASE_ADMITTED: (PHASE_MOVING,)}
+
+_KEEP_REFUSALS = 20
+_KEEP_TERMINAL_SUMMARIES = 10
+
+GuardCheck = Callable[[], Dict[str, Any]]
+
+
+class AdmissionRefused(Exception):
+    """Movement was refused. ``record`` is the committed refusal."""
+
+    def __init__(self, reason: str, record: Optional[Dict[str, Any]] = None) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.record = record
+
+
+class ReturnSupervisor(object):
+    """
+    Parameters
+    ----------
+    body_id:
+        The Body this supervisor governs.
+    snapshot:
+        The active PolicySnapshot (parsed policy, owner settings, validation).
+    store:
+        A loaded LocalStore.
+    driver:
+        The model's DeviceDriver. Only this supervisor calls its effects.
+    wall_clock:
+        Returns the current UTC time as POSIX seconds (``time.time``).
+    monotonic:
+        Returns monotonic seconds for response-time checks (``time.monotonic``).
+    new_id:
+        Returns a fresh unique identifier.
+    """
+
+    def __init__(
+        self,
+        body_id: str,
+        snapshot: PolicySnapshot,
+        store: LocalStore,
+        driver: DeviceDriver,
+        wall_clock: Callable[[], float] = time.time,
+        monotonic: Callable[[], float] = time.monotonic,
+        new_id: Callable[[], str] = lambda: str(uuid.uuid4()),
+    ) -> None:
+        if store.get_state() is None:
+            raise ValueError("load the store before constructing the supervisor")
+        self._body_id = body_id
+        self._snapshot = snapshot
+        self._store = store
+        self._driver = driver
+        self._wall_clock = wall_clock
+        self._monotonic = monotonic
+        self._new_id = new_id
+        self._lock = threading.RLock()
+        # In-memory propulsion block: set before a stop, cleared only when the
+        # write that was missing commits. Never persisted.
+        self._propulsion_blocked_reason = None  # type: Optional[str]
+        # Set after a movement propulsion effect; cleared when its Step
+        # Completion commits. One propulsion effect per bounded step.
+        self._awaiting_completion = False
+        active = store.get_state().get("activeSession")
+        if active is not None:
+            if not _session_shape_ok(active):
+                # Never replace corrupt state with defaults: block and allow only Safe Stop.
+                self._propulsion_blocked_reason = "the saved Movement Session is malformed"
+            elif active.get("phase") not in TERMINAL_PHASES:
+                # An incomplete session from before a restart. Recovery (Safe Stop,
+                # then resume return) belongs to the internal restart path; until
+                # it runs nothing may move.
+                self._propulsion_blocked_reason = "an incomplete Movement Session awaits recovery"
+
+    # ------------------------------------------------------------------
+    # 1. admit
+    # ------------------------------------------------------------------
+
+    def admit(
+        self,
+        action_context: Dict[str, Any],
+        movement_method: str,
+        return_method: str,
+    ) -> str:
+        """Admit movement and return the sole committed Movement Session ID."""
+        action_id = _require_text(action_context, "actionId")
+        with self._lock:
+            state = self._state()
+            active = state.get("activeSession")
+            if active is not None and active.get("phase") not in TERMINAL_PHASES:
+                if active.get("actionId") == action_id and _session_shape_ok(active):
+                    return active["sessionId"]
+                raise AdmissionRefused("another Movement Session is active for this Body")
+            for refusal in state.get("refusals", []):
+                if refusal.get("actionId") == action_id:
+                    raise AdmissionRefused(refusal["reason"], refusal)
+            if self._propulsion_blocked_reason is not None:
+                raise AdmissionRefused(self._propulsion_blocked_reason)
+
+            return_def = self._check_readiness(movement_method, return_method)
+
+            reading, elapsed = self._read_battery()
+            problem = self._battery_problem(reading, elapsed)
+            if problem is not None:
+                record = {
+                    "actionId": action_id,
+                    "reason": problem,
+                    "reading": _causal_reading(reading, elapsed),
+                    "recordedAt": self._now_iso(),
+                }
+                new_state = copy.deepcopy(state)
+                refusals = list(new_state.get("refusals", []))
+                refusals.append(record)
+                new_state["refusals"] = refusals[-_KEEP_REFUSALS:]
+                # The causal reading commits before the refusal is reported.
+                self._store.save(new_state)
+                raise AdmissionRefused(problem, record)
+
+            now = self._now_iso()
+            session = {
+                "sessionId": self._new_id(),
+                "actionId": action_id,
+                "bodyId": self._body_id,
+                "movementMethod": movement_method,
+                "returnMethod": return_method,
+                "returnKind": return_def["kind"],
+                "policyRevision": self._snapshot.parsed_policy.device_model_id,
+                "validationKey": self._snapshot.validation_key,
+                "phase": PHASE_ADMITTED,
+                "transitions": [{"phase": PHASE_ADMITTED, "reason": "admitted", "occurredAt": now}],
+                "departurePoint": None,
+                "stepCompletions": [],
+                "causalReadings": [],
+                "returnReason": None,
+                "firstReturnAt": None,
+                "absoluteReturnDeadline": None,
+                "homeContact": None,
+                "alertId": None,
+            }
+            if return_def["kind"] == "route_based":
+                session["departurePoint"] = DeparturePoint(
+                    established_at=now,
+                    linear_distance=MeasuredValue(0, ROUTE_LINEAR_UNIT),
+                    turn=MeasuredValue(0, ROUTE_TURN_UNIT),
+                ).to_dict()
+            new_state = copy.deepcopy(state)
+            if active is not None:
+                summaries = list(new_state.get("terminalSummaries", []))
+                summaries.append(_terminal_summary(active))
+                new_state["terminalSummaries"] = summaries[-_KEEP_TERMINAL_SUMMARIES:]
+            new_state["activeSession"] = session
+            self._store.save(new_state)
+            self._awaiting_completion = False
+            return session["sessionId"]
+
+    # ------------------------------------------------------------------
+    # 2. authorize_effect
+    # ------------------------------------------------------------------
+
+    def authorize_effect(
+        self,
+        movement_session_id: str,
+        effect: Dict[str, Any],
+        guard_check: Optional[GuardCheck] = None,
+    ) -> Dict[str, Any]:
+        """Validate and perform one Driver effect under the movement lock."""
+        checked = validate_effect(effect)
+        with self._lock:
+            if checked["kind"] == EFFECT_STOP:
+                # A Stop Effect needs no permissive guard and is always available.
+                return self._perform(checked)
+
+            session = self._active_session()
+            refusal = self._propulsion_refusal(session, movement_session_id, checked)
+            if refusal is not None:
+                return {"performed": False, "refused": refusal}
+
+            if guard_check is not None:
+                # Directly before the effect, under the lock, with nothing in between.
+                try:
+                    reading = guard_check()
+                except Exception as exc:  # noqa: BLE001 - any failure is a failed guard
+                    reading = {"available": False, "valid": False, "safe": False,
+                               "reason": "guard check raised %s" % type(exc).__name__}
+                if not _guard_is_safe(reading, checked["direction"]):
+                    stop = self._stop_then_record_guard(
+                        session, reading, PHASE_RETURN_IN_PROGRESS, "the immediate guard check failed")
+                    return {"performed": False, "refused": "the immediate guard check failed",
+                            "stop": stop}
+
+            response = self._perform(checked)
+            if checked["purpose"] == PURPOSE_MOVEMENT and response.get("performed"):
+                self._awaiting_completion = True
+            return response
+
+    # ------------------------------------------------------------------
+    # 3. append_step_completion
+    # ------------------------------------------------------------------
+
+    def append_step_completion(
+        self,
+        movement_session_id: str,
+        completion: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Durably append one ordered measured Step Completion."""
+        with self._lock:
+            session = self._require_session(movement_session_id)
+            if session["phase"] not in (PHASE_ADMITTED, PHASE_MOVING, PHASE_RETURN_IN_PROGRESS):
+                raise ValueError("this Movement Session no longer accepts Step Completions")
+            entry = _checked_completion(completion)
+            existing = session["stepCompletions"]
+            index = entry["sequence"] - 1
+            if index < len(existing):
+                if _same_completion(existing[index], entry):
+                    return dict(existing[index])  # identical retry
+                raise ValueError("sequence %d already has a different completion" % entry["sequence"])
+            if index != len(existing):
+                raise ValueError("the next Step Completion is sequence %d" % (len(existing) + 1))
+            entry["completedAt"] = completion.get("completedAt") or self._now_iso()
+            self._commit_session(session, lambda s: s["stepCompletions"].append(entry))
+            self._awaiting_completion = False
+            return dict(entry)
+
+    # ------------------------------------------------------------------
+    # 4. append_state_transition
+    # ------------------------------------------------------------------
+
+    def append_state_transition(
+        self,
+        movement_session_id: str,
+        transition: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Durably append an allowed nonterminal shared-session transition."""
+        target = _require_text(transition, "phase")
+        reason = _require_text(transition, "reason")
+        with self._lock:
+            session = self._require_session(movement_session_id)
+            last = session["transitions"][-1]
+            if last["phase"] == target and last["reason"] == reason:
+                return dict(last)  # identical retry
+            if target not in _SIBLING_TRANSITIONS.get(session["phase"], ()):
+                raise ValueError("%s cannot follow %s" % (target, session["phase"]))
+            entry = {"phase": target, "reason": reason, "occurredAt": self._now_iso()}
+
+            def apply(s: Dict[str, Any]) -> None:
+                s["transitions"].append(entry)
+                s["phase"] = target
+
+            self._commit_session(session, apply)
+            return dict(entry)
+
+    # ------------------------------------------------------------------
+    # 5. record_guard_stop
+    # ------------------------------------------------------------------
+
+    def record_guard_stop(
+        self,
+        movement_session_id: str,
+        guard_reading: Dict[str, Any],
+        resulting_phase: str,
+    ) -> Dict[str, Any]:
+        """Stop first, then durably record the causal guard and transition."""
+        if not isinstance(guard_reading, dict):
+            raise ValueError("a guard reading must be a dict")
+        if resulting_phase != PHASE_RETURN_IN_PROGRESS:
+            # A Blocked Return Path also creates the session's one alert; that
+            # path is added with alert creation (task 4.1).
+            raise ValueError("a guard stop currently results in %s only" % PHASE_RETURN_IN_PROGRESS)
+        with self._lock:
+            session = self._require_session(movement_session_id)
+            for causal in session["causalReadings"]:
+                if causal.get("kind") == "guard" and causal.get("reading") == guard_reading:
+                    return {"stopped": causal.get("stopped"), "phase": session["phase"],
+                            "repeated": True}
+            return self._stop_then_record_guard(session, guard_reading, resulting_phase,
+                                                "a guard stopped movement")
+
+    # ------------------------------------------------------------------
+    # 6. movement_ended
+    # ------------------------------------------------------------------
+
+    def movement_ended(
+        self,
+        movement_session_id: str,
+        reason: str,
+    ) -> Dict[str, Any]:
+        """Durably enter return for the shared session and begin return processing."""
+        if not isinstance(reason, str) or not reason:
+            raise ValueError("movement_ended needs a reason")
+        with self._lock:
+            session = self._require_session(movement_session_id)
+            if session["phase"] in (PHASE_ADMITTED, PHASE_MOVING):
+                self._commit_session(session, lambda s: self._enter_return(s, reason))
+                session = self._active_session()
+            self._begin_return()
+            return _return_state(session)
+
+    # ------------------------------------------------------------------
+    # Private: state, readiness, effects, commits
+    # ------------------------------------------------------------------
+
+    def _state(self) -> Dict[str, Any]:
+        state = self._store.get_state()
+        assert state is not None
+        return state
+
+    def _active_session(self) -> Optional[Dict[str, Any]]:
+        session = self._state().get("activeSession")
+        return session if session is not None and _session_shape_ok(session) else None
+
+    def _require_session(self, movement_session_id: str) -> Dict[str, Any]:
+        session = self._active_session()
+        if session is None or session["sessionId"] != movement_session_id:
+            raise ValueError("that is not the active Movement Session")
+        return session
+
+    def _check_readiness(self, movement_method: str, return_method: str) -> Dict[str, Any]:
+        policy = self._snapshot.parsed_policy
+        if not self._snapshot.is_ready():
+            raise AdmissionRefused("movement validation has not passed for the active policy")
+        if movement_method not in policy.movement_methods:
+            raise AdmissionRefused("the registry declares no movement method %r" % movement_method)
+        return_def = None
+        for candidate in policy.return_methods:
+            if candidate.get("id") == return_method:
+                return_def = candidate
+        if return_def is None:
+            raise AdmissionRefused("the registry declares no return method %r" % return_method)
+        if movement_method not in return_def.get("compatibleMovementMethods", ()):
+            raise AdmissionRefused("%r cannot return from %r" % (return_method, movement_method))
+        if return_def.get("kind") not in ("route_based", "self_returning"):
+            raise AdmissionRefused("the return method has no known kind")
+        try:
+            manifest = self._driver.manifest()
+        except Exception:  # noqa: BLE001 - an unreadable manifest is not a matching Driver
+            manifest = {}
+        if (
+            not isinstance(manifest, dict)
+            or manifest.get("deviceModelId") != policy.device_model_id
+            or movement_method not in manifest.get("movementMethods", ())
+            or return_method not in manifest.get("returnMethods", ())
+        ):
+            raise AdmissionRefused("the Driver does not match this device model and methods")
+        return return_def
+
+    def _read_battery(self) -> Tuple[Dict[str, Any], float]:
+        policy = self._snapshot.parsed_policy
+        limit = _value_seconds(policy, policy.battery["responseTimeValue"])
+        started = self._monotonic()
+        try:
+            reading = self._driver.read_battery(dict(policy.battery), limit)
+        except Exception as exc:  # noqa: BLE001 - a failed read is an unavailable reading
+            reading = unavailable("battery read raised %s" % type(exc).__name__)
+        elapsed = self._monotonic() - started
+        if not isinstance(reading, dict):
+            reading = unavailable("the battery read returned no reading")
+        return reading, elapsed
+
+    def _battery_problem(self, reading: Dict[str, Any], elapsed: float) -> Optional[str]:
+        policy = self._snapshot.parsed_policy
+        if elapsed > _value_seconds(policy, policy.battery["responseTimeValue"]):
+            return "the battery reading was late"
+        if reading.get("available") is not True:
+            return "the battery reading was unavailable"
+        percent = reading.get("percent")
+        if (reading.get("valid") is not True or isinstance(percent, bool)
+                or not isinstance(percent, (int, float)) or not math.isfinite(percent)):
+            return "the battery reading was invalid"
+        floor = self._snapshot.owner_settings.values.get(policy.battery["floorValue"])
+        if floor is None or percent < floor:
+            return "the battery is below the floor"
+        return None
+
+    def _propulsion_refusal(
+        self,
+        session: Optional[Dict[str, Any]],
+        movement_session_id: str,
+        effect: Dict[str, Any],
+    ) -> Optional[str]:
+        if self._propulsion_blocked_reason is not None:
+            return self._propulsion_blocked_reason
+        if not self._snapshot.is_ready():
+            return "movement validation has not passed for the active policy"
+        if session is None or session["sessionId"] != movement_session_id:
+            return "that is not the active Movement Session"
+        phase = session["phase"]
+        if phase in TERMINAL_PHASES:
+            return "this Movement Session has ended"
+        if effect["purpose"] == PURPOSE_MOVEMENT:
+            if phase == PHASE_RETURN_IN_PROGRESS:
+                return "only return movement is allowed while returning"
+            if self._awaiting_completion:
+                return "the previous step's completion has not been saved"
+        elif phase != PHASE_RETURN_IN_PROGRESS:
+            return "return movement is allowed only while returning"
+        return None
+
+    def _perform(self, effect: Dict[str, Any]) -> Dict[str, Any]:
+        try:
+            response = self._driver.perform_effect(effect)
+        except Exception as exc:  # noqa: BLE001 - report the failure as a fact
+            response = {"performed": False, "error": type(exc).__name__}
+        if not isinstance(response, dict):
+            response = {"performed": False, "error": "no response"}
+        return response
+
+    def _stop_then_record_guard(
+        self,
+        session: Optional[Dict[str, Any]],
+        reading: Dict[str, Any],
+        resulting_phase: str,
+        why: str,
+    ) -> Dict[str, Any]:
+        # 1. Block propulsion in memory. 2. Stop is the next Movement Effect.
+        # 3. Only then commit the causal reading and transition.
+        self._propulsion_blocked_reason = why
+        stop = self._perform(stop_effect(why))
+        if session is None:
+            return {"stopped": bool(stop.get("stopped", stop.get("performed"))), "phase": None}
+        causal = {
+            "kind": "guard",
+            "reading": copy.deepcopy(reading),
+            "stopped": bool(stop.get("stopped", stop.get("performed"))),
+            "resultingPhase": resulting_phase,
+            "recordedAt": self._now_iso(),
+        }
+
+        def apply(s: Dict[str, Any]) -> None:
+            s["causalReadings"].append(causal)
+            if s["phase"] in (PHASE_ADMITTED, PHASE_MOVING):
+                self._enter_return(s, "guard_stop")
+
+        # A failed write leaves propulsion blocked; the stop has already happened.
+        self._commit_session(session, apply, stop_on_failure=False)
+        # The causal record is durable. Outward movement stays ended; return
+        # movement may proceed under its own guards.
+        self._propulsion_blocked_reason = None
+        self._awaiting_completion = False
+        return {"stopped": causal["stopped"], "phase": self._active_session()["phase"]}
+
+    def _enter_return(self, session: Dict[str, Any], reason: str) -> None:
+        """Mutates a session copy into Return_In_Progress with its one deadline."""
+        if session["phase"] in (PHASE_RETURN_IN_PROGRESS,) + TERMINAL_PHASES:
+            return
+        policy = self._snapshot.parsed_policy
+        now = self._wall_clock()
+        deadline_seconds = _setting_seconds(self._snapshot, policy.timing["returnDeadlineValue"])
+        session["phase"] = PHASE_RETURN_IN_PROGRESS
+        session["returnReason"] = reason
+        session["firstReturnAt"] = _iso(now)
+        session["absoluteReturnDeadline"] = _iso(now + deadline_seconds)
+        session["transitions"].append(
+            {"phase": PHASE_RETURN_IN_PROGRESS, "reason": reason, "occurredAt": _iso(now)})
+
+    def _begin_return(self) -> None:
+        """Starts or resumes the session's return strategy (task group 3)."""
+        return None
+
+    def _commit_session(
+        self,
+        session: Dict[str, Any],
+        apply: Callable[[Dict[str, Any]], None],
+        stop_on_failure: bool = True,
+    ) -> None:
+        new_state = copy.deepcopy(self._state())
+        target = new_state["activeSession"]
+        if target is None or target.get("sessionId") != session["sessionId"]:
+            raise ValueError("that is not the active Movement Session")
+        apply(target)
+        try:
+            self._store.save(new_state)
+        except Exception:
+            # The previous snapshot stays authoritative. Movement may still be
+            # active, so stop and freeze propulsion until a required write commits.
+            self._propulsion_blocked_reason = "a required safety write failed"
+            if stop_on_failure:
+                self._perform(stop_effect("a required safety write failed"))
+            raise
+        if self._propulsion_blocked_reason == "a required safety write failed":
+            self._propulsion_blocked_reason = None
+
+    def _now_iso(self) -> str:
+        return _iso(self._wall_clock())
+
+
+# ---------------------------------------------------------------------------
+# Supervisor helpers
+# ---------------------------------------------------------------------------
+
+_SESSION_KEYS = (
+    "sessionId", "actionId", "bodyId", "movementMethod", "returnMethod", "returnKind",
+    "phase", "transitions", "stepCompletions", "causalReadings",
+)
+_PHASES = (PHASE_ADMITTED, PHASE_MOVING, PHASE_RETURN_IN_PROGRESS) + TERMINAL_PHASES
+
+
+def _session_shape_ok(session: Any) -> bool:
+    if not isinstance(session, dict):
+        return False
+    if any(key not in session for key in _SESSION_KEYS):
+        return False
+    if session["phase"] not in _PHASES or session["returnKind"] not in ("route_based", "self_returning"):
+        return False
+    if not all(isinstance(session[k], list) for k in ("transitions", "stepCompletions", "causalReadings")):
+        return False
+    if not session["transitions"]:
+        return False
+    if session["returnKind"] == "route_based":
+        point = session.get("departurePoint")
+        if not isinstance(point, dict) or point.get("kind") != "movement_session_zero":
+            return False
+    elif session.get("departurePoint") is not None:
+        return False
+    return True
+
+
+def _require_text(source: Any, key: str) -> str:
+    if not isinstance(source, dict):
+        raise ValueError("expected a dict with %r" % key)
+    value = source.get(key)
+    if not isinstance(value, str) or not value:
+        raise ValueError("%r must be a non-empty string" % key)
+    return value
+
+
+def _measured(raw: Any, unit: str, label: str) -> Dict[str, Any]:
+    if not isinstance(raw, dict) or set(raw.keys()) != {"value", "unit"}:
+        raise ValueError("%s must be exactly {value, unit}" % label)
+    value = raw["value"]
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError("%s must be a finite number" % label)
+    if raw["unit"] != unit:
+        raise ValueError("%s must be in %s" % (label, unit))
+    return {"value": value, "unit": unit}
+
+
+def _checked_completion(completion: Any) -> Dict[str, Any]:
+    if not isinstance(completion, dict):
+        raise ValueError("a Step Completion must be a dict")
+    allowed = {"sequence", "linearDistance", "turn", "completedAt"}
+    extra = set(completion.keys()) - allowed
+    if extra:
+        # No raw encoder value, sampled pose, waypoint, or model counter is stored.
+        raise ValueError("a Step Completion carries only sequence, measured distance and turn (got %s)"
+                         % sorted(extra))
+    sequence = completion.get("sequence")
+    if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1:
+        raise ValueError("sequence must be a positive integer")
+    return {
+        "sequence": sequence,
+        "linearDistance": _measured(completion.get("linearDistance"), ROUTE_LINEAR_UNIT, "linearDistance"),
+        "turn": _measured(completion.get("turn"), ROUTE_TURN_UNIT, "turn"),
+    }
+
+
+def _same_completion(saved: Dict[str, Any], entry: Dict[str, Any]) -> bool:
+    return (saved.get("sequence") == entry["sequence"]
+            and saved.get("linearDistance") == entry["linearDistance"]
+            and saved.get("turn") == entry["turn"])
+
+
+def _guard_is_safe(reading: Any, direction: str) -> bool:
+    return (isinstance(reading, dict)
+            and reading.get("available") is True
+            and reading.get("valid") is True
+            and reading.get("safe") is True
+            and reading.get("direction", direction) == direction)
+
+
+def _causal_reading(reading: Dict[str, Any], elapsed: float) -> Dict[str, Any]:
+    kept = {k: reading.get(k) for k in ("available", "valid", "percent", "reason") if k in reading}
+    kept["responseSeconds"] = round(elapsed, 4)
+    return kept
+
+
+def _value_seconds(policy: ParsedPolicy, name: str) -> float:
+    rv = policy.values[name]
+    seconds = _to_seconds(rv.model_default, rv.unit)
+    if seconds is None:
+        raise ValueError("%s is not a time value" % name)
+    return seconds
+
+
+def _setting_seconds(snapshot: PolicySnapshot, name: str) -> float:
+    rv = snapshot.parsed_policy.values[name]
+    active = snapshot.owner_settings.values.get(name, rv.model_default)
+    seconds = _to_seconds(active, rv.unit)
+    if seconds is None:
+        raise ValueError("%s is not a time value" % name)
+    return seconds
+
+
+def _iso(posix_seconds: float) -> str:
+    moment = datetime.datetime.fromtimestamp(posix_seconds, tz=datetime.timezone.utc)
+    return moment.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _terminal_summary(session: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "sessionId": session.get("sessionId"),
+        "actionId": session.get("actionId"),
+        "phase": session.get("phase"),
+        "returnReason": session.get("returnReason"),
+        "alertId": session.get("alertId"),
+    }
+
+
+def _return_state(session: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "sessionId": session["sessionId"],
+        "phase": session["phase"],
+        "returnReason": session.get("returnReason"),
+        "firstReturnAt": session.get("firstReturnAt"),
+        "absoluteReturnDeadline": session.get("absoluteReturnDeadline"),
+        # Return state is factual: it never claims Home contact.
+        "atHome": session["phase"] == PHASE_RETURNED,
+    }
