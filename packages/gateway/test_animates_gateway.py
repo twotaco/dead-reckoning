@@ -567,5 +567,74 @@ class TestLoginCommand(unittest.TestCase):
                 gw.CONFIG_DIR = orig_config_dir
 
 
+class TestMotionSubscription(unittest.TestCase):
+    """A motion subscription is always given back, and a failure names its step."""
+
+    SUBSCRIBED = (
+        '<e xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2" xmlns:wsa="http://www.w3.org/2005/08/addressing">'
+        "<wsnt:SubscriptionReference><wsa:Address>http://cam/sub/1</wsa:Address></wsnt:SubscriptionReference>"
+        "<wsnt:CurrentTime>2026-11-15T04:00:00Z</wsnt:CurrentTime>"
+        "<wsnt:TerminationTime>2026-11-15T04:02:00Z</wsnt:TerminationTime></e>"
+    )
+
+    def _driver(self) -> gw.RtspOnvifDriver:
+        device = {"id": "d", "features": {}, "connectionFields": {}, "settings": {}}
+        login = {"address": "1.2.3.4", "username": "u", "password": "p", "eventPort": 2020}
+        driver = gw.RtspOnvifDriver(device, login, {}, lambda *a, **k: None)
+        driver._get_clock_offset = lambda: 0.0
+        return driver
+
+    def _camera(self, fail_on: str):
+        calls = []
+
+        def soap(url, body, *args, **kwargs):
+            calls.append(body)
+            if fail_on in body:
+                raise ConnectionError("Remote end closed connection without response")
+            if "GetCapabilities" in body:
+                return ET.fromstring("<e><Events><XAddr>http://cam/events</XAddr></Events></e>")
+            if "CreatePullPointSubscription" in body:
+                return ET.fromstring(self.SUBSCRIBED)
+            return ET.fromstring("<e/>")
+
+        return soap, calls
+
+    def test_unsubscribes_when_pulling_fails(self):
+        driver = self._driver()
+        soap, calls = self._camera(fail_on="PullMessages")
+        with unittest.mock.patch.object(gw, "_soap_post", soap):
+            with self.assertRaises(ConnectionError):
+                driver._run_subscription()
+        self.assertTrue(any("Unsubscribe" in body for body in calls))
+        self.assertEqual(driver._motion_step, "waiting for motion events")
+
+    def test_asks_for_a_short_subscription(self):
+        driver = self._driver()
+        soap, calls = self._camera(fail_on="PullMessages")
+        with unittest.mock.patch.object(gw, "_soap_post", soap):
+            with self.assertRaises(ConnectionError):
+                driver._run_subscription()
+        create = next(body for body in calls if "CreatePullPointSubscription" in body)
+        self.assertIn(gw.SUBSCRIPTION_LIFETIME, create)
+        self.assertEqual(gw.SUBSCRIPTION_LIFETIME, "PT2M")
+
+    def test_names_the_step_when_subscribing_fails(self):
+        driver = self._driver()
+        soap, calls = self._camera(fail_on="CreatePullPointSubscription")
+        logged = []
+        driver._stop_event.wait = lambda delay: driver._stop_event.set()
+        with unittest.mock.patch.object(gw, "_soap_post", soap), \
+             unittest.mock.patch.object(gw, "log", logged.append):
+            driver._motion_loop()
+        self.assertTrue(logged[0].startswith("Motion listener failed while subscribing to motion events:"), logged)
+        self.assertFalse(any("Unsubscribe" in body for body in calls))
+
+    def test_renews_by_the_cameras_clock(self):
+        """A camera clock hours off still renews 45 s before its 2-minute lifetime ends."""
+        root = ET.fromstring(self.SUBSCRIBED)
+        self.assertEqual(gw.renew_deadline(root, now=1000.0), 1075.0)
+        self.assertEqual(gw.renew_deadline(ET.fromstring("<e/>"), now=1000.0), 1075.0)
+
+
 if __name__ == "__main__":
     unittest.main()

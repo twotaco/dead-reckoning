@@ -35,7 +35,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 DEVICE_LOOP_SECONDS = 300
 
 CONFIG_DIR = os.path.expanduser(os.environ.get("ANIMATES_GATEWAY_DIR", "~/.animates-gateway"))
@@ -295,6 +295,29 @@ def parse_motion_reports(root: ET.Element) -> list[bool]:
     return results
 
 
+#: How long a motion subscription lives without renewal. Short, so one a crash
+#: or a kill leaves behind frees the camera's slot within minutes.
+SUBSCRIPTION_LIFETIME = "PT2M"
+SUBSCRIPTION_SECONDS = 120
+#: Renew this long before a subscription would end.
+RENEW_MARGIN_SECONDS = 45
+
+
+def renew_deadline(root: ET.Element, now: float | None = None) -> float:
+    """When to renew, on this computer's clock, from a subscribe or renew reply.
+
+    Measured as the camera's own TerminationTime minus its CurrentTime, so a camera
+    whose clock is off still gets renewed in time.
+    """
+    now = time.time() if now is None else now
+    lifetime = float(SUBSCRIPTION_SECONDS)
+    term_el = _find_local(root, "TerminationTime")
+    current_el = _find_local(root, "CurrentTime")
+    if term_el is not None and term_el.text and current_el is not None and current_el.text:
+        lifetime = _parse_iso_ts(term_el.text) - _parse_iso_ts(current_el.text)
+    return now + max(lifetime - RENEW_MARGIN_SECONDS, 10.0)
+
+
 def _parse_iso_ts(s: str) -> float:
     s = s.rstrip("Z").split(".")[0]
     try:
@@ -430,6 +453,7 @@ class RtspOnvifDriver:
     def _motion_loop(self) -> None:
         delay = 5
         while not self._stop_event.is_set():
+            self._motion_step = "starting"
             try:
                 self._run_subscription()
                 delay = 5
@@ -437,16 +461,18 @@ class RtspOnvifDriver:
                 msg = redact(str(error))[:200]
                 self._check_status["motion"] = (False, msg)
                 if not self._stop_event.is_set():
-                    log(f"Motion listener failed: {msg}. Retrying in {delay}s.")
+                    log(f"Motion listener failed while {self._motion_step}: {msg}. Retrying in {delay}s.")
                     self._stop_event.wait(delay)
                     delay = min(delay * 2, 300)
 
     def _run_subscription(self) -> None:
+        self._motion_step = "reading the camera's clock"
         offset = self._get_clock_offset()
         u = str(self._login_val("username", ""))
         p = str(self._login_val("password", ""))
 
         # GetCapabilities → event service XAddr
+        self._motion_step = "finding the event service"
         try:
             root = _soap_post(self._device_url(),
                 "<tds:GetCapabilities><tds:Category>Events</tds:Category></tds:GetCapabilities>",
@@ -466,11 +492,13 @@ class RtspOnvifDriver:
             port = self._login_val("eventPort", 80)
             event_url = f"http://{addr}:{port}/onvif/events"
 
-        # CreatePullPointSubscription
+        # CreatePullPointSubscription. A camera holds only a few at once, so ask
+        # for a short one: one left behind by a crash or a kill clears quickly.
+        self._motion_step = "subscribing to motion events"
         try:
             root = _soap_post(event_url,
                 "<tev:CreatePullPointSubscription>"
-                "<tev:InitialTerminationTime>PT10M</tev:InitialTerminationTime>"
+                f"<tev:InitialTerminationTime>{SUBSCRIPTION_LIFETIME}</tev:InitialTerminationTime>"
                 "</tev:CreatePullPointSubscription>",
                 u, p, offset)
         except urllib.error.HTTPError as error:
@@ -485,47 +513,46 @@ class RtspOnvifDriver:
                 sub_url = addr_el.text
         if not sub_url:
             raise RuntimeError("No subscription address in CreatePullPointSubscription response.")
-        term_el = _find_local(root, "TerminationTime")
-        termination_ts = _parse_iso_ts(term_el.text) if term_el is not None and term_el.text else time.time() + 600
 
-        self._check_status["motion"] = (True, "Event subscription is open.")
-        gap = int(self._settings.get("episodeGapSeconds", 60))
-        episodes = Episodes(gap)
+        # From here on the camera holds a subscription for us: always give it back,
+        # however this ends, or retries fill the camera's few slots and lock us out.
+        try:
+            renew_at = renew_deadline(root)
+            self._check_status["motion"] = (True, "Event subscription is open.")
+            gap = int(self._settings.get("episodeGapSeconds", 60))
+            episodes = Episodes(gap)
 
-        while not self._stop_event.is_set():
-            if time.time() > termination_ts - 120:
+            while not self._stop_event.is_set():
+                if time.time() >= renew_at:
+                    self._motion_step = "renewing the subscription"
+                    root = _soap_post(sub_url,
+                        f"<wsnt:Renew><wsnt:TerminationTime>{SUBSCRIPTION_LIFETIME}</wsnt:TerminationTime></wsnt:Renew>",
+                        u, p, offset)
+                    renew_at = renew_deadline(root)
+
+                self._motion_step = "waiting for motion events"
                 try:
                     root = _soap_post(sub_url,
-                        "<wsnt:Renew><wsnt:TerminationTime>PT10M</wsnt:TerminationTime></wsnt:Renew>",
-                        u, p, offset)
-                    term_el = _find_local(root, "TerminationTime")
-                    if term_el is not None and term_el.text:
-                        termination_ts = _parse_iso_ts(term_el.text)
-                except Exception as error:
-                    raise RuntimeError(f"Renew failed: {error}") from error
+                        "<tev:PullMessages>"
+                        "<tev:Timeout>PT20S</tev:Timeout>"
+                        "<tev:MessageLimit>10</tev:MessageLimit>"
+                        "</tev:PullMessages>",
+                        u, p, offset, timeout=25)
+                except urllib.error.HTTPError as error:
+                    if error.code == 401:
+                        raise RuntimeError("The camera refused the login.") from error
+                    raise
 
+                for is_motion in parse_motion_reports(root):
+                    if episodes.report(is_motion) == "start":
+                        self._on_motion_start()
+
+                episodes.check_timeout()
+        finally:
             try:
-                root = _soap_post(sub_url,
-                    "<tev:PullMessages>"
-                    "<tev:Timeout>PT20S</tev:Timeout>"
-                    "<tev:MessageLimit>10</tev:MessageLimit>"
-                    "</tev:PullMessages>",
-                    u, p, offset, timeout=25)
-            except urllib.error.HTTPError as error:
-                if error.code == 401:
-                    raise RuntimeError("The camera refused the login.") from error
-                raise
-
-            for is_motion in parse_motion_reports(root):
-                if episodes.report(is_motion) == "start":
-                    self._on_motion_start()
-
-            episodes.check_timeout()
-
-        try:
-            _soap_post(sub_url, "<wsnt:Unsubscribe/>", u, p, offset, timeout=10)
-        except Exception:  # noqa: BLE001 - best-effort on stop
-            pass
+                _soap_post(sub_url, "<wsnt:Unsubscribe/>", u, p, offset, timeout=10)
+            except Exception:  # noqa: BLE001 - best effort; a short lifetime covers a miss
+                pass
 
     def _on_motion_start(self) -> None:
         self._last_motion_at = time.time()
