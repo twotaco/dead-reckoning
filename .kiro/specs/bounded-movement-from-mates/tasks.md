@@ -253,10 +253,11 @@ Safe Return Home creates and owns the sole Movement Session and its route-based 
     - _Requirements: 1.8, 3.1, 3.6-3.9, 4.7-4.11, 5.1-5.5_
     - Note: `test_bounded_movement_architecture.py` reads `bounded_movement.py`: only the six supervisor operations, Driver reads only, no supervisor definition or wrapper, nothing from return_home but two phase names and AdmissionRefused, no store, session, return, docking, alert or Open Interface work, standard library only with deferred annotations; and TypeScript normalization stays model-neutral.
 
-- [ ] 9. Final checkpoint - Run the complete automated validation suite
+- [x] 9. Final checkpoint - Run the complete automated validation suite
   - Require `POSTGRES_TEST_DATABASE_URL` to point to a migrated throwaway PostgreSQL database so database tests run; never use production.
   - Run `npm run build`, then `npm run lint`, then `npm test` in that order after all selected implementation and optional test tasks are complete.
   - Report each command's pass/fail result and the number of tests run, explicitly confirming that database tests ran. Ensure all tests pass, ask the user if questions arise.
+  - Note (2026-11-15): on the crew machine, a fresh scratch PostgreSQL with all migrations (story/bounded-movement-g8 at d15ca25, Python 3.9): `npm run build` passed and the full `npm test` with `POSTGRES_TEST_DATABASE_URL` set ran 849 tests, all passed, none skipped, including the cross-stack test that runs the real Python agent; `npm run lint` passed and 263 device-agent tests passed locally. Not yet run on the real Roomba: `animates_agent.py movement-check --arm` with the owner present.
 
 ## Notes
 
