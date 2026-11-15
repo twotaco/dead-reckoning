@@ -639,6 +639,22 @@ class TestMotionSubscription(unittest.TestCase):
         self.assertTrue(logged[0].startswith("Motion listener failed while subscribing to motion events:"), logged)
         self.assertFalse(any("Unsubscribe" in body for body in calls))
 
+    def test_shutdown_gives_back_a_held_subscription(self):
+        """A restart or update stops the gateway mid-wait; the camera's one listener must come back."""
+        driver = self._driver()
+        driver._subscription = ("http://cam/sub/1", "u", "p", 0.0)
+        calls = []
+        gw.RUNNING.clear()
+        gw.RUNNING["d"] = driver
+        with unittest.mock.patch.object(gw, "_soap_post", lambda url, body, *a, **k: calls.append((url, body))):
+            with self.assertRaises(SystemExit):
+                gw.shutdown()
+        self.assertEqual(calls, [("http://cam/sub/1", "<wsnt:Unsubscribe/>")])
+        self.assertTrue(driver._stop_event.is_set())
+        self.assertEqual(gw.RUNNING, {})
+        driver.release()  # a second release sends nothing more
+        self.assertEqual(len(calls), 1)
+
     def test_renews_by_the_cameras_clock(self):
         """A camera clock hours off still renews 45 s before its 2-minute lifetime ends."""
         root = ET.fromstring(self.SUBSCRIBED)

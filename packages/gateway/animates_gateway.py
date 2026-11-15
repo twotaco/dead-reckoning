@@ -25,6 +25,7 @@ import os
 import platform
 import queue
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -35,7 +36,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.1.2"
+VERSION = "0.1.3"
 DEVICE_LOOP_SECONDS = 300
 
 CONFIG_DIR = os.path.expanduser(os.environ.get("ANIMATES_GATEWAY_DIR", "~/.animates-gateway"))
@@ -353,6 +354,9 @@ class RtspOnvifDriver:
         self._settings = settings
         self._report = report  # report(feature, summary, picture=None)
         self._stop_event = threading.Event()
+        # The open motion subscription, so release() can give it back on shutdown.
+        self._subscription: tuple | None = None
+        self._subscription_lock = threading.Lock()
         self._check_status: dict[str, tuple[bool, str]] = {}
         self._last_motion_at: float = 0.0
         self._ffmpeg_warned = False
@@ -518,7 +522,10 @@ class RtspOnvifDriver:
             raise RuntimeError("No subscription address in CreatePullPointSubscription response.")
 
         # From here on the camera holds a subscription for us: always give it back,
-        # however this ends, or retries fill the camera's few slots and lock us out.
+        # however this ends. A camera may serve only one listener at a time, so one
+        # left open blocks every new one until it expires.
+        with self._subscription_lock:
+            self._subscription = (sub_url, u, p, offset)
         try:
             renew_at = renew_deadline(root)
             self._check_status["motion"] = (True, "Event subscription is open.")
@@ -552,10 +559,19 @@ class RtspOnvifDriver:
 
                 episodes.check_timeout()
         finally:
-            try:
-                _soap_post(sub_url, "<wsnt:Unsubscribe/>", u, p, offset, timeout=10)
-            except Exception:  # noqa: BLE001 - best effort; a short lifetime covers a miss
-                pass
+            self.release(timeout=10)
+
+    def release(self, timeout: int = 5) -> None:
+        """Give back the open motion subscription, if any. Safe to call twice or from another thread."""
+        with self._subscription_lock:
+            held, self._subscription = self._subscription, None
+        if held is None:
+            return
+        sub_url, u, p, offset = held
+        try:
+            _soap_post(sub_url, "<wsnt:Unsubscribe/>", u, p, offset, timeout=timeout)
+        except Exception:  # noqa: BLE001 - best effort; a short lifetime covers a miss
+            pass
 
     def _on_motion_start(self) -> None:
         self._last_motion_at = time.time()
@@ -716,8 +732,30 @@ def post_checks(config: dict, device: dict, driver, driver_class) -> None:
         log(f"Couldn't post checks for {device.get('name', device_id)}: {redact(str(error))}")
 
 
+#: device_id -> running Driver instance, so shutdown can release what they hold.
+RUNNING: dict[str, object] = {}
+
+
+def shutdown(signum=None, frame=None) -> None:
+    """Stop every driver and give back what it holds on its device, then exit.
+
+    A restart or an update stops the gateway this way; without it a camera's only
+    motion listener stays taken until it expires.
+    """
+    for driver in list(RUNNING.values()):
+        try:
+            driver.stop()  # type: ignore[union-attr]
+            release = getattr(driver, "release", None)
+            if release is not None:
+                release()
+        except Exception:  # noqa: BLE001
+            pass
+    RUNNING.clear()
+    sys.exit(0)
+
+
 def run_device_loop(config: dict, outbox: Outbox) -> None:
-    running: dict[str, object] = {}  # device_id -> running Driver instance
+    running = RUNNING
 
     while True:
         try:
@@ -737,6 +775,9 @@ def run_device_loop(config: dict, outbox: Outbox) -> None:
             if device_id not in current_ids:
                 try:
                     running[device_id].stop()  # type: ignore[union-attr]
+                    release = getattr(running[device_id], "release", None)
+                    if release is not None:
+                        release()
                 except Exception:  # noqa: BLE001
                     pass
                 del running[device_id]
@@ -805,6 +846,8 @@ def cmd_run() -> int:
     config = load_config()
     outbox = Outbox(config["server"], config["token"])
     threading.Thread(target=outbox.forever, daemon=True).start()
+    signal.signal(signal.SIGTERM, shutdown)
+    signal.signal(signal.SIGINT, shutdown)
     run_device_loop(config, outbox)
     return 0  # never returns normally
 
