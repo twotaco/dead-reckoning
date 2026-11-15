@@ -434,7 +434,9 @@ class TestReturnAndRecovery(unittest.TestCase):
         advance(rig, 121.0)
         rig.trace.clear()
         supervise(rig.sup)
-        self.assertEqual(rig.trace, [("read", "battery"), ("effect", "stop", None)])
+        # Stop, then the one alert commits (task 5.1 replaced the bare halt).
+        self.assertEqual(rig.trace, [("read", "battery"), ("effect", "stop", None), ("write",)])
+        self.assertEqual(rig.session()["phase"], "alerted")
         tick_for(rig, 30)
         self.assertEqual(return_effects(rig.trace), [])
         self.assertFalse(rig.sup.authorize_effect(sid, drive("return"))["performed"])

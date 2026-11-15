@@ -1275,6 +1275,9 @@ TERMINAL_PHASES = (PHASE_RETURNED, PHASE_ALERTED)
 _SIBLING_TRANSITIONS = {PHASE_ADMITTED: (PHASE_MOVING,)}
 
 _KEEP_REFUSALS = 20
+_AWAITING_RECOVERY = "an incomplete Movement Session awaits recovery"
+_MALFORMED_SESSION = "the saved Movement Session is malformed"
+RETURN_ALERT_OBSERVATION = "local.safety.return-alert"
 _KEEP_TERMINAL_SUMMARIES = 10
 
 GuardCheck = Callable[[], Dict[str, Any]]
@@ -1307,6 +1310,9 @@ class ReturnSupervisor(object):
         Returns monotonic seconds for response-time checks (``time.monotonic``).
     new_id:
         Returns a fresh unique identifier.
+    alert_sender:
+        Delivers a Missed Return Alert payload; returns True only when the
+        service acknowledged it. See ``controller_alert_sender``.
     """
 
     def __init__(
@@ -1318,6 +1324,7 @@ class ReturnSupervisor(object):
         wall_clock: Callable[[], float] = time.time,
         monotonic: Callable[[], float] = time.monotonic,
         new_id: Callable[[], str] = lambda: str(uuid.uuid4()),
+        alert_sender: Optional[Callable[[Dict[str, Any]], bool]] = None,
     ) -> None:
         if store.get_state() is None:
             raise ValueError("load the store before constructing the supervisor")
@@ -1328,6 +1335,10 @@ class ReturnSupervisor(object):
         self._wall_clock = wall_clock
         self._monotonic = monotonic
         self._new_id = new_id
+        # Delivers one Missed Return Alert; True only when the service acknowledged it.
+        self._alert_sender = alert_sender
+        # When a delivery result could not be saved, wait this long before resending.
+        self._delivery_floor = {}  # type: Dict[str, float]
         self._lock = threading.RLock()
         # In-memory propulsion block: set before a stop, cleared only when the
         # write that was missing commits. Never persisted.
@@ -1347,12 +1358,12 @@ class ReturnSupervisor(object):
         if active is not None:
             if not _session_shape_ok(active):
                 # Never replace corrupt state with defaults: block and allow only Safe Stop.
-                self._propulsion_blocked_reason = "the saved Movement Session is malformed"
+                self._propulsion_blocked_reason = _MALFORMED_SESSION
             elif active.get("phase") not in TERMINAL_PHASES:
                 # An incomplete session from before a restart. Recovery (Safe Stop,
                 # then resume return) belongs to the internal restart path; until
                 # it runs nothing may move.
-                self._propulsion_blocked_reason = "an incomplete Movement Session awaits recovery"
+                self._propulsion_blocked_reason = _AWAITING_RECOVERY
 
     # ------------------------------------------------------------------
     # 1. admit
@@ -1844,10 +1855,14 @@ class ReturnSupervisor(object):
     def _tick(self) -> None:
         """One supervision pass. Call at least once a second while away from Home."""
         with self._lock:
+            if self._propulsion_blocked_reason in (_AWAITING_RECOVERY, _MALFORMED_SESSION):
+                return  # nothing happens before restart recovery's Safe Stop
+            self._service_alerts()
             session = self._active_session()
             if session is None or session["phase"] in TERMINAL_PHASES:
                 return
-            if self._propulsion_blocked_reason is not None:
+            returning = session["phase"] == PHASE_RETURN_IN_PROGRESS
+            if self._propulsion_blocked_reason is not None and not returning:
                 return
             now = self._monotonic()
             policy = self._snapshot.parsed_policy
@@ -1928,20 +1943,153 @@ class ReturnSupervisor(object):
         session = self._active_session()
         if session is None or session["phase"] != PHASE_RETURN_IN_PROGRESS:
             return
-        if self._propulsion_blocked_reason is not None or self._return_halted_reason is not None:
+        if self._confirm_home(session):
             return
         deadline = _parse_iso(session.get("absoluteReturnDeadline"))
         if deadline is None:
             self._halt_return("the session has no valid return deadline")
             return
         if self._wall_clock() >= deadline:
-            # The missed-return alert for a passed deadline is task 5.1.
-            self._halt_return("the absolute return deadline has passed")
+            self._deadline_alert(session)
+            return
+        if self._propulsion_blocked_reason is not None or self._return_halted_reason is not None:
             return
         if session["returnKind"] == "self_returning":
             self._advance_self_return(session)
         else:
             self._advance_route_return(session)
+
+    def _confirm_home(self, session: Dict[str, Any]) -> bool:
+        """
+        Accepts Home Contact only from fresh, valid Driver evidence that names
+        this Body and Movement Session and uses the registry's method. The
+        evidence and the returned transition commit together.
+        """
+        policy = self._snapshot.parsed_policy
+        # The registry declares no Home-contact timing of its own; the read is
+        # a sensor packet like the battery's, so the battery response time bounds it.
+        limit = _value_seconds(policy, policy.battery["responseTimeValue"])
+        rule = dict(policy.home_contact, bodyId=self._body_id, movementSessionId=session["sessionId"])
+        started = self._monotonic()
+        try:
+            evidence = self._driver.read_home_contact(rule, limit)
+        except Exception:  # noqa: BLE001 - no evidence is not Home
+            return False
+        elapsed = self._monotonic() - started
+        if _home_problem(evidence, policy.home_contact, self._body_id, session["sessionId"], elapsed, limit):
+            return False
+        now = self._now_iso()
+        contact = {
+            "method": policy.home_contact["method"],
+            "confirmedAt": now,
+            "ageSeconds": evidence["ageSeconds"],
+        }
+
+        def apply(s: Dict[str, Any]) -> None:
+            if s["phase"] != PHASE_RETURN_IN_PROGRESS:
+                return
+            s["homeContact"] = contact
+            s["phase"] = PHASE_RETURNED
+            s["transitions"].append({"phase": PHASE_RETURNED, "reason": "home_contact", "occurredAt": now})
+
+        try:
+            self._commit_session(session, apply, stop_on_failure=False)
+        except Exception:  # noqa: BLE001 - a failed commit leaves the session returning
+            return False
+        self._return_halted_reason = None
+        self._propulsion_blocked_reason = None
+        return True
+
+    def _deadline_alert(self, session: Dict[str, Any]) -> None:
+        """At the deadline without Home: stop, then commit the one alert before any signal or delivery."""
+        self._return_halted_reason = "the absolute return deadline has passed"
+        self._perform(stop_effect("the absolute return deadline has passed"))
+        try:
+            self._commit_session(
+                session,
+                lambda s, st: self._raise_alert(s, st, "return_deadline_reached", "deadline_reached"),
+                stop_on_failure=False,
+                with_state=True,
+            )
+        except Exception:  # noqa: BLE001 - retried on the next pass; nothing moves meanwhile
+            pass
+
+    def _service_alerts(self) -> None:
+        for alert in list(self._state().get("pendingAlerts", [])):
+            if isinstance(alert, dict) and isinstance(alert.get("alertId"), str):
+                self._signal_alert(alert)
+                self._deliver_alert(alert)
+
+    def _signal_alert(self, alert: Dict[str, Any]) -> None:
+        """Reserve one repetition durably, then play it. Never more than the cap, across restarts."""
+        policy = self._snapshot.parsed_policy
+        signal = alert.get("localSignal") or {}
+        cap = int(policy.values[policy.local_alert_signal["repetitionCapValue"]].model_default)
+        reserved = signal.get("reservedRepetitions")
+        if not isinstance(reserved, int) or reserved >= min(cap, int(signal.get("cap", cap))):
+            return
+        gap = _value_seconds(policy, policy.local_alert_signal["repetitionGapValue"])
+        last = _parse_iso(signal.get("lastAttemptAt"))
+        now = self._wall_clock()
+        if last is not None and now - last < gap:
+            return
+
+        def reserve(a: Dict[str, Any]) -> None:
+            a["localSignal"]["reservedRepetitions"] = reserved + 1
+            a["localSignal"]["lastAttemptAt"] = _iso(now)
+
+        if not self._commit_alert(alert["alertId"], reserve):
+            return  # unreserved repetitions are never played
+        outputs = [o for o in signal.get("declaredOutputs", []) if o in policy.local_alert_signal["outputs"]]
+        try:
+            self._driver.play_local_alert({"patternId": signal.get("patternId")}, outputs)
+        except Exception:  # noqa: BLE001 - a failed repetition still counts toward the cap
+            pass
+
+    def _deliver_alert(self, alert: Dict[str, Any]) -> None:
+        """Send the same alert until the service's acknowledgment is saved locally."""
+        delivery = alert.get("cloudDelivery") or {}
+        if delivery.get("status") == "acknowledged" or self._alert_sender is None:
+            return
+        now = self._wall_clock()
+        due = _parse_iso(delivery.get("nextAttemptAt"))
+        floor = self._delivery_floor.get(alert["alertId"])
+        if (due is not None and now < due) or (floor is not None and now < floor):
+            return
+        try:
+            acknowledged = self._alert_sender(_alert_payload(alert, self._body_id)) is True
+        except Exception:  # noqa: BLE001 - any failure leaves the alert pending
+            acknowledged = False
+        attempts = int(delivery.get("attempts", 0)) + 1
+        if acknowledged:
+            def mark(a: Dict[str, Any]) -> None:
+                a["cloudDelivery"].update(status="acknowledged", attempts=attempts, acknowledgedAt=_iso(now))
+        else:
+            wait = _delivery_delay(self._snapshot.parsed_policy.cloud_delivery, attempts)
+
+            def mark(a: Dict[str, Any]) -> None:
+                a["cloudDelivery"].update(status="pending", attempts=attempts, nextAttemptAt=_iso(now + wait))
+        if self._commit_alert(alert["alertId"], mark):
+            self._delivery_floor.pop(alert["alertId"], None)
+        else:
+            # Unsaved: stays pending and is redelivered (the service de-duplicates),
+            # but not before the shortest retry delay.
+            self._delivery_floor[alert["alertId"]] = now + _delivery_delay(
+                self._snapshot.parsed_policy.cloud_delivery, 1)
+
+    def _commit_alert(self, alert_id: str, mutate: Callable[[Dict[str, Any]], None]) -> bool:
+        new_state = copy.deepcopy(self._state())
+        for alert in new_state.get("pendingAlerts", []):
+            if alert.get("alertId") == alert_id:
+                mutate(alert)
+                break
+        else:
+            return False
+        try:
+            self._store.save(new_state)
+        except Exception:  # noqa: BLE001
+            return False
+        return True
 
     def _advance_self_return(self, session: Dict[str, Any]) -> None:
         policy = self._snapshot.parsed_policy
@@ -2242,6 +2390,59 @@ def _route_facts_problem(departure_point: Any, completions: Any) -> Optional[str
     return None
 
 
+def _home_problem(
+    evidence: Any,
+    home_rule: Dict[str, Any],
+    body_id: str,
+    session_id: str,
+    elapsed: float,
+    limit: float,
+) -> Optional[str]:
+    if not isinstance(evidence, dict):
+        return "no Home evidence"
+    if elapsed > limit:
+        return "the Home evidence was late"
+    if evidence.get("available") is not True or evidence.get("valid") is not True:
+        return "the Home evidence was unavailable or invalid"
+    if evidence.get("atHome") is not True:
+        return "the evidence does not show Home"
+    if evidence.get("method") != home_rule.get("method"):
+        return "the evidence used another method"
+    if evidence.get("bodyId") != body_id or evidence.get("movementSessionId") != session_id:
+        return "the evidence belongs to another Body or Movement Session"
+    age = evidence.get("ageSeconds")
+    if isinstance(age, bool) or not isinstance(age, (int, float)) or not math.isfinite(age) or not 0 <= age <= limit:
+        return "the Home evidence was stale"
+    return None
+
+
+def _delivery_delay(cloud_delivery: Dict[str, Any], failures: int) -> float:
+    """After failure n: the registry's initial delays in order, then the recurring interval, uncapped."""
+    initial = list(cloud_delivery["initialRetryDelays"])
+    if 1 <= failures <= len(initial):
+        return float(initial[failures - 1])
+    return float(cloud_delivery["recurringRetryInterval"])
+
+
+_ALERT_FACTS = ("alertId", "movementSessionId", "reason", "absoluteReturnDeadline",
+                "returnStatus", "homeStatus", "createdAt")
+
+
+def _alert_payload(alert: Dict[str, Any], body_id: str) -> Dict[str, Any]:
+    """The immutable facts only, so every retry carries identical contents."""
+    fact = {k: alert.get(k) for k in _ALERT_FACTS}
+    fact["bodyId"] = body_id
+    fact["summary"] = ("Missed return: the path home was blocked."
+                       if alert.get("reason") == "blocked_return_path"
+                       else "Missed return: not home by the deadline.")
+    return {
+        "key": alert["alertId"],
+        "observationType": RETURN_ALERT_OBSERVATION,
+        "at": alert.get("createdAt"),
+        "fact": fact,
+    }
+
+
 def _terminal_summary(session: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "sessionId": session.get("sessionId"),
@@ -2281,3 +2482,16 @@ def supervise(supervisor: ReturnSupervisor) -> None:
 def recover_after_restart(supervisor: ReturnSupervisor) -> Dict[str, Any]:
     """Run once at startup, before anything else may move."""
     return supervisor._recover()  # noqa: SLF001
+
+
+def controller_alert_sender(post: Callable[[str, Dict[str, Any]], Any]) -> Callable[[Dict[str, Any]], bool]:
+    """
+    Builds the alert sender from the agent's authenticated POST helper. It
+    posts straight to the controller Observation endpoint, never through the
+    agent's droppable telemetry queue; the alert ID is the idempotency key.
+    """
+    def send(payload: Dict[str, Any]) -> bool:
+        post("/api/controller/observations", payload)
+        return True  # any error, refusal, or timeout raises and leaves the alert pending
+
+    return send
