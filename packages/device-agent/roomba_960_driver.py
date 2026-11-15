@@ -455,7 +455,9 @@ class Roomba960Driver(DeviceDriver):
 # Supervised validation (task 6.5)
 # ---------------------------------------------------------------------------
 
-ARMED_MODES = ("stop", "step", "return", "alert")
+ARMED_MODES = ("stop", "step", "return", "alert", "all")
+# "all" runs every armed check in this order; only it can be saved as a passed validation.
+ALL_CHECKS = ("stop", "step", "alert", "return")
 STEP_MM, STEP_SPEED, STEP_SECONDS = 50.0, 50.0, 3.0
 
 
@@ -482,37 +484,8 @@ def validate(driver: Roomba960Driver, mode: str, policy: Optional[Dict[str, Any]
         check("%s guards" % direction, guards.get("available") and guards.get("valid"), guards)
 
     try:
-        if mode == "stop":
-            response = driver.perform_effect({"kind": EFFECT_STOP, "reason": "validation"})
-            check("stop effect", response.get("stopped"), response)
-        elif mode == "step":
-            start = driver.begin_step_measurement({})
-            effect = {"kind": EFFECT_PROPULSION, "purpose": "movement", "direction": "forward",
-                      "parameters": {"speedMmPerS": STEP_SPEED}}
-            guard = driver.read_guards("forward", {}, 0.05)
-            if guard.get("valid") and not guard.get("conditions"):
-                began = time.monotonic()
-                driver.perform_effect(effect)
-                travelled = None  # type: Any
-                while time.monotonic() - began < STEP_SECONDS:
-                    sleep(0.05)
-                    guard = driver.read_guards("forward", {}, 0.05)
-                    travelled = driver.measure_step_completion(start, {})
-                    if not guard.get("valid") or guard.get("conditions"):
-                        break
-                    if travelled.get("valid") and travelled["linearDistance"]["value"] >= STEP_MM:
-                        break
-                driver.perform_effect({"kind": EFFECT_STOP, "reason": "validation step done"})
-                check("bounded step", travelled is not None and travelled.get("valid"), travelled)
-            else:
-                check("bounded step", False, "the forward guards were not clear, so nothing moved")
-        elif mode == "return":
-            response = driver.perform_effect({"kind": EFFECT_PROPULSION, "purpose": PURPOSE_RETURN,
-                                              "direction": "self_return", "parameters": {}})
-            check("return command", response.get("performed"), response)
-        elif mode == "alert":
-            response = driver.play_local_alert({"patternId": "missed_return_alert"}, ["sound", "lights"])
-            check("local alert", response.get("played"), response)
+        for one in (ALL_CHECKS if mode == "all" else (mode,)):
+            _armed_check(driver, one, check, sleep)
     finally:
         driver.perform_effect({"kind": EFFECT_STOP, "reason": "validation finished"})
 
@@ -530,20 +503,73 @@ def validate(driver: Roomba960Driver, mode: str, policy: Optional[Dict[str, Any]
     return evidence
 
 
+def _armed_check(driver: Roomba960Driver, mode: str, check: Callable[[str, bool, Any], None],
+                 sleep: Callable[[float], None]) -> None:
+    if mode == "stop":
+        response = driver.perform_effect({"kind": EFFECT_STOP, "reason": "validation"})
+        check("stop effect", response.get("stopped"), response)
+    elif mode == "step":
+        start = driver.begin_step_measurement({})
+        effect = {"kind": EFFECT_PROPULSION, "purpose": "movement", "direction": "forward",
+                  "parameters": {"speedMmPerS": STEP_SPEED}}
+        guard = driver.read_guards("forward", {}, 0.05)
+        if guard.get("valid") and not guard.get("conditions"):
+            began = time.monotonic()
+            driver.perform_effect(effect)
+            travelled = None  # type: Any
+            while time.monotonic() - began < STEP_SECONDS:
+                sleep(0.05)
+                guard = driver.read_guards("forward", {}, 0.05)
+                travelled = driver.measure_step_completion(start, {})
+                if not guard.get("valid") or guard.get("conditions"):
+                    break
+                if travelled.get("valid") and travelled["linearDistance"]["value"] >= STEP_MM:
+                    break
+            driver.perform_effect({"kind": EFFECT_STOP, "reason": "validation step done"})
+            check("bounded step", travelled is not None and travelled.get("valid"), travelled)
+        else:
+            check("bounded step", False, "the forward guards were not clear, so nothing moved")
+    elif mode == "return":
+        response = driver.perform_effect({"kind": EFFECT_PROPULSION, "purpose": PURPOSE_RETURN,
+                                          "direction": "self_return", "parameters": {}})
+        check("return command", response.get("performed"), response)
+    elif mode == "alert":
+        response = driver.play_local_alert({"patternId": "missed_return_alert"}, ["sound", "lights"])
+        check("local alert", response.get("played"), response)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Supervised Roomba 960 validation. Stand by the Roomba.")
     parser.add_argument("mode", choices=("sensors",) + ARMED_MODES)
     parser.add_argument("--port", default=DEFAULT_PORT)
     parser.add_argument("--arm", action="store_true", help="required for any mode that can move or make noise")
     parser.add_argument("--policy", help="registry policy JSON, to report the semantic validation key")
+    parser.add_argument("--store", help="Safe Return Home's store (return-home.json): check the policy saved there "
+                                        "and save the result. Stop the agent first so the port is free.")
+    parser.add_argument("--body", default="this-body", help="the Body ID to record with the result")
     args = parser.parse_args(argv)
     if args.mode != "sensors" and not args.arm:
         print("Refusing: %s can move or signal. Rerun with --arm while watching the Roomba." % args.mode)
         return 2
     policy = None
+    store = None
     if args.policy:
         with open(args.policy, encoding="utf-8") as fh:
             policy = json.load(fh)
+    if args.store and args.mode != "all":
+        print("Refusing: only the full check (all --arm) can be saved as a validation.")
+        return 2
+    if args.store:
+        from return_home import LocalStore
+
+        store = LocalStore(args.store)
+        store.load()
+        saved = (store.get_state() or {}).get("policySnapshot") or {}
+        if policy is None:
+            policy = saved.get("policy")
+        if policy is None:
+            print("Refusing: no policy is saved in %s yet. Save return settings on the device card first." % args.store)
+            return 2
     driver = Roomba960Driver(lambda: SerialTransport(args.port))
     try:
         evidence = validate(driver, "none" if args.mode == "sensors" else args.mode, policy)
@@ -555,6 +581,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     finally:
         driver.close()
     evidence["mode"] = args.mode
+    if store is not None:
+        from return_home import record_validation
+
+        if not record_validation(store, evidence, args.body, time.time()):
+            print("Not saved: a movement is under way, or no validation key was computed.")
+            return 1
+        evidence["saved"] = args.store
     print(json.dumps(evidence, indent=2))
     return 0 if evidence["passed"] else 1
 

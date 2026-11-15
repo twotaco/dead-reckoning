@@ -1,0 +1,55 @@
+{
+  "appliedRevision": 1,
+  "status": {
+    "alert": {
+      "absoluteReturnDeadline": "2027-01-15T08:02:00.000000Z",
+      "alertId": "return-alert:SESSION",
+      "cloudDeliveryStatus": "acknowledged",
+      "homeStatus": "unconfirmed",
+      "localSignalStatus": "3 of 3 played",
+      "reason": "return_deadline_reached"
+    },
+    "movement": {
+      "absoluteReturnDeadline": "2027-01-15T08:02:00.000000Z",
+      "homeStatus": "unknown",
+      "movementSessionId": "SESSION",
+      "phase": "alerted",
+      "returnKind": "self_returning",
+      "returnReason": "complete"
+    },
+    "policyFailure": null,
+    "policyState": "ready",
+    "reportedAt": "2027-01-15T08:06:39.000000Z",
+    "validation": {
+      "checkedAt": "2027-01-15T08:00:00.000000Z",
+      "limitations": [],
+      "state": "passed"
+    },
+    "values": [
+      {
+        "activeValue": 30.0,
+        "modelCeiling": 80.0,
+        "modelDefault": 30.0,
+        "name": "batteryFloor",
+        "safeMinimum": 20.0,
+        "unit": "percent"
+      },
+      {
+        "activeValue": 60.0,
+        "modelCeiling": 120.0,
+        "modelDefault": 60.0,
+        "name": "idleTimeout",
+        "safeMinimum": 10.0,
+        "unit": "seconds"
+      },
+      {
+        "activeValue": 120.0,
+        "modelCeiling": 300.0,
+        "modelDefault": 300.0,
+        "name": "returnDeadline",
+        "safeMinimum": 120.0,
+        "unit": "seconds"
+      }
+    ]
+  }
+}

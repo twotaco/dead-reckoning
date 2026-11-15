@@ -48,6 +48,7 @@ except ImportError:
 
 VERSION = "0.2.0"
 SUPERVISE_SECONDS = 1  # well inside Safe Return Home's 5-second detection and start delays
+RETURN_SYNC_SECONDS = 60  # how often the board fetches the owner's return settings and reports status
 REPORT_SECONDS = 300
 ROOT = os.environ.get("ANIMATES_ROOT", "")  # lets tests point at a fake /proc, /sys and /dev
 CONFIG = os.path.expanduser(os.environ.get("ANIMATES_CONFIG", "~/.animates/config.json"))
@@ -876,14 +877,96 @@ def usb_open_interface_port() -> str | None:
     return None
 
 
-def start_return_supervisor(config: dict, port: str | None = None, driver=None, store_path: str | None = None):
+class SafeReturnHome:
     """
-    The one ReturnSupervisor for this board's Body, or None while Safe Return
-    Home can't govern it: the modules are missing, no Roomba is wired by USB,
-    or the board holds no passed validation for its policy. Its restart
-    recovery (Safe Stop first, then resume any return) runs before anything
-    else may move.
+    Safe Return Home in this agent: one atomic store, one Driver, and at most
+    one ReturnSupervisor for the Body. It applies the owner's settings from
+    Animates only through local validation, reports what it holds, and runs
+    supervision from this process. It governs movement only once the owner
+    has saved return settings for the device; until then nothing changes.
     """
+
+    def __init__(self, config: dict, driver, store_path: str | None = None, clock=time):
+        self.config = config
+        self.driver = driver
+        self.clock = clock
+        self.store = return_home.LocalStore(store_path or return_home.store_path_from_config(CONFIG))
+        self.supervisor = None
+        self.unreadable = False
+        self.problem: str | None = None
+
+    def start(self) -> None:
+        """Loads the store; any recovery's Safe Stop comes before anything else moves or is written."""
+        try:
+            self.store.load()
+        except ValueError:
+            self.unreadable = True
+            log("Safe Return Home's saved state is unreadable. Stopping the wheels; nothing may move until it's fixed.")
+            self.driver.perform_effect({"kind": "stop", "reason": "unreadable safety state"})
+            return
+        self._build()
+        if self.supervisor is not None:
+            return_home.recover_after_restart(self.supervisor)
+
+    def _build(self) -> None:
+        state = self.store.get_state() or {}
+        snapshot = return_home.snapshot_from_state(state, self.driver)
+        if snapshot is None:
+            if (state.get("activeSession") or {}).get("phase") not in (None, "returned", "alerted"):
+                log("A movement was under way but no valid policy is saved. Stopping the wheels.")
+                self.driver.perform_effect({"kind": "stop", "reason": "no valid policy for a movement in progress"})
+            self.supervisor = None
+            return
+        self.supervisor = return_home.ReturnSupervisor(
+            self.config.get("bodyId") or "this-body", snapshot, self.store, self.driver,
+            wall_clock=self.clock.time, monotonic=self.clock.monotonic, sleep=self.clock.sleep,
+            alert_sender=return_home.controller_alert_sender(self._post))
+
+    def _post(self, route: str, body: object) -> object:
+        return call(self.config["server"], "POST", route, body, token=self.config["token"])
+
+    def sync(self) -> None:
+        """Fetches the owner's request, applies it locally if it can, and reports the result."""
+        if self.unreadable:
+            return
+        try:
+            configuration = call(self.config["server"], "GET", "/api/controller/return-policy",
+                                 token=self.config["token"]).get("returnPolicy") or {}
+        except (AgentError, urllib.error.URLError, OSError) as error:
+            log(f"Couldn't fetch the return settings yet: {error}")
+            return
+        outcome = return_home.apply_policy_request(self.store, configuration, self.clock.time())
+        self.problem = outcome["problem"]
+        if outcome["changed"]:
+            log("Safe Return Home applied new return settings.")
+            self._build()
+        if outcome["applied"] or (configuration.get("revision") or 0) > 0:
+            self.report()
+
+    def report(self) -> None:
+        body = return_home.return_status_report(self.store, self.driver, self.clock.time(), self.problem)
+        try:
+            call(self.config["server"], "PUT", "/api/controller/return-policy/status", body, token=self.config["token"])
+        except (AgentError, urllib.error.URLError, OSError) as error:
+            log(f"Couldn't report return safety yet: {error}")
+
+    def forever(self) -> None:
+        last_sync = None
+        while True:
+            now = self.clock.monotonic()
+            if last_sync is None or now - last_sync >= RETURN_SYNC_SECONDS:
+                last_sync = now
+                self.sync()
+            if self.supervisor is not None:
+                try:
+                    return_home.supervise(self.supervisor)
+                except Exception as error:  # noqa: BLE001 - keep supervising; the store keeps the last good state
+                    log(f"Safe Return Home: {error}")
+            self.clock.sleep(SUPERVISE_SECONDS)
+
+
+def start_safe_return_home(config: dict, port: str | None = None, driver=None, store_path: str | None = None):
+    """Safe Return Home for a Roomba wired by USB, started and recovered; None when it can't run here."""
     if return_home is None or roomba_960_driver is None:
         return None
     if driver is None:
@@ -891,35 +974,15 @@ def start_return_supervisor(config: dict, port: str | None = None, driver=None, 
         if port is None:
             return None
         driver = roomba_960_driver.Roomba960Driver(lambda: roomba_960_driver.SerialTransport(port))
-    store = return_home.LocalStore(store_path or return_home.store_path_from_config(CONFIG))
-    try:
-        store.load()
-    except ValueError:
-        log("Safe Return Home's saved state is unreadable. Stopping the wheels; nothing may move until it's fixed.")
-        driver.perform_effect({"kind": "stop", "reason": "unreadable safety state"})
-        return None
-    state = store.get_state() or {}
-    snapshot = return_home.snapshot_from_state(state, driver)
-    if snapshot is None:
-        if (state.get("activeSession") or {}).get("phase") not in (None, "returned", "alerted"):
-            log("A movement was under way but no valid policy is saved. Stopping the wheels.")
-            driver.perform_effect({"kind": "stop", "reason": "no valid policy for a movement in progress"})
-        return None
-    supervisor = return_home.ReturnSupervisor(
-        config.get("bodyId") or "this-body", snapshot, store, driver,
-        alert_sender=return_home.controller_alert_sender(
-            lambda route, body: call(config["server"], "POST", route, body, token=config["token"])))
-    return_home.recover_after_restart(supervisor)
-    return supervisor
+    safety = SafeReturnHome(config, driver, store_path)
+    safety.start()
+    return safety
 
 
-def supervise_forever(supervisor) -> None:
-    while True:
-        try:
-            return_home.supervise(supervisor)
-        except Exception as error:  # noqa: BLE001 - keep supervising; the store keeps the last good state
-            log(f"Safe Return Home: {error}")
-        time.sleep(SUPERVISE_SECONDS)
+def start_return_supervisor(config: dict, port: str | None = None, driver=None, store_path: str | None = None):
+    """The current ReturnSupervisor, or None while Safe Return Home doesn't govern this Body."""
+    safety = start_safe_return_home(config, port, driver, store_path)
+    return None if safety is None else safety.supervisor
 
 
 class ActionRunner:
@@ -931,12 +994,19 @@ class ActionRunner:
     short: the runner keeps checking for that while a run goes on.
     """
 
-    def __init__(self, config: dict, watcher, supervisor=None):
+    def __init__(self, config: dict, watcher, supervisor=None, safety=None):
         self.config = config
         self.watcher = watcher
         # Safe Return Home, when it governs this Body: movement is admitted
-        # through it and every way a run ends hands the return to it.
-        self.supervisor = supervisor
+        # through it and every way a run ends hands the return to it. With
+        # ``safety`` the current supervisor is read each time, since new
+        # settings rebuild it.
+        self._supervisor = supervisor
+        self._safety = safety
+
+    @property
+    def supervisor(self):
+        return self._supervisor if self._safety is None else self._safety.supervisor
 
     def forever(self) -> None:
         self.recover()
@@ -1265,11 +1335,12 @@ def main() -> int:
         start_background(sender.forever)
         start_background(ROOMBA_WATCHER.forever)
         time.sleep(8)  # let it connect, so the first inventory includes the Roomba
-    supervisor = start_return_supervisor(config)
-    if supervisor is not None:
-        log("Safe Return Home is governing movement.")
-        start_background(lambda: supervise_forever(supervisor))
-    start_background(ActionRunner(config, ROOMBA_WATCHER, supervisor).forever)
+    safety = start_safe_return_home(config)
+    if safety is not None:
+        log("Safe Return Home is running" + (" and governing movement." if safety.supervisor is not None else
+                                             "; it governs movement once the owner saves return settings."))
+        start_background(safety.forever)
+    start_background(ActionRunner(config, ROOMBA_WATCHER, safety=safety).forever)
     while True:
         try:
             found = report(config)
