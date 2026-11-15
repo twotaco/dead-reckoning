@@ -572,6 +572,15 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
       request.params.providerId, request.body ?? {})),
   );
 
+  // The owner enables or limits bounded movement for one Body; the board applies it and reports back.
+  api.patch<{ Params: WorldParams & { providerId: string }; Body: Record<string, unknown> }>(
+    "/api/worlds/:environmentId/devices/:providerId/movement-capability",
+    (request, reply) => send(reply, async () => ({
+      movementCapability: await users.setMovementCapability(bearerToken(request), request.params.environmentId,
+        request.params.providerId, request.body ?? {}),
+    })),
+  );
+
   // A different board paired while this one was online: the owner replaces the current board with it, or keeps it.
   api.post<{ Params: WorldParams & { providerId: string }; Body: Record<string, unknown> }>(
     "/api/worlds/:environmentId/devices/:providerId/held-board",
@@ -680,6 +689,14 @@ function registerControllerRoutes(api: FastifyInstance, options: CreateApiOption
   api.post<{ Params: { actionId: string } }>("/api/controller/actions/:actionId/result", (request, reply) =>
     send(reply, async () => {
       await controllers.finishAction(bearerToken(request), request.params.actionId, request.body);
+      return { status: "ok" };
+    }));
+  // The board reads the movement settings for its own device and reports what it applied.
+  api.get("/api/controller/movement-capability", (request, reply) =>
+    send(reply, async () => ({ movementCapability: await controllers.movementConfiguration(bearerToken(request)) })));
+  api.put("/api/controller/movement-capability/status", (request, reply) =>
+    send(reply, async () => {
+      await controllers.reportMovementStatus(bearerToken(request), request.body);
       return { status: "ok" };
     }));
   // A board waiting for the owner asks whether it has been chosen.

@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 
 import {
   DeviceActionError,
+  MovementCapabilityError,
   ObservationIngestError,
   ObservationIngestService,
   type ClaimedDeviceAction,
@@ -12,6 +13,14 @@ import {
   type TenantTransactionRunner,
   type VerifiedPrincipalContext,
 } from "@dead-reckoning/postgres";
+
+import {
+  controllerMovementConfiguration,
+  movementPolicyFor,
+  MovementCapabilityInputError,
+  parseControllerMovementStatus,
+  type ControllerMovementConfiguration,
+} from "./movement-capability.js";
 
 /** How long a pairing code works. */
 export const PAIRING_MINUTES = 15;
@@ -186,6 +195,31 @@ export class ControllerService {
   async claimAction(token: string | undefined): Promise<ClaimedDeviceAction | null> {
     const { context } = await this.#authenticate(token, "action_claim");
     return this.runner.run(context, (repositories) => repositories.deviceActions.claimNext());
+  }
+
+  /** The movement settings a board should apply for its own device, and no other. */
+  async movementConfiguration(token: string | undefined): Promise<ControllerMovementConfiguration> {
+    const { context } = await this.#authenticate(token);
+    const state = await this.runner.run(context, (repositories) => repositories.movementCapability.controllerState());
+    if (state === null) throw new ControllerError("invalid_input", "This board's device has no movement settings.");
+    return controllerMovementConfiguration(state);
+  }
+
+  /** What the board applied and how ready it is. Only the revision the owner wants now is ever applied. */
+  async reportMovementStatus(token: string | undefined, body: unknown): Promise<void> {
+    const { context } = await this.#authenticate(token);
+    try {
+      await this.runner.run(context, async (repositories) => {
+        const state = await repositories.movementCapability.controllerState();
+        const policy = state === null ? null : movementPolicyFor(state.modelSlug);
+        if (policy === null) throw new ControllerError("invalid_input", "This board's device has no bounded movement.");
+        await repositories.movementCapability.reportStatus(parseControllerMovementStatus(body, policy));
+      });
+    } catch (error) {
+      if (error instanceof MovementCapabilityInputError) throw new ControllerError("invalid_input", error.message);
+      if (error instanceof MovementCapabilityError && error.code !== "not_allowed") throw new ControllerError("invalid_input", error.message);
+      throw error;
+    }
   }
 
   /** How a claimed action went, as the board saw it. */

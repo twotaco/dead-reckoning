@@ -10,7 +10,7 @@ Safe Return Home creates and owns the sole Movement Session and its route-based 
 
 ## Tasks
 
-- [ ] 1. Implement registry policy, owner settings, and readiness
+- [x] 1. Implement registry policy, owner settings, and readiness
   - [x] 1.1 Implement bounded-movement registry policy and the first Roomba policy entry
     - Create the bounded-movement policy types, closed schema validation, unit validation, direction coverage, relation-reference checks, compatible-return checks, and finite ordered range checks in the domain and registry packages.
     - Define bounded-movement limits and relations in the registry rather than in the executor or Driver. Reference the fully specified shared values from the authoritative Safe Return Home registry/Driver policy for the same Device Model: battery-reading response `500 milliseconds`, away-from-Home battery polling `10 seconds`, guard-reading response `50 milliseconds`, self-return retry count `3` with a `30-second` interval, local-alert repetition cap `3` with a `20-second` gap, and post-alert cloud delivery retries after `10`, `30`, and `60 seconds`, then every `300 seconds` without an attempt cap. Validate those references instead of creating parallel definitions or reimplementing the sibling behavior.
@@ -20,8 +20,7 @@ Safe Return Home creates and owns the sole Movement Session and its route-based 
     - Validate that the complete shared first entry supplies every guard, timing, normalization-input, and return reference. Keep fixed Device Model definitions independent of per-device calibration, pass the active policy into the Safe Return Home-owned Driver rather than embedding values in bounded execution code, and leave battery polling, return retries, local-alert signaling, and cloud-alert delivery implemented only by Safe Return Home.
     - _Requirements: 1.1, 1.2, 1.3, 1.7, 1.8; Initial Acceptance Proof_
 
-  - [ ] 1.2 Implement atomic owner-setting resolution and semantic Movement Validation readiness
-    <!-- persistence: see task 3.1 -->
+  - [x] 1.2 Implement atomic owner-setting resolution and semantic Movement Validation readiness
     - Implement pure resolution for finite same-unit values inside inclusive registry ranges, Model Defaults for absent selections, registry relations, and complete rejection diagnostics containing the permitted range, Model Default, active value, supplied and required units, and every violated relation.
     - Persist one complete accepted settings snapshot and Durable Owner Enablement atomically; retain the complete prior snapshot after invalid input or persistence failure and do not report enablement complete before durable application.
     - Generate the Movement Validation semantic key from movement-affecting registry policy, Driver manifest, Device Model, and Compatible Return Capability inputs. Require a matching passed result on first configuration and after movement-affecting changes, while retaining it across unrelated UI, logging, prompt, or metadata changes.
@@ -55,7 +54,7 @@ Safe Return Home creates and owns the sole Movement Session and its route-based 
     - Extend `packages/application/src/physical-action-proposal.ts` with the closed `local.action.bounded-movement-sequence` schema and call the domain validator only when current readiness exposes the capability to the proposing Mate.
     - Derive the Body from the Mate's active embodiment, reject any mismatch before an approval-eligible record exists, and bind proposal, Action Bounds, Body, Provider, Mate, registry and Driver revisions, validation key, return capability, active settings, source sequence, normalized plan, totals, and command schema version.
     - Preserve existing Ask/Auto policy, owner approval, live-World autonomy, expiry, one-open-action, and authorization behavior without introducing a movement-specific approval path.
-    - Note: `prepareBoundedMovementProposal` is built and tested but not yet called from the Mate proposal path. Task 3.1 wires it there and saves its result.
+    - Note: `prepareBoundedMovementProposal` is called from the Mate proposal path by `proposeBoundedMovement` (task 3.1), which saves its result.
     - _Requirements: 1.12-1.14, 2.1-2.10_
 
   - [x]* 2.3 Write the property test for strict sequence admission
@@ -64,8 +63,8 @@ Safe Return Home creates and owns the sole Movement Session and its route-based 
     - Run at least 100 cases against an independent reference calculation and verify complete rejection on any invalid step or total, exact source-step order and cardinality, inclusive endpoint acceptance, and correct Aggregate Distance and Planned Movement Time.
     - **Validates: Requirements 2.1-2.8**
 
-- [ ] 3. Persist and dispatch the immutable approved command through the existing action path
-  - [ ] 3.1 Add the narrow PostgreSQL schema and repositories
+- [x] 3. Persist and dispatch the immutable approved command through the existing action path
+  - [x] 3.1 Add the narrow PostgreSQL schema and repositories
     - Add one migration for immutable `action_bounds_id`, `approved_command_json`, and `approved_command_sha256` fields on the existing Action Record, plus the per-Body movement configuration/status and semantic Movement Validation records described by the design.
     - Preserve the current organization, World, Provider, and installed-device RLS boundaries; keep registry entries secret-free and prevent cross-tenant or cross-Body reads and writes.
     - Add repository operations that persist the exact serialized approved command and digest in the proposal transaction, preserve them through approval and claim, atomically apply owner configuration and controller status revisions, and leave non-movement Action Records unchanged.
@@ -73,20 +72,20 @@ Safe Return Home creates and owns the sole Movement Session and its route-based 
     - Do not add a movement action table, second claim mechanism, second execution ledger, or local Movement Session representation.
     - _Requirements: 1.4-1.6, 1.9-1.15, 2.9-2.11_
 
-  - [ ] 3.2 Claim and dispatch the stored approved bytes without regeneration
+  - [x] 3.2 Claim and dispatch the stored approved bytes without regeneration
     - Extend the existing approval and paired-controller claim flow so movement approval records, claim responses, and retries carry the stored approved-command bytes and stored digest rather than reconstructing command JSON from mutable proposal or settings data.
     - Keep claim-once, expiry, authorization, Action Bounds, command status, one factual result, and result-retry behavior in the existing foundation action path.
     - Reject missing or inconsistent approved-command storage before dispatch and leave outcome classification to the existing evidence-based classifier.
     - _Requirements: 2.9-2.11, 3.13, 3.14_
 
-  - [ ] 3.3 Implement owner and paired-controller movement configuration APIs
+  - [x] 3.3 Implement owner and paired-controller movement configuration APIs
     - Add the authenticated owner `PATCH /api/worlds/:worldId/devices/:deviceId/movement-capability` route and paired-controller `GET /api/controller/movement-capability` and `PUT /api/controller/movement-capability/status` routes through existing authorization contexts.
     - Use closed, size-bounded DTOs for request IDs, enablement, explicit value/unit pairs, registry and Driver revisions, validation key/result, active settings, application revision/time, readiness failures, and execution status.
     - Accept only finite registry-known settings, preserve the last accepted state on invalid or failed updates, withhold exposure until a matching durable controller application is reported, and hide new proposals immediately when disablement or a readiness invalidation begins.
     - Restrict each controller to its paired Body and return owner-visible summaries without credentials, local paths, routine guard readings, or raw route data.
     - _Requirements: 1.4-1.6, 1.9-1.15, 5.6, 5.7_
 
-  - [ ]* 3.4 Add PostgreSQL and action-path integration tests
+  - [x] 3.4 Add PostgreSQL and action-path integration tests
     - Require migrations on a throwaway PostgreSQL database with `POSTGRES_TEST_DATABASE_URL` set.
     - Verify RLS, owner-only configuration, paired-controller scope, atomic setting and enablement persistence, semantic validation invalidation, embodied-Mate-only exposure, and stale revision races.
     - Verify exact stored approved bytes and digest survive pending approval, approval, claim, retries, and result handling unchanged; inject proposal, approval, and claim races and confirm mutable settings cannot expand the approved command.

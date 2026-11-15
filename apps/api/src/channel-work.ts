@@ -1,5 +1,6 @@
 import {
   evaluateTrigger,
+  proposeBoundedMovement,
   type CapabilityDeclaration,
   type ChannelLine,
   type ChannelModel,
@@ -22,8 +23,10 @@ import type {
   TenantTransactionRunner,
   VerifiedPrincipalContext,
 } from "@dead-reckoning/postgres";
-import { DeviceActionError } from "@dead-reckoning/postgres";
+import { BOUNDED_MOVEMENT_CAPABILITY } from "@dead-reckoning/domain";
+import { DeviceActionError, MovementCapabilityError } from "@dead-reckoning/postgres";
 
+import { movementPolicyFor } from "./movement-capability.js";
 import type { WorkHandler } from "./worker.js";
 
 /**
@@ -186,10 +189,22 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         const proposal = turn.propose;
         const messageId: string = proposedIn;
         try {
-          await runner.run(as("character_write"), (repositories) => repositories.deviceActions.propose(
-            job.environmentId, mate.id, proposal.action, { seconds: proposal.seconds }, turn.say!, messageId, askedIn));
+          if (proposal.action === BOUNDED_MOVEMENT_CAPABILITY && proposal.sequence !== undefined) {
+            // Readiness is read and the proposal stored in one transaction, so a disable cannot slip between them.
+            const outcome = await runner.run(as("character_write"), (repositories) => proposeBoundedMovement({
+              proposalInputs: (environmentId, mateId) => repositories.movementCapability.proposalInputs(environmentId, mateId),
+              store: (record) => repositories.deviceActions.proposeBoundedMovement(record),
+            }, movementPolicyFor, {
+              environmentId: job.environmentId, mateId: mate.id, reason: turn.say!, channelMessageId: messageId,
+              askedIn, sequence: proposal.sequence, newId: randomUUID,
+            }));
+            if ("eligibleForApproval" in outcome) throw new DeviceActionError("invalid_input", outcome.reasons.join(" "));
+          } else {
+            await runner.run(as("character_write"), (repositories) => repositories.deviceActions.propose(
+              job.environmentId, mate.id, proposal.action, { seconds: proposal.seconds }, turn.say!, messageId, askedIn));
+          }
         } catch (error) {
-          if (!(error instanceof DeviceActionError)) throw error;
+          if (!(error instanceof DeviceActionError) && !(error instanceof MovementCapabilityError)) throw error;
           log(`${mate.name}'s proposal wasn't recorded: ${error.message}`);
           // Said in the Channel, so the owner sees why nothing happened, and kept so the Mate hears it next turn.
           const what = proposedWhat(proposal.action, proposal.seconds);

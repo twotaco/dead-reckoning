@@ -1,4 +1,5 @@
 import type { QueryResultRow } from "pg";
+import { BOUNDED_MOVEMENT_CAPABILITY } from "@dead-reckoning/domain";
 
 import type { RepositoryTransactionClient } from "./repositories.js";
 import type { VerifiedPrincipalContext } from "./transaction-runner.js";
@@ -13,6 +14,26 @@ export type ClaimedDeviceAction = Readonly<{
   requestedBy: "mate" | "owner";
   /** The Mate who proposed it, when one did. */
   mateName: string | null;
+  /**
+   * For a bounded movement sequence only: the exact approved command bytes and
+   * their SHA-256, as stored when it was proposed. Dispatch them as they are.
+   */
+  approvedCommandJson?: string;
+  approvedCommandSha256?: string;
+}>;
+
+/** A bounded movement proposal, prepared and validated by the application, ready to store. */
+export type BoundedMovementProposalRecord = Readonly<{
+  environmentId: string;
+  mateId: string;
+  reason: string;
+  channelMessageId: string;
+  askedIn?: string | null;
+  /** Both ids are inside the approved command and must match what is stored. */
+  proposalId: string;
+  actionBoundsId: string;
+  approvedCommandJson: string;
+  approvedCommandSha256: string;
 }>;
 
 export type DeviceActionResult = Readonly<{
@@ -59,6 +80,12 @@ export interface DeviceActionRepository {
   /** A Mate proposes one of its own body's actions; it waits for an owner or operator, unless one just asked for it in askedIn. */
   propose(environmentId: string, mateId: string, capability: string, requested: Readonly<Record<string, unknown>>,
     reason: string, channelMessageId: string, askedIn?: string | null): Promise<string>;
+  /**
+   * A Mate proposes one bounded movement sequence for its own body. The exact approved
+   * command bytes and digest are stored with the Action Record in this same transaction;
+   * approval, autonomy, expiry and one-open-action rules are the ones every proposal has.
+   */
+  proposeBoundedMovement(record: BoundedMovementProposalRecord): Promise<string>;
   /** An owner or operator approves or declines a Mate's proposal. */
   decide(environmentId: string, actionId: string, approve: boolean): Promise<void>;
   /** Mates' proposals in the Channel, newest first, for showing under the messages that made them. */
@@ -108,13 +135,17 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
   }
 
   async claimNext(): Promise<ClaimedDeviceAction | null> {
-    const result = await this.#call<Row>("SELECT action_id, claim_id, command, requested_by, mate_name FROM app.claim_device_action()", []);
+    const result = await this.#call<Row>("SELECT action_id, claim_id, command, requested_by, mate_name, approved_command_json, approved_command_sha256 FROM app.claim_device_action()", []);
     const row = result.rows[0];
     if (row === undefined) return null;
     return {
       actionId: String(row.action_id), claimId: String(row.claim_id), command: (row.command ?? {}) as DeviceCommand,
       requestedBy: row.requested_by === "mate" ? "mate" : "owner",
       mateName: typeof row.mate_name === "string" ? row.mate_name : null,
+      // Only a movement action carries stored bytes; any other claim has exactly the fields it always had.
+      ...(typeof row.approved_command_json === "string" && typeof row.approved_command_sha256 === "string"
+        ? { approvedCommandJson: row.approved_command_json, approvedCommandSha256: row.approved_command_sha256 }
+        : {}),
     };
   }
 
@@ -123,6 +154,16 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
     this.#assertScope(environmentId);
     const result = await this.#call<{ id: string }>("SELECT app.propose_device_action($1, $2, $3, $4, $5, $6, $7) AS id",
       [environmentId, mateId, capability, JSON.stringify(requested), reason, channelMessageId, askedIn]);
+    return String(result.rows[0]!.id);
+  }
+
+  async proposeBoundedMovement(record: BoundedMovementProposalRecord): Promise<string> {
+    this.#assertScope(record.environmentId);
+    const result = await this.#call<{ id: string }>(
+      "SELECT app.propose_device_action($1, $2, $3, '{}'::jsonb, $4, $5, $6, $7, $8, $9, $10) AS id",
+      [record.environmentId, record.mateId, BOUNDED_MOVEMENT_CAPABILITY, record.reason, record.channelMessageId,
+        record.askedIn ?? null, record.proposalId, record.actionBoundsId, record.approvedCommandJson,
+        record.approvedCommandSha256]);
     return String(result.rows[0]!.id);
   }
 

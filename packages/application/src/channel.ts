@@ -4,6 +4,7 @@ import {
   type ContentBlock,
   type ConverseCommandInput,
 } from "@aws-sdk/client-bedrock-runtime";
+import { BOUNDED_MOVEMENT_CAPABILITY } from "@dead-reckoning/domain";
 
 /**
  * The Channel: one shared conversation per World. A Mate senses only through
@@ -150,7 +151,12 @@ export type MateTurn = Readonly<{
   /** With a shown picture: what it plainly shows, kept for the others and never shown in the Channel. */
   picture: string | null;
   /** One of its own body's actions it asks to do; it runs once a person approves, or on its own in a live World. */
-  propose: Readonly<{ action: string; seconds: number }> | null;
+  propose: Readonly<{
+    action: string;
+    seconds: number;
+    /** Only for bounded movement: the untrusted ordered sequence, validated again before anything is stored. */
+    sequence?: unknown;
+  }> | null;
 }>;
 
 export type DirectorInput = Readonly<{
@@ -243,7 +249,11 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput): MateTurn {
   const ownActions = new Set(input.mate.actions.map((action) => action.id).filter((id): id is string => typeof id === "string"));
   const seconds = typeof proposal.seconds === "number" && Number.isFinite(proposal.seconds) ? proposal.seconds : 30;
   const propose = say !== null && typeof proposal.action === "string" && ownActions.has(proposal.action)
-    ? { action: proposal.action, seconds: Math.round(Math.min(120, Math.max(10, seconds))) }
+    ? {
+        action: proposal.action,
+        seconds: Math.round(Math.min(120, Math.max(10, seconds))),
+        ...(proposal.action === BOUNDED_MOVEMENT_CAPABILITY && "sequence" in proposal ? { sequence: proposal.sequence } : {}),
+      }
     : null;
   const showImage = say !== null && value.showImage === true && input.sensed?.image !== undefined;
   return {

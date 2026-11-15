@@ -29,6 +29,7 @@ import { PgEpisodeRepository, type EpisodeRepository } from "./episode-repositor
 import { PgControllerRepository, type ControllerRepository } from "./controller-repository.js";
 import { PgGatewayRepository, type GatewayRepository } from "./gateway-repository.js";
 import { PgDeviceActionRepository, type DeviceActionRepository } from "./device-action-repository.js";
+import { PgMovementCapabilityRepository, type MovementCapabilityRepository } from "./movement-capability-repository.js";
 import { PgAgentConnectionRepository, type AgentConnectionRepository } from "./agent-connection-repository.js";
 
 import { ObservationIngestError } from "./observation-ingest.js";
@@ -230,6 +231,7 @@ export type TenantRepositories = Readonly<{
   controller: ControllerRepository;
   gateways: GatewayRepository;
   deviceActions: DeviceActionRepository;
+  movementCapability: MovementCapabilityRepository;
   agentConnections: AgentConnectionRepository;
 }>;
 
@@ -1754,6 +1756,7 @@ export function createTenantRepositories(
     controller: new PgControllerRepository(client, context),
     gateways: new PgGatewayRepository(client, context),
     deviceActions: new PgDeviceActionRepository(client, context),
+    movementCapability: new PgMovementCapabilityRepository(client, context),
     agentConnections: new PgAgentConnectionRepository(client, context),
   });
 }
