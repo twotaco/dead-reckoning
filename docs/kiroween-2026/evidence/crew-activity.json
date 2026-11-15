@@ -1,0 +1,24 @@
+{
+  "recorded": "2026-11-15",
+  "how": "Counted on the Kiro Crew machine from Crew's own session records, and from the merged pull requests of both repositories. A pull request is counted as built on the Claude harness when its commits carry Crew's 'Co-Authored-By: Claude Sonnet 4.6' line, and as Claude Code on the Mac when Claude prepared it locally for the owner to review.",
+  "sessionsByDay": { "2026-11-13": 17, "2026-11-14": 29, "2026-11-15": 31 },
+  "projects": [
+    {
+      "repository": "twotaco/dead-reckoning",
+      "conductors": 22,
+      "workers": 19,
+      "mergedPullRequests": 21,
+      "claudeHarness": [13, 14, 15],
+      "claudeCodeOnMac": [19]
+    },
+    {
+      "repository": "twotaco/epic-board",
+      "conductors": 4,
+      "workers": 14,
+      "mergedPullRequests": 44,
+      "claudeHarness": [32, 33, 36, 37],
+      "claudeCodeOnMac": [27, 34, 38, 44, 45]
+    }
+  ],
+  "boardStartedConductors": 7
+}
