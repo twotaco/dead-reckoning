@@ -20,8 +20,10 @@ import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from device_driver import (
+    EFFECT_PROPULSION,
     EFFECT_STOP,
     PURPOSE_MOVEMENT,
+    PURPOSE_RETURN,
     ROUTE_LINEAR_UNIT,
     ROUTE_TURN_UNIT,
     DeviceDriver,
@@ -1333,6 +1335,14 @@ class ReturnSupervisor(object):
         # Set after a movement propulsion effect; cleared when its Step
         # Completion commits. One propulsion effect per bounded step.
         self._awaiting_completion = False
+        # Timers and return progress live in memory only (the persistence
+        # whitelist has no place for them); restart recovery rebuilds them.
+        self._last_activity = monotonic()
+        self._last_battery_poll = None  # type: Optional[float]
+        self._self_return_attempts = 0
+        self._last_self_return = None  # type: Optional[float]
+        # Why return propulsion has stopped for this session, if it has.
+        self._return_halted_reason = None  # type: Optional[str]
         active = store.get_state().get("activeSession")
         if active is not None:
             if not _session_shape_ok(active):
@@ -1423,6 +1433,8 @@ class ReturnSupervisor(object):
             new_state["activeSession"] = session
             self._store.save(new_state)
             self._awaiting_completion = False
+            self._reset_return_memory()
+            self._last_activity = self._monotonic()
             return session["sessionId"]
 
     # ------------------------------------------------------------------
@@ -1463,6 +1475,7 @@ class ReturnSupervisor(object):
             response = self._perform(checked)
             if checked["purpose"] == PURPOSE_MOVEMENT and response.get("performed"):
                 self._awaiting_completion = True
+                self._last_activity = self._monotonic()
             return response
 
     # ------------------------------------------------------------------
@@ -1477,21 +1490,10 @@ class ReturnSupervisor(object):
         """Durably append one ordered measured Step Completion."""
         with self._lock:
             session = self._require_session(movement_session_id)
-            if session["phase"] not in (PHASE_ADMITTED, PHASE_MOVING, PHASE_RETURN_IN_PROGRESS):
-                raise ValueError("this Movement Session no longer accepts Step Completions")
-            entry = _checked_completion(completion)
-            existing = session["stepCompletions"]
-            index = entry["sequence"] - 1
-            if index < len(existing):
-                if _same_completion(existing[index], entry):
-                    return dict(existing[index])  # identical retry
-                raise ValueError("sequence %d already has a different completion" % entry["sequence"])
-            if index != len(existing):
-                raise ValueError("the next Step Completion is sequence %d" % (len(existing) + 1))
-            entry["completedAt"] = completion.get("completedAt") or self._now_iso()
-            self._commit_session(session, lambda s: s["stepCompletions"].append(entry))
+            entry = self._append_completion(session, completion)
             self._awaiting_completion = False
-            return dict(entry)
+            self._last_activity = self._monotonic()
+            return entry
 
     # ------------------------------------------------------------------
     # 4. append_state_transition
@@ -1519,6 +1521,7 @@ class ReturnSupervisor(object):
                 s["phase"] = target
 
             self._commit_session(session, apply)
+            self._last_activity = self._monotonic()
             return dict(entry)
 
     # ------------------------------------------------------------------
@@ -1564,8 +1567,8 @@ class ReturnSupervisor(object):
             if session["phase"] in (PHASE_ADMITTED, PHASE_MOVING):
                 self._commit_session(session, lambda s: self._enter_return(s, reason))
                 session = self._active_session()
-            self._begin_return()
-            return _return_state(session)
+            self._advance_return()
+            return _return_state(self._active_session() or session)
 
     # ------------------------------------------------------------------
     # Private: state, readiness, effects, commits
@@ -1665,6 +1668,8 @@ class ReturnSupervisor(object):
                 return "the previous step's completion has not been saved"
         elif phase != PHASE_RETURN_IN_PROGRESS:
             return "return movement is allowed only while returning"
+        elif self._return_halted_reason is not None:
+            return self._return_halted_reason
         return None
 
     def _perform(self, effect: Dict[str, Any]) -> Dict[str, Any]:
@@ -1724,9 +1729,244 @@ class ReturnSupervisor(object):
         session["transitions"].append(
             {"phase": PHASE_RETURN_IN_PROGRESS, "reason": reason, "occurredAt": _iso(now)})
 
-    def _begin_return(self) -> None:
-        """Starts or resumes the session's return strategy (task group 3)."""
-        return None
+    # ------------------------------------------------------------------
+    # Internal: timers, restart recovery, and the two return strategies.
+    # The Local Device Agent drives these through supervise() and
+    # recover_after_restart(); siblings never call them.
+    # ------------------------------------------------------------------
+
+    def _reset_return_memory(self) -> None:
+        self._last_battery_poll = None
+        self._self_return_attempts = 0
+        self._last_self_return = None
+        self._return_halted_reason = None
+
+    def _tick(self) -> None:
+        """One supervision pass. Call at least once a second while away from Home."""
+        with self._lock:
+            session = self._active_session()
+            if session is None or session["phase"] in TERMINAL_PHASES:
+                return
+            if self._propulsion_blocked_reason is not None:
+                return
+            now = self._monotonic()
+            policy = self._snapshot.parsed_policy
+            poll_every = _value_seconds(policy, policy.battery["pollingIntervalValue"])
+            if self._last_battery_poll is None or now - self._last_battery_poll >= poll_every:
+                self._last_battery_poll = now
+                reading, elapsed = self._read_battery()
+                problem = self._battery_problem(reading, elapsed)
+                if problem is not None and session["phase"] in (PHASE_ADMITTED, PHASE_MOVING):
+                    # Routine readings stay in memory; a stop-causing one is
+                    # saved only after the Stop Effect.
+                    self._stop_then_record_battery(session, reading, elapsed, problem)
+                    session = self._active_session()
+            if session is not None and session["phase"] in (PHASE_ADMITTED, PHASE_MOVING):
+                idle_limit = _setting_seconds(self._snapshot, policy.timing["idleTimeoutValue"])
+                if now - self._last_activity >= idle_limit:
+                    self._commit_session(session, lambda s: self._enter_return(s, "idle_timeout"))
+            self._advance_return()
+
+    def _recover(self) -> Dict[str, Any]:
+        """
+        After a restart: Safe Stop is the next Movement Effect, before any
+        write; then resume return with the saved deadline, or create the
+        deadline if this is the session's first return.
+        """
+        with self._lock:
+            raw = self._state().get("activeSession")
+            if raw is None:
+                return {"recovered": False, "reason": "no Movement Session"}
+            if not _session_shape_ok(raw):
+                self._perform(stop_effect("recovery: the saved Movement Session is malformed"))
+                return {"recovered": False, "reason": "the saved Movement Session is malformed"}
+            if raw["phase"] in TERMINAL_PHASES:
+                return {"recovered": False, "reason": "the Movement Session has ended"}
+            self._perform(stop_effect("recovery after restart"))
+            self._propulsion_blocked_reason = None
+            self._awaiting_completion = False
+            self._reset_return_memory()
+            if raw["phase"] in (PHASE_ADMITTED, PHASE_MOVING):
+                self._commit_session(raw, lambda s: self._enter_return(s, "restart"))
+            self._advance_return()
+            return {"recovered": True, "state": _return_state(self._active_session() or raw)}
+
+    def _stop_then_record_battery(
+        self,
+        session: Dict[str, Any],
+        reading: Dict[str, Any],
+        elapsed: float,
+        problem: str,
+    ) -> None:
+        self._propulsion_blocked_reason = problem
+        stop = self._perform(stop_effect(problem))
+        causal = {
+            "kind": "battery",
+            "reading": _causal_reading(reading, elapsed),
+            "problem": problem,
+            "stopped": bool(stop.get("stopped", stop.get("performed"))),
+            "resultingPhase": PHASE_RETURN_IN_PROGRESS,
+            "recordedAt": self._now_iso(),
+        }
+
+        def apply(s: Dict[str, Any]) -> None:
+            s["causalReadings"].append(causal)
+            self._enter_return(s, "battery")
+
+        self._commit_session(session, apply, stop_on_failure=False)
+        self._propulsion_blocked_reason = None
+        self._awaiting_completion = False
+
+    def _halt_return(self, why: str) -> None:
+        """Stop and allow no more return propulsion this session. Never guesses."""
+        if self._return_halted_reason is None:
+            self._return_halted_reason = why
+            self._perform(stop_effect(why))
+
+    def _advance_return(self) -> None:
+        """Takes at most one bounded return step. Safe to call repeatedly."""
+        session = self._active_session()
+        if session is None or session["phase"] != PHASE_RETURN_IN_PROGRESS:
+            return
+        if self._propulsion_blocked_reason is not None or self._return_halted_reason is not None:
+            return
+        deadline = _parse_iso(session.get("absoluteReturnDeadline"))
+        if deadline is None:
+            self._halt_return("the session has no valid return deadline")
+            return
+        if self._wall_clock() >= deadline:
+            # The missed-return alert for a passed deadline is task 5.1.
+            self._halt_return("the absolute return deadline has passed")
+            return
+        if session["returnKind"] == "self_returning":
+            self._advance_self_return(session)
+        else:
+            self._advance_route_return(session)
+
+    def _advance_self_return(self, session: Dict[str, Any]) -> None:
+        policy = self._snapshot.parsed_policy
+        retries = int(policy.values[policy.return_retries["countValue"]].model_default)
+        interval = _value_seconds(policy, policy.return_retries["intervalValue"])
+        now = self._monotonic()
+        if self._self_return_attempts > retries:
+            return  # the first command and every retry have been sent
+        if self._last_self_return is not None and now - self._last_self_return < interval:
+            return
+        # Only the registry-declared return command; no route state is used.
+        effect = validate_effect({
+            "kind": EFFECT_PROPULSION,
+            "purpose": PURPOSE_RETURN,
+            "direction": "self_return",
+            "parameters": {"returnMethod": session["returnMethod"]},
+        })
+        self._self_return_attempts += 1
+        self._last_self_return = now
+        self._perform(effect)
+
+    def _advance_route_return(self, session: Dict[str, Any]) -> None:
+        completions = session["stepCompletions"]
+        problem = _route_facts_problem(session.get("departurePoint"), completions)
+        if problem is not None:
+            self._halt_return(problem)
+            return
+        try:
+            plan = self._driver.reconstruct_return(
+                copy.deepcopy(session["departurePoint"]),
+                copy.deepcopy(completions),
+                self._route_policy(session),
+            )
+        except Exception as exc:  # noqa: BLE001 - an unplannable route halts return
+            plan = {"valid": False, "reason": "reconstruction raised %s" % type(exc).__name__}
+        if not isinstance(plan, dict) or plan.get("valid") is not True or not isinstance(plan.get("operations"), list):
+            self._halt_return("the route home could not be rebuilt: %s"
+                              % (plan.get("reason") if isinstance(plan, dict) else "no plan"))
+            return
+        if not plan["operations"]:
+            return  # route complete; Home confirmation is task 5.1
+        try:
+            effect = validate_effect(plan["operations"][0])
+        except ValueError as error:
+            self._halt_return("the Driver planned an invalid return operation: %s" % error)
+            return
+        if effect["kind"] != EFFECT_PROPULSION or effect["purpose"] != PURPOSE_RETURN:
+            self._halt_return("the Driver planned something other than return movement")
+            return
+        guard_direction = effect["parameters"].get("guardDirection", effect["direction"])
+        rule = self._snapshot.parsed_policy.directional_guards.get(guard_direction)
+        if rule is None:
+            self._halt_return("no registry guard covers return direction %r" % effect["direction"])
+            return
+        reading = self._read_guard(guard_direction, rule)
+        if not _guard_is_safe(reading, guard_direction):
+            # Stop first, then save the causal reading. Whether this is a
+            # Blocked Return Path, and its alert, is task 4.1.
+            self._stop_then_record_guard(session, reading, PHASE_RETURN_IN_PROGRESS,
+                                         "a guard stopped return movement")
+            # Already stopped: halt without a second Stop Effect.
+            self._return_halted_reason = "a guard stopped return movement"
+            return
+        try:
+            baseline = self._driver.begin_step_measurement({"direction": effect["direction"]})
+        except Exception as exc:  # noqa: BLE001
+            self._halt_return("return measurement could not start: %s" % type(exc).__name__)
+            return
+        response = self._perform(effect)
+        if not response.get("performed"):
+            self._halt_return("the return operation did not run")
+            return
+        try:
+            measured = self._driver.measure_step_completion(baseline, {"direction": effect["direction"]})
+        except Exception as exc:  # noqa: BLE001
+            measured = {"valid": False, "reason": type(exc).__name__}
+        if not isinstance(measured, dict) or measured.get("valid") is not True:
+            self._halt_return("the return step could not be measured")
+            return
+        try:
+            self._append_completion(session, {
+                "sequence": len(completions) + 1,
+                "linearDistance": measured.get("linearDistance"),
+                "turn": measured.get("turn"),
+            })
+        except ValueError as error:
+            self._halt_return("the return step's measurement was invalid: %s" % error)
+
+    def _route_policy(self, session: Dict[str, Any]) -> Dict[str, Any]:
+        return {
+            "deviceModelId": self._snapshot.parsed_policy.device_model_id,
+            "returnMethod": session["returnMethod"],
+            "units": {"linearDistance": ROUTE_LINEAR_UNIT, "turn": ROUTE_TURN_UNIT},
+            "settings": dict(self._snapshot.owner_settings.values),
+        }
+
+    def _read_guard(self, direction: str, rule: Dict[str, Any]) -> Dict[str, Any]:
+        policy = self._snapshot.parsed_policy
+        limit = _value_seconds(policy, rule["responseTimeValue"])
+        started = self._monotonic()
+        try:
+            reading = self._driver.read_guards(direction, dict(rule), limit)
+        except Exception as exc:  # noqa: BLE001 - a failed read is an unsafe reading
+            reading = unavailable("guard read raised %s" % type(exc).__name__)
+        if not isinstance(reading, dict):
+            reading = unavailable("the guard read returned no reading")
+        if self._monotonic() - started > limit:
+            reading = dict(reading, safe=False, late=True)
+        return reading
+
+    def _append_completion(self, session: Dict[str, Any], completion: Dict[str, Any]) -> Dict[str, Any]:
+        if session["phase"] not in (PHASE_ADMITTED, PHASE_MOVING, PHASE_RETURN_IN_PROGRESS):
+            raise ValueError("this Movement Session no longer accepts Step Completions")
+        entry = _checked_completion(completion)
+        existing = session["stepCompletions"]
+        index = entry["sequence"] - 1
+        if index < len(existing):
+            if _same_completion(existing[index], entry):
+                return dict(existing[index])  # identical retry
+            raise ValueError("sequence %d already has a different completion" % entry["sequence"])
+        if index != len(existing):
+            raise ValueError("the next Step Completion is sequence %d" % (len(existing) + 1))
+        entry["completedAt"] = completion.get("completedAt") or self._now_iso()
+        self._commit_session(session, lambda s: s["stepCompletions"].append(entry))
+        return dict(entry)
 
     def _commit_session(
         self,
@@ -1867,6 +2107,37 @@ def _iso(posix_seconds: float) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
+def _parse_iso(text: Any) -> Optional[float]:
+    if not isinstance(text, str):
+        return None
+    try:
+        moment = datetime.datetime.strptime(text, "%Y-%m-%dT%H:%M:%S.%fZ")
+    except ValueError:
+        return None
+    return moment.replace(tzinfo=datetime.timezone.utc).timestamp()
+
+
+def _route_facts_problem(departure_point: Any, completions: Any) -> Optional[str]:
+    """Route return uses only the zero origin and ordered measured completions."""
+    if not isinstance(departure_point, dict) or departure_point.get("kind") != "movement_session_zero":
+        return "the route has no zero Departure Point"
+    for field, unit in (("linearDistance", ROUTE_LINEAR_UNIT), ("turn", ROUTE_TURN_UNIT)):
+        origin = departure_point.get(field)
+        if not isinstance(origin, dict) or origin.get("value") != 0 or origin.get("unit") != unit:
+            return "the Departure Point is not the zero origin"
+    if not isinstance(completions, list):
+        return "the route's Step Completions are malformed"
+    for position, entry in enumerate(completions, start=1):
+        try:
+            checked = _checked_completion(
+                {k: v for k, v in entry.items() if k != "completedAt"} if isinstance(entry, dict) else entry)
+        except ValueError as error:
+            return "Step Completion %d is malformed: %s" % (position, error)
+        if checked["sequence"] != position:
+            return "the route's Step Completions are out of order"
+    return None
+
+
 def _terminal_summary(session: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "sessionId": session.get("sessionId"),
@@ -1887,3 +2158,22 @@ def _return_state(session: Dict[str, Any]) -> Dict[str, Any]:
         # Return state is factual: it never claims Home contact.
         "atHome": session["phase"] == PHASE_RETURNED,
     }
+
+
+# ---------------------------------------------------------------------------
+# Local Device Agent entry points (not sibling operations)
+# ---------------------------------------------------------------------------
+
+
+def supervise(supervisor: ReturnSupervisor) -> None:
+    """
+    One supervision pass: away-from-Home battery polling, Idle Timeout, the
+    return deadline, and one bounded return step. The agent calls this at
+    least once a second, well inside Maximum Idle Detection Delay.
+    """
+    supervisor._tick()  # noqa: SLF001 - the agent owns the timer, siblings do not
+
+
+def recover_after_restart(supervisor: ReturnSupervisor) -> Dict[str, Any]:
+    """Run once at startup, before anything else may move."""
+    return supervisor._recover()  # noqa: SLF001
