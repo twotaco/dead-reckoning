@@ -6,8 +6,8 @@ Tasks 1 to 5 can be built and tested without the camera. Task 6 needs a migratio
 
 ## Tasks
 
-- [ ] 1. Gateways in the database
-  - [ ] 1.1 Add a migration with:
+- [x] 1. Gateways in the database
+  - [x] 1.1 Add a migration with:
     - The `gateway` and `gateway_pairing` tables, and `installed_device.gateway_id`.
     - The one-way-in trigger.
     - Row-level security and the owner functions to add, rename, reconnect and remove.
@@ -18,9 +18,9 @@ Tasks 1 to 5 can be built and tested without the camera. Task 6 needs a migratio
     - The registry check on gateway ways to connect, in a trigger and in the proposal path.
     - The camera model's Wi-Fi way to connect: `reachedBy`, `protocol`, its feature map and its defaults. No other registry change.
     - _Requirements: 1.1, 1.2, 1.4, 1.7, 2.3, 2.4, 2.6, 3.4, 9.1-9.4_
-  - [ ] 1.2 Repository methods for Gateways and device assignment.
+  - [x] 1.2 Repository methods for Gateways and device assignment.
     - _Requirements: 1.3, 3.1, 3.5_
-  - [ ] 1.3 Database tests:
+  - [x] 1.3 Database tests:
     - Scope: an assigned device is allowed. An unassigned device, another World, and a device after reassignment or removal are refused.
     - One way in.
     - Removal.

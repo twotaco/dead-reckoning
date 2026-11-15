@@ -142,6 +142,12 @@ export {
   type RecognitionRule,
 } from "./controller-repository.js";
 export {
+  PgGatewayRepository,
+  type GatewayDeviceRecord,
+  type GatewayRecord,
+  type GatewayRepository,
+} from "./gateway-repository.js";
+export {
   DeviceActionError,
   PgDeviceActionRepository,
   type ClaimedDeviceAction,
