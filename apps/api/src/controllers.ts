@@ -57,6 +57,18 @@ export type StillStore = Readonly<{ put(objectKey: string, jpeg: Uint8Array): Pr
 /** The largest still a board may send. */
 export const MAX_STILL_BYTES = 1_500_000;
 
+/**
+ * The one device a request may speak for and how to run it: a board's own
+ * device, or the device a Gateway's request names. Built by whoever
+ * authenticated the request.
+ */
+export type DeviceScope = Readonly<{
+  context: VerifiedPrincipalContext;
+  providerId: string;
+  /** Names the reporter in an Observation's source and idempotency key. */
+  source?: "controller" | "gateway";
+}>;
+
 export class ControllerService {
   constructor(
     private readonly database: QueryExecutor,
@@ -66,14 +78,24 @@ export class ControllerService {
 
   /** A still the board took of what its device sees; returns the id to put on an Observation. */
   async addStill(token: string | undefined, jpeg: Uint8Array): Promise<string> {
+    this.#checkStill(jpeg);
+    return this.addStillFor(await this.#authenticate(token, "media_upload"), jpeg);
+  }
+
+  #checkStill(jpeg: Uint8Array): StillStore {
     if (this.stills === undefined) throw new ControllerError("invalid_input", "This server doesn't keep pictures.");
     if (jpeg.length < 100 || jpeg.length > MAX_STILL_BYTES || jpeg[0] !== 0xff || jpeg[1] !== 0xd8) {
       throw new ControllerError("invalid_input", "A still must be a JPEG of at most 1.5 MB.");
     }
-    const { context } = await this.#authenticate(token, "media_upload");
+    return this.stills;
+  }
+
+  /** The same, for a device already authenticated; the scope's operation must be media_upload. */
+  async addStillFor({ context }: DeviceScope, jpeg: Uint8Array): Promise<string> {
+    const stills = this.#checkStill(jpeg);
     const mediaId = randomUUID();
     const objectKey = `org/${context.organizationId}/env/${context.environmentIds[0]}/stills/${mediaId}.jpg`;
-    await this.stills.put(objectKey, jpeg);
+    await stills.put(objectKey, jpeg);
     await this.runner.run(context, (repositories) => repositories.controller.registerStill({
       mediaId, objectKey, byteSize: jpeg.length, sha256: createHash("sha256").update(jpeg).digest("hex"), capturedAt: new Date(),
     }));
@@ -117,8 +139,11 @@ export class ControllerService {
   }
 
   async report(token: string | undefined, body: unknown): Promise<void> {
-    const { context, providerId } = await this.#authenticate(token);
-    const inventory = parseInventory(body);
+    await this.reportFor(await this.#authenticate(token), parseInventory(body));
+  }
+
+  /** Records what a device's reporter found, for a device already authenticated. */
+  async reportFor({ context, providerId }: DeviceScope, inventory: DeviceInventory): Promise<void> {
     await this.runner.run(context, (repositories) => repositories.controller.report(providerId, inventory));
   }
 
@@ -128,15 +153,19 @@ export class ControllerService {
    * to; the board can't name another.
    */
   async observe(token: string | undefined, body: unknown): Promise<ObservationIngestResult> {
-    const { context, providerId } = await this.#authenticate(token, "observation_ingest");
+    return this.observeFor(await this.#authenticate(token, "observation_ingest"), body);
+  }
+
+  /** The same, for a device already authenticated; the scope's operation must be observation_ingest. */
+  async observeFor({ context, providerId, source = "controller" }: DeviceScope, body: unknown): Promise<ObservationIngestResult> {
     const input = parseControllerObservation(body);
     try {
       return await new ObservationIngestService(this.runner).ingest(context, {
         schemaVersion: 1,
-        idempotencyKey: `controller:${context.principalId}:${input.key}`,
+        idempotencyKey: `${source}:${context.principalId}:${input.key}`,
         providerId,
         providerKind: "installed_device",
-        sourceIdentity: `controller:${context.principalId}`,
+        sourceIdentity: `${source}:${context.principalId}`,
         sourceTimeStatus: "available",
         sourceTime: input.sourceTime,
         observationType: input.observationType,
@@ -184,7 +213,7 @@ export class ControllerService {
   async #authenticate(
     token: string | undefined,
     operation: "controller_report" | "observation_ingest" | "action_claim" | "action_result" | "media_upload" = "controller_report",
-  ): Promise<Readonly<{ context: VerifiedPrincipalContext; providerId: string }>> {
+  ): Promise<DeviceScope> {
     if (token === undefined || token.length < 32 || token.length > 128) {
       throw new ControllerError("unauthenticated", "This board isn't paired. Run the line from the device card again.");
     }
@@ -291,7 +320,7 @@ export function parseInventory(body: unknown): DeviceInventory {
   };
 }
 
-function shortText(value: unknown, max: number): string | null {
+export function shortText(value: unknown, max: number): string | null {
   if (typeof value !== "string") return null;
   // Control characters have no place in what an owner reads.
   // eslint-disable-next-line no-control-regex
@@ -299,6 +328,6 @@ function shortText(value: unknown, max: number): string | null {
   return text.length === 0 ? null : text.slice(0, max);
 }
 
-function sha256(value: string): Buffer {
+export function sha256(value: string): Buffer {
   return createHash("sha256").update(value, "utf8").digest();
 }

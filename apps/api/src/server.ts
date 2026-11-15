@@ -35,6 +35,7 @@ import { S3SkinImageStore } from "./skin-images.js";
 import { PendingWorkWorker } from "./worker.js";
 import { channelWorkHandlers } from "./channel-work.js";
 import { ControllerService } from "./controllers.js";
+import { GatewayService } from "./gateways.js";
 import { AgentAccessManagement } from "./agent-access.js";
 import { servesWebApp } from "./web-fallback.js";
 
@@ -138,6 +139,15 @@ const deviceAgent = existsSync(new URL("animates_agent.py", deviceAgentDir))
     }
   : undefined;
 
+// The gateway program a computer at home downloads when its owner pastes the line from Mission Control.
+const gatewayProgramDir = new URL("../../../packages/gateway/", import.meta.url);
+const gatewayProgram = existsSync(new URL("animates_gateway.py", gatewayProgramDir))
+  ? {
+      installer: await readFile(new URL("gateway-install.sh", gatewayProgramDir), "utf8"),
+      program: await readFile(new URL("animates_gateway.py", gatewayProgramDir), "utf8"),
+    }
+  : undefined;
+
 // Agent Client MCP resource: on only when the public origin and the credential
 // pepper are both configured, so an unconfigured deploy has no /mcp route.
 const agentServices = pool && runner && process.env.ANIMATES_PUBLIC_ORIGIN && process.env.AGENT_CREDENTIAL_PEPPER
@@ -158,6 +168,17 @@ const agentAccess = agentServices && users
   ? new AgentAccessManagement((token, environmentId) => users.membershipOf(token, environmentId), agentServices.connections, agentServices.access)
   : undefined;
 
+// One service for boards and Gateways, so a picture or an Observation is handled the same either way.
+const boardService = pool && runner
+  ? new ControllerService(pool, runner, process.env.EVIDENCE_BUCKET ? {
+      put: async (objectKey, jpeg) => {
+        await boardStills.send(new PutObjectCommand({
+          Bucket: process.env.EVIDENCE_BUCKET, Key: objectKey, Body: jpeg, ContentType: "image/jpeg",
+        }));
+      },
+    } : undefined)
+  : undefined;
+
 const api = createApi({
   missionControl,
   ...(mcpAccess && process.env.ANIMATES_PUBLIC_ORIGIN ? {
@@ -168,15 +189,9 @@ const api = createApi({
       trustForwardedProto: process.env.ANIMATES_TRUST_FORWARDED_PROTO === "1",
     },
   } : {}),
-  ...(pool && runner ? {
-    controllers: new ControllerService(pool, runner, process.env.EVIDENCE_BUCKET ? {
-      put: async (objectKey, jpeg) => {
-        await boardStills.send(new PutObjectCommand({
-          Bucket: process.env.EVIDENCE_BUCKET, Key: objectKey, Body: jpeg, ContentType: "image/jpeg",
-        }));
-      },
-    } : undefined),
-  } : {}),
+  ...(boardService ? { controllers: boardService } : {}),
+  ...(pool && boardService ? { gateways: new GatewayService(pool, boardService) } : {}),
+  ...(gatewayProgram ? { gatewayProgram } : {}),
   ...(agentAccess ? { agentAccess } : {}),
   ...(deviceAgent ? { deviceAgent } : {}),
   ...(process.env.ANIMATES_PUBLIC_ORIGIN ? { publicOrigin: process.env.ANIMATES_PUBLIC_ORIGIN } : {}),

@@ -39,6 +39,11 @@ export type NewDeviceInput = Readonly<{
   /** Further registry parts the device is built from, such as a Pi riding on a Roomba. */
   parts?: readonly string[];
   placement?: string;
+  /**
+   * The Gateway that reaches the device, for a model with a way to connect through one.
+   * Omit to leave it as it is; null for none.
+   */
+  gatewayId?: string | null;
 }>;
 
 /**
@@ -200,6 +205,7 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
       VALUES ($1, $2, $3, $4)
     `, [providerId, org, environmentId, model.id]);
     await this.#setParts(environmentId, providerId, model, parts);
+    await this.#assignGateway(environmentId, providerId, model, input.gatewayId);
     return providerId;
   }
 
@@ -223,6 +229,34 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
       DELETE FROM app.installed_device_part WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3
     `, [org, environmentId, providerId]);
     await this.#setParts(environmentId, providerId, model, parts);
+    await this.#assignGateway(environmentId, providerId, model, input.gatewayId);
+  }
+
+  /** Says which Gateway reaches a device. Only a model with a way to connect through one can have it. */
+  async #assignGateway(environmentId: string, providerId: string, model: Row, gatewayId: string | null | undefined): Promise<void> {
+    if (gatewayId === undefined) return;
+    if (gatewayId !== null) {
+      if (!isUuid(gatewayId)) throw new WorldSetupError("not_found", "Gateway not found.");
+      const ways = Array.isArray(model.connections) ? model.connections as { reachedBy?: unknown }[] : [];
+      if (!ways.some((way) => Array.isArray(way.reachedBy) && way.reachedBy.includes("gateway"))) {
+        throw new WorldSetupError("invalid_input", "That kind of device isn't reached through a gateway.");
+      }
+    }
+    try {
+      const result = await this.client.query(`
+        UPDATE app.installed_device SET gateway_id = $4, updated_at = now()
+        WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3
+          AND ($4::uuid IS NULL OR EXISTS (
+            SELECT 1 FROM app.gateway AS g
+            WHERE g.organization_id = $1 AND g.environment_id = $2 AND g.id = $4 AND g.removed_at IS NULL))
+      `, [this.context.organizationId, environmentId, providerId, gatewayId]);
+      if (result.rowCount !== 1) throw new WorldSetupError("not_found", "Gateway not found.");
+    } catch (error) {
+      if ((error as { code?: string }).code === "23514") {
+        throw new WorldSetupError("conflict", "A device with its own board can't also be reached through a gateway.");
+      }
+      throw error;
+    }
   }
 
   async #modelAndParts(input: NewDeviceInput): Promise<Readonly<{ model: Row; parts: Row[] }>> {
@@ -270,7 +304,7 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
 
   async #model(key: string): Promise<Row> {
     const model = await this.client.query<Row>(`
-      SELECT id, slug, capability_definitions FROM catalog.device_model
+      SELECT id, slug, capability_definitions, connections FROM catalog.device_model
       WHERE slug = $1 OR id::text = $1
     `, [key]);
     const row = model.rows[0];
