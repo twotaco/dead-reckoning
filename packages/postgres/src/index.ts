@@ -69,6 +69,7 @@ export type {
 
 export {
   PgWorldRepository,
+  type ConnectionProtocolRecord,
   type RegistryDeviceModel,
   type TimelineRecord,
   type WorkspaceSnapshot,

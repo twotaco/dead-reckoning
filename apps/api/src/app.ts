@@ -537,7 +537,9 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
     )),
   );
 
-  // A World's Gateways: add one (its install line is shown once), get a new line, or remove it.
+  // A World's Gateways: list them, add one (its install line is shown once), get a new line, or remove it.
+  api.get<{ Params: WorldParams }>("/api/worlds/:environmentId/gateways", (request, reply) =>
+    send(reply, () => users.listGateways(bearerToken(request), request.params.environmentId)));
   api.post<{ Params: WorldParams; Body: Record<string, unknown> }>(
     "/api/worlds/:environmentId/gateways",
     (request, reply) => send(reply, async () => reply.code(201).send(await users.addGateway(

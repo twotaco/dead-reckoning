@@ -3,11 +3,15 @@ import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type Reac
 import {
   boardLine, BUILT_MODEL, Channel, DeviceCards, EarlierTurns, formatWhen, MateCards, Skinned, STATUS_LABELS, WorldHead,
   WORLD_REFRESH_MS,
-  type DeviceActionView, type DeviceModel, type FoundParts, type Route, type WorldView,
+  type ConnectionProtocol, type DeviceActionView, type DeviceModel, type FoundParts, type Route, type WorldView,
 } from "./Platform.js";
 import { useBackdrop, type WorldTheme } from "./skin.js";
 import { EpisodeReview } from "./Episodes.js";
 import { AgentAccess } from "./AgentAccess.js";
+import {
+  EMPTY_GATEWAY_DRAFT, GatewayMapping, GatewayReach, GatewaysPanel, gatewayBody, reachedByGateway, ReachedThrough, useGateways,
+  type GatewayDraft, type GatewaySummary,
+} from "./Gateways.js";
 import { apiRequest, sendSignInLink, type SessionState } from "./session.js";
 
 export type MemberWorld = Readonly<{
@@ -654,7 +658,7 @@ const EMPTY_MATE: MateDraft = { name: "", identitySummary: "", traits: "" };
 
 type Mate = MemberWorldView["smallWorld"]["mates"][number];
 type Device = MemberWorldView["smallWorld"]["devices"][number];
-type DeviceDraft = { model: string; parts: string[]; alias: string; placement: string };
+type DeviceDraft = { model: string; parts: string[]; alias: string; placement: string; gatewayId?: string };
 
 function mateBody(draft: MateDraft) {
   return {
@@ -685,9 +689,11 @@ function MateFields({ id, value, onChange }: Readonly<{ id: string; value: MateD
 }
 
 /** What a device is: its main registry model, its further parts as removable chips, its name and place. */
-function DeviceFields({ id, registry, value, onChange }: Readonly<{
+function DeviceFields({ id, registry, gateways, value, onChange }: Readonly<{
   id: string;
   registry: readonly DeviceModel[];
+  /** The World's Gateways, for a model that is reached through one; undefined while they load. */
+  gateways?: readonly GatewaySummary[] | undefined;
   value: DeviceDraft;
   onChange: (value: DeviceDraft) => void;
 }>) {
@@ -704,13 +710,22 @@ function DeviceFields({ id, registry, value, onChange }: Readonly<{
     <>
       <label htmlFor={`${id}-model`}>What it is</label>
       <select id={`${id}-model`} value={value.model}
-        onChange={(event) => onChange({ ...value, model: event.target.value, parts: value.parts.filter((part) => part !== event.target.value) })}>
+        onChange={(event) => {
+          const next = { ...value, model: event.target.value, parts: value.parts.filter((part) => part !== event.target.value) };
+          // A model that isn't reached through a gateway lets go of the one it had; otherwise nothing is sent.
+          if (!reachedByGateway(byId.get(next.model)) && value.gatewayId) next.gatewayId = "";
+          onChange(next);
+        }}>
         {[...registry].sort((a, b) => Number(b.id === BUILT_MODEL) - Number(a.id === BUILT_MODEL)).map((model) => (
           <option key={model.id} value={model.id}>
             {model.id === BUILT_MODEL ? "Something I built, on a Raspberry Pi or other board" : modelName(model)}
           </option>
         ))}
       </select>
+      {reachedByGateway(byId.get(value.model)) && (
+        <ReachedThrough id={id} gateways={gateways} value={value.gatewayId ?? ""}
+          onChange={(gatewayId) => onChange({ ...value, gatewayId })} />
+      )}
       <label htmlFor={`${id}-part`}>Other parts it is built from</label>
       {value.parts.length > 0 && (
         <ul className="part-chips">
@@ -763,9 +778,10 @@ function MateForm({ id, initial, submitLabel, onSubmit, onCancel }: Readonly<{
 }
 
 /** Adds a device, or edits one together with its Mate's character, saved as one change. */
-export function DeviceForm({ id, registry, initial, mate, submitLabel, onSubmit, onCancel }: Readonly<{
+export function DeviceForm({ id, registry, gateways, initial, mate, submitLabel, onSubmit, onCancel }: Readonly<{
   id: string;
   registry: readonly DeviceModel[];
+  gateways?: readonly GatewaySummary[] | undefined;
   initial: DeviceDraft;
   /** When the device has a Mate, its character is edited here too. */
   mate?: Readonly<{ name: string; initial: MateDraft }>;
@@ -781,7 +797,7 @@ export function DeviceForm({ id, registry, initial, mate, submitLabel, onSubmit,
       if (await onSubmit(device, character)) onCancel();
     }}>
       {mate !== undefined && <h4 className="form-section">The device</h4>}
-      <DeviceFields id={id} registry={registry} value={device} onChange={setDevice} />
+      <DeviceFields id={id} registry={registry} gateways={gateways} value={device} onChange={setDevice} />
       {mate !== undefined && character !== null && (
         <>
           <h4 className="form-section">Its character</h4>
@@ -814,7 +830,7 @@ export function sshLine(reach: Readonly<{ host: string; login: string | null }>)
 }
 
 /** A command with a Copy button. */
-function CopyCommand({ command }: Readonly<{ command: string }>) {
+export function CopyCommand({ command }: Readonly<{ command: string }>) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="connect-command">
@@ -1047,8 +1063,9 @@ const draftOfMate = (mate: Mate): MateDraft =>
  * One device in setup: what it is, its Mate or that it is a shared tool, its
  * abilities, and one row of actions: Try it, Edit, Pause, Detach, Remove.
  */
-function DeviceCard({ worldId, device, mate, waiting, registry, change }: Readonly<{
+function DeviceCard({ worldId, device, mate, waiting, registry, gateways, change }: Readonly<{
   worldId: string;
+  gateways?: readonly GatewaySummary[] | undefined;
   device: Device;
   mate: Mate | undefined;
   waiting: readonly Mate[];
@@ -1126,7 +1143,11 @@ function DeviceCard({ worldId, device, mate, waiting, registry, change }: Readon
         <DeviceForm
           id={`edit-${device.id}`}
           registry={registry}
-          initial={{ model: device.model.id, parts: device.parts.map((part) => part.id), alias: device.alias, placement: device.placement }}
+          gateways={gateways}
+          initial={{
+            model: device.model.id, parts: device.parts.map((part) => part.id), alias: device.alias, placement: device.placement,
+            ...(device.gateway ? { gatewayId: device.gateway.id } : {}),
+          }}
           {...(mate ? { mate: { name: mate.name, initial: draftOfMate(mate) } } : {})}
           submitLabel="Save"
           onSubmit={async (draft, character) => {
@@ -1149,11 +1170,12 @@ function DeviceCard({ worldId, device, mate, waiting, registry, change }: Readon
         {device.paused && <span className="device-badge">Paused</span>}
       </div>
       {device.board && <p className={`muted board-line${device.board.online ? " board-online" : ""}`}>{boardLine(device.board)}</p>}
+      <GatewayReach device={device} reachedByModel={!device.board && reachedByGateway(registry.find((model) => model.id === device.model.id))} />
 
       {command !== null ? (
         <ConnectLine command={command} waiting={waitingFor !== null} reach={device.board?.reach ?? null}
           onDone={() => { setCommand(null); setWaitingFor(null); }} />
-      ) : hasBoard && !device.board ? (
+      ) : hasBoard && !device.board && !device.gateway ? (
         <div className="connect-line">
           <p>Connect the board this runs from, and it tells Animates everything wired to it.</p>
           <button type="button" className="small-button" onClick={() => { void connect(); }}>Connect its board</button>
@@ -1270,6 +1292,8 @@ export function WorldSetup({ view, change }: Readonly<{ view: MemberWorldView; c
   const waiting = smallWorld.mates.filter((item) => item.bodyDeviceId === null);
   const mates = new Map(smallWorld.mates.map((item) => [item.id, item]));
   const freeDevices = smallWorld.devices.filter((item) => item.mateId === null);
+  // Reload the Gateways when a device is assigned to one or taken off.
+  const gateways = useGateways(view.world.id, smallWorld.devices.map((item) => `${item.id}:${item.gateway?.id ?? ""}`).join());
 
   return (
     <section aria-label="Mates and devices" className="setup">
@@ -1281,14 +1305,14 @@ export function WorldSetup({ view, change }: Readonly<{ view: MemberWorldView; c
         {smallWorld.devices.map((device) => (
           <DeviceCard key={device.id} worldId={view.world.id} device={device}
             mate={device.mateId === null ? undefined : mates.get(device.mateId)}
-            waiting={waiting} registry={view.registry} change={change} />
+            waiting={waiting} registry={view.registry} gateways={gateways.gateways} change={change} />
         ))}
         {smallWorld.devices.length === 0 && adding !== "device" && (
           <li className="device-row"><p className="muted">No devices yet. Add the first one.</p></li>
         )}
         {adding === "device" && (
           <li className="device-row">
-            <DeviceForm id="new-device" registry={view.registry}
+            <DeviceForm id="new-device" registry={view.registry} gateways={gateways.gateways}
               initial={{
                 model: view.registry.some((model) => model.id === BUILT_MODEL) ? BUILT_MODEL : view.registry[0]?.id ?? "",
                 parts: [], alias: "", placement: "",
@@ -1300,6 +1324,10 @@ export function WorldSetup({ view, change }: Readonly<{ view: MemberWorldView; c
       {adding !== "device" && (
         <button type="button" className="small-button" onClick={() => setAdding("device")}>Add a device</button>
       )}
+
+      <GatewaysPanel gateways={gateways.gateways} error={gateways.error} line={gateways.line}
+        onAdd={(name) => { void gateways.add(name); }} onReconnect={(gateway) => { void gateways.reconnect(gateway); }}
+        onRemove={(gateway) => { void gateways.remove(gateway).then(() => change("", "GET")); }} onHideLine={gateways.hideLine} />
 
       <div className="devices-head">
         <h3>Waiting for a device</h3>
@@ -1351,10 +1379,12 @@ type CapabilityDraft = { name: string; kind: "read" | "physical_action"; summary
 const EMPTY_CAPABILITY: CapabilityDraft = { name: "", kind: "read", summary: "" };
 
 /** Lets a signed-in maker add a Device Model to the shared registry. */
-export function ProposeModel({ session, navigate, onProposed }: Readonly<{
+export function ProposeModel({ session, navigate, onProposed, protocols = [] }: Readonly<{
   session: SessionState;
   navigate: Navigate;
   onProposed: () => void;
+  /** What a gateway can speak, from the registry, for a model reached through one. */
+  protocols?: readonly ConnectionProtocol[];
 }>) {
   // A part a board found but the registry doesn't know arrives as ?found=<what the board saw>.
   const [draft, setDraft] = useState(() => {
@@ -1366,6 +1396,7 @@ export function ProposeModel({ session, navigate, onProposed }: Readonly<{
     };
   });
   const [capabilities, setCapabilities] = useState<CapabilityDraft[]>([{ ...EMPTY_CAPABILITY }]);
+  const [gateway, setGateway] = useState<GatewayDraft>(EMPTY_GATEWAY_DRAFT);
   const [error, setError] = useState<string>();
   const [sending, setSending] = useState(false);
 
@@ -1386,7 +1417,11 @@ export function ProposeModel({ session, navigate, onProposed }: Readonly<{
     setSending(true);
     setError(undefined);
     try {
-      await apiRequest("/api/registry/proposals", { method: "POST", body: { ...draft, capabilities } });
+      // "Through a gateway at home" is a way to connect of its own, kept apart from the three kinds the registry already knows.
+      const body = draft.connectionType === "gateway"
+        ? { ...draft, connectionType: "local_bridge", capabilities, gateway: gatewayBody(gateway, protocols) }
+        : { ...draft, capabilities };
+      await apiRequest("/api/registry/proposals", { method: "POST", body });
       onProposed();
     } catch (failure) {
       setError(messageOf(failure));
@@ -1416,6 +1451,7 @@ export function ProposeModel({ session, navigate, onProposed }: Readonly<{
         <select id="proposal-connection" value={draft.connectionType}
           onChange={(event) => setDraft({ ...draft, connectionType: event.target.value })}>
           <option value="local_bridge">Local, via a bridge on the home network</option>
+          <option value="gateway">Through a gateway at home</option>
           <option value="vendor_cloud">Through the vendor's cloud</option>
           <option value="direct">Directly</option>
         </select>
@@ -1446,6 +1482,9 @@ export function ProposeModel({ session, navigate, onProposed }: Readonly<{
         {capabilities.length < 12 && (
           <button type="button" className="link-button"
             onClick={() => setCapabilities([...capabilities, { ...EMPTY_CAPABILITY }])}>Add another capability</button>
+        )}
+        {draft.connectionType === "gateway" && (
+          <GatewayMapping protocols={protocols} capabilities={capabilities} value={gateway} onChange={setGateway} />
         )}
         <label htmlFor="proposal-notes">Notes</label>
         <textarea id="proposal-notes" maxLength={500} value={draft.notes}
