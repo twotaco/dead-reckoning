@@ -40,7 +40,7 @@ from test_return_supervisor import (  # noqa: E402
     drive,
 )
 
-FORWARD_STOPS = ["bumper_contact_left", "cliff_front_left", "wheel_drop_caster", "light_bumper_above_threshold"]
+FORWARD_STOPS = ["bumperContactLeft", "cliffFrontLeft", "wheelDropCaster", "lightBumperAboveThreshold"]
 
 
 def moves(trace: List[Any]) -> List[Any]:
@@ -214,7 +214,7 @@ class TestImmediateGuardAndStopOrder(unittest.TestCase):
             "invalid": {"valid": False},
             "mismatched": {"direction": "reverse"},
             "no conditions": {"conditions": None},
-            "unsafe": {"conditions": ["bumper_contact_left"]},
+            "unsafe": {"conditions": ["bumperContactLeft"]},
             "driver says unsafe": {"safe": False},
         }
         for name, override in cases.items():
@@ -310,7 +310,7 @@ class TestImmediateGuardAndStopOrder(unittest.TestCase):
             rig = Rig(driver_cls=_StopOutcomeDriver)
             rig.driver.stop_outcome = outcome
             sid = rig.sup.admit({"actionId": "a"}, *ROUTE)
-            rig.driver.guard_conditions = ["cliff_front_left"]
+            rig.driver.guard_conditions = ["cliffFrontLeft"]
             rig.sup.authorize_effect(sid, drive())
             session = rig.session()
             self.assertFalse(session["causalReadings"][-1]["stopped"])
@@ -319,7 +319,7 @@ class TestImmediateGuardAndStopOrder(unittest.TestCase):
     def test_write_failure_after_stopping_keeps_everything_frozen(self):
         rig = Rig()
         sid = rig.sup.admit({"actionId": "a"}, *ROUTE)
-        rig.driver.guard_conditions = ["cliff_front_left"]
+        rig.driver.guard_conditions = ["cliffFrontLeft"]
         rig.store.fail_next = 1
         rig.trace.clear()
         with self.assertRaises(OSError):
@@ -332,7 +332,7 @@ class TestImmediateGuardAndStopOrder(unittest.TestCase):
     def test_blocked_return_path_alerts_once_and_never_moves_again(self):
         rig = Rig(driver_cls=_StopOutcomeDriver)
         sid = returning(rig)
-        rig.driver.guard_conditions = ["cliff_front_left"]
+        rig.driver.guard_conditions = ["cliffFrontLeft"]
         rig.trace.clear()
         result = rig.sup.authorize_effect(sid, drive("return"))
         self.assertFalse(result["performed"])

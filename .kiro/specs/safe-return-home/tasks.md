@@ -201,41 +201,43 @@ Safe Return Home supplies the one authoritative `ReturnSupervisor`. Its sibling-
     - Assert alert persistence precedes signaling and delivery, stable idempotency survives retries after `10`, `30`, and `60 seconds` then every `300 seconds` without a cap, the recurring cloud interval is treated as post-alert delivery rather than a physical wait, and safety delivery never enters `ObservationSender`.
     - _Requirements: 4.1-4.12_
 
-- [ ] 6. Implement the first Roomba 960 Driver and local-agent integration
-  - [ ] 6.1 Implement the Roomba 960 Open Interface transport and Driver mechanisms
+- [x] 6. Implement the first Roomba 960 Driver and local-agent integration
+  - [x] 6.1 Implement the Roomba 960 Open Interface transport and Driver mechanisms
     - Create `packages/device-agent/roomba_960_driver.py` with one shared `/dev/ttyACM0` Open Interface connection at 115200 baud 8N1, strict response lengths, timeouts, and factual unavailable/invalid results.
     - Implement Start/Passive sensor access, Safe-mode Drive Direct, zero-wheel Stop Effect, Seek Dock, battery reads with the fixed `500-millisecond` response limit, paired encoder measurement, infrared dock visibility, charging-sources Home evidence, directional guard reads with the fixed `50-millisecond` response limit, songs, and LEDs according to the active registry policy.
     - Use packet 34's home-base bit as Home Contact; never treat Wi-Fi `charge`, a dock command acknowledgment, command completion, or generic charging state as Home evidence.
     - Fail closed on unexpected Passive mode, malformed or missing required packets, implausible measurement, or unsupported policy, and never use Full mode to bypass built-in protection.
     - _Requirements: 1.8, 2.1, 3.5, 3.6, 3.10, 4.1, 4.6-4.8_
 
-  - [ ] 6.2 Implement Roomba route measurement, directional guards, and return operations
+  - [x] 6.2 Implement Roomba route measurement, directional guards, and return operations
     - Convert transient paired encoder samples into measured linear distance and turn using the accepted model scale and wheelbase, but return only model-neutral Step Completions for persistence.
     - Apply front bumper, light-bumper, wheel-drop, and front-cliff guards to forward operations; apply rear floor guards only to the registry-bounded reverse exception without claiming rear obstacle detection.
     - Prefer the declared self-return command where selected; for route return, reconstruct bounded forward-first operations from zero plus ordered measured completions and use short reverse only when explicitly permitted by registry bounds and guards.
     - Use infrared visibility only to choose a permitted docking operation and require packet 34 contact for completion.
     - _Requirements: 2.8, 3.5, 3.6, 3.10-3.13, 4.1-4.3_
 
-  - [ ] 6.3 Wire one supervisor into the existing device-agent process
+  - [x] 6.3 Wire one supervisor into the existing device-agent process
     - Construct one Driver, atomic store, and `ReturnSupervisor` in `animates_agent.py`; preserve the existing action claim, action ledger, hard-time-limit, Safe Stop, and factual result behavior.
     - Route existing Animates-initiated movement and sibling movement calls through the supervisor's six operations, keep non-movement `find` outside Movement Sessions, and make startup Safe Stop precede supervisor recovery writes.
     - Feed watcher observations into internal supervision without allowing the watcher or cloud to mutate local safety state directly, and report terminal facts without claiming physical return until valid Home Contact commits.
     - Do not add Bounded Movement sequence parsing, normalization, aggregate validation, step execution, or a separate movement handoff in this story.
     - _Requirements: 1.11, 1.12, 2.3, 3.1-3.10, 4.1-4.5_
+    - Note: the supervisor is built only when the companion modules are installed, a Roomba is found on USB by its ID, and the board holds a passed validation for its policy (`policySnapshot` and `validationResult` in the local store, synchronized by task 10.1); otherwise the agent runs exactly as before. Restart recovery runs before the ActionRunner's own. A supervised Wi-Fi run is admitted as `wifi_cleaning` with `seek_dock`, every ending goes through `movement_ended`, and the result is successful only once Home Contact commits. The watcher's run phase feeds the idle timer through `note_movement` (memory only). The server serves the three modules by name from a fixed list and the installer fetches them; agent version 0.2.0. Must check on the Roomba before enabling (task 6.5): whether opening the Open Interface (Start, which enters Passive) during a Wi-Fi cleaning run stops that run; the supervisor polls the battery over USB every 10 seconds while away.
 
-  - [ ]* 6.4 Add focused deterministic Roomba Driver tests
+  - [x]* 6.4 Add focused deterministic Roomba Driver tests
     - Use scripted byte responses and command logs for exact packet lengths, signed/unsigned parsing, battery validity, encoder wrap and plausibility, dock beacon values, packet 34 bits, front guards, rear floor guards, Safe/Passive transitions, zero-wheel Stop Effect, songs, and LEDs.
     - Test self-return and route-return Driver results through the real supervisor while preventing any serial, Wi-Fi, cloud, or physical-hardware access.
     - Assert all fixed descriptors reach the Driver unchanged with equal Safe Minimum, Model Default, and Model Ceiling values, including the `500-millisecond` battery response, `10-second` away battery poll, `50-millisecond` guard response, `3` self-return retries at `30-second` intervals, and `3` local-alert repetitions separated by `20 seconds`; assert no raw counter or model-specific route state enters the local store.
     - _Requirements: 1.8, 2.1, 2.8, 3.5, 3.6, 3.10-3.13, 4.1-4.8_
 
-  - [ ]* 6.5 Add a bounded supervised Roomba validation command
+  - [x]* 6.5 Add a bounded supervised Roomba validation command
     - Add a non-moving sensor mode for fresh battery, encoder, infrared, charging-source, guard, sound, and light checks plus explicitly armed, hard-capped modes for Stop Effect, one bounded route operation, return command, and local alert output.
     - Reuse the production Driver and supervisor paths, verify the fully specified registry fixture and exact fixed retry/signal behavior, emit machine-readable evidence for the semantic validation key, and leave the capability unavailable after any incomplete or failed required exact-device check.
     - Include an immediate local zero-speed control in every mode that can move; never derive or rewrite registry ranges from observed calibration.
     - _Requirements: 1.7-1.10, 3.5, 3.6, 3.10-3.13, 4.1, 4.2, 4.6-4.8_
+    - Note: `python3 roomba_960_driver.py sensors` never moves; `stop`, `step` (50 mm at 50 mm/s, 3-second cap, forward guards checked every 50 ms), `return`, and `alert` need `--arm`; Ctrl-C sets both wheels to zero. Built and tested against a simulated Roomba; not yet run on the real one. The supervised run must also confirm the dock's infrared codes on packets 17 and 53 (the Driver assumes the 600-series 160-255 range) and the rear floor threshold (500).
 
-- [ ] 7. Checkpoint - Build and run the focused local safety tests
+- [x] 7. Checkpoint - Build and run the focused local safety tests
   - Run the focused Python unit/property test command, `npm run build`, `npm run lint`, and `npm test`.
   - Ensure all tests pass, ask the user if questions arise, and report the number of Python and Vitest tests that ran plus any skipped database tests.
 

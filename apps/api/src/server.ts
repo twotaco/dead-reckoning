@@ -132,10 +132,15 @@ const boardStills = new S3Client({ region: awsRegion });
 
 // The device agent a board downloads when its owner pastes the line from the device card.
 const deviceAgentDir = new URL("../../../packages/device-agent/", import.meta.url);
+// The agent's Safe Return Home modules, served by name from this fixed list only.
+const DEVICE_AGENT_MODULES = ["device_driver.py", "return_home.py", "roomba_960_driver.py"] as const;
 const deviceAgent = existsSync(new URL("animates_agent.py", deviceAgentDir))
   ? {
       installer: await readFile(new URL("install.sh", deviceAgentDir), "utf8"),
       agent: await readFile(new URL("animates_agent.py", deviceAgentDir), "utf8"),
+      modules: Object.fromEntries(await Promise.all(DEVICE_AGENT_MODULES
+        .filter((name) => existsSync(new URL(name, deviceAgentDir)))
+        .map(async (name) => [name, await readFile(new URL(name, deviceAgentDir), "utf8")] as const))),
     }
   : undefined;
 

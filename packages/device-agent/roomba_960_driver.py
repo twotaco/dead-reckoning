@@ -1,0 +1,563 @@
+"""
+roomba_960_driver.py — the first Device Driver: iRobot Roomba 960 over USB.
+
+The Roomba's micro-USB port is a USB serial device speaking iRobot's Open
+Interface at 115200 baud, 8N1 (see docs/devices/roomba-960-usb-open-interface.md).
+This Driver performs the model's mechanisms and returns facts. It decides
+nothing: the ReturnSupervisor owns policy, persistence, and Home confirmation.
+
+- Start/Passive for sensors; Safe mode for Drive Direct. Never Full mode, so
+  the Roomba's own cliff and wheel-drop protection always applies.
+- Drive Direct (145) starts motion; a Stop Effect sets both wheels to zero.
+- Encoders (43, 44) at 0.4446 mm per tick and a 235 mm wheelbase measure a
+  step transiently; only model-neutral distance and turn leave the Driver.
+- Guards: bumpers and wheel drops (7), cliffs (9-12), light bumpers (45),
+  rear floor sensors (60, 61). The rear sensors see drops, not obstacles.
+- Home Contact is packet 34's home-base bit only.
+- The cleaning motors (138) are never commanded.
+
+Python 3.7-compatible.  Standard library only.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import select
+import sys
+import termios
+import time
+import tty
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from device_driver import (
+    EFFECT_PROPULSION,
+    EFFECT_STOP,
+    PURPOSE_RETURN,
+    ROUTE_LINEAR_UNIT,
+    ROUTE_TURN_UNIT,
+    DeviceDriver,
+    unavailable,
+)
+
+DEVICE_MODEL_ID = "roomba-960"
+DRIVER_REVISION = "roomba-960-oi-1"
+DEFAULT_PORT = "/dev/ttyACM0"
+
+# Open Interface opcodes.
+OP_START = 128
+OP_SAFE = 131
+OP_LEDS = 139
+OP_SONG = 140
+OP_PLAY = 141
+OP_SEEK_DOCK = 143
+OP_DRIVE_DIRECT = 145
+OP_QUERY_LIST = 149
+OP_STOP_OI = 173
+
+MODE_OFF, MODE_PASSIVE, MODE_SAFE, MODE_FULL = 0, 1, 2, 3
+
+# Reply length per packet on the 960 (it differs from the published 500/600 spec).
+PACKET_LENGTHS = {
+    7: 1, 9: 1, 10: 1, 11: 1, 12: 1, 17: 1, 21: 1, 22: 2, 25: 2, 26: 2, 34: 1, 35: 1,
+    43: 2, 44: 2, 45: 1, 52: 2, 53: 1, 60: 2, 61: 2,
+}
+SIGNED_PACKETS = {43, 44}
+
+MM_PER_TICK = 0.4446
+WHEELBASE_MM = 235.0
+MAX_WHEEL_MM_PER_S = 500  # the Open Interface limit
+# Rear floor sensors read about 2,100 over the floor and under 100 with that corner lifted.
+REAR_FLOOR_MIN = 500
+# One bounded step never travels further than this; larger encoder deltas are implausible.
+MAX_STEP_TRAVEL_MM = 2000.0
+# Infrared codes the 600-series docks broadcast. Unverified on the 960: check in
+# the supervised validation before relying on dock visibility.
+DOCK_IR_CODES = range(160, 256)
+
+BATTERY_MIN_MV, BATTERY_MAX_MV = 10000, 18000
+CHARGING_FAULT = 5
+
+# Route return planning.
+ARRIVED_MM = 30.0
+TURN_TOLERANCE_DEG = 3.0
+RETURN_STRAIGHT_MM_PER_S = 150.0
+RETURN_TURN_MM_PER_S = 100.0
+SLOW_ZONE_MM = 150.0
+
+
+# ---------------------------------------------------------------------------
+# Transport
+# ---------------------------------------------------------------------------
+
+
+class SerialTransport(object):
+    """A raw 115200 8N1 serial link over termios. No extra library is needed."""
+
+    def __init__(self, path: str = DEFAULT_PORT) -> None:
+        self._fd = os.open(path, os.O_RDWR | os.O_NOCTTY)
+        tty.setraw(self._fd)
+        attrs = termios.tcgetattr(self._fd)
+        attrs[4] = attrs[5] = termios.B115200  # ispeed, ospeed
+        attrs[2] &= ~(termios.PARENB | termios.CSTOPB | termios.CSIZE)
+        attrs[2] |= termios.CS8 | termios.CLOCAL | termios.CREAD
+        termios.tcsetattr(self._fd, termios.TCSANOW, attrs)
+
+    def write(self, data: bytes) -> None:
+        view = memoryview(data)
+        while view:
+            written = os.write(self._fd, view)
+            view = view[written:]
+
+    def read(self, count: int, timeout: float) -> bytes:
+        """Up to ``count`` bytes, returning early only when the timeout passes."""
+        deadline = time.monotonic() + timeout
+        out = b""
+        while len(out) < count:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            ready, _, _ = select.select([self._fd], [], [], remaining)
+            if not ready:
+                break
+            chunk = os.read(self._fd, count - len(out))
+            if not chunk:
+                break
+            out += chunk
+        return out
+
+    def discard_input(self) -> None:
+        termios.tcflush(self._fd, termios.TCIFLUSH)
+
+    def close(self) -> None:
+        try:
+            os.close(self._fd)
+        except OSError:
+            pass
+
+
+def _signed16(value: int) -> int:
+    return value - 0x10000 if value & 0x8000 else value
+
+
+def _wrap_delta(now: int, then: int) -> int:
+    """Encoder counts wrap at 16 bits; the shortest signed difference is the travel."""
+    delta = (now - then) & 0xFFFF
+    return delta - 0x10000 if delta >= 0x8000 else delta
+
+
+def _drive_bytes(right: int, left: int) -> bytes:
+    return bytes([OP_DRIVE_DIRECT]) + (right & 0xFFFF).to_bytes(2, "big") + (left & 0xFFFF).to_bytes(2, "big")
+
+
+def integrate(completions: List[Dict[str, Any]]) -> Tuple[float, float, float]:
+    """Each completion turns (degrees, left positive) and then drives (mm, forward positive)."""
+    x = y = 0.0
+    heading = 0.0
+    for entry in completions:
+        heading += math.radians(entry["turn"]["value"])
+        x += entry["linearDistance"]["value"] * math.cos(heading)
+        y += entry["linearDistance"]["value"] * math.sin(heading)
+    return x, y, heading
+
+
+# ---------------------------------------------------------------------------
+# Driver
+# ---------------------------------------------------------------------------
+
+
+class Roomba960Driver(DeviceDriver):
+    """
+    Parameters
+    ----------
+    transport_factory:
+        Opens the serial link, e.g. ``lambda: SerialTransport("/dev/ttyACM0")``.
+        Opened once and kept, because every Start wakes the Roomba with a beep.
+    monotonic:
+        Monotonic seconds, for reading ages.
+    """
+
+    def __init__(
+        self,
+        transport_factory: Callable[[], Any],
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._open = transport_factory
+        self._monotonic = monotonic
+        self._link = None  # type: Any
+        self._driving = False  # Safe mode was entered for propulsion
+
+    # ------------------------------------------------------------------ link
+
+    def _connection(self) -> Any:
+        if self._link is None:
+            link = self._open()
+            # The port prints its USB state as text first; discard it, then Start.
+            link.discard_input()
+            link.write(bytes([OP_START]))
+            self._link = link
+        return self._link
+
+    def _drop_link(self) -> None:
+        if self._link is not None:
+            self._link.close()
+        self._link = None
+        self._driving = False
+
+    def _query(self, packets: List[int], timeout: float) -> Optional[Dict[int, int]]:
+        """One Query List; None when the reply is short, late, or the link fails."""
+        expected = sum(PACKET_LENGTHS[p] for p in packets)
+        try:
+            link = self._connection()
+            link.discard_input()
+            link.write(bytes([OP_QUERY_LIST, len(packets)] + packets))
+            reply = link.read(expected, timeout)
+        except OSError:
+            self._drop_link()
+            return None
+        if len(reply) != expected:
+            return None
+        values = {}  # type: Dict[int, int]
+        offset = 0
+        for packet in packets:
+            size = PACKET_LENGTHS[packet]
+            raw = int.from_bytes(reply[offset:offset + size], "big")
+            values[packet] = _signed16(raw) if packet in SIGNED_PACKETS else raw
+            offset += size
+        return values
+
+    def _write(self, data: bytes) -> bool:
+        try:
+            self._connection().write(data)
+            return True
+        except OSError:
+            self._drop_link()
+            return False
+
+    # ------------------------------------------------------------- protocol
+
+    def manifest(self) -> Dict[str, Any]:
+        return {
+            "deviceModelId": DEVICE_MODEL_ID,
+            "driverRevision": DRIVER_REVISION,
+            "movementMethods": ["direct_drive", "wifi_cleaning"],
+            "returnMethods": ["drive_direct_return", "seek_dock"],
+            "guardDirections": {"forward": "forward", "reverse": "reverse", "left": "forward", "right": "forward"},
+            "measurement": {"mmPerTick": MM_PER_TICK, "wheelbaseMm": WHEELBASE_MM},
+            "alertOutputs": ["sound", "lights"],
+        }
+
+    def read_battery(self, rule: Dict[str, Any], timeout_seconds: float) -> Dict[str, Any]:
+        started = self._monotonic()
+        values = self._query([21, 22, 25, 26], timeout_seconds)
+        if values is None:
+            return unavailable("the battery packets did not answer in time")
+        charging, voltage, charge, capacity = values[21], values[22], values[25], values[26]
+        valid = (capacity > 0 and 0 <= charge <= capacity
+                 and BATTERY_MIN_MV <= voltage <= BATTERY_MAX_MV
+                 and charging != CHARGING_FAULT)
+        return {
+            "available": True,
+            "valid": valid,
+            "percent": round(100.0 * charge / capacity, 2) if capacity > 0 else None,
+            "voltageMv": voltage,
+            "chargingState": charging,
+            "ageSeconds": self._monotonic() - started,
+        }
+
+    def read_guards(self, direction: str, rule: Dict[str, Any], timeout_seconds: float) -> Dict[str, Any]:
+        started = self._monotonic()
+        values = self._query([7, 9, 10, 11, 12, 45, 60, 61, 35], timeout_seconds)
+        if values is None:
+            return dict(unavailable("the guard packets did not answer in time"), direction=direction)
+        conditions = []  # type: List[str]
+        bumps = values[7]
+        if bumps & 0x01:
+            conditions.append("bumperContactRight")
+        if bumps & 0x02:
+            conditions.append("bumperContactLeft")
+        if bumps & 0x04:
+            conditions.append("wheelDropRight")
+        if bumps & 0x08:
+            conditions.append("wheelDropLeft")
+        for packet, name in ((9, "cliffLeft"), (10, "cliffFrontLeft"), (11, "cliffFrontRight"), (12, "cliffRight")):
+            if values[packet]:
+                conditions.append(name)
+        if values[45]:
+            conditions.append("lightBumperAboveThreshold")
+        if values[60] < REAR_FLOOR_MIN:
+            conditions.append("rearFloorLeft")
+        if values[61] < REAR_FLOOR_MIN:
+            conditions.append("rearFloorRight")
+        mode = values[35]
+        # The Roomba drops from Safe to Passive by itself on a cliff or wheel
+        # drop. An unexpected Passive while driving is a failed reading.
+        valid = mode in (MODE_PASSIVE, MODE_SAFE) and not (self._driving and mode != MODE_SAFE)
+        return {
+            "available": True,
+            "valid": valid,
+            "direction": direction,
+            "conditions": conditions,
+            "mode": mode,
+            "ageSeconds": self._monotonic() - started,
+        }
+
+    def perform_effect(self, effect: Dict[str, Any]) -> Dict[str, Any]:
+        if effect["kind"] == EFFECT_STOP:
+            stopped = self._write(_drive_bytes(0, 0))
+            return {"performed": stopped, "stopped": stopped}
+        if effect["kind"] != EFFECT_PROPULSION:
+            return {"performed": False, "error": "unknown effect"}
+        params = effect.get("parameters", {})
+        if effect["direction"] == "self_return" or params.get("dock") is True:
+            # The model's own return: Seek Dock works from Passive or Safe.
+            self._driving = False
+            return {"performed": self._write(bytes([OP_SEEK_DOCK]))}
+        speed = params.get("speedMmPerS")
+        if isinstance(speed, bool) or not isinstance(speed, (int, float)) or not 0 < speed <= MAX_WHEEL_MM_PER_S:
+            return {"performed": False, "error": "a propulsion effect needs 0 < speedMmPerS <= 500"}
+        v = int(round(speed))
+        wheels = {
+            "forward": (v, v),
+            "reverse": (-v, -v),
+            "left": (v, -v),   # right wheel forward, left back: counter-clockwise
+            "right": (-v, v),
+        }.get(effect["direction"])
+        if wheels is None:
+            return {"performed": False, "error": "the Roomba cannot drive %r" % effect["direction"]}
+        if not self._enter_safe():
+            return {"performed": False, "error": "the Roomba did not enter Safe mode"}
+        return {"performed": self._write(_drive_bytes(*wheels))}
+
+    def _enter_safe(self) -> bool:
+        if not self._write(bytes([OP_SAFE])):
+            return False
+        values = self._query([35], 0.05)
+        self._driving = values is not None and values[35] == MODE_SAFE
+        return self._driving
+
+    def begin_step_measurement(self, measurement_rule: Dict[str, Any]) -> Dict[str, Any]:
+        values = self._query([43, 44], 0.05)
+        if values is None:
+            return {"valid": False}
+        return {"valid": True, "left": values[43], "right": values[44]}
+
+    def measure_step_completion(
+        self,
+        measurement_state: Dict[str, Any],
+        measurement_rule: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        if not isinstance(measurement_state, dict) or measurement_state.get("valid") is not True:
+            return {"valid": False, "reason": "no measurement baseline"}
+        values = self._query([43, 44], 0.05)
+        if values is None:
+            return {"valid": False, "reason": "the encoders did not answer"}
+        left_mm = _wrap_delta(values[43], measurement_state["left"]) * MM_PER_TICK
+        right_mm = _wrap_delta(values[44], measurement_state["right"]) * MM_PER_TICK
+        if abs(left_mm) > MAX_STEP_TRAVEL_MM or abs(right_mm) > MAX_STEP_TRAVEL_MM:
+            return {"valid": False, "reason": "implausible encoder travel"}
+        linear = (left_mm + right_mm) / 2.0
+        turn = math.degrees((right_mm - left_mm) / WHEELBASE_MM)
+        return {
+            "valid": True,
+            "linearDistance": {"value": round(linear, 1), "unit": ROUTE_LINEAR_UNIT},
+            "turn": {"value": round(turn, 1), "unit": ROUTE_TURN_UNIT},
+        }
+
+    def reconstruct_return(
+        self,
+        departure_point: Dict[str, Any],
+        ordered_step_completions: List[Dict[str, Any]],
+        policy: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """
+        Forward-first: turn to face the zero origin, then drive straight to it,
+        one bounded operation at a time. Never reverses. At the origin, use
+        Seek Dock only when the dock's infrared is visible.
+        """
+        try:
+            x, y, heading = integrate(ordered_step_completions)
+        except (KeyError, TypeError, ValueError):
+            return {"valid": False, "reason": "the route facts could not be read"}
+        distance = math.hypot(x, y)
+        if distance <= ARRIVED_MM:
+            if self._dock_visible():
+                return {"valid": True, "operations": [{
+                    "kind": EFFECT_PROPULSION, "purpose": PURPOSE_RETURN, "direction": "self_return",
+                    "parameters": {"dock": True}}]}
+            return {"valid": True, "operations": []}
+        bearing = math.atan2(-y, -x)
+        delta = math.degrees(math.atan2(math.sin(bearing - heading), math.cos(bearing - heading)))
+        if abs(delta) > TURN_TOLERANCE_DEG:
+            degrees = min(abs(delta), 180.0)
+            speed = max(30.0, min(RETURN_TURN_MM_PER_S, degrees * 2.0))
+            arc = math.radians(degrees) * WHEELBASE_MM / 2.0
+            return {"valid": True, "operations": [{
+                "kind": EFFECT_PROPULSION, "purpose": PURPOSE_RETURN,
+                "direction": "left" if delta > 0 else "right",
+                "parameters": {"targetTurnDegrees": round(degrees, 1), "speedMmPerS": speed,
+                               "maxSeconds": round(arc / speed * 2.0 + 2.0, 1), "guardDirection": "forward"}}]}
+        leg = min(distance, 1000.0)
+        speed = RETURN_STRAIGHT_MM_PER_S if leg > SLOW_ZONE_MM else max(30.0, leg)
+        return {"valid": True, "operations": [{
+            "kind": EFFECT_PROPULSION, "purpose": PURPOSE_RETURN, "direction": "forward",
+            "parameters": {"targetLinearMm": round(leg, 1), "speedMmPerS": speed,
+                           "maxSeconds": round(leg / speed * 2.0 + 2.0, 1)}}]}
+
+    def _dock_visible(self) -> bool:
+        values = self._query([17, 53], 0.05)
+        return values is not None and (values[17] in DOCK_IR_CODES or values[53] in DOCK_IR_CODES)
+
+    def read_home_contact(self, rule: Dict[str, Any], timeout_seconds: float) -> Dict[str, Any]:
+        started = self._monotonic()
+        values = self._query([34], timeout_seconds)
+        if values is None:
+            return unavailable("packet 34 did not answer in time")
+        return {
+            "available": True,
+            "valid": True,
+            # Packet 34 bit 1 is the home base. Bit 0 (internal charger), Wi-Fi
+            # dock acknowledgments, and command completion are not Home.
+            "atHome": bool(values[34] & 0x02),
+            "method": rule.get("method"),
+            "bodyId": rule.get("bodyId"),
+            "movementSessionId": rule.get("movementSessionId"),
+            "ageSeconds": self._monotonic() - started,
+        }
+
+    def play_local_alert(self, pattern: Dict[str, Any], outputs: List[str]) -> Dict[str, Any]:
+        ok = True
+        if "sound" in outputs:
+            # Song 0: three short high-low pairs. (MIDI note, 1/64 s units.)
+            notes = [84, 16, 72, 16, 84, 16, 72, 16, 84, 16, 72, 32]
+            ok = self._write(bytes([OP_SONG, 0, len(notes) // 2] + notes)) and ok
+            ok = self._write(bytes([OP_PLAY, 0])) and ok
+        if "lights" in outputs:
+            # Check-robot LED on, power light full red at full intensity.
+            ok = self._write(bytes([OP_LEDS, 0x08, 255, 255])) and ok
+        return {"played": ok, "outputs": list(outputs)}
+
+    def dock_visibility(self) -> Optional[Dict[str, int]]:
+        """Raw infrared values, for the supervised validation only."""
+        values = self._query([17, 53], 0.05)
+        return None if values is None else {"ir17": values[17], "ir53": values[53]}
+
+    def close(self) -> None:
+        """Stops the wheels, then closes the interface."""
+        if self._link is not None:
+            self._write(_drive_bytes(0, 0))
+            self._write(bytes([OP_STOP_OI]))
+        self._drop_link()
+
+
+# ---------------------------------------------------------------------------
+# Supervised validation (task 6.5)
+# ---------------------------------------------------------------------------
+
+ARMED_MODES = ("stop", "step", "return", "alert")
+STEP_MM, STEP_SPEED, STEP_SECONDS = 50.0, 50.0, 3.0
+
+
+def validate(driver: Roomba960Driver, mode: str, policy: Optional[Dict[str, Any]] = None,
+             sleep: Callable[[float], None] = time.sleep) -> Dict[str, Any]:
+    """
+    Run one supervised check and return machine-readable evidence. ``sensors``
+    never moves. Every armed mode is hard-capped and ends with zero wheel speed.
+    """
+    checks = []  # type: List[Dict[str, Any]]
+
+    def check(name: str, ok: bool, detail: Any) -> None:
+        checks.append({"name": name, "ok": bool(ok), "detail": detail})
+
+    battery = driver.read_battery({}, 0.5)
+    check("battery", battery.get("available") and battery.get("valid"), battery)
+    baseline = driver.begin_step_measurement({})
+    check("encoders", baseline.get("valid"), baseline)
+    check("infrared", driver.dock_visibility() is not None, driver.dock_visibility())
+    home = driver.read_home_contact({"method": "charging_sources_home_base"}, 0.5)
+    check("charging sources", home.get("available"), home)
+    for direction in ("forward", "reverse"):
+        guards = driver.read_guards(direction, {}, 0.05)
+        check("%s guards" % direction, guards.get("available") and guards.get("valid"), guards)
+
+    try:
+        if mode == "stop":
+            response = driver.perform_effect({"kind": EFFECT_STOP, "reason": "validation"})
+            check("stop effect", response.get("stopped"), response)
+        elif mode == "step":
+            start = driver.begin_step_measurement({})
+            effect = {"kind": EFFECT_PROPULSION, "purpose": "movement", "direction": "forward",
+                      "parameters": {"speedMmPerS": STEP_SPEED}}
+            guard = driver.read_guards("forward", {}, 0.05)
+            if guard.get("valid") and not guard.get("conditions"):
+                began = time.monotonic()
+                driver.perform_effect(effect)
+                travelled = None  # type: Any
+                while time.monotonic() - began < STEP_SECONDS:
+                    sleep(0.05)
+                    guard = driver.read_guards("forward", {}, 0.05)
+                    travelled = driver.measure_step_completion(start, {})
+                    if not guard.get("valid") or guard.get("conditions"):
+                        break
+                    if travelled.get("valid") and travelled["linearDistance"]["value"] >= STEP_MM:
+                        break
+                driver.perform_effect({"kind": EFFECT_STOP, "reason": "validation step done"})
+                check("bounded step", travelled is not None and travelled.get("valid"), travelled)
+            else:
+                check("bounded step", False, "the forward guards were not clear, so nothing moved")
+        elif mode == "return":
+            response = driver.perform_effect({"kind": EFFECT_PROPULSION, "purpose": PURPOSE_RETURN,
+                                              "direction": "self_return", "parameters": {}})
+            check("return command", response.get("performed"), response)
+        elif mode == "alert":
+            response = driver.play_local_alert({"patternId": "missed_return_alert"}, ["sound", "lights"])
+            check("local alert", response.get("played"), response)
+    finally:
+        driver.perform_effect({"kind": EFFECT_STOP, "reason": "validation finished"})
+
+    evidence = {
+        "deviceModelId": DEVICE_MODEL_ID,
+        "driverRevision": DRIVER_REVISION,
+        "mode": mode,
+        "checks": checks,
+        "passed": all(c["ok"] for c in checks),
+    }
+    if policy is not None:
+        from return_home import parse_policy, semantic_key
+
+        evidence["validationKey"] = semantic_key(parse_policy(policy), driver)
+    return evidence
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Supervised Roomba 960 validation. Stand by the Roomba.")
+    parser.add_argument("mode", choices=("sensors",) + ARMED_MODES)
+    parser.add_argument("--port", default=DEFAULT_PORT)
+    parser.add_argument("--arm", action="store_true", help="required for any mode that can move or make noise")
+    parser.add_argument("--policy", help="registry policy JSON, to report the semantic validation key")
+    args = parser.parse_args(argv)
+    if args.mode != "sensors" and not args.arm:
+        print("Refusing: %s can move or signal. Rerun with --arm while watching the Roomba." % args.mode)
+        return 2
+    policy = None
+    if args.policy:
+        with open(args.policy, encoding="utf-8") as fh:
+            policy = json.load(fh)
+    driver = Roomba960Driver(lambda: SerialTransport(args.port))
+    try:
+        evidence = validate(driver, "none" if args.mode == "sensors" else args.mode, policy)
+    except KeyboardInterrupt:
+        # Ctrl-C is the immediate local zero-speed control.
+        driver.perform_effect({"kind": EFFECT_STOP, "reason": "interrupted"})
+        print("Interrupted: wheels set to zero.")
+        return 130
+    finally:
+        driver.close()
+    evidence["mode"] = args.mode
+    print(json.dumps(evidence, indent=2))
+    return 0 if evidence["passed"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
