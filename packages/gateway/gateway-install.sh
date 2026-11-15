@@ -27,7 +27,7 @@ if ! python3 "$DIR/animates_gateway.py" pair --server "$ORIGIN" --code "$CODE"; 
 fi
 
 # Log in to any device that doesn't have a login yet, reading from the terminal
-python3 "$DIR/animates_gateway.py" login </dev/tty || true
+python3 "$DIR/animates_gateway.py" login --missing </dev/tty || true
 
 # Say which programs the gateway needs that this computer lacks, and offer to install them
 python3 "$DIR/animates_gateway.py" tools --offer </dev/tty || true

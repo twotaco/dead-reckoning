@@ -502,6 +502,29 @@ class TestLoginCommand(unittest.TestCase):
             "settings": {},
         }
 
+    def test_installer_skips_devices_that_already_have_a_login(self):
+        """Installing again (Reconnect) doesn't ask for a login the computer already has."""
+        device = self._make_device()
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.object(gw, "LOGINS_DIR", tmp), \
+                unittest.mock.patch.object(gw, "CONFIG_FILE", os.path.join(tmp, "config.json")):
+            gw.save_config({"server": "http://test", "token": "tok"})
+            gw.save_login(device["id"], {"address": "10.0.0.2", "username": "u", "password": "p"})
+
+            class Args:
+                name = None
+                missing = True
+
+            def no_questions(prompt):
+                raise AssertionError(f"asked: {prompt}")
+
+            with unittest.mock.patch.object(gw, "_get_devices", return_value=[device]), \
+                    unittest.mock.patch("builtins.input", no_questions), \
+                    unittest.mock.patch("getpass.getpass", no_questions), \
+                    unittest.mock.patch("builtins.print"):
+                self.assertEqual(gw.cmd_login(Args()), 0)
+            self.assertEqual(gw.load_login(device["id"])["address"], "10.0.0.2")
+
     def test_login_asks_each_field_and_saves(self):
         device = self._make_device()
 

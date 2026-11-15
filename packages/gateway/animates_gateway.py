@@ -36,7 +36,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.1.4"
+VERSION = "0.1.5"
 DEVICE_LOOP_SECONDS = 300
 
 CONFIG_DIR = os.path.expanduser(os.environ.get("ANIMATES_GATEWAY_DIR", "~/.animates-gateway"))
@@ -971,6 +971,12 @@ def cmd_login(args) -> int:
             names = ", ".join(d["name"] for d in devices)
             print(f"No device named '{name}'. Devices: {names}", file=sys.stderr, flush=True)
             return 1
+    elif getattr(args, "missing", False):
+        # The installer asks only for logins this computer doesn't have yet
+        targets = [d for d in devices if load_login(d["id"]) is None]
+        if not targets:
+            print("Every device already has its login on this computer.", flush=True)
+            return 0
     else:
         targets = [d for d in devices if load_login(d["id"]) is None] or devices
 
@@ -1139,6 +1145,7 @@ def main() -> int:
 
     login_p = commands.add_parser("login", help="enter device credentials")
     login_p.add_argument("name", nargs="?", help="device name (all without login if omitted)")
+    login_p.add_argument("--missing", action="store_true", help="only devices without a login here")
 
     settings_p = commands.add_parser("settings", help="change device settings")
     settings_p.add_argument("name", nargs="?", help="device name (all if omitted)")
