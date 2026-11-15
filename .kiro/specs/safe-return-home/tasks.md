@@ -296,9 +296,10 @@ Safe Return Home supplies the one authoritative `ReturnSupervisor`. Its sibling-
     - _Requirements: 1.1-1.12, 2.1-2.9, 3.1-3.14, 4.1-4.12, 5.1-5.3_
     - Note: Python and TypeScript share one golden file, `packages/device-agent/fixtures/return-status-alerted.json`, written by the agent's own reporter at the end of the missed-return scenario. The TypeScript API parser, the PostgreSQL store, and the World card all consume it, so the contract can't drift unnoticed.
 
-- [ ] 11. Final checkpoint - Run all required repository checks
+- [x] 11. Final checkpoint - Run all required repository checks
   - Run the focused Python unit/property test command, `npm run build`, `npm run lint`, and `npm test` after applying migrations to the throwaway test database.
   - Ensure all tests pass, ask the user if questions arise, and report the exact number of Python and Vitest tests that ran, confirmation that database tests ran with `POSTGRES_TEST_DATABASE_URL`, and any skips.
+  - Note (2026-11-15): on a fresh scratch PostgreSQL with migrations 1–36 applied, `npm run build`, `npm run lint`, and the full `npm test` with `POSTGRES_TEST_DATABASE_URL` set ran 834 tests, all passed, none skipped; `npm run test:device-agent` ran 186, all passed. Not yet run on the real Roomba: the supervised check (task 6.5) is still to do.
 
 ## Notes
 
