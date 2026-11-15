@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  gatewayBody, GatewayMapping, GatewaysPanel, gatewayLoginCommand, GATEWAY_UPDATE_COMMAND, reachedByGateway, ReachedThrough,
+  gatewayBody, GatewayMapping, GatewaysPanel, gatewayLoginCommand, GATEWAY_UPDATE_COMMAND, lineConnected, reachedByGateway, ReachedThrough,
   type GatewayDraft, type GatewaySummary,
 } from "./Gateways.js";
 import { DeviceForm, WorldSetup, type MemberWorldView } from "./MakerPages.js";
@@ -67,6 +67,19 @@ describe("the Gateways panel", () => {
     expect(panel([gateway()])).not.toContain("Give it a character");
     expect(panel([gateway()])).not.toMatch(/token|pairing code/iu);
   });
+
+  it("puts the line away once its gateway connects", () => {
+    const fresh = { name: "Study Mac", command: "curl LINE", expiresAt: "2026-11-15T01:15:00.000Z", gatewayId: "g1", wasOnline: false, lastSeenAt: null };
+    expect(panel([gateway({ online: false, lastSeenAt: null })], { line: fresh })).toContain("curl LINE");
+    expect(panel([gateway()], { line: fresh })).not.toContain("curl LINE");
+    expect(lineConnected(fresh, [gateway()])).toBe(true);
+    // An offline gateway coming back puts its line away; one that was online keeps it until hidden
+    const back = { ...fresh, lastSeenAt: "2026-11-15T00:10:00.000Z" };
+    expect(lineConnected(back, [gateway({ online: false, lastSeenAt: "2026-11-15T00:10:00.000Z" })])).toBe(false);
+    expect(lineConnected(back, [gateway()])).toBe(true);
+    expect(lineConnected({ ...fresh, wasOnline: true }, [gateway()])).toBe(false);
+    expect(lineConnected({ name: "x", command: "c", expiresAt: "e" }, [gateway()])).toBe(false);
+  });
 });
 
 describe("Reached through in device setup", () => {
@@ -124,6 +137,16 @@ describe("the card for a device behind a gateway", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("gives the gateway's reason for each check that failed", () => {
+    const found = { reportedAt: "2026-11-15T00:50:00.000Z", needsConfirming: false, parts: [{ model: null, candidates: [], description: "x", checks: [
+      { summary: "Takes a picture", ok: false, result: "ffmpeg isn't installed on this computer. Install it with: brew install ffmpeg" },
+      { summary: "Senses motion", ok: true, result: "Event subscription is open." },
+    ] }] };
+    const html = setup([device({ gateway: link(), found })]);
+    expect(html).toContain("Takes a picture: ffmpeg isn&#x27;t installed on this computer. Install it with: brew install ffmpeg");
+    expect(html).not.toContain("Senses motion: Event subscription");
   });
 
   it("says the gateway needs updating, with the update command, only when told so", () => {

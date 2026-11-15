@@ -29,6 +29,13 @@ fi
 # Log in to any device that doesn't have a login yet, reading from the terminal
 python3 "$DIR/animates_gateway.py" login </dev/tty || true
 
+# Say which programs the gateway needs that this computer lacks, and offer to install them
+python3 "$DIR/animates_gateway.py" tools --offer </dev/tty || true
+
+# The service starts without this terminal's folders, so it would not find programs
+# installed by Homebrew and the like. Give it the folders this terminal has.
+SERVICE_PATH="${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}"
+
 SYSTEM="$(uname -s)"
 
 if [ "$SYSTEM" = "Darwin" ]; then
@@ -48,6 +55,11 @@ if [ "$SYSTEM" = "Darwin" ]; then
     <string>$DIR/animates_gateway.py</string>
     <string>run</string>
   </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>$SERVICE_PATH</string>
+  </dict>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
@@ -59,7 +71,13 @@ if [ "$SYSTEM" = "Darwin" ]; then
 </dict>
 </plist>
 EOF
-  launchctl bootstrap "gui/$UID" "$PLIST"
+  # Installing again (Reconnect) replaces the running gateway rather than failing
+  launchctl bootout "gui/$(id -u)/world.animates.gateway" 2>/dev/null || true
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    launchctl print "gui/$(id -u)/world.animates.gateway" >/dev/null 2>&1 || break
+    sleep 1
+  done
+  launchctl bootstrap "gui/$(id -u)" "$PLIST"
   echo "Gateway is running. It will start again when you log in."
 
 elif command -v systemctl >/dev/null 2>&1; then
@@ -72,6 +90,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
+Environment="PATH=$SERVICE_PATH"
 ExecStart=$PYTHON $DIR/animates_gateway.py run
 Restart=always
 RestartSec=30
@@ -81,7 +100,7 @@ WantedBy=default.target
 EOF
   systemctl --user daemon-reload
   systemctl --user enable animates-gateway
-  systemctl --user start animates-gateway
+  systemctl --user restart animates-gateway
   echo "Gateway is running. It will start again when you log in."
 
 else
