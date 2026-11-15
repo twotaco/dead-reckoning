@@ -240,31 +240,18 @@ class TestRoutineStillSkipping(unittest.TestCase):
         return driver
 
     def test_skips_when_motion_was_recent(self):
-        """Motion within the interval → still loop skips."""
-        now = time.time()
-        driver = self._make_driver(motion_at=now - 30, interval_minutes=1)
-        reported = []
-
-        def reporter(feature, summary, picture=None):
-            reported.append(feature)
-
-        driver._report = reporter
-
-        with unittest.mock.patch.object(driver, "_take_still", return_value=(b"\xff\xd8", "ok")):
-            # Simulate the still loop check at now (interval = 60s, motion 30s ago)
-            interval = 60
-            last_still_at = now - interval - 1
-            should_skip = (now - driver._last_motion_at) < interval
-            self.assertTrue(should_skip)
-            self.assertEqual(reported, [])
+        """Motion within the interval → no routine still yet."""
+        self.assertFalse(gw.routine_still_due(now=1000, last_still_at=0, last_motion_at=970, interval=60))
 
     def test_sends_when_no_recent_motion(self):
-        """No motion in the interval → still loop sends."""
-        now = time.time()
-        driver = self._make_driver(motion_at=now - 300, interval_minutes=1)
-        interval = 60
-        should_skip = (now - driver._last_motion_at) < interval
-        self.assertFalse(should_skip)
+        """No motion in the interval → the routine still is due."""
+        self.assertTrue(gw.routine_still_due(now=1000, last_still_at=0, last_motion_at=700, interval=60))
+
+    def test_motion_just_after_start_does_not_push_the_still_a_whole_interval_later(self):
+        """Live run: started 23:18:44, motion 23:18:51, no still at 23:48:44 — it is due at 23:48:51."""
+        start, motion, interval = 0.0, 7.0, 1800.0
+        self.assertFalse(gw.routine_still_due(1800.0, start, motion, interval))
+        self.assertTrue(gw.routine_still_due(1860.0, start, motion, interval))
 
 
 class TestLoginCleanup(unittest.TestCase):
@@ -698,6 +685,31 @@ class TestMotionSubscription(unittest.TestCase):
         self.assertEqual(gw.renew_deadline(root, now=1000.0), 1075.0)
         self.assertEqual(gw.renew_deadline(ET.fromstring("<e/>"), now=1000.0), 1075.0)
 
+
+
+class TestMotionListenerRecovery(unittest.TestCase):
+    """After a drop, the waits start again at 5 s and the log says when it's back."""
+
+    def test_waits_reset_after_a_working_subscription_and_it_says_when_back(self):
+        driver = TestRoutineStillSkipping()._make_driver(motion_at=0)
+        attempts = []
+
+        def run_subscription():
+            attempts.append(1)
+            if len(attempts) in (2, 4):
+                driver._on_subscribed()  # this attempt opened its subscription, then dropped
+            if len(attempts) == 5:
+                driver._stop_event.set()
+                return
+            raise RuntimeError("Remote end closed connection without response")
+
+        waits, lines = [], []
+        driver._run_subscription = run_subscription
+        driver._stop_event.wait = waits.append
+        with unittest.mock.patch.object(gw, "log", lines.append):
+            driver._motion_loop()
+        self.assertEqual(waits, [5, 5, 10, 5])
+        self.assertIn("Motion listener is back.", lines)
 
 
 class TestLog(unittest.TestCase):

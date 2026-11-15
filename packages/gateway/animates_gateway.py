@@ -36,7 +36,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.1.5"
+VERSION = "0.1.6"
 DEVICE_LOOP_SECONDS = 300
 
 CONFIG_DIR = os.path.expanduser(os.environ.get("ANIMATES_GATEWAY_DIR", "~/.animates-gateway"))
@@ -437,6 +437,8 @@ class RtspOnvifDriver:
         self._subscription_lock = threading.Lock()
         self._check_status: dict[str, tuple[bool, str]] = {}
         self._last_motion_at: float = 0.0
+        self._subscribed = False
+        self._motion_failed = False
         self._ffmpeg_warned = False
 
     # ------------------------------------------------------------------ login helpers
@@ -540,12 +542,16 @@ class RtspOnvifDriver:
         delay = 5
         while not self._stop_event.is_set():
             self._motion_step = "starting"
+            self._subscribed = False
             try:
                 self._run_subscription()
                 delay = 5
             except Exception as error:  # noqa: BLE001
                 msg = redact(str(error))[:200]
                 self._check_status["motion"] = (False, msg)
+                self._motion_failed = True
+                if self._subscribed:
+                    delay = 5  # it was working: a new drop starts the waits again
                 if not self._stop_event.is_set():
                     log(f"Motion listener failed while {self._motion_step}: {msg}. Retrying in {delay}s.")
                     self._stop_event.wait(delay)
@@ -607,7 +613,7 @@ class RtspOnvifDriver:
             self._subscription = (sub_url, u, p, offset)
         try:
             renew_at = renew_deadline(root)
-            self._check_status["motion"] = (True, "Event subscription is open.")
+            self._on_subscribed()
             gap = int(self._settings.get("episodeGapSeconds", 60))
             episodes = Episodes(gap)
 
@@ -640,6 +646,13 @@ class RtspOnvifDriver:
         finally:
             self.release(timeout=10)
 
+    def _on_subscribed(self) -> None:
+        self._check_status["motion"] = (True, "Event subscription is open.")
+        self._subscribed = True
+        if self._motion_failed:
+            self._motion_failed = False
+            log("Motion listener is back.")
+
     def release(self, timeout: int = 5) -> None:
         """Give back the open motion subscription, if any. Safe to call twice or from another thread."""
         with self._subscription_lock:
@@ -669,10 +682,7 @@ class RtspOnvifDriver:
         while not self._stop_event.is_set():
             self._stop_event.wait(60)
             now = time.time()
-            if now - last_still_at < interval:
-                continue
-            if now - self._last_motion_at < interval:
-                last_still_at = now
+            if not routine_still_due(now, last_still_at, self._last_motion_at, interval):
                 continue
             # Only send routine stills while the still check is passing
             if not self._check_status.get("still", (False, ""))[0]:
@@ -682,6 +692,15 @@ class RtspOnvifDriver:
             if jpeg is not None:
                 self._report("still", "A routine still.", jpeg)
             last_still_at = now
+
+
+def routine_still_due(now: float, last_still_at: float, last_motion_at: float, interval: float) -> bool:
+    """A routine still is due once the interval has passed since the last picture of either kind.
+
+    Counting from the last motion itself, not from when the loop noticed it, so motion
+    seconds before a check doesn't push the still a whole interval later.
+    """
+    return now >= max(last_still_at, last_motion_at) + interval
 
 
 # Registry of drivers by (protocol, version).
