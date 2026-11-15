@@ -593,6 +593,13 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
   );
 
   // The owner enables or limits bounded movement for one Body; the board applies it and reports back.
+  api.get<{ Params: WorldParams & { providerId: string } }>(
+    "/api/worlds/:environmentId/devices/:providerId/movement-capability",
+    (request, reply) => send(reply, async () => ({
+      movementCapability: await users.getMovementCapability(bearerToken(request), request.params.environmentId,
+        request.params.providerId),
+    })),
+  );
   api.patch<{ Params: WorldParams & { providerId: string }; Body: Record<string, unknown> }>(
     "/api/worlds/:environmentId/devices/:providerId/movement-capability",
     (request, reply) => send(reply, async () => ({

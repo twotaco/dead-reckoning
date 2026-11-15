@@ -303,6 +303,15 @@ export class UserWorldsService {
     return this.getWorld(accessToken, environmentId);
   }
 
+  /** A Body's bounded movement settings, readiness and last movement, for any member of its World. */
+  async getMovementCapability(accessToken: string | undefined, environmentId: string, providerId: string): Promise<MovementCapabilityView> {
+    const membership = await this.#membership(accessToken, environmentId);
+    const state = await this.runner.run(contextFor(membership, "tenant_read"), (repositories) =>
+      repositories.movementCapability.state(environmentId, providerId));
+    if (state === null) throw new UserWorldsError("not_found", "That device isn't in this world.");
+    return movementCapabilityView(state);
+  }
+
   /**
    * The owner enables or disables bounded movement for one Body and chooses its limits. The
    * choices are resolved against the registry first; a refused or failed change leaves the last
