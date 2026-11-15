@@ -27,6 +27,7 @@ import os
 import select
 import sys
 import termios
+import threading
 import time
 import tty
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -145,6 +146,16 @@ class SerialTransport(object):
             pass
 
 
+def _serialized(method: Callable[..., Any]) -> Callable[..., Any]:
+    """Runs a multi-command Driver operation as one unit on the shared serial link."""
+    def run(self: Any, *args: Any, **kwargs: Any) -> Any:
+        with self._io:
+            return method(self, *args, **kwargs)
+    run.__name__ = method.__name__
+    run.__doc__ = method.__doc__
+    return run
+
+
 def _signed16(value: int) -> int:
     return value - 0x10000 if value & 0x8000 else value
 
@@ -200,6 +211,9 @@ class Roomba960Driver(DeviceDriver):
         self._link = None  # type: Any
         self._driving = False  # Safe mode was entered for propulsion
         self._resync = False  # a reply came late; its bytes may still arrive
+        # Safe Return Home's supervision and a bounded movement's monitoring run in
+        # different threads over one serial link: one query or command at a time.
+        self._io = threading.RLock()
 
     # ------------------------------------------------------------------ link
 
@@ -231,6 +245,10 @@ class Roomba960Driver(DeviceDriver):
 
     def _query(self, packets: List[int], timeout: float) -> Optional[Dict[int, int]]:
         """One Query List; None when the reply is short, late, or the link fails."""
+        with self._io:
+            return self._query_locked(packets, timeout)
+
+    def _query_locked(self, packets: List[int], timeout: float) -> Optional[Dict[int, int]]:
         expected = sum(PACKET_LENGTHS[p] for p in packets)
         try:
             link = self._connection()
@@ -258,6 +276,10 @@ class Roomba960Driver(DeviceDriver):
         return values
 
     def _write(self, data: bytes) -> bool:
+        with self._io:
+            return self._write_locked(data)
+
+    def _write_locked(self, data: bytes) -> bool:
         try:
             self._connection().write(data)
             return True
@@ -333,6 +355,7 @@ class Roomba960Driver(DeviceDriver):
             "ageSeconds": self._monotonic() - started,
         }
 
+    @_serialized
     def perform_effect(self, effect: Dict[str, Any]) -> Dict[str, Any]:
         if effect["kind"] == EFFECT_STOP:
             # Drive commands are ignored in Passive, which is where the Roomba's own
@@ -462,6 +485,7 @@ class Roomba960Driver(DeviceDriver):
             "ageSeconds": self._monotonic() - started,
         }
 
+    @_serialized
     def play_local_alert(self, pattern: Dict[str, Any], outputs: List[str]) -> Dict[str, Any]:
         # Play and LEDs are ignored in Passive, so enter Safe first. The wheels stay
         # still: Safe mode alone sends no drive. Verified on the 960 on 2026-11-15.
@@ -483,6 +507,7 @@ class Roomba960Driver(DeviceDriver):
         values = self._query([17, 53], 0.05)
         return None if values is None else {"ir17": values[17], "ir53": values[53]}
 
+    @_serialized
     def close(self) -> None:
         """Stops the wheels, then closes the interface."""
         if self._link is not None:

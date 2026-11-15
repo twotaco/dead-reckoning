@@ -1,0 +1,31 @@
+{
+  "appliedRevision": 2,
+  "compatibleReturnCapabilityId": "drive_direct_return",
+  "driverRevision": "roomba-960-oi-1",
+  "execution": {
+    "actionId": "a-1",
+    "activeStep": 2,
+    "movementSessionId": "session-1",
+    "returnState": "return_in_progress",
+    "state": "ended",
+    "stopState": "stopped",
+    "terminalReason": "complete"
+  },
+  "readiness": "available",
+  "readinessFailures": [],
+  "registryRevision": "roomba-960-bm-v1",
+  "validation": {
+    "checks": [
+      {
+        "detail": "51.6 mm",
+        "name": "bounded step",
+        "ok": true
+      }
+    ],
+    "limitations": null,
+    "result": "passed",
+    "semanticKey": "81d933bb0198adb28df0e842d650c9c769cec2506cecb225c81e81d5db50fe5f",
+    "validatedAt": "2027-01-15T08:00:00.000Z"
+  },
+  "validationKey": "81d933bb0198adb28df0e842d650c9c769cec2506cecb225c81e81d5db50fe5f"
+}
