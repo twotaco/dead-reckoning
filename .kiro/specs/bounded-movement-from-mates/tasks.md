@@ -11,7 +11,7 @@ Safe Return Home creates and owns the sole Movement Session and its route-based 
 ## Tasks
 
 - [ ] 1. Implement registry policy, owner settings, and readiness
-  - [x] 1.1 Implement bounded-movement registry policy and the first Roomba policy entry
+  - [ ] 1.1 Implement bounded-movement registry policy and the first Roomba policy entry
     - Create the bounded-movement policy types, closed schema validation, unit validation, direction coverage, relation-reference checks, compatible-return checks, and finite ordered range checks in the domain and registry packages.
     - Define bounded-movement limits and relations in the registry rather than in the executor or Driver. Reference the fully specified shared values from the authoritative Safe Return Home registry/Driver policy for the same Device Model: battery-reading response `500 milliseconds`, away-from-Home battery polling `10 seconds`, guard-reading response `50 milliseconds`, self-return retry count `3` with a `30-second` interval, local-alert repetition cap `3` with a `20-second` gap, and post-alert cloud delivery retries after `10`, `30`, and `60 seconds`, then every `300 seconds` without an attempt cap. Validate those references instead of creating parallel definitions or reimplementing the sibling behavior.
     - Add the Roomba 960 proof values exactly: forward step `50/500/1000 mm`, reverse step `50/200/300 mm`, turn `5/180/180 degrees`, speed `50/150/150 mm/s`, step count `1/5/6`, Aggregate Distance `50/2000/2000 mm`, and Planned Movement Time `1/30/30 seconds`, where each triple is Safe Minimum, Model Default, and Model Ceiling.
