@@ -2,9 +2,19 @@
 
 Repository: https://github.com/twotaco/epic-board (Apache-2.0)
 
+## Why I built it
+
+Epic Board brings an agile planning process into Kiro Crew, and it turned Crew from something interesting into a development team I can run as a product manager.
+
+Halfway through Kiroween my project had grown past what I could hold in my head. Specs and the CLI were great for one feature at a time, and Crew's bots gave me a single thread to talk to. I'm visual, though, and I wanted to see the whole project at once: every piece of work, where it stood, and which agent was on it, so I could run several streams in parallel.
+
+So Epic Board adds the agile layer. Epics organise the specs into the larger parts of the product, and each spec is a story, shown as a card on a kanban board: Planned, In progress and Done. One look tells me where the project is. One click on a story starts a Crew conductor on it, and its chat opens right beside the board, so I can approve, answer and steer every agent on the project from one place.
+
+It's how I'll run the rest of Kiroween: the board now plans and builds Dead Reckoning too.
+
 ## What it is
 
-Epic Board puts a whole Kiro plan on one board inside Kiro Crew, and turns every card into work. Each spec in `.kiro/specs/` is a card, grouped under its epic from `docs/epics/`, in Planned, In progress and Done. Click a card and a Crew conductor starts on that story: it writes the spec, or builds the next task group, and opens a pull request. Its chat opens right beside the board, so you approve tool calls, answer questions and steer the work without leaving the plan.
+Every spec in `.kiro/specs/` is a card, grouped under its epic from `docs/epics/`. Click a card and a Crew conductor starts on that story: it writes the spec, or builds the next task group, and opens a pull request for you to review. Its chat opens beside the board, and the card follows the work until it lands on main.
 
 ## Features
 
@@ -23,4 +33,4 @@ The page is plain JavaScript on the host's React, with no build step, and draws 
 
 ## Built with Kiro, by Kiro Crew
 
-The board was planned with the kiro-epics power: one epic, eight stories, each an ordinary Kiro spec with requirements, design and tasks. Kiro wrote most of the specs. Crew conductors built them, Claude reviewed every pull request, and once the board could start work, the board started its own stories. In two days that came to 44 merged pull requests and about 800 tests. The board now plans and builds itself, and it runs Dead Reckoning's plan too.
+The board was planned with the kiro-epics power: one epic, eight stories, each an ordinary Kiro spec with requirements, design and tasks. Kiro wrote most of the specs. Crew conductors built them, Claude reviewed every pull request, and once the board could start work, the board started its own stories. In two days that came to 44 merged pull requests and about 800 tests.
