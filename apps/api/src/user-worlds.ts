@@ -10,7 +10,7 @@ import type {
 
 import { mentionedMates, parseWorldTheme, validateWorldTheme, WorldThemeError, type WorldTheme, type WorldThemeDesign } from "@dead-reckoning/application";
 
-import { deviceActionView, projectWorld, proposalView, type WorldView } from "./animates-world.js";
+import { deviceActionView, GATEWAY_ONLINE_MS, projectWorld, proposalView, type WorldView } from "./animates-world.js";
 import { installCommand, newPairingCode } from "./controllers.js";
 import { gatewayInstallCommand } from "./gateways.js";
 import { postMemberMessage } from "./channel-work.js";
@@ -43,6 +43,20 @@ export type ModelProposal = Readonly<{
   connectionDetail: string;
   capabilities: readonly Readonly<{ name: string; kind: "read" | "physical_action"; summary: string }>[];
   notes: string;
+  /** Ways to connect the model, only ever reached through a gateway; none for most proposals. */
+  connections: readonly Readonly<Record<string, unknown>>[];
+}>;
+
+/** One of a World's Gateways as its owner sees it. Never a token, a hash or a pairing code. */
+export type GatewayView = Readonly<{
+  id: string;
+  name: string;
+  computer: string | null;
+  online: boolean;
+  lastSeenAt: string | null;
+  /** Protocols, with versions, its program says it speaks. */
+  speaks: readonly Readonly<{ protocol: string; version: number }>[];
+  devices: readonly Readonly<{ id: string; name: string }>[];
 }>;
 
 export interface WorldDirectory {
@@ -100,9 +114,9 @@ export class PgWorldDirectory implements WorldDirectory {
 
   async proposeModel(subject: string, proposal: ModelProposal): Promise<Readonly<{ id: string }>> {
     const result = await makerQuery(() => this.database.query<{ id: string }>(
-      "SELECT catalog.propose_device_model($1, $2, $3, $4, $5, $6, $7::jsonb, $8) AS id",
+      "SELECT catalog.propose_device_model($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::jsonb) AS id",
       [subject, proposal.manufacturer, proposal.model, proposal.category, proposal.connectionType,
-        proposal.connectionDetail, JSON.stringify(proposal.capabilities), proposal.notes],
+        proposal.connectionDetail, JSON.stringify(proposal.capabilities), proposal.notes, JSON.stringify(proposal.connections)],
     ));
     const id = result.rows[0]?.id;
     if (id === undefined) throw new Error("Proposal returned no model");
@@ -217,6 +231,7 @@ export class UserWorldsService {
         };
       }),
       notes: text(input.notes),
+      connections: gatewayWay(input.gateway),
     });
   }
 
@@ -325,6 +340,28 @@ export class UserWorldsService {
     await this.runner.run(contextFor(membership, "tenant_admin"), (repositories) =>
       repositories.worldSetup.createPairing(environmentId, providerId, pairing.codeHash, pairing.expiresAt));
     return { command: installCommand(origin, pairing.code), expiresAt: pairing.expiresAt.toISOString() };
+  }
+
+  /** A World's Gateways with their devices, for its owner. */
+  async listGateways(accessToken: string | undefined, environmentId: string): Promise<Readonly<{ gateways: readonly GatewayView[] }>> {
+    const membership = await this.#owner(accessToken, environmentId);
+    const records = await this.runner.run(contextFor(membership, "tenant_read"), (repositories) =>
+      repositories.gateways.list(environmentId));
+    const now = Date.now();
+    return {
+      gateways: records.map((record) => ({
+        id: record.id,
+        name: record.name,
+        computer: record.computer,
+        online: record.lastSeenAt !== null && now - record.lastSeenAt.getTime() < GATEWAY_ONLINE_MS,
+        lastSeenAt: record.lastSeenAt === null ? null : record.lastSeenAt.toISOString(),
+        speaks: record.speaks.flatMap((item) => {
+          const { protocol, version } = (item ?? {}) as { protocol?: unknown; version?: unknown };
+          return typeof protocol === "string" && typeof version === "number" ? [{ protocol, version }] : [];
+        }),
+        devices: record.devices.map((device) => ({ id: device.id, name: device.name })),
+      })),
+    };
   }
 
   /** Adds a Gateway to a World: its install line, with a one-time code shown once. */
@@ -599,11 +636,32 @@ async function makerQuery<T>(run: () => Promise<T>): Promise<T> {
     return await run();
   } catch (error) {
     const pgError = error as { code?: string; message?: string };
-    if (pgError.code === "22023" && typeof pgError.message === "string") {
+    // 22023 is a definer function's own message; 23514 is the registry's check on a way to connect.
+    if ((pgError.code === "22023" || pgError.code === "23514") && typeof pgError.message === "string") {
       throw new UserWorldsError("invalid_input", capitalize(pgError.message));
     }
     throw error;
   }
+}
+
+/**
+ * The one way to connect a proposal may carry: through a gateway, by a protocol,
+ * with each protocol feature mapped to one of the model's capabilities. The
+ * names are the protocol's own, never ones fixed here; the registry checks them.
+ */
+function gatewayWay(value: unknown): readonly Readonly<Record<string, unknown>>[] {
+  if (value === undefined || value === null) return [];
+  const { protocol, features, defaults } = value as { protocol?: unknown; features?: unknown; defaults?: unknown };
+  const entries = (object: unknown) => (object !== null && typeof object === "object" && !Array.isArray(object)
+    ? Object.entries(object as Record<string, unknown>) : []);
+  const mapped = Object.fromEntries(entries(features).filter(([, capability]) => typeof capability === "string" && capability !== ""));
+  if (typeof protocol !== "string" || protocol === "") throw new UserWorldsError("invalid_input", "Choose the protocol the gateway uses.");
+  if (Object.keys(mapped).length === 0) throw new UserWorldsError("invalid_input", "Map at least one of the protocol's features to a capability.");
+  const given = Object.fromEntries(entries(defaults).filter(([, item]) => typeof item === "string" || typeof item === "number"));
+  return [{
+    via: "wifi", reachedBy: ["gateway"], protocol, summary: "Over Wi-Fi, through a gateway at home.",
+    features: mapped, ...(Object.keys(given).length === 0 ? {} : { defaults: given }),
+  }];
 }
 
 function capitalize(message: string): string {

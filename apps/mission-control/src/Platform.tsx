@@ -17,11 +17,22 @@ export type DeviceModel = Readonly<{
   connection: ConnectionType | null;
   connectionDetail: string;
   /** Ways to connect, such as Wi-Fi through the gateway or a serial cable from a board. */
-  connections?: readonly Readonly<{ via: string; summary: string }>[];
+  connections?: readonly Readonly<{ via: string; summary: string; reachedBy?: readonly string[]; protocol?: string }>[];
   capabilities: readonly Readonly<{ name: string; kind: "sense" | "action"; summary: string }>[];
   notes: string;
   origin: "curated" | "proposed";
   provenCapabilities: number;
+}>;
+
+/** A way a Gateway can reach a kind of device, from the shared registry. */
+export type ConnectionProtocol = Readonly<{
+  slug: string;
+  version: number;
+  name: string;
+  summary: string;
+  features: Readonly<Record<string, Readonly<{ kind?: string; picture?: boolean; summary?: string }>>>;
+  connectionFields: Readonly<Record<string, Readonly<{ label?: string; required?: boolean; secret?: boolean; default?: unknown }>>>;
+  settings: Readonly<Record<string, Readonly<{ label?: string; unit?: string; min?: number; max?: number; default?: number }>>>;
 }>;
 
 type ModelLabel = Readonly<{ id: string; manufacturer: string; model: string }>;
@@ -101,6 +112,15 @@ export type WorldView = Readonly<{
       }> | null;
       /** What that board found on it; owners only. */
       found?: FoundParts | null;
+      /** The Gateway that reaches it, in place of a board; owners only. */
+      gateway?: Readonly<{
+        id: string;
+        name: string;
+        online: boolean;
+        lastSeenAt: string | null;
+        /** It doesn't speak the protocol, at the version, that this device's model needs. */
+        needsUpdate: boolean;
+      }> | null;
       /** The latest physical action on it (Try it, or a Mate's); members only. */
       lastAction?: DeviceActionView | null;
     }>[];
@@ -117,6 +137,8 @@ export type WorldView = Readonly<{
     episodes: readonly PublicEpisode[];
   }>;
   registry: readonly DeviceModel[];
+  /** The protocols a Gateway can speak. */
+  protocols?: readonly ConnectionProtocol[];
 }>;
 
 type WorldState =
@@ -661,7 +683,7 @@ function Registry({ world, session, navigate, onChanged }: Readonly<{
           </article>
         ))}
       </div>
-      <ProposeModel session={session} navigate={navigate} onProposed={onChanged} />
+      <ProposeModel session={session} navigate={navigate} onProposed={onChanged} protocols={world.protocols ?? []} />
     </>
   );
 }

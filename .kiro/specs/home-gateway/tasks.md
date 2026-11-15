@@ -41,16 +41,16 @@ Tasks 1 to 5 can be built and tested without the camera. Task 6 needs a migratio
   - [x] 2.3 API tests, including that the device list carries no login fields and merges defaults.
     - _Requirements: 3.5, 4.3, 9.3_
 
-- [ ] 3. Mission Control
-  - [ ] 3.1 The Gateways_Panel: list, add with the line, reconnect, remove, and online status.
+- [x] 3. Mission Control
+  - [x] 3.1 The Gateways_Panel: list, add with the line, reconnect, remove, and online status.
     - _Requirements: 1.3, 2.1, 2.6_
-  - [ ] 3.2 "Reached through" in device setup, and "Add a gateway first" when the World has none.
+  - [x] 3.2 "Reached through" in device setup, and "Add a gateway first" when the World has none.
     - _Requirements: 3.1, 3.2_
-  - [ ] 3.3 The card for a device behind a Gateway: "Reached through <name>", last reachable, the login command, no board Connect, and "needs updating" with the update command.
+  - [x] 3.3 The card for a device behind a Gateway: "Reached through <name>", last reachable, the login command, no board Connect, and "needs updating" with the update command.
     - _Requirements: 3.3, 5.4, 9.8_
-  - [ ] 3.4 "Through a gateway at home" in "Add a device model": pick a protocol, map its features to capabilities of the matching kind, and set defaults.
+  - [x] 3.4 "Through a gateway at home" in "Add a device model": pick a protocol, map its features to capabilities of the matching kind, and set defaults.
     - _Requirements: 9.5_
-  - [ ] 3.5 Tests.
+  - [x] 3.5 Tests.
     - _Requirements: 1.3, 3.2, 3.3, 9.5, 9.8_
 
 - [ ] 4. Gateway program and installer

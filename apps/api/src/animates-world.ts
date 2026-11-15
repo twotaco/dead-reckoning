@@ -1,4 +1,5 @@
 import type {
+  ConnectionProtocolRecord,
   DeviceActionSummary,
   TenantTransactionRunner,
   TimelineRecord,
@@ -65,6 +66,8 @@ export type WorldView = Readonly<{
       }> | null;
       /** What that board found on it; owners only. */
       found: FoundParts | null;
+      /** The Gateway that reaches it, in place of a board. */
+      gateway?: GatewayLink | null;
       /** The latest physical action on it (Try it, or a Mate's); members only. */
       lastAction?: DeviceActionView | null;
     }>[];
@@ -81,13 +84,26 @@ export type WorldView = Readonly<{
     connection: ConnectionType | null;
     connectionDetail: string;
     /** Ways to connect, such as Wi-Fi through the gateway or a serial cable from a board. */
-    connections: readonly Readonly<{ via: string; summary: string }>[];
+    connections: readonly Readonly<{ via: string; summary: string; reachedBy?: readonly string[]; protocol?: string }>[];
     capabilities: readonly Readonly<{ name: string; kind: Kind; summary: string }>[];
     notes: string;
     origin: "curated" | "proposed";
     /** Capabilities that passed a test on at least one real device. */
     provenCapabilities: number;
   }>[];
+  /** The protocols a Gateway can speak, from the registry. */
+  protocols?: readonly ConnectionProtocolRecord[];
+}>;
+
+/** The Gateway that reaches a device, as the device's card shows it. */
+export type GatewayLink = Readonly<{
+  id: string;
+  name: string;
+  /** Seen within the last 10 minutes. */
+  online: boolean;
+  lastSeenAt: string | null;
+  /** The Gateway doesn't speak the protocol, at the version, its device's model needs. */
+  needsUpdate: boolean;
 }>;
 
 type ModelLabel = Readonly<{ id: string; manufacturer: string; model: string }>;
@@ -137,6 +153,9 @@ export function deviceActionView(action: DeviceActionSummary): DeviceActionView 
 
 /** A board that reported within this long is online; it reports every five minutes. */
 const ONLINE_MS = 12 * 60_000;
+
+/** A Gateway asks for its devices every five minutes, so one seen in the last ten is online. */
+export const GATEWAY_ONLINE_MS = 10 * 60_000;
 
 export type ChannelEntry = Readonly<{
   id: string;
@@ -265,6 +284,8 @@ export class PgWorldService implements WorldService {
         devices: world.smallWorld.devices.map((device) => ({
           ...device,
           found: null,
+          // The name of a computer in someone's home is for the owner's setup screen too.
+          gateway: null,
           board: device.board === null ? null : { ...device.board, reach: null, held: null },
         })),
         episodes: episodes.flatMap((episode) => (episode.dayNumber === null || episode.title === null ? [] : [{
@@ -394,6 +415,13 @@ export function projectWorld(
         },
       },
       found: device.found === null ? null : projectFound(device.found, label, summaryOf),
+      gateway: device.gateway === undefined || device.gateway === null ? null : {
+        id: device.gateway.id,
+        name: device.gateway.name,
+        online: device.gateway.lastSeenAt !== null && now.getTime() - Date.parse(device.gateway.lastSeenAt) < GATEWAY_ONLINE_MS,
+        lastSeenAt: device.gateway.lastSeenAt,
+        needsUpdate: gatewayNeedsUpdate(device.gateway, model, snapshot.protocols ?? []),
+      },
     };
   });
 
@@ -448,7 +476,12 @@ export function projectWorld(
       category: model.category ?? "",
       connection: model.connectionType,
       connectionDetail: model.connectionDetail ?? "",
-      connections: model.connections.map((connection) => ({ via: connection.via, summary: connection.summary ?? connection.via })),
+      connections: model.connections.map((connection) => ({
+        via: connection.via,
+        summary: connection.summary ?? connection.via,
+        ...(connection.reachedBy === undefined ? {} : { reachedBy: connection.reachedBy }),
+        ...(connection.protocol === undefined ? {} : { protocol: connection.protocol }),
+      })),
       capabilities: model.capabilities.map((capability) => ({
         name: capability.name,
         kind: toKind(capability.kind),
@@ -458,7 +491,25 @@ export function projectWorld(
       origin: model.origin,
       provenCapabilities: model.provenCapabilities,
     })),
+    protocols: snapshot.protocols ?? [],
   };
+}
+
+/**
+ * True when the device's model is reached through a protocol that its Gateway
+ * has not said it speaks at that version or later. A Gateway that has never
+ * been seen hasn't said anything, so it isn't asked to update.
+ */
+function gatewayNeedsUpdate(
+  gateway: NonNullable<WorkspaceSnapshot["devices"][number]["gateway"]>,
+  model: WorkspaceSnapshot["registry"][number] | undefined,
+  protocols: readonly ConnectionProtocolRecord[],
+): boolean {
+  if (gateway.lastSeenAt === null) return false;
+  const slug = model?.connections.find((way) => way.reachedBy?.includes("gateway") === true)?.protocol;
+  const needed = protocols.find((protocol) => protocol.slug === slug);
+  if (needed === undefined) return false;
+  return !gateway.speaks.some((spoken) => spoken.protocol === needed.slug && spoken.version >= needed.version);
 }
 
 function toTimelineEntry(item: TimelineRecord, mateNames: ReadonlyMap<string, string>): TimelineEntry[] {

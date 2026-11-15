@@ -15,13 +15,24 @@ export type RegistryDeviceModel = Readonly<{
   connectionType: "direct" | "vendor_cloud" | "local_bridge" | null;
   connectionDetail: string | null;
   /** Ways to connect, and how a board recognizes the model. */
-  connections: readonly Readonly<{ via: string; protocol?: string; summary?: string }>[];
+  connections: readonly Readonly<{ via: string; protocol?: string; summary?: string; reachedBy?: readonly string[] }>[];
   capabilities: readonly Readonly<{ name: string; kind: string; summary?: string }>[];
   notes: string | null;
   /** Curated by Animates, or proposed by a maker. */
   origin: "curated" | "proposed";
   /** Distinct capabilities that have passed a test on at least one real device. */
   provenCapabilities: number;
+}>;
+
+/** A way a Gateway can reach a kind of device, from the shared registry. It holds nothing household. */
+export type ConnectionProtocolRecord = Readonly<{
+  slug: string;
+  version: number;
+  name: string;
+  summary: string;
+  features: Readonly<Record<string, Readonly<{ kind?: string; picture?: boolean; summary?: string }>>>;
+  connectionFields: Readonly<Record<string, Readonly<{ label?: string; required?: boolean; secret?: boolean; default?: unknown }>>>;
+  settings: Readonly<Record<string, Readonly<{ label?: string; unit?: string; min?: number; max?: number; default?: number }>>>;
 }>;
 
 export type WorkspaceSnapshot = Readonly<{
@@ -66,6 +77,14 @@ export type WorkspaceSnapshot = Readonly<{
     heldController: Readonly<{ board: string | null; host: string | null; since: string }> | null;
     /** What that board last found, and whether the owner has confirmed it. */
     found: Readonly<{ inventory: unknown; reportedAt: string; confirmedAt: string | null }> | null;
+    /** The Gateway that reaches it, when one does. Never its token. */
+    gateway?: Readonly<{
+      id: string;
+      name: string;
+      lastSeenAt: string | null;
+      /** Protocols, with versions, as the Gateway last said it speaks them. */
+      speaks: readonly Readonly<{ protocol: string; version: number }>[];
+    }> | null;
   }>[];
   capabilities: readonly Readonly<{
     providerId: string;
@@ -75,6 +94,8 @@ export type WorkspaceSnapshot = Readonly<{
     observedResult: string | null;
   }>[];
   registry: readonly RegistryDeviceModel[];
+  /** The protocols a Gateway can speak, from the registry. */
+  protocols?: readonly ConnectionProtocolRecord[];
   /** When each device last sent an Observation. */
   deviceReports: readonly Readonly<{ providerId: string; lastReportedAt: string }>[];
   /** Most recent first: character turns, and Observations no turn answered yet. */
@@ -133,13 +154,16 @@ export class PgWorldRepository implements WorldRepository {
                  FROM app.installed_device_part AS part WHERE part.provider_id = p.id), '{}') AS part_model_ids,
                c.id AS controller_id, c.board, c.host, c.login, c.last_seen_at,
                h.id AS held_id, h.board AS held_board, h.host AS held_host, h.held_at,
-               i.inventory, i.reported_at AS inventory_reported_at, i.confirmed_at AS inventory_confirmed_at
+               i.inventory, i.reported_at AS inventory_reported_at, i.confirmed_at AS inventory_confirmed_at,
+               g.id AS gateway_id, g.name AS gateway_name, g.last_seen_at AS gateway_last_seen_at, g.speaks AS gateway_speaks
         FROM app.provider AS p
         JOIN app.installed_device AS d
           ON d.provider_id = p.id AND d.organization_id = p.organization_id AND d.environment_id = p.environment_id
         LEFT JOIN app.controller AS c ON c.provider_id = p.id AND c.revoked_at IS NULL AND c.held_at IS NULL
         LEFT JOIN app.controller AS h ON h.provider_id = p.id AND h.revoked_at IS NULL AND h.held_at IS NOT NULL
         LEFT JOIN app.device_inventory AS i ON i.provider_id = p.id
+        LEFT JOIN app.gateway AS g
+          ON g.id = d.gateway_id AND g.organization_id = d.organization_id AND g.environment_id = d.environment_id AND g.removed_at IS NULL
         WHERE p.organization_id = $1 AND p.environment_id = $2 AND p.removed_at IS NULL
         ORDER BY p.created_at, p.display_alias
       `, scope);
@@ -157,6 +181,11 @@ export class PgWorldRepository implements WorldRepository {
         FROM catalog.device_model AS m
         LEFT JOIN catalog.device_model_proof() AS proof ON proof.device_model_id = m.id
         ORDER BY m.origin, m.manufacturer, m.model
+      `);
+
+    const protocols = await this.client.query<Row>(`
+        SELECT slug, version, name, summary, features, connection_fields, settings
+        FROM catalog.connection_protocol ORDER BY slug
       `);
 
     const reports = await this.client.query<Row>(`
@@ -247,6 +276,12 @@ export class PgWorldRepository implements WorldRepository {
           host: nullableText(row.held_host),
           since: isoTime(row.held_at),
         },
+        gateway: row.gateway_id === null || row.gateway_id === undefined ? null : {
+          id: String(row.gateway_id),
+          name: String(row.gateway_name),
+          lastSeenAt: row.gateway_last_seen_at === null || row.gateway_last_seen_at === undefined ? null : isoTime(row.gateway_last_seen_at),
+          speaks: speaksList(row.gateway_speaks),
+        },
         found: row.inventory === null || row.inventory === undefined ? null : {
           inventory: row.inventory,
           reportedAt: isoTime(row.inventory_reported_at),
@@ -274,6 +309,7 @@ export class PgWorldRepository implements WorldRepository {
               via: String(item.via ?? ""),
               ...(typeof item.protocol === "string" ? { protocol: item.protocol } : {}),
               ...(typeof item.summary === "string" ? { summary: item.summary } : {}),
+              ...(Array.isArray(item.reachedBy) ? { reachedBy: item.reachedBy.filter((who): who is string => typeof who === "string") } : {}),
             }))
           : [],
         capabilities: Array.isArray(row.capability_definitions)
@@ -283,8 +319,30 @@ export class PgWorldRepository implements WorldRepository {
         origin: row.origin === "proposed" ? "proposed" as const : "curated" as const,
         provenCapabilities: Number(row.proven ?? 0),
       })),
+      protocols: protocols.rows.map((row) => ({
+        slug: String(row.slug),
+        version: Number(row.version),
+        name: String(row.name),
+        summary: String(row.summary),
+        features: objectOf(row.features),
+        connectionFields: objectOf(row.connection_fields),
+        settings: objectOf(row.settings),
+      })),
     };
   }
+}
+
+/** The protocols a Gateway said it speaks, keeping only well-formed entries. */
+function speaksList(value: unknown): readonly Readonly<{ protocol: string; version: number }>[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    const { protocol, version } = (item ?? {}) as { protocol?: unknown; version?: unknown };
+    return typeof protocol === "string" && typeof version === "number" ? [{ protocol, version }] : [];
+  });
+}
+
+function objectOf<T>(value: unknown): Readonly<Record<string, T>> {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, T> : {};
 }
 
 function isoTime(value: unknown): string {
