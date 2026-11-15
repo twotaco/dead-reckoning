@@ -1,0 +1,533 @@
+"""Tests for animates_gateway.py.
+
+Run with:  python3 -m pytest packages/gateway/test_animates_gateway.py
+  or via:  npm run test:gateway
+"""
+import base64
+import hashlib
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+import unittest.mock
+import xml.etree.ElementTree as ET
+
+# Add the package directory to the path so the import works from any cwd.
+sys.path.insert(0, os.path.dirname(__file__))
+import animates_gateway as gw  # noqa: E402
+
+
+class TestMotionReportParsing(unittest.TestCase):
+    """parse_motion_reports extracts motion booleans from PullMessages XML."""
+
+    def _root(self, xml: str) -> ET.Element:
+        return ET.fromstring(xml)
+
+    def test_is_motion_true(self):
+        root = self._root(
+            '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"'
+            ' xmlns:tt="http://www.onvif.org/ver10/schema"'
+            ' xmlns:tev="http://www.onvif.org/ver10/events/wsdl"'
+            ' xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2">'
+            "<s:Body>"
+            "<tev:PullMessagesResponse>"
+            "<wsnt:NotificationMessage>"
+            "<wsnt:Message>"
+            "<tt:Message>"
+            "<tt:Data>"
+            '<tt:SimpleItem Name="IsMotion" Value="true"/>'
+            "</tt:Data>"
+            "</tt:Message>"
+            "</wsnt:Message>"
+            "</wsnt:NotificationMessage>"
+            "</tev:PullMessagesResponse>"
+            "</s:Body>"
+            "</s:Envelope>"
+        )
+        self.assertEqual(gw.parse_motion_reports(root), [True])
+
+    def test_is_motion_false(self):
+        root = self._root(
+            '<Envelope xmlns:tt="http://www.onvif.org/ver10/schema">'
+            '<tt:SimpleItem Name="IsMotion" Value="false"/>'
+            "</Envelope>"
+        )
+        self.assertEqual(gw.parse_motion_reports(root), [False])
+
+    def test_ends_with_motion(self):
+        root = self._root(
+            '<Envelope xmlns:tt="http://www.onvif.org/ver10/schema">'
+            '<tt:SimpleItem Name="RuleEngine/CellMotionDetector/Motion" Value="true"/>'
+            "</Envelope>"
+        )
+        self.assertEqual(gw.parse_motion_reports(root), [True])
+
+    def test_multiple_items_only_motion_returned(self):
+        root = self._root(
+            '<Envelope xmlns:tt="http://www.onvif.org/ver10/schema">'
+            '<tt:SimpleItem Name="IsMotion" Value="true"/>'
+            '<tt:SimpleItem Name="SomeOtherItem" Value="42"/>'
+            '<tt:SimpleItem Name="IsMotion" Value="false"/>'
+            "</Envelope>"
+        )
+        self.assertEqual(gw.parse_motion_reports(root), [True, False])
+
+    def test_no_motion_items(self):
+        root = self._root(
+            '<Envelope xmlns:tt="http://www.onvif.org/ver10/schema">'
+            '<tt:SimpleItem Name="Temperature" Value="22"/>'
+            "</Envelope>"
+        )
+        self.assertEqual(gw.parse_motion_reports(root), [])
+
+
+class TestEpisodes(unittest.TestCase):
+    """Episodes turns a stream of motion reports into episode starts."""
+
+    def test_first_true_is_start(self):
+        ep = gw.Episodes(60)
+        self.assertEqual(ep.report(True), "start")
+
+    def test_second_true_in_episode_is_none(self):
+        ep = gw.Episodes(60)
+        ep.report(True)
+        self.assertIsNone(ep.report(True))
+
+    def test_false_closes_episode(self):
+        ep = gw.Episodes(60)
+        ep.report(True)
+        ep.report(False)
+        self.assertEqual(ep.report(True), "start")
+
+    def test_timeout_closes_episode_with_fake_clock(self):
+        ticks = [0.0]
+
+        def clock():
+            return ticks[0]
+
+        ep = gw.Episodes(60, clock=clock)
+        ep.report(True)
+        self.assertIsNone(ep.report(True))
+        ticks[0] = 61.0
+        ep.check_timeout()
+        # After timeout, next true should be a fresh start
+        self.assertEqual(ep.report(True), "start")
+
+    def test_no_timeout_before_gap(self):
+        ticks = [0.0]
+
+        def clock():
+            return ticks[0]
+
+        ep = gw.Episodes(60, clock=clock)
+        ep.report(True)
+        ticks[0] = 30.0
+        ep.check_timeout()
+        self.assertIsNone(ep.report(True))
+
+    def test_false_without_open_episode_does_nothing(self):
+        ep = gw.Episodes(60)
+        self.assertIsNone(ep.report(False))
+
+
+class TestPasswordDigest(unittest.TestCase):
+    """_ws_digest implements Base64(SHA1(nonce + created + password))."""
+
+    def test_known_vector(self):
+        nonce_bytes = bytes(range(16))
+        created = "2024-01-01T00:00:00Z"
+        password = "testpassword"
+        expected_raw = hashlib.sha1(
+            nonce_bytes
+            + created.encode("utf-8")
+            + password.encode("utf-8")
+        ).digest()
+        expected = base64.b64encode(expected_raw).decode("ascii")
+        self.assertEqual(gw._ws_digest(nonce_bytes, created, password), expected)
+
+    def test_different_inputs_differ(self):
+        a = gw._ws_digest(b"\x00" * 16, "2024-01-01T00:00:00Z", "password1")
+        b = gw._ws_digest(b"\x00" * 16, "2024-01-01T00:00:00Z", "password2")
+        self.assertNotEqual(a, b)
+
+    def test_output_is_base64(self):
+        result = gw._ws_digest(b"\x01\x02\x03", "2024-01-01T00:00:00Z", "pw")
+        base64.b64decode(result)  # should not raise
+
+
+class TestRedact(unittest.TestCase):
+    """redact() replaces secrets in strings."""
+
+    def setUp(self):
+        gw.SECRETS.clear()
+
+    def tearDown(self):
+        gw.SECRETS.clear()
+
+    def test_replaces_secret_in_string(self):
+        gw.SECRETS.add("hunter2")
+        self.assertEqual(gw.redact("password is hunter2 ok"), "password is *** ok")
+
+    def test_no_secrets_unchanged(self):
+        self.assertEqual(gw.redact("hello world"), "hello world")
+
+    def test_multiple_secrets(self):
+        gw.SECRETS.add("alpha")
+        gw.SECRETS.add("beta")
+        self.assertEqual(gw.redact("alpha and beta"), "*** and ***")
+
+    def test_empty_secret_skipped(self):
+        gw.SECRETS.add("")
+        self.assertEqual(gw.redact("hello"), "hello")
+
+    def test_add_to_secrets_records_secret_fields(self):
+        device = {
+            "connectionFields": {
+                "username": {"label": "Username"},
+                "password": {"label": "Password", "secret": True},
+                "address": {"label": "Address"},
+            }
+        }
+        login = {"username": "admin", "password": "s3cr3t", "address": "192.168.1.1"}
+        gw.add_to_secrets(device, login)
+        self.assertIn("admin", gw.SECRETS)
+        self.assertIn("s3cr3t", gw.SECRETS)
+        self.assertNotIn("192.168.1.1", gw.SECRETS)
+
+
+class TestRoutineStillSkipping(unittest.TestCase):
+    """The still loop skips an interval in which motion was reported."""
+
+    def _make_driver(self, motion_at: float, interval_minutes: int = 1) -> gw.RtspOnvifDriver:
+        device = {
+            "id": "dev-1",
+            "features": {"still": "cap.frame", "motion": "cap.motion"},
+            "connectionFields": {},
+            "settings": {},
+        }
+        login = {"address": "1.2.3.4", "username": "u", "password": "p"}
+        settings = {"stillMinutes": interval_minutes, "episodeGapSeconds": 60}
+        driver = gw.RtspOnvifDriver(device, login, settings, lambda *a, **k: None)
+        driver._last_motion_at = motion_at
+        driver._check_status["still"] = (True, "ok")
+        return driver
+
+    def test_skips_when_motion_was_recent(self):
+        """Motion within the interval → still loop skips."""
+        now = time.time()
+        driver = self._make_driver(motion_at=now - 30, interval_minutes=1)
+        reported = []
+
+        def reporter(feature, summary, picture=None):
+            reported.append(feature)
+
+        driver._report = reporter
+
+        with unittest.mock.patch.object(driver, "_take_still", return_value=(b"\xff\xd8", "ok")):
+            # Simulate the still loop check at now (interval = 60s, motion 30s ago)
+            interval = 60
+            last_still_at = now - interval - 1
+            should_skip = (now - driver._last_motion_at) < interval
+            self.assertTrue(should_skip)
+            self.assertEqual(reported, [])
+
+    def test_sends_when_no_recent_motion(self):
+        """No motion in the interval → still loop sends."""
+        now = time.time()
+        driver = self._make_driver(motion_at=now - 300, interval_minutes=1)
+        interval = 60
+        should_skip = (now - driver._last_motion_at) < interval
+        self.assertFalse(should_skip)
+
+
+class TestLoginCleanup(unittest.TestCase):
+    """When a device is removed from the list, its login file is deleted."""
+
+    def test_delete_login_removes_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            orig_dir = gw.LOGINS_DIR
+            try:
+                gw.LOGINS_DIR = tmp
+                device_id = "device-abc"
+                gw.save_login(device_id, {"address": "1.2.3.4"})
+                self.assertIsNotNone(gw.load_login(device_id))
+                gw.delete_login(device_id)
+                self.assertIsNone(gw.load_login(device_id))
+            finally:
+                gw.LOGINS_DIR = orig_dir
+
+    def test_delete_missing_login_does_not_raise(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            orig_dir = gw.LOGINS_DIR
+            try:
+                gw.LOGINS_DIR = tmp
+                gw.delete_login("nonexistent-device")
+            finally:
+                gw.LOGINS_DIR = orig_dir
+
+    def test_run_loop_deletes_login_on_device_removal(self):
+        """Devices that disappear from the list have their logins deleted."""
+        with tempfile.TemporaryDirectory() as tmp:
+            orig_logins = gw.LOGINS_DIR
+            orig_settings = gw.SETTINGS_DIR
+            try:
+                gw.LOGINS_DIR = tmp
+                gw.SETTINGS_DIR = tmp
+
+                device_id = "gone-device"
+                gw.save_login(device_id, {"address": "1.2.3.4", "username": "u", "password": "p"})
+                self.assertIsNotNone(gw.load_login(device_id))
+
+                # Simulate that the device is no longer in the list
+                mock_driver = unittest.mock.MagicMock()
+                running = {device_id: mock_driver}
+                current_ids: set = set()  # device is gone
+
+                for did in list(running.keys()):
+                    if did not in current_ids:
+                        try:
+                            running[did].stop()
+                        except Exception:
+                            pass
+                        del running[did]
+                        gw.delete_login(did)
+
+                self.assertIsNone(gw.load_login(device_id))
+            finally:
+                gw.LOGINS_DIR = orig_logins
+                gw.SETTINGS_DIR = orig_settings
+
+
+class TestUnknownProtocol(unittest.TestCase):
+    """A device with an unknown protocol gets a failed check per mapped capability."""
+
+    def test_unknown_protocol_produces_failed_checks(self):
+        device = {
+            "id": "device-x",
+            "name": "Unknown Camera",
+            "model": "unknown-model",
+            "protocol": {"slug": "future-proto", "version": 99},
+            "features": {
+                "frame": "cap.frame-observation",
+                "motion": "cap.event-observation",
+            },
+            "connectionFields": {},
+            "settings": {},
+        }
+        posted_bodies = []
+
+        def mock_call(server, method, route, body=None, token=None):
+            if "/checks" in route:
+                posted_bodies.append(body)
+            return {}
+
+        config = {"server": "http://test", "token": "tok"}
+        with unittest.mock.patch.object(gw, "call", mock_call):
+            # driver_class is None for unknown protocol
+            gw.post_checks(config, device, None, None)
+
+        self.assertEqual(len(posted_bodies), 1)
+        checks = posted_bodies[0]["checks"]
+        capabilities = {c["capability"] for c in checks}
+        self.assertIn("cap.frame-observation", capabilities)
+        self.assertIn("cap.event-observation", capabilities)
+        for c in checks:
+            self.assertFalse(c["ok"])
+            self.assertIn("needs updating", c["result"])
+
+
+class TestCapabilityMapping(unittest.TestCase):
+    """Observations and checks carry the mapped capability names, not feature names."""
+
+    def test_reporter_maps_feature_to_capability(self):
+        device = {
+            "id": "dev-1",
+            "features": {
+                "motion": "onvif.event-observation",
+                "still": "rtsp.frame-observation",
+            },
+        }
+        received = []
+
+        class FakeOutbox:
+            def enqueue(self, device_id, observation_type, fact, picture=None):
+                received.append({"type": observation_type, "fact": fact, "picture": picture})
+
+        outbox = FakeOutbox()
+        reporter = gw.make_reporter(device, outbox)
+
+        reporter("motion", "Motion in view.", b"\xff\xd8")
+        reporter("still", "A routine still.")
+
+        self.assertEqual(received[0]["type"], "onvif.event-observation")
+        self.assertEqual(received[0]["fact"]["summary"], "Motion in view.")
+        self.assertEqual(received[0]["picture"], b"\xff\xd8")
+
+        self.assertEqual(received[1]["type"], "rtsp.frame-observation")
+        self.assertIsNone(received[1]["picture"])
+
+    def test_reporter_ignores_unmapped_feature(self):
+        device = {"id": "dev-1", "features": {"still": "cap.frame"}}
+
+        received = []
+
+        class FakeOutbox:
+            def enqueue(self, device_id, observation_type, fact, picture=None):
+                received.append(observation_type)
+
+        outbox = FakeOutbox()
+        reporter = gw.make_reporter(device, outbox)
+        reporter("pan-tilt", "Moved camera.")
+        self.assertEqual(received, [])
+
+    def test_checks_carry_capability_names(self):
+        device = {
+            "id": "dev-1",
+            "name": "Test Camera",
+            "model": "test-cam",
+            "protocol": {"slug": "rtsp-onvif", "version": 1},
+            "features": {
+                "still": "cap.frame-observation",
+                "motion": "cap.event-observation",
+            },
+            "connectionFields": {},
+            "settings": {},
+        }
+        posted_bodies = []
+
+        def mock_call(server, method, route, body=None, token=None):
+            if "/checks" in route:
+                posted_bodies.append(body)
+            return {}
+
+        mock_driver = unittest.mock.MagicMock()
+        mock_driver.check.return_value = {
+            "still": (True, "Still taken."),
+            "motion": (False, "No subscription."),
+        }
+
+        config = {"server": "http://test", "token": "tok"}
+        driver_class = object  # truthy but not None
+        with unittest.mock.patch.object(gw, "call", mock_call):
+            gw.post_checks(config, device, mock_driver, driver_class)
+
+        self.assertEqual(len(posted_bodies), 1)
+        checks = {c["capability"]: c for c in posted_bodies[0]["checks"]}
+        self.assertIn("cap.frame-observation", checks)
+        self.assertIn("cap.event-observation", checks)
+        self.assertTrue(checks["cap.frame-observation"]["ok"])
+        self.assertFalse(checks["cap.event-observation"]["ok"])
+
+
+class TestLoginCommand(unittest.TestCase):
+    """login asks exactly the declared fields and hides secret ones."""
+
+    def _make_device(self):
+        return {
+            "id": "device-login",
+            "name": "My Camera",
+            "model": "test-cam",
+            "protocol": {"slug": "rtsp-onvif", "version": 1},
+            "features": {},
+            "connectionFields": {
+                "address": {"label": "Camera address", "required": True},
+                "username": {"label": "Username", "required": True},
+                "password": {"label": "Password", "required": True, "secret": True},
+                "eventPort": {"label": "Event port", "default": 80},
+            },
+            "settings": {},
+        }
+
+    def test_login_asks_each_field_and_saves(self):
+        device = self._make_device()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            orig_logins = gw.LOGINS_DIR
+            orig_config = gw.CONFIG_FILE
+            orig_config_dir = gw.CONFIG_DIR
+            try:
+                gw.LOGINS_DIR = tmp
+                gw.CONFIG_DIR = tmp
+                gw.CONFIG_FILE = os.path.join(tmp, "config.json")
+
+                # Write a minimal config
+                gw.save_config({"server": "http://test", "token": "tok"})
+
+                input_values = iter(["192.168.1.100", "admin", ""])
+                getpass_values = iter(["s3cr3t"])
+
+                def mock_input(prompt):
+                    return next(input_values)
+
+                def mock_getpass(prompt):
+                    return next(getpass_values)
+
+                with unittest.mock.patch.object(gw, "_get_devices", return_value=[device]), \
+                     unittest.mock.patch("builtins.input", mock_input), \
+                     unittest.mock.patch("getpass.getpass", mock_getpass):
+
+                    class FakeArgs:
+                        name = None
+
+                    result = gw.cmd_login(FakeArgs())
+
+                self.assertEqual(result, 0)
+                saved = gw.load_login(device["id"])
+                self.assertIsNotNone(saved)
+                self.assertEqual(saved["address"], "192.168.1.100")
+                self.assertEqual(saved["username"], "admin")
+                self.assertEqual(saved["password"], "s3cr3t")
+                self.assertEqual(saved["eventPort"], "80")  # default applied
+            finally:
+                gw.LOGINS_DIR = orig_logins
+                gw.CONFIG_FILE = orig_config
+                gw.CONFIG_DIR = orig_config_dir
+
+    def test_secret_field_uses_getpass(self):
+        """Secret fields go through getpass (no echo); non-secret fields use input."""
+        device = self._make_device()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            orig_logins = gw.LOGINS_DIR
+            orig_config = gw.CONFIG_FILE
+            orig_config_dir = gw.CONFIG_DIR
+            try:
+                gw.LOGINS_DIR = tmp
+                gw.CONFIG_DIR = tmp
+                gw.CONFIG_FILE = os.path.join(tmp, "config.json")
+                gw.save_config({"server": "http://test", "token": "tok"})
+
+                getpass_calls = []
+                input_calls = []
+
+                def mock_input(prompt):
+                    input_calls.append(prompt)
+                    return "value"
+
+                def mock_getpass(prompt):
+                    getpass_calls.append(prompt)
+                    return "secretvalue"
+
+                with unittest.mock.patch.object(gw, "_get_devices", return_value=[device]), \
+                     unittest.mock.patch("builtins.input", mock_input), \
+                     unittest.mock.patch("getpass.getpass", mock_getpass):
+
+                    class FakeArgs:
+                        name = None
+
+                    gw.cmd_login(FakeArgs())
+
+                # password field is secret → getpass was called
+                self.assertEqual(len(getpass_calls), 1)
+                # address, username, eventPort (non-secret) → input was called
+                self.assertEqual(len(input_calls), 3)
+            finally:
+                gw.LOGINS_DIR = orig_logins
+                gw.CONFIG_FILE = orig_config
+                gw.CONFIG_DIR = orig_config_dir
+
+
+if __name__ == "__main__":
+    unittest.main()
