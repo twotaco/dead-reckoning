@@ -56,6 +56,9 @@ class SimulatedRoomba(object):
         self.late_until = 0.0
         self.dock_at = None  # Seek Dock reaches the Home Base at this monotonic time
         self.cleaning = False  # the Roomba's own run: it ignores Drive Direct in Passive
+        self.played = False  # Play and LEDs, like Drive Direct, only take effect in Safe or Full
+        self.lit = False
+        self.mode_since = clock.mono  # songs and LEDs sent right after a mode change are dropped
 
     # -- physics
     def _advance(self) -> None:
@@ -137,16 +140,24 @@ class SimulatedRoomba(object):
             self.mode = rd.MODE_PASSIVE
         elif op == rd.OP_SAFE and not self.refuse_safe:
             self.mode = rd.MODE_SAFE
+            self.mode_since = self.clock.mono
             self.cleaning = False  # Safe mode ends the Roomba's own run
         elif op == rd.OP_DRIVE_DIRECT and self.mode in (rd.MODE_SAFE, rd.MODE_FULL):
             self._advance()
             right = int.from_bytes(buf[1:3], "big", signed=True)
             left = int.from_bytes(buf[3:5], "big", signed=True)
             self.speeds = [right, left]
+        elif op == rd.OP_PLAY and self._settled():
+            self.played = True
+        elif op == rd.OP_LEDS and self._settled():
+            self.lit = True
         elif op == rd.OP_STOP_OI:
             self.mode = rd.MODE_OFF
             self.speeds = [0, 0]
         return size
+
+    def _settled(self) -> bool:
+        return self.mode in (rd.MODE_SAFE, rd.MODE_FULL) and self.clock.mono - self.mode_since >= 0.1
 
     def sent(self, op: int) -> List[List[int]]:
         return [c for c in self.log if c and c[0] == op]
@@ -322,6 +333,11 @@ class TestPacketsAndModes(unittest.TestCase):
             self.assertTrue(driver.play_local_alert({"patternId": "p"}, outputs)["played"])
             self.assertEqual(bool(roomba.sent(rd.OP_SONG)) and bool(roomba.sent(rd.OP_PLAY)), song)
             self.assertEqual(roomba.sent(rd.OP_LEDS) == [[139, 0x08, 255, 255]], leds)
+            # The Roomba ignores Play and LEDs in Passive: the alert must have taken effect.
+            self.assertEqual((roomba.played, roomba.lit), (song, leds), outputs)
+            self.assertEqual(roomba.speeds, [0, 0])
+            self.assertEqual(roomba.sent(rd.OP_DRIVE_DIRECT), [])
+            never_full_or_motors(self, roomba)
 
 
 class TestMeasurement(unittest.TestCase):

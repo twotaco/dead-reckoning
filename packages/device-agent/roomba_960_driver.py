@@ -72,6 +72,8 @@ MAX_WHEEL_MM_PER_S = 500  # the Open Interface limit
 # Seen on the 960: the first query after Start can go unanswered for a moment.
 WAKE_SECONDS = 2.0
 WAKE_POLL_SECONDS = 0.2
+# After Safe, wait this long before a song or LEDs, or the Roomba drops them.
+MODE_SETTLE_SECONDS = 0.2
 # After a late reply, wait this long for its remaining bytes before the next query.
 RESYNC_SECONDS = 0.1
 # Rear floor sensors read about 2,100 over the floor and under 100 with that corner lifted.
@@ -461,7 +463,11 @@ class Roomba960Driver(DeviceDriver):
         }
 
     def play_local_alert(self, pattern: Dict[str, Any], outputs: List[str]) -> Dict[str, Any]:
-        ok = True
+        # Play and LEDs are ignored in Passive, so enter Safe first. The wheels stay
+        # still: Safe mode alone sends no drive. Verified on the 960 on 2026-11-15.
+        ok = self._write(bytes([OP_SAFE]))
+        # A song sent while the mode is still changing is dropped; give it a moment.
+        self._sleep(MODE_SETTLE_SECONDS)
         if "sound" in outputs:
             # Song 0: three short high-low pairs. (MIDI note, 1/64 s units.)
             notes = [84, 16, 72, 16, 84, 16, 72, 16, 84, 16, 72, 32]
@@ -493,6 +499,8 @@ ARMED_MODES = ("stop", "step", "return", "alert", "all")
 # "all" runs every armed check in this order; only it can be saved as a passed validation.
 ALL_CHECKS = ("stop", "step", "alert", "return")
 STEP_MM, STEP_SPEED, STEP_SECONDS = 50.0, 50.0, 3.0
+# The alert tune lasts about 1.5 s; the check waits this long before going on.
+ALERT_SECONDS = 2.0
 # The return check waits this long for Seek Dock to reach the Home Base.
 DOCK_SECONDS, DOCK_POLL_SECONDS = 180.0, 1.0
 
@@ -585,6 +593,7 @@ def _armed_check(driver: Roomba960Driver, mode: str, check: Callable[[str, bool,
     elif mode == "alert":
         response = driver.play_local_alert({"patternId": "missed_return_alert"}, ["sound", "lights"])
         check("local alert", response.get("played"), response)
+        sleep(ALERT_SECONDS)  # let the tune finish before anything else is sent
 
 
 def main(argv: Optional[List[str]] = None) -> int:
