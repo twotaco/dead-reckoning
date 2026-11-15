@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import tempfile
 from typing import Any, Dict, List, Optional, Tuple
@@ -108,6 +109,15 @@ class ParsedPolicy:
 # ===========================================================================
 
 
+def _to_seconds(value: float, unit: str) -> Optional[float]:
+    """Convert a value to seconds based on its unit. Returns None for unrecognized units."""
+    if unit == "seconds":
+        return value
+    if unit == "milliseconds":
+        return value / 1000.0
+    return None
+
+
 def _require_str(d: Dict[str, Any], key: str, context: str) -> str:
     """Extract a required non-empty string field from a dict."""
     v = d.get(key)
@@ -126,12 +136,11 @@ def _require_dict(d: Dict[str, Any], key: str, context: str) -> Dict[str, Any]:
 
 def parse_policy(raw: dict) -> ParsedPolicy:
     """
-    Parse a validated registry snapshot (the JSON equivalent of MovementReturnPolicy).
+    Parse a registry snapshot (the JSON equivalent of MovementReturnPolicy).
 
-    Raises ValueError if the structure is unexpected.  This function does NOT
-    re-implement the full structural/semantic validator — it assumes the input
-    was already validated by the TypeScript validator and simply constructs the
-    Python value objects from the dict.
+    Raises ValueError if the structure is unexpected or any invariant is
+    violated.  This function validates independently and does NOT rely on the
+    TypeScript validator having already run.
     """
     if not isinstance(raw, dict):
         raise ValueError("policy must be a dict")
@@ -177,6 +186,11 @@ def parse_policy(raw: dict) -> ParsedPolicy:
     relations_raw = raw.get("relations")
     if not isinstance(relations_raw, list):
         raise ValueError("relations must be a list")
+    if len(relations_raw) > 0:
+        raise ValueError(
+            "relations with expressions are not yet supported: "
+            "policy must have an empty relations list"
+        )
     relations = tuple(dict(r) for r in relations_raw)
 
     battery_raw = raw.get("battery")
@@ -210,6 +224,146 @@ def parse_policy(raw: dict) -> ParsedPolicy:
     if not isinstance(cloud_delivery_raw, dict):
         raise ValueError("cloudDelivery must be a dict")
     cloud_delivery = dict(cloud_delivery_raw)
+
+    # -----------------------------------------------------------------------
+    # Semantic validation — independent of the TypeScript validator
+    # -----------------------------------------------------------------------
+
+    # 1. Every value bound must be finite and ordered: safeMin ≤ default ≤ ceiling
+    for name, rv in values.items():
+        for bound_label, bound_val in [
+            ("safeMinimum", rv.safe_minimum),
+            ("modelDefault", rv.model_default),
+            ("modelCeiling", rv.model_ceiling),
+        ]:
+            if not math.isfinite(bound_val):
+                raise ValueError(
+                    f"values[{name!r}].{bound_label} must be finite, got {bound_val!r}"
+                )
+        if rv.safe_minimum > rv.model_default:
+            raise ValueError(
+                f"values[{name!r}]: safeMinimum ({rv.safe_minimum}) > "
+                f"modelDefault ({rv.model_default})"
+            )
+        if rv.model_default > rv.model_ceiling:
+            raise ValueError(
+                f"values[{name!r}]: modelDefault ({rv.model_default}) > "
+                f"modelCeiling ({rv.model_ceiling})"
+            )
+
+    # 2. Every value referenced in named fields must exist in the values map
+    # Battery references
+    for field in ("responseTimeValue", "pollingIntervalValue", "floorValue"):
+        ref = battery.get(field)
+        if isinstance(ref, str) and ref and ref not in values:
+            raise ValueError(
+                f"battery.{field} references unknown value {ref!r}"
+            )
+    # DirectionalGuards references
+    for dir_name, guard in directional_guards.items():
+        for field in ("responseTimeValue", "freshnessValue", "monitoringIntervalValue"):
+            ref = guard.get(field)
+            if isinstance(ref, str) and ref and ref not in values:
+                raise ValueError(
+                    f"directionalGuards[{dir_name!r}].{field} references "
+                    f"unknown value {ref!r}"
+                )
+    # Timing named-value references
+    for field in (
+        "idleTimeoutValue",
+        "sleepUnavailabilityTimeValue",
+        "maximumIdleDetectionDelayValue",
+        "maximumReturnStartDelayValue",
+        "returnDeadlineValue",
+    ):
+        ref = timing.get(field)
+        if isinstance(ref, str) and ref and ref not in values:
+            raise ValueError(f"timing.{field} references unknown value {ref!r}")
+    for wait_name in timing.get("awayFromHomeIdleWaitValues", []):
+        if wait_name not in values:
+            raise ValueError(
+                f"timing.awayFromHomeIdleWaitValues references unknown "
+                f"value {wait_name!r}"
+            )
+    # ReturnRetries references
+    for field in ("countValue", "intervalValue"):
+        ref = return_retries.get(field)
+        if isinstance(ref, str) and ref and ref not in values:
+            raise ValueError(
+                f"returnRetries.{field} references unknown value {ref!r}"
+            )
+    # LocalAlertSignal references
+    for field in ("repetitionCapValue", "repetitionGapValue"):
+        ref = local_alert_signal.get(field)
+        if isinstance(ref, str) and ref and ref not in values:
+            raise ValueError(
+                f"localAlertSignal.{field} references unknown value {ref!r}"
+            )
+
+    # 3. Idle timeout timing bound:
+    #    idleTimeoutCeiling + maximumIdleDetectionDelaySafeMin
+    #    + maximumReturnStartDelaySafeMin < sleepUnavailabilityTimeSafeMin
+    sut_name = timing.get("sleepUnavailabilityTimeValue", "")
+    it_name = timing.get("idleTimeoutValue", "")
+    midd_name = timing.get("maximumIdleDetectionDelayValue", "")
+    mrsd_name = timing.get("maximumReturnStartDelayValue", "")
+    if all(n in values for n in (sut_name, it_name, midd_name, mrsd_name)):
+        sut_def = values[sut_name]
+        it_def = values[it_name]
+        midd_def = values[midd_name]
+        mrsd_def = values[mrsd_name]
+        sut_secs = _to_seconds(sut_def.safe_minimum, sut_def.unit)
+        it_secs = _to_seconds(it_def.model_ceiling, it_def.unit)
+        midd_secs = _to_seconds(midd_def.safe_minimum, midd_def.unit)
+        mrsd_secs = _to_seconds(mrsd_def.safe_minimum, mrsd_def.unit)
+        if None not in (sut_secs, it_secs, midd_secs, mrsd_secs):
+            if it_secs + midd_secs + mrsd_secs >= sut_secs:  # type: ignore[operator]
+                raise ValueError(
+                    f"Idle timeout timing bound violated: "
+                    f"idleTimeoutCeiling({it_secs}s) + "
+                    f"maxIdleDetectionDelay({midd_secs}s) + "
+                    f"maxReturnStartDelay({mrsd_secs}s) = "
+                    f"{it_secs + midd_secs + mrsd_secs}s must be strictly less than "  # type: ignore[operator]
+                    f"sleepUnavailabilityTime({sut_secs}s)"
+                )
+
+    # 4. Away-from-home idle wait: each awayFromHomeIdleWaitValues modelCeiling
+    #    must be strictly less than sleepUnavailabilityTime safeMinimum
+    if sut_name in values:
+        sut_def2 = values[sut_name]
+        sut_secs2 = _to_seconds(sut_def2.safe_minimum, sut_def2.unit)
+        if sut_secs2 is not None:
+            for wait_name in timing.get("awayFromHomeIdleWaitValues", []):
+                if wait_name in values:
+                    wait_def = values[wait_name]
+                    wait_secs = _to_seconds(wait_def.model_ceiling, wait_def.unit)
+                    if wait_secs is not None and wait_secs >= sut_secs2:
+                        raise ValueError(
+                            f"Away-from-home wait {wait_name!r} "
+                            f"modelCeiling({wait_secs}s) >= "
+                            f"sleepUnavailabilityTime({sut_secs2}s)"
+                        )
+
+    # 5. Self-return retry count × retry interval < return deadline
+    rd_name = timing.get("returnDeadlineValue", "")
+    rr_count_name = return_retries.get("countValue", "")
+    rr_interval_name = return_retries.get("intervalValue", "")
+    if all(n in values for n in (rd_name, rr_count_name, rr_interval_name)):
+        rd_def = values[rd_name]
+        count_def = values[rr_count_name]
+        interval_def = values[rr_interval_name]
+        rd_secs = _to_seconds(rd_def.model_ceiling, rd_def.unit)
+        interval_secs = _to_seconds(interval_def.model_ceiling, interval_def.unit)
+        if rd_secs is not None and interval_secs is not None:
+            total_retry_secs = count_def.model_ceiling * interval_secs
+            if total_retry_secs >= rd_secs:
+                raise ValueError(
+                    f"Return retry bound violated: "
+                    f"retryCount({count_def.model_ceiling}) × "
+                    f"retryInterval({interval_secs}s) = {total_retry_secs}s "
+                    f"must be strictly less than "
+                    f"returnDeadline({rd_secs}s)"
+                )
 
     return ParsedPolicy(
         schema_version=int(schema_version),
@@ -315,9 +469,11 @@ def resolve_owner_settings(
       retain last_accepted (or model_default), add diagnostic.
     - If outside inclusive range [safe_minimum, model_ceiling]: retain last_accepted
       (or model_default), add diagnostic.
-    - If a relation names this value and relations list is non-empty: produce a
-      relation_violated diagnostic stub and retain last_accepted.
     - Otherwise: apply the selection.
+
+    Relations are not evaluated here (policies with non-empty relations are
+    rejected by parse_policy).  Values in the selections dict that are within
+    range are always applied regardless of any relation in the policy.
 
     The selections dict maps value name → numeric value (float/int).
     An optional "_units" sub-key (selections[name + "_unit"]) can supply a unit
@@ -325,18 +481,8 @@ def resolve_owner_settings(
 
     Returns (OwnerSettings with resolved values, list of diagnostics).
     """
-    import math
-
     resolved: Dict[str, float] = {}
     diagnostics: List[SettingsDiagnostic] = []
-
-    # Pre-compute which value names are involved in relations.
-    relation_value_names: Dict[str, List[str]] = {}
-    for rel in policy.relations:
-        for vname in rel.get("valueNames", []):
-            if vname not in relation_value_names:
-                relation_value_names[vname] = []
-            relation_value_names[vname].append(str(rel.get("id", "")))
 
     for name, rv in policy.values.items():
         last_val: float = (
@@ -407,26 +553,6 @@ def resolve_owner_settings(
                     supplied_value=raw_selection,
                     violated_relations=[],
                     reason="out_of_range",
-                )
-            )
-            resolved[name] = last_val
-            continue
-
-        # Relation check: if this name appears in any relation, produce a stub
-        # diagnostic (full expression evaluation is deferred).
-        if name in relation_value_names and policy.relations:
-            rel_ids = relation_value_names[name]
-            diagnostics.append(
-                SettingsDiagnostic(
-                    name=name,
-                    unit=rv.unit,
-                    safe_minimum=rv.safe_minimum,
-                    model_ceiling=rv.model_ceiling,
-                    model_default=rv.model_default,
-                    active_value=last_val,
-                    supplied_value=raw_selection,
-                    violated_relations=rel_ids,
-                    reason="relation_violated",
                 )
             )
             resolved[name] = last_val

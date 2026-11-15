@@ -47,7 +47,7 @@ from return_home import (
 
 ROOMBA_RAW: Dict[str, Any] = {
     "schemaVersion": 1,
-    "deviceModelId": "roomba_960",
+    "deviceModelId": "roomba-960",
     "movementMethods": ["direct_drive", "wifi_cleaning"],
     "returnMethods": [
         {
@@ -61,7 +61,20 @@ ROOMBA_RAW: Dict[str, Any] = {
             "compatibleMovementMethods": ["direct_drive"],
         },
     ],
-    "homeContact": {"method": "charging_sources_home_base", "validity": {}},
+    "homeContact": {
+        "method": "charging_sources_home_base",
+        "validity": {
+            # Packet 34 home-base bit set. NOT generic charging state.
+            # NOT Wi-Fi dock command acknowledgment. NOT command completion.
+            # Exact packet parsing: task 6.1.
+            "source": "packet_34_home_base_bit",
+            "exclusions": [
+                "generic_charging_state",
+                "wifi_dock_command_acknowledgment",
+                "command_completion",
+            ],
+        },
+    },
     "values": {
         "batteryFloor": {"unit": "percent", "safeMinimum": 20, "modelDefault": 30, "modelCeiling": 80},
         "idleTimeout": {"unit": "seconds", "safeMinimum": 10, "modelDefault": 60, "modelCeiling": 120},
@@ -85,7 +98,13 @@ ROOMBA_RAW: Dict[str, Any] = {
         "responseTimeValue": "batteryReadingResponseTime",
         "pollingIntervalValue": "batteryPollingInterval",
         "floorValue": "batteryFloor",
-        "validity": {},
+        "validity": {
+            # Battery reading is valid when voltage is in plausible range and
+            # device is not in fault/error charging state.
+            # Exact packet IDs and voltage bounds: task 6.1.
+            "requireVoltageInRange": True,
+            "excludeChargingStateFault": True,
+        },
     },
     "directionalGuards": {
         "forward": {
@@ -93,14 +112,38 @@ ROOMBA_RAW: Dict[str, Any] = {
             "responseTimeValue": "guardReadingResponseTime",
             "freshnessValue": "guardFreshness",
             "monitoringIntervalValue": "movingGuardMonitoringInterval",
-            "classification": {},
+            # Exact packet IDs and bit masks: task 6.1.
+            "classification": {
+                "stop_conditions": [
+                    "bumper_contact_left",
+                    "bumper_contact_right",
+                    "light_bumper_above_threshold",
+                    "wheel_drop_left",
+                    "wheel_drop_right",
+                    "wheel_drop_caster",
+                    "cliff_front_left",
+                    "cliff_front_right",
+                    "cliff_left",
+                    "cliff_right",
+                ],
+            },
         },
         "reverse": {
             "readMethods": ["floor_rear"],
             "responseTimeValue": "guardReadingResponseTime",
             "freshnessValue": "guardFreshness",
             "monitoringIntervalValue": "movingGuardMonitoringInterval",
-            "classification": {},
+            # Exact packet IDs and bit masks: task 6.1.
+            # Packets 60 (rear floor left) and 61 (rear floor right);
+            # also stops if front cliff sensors fire while reversing.
+            "classification": {
+                "stop_conditions": [
+                    "rear_floor_left",
+                    "rear_floor_right",
+                    "cliff_front_left",
+                    "cliff_front_right",
+                ],
+            },
         },
     },
     "timing": {
@@ -109,7 +152,11 @@ ROOMBA_RAW: Dict[str, Any] = {
         "maximumIdleDetectionDelayValue": "maximumIdleDetectionDelay",
         "maximumReturnStartDelayValue": "maximumReturnStartDelay",
         "returnDeadlineValue": "returnDeadline",
-        "awayFromHomeIdleWaitValues": ["selfReturnRetryInterval"],
+        "awayFromHomeIdleWaitValues": [
+            "selfReturnRetryInterval",
+            "localAlertRepetitionGap",
+            "batteryPollingInterval",
+        ],
     },
     "returnRetries": {
         "countValue": "selfReturnRetryCount",

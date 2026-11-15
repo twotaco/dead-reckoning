@@ -199,6 +199,10 @@ export function validateMovementReturnPolicy(
 
   // relations
   if (!Array.isArray(raw.relations)) return fail("relations must be an array");
+  if (raw.relations.length > 0)
+    return fail(
+      "relations with expressions are not yet supported: policy must have an empty relations list",
+    );
   for (let i = 0; i < raw.relations.length; i++) {
     const rel = raw.relations[i];
     if (!isObject(rel)) return fail(`relations[${i}] must be an object`);
@@ -456,6 +460,34 @@ export function validateMovementReturnPolicy(
     }
   }
 
+  // Self-return retry count × retry interval < return deadline
+  const rrCountName = rr.countValue as string;
+  const rrIntervalName2 = rr.intervalValue as string;
+  const rdName = timing.returnDeadlineValue as string;
+  const rrCountDef = getValueDef(rrCountName);
+  const rrIntervalDef = getValueDef(rrIntervalName2);
+  const rdDef = getValueDef(rdName);
+  const rrIntervalSecsOrFail = toSecondsOrFail(
+    rrIntervalDef.modelCeiling,
+    rrIntervalDef.unit,
+    `returnRetries.intervalValue ("${rrIntervalName2}") modelCeiling`,
+  );
+  if (typeof rrIntervalSecsOrFail !== "number") return rrIntervalSecsOrFail;
+  const rdSecsOrFail = toSecondsOrFail(
+    rdDef.modelCeiling,
+    rdDef.unit,
+    `timing.returnDeadlineValue ("${rdName}") modelCeiling`,
+  );
+  if (typeof rdSecsOrFail !== "number") return rdSecsOrFail;
+  const totalRetrySecs = rrCountDef.modelCeiling * rrIntervalSecsOrFail;
+  if (totalRetrySecs >= rdSecsOrFail) {
+    return fail(
+      `Return retry bound violated: retryCount(${rrCountDef.modelCeiling}) × ` +
+        `retryInterval(${rrIntervalSecsOrFail}s) = ${totalRetrySecs}s must be strictly ` +
+        `less than returnDeadline(${rdSecsOrFail}s)`,
+    );
+  }
+
   return { valid: true, policy: raw as unknown as MovementReturnPolicy };
 }
 
@@ -465,7 +497,7 @@ export function validateMovementReturnPolicy(
 
 const _ROOMBA_960_RAW = {
   schemaVersion: 1 as const,
-  deviceModelId: "roomba_960",
+  deviceModelId: "roomba-960",
 
   movementMethods: ["direct_drive", "wifi_cleaning"] as const,
 
@@ -484,7 +516,16 @@ const _ROOMBA_960_RAW = {
 
   homeContact: {
     method: "charging_sources_home_base",
-    validity: {} as Record<string, unknown>,
+    validity: {
+      // Packet 34 home-base bit set. NOT generic charging state. NOT Wi-Fi dock command
+      // acknowledgment. NOT command completion. Exact packet parsing: task 6.1.
+      source: "packet_34_home_base_bit",
+      exclusions: [
+        "generic_charging_state",
+        "wifi_dock_command_acknowledgment",
+        "command_completion",
+      ],
+    } as Record<string, unknown>,
   },
 
   values: {
@@ -590,7 +631,13 @@ const _ROOMBA_960_RAW = {
     responseTimeValue: "batteryReadingResponseTime",
     pollingIntervalValue: "batteryPollingInterval",
     floorValue: "batteryFloor",
-    validity: {} as Record<string, unknown>,
+    validity: {
+      // Battery reading is valid when: voltage is in plausible range for the
+      // battery pack, and the device is not in fault/error charging state.
+      // Exact packet IDs and voltage bounds: task 6.1.
+      requireVoltageInRange: true,
+      excludeChargingStateFault: true,
+    } as Record<string, unknown>,
   },
 
   directionalGuards: {
@@ -604,14 +651,38 @@ const _ROOMBA_960_RAW = {
       responseTimeValue: "guardReadingResponseTime",
       freshnessValue: "guardFreshness",
       monitoringIntervalValue: "movingGuardMonitoringInterval",
-      classification: {} as Record<string, unknown>,
+      // Exact packet IDs and bit masks: task 6.1.
+      classification: {
+        stopConditions: [
+          "bumperContactLeft",
+          "bumperContactRight",
+          "lightBumperAboveThreshold",
+          "wheelDropLeft",
+          "wheelDropRight",
+          "wheelDropCaster",
+          "cliffFrontLeft",
+          "cliffFrontRight",
+          "cliffLeft",
+          "cliffRight",
+        ],
+      } as Record<string, unknown>,
     },
     reverse: {
       readMethods: ["floor_rear"] as const,
       responseTimeValue: "guardReadingResponseTime",
       freshnessValue: "guardFreshness",
       monitoringIntervalValue: "movingGuardMonitoringInterval",
-      classification: {} as Record<string, unknown>,
+      // Exact packet IDs and bit masks: task 6.1.
+      // Packets 60 (rear floor left) and 61 (rear floor right);
+      // also stops if front cliff sensors fire while reversing.
+      classification: {
+        stopConditions: [
+          "rearFloorLeft",
+          "rearFloorRight",
+          "cliffFrontLeft",
+          "cliffFrontRight",
+        ],
+      } as Record<string, unknown>,
     },
   },
 
@@ -621,7 +692,11 @@ const _ROOMBA_960_RAW = {
     maximumIdleDetectionDelayValue: "maximumIdleDetectionDelay",
     maximumReturnStartDelayValue: "maximumReturnStartDelay",
     returnDeadlineValue: "returnDeadline",
-    awayFromHomeIdleWaitValues: ["selfReturnRetryInterval"] as const,
+    awayFromHomeIdleWaitValues: [
+      "selfReturnRetryInterval",
+      "localAlertRepetitionGap",
+      "batteryPollingInterval",
+    ] as const,
   },
 
   returnRetries: {

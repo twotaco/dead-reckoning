@@ -180,8 +180,8 @@ describe("ROOMBA_960_POLICY", () => {
     expect(typed.schemaVersion).toBe(1);
   });
 
-  it("has deviceModelId roomba_960", () => {
-    expect(ROOMBA_960_POLICY.deviceModelId).toBe("roomba_960");
+  it("has deviceModelId roomba-960", () => {
+    expect(ROOMBA_960_POLICY.deviceModelId).toBe("roomba-960");
   });
 
   it("satisfies 120 + 5 + 5 = 130 < 300 aggregate timing bound", () => {
@@ -190,19 +190,19 @@ describe("ROOMBA_960_POLICY", () => {
     // maximumReturnStartDelay.safeMinimum = 5s
     // sleepUnavailabilityTime.safeMinimum = 300s
     const values = ROOMBA_960_POLICY.values;
-    const it = values.idleTimeout.modelCeiling; // 120
-    const midd = values.maximumIdleDetectionDelay.safeMinimum; // 5
-    const mrsd = values.maximumReturnStartDelay.safeMinimum; // 5
-    const sut = values.sleepUnavailabilityTime.safeMinimum; // 300
+    const it = values["idleTimeout"]!.modelCeiling; // 120
+    const midd = values["maximumIdleDetectionDelay"]!.safeMinimum; // 5
+    const mrsd = values["maximumReturnStartDelay"]!.safeMinimum; // 5
+    const sut = values["sleepUnavailabilityTime"]!.safeMinimum; // 300
     expect(it + midd + mrsd).toBe(130);
     expect(it + midd + mrsd).toBeLessThan(sut);
   });
 
   it("selfReturnRetryInterval (30s) is strictly less than 300s", () => {
-    const v = ROOMBA_960_POLICY.values.selfReturnRetryInterval;
+    const v = ROOMBA_960_POLICY.values["selfReturnRetryInterval"]!;
     expect(v.modelCeiling).toBe(30);
     expect(v.modelCeiling).toBeLessThan(
-      ROOMBA_960_POLICY.values.sleepUnavailabilityTime.safeMinimum,
+      ROOMBA_960_POLICY.values["sleepUnavailabilityTime"]!.safeMinimum,
     );
   });
 
