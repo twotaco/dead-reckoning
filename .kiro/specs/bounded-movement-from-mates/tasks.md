@@ -92,23 +92,25 @@ Safe Return Home creates and owns the sole Movement Session and its route-based 
     - Verify existing non-movement proposals, approvals, claims, Action Records, results, and outcome classification remain unchanged.
     - _Requirements: 1.4-1.6, 1.9-1.15, 2.9-2.11, 3.13, 3.14_
 
-- [ ] 4. Verify and execute bounded movement in the Python Local Device Agent
-  - [ ] 4.1 Implement digest verification and independent local validation
+- [x] 4. Verify and execute bounded movement in the Python Local Device Agent
+  - [x] 4.1 Implement digest verification and independent local validation
     - Create `packages/device-agent/bounded_movement.py` using Python 3.7-compatible standard-library production code and the repository's existing deferred-annotation convention.
     - Hash the received approved-command bytes before parsing and reject a digest mismatch, malformed JSON, unsupported schema version, unknown fields, or identity/bounds/revision mismatch before calling `ReturnSupervisor.admit` or requesting propulsion.
     - Independently validate the verified source sequence against the active local registry and owner settings: every step, direction, declared unit, positive finite travel and speed, per-step limit, relation, step count, Aggregate Distance, Planned Movement Time, readiness prerequisite, and Movement Validation result.
     - Accumulate and report every failed local check. Derive execution values from the verified sequence under active policy; do not require byte-identical TypeScript/Python normalization fixtures or exact equality with the TypeScript normalized-plan representation.
     - Treat later tighter policy as a dispatch refusal and never let later looser policy expand the approved command.
     - _Requirements: 2.11-2.13_
+    - Note: `packages/device-agent/bounded_movement.py` hashes the claim's `approvedCommandJson` bytes before parsing, then parses strictly (no duplicate keys, no NaN, exact fields) and checks identity, revisions, the Compatible Return Capability, readiness, and every step and total against the board's applied settings ("now:") and also against the settings the command was approved under ("as approved:"), so a later tighter setting refuses and a later looser one can't expand it. Every failure is listed. The controller configuration now carries `providerId` so the board can check the command names its own Body. `fixtures/approved-movement-command.json` is a real TypeScript-built command; `packages/domain/src/bounded-movement-fixture.test.ts` rebuilds it byte for byte.
 
-  - [ ] 4.2 Synchronize active movement policy without adding a Movement Session store
+  - [x] 4.2 Synchronize active movement policy without adding a Movement Session store
     - Extend the existing Local Device Agent policy/configuration synchronization to receive registry policy, owner settings, Durable Owner Enablement, semantic validation, and revision data for the paired Body.
     - Persist and acknowledge the complete applied configuration through the existing local policy snapshot mechanism. Keep the prior complete snapshot after malformed input or persistence failure and report cloud/local revision mismatch as unavailable.
     - Keep movement unavailable for missing, stale, invalid, mismatched, or unacknowledged state and while offline continue enforcing the last complete durable local snapshot.
     - Do not add a bounded-movement session file, direct Safe Return Home store access, or a second source of Movement Session state.
     - _Requirements: 1.4-1.6, 1.9-1.15, 2.12, 2.13_
+    - Note: `MovementPolicyStore` keeps the applied configuration and the Movement Validation result in `movement-policy.json` beside the agent config (policy only; the only Movement Session stays in Safe Return Home's store). A bad request or failed write keeps the whole previous snapshot; an unreadable file is never replaced. The semantic key hashes the movement policy (without its revision name), the Driver's movement manifest (without its revision name), the compatible return method, and Safe Return Home's own validation key. Readiness is `validation_required` until a matching passed result is recorded (`record_movement_validation`; the supervised command that records it is task 5.1). `fixtures/movement-status-report.json` is the agent's real report; `apps/api/src/movement-capability.contract.test.ts` parses it.
 
-  - [ ] 4.3 Implement ordered measured execution through the imported six-operation ReturnSupervisor
+  - [x] 4.3 Implement ordered measured execution through the imported six-operation ReturnSupervisor
     - Import the Safe Return Home `ReturnSupervisor` directly and call `admit` only after digest verification and independent local validation. Retain and use the returned sole Movement Session ID for every later supervisor call and factual result reference.
     - For each verified step in approved order, initialize transient measurement through the Safe Return Home-owned Driver, request every Propulsive Movement Effect and Stop Effect through `authorize_effect`, and never call a Driver movement method directly.
     - At the first valid measurement that meets or crosses planned travel, make Stop Effect the next Movement Effect. After a successful stop, finalize measured linear distance and measured turn in registry units and call `append_step_completion` exactly once for that position.
@@ -116,8 +118,9 @@ Safe Return Home creates and owns the sole Movement Session and its route-based 
     - Use `append_state_transition` for allowed nonterminal shared-session transitions and wait for each commit before dependent propulsion. Keep raw counters, transient baselines, poses, and derived waypoints out of durable state.
     - On hard-limit interruption, invalid measurement, execution failure, or failed/late stop, permit no later bounded propulsion and preserve Stop Effect as the next Movement Effect when movement may remain active.
     - _Requirements: 3.1-3.12_
+    - Note: Each step: Driver baseline, pre-movement guard, `authorize_effect` with the immediate guard, sampling guards and measurement every monitoring interval (50 ms), Stop Effect at the first measurement at or past the target, a final measurement after one more interval, then `append_step_completion`. The first propulsion waits for an `append_state_transition` to `moving`. A wrong-way measurement beyond one interval of travel at the step's speed, or an invalid one, stops and fails. The Roomba Driver now serializes its serial I/O, since supervision and a sequence's monitoring run in different threads.
 
-  - [ ] 4.4 Implement directional guard supervision with stop-before-write ordering
+  - [x] 4.4 Implement directional guard supervision with stop-before-write ordering
     - Resolve every directional guard rule from the active registry and obtain all required readings before pending propulsion and within the moving monitoring interval while propulsion is active.
     - Pass the final immediate guard to `authorize_effect` so it executes under Safe Return Home's movement lock directly before propulsion.
     - Keep ordinary safe readings in memory only. On unavailable, stale, mismatched, invalid, late, or unsafe pre-movement or active readings, mark the whole sequence terminal in memory and call `record_guard_stop` so Stop Effect occurs before the causal reading and resulting shared-session transition are durably written.
@@ -125,67 +128,69 @@ Safe Return Home creates and owns the sole Movement Session and its route-based 
     - Do not implement a second movement lock, stop writer, guard store, or return-path blocked policy.
     - _Requirements: 4.1-4.11_
 
-  - [ ] 4.5 Implement factual terminal results and exactly-once return transfer
+  - [x] 4.5 Implement factual terminal results and exactly-once return transfer
     - Build one `SequenceExecutionResult` from factual requested effects, observed responses, measurements, durable Step Completion IDs, causal guard references, session transitions, times, and terminal reason, without assigning physical success, returned, or Home status.
     - Funnel completed final step, Guard Failure, failed Stop Effect, hard limit, execution failure, and other terminal signals through one monotonic terminal operation.
     - Complete every required final-completion or causal-state commit, then call `movement_ended` exactly once with the existing Movement Session ID and terminal reason. Repeated terminal signals must resolve to the same completed operation.
     - Use the factual result in the existing ActionRunner result and retry path. Add no handoff object, API, queue, retry record, or alternate terminal method between the co-located modules.
     - _Requirements: 3.8, 3.11-3.14, 5.1-5.5_
 
-  - [ ] 4.6 Integrate bounded claims with the existing ActionRunner and hard limit
+  - [x] 4.6 Integrate bounded claims with the existing ActionRunner and hard limit
     - Extend `ActionRunner` to recognize the canonical bounded-movement claim only after the existing action ledger is durable, invoke the verifier, and execute through the injected bounded executor in the same process as Safe Return Home.
     - Preserve claim-once recovery, the existing hard deadline, Safe Stop, factual result retries, and outcome-classification ownership. A restart or uncertain result must never repeat physical execution.
     - Route unsupported, malformed, stale, unready, digest-invalid, or locally out-of-bounds claims to factual `not_sent` results without admission or propulsion.
     - Keep all return processing, Home evidence, interrupted Movement Session recovery, and missed-return alert behavior inside Safe Return Home.
     - _Requirements: 2.11-2.13, 3.11-3.14, 5.1-5.5_
+    - Note: The ActionRunner handles `bounded-movement-sequence` claims without the Wi-Fi link, writes its ledger (marked `boundedMovement`) before anything can move, and reports `not_sent`/`failed` for refused claims and `sent`/`inconclusive` once anything moved: facts only, trimmed to the 4,000-character result limit. A restart finds the ledger and reports `uncertain` without repeating or sending it home over Wi-Fi; Safe Return Home's recovery has already stopped it and taken over the return. The hard limit is 120 s, the same cap as a run. Agent version 0.3.0; the server and installer now also distribute `bounded_movement.py`.
 
-  - [ ]* 4.7 Write the property test for approved-command integrity and local enforcement
+  - [x]* 4.7 Write the property test for approved-command integrity and local enforcement
     - **Property 4: Approved command integrity and local enforcement fail closed**
     - Generate approved commands and mutations to bytes, digest, identity, bounds, revisions, steps, units, directions, settings, totals, relations, readiness, and Movement Validation state.
     - Run at least 100 cases and verify no admission or propulsion unless the received bytes match the digest and every independent local check passes; verify every failed check is reported without requiring cross-language normalized-plan equality.
     - **Validates: Requirements 2.9-2.13**
 
-  - [ ]* 4.8 Write the property test for sole-session admission
+  - [x]* 4.8 Write the property test for sole-session admission
     - **Property 5: Admission yields one existing shared session before bounded propulsion**
     - Generate admission success, refusal, retries, and accidental session-substitution attempts with a fake imported ReturnSupervisor.
     - Run at least 100 cases and verify no first propulsion precedes committed admission and every transition, completion, guard stop, result, and terminal call uses the one returned Movement Session ID.
     - **Validates: Requirements 3.1**
 
-  - [ ]* 4.9 Write the property test for ordered measured completion barriers
+  - [x]* 4.9 Write the property test for ordered measured completion barriers
     - **Property 6: Ordered measured execution commits every stopped step before dependent progress**
     - Generate one-step and multi-step plans, target samples below/at/beyond target, stop responses, measured linear distance and turn, and persistence outcomes.
     - Run at least 100 cases and verify approved order, target-crossing Stop Effect, completion only after successful stop, exactly one durable completion per completed position, and commit-before-propulsion barriers including the final completion before `movement_ended`.
     - **Validates: Requirements 3.2-3.10**
 
-  - [ ]* 4.10 Write the property test for interruption and factual results
+  - [x]* 4.10 Write the property test for interruption and factual results
     - **Property 7: Every interruption ends bounded propulsion and produces facts only**
     - Generate hard-limit, measurement, execution, Stop Effect failure, and Stop Effect timeout positions with arbitrary factual traces.
     - Run at least 100 cases and verify Stop Effect ordering, no later propulsion after terminal stop failure, and results containing recorded facts without physical-success, return, or Home conclusions.
     - **Validates: Requirements 3.11-3.14**
 
-  - [ ]* 4.11 Write the property test for pre-movement guard gating
+  - [x]* 4.11 Write the property test for pre-movement guard gating
     - **Property 8: Directional guards completely gate pending propulsion**
     - Generate complete and incomplete directional rules and unavailable, stale, mismatched, invalid, late, safe, and unsafe required readings.
     - Run at least 100 cases and verify complete guard coverage, no pending propulsion after any failed reading, and causal refusal persistence only after Stop Effect and before reporting.
     - **Validates: Requirements 4.1-4.4**
 
-  - [ ]* 4.12 Write the property test for active guard stop-first behavior
+  - [x]* 4.12 Write the property test for active guard stop-first behavior
     - **Property 9: Active guard failure stops before persistence and never revives**
     - Generate timed monitoring streams, persistence delays, effect races, and arbitrary later safe readings.
     - Run at least 100 cases and verify monitoring intervals, no durable writes for ordinary readings, Stop Effect as the next Movement Effect with no intervening write or propulsion, causal persistence afterward, and terminal monotonicity.
     - **Validates: Requirements 4.5-4.11**
 
-  - [ ]* 4.13 Write the property test for exactly-once terminal processing
+  - [x]* 4.13 Write the property test for exactly-once terminal processing
     - **Property 10: Terminal processing calls movement_ended once after every required commit**
     - Generate every terminal cause, repeated and concurrent terminal signals, completion/causal persistence schedules, and final-step positions.
     - Run at least 100 cases and verify required commits precede the one `movement_ended` call for the admitted session and no bounded propulsion follows the terminal decision.
     - **Validates: Requirements 3.8, 5.1-5.3**
 
-  - [ ]* 4.14 Add deterministic Local Device Agent state-machine tests
+  - [x]* 4.14 Add deterministic Local Device Agent state-machine tests
     - Use fake clocks, an in-memory fake of the imported six-operation ReturnSupervisor contract, and Safe Return Home-owned fake Drivers; never open serial hardware or call live services.
     - Cover digest and parse failures, tighter/looser policy drift, admission refusal, one and maximum-step sequences, overshoot, invalid and wrong-direction measurements, every completion persistence failure including final, hard limit at each phase, Stop Effect failures, guard races, routine-reading non-persistence, repeated terminal signals, and result retry after response loss.
     - Assert the exact effect/write/call trace, one shared session ID, zero-origin plus ordered completion facts only, and absence of direct Driver movement calls or direct session writes.
     - _Requirements: 2.11-2.13, 3.1-3.14, 4.1-4.11, 5.1-5.5_
+    - Note: Tests: `test_bounded_movement_verify.py` (Property 4), `test_bounded_movement_executor.py` (Properties 5-10 as trace invariants over generated sequences and failure positions, plus focused cases), `test_bounded_movement_sync.py`, `test_bounded_movement_agent.py`. 22 deliberate bugs were planted one at a time; all are caught (stale guard readings only after direct guard-rule tests were added).
 
 - [ ] 5. Integrate the first Roomba execution through Safe Return Home-owned runtime components
   - [ ] 5.1 Wire one shared supervisor and Driver into the Local Device Agent composition root

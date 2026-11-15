@@ -263,6 +263,8 @@ export function movementCapabilityView(state: MovementCapabilityState): Movement
 
 /** What a board reads for its own device: the revision to apply, the enablement, and the resolved snapshot. */
 export type ControllerMovementConfiguration = Readonly<{
+  /** The board's own Body, so it can check an approved command names it. */
+  providerId: string;
   configured: boolean;
   supported: boolean;
   revision: number;
@@ -277,6 +279,7 @@ export function controllerMovementConfiguration(state: MovementCapabilityState):
   const policy = movementPolicyFor(state.modelSlug);
   const config = state.config;
   return {
+    providerId: state.providerId,
     configured: config !== null,
     supported: policy !== null,
     revision: config?.ownerRequestRevision ?? 0,

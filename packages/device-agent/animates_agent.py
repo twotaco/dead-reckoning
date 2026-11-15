@@ -45,10 +45,18 @@ try:  # Safe Return Home ships as companion modules; an install without them run
 except ImportError:
     return_home = None  # type: ignore[assignment]
     roomba_960_driver = None  # type: ignore[assignment]
+try:  # Bounded movement from Mates runs through Safe Return Home, so it needs those modules too.
+    import bounded_movement
+except ImportError:
+    bounded_movement = None  # type: ignore[assignment]
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 SUPERVISE_SECONDS = 1  # well inside Safe Return Home's 5-second detection and start delays
 RETURN_SYNC_SECONDS = 60  # how often the board fetches the owner's return settings and reports status
+MOVEMENT_SYNC_SECONDS = 60  # how often the board fetches the owner's movement settings and reports status
+# The hard limit on one bounded movement action, the same cap a run has. A sequence's
+# Planned Movement Time (at most 30 seconds) never extends or replaces it.
+MOVEMENT_HARD_LIMIT_SECONDS = 120
 REPORT_SECONDS = 300
 ROOT = os.environ.get("ANIMATES_ROOT", "")  # lets tests point at a fake /proc, /sys and /dev
 CONFIG = os.path.expanduser(os.environ.get("ANIMATES_CONFIG", "~/.animates/config.json"))
@@ -892,6 +900,7 @@ class SafeReturnHome:
         self.clock = clock
         self.store = return_home.LocalStore(store_path or return_home.store_path_from_config(CONFIG))
         self.supervisor = None
+        self.snapshot = None  # the active PolicySnapshot, when Safe Return Home governs this Body
         self.unreadable = False
         self.problem: str | None = None
 
@@ -911,6 +920,7 @@ class SafeReturnHome:
     def _build(self) -> None:
         state = self.store.get_state() or {}
         snapshot = return_home.snapshot_from_state(state, self.driver)
+        self.snapshot = snapshot
         if snapshot is None:
             if (state.get("activeSession") or {}).get("phase") not in (None, "returned", "alerted"):
                 log("A movement was under way but no valid policy is saved. Stopping the wheels.")
@@ -985,6 +995,73 @@ def start_return_supervisor(config: dict, port: str | None = None, driver=None, 
     return None if safety is None else safety.supervisor
 
 
+class BoundedMovement:
+    """
+    Bounded movement from Mates on this board: it applies the owner's movement
+    settings only after checking them locally, works out readiness from them,
+    the Driver, and Safe Return Home, and reports both. Execution runs through
+    the ActionRunner and Safe Return Home's supervisor in this same process.
+    """
+
+    def __init__(self, config: dict, safety, store_path: str | None = None, clock=time):
+        self.config = config
+        self.safety = safety
+        self.clock = clock
+        self.store = bounded_movement.MovementPolicyStore(
+            store_path or os.path.join(os.path.dirname(CONFIG), "movement-policy.json"))
+        self.store.load()
+        if self.store.unreadable:
+            log("The board's movement settings file is unreadable; bounded movement stays off until it's fixed.")
+        self.problem: str | None = None
+        self.execution: dict | None = None
+
+    def local(self):
+        """What this board holds now, and whether bounded movement may run."""
+        snapshot = self.safety.snapshot if self.safety.supervisor is not None else None
+        return bounded_movement.movement_state(self.store, self.safety.driver, snapshot)
+
+    def sync(self) -> None:
+        """Fetches the owner's movement request, applies it locally if it can, and reports."""
+        try:
+            configuration = call(self.config["server"], "GET", "/api/controller/movement-capability",
+                                 token=self.config["token"]).get("movementCapability") or {}
+        except AgentError as error:
+            if error.status not in (400, 404):  # 400: the owner hasn't set up movement for this device
+                log(f"Couldn't fetch the movement settings yet: {error}")
+            return
+        except (urllib.error.URLError, OSError) as error:
+            log(f"Couldn't fetch the movement settings yet: {error}")
+            return
+        outcome = bounded_movement.apply_movement_configuration(self.store, configuration, self.clock.time())
+        self.problem = outcome["problem"]
+        if outcome["changed"]:
+            log("Bounded movement applied new settings.")
+        if configuration.get("configured"):
+            self.report()
+
+    def report(self) -> None:
+        body = bounded_movement.movement_status_report(self.local(), self.execution, self.problem)
+        try:
+            call(self.config["server"], "PUT", "/api/controller/movement-capability/status", body, token=self.config["token"])
+        except (AgentError, urllib.error.URLError, OSError) as error:
+            log(f"Couldn't report bounded movement yet: {error}")
+
+    def phase(self, session: str | None) -> str | None:
+        """The saved phase of a Movement Session, as Safe Return Home holds it."""
+        return return_home.session_phase(self.safety.supervisor, session) if session else None
+
+    def executor(self, local, interrupted=None):
+        return bounded_movement.BoundedSequenceExecutor(
+            self.safety.supervisor, self.safety.driver, self.safety.snapshot.parsed_policy, local,
+            monotonic=self.clock.monotonic, wall_clock=self.clock.time, sleep=self.clock.sleep,
+            interrupted=interrupted)
+
+    def forever(self) -> None:
+        while True:
+            self.sync()
+            self.clock.sleep(MOVEMENT_SYNC_SECONDS)
+
+
 class ActionRunner:
     """
     Runs approved actions for this board's device, each at most once. Before
@@ -994,9 +1071,11 @@ class ActionRunner:
     short: the runner keeps checking for that while a run goes on.
     """
 
-    def __init__(self, config: dict, watcher, supervisor=None, safety=None):
+    def __init__(self, config: dict, watcher, supervisor=None, safety=None, movement=None):
         self.config = config
         self.watcher = watcher
+        # Bounded movement from Mates, when this board offers it (see BoundedMovement).
+        self.movement = movement
         # Safe Return Home, when it governs this Body: movement is admitted
         # through it and every way a run ends hands the return to it. With
         # ``safety`` the current supervisor is read each time, since new
@@ -1028,6 +1107,9 @@ class ActionRunner:
         command = claimed.get("command") or {}
         log(f"Running action {claimed['actionId']}: {command}")
         action = command.get("action")
+        if action == "bounded-movement-sequence":
+            # Driven over USB through Safe Return Home, so the Wi-Fi link doesn't matter here.
+            return self.bounded_movement_run(claimed)
         if action not in ("bounded-run", "find", "dock"):
             return self.finish(claimed, "not_sent", "failed", "This board doesn't know that action.")
         if self.watcher is None or not self.watcher.connected:
@@ -1146,6 +1228,50 @@ class ActionRunner:
             self.finish(recall, "sent", outcome, f"Safe Return Home took it home: {said}", keep_ledger=True)
         return self.finish(claimed, "sent", outcome, f"Started and cleaned for {ran} seconds; {said}")
 
+    def bounded_movement_run(self, claimed: dict) -> None:
+        """
+        A Mate's approved movement sequence: verified byte for byte and against this
+        board's own limits, then run step by step through Safe Return Home. The
+        result is factual; it never says the Body got anywhere.
+        """
+        movement = self.movement
+        if movement is None or self.supervisor is None or bounded_movement is None:
+            return self.finish(claimed, "not_sent", "failed",
+                               "This board can't run bounded movement: Safe Return Home or its movement settings aren't set up here.")
+        local = movement.local()
+        verification = bounded_movement.verify_claim(claimed, local)
+        holder: dict = {}
+
+        def interrupted() -> bool:
+            # Safe Return Home ended the session by itself (battery, idle): stop the sequence.
+            session = holder["executor"].status.get("movementSessionId")
+            return session is not None and movement.phase(session) not in ("admitted", "moving")
+
+        executor = movement.executor(local, interrupted)
+        holder["executor"] = executor
+        if not verification.ok:
+            result = executor.execute(claimed["actionId"], verification, time.monotonic())
+            summary = bounded_movement.describe_result(result, 0)
+            return self.finish(claimed, "not_sent", "failed", summary,
+                               response=bounded_movement.result_response(result, summary))
+        # Claim-once: the ledger is durable before anything can move.
+        self.write_ledger({"claimed": claimed, "startedAt": iso_now(), "boundedMovement": True})
+        movement.execution = {"actionId": claimed["actionId"], "state": "starting", "movementSessionId": None,
+                              "activeStep": None, "stopState": None, "terminalReason": None, "returnState": None}
+        result = executor.execute(claimed["actionId"], verification, time.monotonic() + MOVEMENT_HARD_LIMIT_SECONDS)
+        session = result.get("movementSessionId")
+        movement.execution = {
+            "movementSessionId": session, "actionId": claimed["actionId"], "state": executor.status.get("state"),
+            "activeStep": executor.status.get("activeStep"), "stopState": executor.status.get("stopState"),
+            "terminalReason": result.get("terminalReason"),
+            "returnState": movement.phase(session),
+        }
+        start_background(movement.report)
+        summary = bounded_movement.describe_result(result, len(verification.steps))
+        sent = "sent" if executor.propelled else "not_sent"
+        outcome = "inconclusive" if executor.propelled else "failed"
+        return self.finish(claimed, sent, outcome, summary, response=bounded_movement.result_response(result, summary))
+
     def hand_back(self, session: str, reason: str) -> tuple[bool, str]:
         """Ends the movement through Safe Return Home and waits for a factual Home or alert."""
         self.supervisor.movement_ended(session, reason)
@@ -1165,6 +1291,15 @@ class ActionRunner:
         if not entry:
             return
         claimed = entry.get("claimed") or {}
+        if entry.get("boundedMovement"):
+            # Safe Return Home's restart recovery has already stopped it and taken over the return.
+            log("Found a bounded movement that was running when the agent stopped; Safe Return Home has taken it home.")
+            if claimed.get("actionId") and claimed.get("claimId"):
+                self.finish(claimed, "uncertain", "inconclusive",
+                            "The agent restarted during the movement. Safe Return Home stopped it and is taking it home; it isn't repeated.")
+            else:
+                self.clear_ledger()
+            return
         log("Found an action that was running when the agent stopped; sending the Roomba home first.")
         if self.watcher is not None:
             self.wait_for(lambda phase: phase is not None, 60)
@@ -1187,8 +1322,10 @@ class ActionRunner:
         phase = self.watcher.phase() if self.watcher is not None else None
         return PHASES.get(phase or "", phase or "not answering")
 
-    def finish(self, claimed: dict, sent: str, outcome: str, summary: str, keep_ledger: bool = False) -> None:
-        body = {"claimId": claimed["claimId"], "sent": sent, "outcome": outcome, "response": {"summary": summary}}
+    def finish(self, claimed: dict, sent: str, outcome: str, summary: str, keep_ledger: bool = False,
+               response: dict | None = None) -> None:
+        body = {"claimId": claimed["claimId"], "sent": sent, "outcome": outcome,
+                "response": response if response is not None else {"summary": summary}}
         for attempt in range(20):
             try:
                 call(self.config["server"], "POST", f"/api/controller/actions/{claimed['actionId']}/result", body, token=self.config["token"])
@@ -1340,7 +1477,11 @@ def main() -> int:
         log("Safe Return Home is running" + (" and governing movement." if safety.supervisor is not None else
                                              "; it governs movement once the owner saves return settings."))
         start_background(safety.forever)
-    start_background(ActionRunner(config, ROOMBA_WATCHER, safety=safety).forever)
+    movement = None
+    if safety is not None and bounded_movement is not None:
+        movement = BoundedMovement(config, safety)
+        start_background(movement.forever)
+    start_background(ActionRunner(config, ROOMBA_WATCHER, safety=safety, movement=movement).forever)
     while True:
         try:
             found = report(config)

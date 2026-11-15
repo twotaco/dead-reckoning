@@ -133,7 +133,7 @@ describe("what an owner and a board see", () => {
 
   it("tells a board the revision to apply and the registry policy, nothing about other Bodies", () => {
     const view = controllerMovementConfiguration(config({ ownerRequestRevision: 3 }));
-    expect(view).toMatchObject({ configured: true, supported: true, revision: 3, enabled: true, appliedRevision: 2, registryRevision: POLICY.registryRevision });
+    expect(view).toMatchObject({ providerId: "dev1", configured: true, supported: true, revision: 3, enabled: true, appliedRevision: 2, registryRevision: POLICY.registryRevision });
     expect(controllerMovementConfiguration({ providerId: "d", modelSlug: "irobot-roomba-960", config: null })).toMatchObject({ configured: false, revision: 0 });
   });
 });
