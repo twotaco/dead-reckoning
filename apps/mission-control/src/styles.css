@@ -584,3 +584,13 @@ textarea, select { font: inherit; }
 .agent-credential .connect-command code { overflow-wrap: anywhere; white-space: normal; }
 .agent-config { flex: 1; min-width: 0; margin: 0; padding: 0.6rem 0.8rem; overflow-x: auto; background: var(--field); border: 1px solid var(--rule); font-size: 0.78rem; }
 .agent-events { display: grid; gap: 0.3rem; margin: 0; padding-left: 1.2rem; font-size: 0.82rem; }
+
+/* Return safety on a device card */
+.return-safety { margin: 0.75rem 0; }
+.return-safety h5 { margin: 0.5rem 0 0.25rem; }
+.return-alert { margin: 0.5rem 0; padding: 0.6rem 0.75rem; border: 2px solid var(--caution); border-radius: 6px; }
+.return-status { margin: 0.25rem 0; padding-left: 1.1rem; font-size: 0.85rem; }
+.return-settings { overflow-x: auto; }
+.return-settings table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+.return-settings th, .return-settings td { padding: 0.25rem 0.4rem; text-align: left; vertical-align: top; }
+.return-settings input { width: 5.5rem; }
