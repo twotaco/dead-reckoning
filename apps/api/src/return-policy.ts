@@ -241,6 +241,8 @@ export type ReturnPolicyView = Readonly<{
     modelCeiling: number;
     /** What the board last reported in force; null before it reports. */
     activeValue: number | null;
+    /** The owner's own choice; null means the Model Default. */
+    requestedValue: number | null;
     /** The owner's waiting choice, while it differs from what is in force. */
     pendingValue: number | null;
   }>[];
@@ -267,6 +269,7 @@ export function returnPolicyView(state: ReturnPolicyState): ReturnPolicyView {
         return {
           name, unit: definition.unit, safeMinimum: definition.safeMinimum, modelDefault: definition.modelDefault,
           modelCeiling: definition.modelCeiling, activeValue: active,
+          requestedValue: state.requestedSettings[name] ?? null,
           pendingValue: pending && wanted !== active ? wanted : null,
         };
       }),

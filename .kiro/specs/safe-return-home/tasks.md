@@ -267,15 +267,16 @@ Safe Return Home supplies the one authoritative `ReturnSupervisor`. Its sibling-
     - Deliver the same alert repeatedly and verify one Observation plus acknowledgment; reject conflicting idempotency-key reuse.
     - _Requirements: 4.12, 5.1-5.3_
 
-- [ ] 9. Add Return safety status and settings to the World device card
-  - [ ] 9.1 Implement the owner-facing Return safety section and alert
+- [x] 9. Add Return safety status and settings to the World device card
+  - [x] 9.1 Implement the owner-facing Return safety section and alert
     - Extend the shared World projection and owned Body card to show each adjustable Safe Minimum, Model Default, Model Ceiling, active value, registry unit, source, and device report time, with pending owner requests separate from applied values.
     - Show local-policy and semantic-validation readiness, current movement/return/Home state, return kind/reason, and the immutable deadline while returning.
     - Render an active Missed Return Alert before movement controls with programmatically determinable alert semantics and text naming the Body, reason, deadline, Home status, local-signal status, and cloud-delivery status.
     - Provide only bounded owner setting controls; add no disable, bypass, per-session override, direct movement control, or sent-home success claim.
     - _Requirements: 5.1-5.3_
+    - Note: the section (`apps/mission-control/src/ReturnSafety.tsx`) loads its own view from `GET .../return-policy` rather than extending the shared World projection, so the World snapshot stays unchanged; it renders on the owner's device card before Try it and Send home. Deadlines show as clock times. Setting names are the registry's, read as plain words, so nothing is device-specific.
 
-  - [ ]* 9.2 Add focused World-page component and accessibility tests
+  - [x]* 9.2 Add focused World-page component and accessibility tests
     - Render defaults, owner selections, pending-versus-active values, rejection diagnostics, blocked readiness, movement phases, return, confirmed Home, and missed return.
     - Assert every range/value/unit/report time is present, the alert precedes controls, status meaning does not depend on color, and private route/controller details are absent.
     - _Requirements: 5.1-5.3_
