@@ -2145,6 +2145,11 @@ class ReturnSupervisor(object):
         if effect["kind"] != EFFECT_PROPULSION or effect["purpose"] != PURPOSE_RETURN:
             self._halt_return("the Driver planned something other than return movement")
             return
+        if effect["direction"] == "self_return":
+            # Back at the origin, the Driver hands over to the model's own docking: the same
+            # command and fixed retry schedule as a self-returning session.
+            self._advance_self_return(session)
+            return
         guard_direction = _guard_direction(effect)
         rule = self._snapshot.parsed_policy.directional_guards.get(guard_direction)
         if rule is None:

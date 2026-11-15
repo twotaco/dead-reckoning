@@ -198,7 +198,10 @@ class TestProperty10HomeAndAlerts(unittest.TestCase):
         home_commits_at = arrives_at + (1 if fail_home_write else 0)
         # In each second a block is applied before that second's pass.
         blocked_first = blocked_at is not None and blocked_at <= home_commits_at
-        home_in_time = good and home_commits_at < 300 and not blocked_first
+        # Home confirmed in the very pass that reaches the deadline still counts: the alert is for
+        # Home that "remains unconfirmed when the deadline is reached" (requirement 4.4), and the
+        # supervisor checks Home before the deadline.
+        home_in_time = good and home_commits_at <= 300 and not blocked_first
         if home_in_time:
             self.assertEqual(session["phase"], PHASE_RETURNED)
             self.assertEqual(session["homeContact"]["method"], "charging_sources_home_base")

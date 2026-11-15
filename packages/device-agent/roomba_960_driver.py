@@ -73,6 +73,9 @@ MAX_WHEEL_MM_PER_S = 500  # the Open Interface limit
 # Seen on the 960: the first query after Start can go unanswered for a moment.
 WAKE_SECONDS = 2.0
 WAKE_POLL_SECONDS = 0.2
+# After entering Safe for a step, wait this long for the floor sensors to wake (they read
+# normally about 0.6 s after Safe on the dock).
+SENSOR_WAKE_SECONDS = 0.6
 # After Safe, wait this long before a song or LEDs, or the Roomba drops them.
 MODE_SETTLE_SECONDS = 0.2
 # After a late reply, wait this long for its remaining bytes before the next query.
@@ -396,11 +399,36 @@ class Roomba960Driver(DeviceDriver):
         self._driving = values is not None and values[35] == MODE_SAFE
         return self._driving
 
+    @_serialized
     def begin_step_measurement(self, measurement_rule: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Starts a step: Safe mode first, because the floor sensors only report while
+        awake (on the dock they read as drops until Safe mode wakes them; verified on
+        the 960 on 2026-11-15), then the transient encoder baseline.
+        """
+        if not self._wake_for_movement():
+            return {"valid": False, "reason": "the Roomba did not enter Safe mode"}
         values = self._query([43, 44], 0.05)
         if values is None:
             return {"valid": False}
         return {"valid": True, "left": values[43], "right": values[44]}
+
+    def _wake_for_movement(self) -> bool:
+        values = self._query([35], 0.05)
+        if values is not None and values[35] == MODE_SAFE:
+            self._driving = True
+            return True
+        if not self._write(bytes([OP_SAFE])):
+            return False
+        self._sleep(SENSOR_WAKE_SECONDS)
+        values = self._query([35], 0.05)
+        self._driving = values is not None and values[35] == MODE_SAFE
+        return self._driving
+
+    def encoder_counts(self) -> Optional[Dict[str, int]]:
+        """Raw encoder counts without changing mode, for the supervised validation's sensor check only."""
+        values = self._query([43, 44], 0.05)
+        return None if values is None else {"left": values[43], "right": values[44]}
 
     def measure_step_completion(
         self,
@@ -543,8 +571,8 @@ def validate(driver: Roomba960Driver, mode: str, policy: Optional[Dict[str, Any]
 
     battery = driver.read_battery({}, 0.5)
     check("battery", battery.get("available") and battery.get("valid"), battery)
-    baseline = driver.begin_step_measurement({})
-    check("encoders", baseline.get("valid"), baseline)
+    counts = driver.encoder_counts()
+    check("encoders", counts is not None, counts)
     check("infrared", driver.dock_visibility() is not None, driver.dock_visibility())
     home = driver.read_home_contact({"method": "charging_sources_home_base"}, 0.5)
     check("charging sources", home.get("available"), home)
