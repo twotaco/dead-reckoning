@@ -89,6 +89,14 @@ class FakeDriver(DeviceDriver):
             return {"performed": True, "stopped": True}
         return {"performed": True}
 
+    def read_guards(self, direction: str, rule: Dict[str, Any], timeout_seconds: float) -> Dict[str, Any]:
+        self.trace.append(("read", "guard", direction))
+        return {"available": True, "valid": True, "safe": True, "direction": direction}
+
+    def reconstruct_return(self, departure_point, ordered_step_completions, policy):
+        # Nothing left to drive: Home confirmation is a later task.
+        return {"valid": True, "operations": []}
+
 
 class TracingStore(LocalStore):
     """A real LocalStore that records each committed write and can be told to fail."""
@@ -123,15 +131,17 @@ class Rig(object):
     """One supervisor over a real atomic store in a temporary directory."""
 
     def __init__(self, battery: Optional[Dict[str, Any]] = None, battery_delay: float = 0.0,
-                 ready: bool = True, deadline: float = 300.0, state: Optional[Dict[str, Any]] = None) -> None:
+                 ready: bool = True, deadline: float = 300.0, state: Optional[Dict[str, Any]] = None,
+                 driver_cls: Any = None, clock: Optional[Clock] = None) -> None:
         self.dir = tempfile.mkdtemp()
         self.path = os.path.join(self.dir, "return-home.json")
         if state is not None:
             with open(self.path, "w", encoding="utf-8") as fh:
                 json.dump(state, fh)
         self.trace = []  # type: List[Any]
-        self.clock = Clock()
-        self.driver = FakeDriver(self.trace, self.clock, battery, battery_delay)
+        self.deadline = deadline
+        self.clock = clock if clock is not None else Clock()
+        self.driver = (driver_cls or FakeDriver)(self.trace, self.clock, battery, battery_delay)
         self.store = TracingStore(self.path, self.trace)
         self.store.load()
         ids = iter("id-%d" % n for n in range(1, 10_000))

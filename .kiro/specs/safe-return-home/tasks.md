@@ -66,7 +66,7 @@ Safe Return Home supplies the one authoritative `ReturnSupervisor`. Its sibling-
     - Make `authorize_effect` accept the optional immediate guard callback and run it under the movement lock directly before the requested Driver effect with no intervening read, write, callback, or effect.
     - Keep timers, startup recovery, return advancement, Home checks, alert work, and status projection private; add no handoff operation, alternate wrapper, direct Driver movement seam, or sibling store writer.
     - _Requirements: 2.3, 2.8, 2.9, 3.4, 3.10-3.12_
-    - Note: `movement_ended` commits `Return_In_Progress` and the one Absolute Return Deadline now; starting the return strategy is the private `_begin_return` hook that task 3.1 fills. `record_guard_stop` accepts `return_in_progress` only until task 4.1 adds the Blocked Return Path and its alert. Guard-to-direction rules are task 4.1. An incomplete session found at startup blocks all propulsion until task 3.1's recovery runs.
+    - Note: `movement_ended` commits `Return_In_Progress` and the one Absolute Return Deadline, then takes the first return step (task 3.1). `record_guard_stop` accepts `return_in_progress` only until task 4.1 adds the Blocked Return Path and its alert. Guard-to-direction rules are task 4.1. An incomplete session found at startup blocks all propulsion until `recover_after_restart` runs.
 
   - [x] 2.3 Implement movement admission and strategy-correct session creation
     - In `admit`, require valid local policy/settings, a matching Driver, a compatible return capability, passed semantic validation, and a fresh Battery Reading returned within the fixed `500 milliseconds` response time at or above the active floor.
@@ -98,38 +98,39 @@ Safe Return Home supplies the one authoritative `ReturnSupervisor`. Its sibling-
     - Test atomic snapshot round trips, mode, initialization, corrupt/unknown schema refusal, failed replacement, session and alert idempotency, zero Departure Point serialization, and exclusion of prohibited route and routine-reading fields.
     - _Requirements: 1.12, 2.3-2.9, 3.4, 4.4, 4.12_
 
-- [ ] 3. Implement local return transitions, recovery, and both return strategies
-  - [ ] 3.1 Implement return causes, immutable deadlines, idle timing, and restart recovery
+- [x] 3. Implement local return transitions, recovery, and both return strategies
+  - [x] 3.1 Implement return causes, immutable deadlines, idle timing, and restart recovery
     - Make `movement_ended` idempotently commit `Return_In_Progress`, the first terminal reason/time, and one Absolute Return Deadline before beginning return in the same process; reject non-return propulsion while returning.
     - Add internal timer handling for completion, failure, existing hard limit, low/invalid/unavailable runtime battery, and Idle Timeout, respecting Maximum Idle Detection Delay and Maximum Return Start Delay.
     - Poll battery every fixed `10 seconds` while away from Home without persisting routine readings.
     - On startup with an incomplete session, invoke existing Safe Stop as the next Movement Effect before any durable write, then resume the saved return phase and original deadline; block rather than reset malformed recovery state.
     - _Requirements: 3.1-3.4, 3.7-3.9_
 
-  - [ ] 3.2 Implement bounded self-returning strategy supervision
+  - [x] 3.2 Implement bounded self-returning strategy supervision
     - Issue only the registry-declared model return command while Home remains unconfirmed, using exactly `3` retries at `30-second` intervals within the active return bounds; enforce `3 × 30 = 90 seconds < 300 seconds` Return Deadline.
     - Keep self-return independent of Departure Point and route records, preserve `Return_In_Progress` after command acknowledgment or operation end without valid Home Contact, and stop retrying only at Home, blocked path, or deadline.
     - _Requirements: 2.5, 3.6, 4.3_
 
-  - [ ] 3.3 Implement route-return reconstruction from durable measured facts
+  - [x] 3.3 Implement route-return reconstruction from durable measured facts
     - Ask the Driver to reconstruct each bounded guarded return operation from only the session-relative zero Departure Point, ordered durable Step Completions containing measured linear distance and turn, and active registry policy.
     - Reconstruct on first return and after restart, enforce active movement bounds and directional guards on every operation, and never persist or depend on raw counters, sampled poses, derived waypoints, or transient measurement baselines.
     - Stop without guessing when route facts are missing, malformed, out of order, use incompatible units, or cannot produce a permitted guarded operation; classify a blocked path when no permitted return propulsion remains.
     - _Requirements: 2.4, 2.8, 3.5, 3.13_
+    - Note: the Local Device Agent drives timers and recovery through two module functions, `supervise(supervisor)` (call at least once a second; task 6.3 wires it) and `recover_after_restart(supervisor)` (once at startup); they are not sibling operations. Each route return operation names the registry guard it runs under (`guardDirection`, defaulting to its direction), so turn guards come from the Driver rather than platform code; an operation with no registry guard halts return. Return steps are saved as measured Step Completions like outward ones, so reconstruction after a restart starts from where the Body actually is. Until task 5.1, a passed deadline stops and halts return without the alert, and Home Contact is not yet confirmed, so a session stays `return_in_progress`.
 
-  - [ ]* 3.4 Write the property test for immutable return and stop-first recovery
+  - [x]* 3.4 Write the property test for immutable return and stop-first recovery
     - **Property 7: Every return cause commits one immutable deadline and restart stops first**
     - Generate terminal causes, idle boundaries, fixed `10-second` away-from-Home battery polls, runtime battery events, repeated causes, persistence failures, interruptions, and restarts with fake clocks; verify timing bounds, deadline immutability, effect rejection, and Safe Stop as the first recovery effect.
     - Run at least 100 generated cases.
     - **Validates: Requirements 3.1, 3.2, 3.3, 3.4, 3.7, 3.9**
 
-  - [ ]* 3.5 Write the property test for strategy-specific durable inputs
+  - [x]* 3.5 Write the property test for strategy-specific durable inputs
     - **Property 8: Each return strategy uses only its declared durable inputs and bounds**
     - Generate strategy manifests, the exact `3` self-return retries at `30-second` intervals, ordered measured completions, restarts, malformed route facts, and bounded Driver operations; verify `3 × 30 = 90 < 300`, self-return has no route dependency, and route return uses only permitted durable inputs.
     - Run at least 100 generated cases.
     - **Validates: Requirements 3.5, 3.6**
 
-  - [ ]* 3.6 Add deterministic fake-Driver return and recovery tests
+  - [x]* 3.6 Add deterministic fake-Driver return and recovery tests
     - Exercise the real supervisor and atomic store with fake clocks and two fake model Drivers, one self-returning and one route-based.
     - Cover every return cause, exact idle-detection/start boundaries, fixed `10-second` away-from-Home battery polling, restart after each persistence barrier, Safe Stop before the first recovery write, immutable deadlines, non-return rejection, exactly `3` self-return retries at `30-second` intervals within the `300-second` deadline, route reconstruction, and malformed-route refusal.
     - Keep this as one focused state-machine integration suite and send no command to physical hardware.
