@@ -116,7 +116,7 @@ Safe Return Home supplies the one authoritative `ReturnSupervisor`. Its sibling-
     - Reconstruct on first return and after restart, enforce active movement bounds and directional guards on every operation, and never persist or depend on raw counters, sampled poses, derived waypoints, or transient measurement baselines.
     - Stop without guessing when route facts are missing, malformed, out of order, use incompatible units, or cannot produce a permitted guarded operation; classify a blocked path when no permitted return propulsion remains.
     - _Requirements: 2.4, 2.8, 3.5, 3.13_
-    - Note: the Local Device Agent drives timers and recovery through two module functions, `supervise(supervisor)` (call at least once a second; task 6.3 wires it) and `recover_after_restart(supervisor)` (once at startup); they are not sibling operations. Each route return operation names the registry guard it runs under (`guardDirection`, defaulting to its direction), so turn guards come from the Driver rather than platform code; an operation with no registry guard halts return. Return steps are saved as measured Step Completions like outward ones, so reconstruction after a restart starts from where the Body actually is. Until task 5.1, a passed deadline stops and halts return without the alert, and Home Contact is not yet confirmed, so a session stays `return_in_progress`.
+    - Note: the Local Device Agent drives timers and recovery through two module functions, `supervise(supervisor)` (call at least once a second; task 6.3 wires it) and `recover_after_restart(supervisor)` (once at startup); they are not sibling operations. Each route return operation names the registry guard it runs under (`guardDirection`, defaulting to its direction), so turn guards come from the Driver rather than platform code; an operation with no registry guard halts return. Return steps are saved as measured Step Completions like outward ones, so reconstruction after a restart starts from where the Body actually is.
 
   - [x]* 3.4 Write the property test for immutable return and stop-first recovery
     - **Property 7: Every return cause commits one immutable deadline and restart stops first**
@@ -157,45 +157,46 @@ Safe Return Home supplies the one authoritative `ReturnSupervisor`. Its sibling-
     - Assert that the first post-failure durable write follows Stop Effect and no later reading restarts movement.
     - _Requirements: 3.10-3.14_
 
-- [ ] 5. Implement Home confirmation, missed-return alerts, and durable delivery
-  - [ ] 5.1 Implement evidence-based Home completion and unique alert creation
+- [x] 5. Implement Home confirmation, missed-return alerts, and durable delivery
+  - [x] 5.1 Implement evidence-based Home completion and unique alert creation
     - Accept Home Contact only when fresh Driver evidence names the active Body and Movement Session, follows the registry-declared method, and satisfies its validity and timing rules; atomically commit evidence and the returned transition.
     - Keep return active after command or route completion without valid evidence.
     - At a blocked path or Absolute Return Deadline, map every creation attempt to `return-alert:<movement-session-id>` and atomically commit one immutable Missed Return Alert plus the alerted transition before signaling or delivery.
     - _Requirements: 4.1-4.5_
 
-  - [ ] 5.2 Implement restart-capped local alert signaling
+  - [x] 5.2 Implement restart-capped local alert signaling
     - Read the pattern and available sound/light outputs from the registry entry, and enforce the fixed cumulative cap of `3` repetitions with a fixed `20-second` gap between repetitions.
     - Atomically reserve each repetition before asking the Driver to play it, use both declared outputs or the sole available output, and resume after restart without exceeding `3` total reserved repetitions across the initial execution and all restarts, even when a reserved attempt was interrupted.
     - _Requirements: 4.6-4.8_
 
-  - [ ] 5.3 Implement durable idempotent cloud alert delivery
+  - [x] 5.3 Implement durable idempotent cloud alert delivery
     - Deliver the immutable alert directly through the existing authenticated controller Observation endpoint as `local.safety.return-alert`, with the stable alert ID as the idempotency key; do not use the bounded droppable telemetry queue or add a generalized outbox.
     - Preserve the same identity and factual contents across transport failures, timeouts, non-success responses, lost responses, and restarts; retry after exactly `10 seconds`, `30 seconds`, and `60 seconds`, then every `300 seconds` without an attempt cap until acknowledgment.
     - Treat this schedule as post-alert cloud delivery rather than a physical away-from-Home movement wait, so its recurring `300-second` interval is exempt from the strict `< 300 seconds` physical-wait validation.
     - Stop retries only after the service acknowledgment is durably written into the same local alert, and redeliver safely if that local write fails.
     - _Requirements: 4.9-4.12_
+    - Note: the registry declares no Home-contact timing, so Home evidence is bounded by the battery-read response time (`500 milliseconds`) for both the read and the evidence's `ageSeconds`; add a dedicated registry value if a model needs a different bound. The supervisor takes an injected `alert_sender`; `controller_alert_sender(post)` builds it from the agent's authenticated POST helper, and task 6.3 wires it. The retry schedule counts attempts whose result was saved, so after an acknowledgment that could not be saved, retries run sooner (the service de-duplicates). Server-side de-duplication and the alert's Observation type are task 8.3.
 
-  - [ ]* 5.4 Write the property test for evidence-based unique terminal state
+  - [x]* 5.4 Write the property test for evidence-based unique terminal state
     - **Property 10: Home completion and missed-return alerting are evidence-based and unique**
     - Generate active/foreign/stale Home evidence, return outcomes, blocked events, deadline boundaries, repeated triggers, and persistence failures; verify only valid evidence returns and every alert trigger resolves to one pre-delivery durable alert.
     - Run at least 100 generated cases.
     - **Validates: Requirements 4.1, 4.2, 4.3, 4.4, 4.5**
 
-  - [ ]* 5.5 Write the property test for the restart-safe local signal cap
+  - [x]* 5.5 Write the property test for the restart-safe local signal cap
     - **Property 11: The local alert signal never exceeds its restart-safe cap**
     - Generate sound-only, lights-only, combined-output, Driver-failure, interrupted `20-second` gap, crash, and restart schedules; verify output selection, the exact gap, and no more than `3` cumulative durable reservations across the initial execution and all restarts.
     - Run at least 100 generated cases.
     - **Validates: Requirements 4.6, 4.7, 4.8**
 
-  - [ ]* 5.6 Write the property test for stable alert delivery
+  - [x]* 5.6 Write the property test for stable alert delivery
     - **Property 12: Alert retries preserve identity until acknowledgment is durable**
     - Generate finite failure prefixes including offline transport, timeout, response loss, non-success, restart, and acknowledgment-write failure; verify stable contents, retries after exactly `10`, `30`, and `60 seconds` then every `300 seconds` without an attempt cap, restart resumption, and durable acknowledgment as the only completion condition.
     - Verify the `300-second` recurring cloud interval begins only after durable alert creation and is not rejected as a physical away-from-Home wait.
     - Run at least 100 generated cases.
     - **Validates: Requirements 4.9, 4.10, 4.11**
 
-  - [ ]* 5.7 Add deterministic Home, signal, and delivery tests
+  - [x]* 5.7 Add deterministic Home, signal, and delivery tests
     - Cover active versus foreign Home evidence, command completion without contact, deadline and blocked-path races, one alert across restart, sound-only/lights-only/combined output declarations, exactly `3` signal reservations separated by `20 seconds`, response loss after service commit, and failed acknowledgment persistence.
     - Assert alert persistence precedes signaling and delivery, stable idempotency survives retries after `10`, `30`, and `60 seconds` then every `300 seconds` without a cap, the recurring cloud interval is treated as post-alert delivery rather than a physical wait, and safety delivery never enters `ObservationSender`.
     - _Requirements: 4.1-4.12_
