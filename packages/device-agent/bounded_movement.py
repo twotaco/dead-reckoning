@@ -1138,3 +1138,91 @@ def describe_result(result: Dict[str, Any], steps: int) -> str:
         END_FAILURE: "it stopped after a failure",
     }.get(reason, reason)
     return ("Ran %d of %d steps; %s. Safe Return Home now takes it home." % (done, steps, ending))
+
+
+# ---------------------------------------------------------------------------
+# Supervised Movement Validation (task 5.1)
+# ---------------------------------------------------------------------------
+
+CHECK_LIMITATIONS = ("A guard stop while moving and a failed stop were checked against the simulated Roomba, "
+                     "not on this one.")
+
+
+def validation_sequence(policy: Dict[str, Any], settings: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    The short sequence a supervised check drives: back out, turn, drive forward,
+    one step for each kind and straight direction the policy enables. Each value
+    is at least the Safe Minimum and inside the active limits, so it starts from
+    the dock and stays within a small indoor space.
+    """
+    def value(name: str, wanted: float) -> float:
+        definition = policy["values"][name]
+        return max(definition["safeMinimum"], min(wanted, _active(settings, name)))
+
+    speed = value("speed", 100.0)
+    steps = []
+    enabled = policy["enabledDirections"]
+    order = [("straight", d) for d in enabled["straight"] if d == "reverse"] \
+        + [("turn", d) for d in enabled["turn"][:1]] \
+        + [("straight", d) for d in enabled["straight"] if d == "forward"]
+    for kind, direction in order:
+        limit_name = policy["directionValues"][kind][direction]
+        unit = policy["values"][limit_name]["unit"]
+        travel = value(limit_name, 100.0 if kind == "straight" else 30.0)
+        key = "distance" if kind == "straight" else "headingChange"
+        steps.append({"kind": kind, "direction": direction, key: {"value": travel, "unit": unit},
+                      "speed": {"value": speed, "unit": SPEED_UNIT}})
+    return {"steps": steps[:int(_active(settings, "stepCount"))]}
+
+
+def movement_check_results(steps: List[PlannedStep], result: Dict[str, Any], session: Optional[Dict[str, Any]],
+                           local: LocalMovementState, return_policy: Any) -> List[Dict[str, Any]]:
+    """
+    Judges one supervised run: every step stopped at its target and was saved in
+    order with measured facts only, the route record is the zero origin plus those
+    completions, no routine reading was saved, and Safe Return Home got it Home.
+    """
+    checks = []  # type: List[Dict[str, Any]]
+
+    def check(name: str, ok: bool, detail: str) -> None:
+        checks.append({"name": name, "ok": bool(ok), "detail": detail[:200]})
+
+    check("revisions", local.driver_revision is not None and local.registry_revision is not None,
+          "Driver %s, registry %s" % (local.driver_revision, local.registry_revision))
+    check("sequence", result.get("terminalReason") == END_COMPLETE,
+          "ended: %s" % result.get("terminalReason"))
+    measurements = {m.get("position"): m for m in result.get("stepMeasurements") or []}
+    for step in steps:
+        guard = local.guard_directions.get(step.direction)
+        rule = return_policy.directional_guards.get(guard) if guard else None
+        interval = value_seconds(return_policy, rule["monitoringIntervalValue"]) if rule else 0.05
+        measured = measurements.get(step.position)
+        if measured is None:
+            check("step %d %s" % (step.position, step.direction), False, "no measured completion")
+            continue
+        sign = -1.0 if step.direction in ("reverse", "right") else 1.0
+        if step.kind == "straight":
+            travel = sign * measured["linearDistance"]["value"]
+            overrun = 3 * step.speed * interval
+        else:
+            travel = sign * measured["turn"]["value"]
+            overrun = 3 * math.degrees(step.speed * interval / (local.policy["driverGeometry"]["wheelbaseMm"] / 2.0))
+        check("step %d %s" % (step.position, step.direction), step.travel <= travel <= step.travel + overrun,
+              "planned %s %s, measured %s" % (step.travel, step.unit, round(travel, 1)))
+    stops = [r for r in result.get("observedEffectResponses") or [] if "stopped" in r]
+    check("stops", bool(stops) and all(r.get("stopped") for r in stops), "%d stop(s) answered" % len(stops))
+    if session is None:
+        check("route record", False, "no Movement Session")
+        check("home", False, "no Movement Session")
+        return checks
+    completions = session.get("stepCompletions") or []
+    outward = completions[:len(steps)]
+    point = session.get("departurePoint") or {}
+    facts_only = all(set(c) <= {"sequence", "linearDistance", "turn", "completedAt"} for c in completions)
+    check("route record", point.get("kind") == "movement_session_zero" and facts_only
+          and [c.get("sequence") for c in outward] == list(range(1, len(steps) + 1)),
+          "zero origin and %d ordered completions" % len(outward))
+    check("routine readings", not session.get("causalReadings"), "no guard or battery reading was saved")
+    check("home", session.get("phase") == "returned",
+          "Safe Return Home ended in %s" % session.get("phase"))
+    return checks

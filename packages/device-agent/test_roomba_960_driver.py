@@ -55,6 +55,7 @@ class SimulatedRoomba(object):
         self.late_bytes = b""
         self.late_until = 0.0
         self.dock_at = None  # Seek Dock reaches the Home Base at this monotonic time
+        self.asleep_on_dock = False  # floor sensors read as drops until Safe mode wakes them
         self.cleaning = False  # the Roomba's own run: it ignores Drive Direct in Passive
         self.played = False  # Play and LEDs, like Drive Direct, only take effect in Safe or Full
         self.lit = False
@@ -73,6 +74,12 @@ class SimulatedRoomba(object):
             return self.mode
         if pid == 34 and self.dock_at is not None and self.clock.mono >= self.dock_at:
             return 0x02
+        # On the dock the floor sensors wake about half a second after Safe mode (seen on the 960).
+        if self.asleep_on_dock and (self.mode != rd.MODE_SAFE or self.clock.mono - self.mode_since < 0.5):
+            if pid in (9, 10, 11, 12):
+                return 1
+            if pid in (60, 61):
+                return 2
         if pid == 43:
             return int(round(self.ticks[0])) & 0xFFFF
         if pid == 44:
@@ -269,6 +276,19 @@ class TestPacketsAndModes(unittest.TestCase):
             self.assertFalse(response["performed"], (params, direction))
             self.assertEqual(roomba.sent(rd.OP_DRIVE_DIRECT), [])
 
+    def test_a_step_wakes_the_floor_sensors_first_so_it_can_start_on_the_dock(self):
+        driver, roomba, _ = make()
+        roomba.asleep_on_dock = True
+        self.assertEqual(len(driver.read_guards("reverse", {}, 0.05)["conditions"]), 6)  # asleep: all "drops"
+        self.assertTrue(driver.begin_step_measurement({})["valid"])
+        self.assertEqual(roomba.mode, rd.MODE_SAFE)
+        self.assertEqual(driver.read_guards("reverse", {}, 0.05)["conditions"], [])
+        self.assertTrue(driver.read_guards("reverse", {}, 0.05)["valid"])
+        self.assertEqual(roomba.speeds, [0, 0])  # waking moves nothing
+        roomba.refuse_safe = True
+        roomba.mode = rd.MODE_PASSIVE
+        self.assertFalse(driver.begin_step_measurement({})["valid"])
+
     def test_unexpected_passive_while_driving_fails_the_guard_reading(self):
         driver, roomba, _ = make()
         driver.perform_effect({"kind": "propulsion", "purpose": "movement", "direction": "forward",
@@ -435,6 +455,28 @@ class TestThroughTheSupervisor(unittest.TestCase):
         text = json.dumps(rig.saved())
         for raw in ("ticks", "left", "right", "voltage", "mode"):
             self.assertNotIn('"%s"' % raw, text)
+
+    def test_at_the_origin_the_route_return_docks_with_the_fixed_retries(self):
+        rig = self.rig()
+        rig.roomba.values[17] = 168  # the dock's beacon is in view
+        sid = rig.sup.admit({"actionId": "a"}, *ROUTE)
+        rig.sup.append_step_completion(sid, completion(1, 10.0, 0.0))  # already within reach of the origin
+        rig.sup.movement_ended(sid, "complete")
+        sent_at = []
+        for second in range(130):
+            if len(rig.roomba.sent(rd.OP_SEEK_DOCK)) > len(sent_at):
+                sent_at.append(second)
+            rig.clock.wall += 1.0
+            rig.clock.mono += 1.0
+            supervise(rig.sup)
+        # The first Seek Dock, then 3 retries 30 s apart, and no more; never halted for want of a guard.
+        self.assertEqual(len(rig.roomba.sent(rd.OP_SEEK_DOCK)), 4)
+        self.assertEqual([b - a for a, b in zip(sent_at, sent_at[1:])], [30, 30, 30])
+        self.assertIsNone(rig.sup._return_halted_reason)  # noqa: SLF001
+        rig.roomba.values[34] = 0x02
+        rig.clock.wall += 1.0
+        supervise(rig.sup)
+        self.assertEqual(rig.session()["phase"], PHASE_RETURNED)
 
     def test_a_cliff_mid_return_stops_first_then_alerts(self):
         rig = self.rig()

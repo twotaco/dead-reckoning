@@ -192,19 +192,21 @@ Safe Return Home creates and owns the sole Movement Session and its route-based 
     - _Requirements: 2.11-2.13, 3.1-3.14, 4.1-4.11, 5.1-5.5_
     - Note: Tests: `test_bounded_movement_verify.py` (Property 4), `test_bounded_movement_executor.py` (Properties 5-10 as trace invariants over generated sequences and failure positions, plus focused cases), `test_bounded_movement_sync.py`, `test_bounded_movement_agent.py`. 22 deliberate bugs were planted one at a time; all are caught (stale guard readings only after direct guard-rule tests were added).
 
-- [ ] 5. Integrate the first Roomba execution through Safe Return Home-owned runtime components
-  - [ ] 5.1 Wire one shared supervisor and Driver into the Local Device Agent composition root
+- [x] 5. Integrate the first Roomba execution through Safe Return Home-owned runtime components
+  - [x] 5.1 Wire one shared supervisor and Driver into the Local Device Agent composition root
     - Construct bounded movement with the same in-process `ReturnSupervisor` and Safe Return Home-owned Roomba 960 Driver instance used for admission, serialized effects, return, Home evidence, recovery, and alerts.
     - Map the bounded registry directions and measurement rules to the existing Driver's declared straight, turn, encoder measurement, guard-reading, and Stop Effect mechanisms without copying Open Interface transport, packet parsing, sensor classification, battery policy, route return, docking, Home detection, or alert signaling into bounded-movement code.
     - Ensure every propulsion and stop request enters through `authorize_effect`, every guard-caused stop enters through `record_guard_stop`, and Bounded Movement calls only the six published supervisor operations.
     - Treat an absent or incompatible Safe Return Home Driver or return capability as readiness failure rather than adding a wrapper, fallback Driver, or substitute movement path.
     - _Requirements: 1.8, 1.12-1.14, 3.1-3.12, 4.1-4.11, 5.1-5.5; Initial Acceptance Proof_
+    - Note: `BoundedMovement` in the agent reads Safe Return Home's current supervisor, Driver, and snapshot each time, so new return settings carry over. The supervised Movement Validation is `animates_agent.py movement-check --arm` (agent stopped, someone beside the Roomba): it drives back 100 mm, turns left 30°, drives forward 100 mm through the same executor and supervisor a Mate's movement uses, waits for Safe Return Home to bring it Home, judges each step, the stops, the route record, and Home, and records the result for the active semantic key (`limitations`: a guard stop while moving and a failed stop were checked in simulation). Hardware finding (2026-11-15): on the dock the floor sensors read as drops until Safe mode wakes them about 0.6 s later, so the Roomba Driver's `begin_step_measurement` now enters Safe and waits first, and a sequence can start from the dock. Fixed in Safe Return Home: at the origin the Driver plans its own docking (`self_return`), which the route return used to halt on for want of a guard rule; it now hands over to the self-return command and its fixed retry schedule. Also corrected a Safe Return Home test model: Home confirmed in the pass that reaches the deadline counts as returned (requirement 4.4).
 
-  - [ ]* 5.2 Add deterministic Roomba integration tests through the shared runtime
+  - [x]* 5.2 Add deterministic Roomba integration tests through the shared runtime
     - Run the real bounded verifier/executor and real Safe Return Home supervisor against the existing fake Roomba Driver transport, fake atomic store, and fake clock; never access physical hardware.
     - Cover straight and turn measurement, front and reverse directional guard rules, `100 ms` freshness, `50 ms` monitoring, zero Stop Effects, final-completion persistence, and movement-to-return transfer.
     - Assert Safe Return Home alone creates and owns the session and zero Departure Point, return reconstruction sees only zero origin plus ordered measured linear-distance/turn completions, and bounded code performs no return, Home, alert, raw serial, or session-store work.
     - _Requirements: 1.1-1.3, 1.8-1.14, 3.1-3.12, 4.1-4.11, 5.1-5.5; Initial Acceptance Proof_
+    - Note: `test_bounded_movement_roomba.py` runs the real executor and supervisor over the byte-level simulated Roomba from the dock: zero Departure Point, measured completions only, return to the origin and docking, each direction's registry guard at 50 ms, a rear-floor drop mid-step stopping before its cause is written, and the movement check passing, failing without Home, and refusing when unready. 6 more planted bugs, all caught.
 
 - [ ] 6. Show bounded movement and sibling return status on the existing device card
   - [ ] 6.1 Add the owner-facing bounded movement projection and device-card section

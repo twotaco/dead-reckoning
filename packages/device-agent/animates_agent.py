@@ -1062,6 +1062,45 @@ class BoundedMovement:
             self.clock.sleep(MOVEMENT_SYNC_SECONDS)
 
 
+def movement_check(config: dict, safety, movement, clock=time) -> dict:
+    """
+    The supervised Movement Validation: drives a short sequence (back out, turn,
+    forward) through the same executor and Safe Return Home supervisor a Mate's
+    movement uses, waits for Safe Return Home to bring it Home, and records the
+    result for the active semantic key. Run with the agent stopped and someone
+    beside the Roomba.
+    """
+    local = movement.local()
+    if local.failures:
+        return {"passed": False, "refused": local.failures}
+    sequence = bounded_movement.validation_sequence(local.policy, local.settings)
+    steps, problems = bounded_movement.plan_sequence(local.policy, local.settings, sequence)
+    if problems:
+        return {"passed": False, "refused": problems}
+    supervisor = safety.supervisor
+    executor = movement.executor(local)
+    result = executor.execute("movement-check-%d" % int(clock.time()),
+                              bounded_movement.Verification([], binding={}, steps=steps),
+                              clock.monotonic() + MOVEMENT_HARD_LIMIT_SECONDS)
+    session_id = result.get("movementSessionId")
+    deadline = clock.monotonic() + 330  # the return deadline's ceiling, plus a little
+    while session_id and clock.monotonic() < deadline:
+        if return_home.session_phase(supervisor, session_id) in ("returned", "alerted"):
+            break
+        return_home.supervise(supervisor)
+        clock.sleep(SUPERVISE_SECONDS)
+    session = (safety.store.get_state() or {}).get("activeSession")
+    if not isinstance(session, dict) or session.get("sessionId") != session_id:
+        session = None
+    checks = bounded_movement.movement_check_results(steps, result, session, local, safety.snapshot.parsed_policy)
+    passed = all(c["ok"] for c in checks)
+    bounded_movement.record_movement_validation(movement.store, local.validation_key, passed, checks,
+                                                bounded_movement.CHECK_LIMITATIONS,
+                                                config.get("bodyId") or "this-body", clock.time())
+    return {"passed": passed, "validationKey": local.validation_key, "checks": checks,
+            "sequence": sequence, "terminalReason": result.get("terminalReason")}
+
+
 class ActionRunner:
     """
     Runs approved actions for this board's device, each at most once. Before
@@ -1415,7 +1454,29 @@ def main() -> int:
     scan = commands.add_parser("scan", help="print what is attached, send nothing")
     scan.add_argument("--server")
     commands.add_parser("roomba", help="watch the Roomba on Wi-Fi and print the Observations it would send")
+    check = commands.add_parser("movement-check",
+                                help="supervised bounded-movement check: drives a short sequence and back; stop the agent first")
+    check.add_argument("--arm", action="store_true", help="required: the Roomba moves, so stand beside it")
     args = parser.parse_args()
+
+    if args.command == "movement-check":
+        if not args.arm:
+            print("Refusing: the check drives the Roomba. Stop the agent, stand beside it, and rerun with --arm.")
+            return 2
+        if bounded_movement is None:
+            print("Refusing: this install has no bounded movement module.")
+            return 2
+        config = load_config()
+        safety = start_safe_return_home(config)
+        if safety is None or safety.supervisor is None:
+            print("Refusing: Safe Return Home doesn't govern this Roomba yet (save return settings and pass its check first).")
+            return 2
+        movement = BoundedMovement(config, safety)
+        movement.sync()  # apply the owner's latest movement settings first
+        evidence = movement_check(config, safety, movement)
+        movement.report()
+        print(json.dumps(evidence, indent=2))
+        return 0 if evidence.get("passed") else 1
 
     if args.command == "roomba":
         login = roomba_login()
