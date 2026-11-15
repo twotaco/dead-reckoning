@@ -28,6 +28,11 @@ export type BoundedMovementPolicy = Readonly<{
     straight: readonly string[];
     turn: readonly string[];
   }>;
+  /** Names the registry value that limits each enabled direction's per-step travel. */
+  directionValues: Readonly<{
+    straight: Readonly<Record<string, string>>;
+    turn: Readonly<Record<string, string>>;
+  }>;
   values: Readonly<Record<string, RegistryValueDefinition>>;
   relations: readonly BoundedMovementRelation[];
   normalization: Readonly<{
@@ -53,12 +58,24 @@ const ALLOWED_TOP_LEVEL_FIELDS = new Set([
   "deviceModelId",
   "registryRevision",
   "enabledDirections",
+  "directionValues",
   "values",
   "relations",
   "normalization",
   "driverGeometry",
   "compatibleReturn",
 ]);
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function hasExactKeys(obj: Record<string, unknown>, keys: readonly string[]): boolean {
+  const own = Object.keys(obj);
+  return own.length === keys.length && keys.every((k) => k in obj);
+}
+
+const TURN_UNIT = "degrees";
 
 export function validateBoundedMovementPolicy(
   policy: unknown,
@@ -248,6 +265,47 @@ export function validateBoundedMovementPolicy(
     }
   }
 
+  // Check 7b: every enabled direction names an owner-adjustable value with the right unit
+  const dvRaw = p["directionValues"];
+  if (!isRecord(dvRaw) || !hasExactKeys(dvRaw, ["straight", "turn"])) {
+    errors.push({ field: "directionValues", reason: "must be exactly { straight, turn }" });
+  } else {
+    const aggregateUnit = (valuesObj["aggregateDistance"] as { unit?: unknown } | undefined)?.unit;
+    for (const [group, dirs, unit] of [
+      ["straight", straightDirs, aggregateUnit],
+      ["turn", turnDirs, TURN_UNIT],
+    ] as const) {
+      const map = dvRaw[group];
+      if (!isRecord(map)) {
+        errors.push({ field: `directionValues.${group}`, reason: "must be an object" });
+        continue;
+      }
+      for (const key of Object.keys(map)) {
+        if (!dirs.includes(key)) {
+          errors.push({
+            field: `directionValues.${group}.${key}`,
+            reason: "is not an enabled direction",
+          });
+        }
+      }
+      for (const dir of dirs) {
+        const name = map[dir];
+        const field = `directionValues.${group}.${dir}`;
+        const def = typeof name === "string" ? valuesObj[name] : undefined;
+        if (!isRecord(def)) {
+          errors.push({ field, reason: "must name an existing registry value" });
+          continue;
+        }
+        if (def["ownerAdjustable"] !== true) {
+          errors.push({ field, reason: `value "${String(name)}" must be owner-adjustable` });
+        }
+        if (def["unit"] !== unit) {
+          errors.push({ field, reason: `value "${String(name)}" must use unit "${String(unit)}"` });
+        }
+      }
+    }
+  }
+
   // Check 8: normalization
   const normRaw = p["normalization"];
   if (typeof normRaw !== "object" || normRaw === null || Array.isArray(normRaw)) {
@@ -384,6 +442,10 @@ export const ROOMBA_960_BOUNDED_MOVEMENT_POLICY: BoundedMovementPolicy = {
   enabledDirections: {
     straight: ["forward", "reverse"],
     turn: ["left", "right"],
+  },
+  directionValues: {
+    straight: { forward: "forwardDistance", reverse: "reverseDistance" },
+    turn: { left: "turnHeadingChange", right: "turnHeadingChange" },
   },
   values: {
     forwardDistance: {
@@ -668,7 +730,7 @@ export type MovementValidationKeyInput = Readonly<{
   compatibleReturnCapabilityId: string;
 }>;
 
-function stableJson(value: unknown): string {
+export function stableJson(value: unknown): string {
   return JSON.stringify(value, (_k, v: unknown) => {
     if (v !== null && typeof v === "object" && !Array.isArray(v)) {
       const obj = v as Record<string, unknown>;
@@ -703,6 +765,7 @@ export function computeMovementValidationKey(
     normalization: boundedPolicy.normalization,
     driverGeometry: boundedPolicy.driverGeometry,
     enabledDirections: boundedPolicy.enabledDirections,
+    directionValues: boundedPolicy.directionValues,
     compatibleReturn: boundedPolicy.compatibleReturn,
     directionalGuards: guardEntries,
     guardTimingValues: {
@@ -797,4 +860,366 @@ export function checkCapabilityReadiness(
   }
 
   return { ready: true, mateBodyId: input.mateBodyId! };
+}
+
+// ---------------------------------------------------------------------------
+// Sequence validation, normalization, and Canonical Binding (task group 2)
+// ---------------------------------------------------------------------------
+
+export const BOUNDED_MOVEMENT_CAPABILITY = "local.action.bounded-movement-sequence";
+export const BOUNDED_MOVEMENT_COMMAND_SCHEMA_VERSION = 1;
+
+export type Quantity = Readonly<{ value: number; unit: string }>;
+
+export type StraightDriveStep = Readonly<{
+  kind: "straight";
+  direction: string;
+  distance: Quantity;
+  speed: Quantity;
+}>;
+
+export type TurnStep = Readonly<{
+  kind: "turn";
+  direction: string;
+  headingChange: Quantity;
+  speed: Quantity;
+}>;
+
+export type MovementStep = StraightDriveStep | TurnStep;
+export type BoundedMovementSequence = Readonly<{ steps: readonly MovementStep[] }>;
+
+export type NormalizedMovementStep = Readonly<{
+  position: number;
+  kind: "straight" | "turn";
+  direction: string;
+  plannedLinearDistance: Quantity;
+  plannedTurn: Quantity;
+  speed: Quantity;
+  aggregateDistanceContribution: Quantity;
+  plannedMovementTime: Quantity;
+}>;
+
+export type NormalizedMovementPlan = Readonly<{
+  steps: readonly NormalizedMovementStep[];
+  aggregateDistance: Quantity;
+  plannedMovementTime: Quantity;
+}>;
+
+export type SequenceValidationError = Readonly<{ path: string; reason: string }>;
+export type SequenceNormalizationResult =
+  | { ok: true; plan: NormalizedMovementPlan }
+  | { ok: false; errors: readonly SequenceValidationError[] };
+
+const KNOWN_AGGREGATE_RULE = "sum_of_linear_distance_contributions";
+const KNOWN_TIME_RULE = "sum_of_per_step_planned_times";
+
+/** Strictly parses one quantity: exactly {value, unit}, positive finite value, the declared unit. */
+function readQuantity(
+  raw: unknown,
+  path: string,
+  requiredUnit: string,
+  errors: SequenceValidationError[],
+): number | null {
+  if (!isRecord(raw) || !hasExactKeys(raw, ["value", "unit"])) {
+    errors.push({ path, reason: "must be exactly { value, unit }" });
+    return null;
+  }
+  let ok = true;
+  const value = raw["value"];
+  if (
+    typeof value !== "number" ||
+    !Number.isFinite(value) ||
+    value <= 0 ||
+    value > Number.MAX_SAFE_INTEGER
+  ) {
+    errors.push({ path: `${path}.value`, reason: "must be a positive finite number" });
+    ok = false;
+  }
+  if (raw["unit"] !== requiredUnit) {
+    errors.push({ path: `${path}.unit`, reason: `must be "${requiredUnit}"` });
+    ok = false;
+  }
+  return ok ? (value as number) : null;
+}
+
+function activeLimit(
+  policy: BoundedMovementPolicy,
+  settings: ResolvedMovementSettings,
+  name: string,
+): { def: RegistryValueDefinition; active: number } | null {
+  const def = policy.values[name];
+  const active = settings.settings[name];
+  if (def === undefined || active === undefined) return null;
+  return { def, active: active.activeValue };
+}
+
+/** Checks the settings snapshot against the policy: every value present, same unit, in range, relations hold. */
+export function validateActiveSettings(
+  policy: BoundedMovementPolicy,
+  settings: ResolvedMovementSettings,
+): readonly SequenceValidationError[] {
+  const errors: SequenceValidationError[] = [];
+  for (const [name, def] of Object.entries(policy.values)) {
+    const s = settings.settings[name];
+    if (s === undefined) {
+      errors.push({ path: `settings.${name}`, reason: "missing from active settings" });
+      continue;
+    }
+    if (
+      s.unit !== def.unit ||
+      !Number.isFinite(s.activeValue) ||
+      s.activeValue < def.safeMinimum ||
+      s.activeValue > def.modelCeiling
+    ) {
+      errors.push({
+        path: `settings.${name}`,
+        reason: `must be a finite ${def.unit} value in [${def.safeMinimum}, ${def.modelCeiling}]`,
+      });
+    }
+  }
+  for (const rel of policy.relations) {
+    const l = settings.settings[rel.left]?.activeValue;
+    const r = settings.settings[rel.right]?.activeValue;
+    if (l !== undefined && r !== undefined && l > r) {
+      errors.push({ path: `relations.${rel.id}`, reason: `${rel.left} must be <= ${rel.right}` });
+    }
+  }
+  return errors;
+}
+
+/**
+ * Validates one proposed sequence against the active policy and settings and
+ * builds the Driver-independent Normalized Movement Plan. Any failure rejects
+ * the whole sequence.
+ * shortcut: totals are plain IEEE-754 sums compared inclusively with no tolerance; add rounding if a total can land exactly on a limit.
+ */
+export function normalizeMovementSequence(
+  policy: BoundedMovementPolicy,
+  settings: ResolvedMovementSettings,
+  rawSequence: unknown,
+): SequenceNormalizationResult {
+  const errors: SequenceValidationError[] = [...validateActiveSettings(policy, settings)];
+
+  if (policy.normalization.aggregateDistanceRule !== KNOWN_AGGREGATE_RULE) {
+    errors.push({ path: "policy.normalization.aggregateDistanceRule", reason: "unsupported rule" });
+  }
+  if (policy.normalization.plannedTimeRule !== KNOWN_TIME_RULE) {
+    errors.push({ path: "policy.normalization.plannedTimeRule", reason: "unsupported rule" });
+  }
+
+  const speedLimit = activeLimit(policy, settings, "speed");
+  const stepCountLimit = activeLimit(policy, settings, "stepCount");
+  const aggregateLimit = activeLimit(policy, settings, "aggregateDistance");
+  const timeLimit = activeLimit(policy, settings, "plannedMovementTime");
+  if (!speedLimit || !stepCountLimit || !aggregateLimit || !timeLimit) {
+    errors.push({ path: "policy", reason: "policy lacks a required movement value" });
+    return { ok: false, errors };
+  }
+
+  if (!isRecord(rawSequence) || !hasExactKeys(rawSequence, ["steps"])) {
+    errors.push({ path: "sequence", reason: "must be exactly { steps }" });
+    return { ok: false, errors };
+  }
+  const rawSteps = rawSequence["steps"];
+  if (!Array.isArray(rawSteps) || rawSteps.length === 0) {
+    errors.push({ path: "sequence.steps", reason: "must be a nonempty array" });
+    return { ok: false, errors };
+  }
+  if (rawSteps.length > stepCountLimit.active) {
+    errors.push({
+      path: "sequence.steps",
+      reason: `has ${rawSteps.length} steps; at most ${stepCountLimit.active} are allowed`,
+    });
+  }
+
+  const steps: NormalizedMovementStep[] = [];
+  let aggregate = 0;
+  let totalTime = 0;
+  const distanceUnit = aggregateLimit.def.unit;
+  const turnUnit = TURN_UNIT;
+  const timeUnit = timeLimit.def.unit;
+  const speedUnit = speedLimit.def.unit;
+  const halfWheelbase = policy.driverGeometry.wheelbaseMm / 2;
+
+  rawSteps.forEach((raw, i) => {
+    const path = `sequence.steps[${i}]`;
+    if (!isRecord(raw)) {
+      errors.push({ path, reason: "must be an object" });
+      return;
+    }
+    const kind = raw["kind"];
+    const isStraight = kind === "straight";
+    const isTurn = kind === "turn";
+    if (!isStraight && !isTurn) {
+      errors.push({ path: `${path}.kind`, reason: 'must be "straight" or "turn"' });
+      return;
+    }
+    const travelKey = isStraight ? "distance" : "headingChange";
+    if (!hasExactKeys(raw, ["kind", "direction", travelKey, "speed"])) {
+      errors.push({ path, reason: `must have exactly kind, direction, ${travelKey}, speed` });
+      return;
+    }
+    const direction = raw["direction"];
+    const enabled = isStraight ? policy.enabledDirections.straight : policy.enabledDirections.turn;
+    if (typeof direction !== "string" || !enabled.includes(direction)) {
+      errors.push({
+        path: `${path}.direction`,
+        reason: `must be one of ${enabled.join(", ")} for a ${kind} step`,
+      });
+      return;
+    }
+
+    const speed = readQuantity(raw["speed"], `${path}.speed`, speedUnit, errors);
+    if (speed !== null && (speed < speedLimit.def.safeMinimum || speed > speedLimit.active)) {
+      errors.push({
+        path: `${path}.speed.value`,
+        reason: `must be within [${speedLimit.def.safeMinimum}, ${speedLimit.active}] ${speedUnit}`,
+      });
+    }
+
+    // Per-step travel limit: the value the registry names for this direction.
+    const travelName = (isTurn ? policy.directionValues.turn : policy.directionValues.straight)[direction];
+    const travelLimit = travelName === undefined ? null : activeLimit(policy, settings, travelName);
+    const travel = readQuantity(
+      raw[travelKey],
+      `${path}.${travelKey}`,
+      travelLimit?.def.unit ?? "",
+      errors,
+    );
+    if (travelLimit && travel !== null && travel > travelLimit.active) {
+      errors.push({
+        path: `${path}.${travelKey}.value`,
+        reason: `must be at most ${travelLimit.active} ${travelLimit.def.unit}`,
+      });
+    }
+    if (speed === null || travel === null || speed > speedLimit.active || speed < speedLimit.def.safeMinimum) {
+      return;
+    }
+    if (travelLimit && travel > travelLimit.active) return;
+
+    const linear = isStraight ? travel : 0;
+    const turn = isTurn ? travel : 0;
+    const time = isStraight ? travel / speed : (((travel * Math.PI) / 180) * halfWheelbase) / speed;
+    if (
+      !Number.isFinite(time) ||
+      !Number.isFinite(aggregate + linear) ||
+      !Number.isFinite(totalTime + time)
+    ) {
+      errors.push({ path, reason: "arithmetic overflow or nonfinite result" });
+      return;
+    }
+    aggregate += linear;
+    totalTime += time;
+    steps.push({
+      position: i,
+      kind: isStraight ? "straight" : "turn",
+      direction,
+      plannedLinearDistance: { value: linear, unit: distanceUnit },
+      plannedTurn: { value: turn, unit: turnUnit },
+      speed: { value: speed, unit: speedUnit },
+      aggregateDistanceContribution: { value: linear, unit: distanceUnit },
+      plannedMovementTime: { value: time, unit: timeUnit },
+    });
+  });
+
+  if (aggregate > aggregateLimit.active) {
+    errors.push({
+      path: "plan.aggregateDistance",
+      reason: `${aggregate} exceeds the active limit ${aggregateLimit.active} ${aggregateLimit.def.unit}`,
+    });
+  }
+  if (totalTime > timeLimit.active) {
+    errors.push({
+      path: "plan.plannedMovementTime",
+      reason: `${totalTime} exceeds the active limit ${timeLimit.active} ${timeUnit}`,
+    });
+  }
+  if (errors.length > 0) return { ok: false, errors };
+
+  return {
+    ok: true,
+    plan: {
+      steps,
+      aggregateDistance: { value: aggregate, unit: distanceUnit },
+      plannedMovementTime: { value: totalTime, unit: timeUnit },
+    },
+  };
+}
+
+export type CanonicalBindingInput = Readonly<{
+  proposalId: string;
+  actionBoundsId: string;
+  bodyId: string;
+  providerId: string;
+  mateId: string;
+  driverRevision: string;
+  validationKey: string;
+  compatibleReturnCapabilityId: string;
+  policy: BoundedMovementPolicy;
+  settings: ResolvedMovementSettings;
+  sequence: unknown;
+}>;
+
+export type CanonicalBinding = Readonly<{
+  commandSchemaVersion: number;
+  proposalId: string;
+  actionBoundsId: string;
+  bodyId: string;
+  providerId: string;
+  mateId: string;
+  capability: string;
+  registryRevision: string;
+  driverRevision: string;
+  validationKey: string;
+  compatibleReturn: Readonly<{ id: string; kind: "route_based" | "self_returning" }>;
+  settings: ResolvedMovementSettings;
+  sequence: BoundedMovementSequence;
+  plan: NormalizedMovementPlan;
+  aggregateDistance: Quantity;
+  plannedMovementTime: Quantity;
+}>;
+
+export type ApprovedMovementCommand = Readonly<{
+  binding: CanonicalBinding;
+  /** Exact serialized approved command; stored and dispatched as-is, never rebuilt. */
+  approvedCommandJson: string;
+  /** Lowercase hex SHA-256 over the UTF-8 bytes of approvedCommandJson. */
+  approvedCommandSha256: string;
+}>;
+
+export type ApprovedCommandResult =
+  | { ok: true; command: ApprovedMovementCommand }
+  | { ok: false; errors: readonly SequenceValidationError[] };
+
+/** Validates, normalizes, and binds one proposal, serializing the approved command once. */
+export function buildApprovedMovementCommand(input: CanonicalBindingInput): ApprovedCommandResult {
+  const normalized = normalizeMovementSequence(input.policy, input.settings, input.sequence);
+  if (!normalized.ok) return normalized;
+  const { plan } = normalized;
+  const binding: CanonicalBinding = {
+    commandSchemaVersion: BOUNDED_MOVEMENT_COMMAND_SCHEMA_VERSION,
+    proposalId: input.proposalId,
+    actionBoundsId: input.actionBoundsId,
+    bodyId: input.bodyId,
+    providerId: input.providerId,
+    mateId: input.mateId,
+    capability: BOUNDED_MOVEMENT_CAPABILITY,
+    registryRevision: input.policy.registryRevision,
+    driverRevision: input.driverRevision,
+    validationKey: input.validationKey,
+    compatibleReturn: {
+      id: input.compatibleReturnCapabilityId,
+      kind: input.policy.compatibleReturn.returnKind,
+    },
+    settings: structuredClone(input.settings),
+    sequence: structuredClone(input.sequence) as BoundedMovementSequence,
+    plan,
+    aggregateDistance: plan.aggregateDistance,
+    plannedMovementTime: plan.plannedMovementTime,
+  };
+  const approvedCommandJson = stableJson(binding);
+  const approvedCommandSha256 = createHash("sha256")
+    .update(Buffer.from(approvedCommandJson, "utf8"))
+    .digest("hex");
+  return { ok: true, command: { binding, approvedCommandJson, approvedCommandSha256 } };
 }

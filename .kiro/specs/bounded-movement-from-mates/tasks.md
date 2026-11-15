@@ -42,8 +42,8 @@ Safe Return Home creates and owns the sole Movement Session and its route-based 
     - Verify equal Safe Minimum, Model Default, and Model Ceiling for each fixed value; every physical wait is `< 300 seconds`; `3 × 30 seconds = 90 seconds < 300 seconds` Return Deadline; the recurring `300-second` cloud retry is accepted only as a post-alert delivery exception; bounded movement references rather than reimplements sibling timing behavior; registry references are valid; and owner-setting rejection details are complete.
     - **Validates: Requirements 1.8-1.15**
 
-- [ ] 2. Validate, normalize, and bind one TypeScript movement proposal
-  - [ ] 2.1 Implement strict sequence validation and Driver-independent normalization
+- [x] 2. Validate, normalize, and bind one TypeScript movement proposal
+  - [x] 2.1 Implement strict sequence validation and Driver-independent normalization
     - Create `packages/domain/src/bounded-movement.ts` with immutable closed types for one nonempty ordered sequence, straight-drive and turn variants, quantities with declared units, normalized steps, Aggregate Distance, Planned Movement Time, active settings, and the Canonical Binding.
     - Reject unknown fields, overlapping or malformed variants, another Body, excessive step count, unsupported directions, nonpositive or nonfinite travel and speed, wrong units, per-step violations, arithmetic overflow, aggregate-limit violations, planned-time violations, and cross-setting relation failures before approval.
     - Preserve every accepted step exactly once and in order. Calculate model-neutral linear distance, turn, contribution, and planned time under registry rules without Open Interface opcodes, serial paths, raw encoder values, or return geometry.
@@ -51,13 +51,14 @@ Safe Return Home creates and owns the sole Movement Session and its route-based 
     - Export the new domain behavior through the existing package boundary.
     - _Requirements: 2.1-2.10_
 
-  - [ ] 2.2 Register bounded movement in the existing proposal and authorization path
+  - [x] 2.2 Register bounded movement in the existing proposal and authorization path
     - Extend `packages/application/src/physical-action-proposal.ts` with the closed `local.action.bounded-movement-sequence` schema and call the domain validator only when current readiness exposes the capability to the proposing Mate.
     - Derive the Body from the Mate's active embodiment, reject any mismatch before an approval-eligible record exists, and bind proposal, Action Bounds, Body, Provider, Mate, registry and Driver revisions, validation key, return capability, active settings, source sequence, normalized plan, totals, and command schema version.
     - Preserve existing Ask/Auto policy, owner approval, live-World autonomy, expiry, one-open-action, and authorization behavior without introducing a movement-specific approval path.
+    - Note: `prepareBoundedMovementProposal` is built and tested but not yet called from the Mate proposal path. Task 3.1 wires it there and saves its result.
     - _Requirements: 1.12-1.14, 2.1-2.10_
 
-  - [ ]* 2.3 Write the property test for strict sequence admission
+  - [x]* 2.3 Write the property test for strict sequence admission
     - **Property 3: Sequence admission is strict and normalization is complete**
     - Use fast-check to generate arbitrary proposal JSON, Body/Mate pairings, active settings, directions, units, relations, and arithmetic boundaries.
     - Run at least 100 cases against an independent reference calculation and verify complete rejection on any invalid step or total, exact source-step order and cardinality, inclusive endpoint acceptance, and correct Aggregate Distance and Planned Movement Time.
@@ -68,6 +69,7 @@ Safe Return Home creates and owns the sole Movement Session and its route-based 
     - Add one migration for immutable `action_bounds_id`, `approved_command_json`, and `approved_command_sha256` fields on the existing Action Record, plus the per-Body movement configuration/status and semantic Movement Validation records described by the design.
     - Preserve the current organization, World, Provider, and installed-device RLS boundaries; keep registry entries secret-free and prevent cross-tenant or cross-Body reads and writes.
     - Add repository operations that persist the exact serialized approved command and digest in the proposal transaction, preserve them through approval and claim, atomically apply owner configuration and controller status revisions, and leave non-movement Action Records unchanged.
+    - Call `prepareBoundedMovementProposal` from the Mate proposal path for `local.action.bounded-movement-sequence`, supplying the Body's actual Provider, the Mate's embodied Body, the loaded readiness inputs, and the model's sequence, and persist the returned approved command and digest in the same transaction. Only an eligible result may create an approval-eligible Action Record.
     - Do not add a movement action table, second claim mechanism, second execution ledger, or local Movement Session representation.
     - _Requirements: 1.4-1.6, 1.9-1.15, 2.9-2.11_
 
