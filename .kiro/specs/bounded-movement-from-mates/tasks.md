@@ -11,7 +11,7 @@ Safe Return Home creates and owns the sole Movement Session and its route-based 
 ## Tasks
 
 - [ ] 1. Implement registry policy, owner settings, and readiness
-  - [ ] 1.1 Implement bounded-movement registry policy and the first Roomba policy entry
+  - [x] 1.1 Implement bounded-movement registry policy and the first Roomba policy entry
     - Create the bounded-movement policy types, closed schema validation, unit validation, direction coverage, relation-reference checks, compatible-return checks, and finite ordered range checks in the domain and registry packages.
     - Define bounded-movement limits and relations in the registry rather than in the executor or Driver. Reference the fully specified shared values from the authoritative Safe Return Home registry/Driver policy for the same Device Model: battery-reading response `500 milliseconds`, away-from-Home battery polling `10 seconds`, guard-reading response `50 milliseconds`, self-return retry count `3` with a `30-second` interval, local-alert repetition cap `3` with a `20-second` gap, and post-alert cloud delivery retries after `10`, `30`, and `60 seconds`, then every `300 seconds` without an attempt cap. Validate those references instead of creating parallel definitions or reimplementing the sibling behavior.
     - Add the Roomba 960 proof values exactly: forward step `50/500/1000 mm`, reverse step `50/200/300 mm`, turn `5/180/180 degrees`, speed `50/150/150 mm/s`, step count `1/5/6`, Aggregate Distance `50/2000/2000 mm`, and Planned Movement Time `1/30/30 seconds`, where each triple is Safe Minimum, Model Default, and Model Ceiling.
@@ -21,19 +21,20 @@ Safe Return Home creates and owns the sole Movement Session and its route-based 
     - _Requirements: 1.1, 1.2, 1.3, 1.7, 1.8; Initial Acceptance Proof_
 
   - [ ] 1.2 Implement atomic owner-setting resolution and semantic Movement Validation readiness
+    <!-- persistence: see task 3.1 -->
     - Implement pure resolution for finite same-unit values inside inclusive registry ranges, Model Defaults for absent selections, registry relations, and complete rejection diagnostics containing the permitted range, Model Default, active value, supplied and required units, and every violated relation.
     - Persist one complete accepted settings snapshot and Durable Owner Enablement atomically; retain the complete prior snapshot after invalid input or persistence failure and do not report enablement complete before durable application.
     - Generate the Movement Validation semantic key from movement-affecting registry policy, Driver manifest, Device Model, and Compatible Return Capability inputs. Require a matching passed result on first configuration and after movement-affecting changes, while retaining it across unrelated UI, logging, prompt, or metadata changes.
     - Implement capability readiness so only the Mate embodied by the matching Body receives `local.action.bounded-movement-sequence`, and only when registry, Driver, return compatibility, validation, settings, owner enablement, embodiment, and existing `request_action` permission all pass.
     - _Requirements: 1.4-1.6, 1.9-1.15_
 
-  - [ ]* 1.3 Write property tests for registry policy and owner settings
+  - [x] 1.3 Write property tests for registry policy and owner settings
     - **Property 1: Registry policy and owner settings are complete, bounded, and calibration-independent**
     - Generate complete and incomplete policies, finite and nonfinite ranges, inclusive endpoints, wrong units, missing directions and guards, relation failures, persistence failures, and arbitrary calibration evidence.
     - Run at least 100 cases and verify accepted snapshots commit atomically, invalid updates retain the last accepted snapshot with complete diagnostics, defaults apply when absent, and calibration never changes a fixed registry bound.
     - **Validates: Requirements 1.1-1.7**
 
-  - [ ]* 1.4 Write property and focused tests for semantic readiness and exposure
+  - [x] 1.4 Write property and focused tests for semantic readiness and exposure
     - **Property 2: Validation and capability exposure change only with relevant ready state**
     - Generate movement-affecting and unrelated changes, readiness combinations, Bodies, Mates, Driver and return manifests, validation results, and enablement persistence outcomes.
     - Run at least 100 cases and verify first/relevant configuration needs a matching pass, unrelated changes retain it, and only the matching embodied Mate receives the capability when every prerequisite is durable and current.
