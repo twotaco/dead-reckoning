@@ -154,6 +154,8 @@ export type BoundedMovementProposalInput = Readonly<{
   mateId: string;
   /** The Body the proposal targets. Must equal the Mate's own Body. */
   targetBodyId: string;
+  /** The Provider of that Body's installed device, from the caller's records. */
+  providerId: string;
   /** The Body the server derives from the Mate's active embodiment; null when not embodied. */
   embodiedBodyId: string | null;
   hasRequestActionPermission: boolean;
@@ -216,7 +218,7 @@ export function prepareBoundedMovementProposal(
     proposalId: input.proposalId,
     actionBoundsId: input.actionBoundsId,
     bodyId: readiness.mateBodyId,
-    providerId: input.targetBodyId,
+    providerId: input.providerId,
     mateId: input.mateId,
     driverRevision,
     validationKey: currentValidationKey,

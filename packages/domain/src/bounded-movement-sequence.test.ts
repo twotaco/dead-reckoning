@@ -10,7 +10,9 @@ import {
   buildApprovedMovementCommand,
   normalizeMovementSequence,
   resolveMovementSettings,
+  validateBoundedMovementPolicy,
 } from "./bounded-movement.js";
+import { ROOMBA_960_POLICY } from "./movement-return-policy.js";
 
 const resolved = resolveMovementSettings(POLICY, {}, null);
 if (!resolved.accepted) throw new Error("default settings must resolve");
@@ -218,5 +220,75 @@ describe("approved command binding", () => {
   it("builds nothing for an invalid sequence", () => {
     const r = buildApprovedMovementCommand({ ...base, sequence: { steps: [] } });
     expect(r.ok).toBe(false);
+  });
+});
+
+describe("direction-to-value mapping", () => {
+  const swapped = {
+    ...POLICY,
+    directionValues: {
+      straight: { forward: "reverseDistance", reverse: "forwardDistance" },
+      turn: POLICY.directionValues.turn,
+    },
+  };
+
+  it("a remapped direction gets the limit of the value the registry names", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 50, max: 1000 }),
+        fc.integer({ min: 50, max: 300 }),
+        fc.integer({ min: 1, max: 1000 }),
+        fc.boolean(),
+        (fwdSetting, revSetting, distance, forward) => {
+          const r = resolveMovementSettings(
+            POLICY,
+            {
+              forwardDistance: { value: fwdSetting, unit: "mm" },
+              reverseDistance: { value: revSetting, unit: "mm" },
+            },
+            null,
+          );
+          if (!r.accepted) return;
+          const dir = forward ? "forward" : "reverse";
+          const step = toWire({ kind: "straight", direction: dir, distance, speed: 150 });
+          // Swapped registry: "forward" is limited by reverseDistance and the reverse.
+          const limit = forward ? revSetting : fwdSetting;
+          const ok = normalizeMovementSequence(swapped, r.settings, { steps: [step] }).ok;
+          expect(ok).toBe(distance <= limit);
+          // The unswapped Roomba entry uses the opposite limit.
+          const normalLimit = forward ? fwdSetting : revSetting;
+          expect(normalizeMovementSequence(POLICY, r.settings, { steps: [step] }).ok).toBe(distance <= normalLimit);
+        },
+      ),
+      { numRuns: 100 },
+    );
+  });
+
+  it("accepts the swapped mapping as a valid policy", () => {
+    expect(validateBoundedMovementPolicy(swapped, ROOMBA_960_POLICY)).toEqual({ valid: true });
+  });
+
+  it.each([
+    ["an unknown value", { straight: { forward: "nope", reverse: "reverseDistance" }, turn: POLICY.directionValues.turn }],
+    ["a value with the wrong unit", { straight: { forward: "speed", reverse: "reverseDistance" }, turn: POLICY.directionValues.turn }],
+    ["a turn mapped to a distance", { straight: POLICY.directionValues.straight, turn: { left: "forwardDistance", right: "turnHeadingChange" } }],
+    ["a missing direction", { straight: { forward: "forwardDistance" }, turn: POLICY.directionValues.turn }],
+    ["a mapping for a direction that is not enabled", { straight: { ...POLICY.directionValues.straight, sideways: "forwardDistance" }, turn: POLICY.directionValues.turn }],
+  ])("rejects %s", (_name, directionValues) => {
+    expect(validateBoundedMovementPolicy({ ...POLICY, directionValues }, ROOMBA_960_POLICY).valid).toBe(false);
+  });
+
+  it("rejects a mapped value that is not owner-adjustable", () => {
+    const locked = {
+      ...POLICY,
+      values: { ...POLICY.values, forwardDistance: { ...POLICY.values["forwardDistance"]!, ownerAdjustable: false } },
+    };
+    expect(validateBoundedMovementPolicy(locked, ROOMBA_960_POLICY).valid).toBe(false);
+  });
+
+  it("rejects a policy with no directionValues", () => {
+    const rest: Record<string, unknown> = { ...POLICY };
+    delete rest["directionValues"];
+    expect(validateBoundedMovementPolicy(rest, ROOMBA_960_POLICY).valid).toBe(false);
   });
 });

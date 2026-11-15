@@ -28,6 +28,11 @@ export type BoundedMovementPolicy = Readonly<{
     straight: readonly string[];
     turn: readonly string[];
   }>;
+  /** Names the registry value that limits each enabled direction's per-step travel. */
+  directionValues: Readonly<{
+    straight: Readonly<Record<string, string>>;
+    turn: Readonly<Record<string, string>>;
+  }>;
   values: Readonly<Record<string, RegistryValueDefinition>>;
   relations: readonly BoundedMovementRelation[];
   normalization: Readonly<{
@@ -53,12 +58,24 @@ const ALLOWED_TOP_LEVEL_FIELDS = new Set([
   "deviceModelId",
   "registryRevision",
   "enabledDirections",
+  "directionValues",
   "values",
   "relations",
   "normalization",
   "driverGeometry",
   "compatibleReturn",
 ]);
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function hasExactKeys(obj: Record<string, unknown>, keys: readonly string[]): boolean {
+  const own = Object.keys(obj);
+  return own.length === keys.length && keys.every((k) => k in obj);
+}
+
+const TURN_UNIT = "degrees";
 
 export function validateBoundedMovementPolicy(
   policy: unknown,
@@ -248,6 +265,47 @@ export function validateBoundedMovementPolicy(
     }
   }
 
+  // Check 7b: every enabled direction names an owner-adjustable value with the right unit
+  const dvRaw = p["directionValues"];
+  if (!isRecord(dvRaw) || !hasExactKeys(dvRaw, ["straight", "turn"])) {
+    errors.push({ field: "directionValues", reason: "must be exactly { straight, turn }" });
+  } else {
+    const aggregateUnit = (valuesObj["aggregateDistance"] as { unit?: unknown } | undefined)?.unit;
+    for (const [group, dirs, unit] of [
+      ["straight", straightDirs, aggregateUnit],
+      ["turn", turnDirs, TURN_UNIT],
+    ] as const) {
+      const map = dvRaw[group];
+      if (!isRecord(map)) {
+        errors.push({ field: `directionValues.${group}`, reason: "must be an object" });
+        continue;
+      }
+      for (const key of Object.keys(map)) {
+        if (!dirs.includes(key)) {
+          errors.push({
+            field: `directionValues.${group}.${key}`,
+            reason: "is not an enabled direction",
+          });
+        }
+      }
+      for (const dir of dirs) {
+        const name = map[dir];
+        const field = `directionValues.${group}.${dir}`;
+        const def = typeof name === "string" ? valuesObj[name] : undefined;
+        if (!isRecord(def)) {
+          errors.push({ field, reason: "must name an existing registry value" });
+          continue;
+        }
+        if (def["ownerAdjustable"] !== true) {
+          errors.push({ field, reason: `value "${String(name)}" must be owner-adjustable` });
+        }
+        if (def["unit"] !== unit) {
+          errors.push({ field, reason: `value "${String(name)}" must use unit "${String(unit)}"` });
+        }
+      }
+    }
+  }
+
   // Check 8: normalization
   const normRaw = p["normalization"];
   if (typeof normRaw !== "object" || normRaw === null || Array.isArray(normRaw)) {
@@ -384,6 +442,10 @@ export const ROOMBA_960_BOUNDED_MOVEMENT_POLICY: BoundedMovementPolicy = {
   enabledDirections: {
     straight: ["forward", "reverse"],
     turn: ["left", "right"],
+  },
+  directionValues: {
+    straight: { forward: "forwardDistance", reverse: "reverseDistance" },
+    turn: { left: "turnHeadingChange", right: "turnHeadingChange" },
   },
   values: {
     forwardDistance: {
@@ -703,6 +765,7 @@ export function computeMovementValidationKey(
     normalization: boundedPolicy.normalization,
     driverGeometry: boundedPolicy.driverGeometry,
     enabledDirections: boundedPolicy.enabledDirections,
+    directionValues: boundedPolicy.directionValues,
     compatibleReturn: boundedPolicy.compatibleReturn,
     directionalGuards: guardEntries,
     guardTimingValues: {
@@ -850,15 +913,6 @@ export type SequenceNormalizationResult =
 const KNOWN_AGGREGATE_RULE = "sum_of_linear_distance_contributions";
 const KNOWN_TIME_RULE = "sum_of_per_step_planned_times";
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
-function hasExactKeys(obj: Record<string, unknown>, keys: readonly string[]): boolean {
-  const own = Object.keys(obj);
-  return own.length === keys.length && keys.every((k) => k in obj);
-}
-
 /** Strictly parses one quantity: exactly {value, unit}, positive finite value, the declared unit. */
 function readQuantity(
   raw: unknown,
@@ -957,9 +1011,7 @@ export function normalizeMovementSequence(
   const stepCountLimit = activeLimit(policy, settings, "stepCount");
   const aggregateLimit = activeLimit(policy, settings, "aggregateDistance");
   const timeLimit = activeLimit(policy, settings, "plannedMovementTime");
-  const turnLimit = activeLimit(policy, settings, "turnHeadingChange");
-  const forwardLimit = activeLimit(policy, settings, "forwardDistance");
-  if (!speedLimit || !stepCountLimit || !aggregateLimit || !timeLimit || !turnLimit || !forwardLimit) {
+  if (!speedLimit || !stepCountLimit || !aggregateLimit || !timeLimit) {
     errors.push({ path: "policy", reason: "policy lacks a required movement value" });
     return { ok: false, errors };
   }
@@ -983,8 +1035,8 @@ export function normalizeMovementSequence(
   const steps: NormalizedMovementStep[] = [];
   let aggregate = 0;
   let totalTime = 0;
-  const distanceUnit = forwardLimit.def.unit;
-  const turnUnit = turnLimit.def.unit;
+  const distanceUnit = aggregateLimit.def.unit;
+  const turnUnit = TURN_UNIT;
   const timeUnit = timeLimit.def.unit;
   const speedUnit = speedLimit.def.unit;
   const halfWheelbase = policy.driverGeometry.wheelbaseMm / 2;
@@ -1025,13 +1077,9 @@ export function normalizeMovementSequence(
       });
     }
 
-    // Per-step travel limit: forward or reverse distance setting, or the turn heading setting.
-    const travelName = isTurn
-      ? "turnHeadingChange"
-      : direction === "reverse"
-        ? "reverseDistance"
-        : "forwardDistance";
-    const travelLimit = activeLimit(policy, settings, travelName);
+    // Per-step travel limit: the value the registry names for this direction.
+    const travelName = (isTurn ? policy.directionValues.turn : policy.directionValues.straight)[direction];
+    const travelLimit = travelName === undefined ? null : activeLimit(policy, settings, travelName);
     const travel = readQuantity(
       raw[travelKey],
       `${path}.${travelKey}`,

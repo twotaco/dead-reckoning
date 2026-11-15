@@ -55,6 +55,7 @@ Safe Return Home creates and owns the sole Movement Session and its route-based 
     - Extend `packages/application/src/physical-action-proposal.ts` with the closed `local.action.bounded-movement-sequence` schema and call the domain validator only when current readiness exposes the capability to the proposing Mate.
     - Derive the Body from the Mate's active embodiment, reject any mismatch before an approval-eligible record exists, and bind proposal, Action Bounds, Body, Provider, Mate, registry and Driver revisions, validation key, return capability, active settings, source sequence, normalized plan, totals, and command schema version.
     - Preserve existing Ask/Auto policy, owner approval, live-World autonomy, expiry, one-open-action, and authorization behavior without introducing a movement-specific approval path.
+    - Note: `prepareBoundedMovementProposal` is built and tested but not yet called from the Mate proposal path. Task 3.1 wires it there and saves its result.
     - _Requirements: 1.12-1.14, 2.1-2.10_
 
   - [x]* 2.3 Write the property test for strict sequence admission
@@ -68,6 +69,7 @@ Safe Return Home creates and owns the sole Movement Session and its route-based 
     - Add one migration for immutable `action_bounds_id`, `approved_command_json`, and `approved_command_sha256` fields on the existing Action Record, plus the per-Body movement configuration/status and semantic Movement Validation records described by the design.
     - Preserve the current organization, World, Provider, and installed-device RLS boundaries; keep registry entries secret-free and prevent cross-tenant or cross-Body reads and writes.
     - Add repository operations that persist the exact serialized approved command and digest in the proposal transaction, preserve them through approval and claim, atomically apply owner configuration and controller status revisions, and leave non-movement Action Records unchanged.
+    - Call `prepareBoundedMovementProposal` from the Mate proposal path for `local.action.bounded-movement-sequence`, supplying the Body's actual Provider, the Mate's embodied Body, the loaded readiness inputs, and the model's sequence, and persist the returned approved command and digest in the same transaction. Only an eligible result may create an approval-eligible Action Record.
     - Do not add a movement action table, second claim mechanism, second execution ledger, or local Movement Session representation.
     - _Requirements: 1.4-1.6, 1.9-1.15, 2.9-2.11_
 

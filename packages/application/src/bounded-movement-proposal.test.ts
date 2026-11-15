@@ -13,6 +13,7 @@ const input = (over: Partial<Parameters<typeof prepareBoundedMovementProposal>[0
   actionBoundsId: "ab1",
   mateId: "mate-1",
   targetBodyId: "body-1",
+  providerId: "provider-1",
   embodiedBodyId: "body-1" as string | null,
   hasRequestActionPermission: true,
   readiness: {
@@ -42,6 +43,14 @@ describe("prepareBoundedMovementProposal", () => {
       expect(r.command.approvedCommandSha256).toMatch(/^[0-9a-f]{64}$/);
       expect(r.command.binding.bodyId).toBe("body-1");
     }
+  });
+
+  it("binds the supplied Provider separately from the Body", () => {
+    const r = prepareBoundedMovementProposal(input({ providerId: "provider-9" }));
+    if (!r.eligibleForApproval) throw new Error("must be eligible");
+    expect(r.command.binding.bodyId).toBe("body-1");
+    expect(r.command.binding.providerId).toBe("provider-9");
+    expect(JSON.parse(r.command.approvedCommandJson)).toMatchObject({ bodyId: "body-1", providerId: "provider-9" });
   });
 
   it("rejects another Body before any command exists", () => {
