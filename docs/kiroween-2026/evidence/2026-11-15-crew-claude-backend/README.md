@@ -7,7 +7,9 @@ Kiro credits stood at 3.2K of 3.5K used, so the home-gateway spec's task group 4
 | 1. Gateways in the database | #10 | Kiro Agent |
 | 2. Gateway API | #11 | Kiro Agent |
 | 3. Mission Control | #12 | Kiro Agent |
-| 4. Gateway program and installer | pending | Claude Code, Claude Sonnet 4.6 on Amazon Bedrock |
+| 4. Gateway program and installer | #13 | Claude Code, Claude Sonnet 4.6 on Amazon Bedrock |
+
+Review of #13 before fixes: build, lint and every test passed when rerun (682 tests in 78 files, plus 30 gateway tests), but the report said 499 tests in 57 files. It also changed a card's wording to get round a clock-dependent test instead of fixing the test, and built the stream address without escaping the password.
 
 ## What changed on the Crew box
 

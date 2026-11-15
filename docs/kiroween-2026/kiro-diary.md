@@ -205,7 +205,21 @@ The epic layer had only ever run in this repository. In the evening we installed
 
 Screenshots and the files Kiro wrote are in the [evidence folder](evidence/2026-11-14-epic-layer-fresh-project/README.md).
 
+## November 15, 2026
+
+### Epic Board: the plan as a board, with the chat beside it
+
+Over November 14 and 15 Kiro Crew built [Epic Board](https://github.com/twotaco/epic-board), a Crew app that shows every spec of a Kiro project as a card under its epic, in Planned, In progress and Done, read only from `main`. Kiro wrote most of the specs in the IDE, and crew conductors wrote the rest. Conductors started from the board itself built them, and we reviewed and merged every pull request.
+
+**Clicking a card starts the work.** A conductor writes the spec or builds the next task group and opens a pull request. Its chat opens beside the board, so approving, answering and steering happen without leaving it. The card shows the state of the story's work, not of one chat: a card reads Working while a worker builds, even when the conductor itself is waiting ([07](evidence/2026-11-14-epic-board/07-chat-sidebar-worker-state.png)).
+
+**Trying Crew on Bedrock.** Partway through, we switched the crew's harness from Kiro to Amazon Bedrock, to see how Crew works on its other backend. Each turn now shows its cost in dollars where it showed Kiro credits, both visible in one chat ([08](evidence/2026-11-14-epic-board/08-credits-then-bedrock-cost.png)). The specs are still written by Kiro in the IDE.
+
+**An edge case the board taught us.** We asked one story's conductor to build another story, and the board kept showing that story as not started, because a card follows only the chat started from it. Progress still showed, since the column comes from the tasks on `main`, but the live state appeared on the wrong card.
+
 ## Open threads
+
+- Let a card follow work on its story that another conductor started, for example by its branch.
 
 - Turn Moulder's camera to face the Roomba's front and fix it in place, so it drives toward what it sees with its bumper leading.
 - Move the look-and-move loop onto the platform, so a Mate can do what Claude did by hand.
