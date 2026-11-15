@@ -126,9 +126,9 @@ describeDatabase("PostgreSQL bounded movement (group 3)", () => {
     runner.run(asOwner("tenant_admin"), (repositories) => repositories.movementCapability.requestChange({
       environmentId: seed.environment, providerId, requestId, enabled, selected: {}, resolved: settings,
     }));
-  const report = (providerId: string, appliedRevision: number, over: { readiness?: "available" | "unavailable" | "validation_required"; result?: "passed" | "failed" } = {}) =>
+  const report = (providerId: string, appliedRevision: number, over: { readiness?: "available" | "unavailable" | "validation_required"; result?: "passed" | "failed"; driver?: string } = {}) =>
     runner.run(asBoard(boards.get(providerId)!, "controller_report"), (repositories) => repositories.movementCapability.reportStatus({
-      appliedRevision, registryRevision: POLICY.registryRevision, driverRevision: "driver-v1", validationKey: KEY,
+      appliedRevision, registryRevision: POLICY.registryRevision, driverRevision: over.driver ?? "driver-v1", validationKey: KEY,
       compatibleReturnCapabilityId: "return-v1", readiness: over.readiness ?? "available", status: {},
       validation: { semanticKey: KEY, result: over.result ?? "passed", checks: [], limitations: null, validatedAt: new Date().toISOString() },
     }));
@@ -332,11 +332,6 @@ describeDatabase("PostgreSQL bounded movement (group 3)", () => {
     await runner.run(asOwner("action_approval"), (repositories) => repositories.deviceActions.decide(seed.environment, outcome.actionId, true));
     expect(await stored(outcome.actionId)).toMatchObject({ approved_command_json: row.approved_command_json, approved_command_sha256: row.approved_command_sha256 });
 
-    // Settings change after approval: wider limits, then disabled. The approved command cannot grow.
-    await request(ids.bodyA, true, "wider", WIDE.settings);
-    await request(ids.bodyA, false, "off");
-    expect(await stored(outcome.actionId)).toMatchObject({ approved_command_json: row.approved_command_json });
-
     const claimed = await claim(ids.bodyA);
     expect(claimed).toMatchObject({
       actionId: outcome.actionId, requestedBy: "mate", approvedCommandJson: row.approved_command_json,
@@ -360,6 +355,92 @@ describeDatabase("PostgreSQL bounded movement (group 3)", () => {
     // Put the Body back to ready for later tests.
     await request(ids.bodyA, true, "back", DEFAULTS);
     await report(ids.bodyA, (await state(ids.bodyA))!.config!.ownerRequestRevision);
+  });
+
+  /** Makes Body A ready at its current revision, with the default settings enabled. */
+  const makeReady = async (requestId: string) => {
+    const revision = await request(ids.bodyA, true, requestId, DEFAULTS);
+    await report(ids.bodyA, revision);
+    return revision;
+  };
+  const proposeAndMaybeApprove = async (approve: boolean) => {
+    await clearOpen();
+    const outcome = await propose(ids.mateA);
+    if (!("stored" in outcome)) throw new Error("must be stored");
+    if (approve) await runner.run(asOwner("action_approval"), (repositories) => repositories.deviceActions.decide(seed.environment, outcome.actionId, true));
+    return outcome.actionId;
+  };
+  const rowOf = async (id: string) => (await pool.query(
+    "SELECT approval_status, command_status, blocked_reason, claim_id, finished_at IS NOT NULL AS finished, approved_command_json FROM app.action_record WHERE id = $1", [id])).rows[0];
+
+  it("never claims a movement that was pending, or approved and unclaimed, when the owner disables movement", async () => {
+    for (const approve of [false, true]) {
+      await makeReady(`dis-ready-${approve}`);
+      const actionId = await proposeAndMaybeApprove(approve);
+      const bytes = (await rowOf(actionId)).approved_command_json;
+      await request(ids.bodyA, false, `dis-off-${approve}`);
+      expect(await rowOf(actionId)).toMatchObject({
+        approval_status: "expired", command_status: "not_claimed", blocked_reason: "the owner changed movement settings", claim_id: null, finished: true,
+      });
+      expect(await claim(ids.bodyA)).toBeNull();
+      // Turning it back on does not bring the old command back.
+      await makeReady(`dis-on-${approve}`);
+      expect(await claim(ids.bodyA)).toBeNull();
+      expect(await rowOf(actionId)).toMatchObject({ claim_id: null, approved_command_json: bytes, approval_status: "expired" });
+    }
+  });
+
+  it("does not send an old command after the settings change, and the board is not handed it even if only readiness moved", async () => {
+    await makeReady("chg-ready");
+    const actionId = await proposeAndMaybeApprove(true);
+    const old = await rowOf(actionId);
+    // Wider limits after approval: the old command is voided and never sent.
+    await request(ids.bodyA, true, "chg-wide", WIDE.settings);
+    expect(await rowOf(actionId)).toMatchObject({ approval_status: "expired", blocked_reason: "the owner changed movement settings", claim_id: null });
+    expect(await claim(ids.bodyA)).toBeNull();
+    expect((await rowOf(actionId)).approved_command_json).toBe(old.approved_command_json);
+    // A new proposal under the new settings is a different command.
+    await report(ids.bodyA, (await state(ids.bodyA))!.config!.ownerRequestRevision);
+    const fresh = await proposeAndMaybeApprove(true);
+    expect((await rowOf(fresh)).approved_command_json).not.toBe(old.approved_command_json);
+    expect(JSON.parse((await rowOf(fresh)).approved_command_json).settings).toEqual(WIDE.settings);
+    // The claim itself checks readiness, whatever happened before it: lost readiness, a new Driver, or an older applied revision.
+    const revision = (await state(ids.bodyA))!.config!.ownerRequestRevision;
+    for (const [name, move] of [
+      ["readiness lost", () => report(ids.bodyA, revision, { readiness: "unavailable" })],
+      ["driver changed", () => report(ids.bodyA, revision, { driver: "driver-v2" })],
+      ["a newer owner revision not yet applied", () => pool.query(
+        "UPDATE app.movement_capability_configuration SET owner_request_revision = owner_request_revision + 1 WHERE provider_id = $1", [ids.bodyA])],
+    ] as const) {
+      const id = await proposeAndMaybeApprove(true);
+      await move();
+      expect(await claim(ids.bodyA), name).toBeNull();
+      expect(await rowOf(id), name).toMatchObject({ command_status: "not_sent", claim_id: null, finished: true,
+        blocked_reason: "bounded movement is no longer ready on this device" });
+      // Put it back for the next round.
+      await pool.query("UPDATE app.movement_capability_configuration SET owner_request_revision = applied_revision WHERE provider_id = $1", [ids.bodyA]);
+      await report(ids.bodyA, (await state(ids.bodyA))!.config!.ownerRequestRevision);
+    }
+    // Still ready, unchanged: it is claimed as before.
+    const good = await proposeAndMaybeApprove(true);
+    expect(await claim(ids.bodyA)).toMatchObject({ actionId: good });
+    await clearOpen();
+  });
+
+  it("leaves a non-movement action alone when movement settings change or readiness is lost", async () => {
+    await makeReady("plain-ready");
+    await clearOpen();
+    const actionId = await runner.run(asAgent, (repositories) => repositories.deviceActions.propose(
+      seed.environment, ids.mateA, RUN, { seconds: 30 }, "A run.", messages.get(ids.mateA)!));
+    await runner.run(asOwner("action_approval"), (repositories) => repositories.deviceActions.decide(seed.environment, actionId, true));
+    await request(ids.bodyA, false, "plain-off");
+    await request(ids.bodyA, true, "plain-wide", WIDE.settings);
+    await report(ids.bodyA, (await state(ids.bodyA))!.config!.ownerRequestRevision, { readiness: "unavailable" });
+    expect(await rowOf(actionId)).toMatchObject({ approval_status: "approved", command_status: "not_claimed", blocked_reason: null, finished: false });
+    const claimed = await claim(ids.bodyA);
+    expect(claimed).toMatchObject({ actionId, command: { action: "bounded-run", seconds: 30 } });
+    await finish(ids.bodyA, actionId, claimed!.claimId);
+    await makeReady("plain-restore");
   });
 
   it("refuses to dispatch stored bytes that are missing or do not match the digest", async () => {

@@ -194,6 +194,14 @@ BEGIN
   IF FOUND AND previous.last_request_id = request_id THEN
     RETURN previous.owner_request_revision;
   END IF;
+  -- Changing enablement or limits voids anything proposed or approved under the old ones and not yet claimed.
+  IF FOUND AND (previous.enabled_requested IS DISTINCT FROM enabled OR previous.requested_settings IS DISTINCT FROM resolved) THEN
+    UPDATE app.action_record AS r SET approval_status = 'expired', finished_at = now(), updated_at = now(),
+           blocked_reason = 'the owner changed movement settings', version = r.version + 1
+    WHERE r.provider_id = device.id AND r.finished_at IS NULL AND r.command_status = 'not_claimed'
+      AND r.approval_status IN ('pending', 'approved')
+      AND coalesce(r.command->>'action', '') = 'bounded-movement-sequence';
+  END IF;
   INSERT INTO app.movement_capability_configuration AS c
     (organization_id, environment_id, provider_id, last_request_id, enabled_requested, selected_settings,
      requested_settings, requested_by)
@@ -510,6 +518,22 @@ BEGIN
     AND coalesce(r.command->>'action', '') = 'bounded-movement-sequence'
     AND (r.approved_command_json IS NULL OR r.approved_command_sha256 IS NULL
          OR r.approved_command_sha256 <> encode(sha256(convert_to(r.approved_command_json, 'UTF8')), 'hex'));
+
+  -- Nor if the Body is no longer ready for exactly what was approved: the owner's enablement
+  -- applied at their current revision, readiness available, and the same validation key,
+  -- Driver revision and settings. Anything else is closed unsent.
+  UPDATE app.action_record AS r SET command_status = 'not_sent', finished_at = now(), updated_at = now(),
+         approval_status = CASE WHEN r.approval_status = 'pending' THEN 'expired' ELSE r.approval_status END,
+         blocked_reason = 'bounded movement is no longer ready on this device', version = r.version + 1
+  WHERE r.provider_id = device_id AND r.finished_at IS NULL AND r.command_status = 'not_claimed'
+    AND coalesce(r.command->>'action', '') = 'bounded-movement-sequence'
+    AND NOT EXISTS (
+      SELECT 1 FROM app.movement_capability_configuration AS c
+      WHERE c.provider_id = r.provider_id AND c.enabled_requested AND c.enabled_applied
+        AND c.applied_revision = c.owner_request_revision AND c.reported_readiness = 'available'
+        AND c.validation_key = r.approved_command_json::jsonb->>'validationKey'
+        AND c.driver_revision = r.approved_command_json::jsonb->>'driverRevision'
+        AND c.active_settings = r.approved_command_json::jsonb->'settings');
 
   UPDATE app.action_record AS a
   SET claim_id = gen_random_uuid(), claimed_at = now(), command_status = 'claimed', updated_at = now(), version = version + 1
