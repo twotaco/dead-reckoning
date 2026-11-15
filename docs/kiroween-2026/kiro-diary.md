@@ -217,6 +217,8 @@ Over November 14 and 15 Kiro Crew built [Epic Board](https://github.com/twotaco/
 
 **An edge case the board taught us.** We asked one story's conductor to build another story, and the board kept showing that story as not started, because a card follows only the chat started from it. Progress still showed, since the column comes from the tasks on `main`, but the live state appeared on the wrong card.
 
+**Every story done, and back on Kiro.** By the evening all eight stories of the epic were in Done ([10](evidence/2026-11-14-epic-board/10-board-in-crew-design.png)). Midway, Bedrock's daily token limit for Claude Sonnet 4.6 ("Too many tokens per day") stopped the crew in the middle of a job, and chats started on Bedrock stayed bound to it. We switched the harness back to Kiro: the three build groups of "Board design" were built by the crew on Kiro, at under a credit per conductor turn. While the crew was blocked, Claude finished the host checks and two small fixes from the Mac, and pointed one card's record at a fresh conductor by hand.
+
 ## Open threads
 
 - Let a card follow work on its story that another conductor started, for example by its branch.
