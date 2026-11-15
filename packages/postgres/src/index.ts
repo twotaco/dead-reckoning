@@ -151,12 +151,22 @@ export {
 export {
   DeviceActionError,
   PgDeviceActionRepository,
+  type BoundedMovementProposalRecord,
   type ClaimedDeviceAction,
   type DeviceActionRepository,
   type DeviceActionResult,
   type DeviceActionSummary,
   type DeviceCommand,
 } from "./device-action-repository.js";
+export {
+  MovementCapabilityError,
+  PgMovementCapabilityRepository,
+  type MovementCapabilityConfig,
+  type MovementCapabilityRepository,
+  type MovementCapabilityState,
+  type MovementProposalInputs,
+  type MovementStatusReport,
+} from "./movement-capability-repository.js";
 
 export {
   AGENT_CONNECTION_OPERATION,

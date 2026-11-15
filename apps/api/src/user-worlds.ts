@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { DeviceActionError } from "@dead-reckoning/postgres";
+import { DeviceActionError, MovementCapabilityError } from "@dead-reckoning/postgres";
 import type {
   TenantTransactionRunner,
   VerifiedPrincipalContext,
@@ -12,6 +12,14 @@ import { mentionedMates, parseWorldTheme, validateWorldTheme, WorldThemeError, t
 
 import { deviceActionView, GATEWAY_ONLINE_MS, projectWorld, proposalView, type WorldView } from "./animates-world.js";
 import { installCommand, newPairingCode } from "./controllers.js";
+import {
+  movementCapabilityView,
+  movementPolicyFor,
+  MovementCapabilityInputError,
+  parseOwnerMovementRequest,
+  resolveOwnerMovementRequest,
+  type MovementCapabilityView,
+} from "./movement-capability.js";
 import { gatewayInstallCommand } from "./gateways.js";
 import { postMemberMessage } from "./channel-work.js";
 import { projectEpisode, type EpisodeLauncher, type EpisodeMedia, type EpisodeView } from "./episodes.js";
@@ -292,6 +300,43 @@ export class UserWorldsService {
       throw error;
     }
     return this.getWorld(accessToken, environmentId);
+  }
+
+  /**
+   * The owner enables or disables bounded movement for one Body and chooses its limits. The
+   * choices are resolved against the registry first; a refused or failed change leaves the last
+   * accepted settings as they were. Enabling takes effect only once the board reports it applied.
+   */
+  async setMovementCapability(
+    accessToken: string | undefined,
+    environmentId: string,
+    providerId: string,
+    body: unknown,
+  ): Promise<MovementCapabilityView> {
+    const membership = await this.#owner(accessToken, environmentId);
+    try {
+      return await this.runner.run(contextFor(membership, "tenant_admin"), async (repositories) => {
+        const before = await repositories.movementCapability.state(environmentId, providerId);
+        if (before === null) throw new UserWorldsError("not_found", "That device isn't in this world.");
+        const policy = movementPolicyFor(before.modelSlug);
+        if (policy === null) throw new UserWorldsError("invalid_input", "This device model has no bounded movement.");
+        const request = parseOwnerMovementRequest(body, policy);
+        const resolved = resolveOwnerMovementRequest(policy, request, before.config?.requestedSettings ?? null);
+        await repositories.movementCapability.requestChange({
+          environmentId, providerId, requestId: request.requestId, enabled: request.enabled,
+          selected: request.selections, resolved,
+        });
+        const after = await repositories.movementCapability.state(environmentId, providerId);
+        return movementCapabilityView(after!);
+      });
+    } catch (error) {
+      if (error instanceof MovementCapabilityInputError) throw new UserWorldsError("invalid_input", error.message);
+      if (error instanceof MovementCapabilityError) {
+        throw new UserWorldsError(error.code === "not_allowed" ? "forbidden" : error.code === "not_found" ? "not_found" : "invalid_input",
+          sentence(error.message));
+      }
+      throw error;
+    }
   }
 
   /** An owner or operator approves or declines a Mate's proposed action in the Channel. */
