@@ -50,6 +50,12 @@ class SimulatedRoomba(object):
         self.since = clock.mono
         self.queue = b""
         self.pending = b""
+        self.asleep = 0  # queries left unanswered right after Start
+        self.late = False  # the next reply arrives after the read gives up
+        self.late_bytes = b""
+        self.late_until = 0.0
+        self.dock_at = None  # Seek Dock reaches the Home Base at this monotonic time
+        self.cleaning = False  # the Roomba's own run: it ignores Drive Direct in Passive
 
     # -- physics
     def _advance(self) -> None:
@@ -62,6 +68,8 @@ class SimulatedRoomba(object):
         self._advance()
         if pid == 35:
             return self.mode
+        if pid == 34 and self.dock_at is not None and self.clock.mono >= self.dock_at:
+            return 0x02
         if pid == 43:
             return int(round(self.ticks[0])) & 0xFFFF
         if pid == 44:
@@ -70,6 +78,8 @@ class SimulatedRoomba(object):
 
     # -- transport interface
     def discard_input(self) -> None:
+        if self.late_bytes and self.clock.mono >= self.late_until:
+            self.late_bytes = b""  # it landed while we waited, and is thrown away
         self.queue = b""
 
     def close(self) -> None:
@@ -77,6 +87,14 @@ class SimulatedRoomba(object):
 
     def read(self, count: int, timeout: float) -> bytes:
         if self.silent:
+            return b""
+        if self.late_bytes:
+            # A reply that was late lands now, ahead of the answer just asked for.
+            self.queue, self.late_bytes = self.late_bytes + self.queue, b""
+        if self.late:
+            self.late = False
+            self.late_bytes, self.queue = self.queue, b""
+            self.late_until = self.clock.mono + 0.05
             return b""
         out, self.queue = self.queue[:count], self.queue[count:]
         return out[:-1] if self.short and out else out
@@ -98,6 +116,9 @@ class SimulatedRoomba(object):
                 return 0
             ids = list(buf[2:2 + buf[1]])
             self.log.append([op, buf[1]] + ids)
+            if self.asleep:
+                self.asleep -= 1
+                return 2 + buf[1]
             for pid in ids:
                 size = rd.PACKET_LENGTHS[pid]
                 self.queue += (self.packet(pid) & ((1 << (8 * size)) - 1)).to_bytes(size, "big")
@@ -116,6 +137,7 @@ class SimulatedRoomba(object):
             self.mode = rd.MODE_PASSIVE
         elif op == rd.OP_SAFE and not self.refuse_safe:
             self.mode = rd.MODE_SAFE
+            self.cleaning = False  # Safe mode ends the Roomba's own run
         elif op == rd.OP_DRIVE_DIRECT and self.mode in (rd.MODE_SAFE, rd.MODE_FULL):
             self._advance()
             right = int.from_bytes(buf[1:3], "big", signed=True)
@@ -133,13 +155,20 @@ class SimulatedRoomba(object):
 def make(clock: Clock = None):
     clock = clock or Clock()
     roomba = SimulatedRoomba(clock)
-    driver = Roomba960Driver(lambda: roomba, monotonic=clock.monotonic)
+    driver = Roomba960Driver(lambda: roomba, monotonic=clock.monotonic, sleep=clock_sleep(clock))
     return driver, roomba, clock
 
 
+def clock_sleep(clock: Clock):
+    def sleep(seconds: float) -> None:
+        clock.mono += seconds
+    return sleep
+
+
 def never_full_or_motors(test: unittest.TestCase, roomba: SimulatedRoomba) -> None:
+    """Never Full mode, and the cleaning motors only ever switched off."""
     test.assertEqual(roomba.sent(OP_FULL), [])
-    test.assertEqual(roomba.sent(OP_MOTORS), [])
+    test.assertTrue(all(c == [OP_MOTORS, 0] for c in roomba.sent(OP_MOTORS)), roomba.sent(OP_MOTORS))
 
 
 class TestPacketsAndModes(unittest.TestCase):
@@ -148,7 +177,8 @@ class TestPacketsAndModes(unittest.TestCase):
         driver.read_battery({}, 0.5)
         driver.read_battery({}, 0.5)
         self.assertEqual(len(roomba.sent(rd.OP_START)), 1)  # every Start beeps; open once
-        self.assertEqual(roomba.sent(rd.OP_QUERY_LIST)[0], [149, 4, 21, 22, 25, 26])
+        # The first query is the wake check after Start, then the battery packets.
+        self.assertEqual(roomba.sent(rd.OP_QUERY_LIST)[:2], [[149, 1, 35], [149, 4, 21, 22, 25, 26]])
 
     def test_short_or_missing_reply_is_unavailable(self):
         for flag in ("silent", "short"):
@@ -235,11 +265,34 @@ class TestPacketsAndModes(unittest.TestCase):
         roomba.mode = rd.MODE_PASSIVE  # the Roomba protected itself
         self.assertFalse(driver.read_guards("forward", {}, 0.05)["valid"])
 
-    def test_stop_is_zero_on_both_wheels(self):
+    def test_stop_is_safe_mode_then_zero_wheels_then_motors_off(self):
         driver, roomba, _ = make()
+        roomba.cleaning = True  # the Roomba's own Wi-Fi run, in Passive
         response = driver.perform_effect({"kind": "stop", "reason": "x"})
         self.assertEqual(response, {"performed": True, "stopped": True})
-        self.assertEqual(roomba.sent(rd.OP_DRIVE_DIRECT), [[145, 0, 0, 0, 0]])
+        commands = [c for c in roomba.log if c[0] in (rd.OP_SAFE, rd.OP_DRIVE_DIRECT, OP_MOTORS)]
+        self.assertEqual(commands, [[131], [145, 0, 0, 0, 0], [138, 0]])
+        self.assertFalse(roomba.cleaning)
+        never_full_or_motors(self, roomba)
+
+    def test_waits_for_the_roomba_to_wake_after_start(self):
+        driver, roomba, _ = make()
+        roomba.asleep = 3
+        reading = driver.read_battery({}, 0.5)
+        self.assertTrue(reading["available"])
+        self.assertEqual(len(roomba.sent(rd.OP_START)), 1)
+
+    def test_a_late_reply_is_never_read_as_the_next_answer(self):
+        driver, roomba, _ = make()
+        roomba.values[34] = 0x02  # on the Home Base
+        driver.read_guards("forward", {}, 0.05)  # opens and wakes the link
+        roomba.late = True
+        self.assertFalse(driver.read_battery({}, 0.5)["available"])
+        evidence = driver.read_home_contact({}, 0.5)
+        self.assertTrue(evidence["atHome"])  # not a stray battery byte
+        roomba.late = True
+        driver.read_guards("forward", {}, 0.05)
+        self.assertEqual(driver.read_battery({}, 0.5)["voltageMv"], 15700)
 
     def test_self_return_is_seek_dock(self):
         driver, roomba, _ = make()
@@ -406,10 +459,11 @@ class TestFixedDescriptorsAndValidation(unittest.TestCase):
 
     def test_sensor_validation_never_moves(self):
         driver, roomba, _ = make()
+        roomba.cleaning = True
         evidence = rd.validate(driver, "none", sleep=lambda s: None)
         self.assertTrue(evidence["passed"])
-        self.assertTrue(all(c == [145, 0, 0, 0, 0] for c in roomba.sent(rd.OP_DRIVE_DIRECT)))
-        for op in (rd.OP_SEEK_DOCK, rd.OP_SONG, rd.OP_PLAY, rd.OP_LEDS, rd.OP_SAFE):
+        self.assertTrue(roomba.cleaning)  # reading sensors leaves the Roomba's own run alone
+        for op in (rd.OP_SEEK_DOCK, rd.OP_SONG, rd.OP_PLAY, rd.OP_LEDS, rd.OP_SAFE, rd.OP_DRIVE_DIRECT, OP_MOTORS):
             self.assertEqual(roomba.sent(op), [], op)
         self.assertEqual(sorted(c["name"] for c in evidence["checks"]),
                          ["battery", "charging sources", "encoders", "forward guards", "infrared",
@@ -433,6 +487,17 @@ class TestFixedDescriptorsAndValidation(unittest.TestCase):
         evidence = rd.validate(driver, "step", sleep=lambda s: None)
         self.assertFalse(evidence["passed"])
         self.assertTrue(all(c == [145, 0, 0, 0, 0] for c in roomba.sent(rd.OP_DRIVE_DIRECT)))
+
+    def test_return_check_passes_only_once_home(self):
+        for dock_after, passed in ((40.0, True), (None, False)):
+            driver, roomba, clock = make()
+            roomba.dock_at = None if dock_after is None else clock.mono + dock_after
+            evidence = rd.validate(driver, "return", sleep=clock_sleep(clock))
+            reached = [c for c in evidence["checks"] if c["name"] == "reached home"][0]
+            self.assertEqual(reached["ok"], passed, dock_after)
+            self.assertEqual(evidence["passed"], passed)
+            self.assertEqual(roomba.sent(rd.OP_SEEK_DOCK), [[143]])
+            self.assertLessEqual(reached["detail"]["waitedSeconds"], rd.DOCK_SECONDS)
 
     def test_validation_reports_the_semantic_key(self):
         driver, _, _ = make()

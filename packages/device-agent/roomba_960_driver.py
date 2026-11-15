@@ -49,6 +49,7 @@ DEFAULT_PORT = "/dev/ttyACM0"
 OP_START = 128
 OP_SAFE = 131
 OP_LEDS = 139
+OP_MOTORS = 138  # sent only as all-off, to end a cleaning run's brushes and vacuum
 OP_SONG = 140
 OP_PLAY = 141
 OP_SEEK_DOCK = 143
@@ -68,6 +69,11 @@ SIGNED_PACKETS = {43, 44}
 MM_PER_TICK = 0.4446
 WHEELBASE_MM = 235.0
 MAX_WHEEL_MM_PER_S = 500  # the Open Interface limit
+# Seen on the 960: the first query after Start can go unanswered for a moment.
+WAKE_SECONDS = 2.0
+WAKE_POLL_SECONDS = 0.2
+# After a late reply, wait this long for its remaining bytes before the next query.
+RESYNC_SECONDS = 0.1
 # Rear floor sensors read about 2,100 over the floor and under 100 with that corner lifted.
 REAR_FLOOR_MIN = 500
 # One bounded step never travels further than this; larger encoder deltas are implausible.
@@ -176,17 +182,22 @@ class Roomba960Driver(DeviceDriver):
         Opened once and kept, because every Start wakes the Roomba with a beep.
     monotonic:
         Monotonic seconds, for reading ages.
+    sleep:
+        Waits, for waking the Roomba and letting a late reply drain.
     """
 
     def __init__(
         self,
         transport_factory: Callable[[], Any],
         monotonic: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._open = transport_factory
         self._monotonic = monotonic
+        self._sleep = sleep
         self._link = None  # type: Any
         self._driving = False  # Safe mode was entered for propulsion
+        self._resync = False  # a reply came late; its bytes may still arrive
 
     # ------------------------------------------------------------------ link
 
@@ -197,7 +208,18 @@ class Roomba960Driver(DeviceDriver):
             link.discard_input()
             link.write(bytes([OP_START]))
             self._link = link
+            self._await_wake(link)
         return self._link
+
+    def _await_wake(self, link: Any) -> None:
+        """Waits, up to WAKE_SECONDS, for the Roomba to answer a mode query after Start."""
+        for _ in range(int(WAKE_SECONDS / WAKE_POLL_SECONDS)):
+            link.discard_input()
+            link.write(bytes([OP_QUERY_LIST, 1, 35]))
+            if len(link.read(1, WAKE_POLL_SECONDS)) == 1:
+                return
+            self._sleep(WAKE_POLL_SECONDS)
+        self._resync = True  # still asleep; a late answer must not be misread
 
     def _drop_link(self) -> None:
         if self._link is not None:
@@ -210,6 +232,11 @@ class Roomba960Driver(DeviceDriver):
         expected = sum(PACKET_LENGTHS[p] for p in packets)
         try:
             link = self._connection()
+            if self._resync:
+                # The last reply was late: let its bytes land, then throw them away,
+                # so they can't be read as this query's answer.
+                self._sleep(RESYNC_SECONDS)
+                self._resync = False
             link.discard_input()
             link.write(bytes([OP_QUERY_LIST, len(packets)] + packets))
             reply = link.read(expected, timeout)
@@ -217,6 +244,7 @@ class Roomba960Driver(DeviceDriver):
             self._drop_link()
             return None
         if len(reply) != expected:
+            self._resync = True
             return None
         values = {}  # type: Dict[int, int]
         offset = 0
@@ -305,7 +333,13 @@ class Roomba960Driver(DeviceDriver):
 
     def perform_effect(self, effect: Dict[str, Any]) -> Dict[str, Any]:
         if effect["kind"] == EFFECT_STOP:
-            stopped = self._write(_drive_bytes(0, 0))
+            # Drive commands are ignored in Passive, which is where the Roomba's own
+            # cleaning or docking runs. Safe mode ends any such run; then zero wheels
+            # and switch the brushes and vacuum off. Verified on the 960 on 2026-11-15.
+            stopped = (self._write(bytes([OP_SAFE]))
+                       and self._write(_drive_bytes(0, 0))
+                       and self._write(bytes([OP_MOTORS, 0])))
+            self._driving = False
             return {"performed": stopped, "stopped": stopped}
         if effect["kind"] != EFFECT_PROPULSION:
             return {"performed": False, "error": "unknown effect"}
@@ -459,6 +493,8 @@ ARMED_MODES = ("stop", "step", "return", "alert", "all")
 # "all" runs every armed check in this order; only it can be saved as a passed validation.
 ALL_CHECKS = ("stop", "step", "alert", "return")
 STEP_MM, STEP_SPEED, STEP_SECONDS = 50.0, 50.0, 3.0
+# The return check waits this long for Seek Dock to reach the Home Base.
+DOCK_SECONDS, DOCK_POLL_SECONDS = 180.0, 1.0
 
 
 def validate(driver: Roomba960Driver, mode: str, policy: Optional[Dict[str, Any]] = None,
@@ -483,11 +519,13 @@ def validate(driver: Roomba960Driver, mode: str, policy: Optional[Dict[str, Any]
         guards = driver.read_guards(direction, {}, 0.05)
         check("%s guards" % direction, guards.get("available") and guards.get("valid"), guards)
 
-    try:
-        for one in (ALL_CHECKS if mode == "all" else (mode,)):
-            _armed_check(driver, one, check, sleep)
-    finally:
-        driver.perform_effect({"kind": EFFECT_STOP, "reason": "validation finished"})
+    if mode != "none":
+        # Sensors alone send nothing that moves or stops: a stop would end a cleaning run.
+        try:
+            for one in (ALL_CHECKS if mode == "all" else (mode,)):
+                _armed_check(driver, one, check, sleep)
+        finally:
+            driver.perform_effect({"kind": EFFECT_STOP, "reason": "validation finished"})
 
     evidence = {
         "deviceModelId": DEVICE_MODEL_ID,
@@ -533,6 +571,17 @@ def _armed_check(driver: Roomba960Driver, mode: str, check: Callable[[str, bool,
         response = driver.perform_effect({"kind": EFFECT_PROPULSION, "purpose": PURPOSE_RETURN,
                                           "direction": "self_return", "parameters": {}})
         check("return command", response.get("performed"), response)
+        # The return only counts once the Home Base confirms the Roomba is on it.
+        home = {}  # type: Dict[str, Any]
+        waited = 0.0
+        while response.get("performed") and waited < DOCK_SECONDS:
+            sleep(DOCK_POLL_SECONDS)
+            waited += DOCK_POLL_SECONDS
+            home = driver.read_home_contact({"method": "charging_sources_home_base"}, 0.5)
+            if home.get("valid") and home.get("atHome"):
+                break
+        check("reached home", bool(home.get("valid") and home.get("atHome")),
+              dict(home, waitedSeconds=waited))
     elif mode == "alert":
         response = driver.play_local_alert({"patternId": "missed_return_alert"}, ["sound", "lights"])
         check("local alert", response.get("played"), response)
