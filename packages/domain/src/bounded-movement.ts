@@ -1,22 +1,26 @@
 import { createHash } from "node:crypto";
+import {
+  type MovementReturnPolicy,
+  type RegistryValueDefinition,
+  ROOMBA_960_POLICY,
+} from "./movement-return-policy.js";
 
-type RegistryValueDefinition = Readonly<{
-  unit: string;
-  safeMinimum: number;
-  modelDefault: number;
-  modelCeiling: number;
+// --- Re-export so callers don't need a second import ---
+export type { RegistryValueDefinition };
+
+export type BoundedMovementRelation = Readonly<{
+  id: string;
+  kind: "lte"; // left value <= right value, both in BM policy
+  left: string; // key in BM policy .values
+  right: string; // key in BM policy .values
 }>;
 
-type DirectionalGuardRule = Readonly<{
-  direction: string;
-  requiredReadMethods: readonly string[];
-  responseTimeSetting: string;
-  freshnessSetting: string;
-  monitoringIntervalSetting: string;
-  classificationRule: Readonly<Record<string, unknown>>;
+export type DriverGeometry = Readonly<{
+  encoderMmPerTick: number;
+  wheelbaseMm: number;
 }>;
 
-type BoundedMovementPolicy = Readonly<{
+export type BoundedMovementPolicy = Readonly<{
   schemaVersion: 1;
   deviceModelId: string;
   registryRevision: string;
@@ -25,19 +29,12 @@ type BoundedMovementPolicy = Readonly<{
     turn: readonly string[];
   }>;
   values: Readonly<Record<string, RegistryValueDefinition>>;
-  relations: readonly Readonly<{
-    id: string;
-    valueNames: readonly string[];
-    expression: string;
-  }>[];
+  relations: readonly BoundedMovementRelation[];
   normalization: Readonly<{
     aggregateDistanceRule: string;
     plannedTimeRule: string;
   }>;
-  driverExecution: Readonly<{
-    geometryValues: readonly string[];
-  }>;
-  directionalGuards: Readonly<Record<string, DirectionalGuardRule>>;
+  driverGeometry: DriverGeometry;
   compatibleReturn: Readonly<{
     movementMethod: string;
     returnKind: "route_based" | "self_returning";
@@ -46,74 +43,130 @@ type BoundedMovementPolicy = Readonly<{
   }>;
 }>;
 
-export type PolicyValidationError = Readonly<{
-  field: string;
-  reason: string;
-}>;
-
+export type PolicyValidationError = Readonly<{ field: string; reason: string }>;
 export type PolicyValidationResult =
-  | { valid: true; errors: readonly [] }
+  | { valid: true }
   | { valid: false; errors: readonly PolicyValidationError[] };
+
+const ALLOWED_TOP_LEVEL_FIELDS = new Set([
+  "schemaVersion",
+  "deviceModelId",
+  "registryRevision",
+  "enabledDirections",
+  "values",
+  "relations",
+  "normalization",
+  "driverGeometry",
+  "compatibleReturn",
+]);
 
 export function validateBoundedMovementPolicy(
   policy: unknown,
+  returnPolicy: MovementReturnPolicy | null,
 ): PolicyValidationResult {
   const errors: PolicyValidationError[] = [];
 
-  if (typeof policy !== "object" || policy === null) {
-    return {
-      valid: false,
-      errors: [{ field: "policy", reason: "must be an object" }],
-    };
+  if (returnPolicy === null) {
+    errors.push({ field: "returnPolicy", reason: "return policy is required" });
+    return { valid: false, errors };
+  }
+
+  if (typeof policy !== "object" || policy === null || Array.isArray(policy)) {
+    errors.push({ field: "policy", reason: "must be a non-null object" });
+    return { valid: false, errors };
   }
 
   const p = policy as Record<string, unknown>;
 
+  // Check 2: schemaVersion
   if (p["schemaVersion"] !== 1) {
     errors.push({ field: "schemaVersion", reason: "must be exactly 1" });
   }
 
+  // Check 3: deviceModelId and registryRevision
   if (typeof p["deviceModelId"] !== "string" || p["deviceModelId"] === "") {
     errors.push({ field: "deviceModelId", reason: "must be a non-empty string" });
+  } else if (p["deviceModelId"] !== returnPolicy.deviceModelId) {
+    errors.push({
+      field: "deviceModelId",
+      reason: `must match return policy deviceModelId "${returnPolicy.deviceModelId}"`,
+    });
   }
 
   if (typeof p["registryRevision"] !== "string" || p["registryRevision"] === "") {
     errors.push({ field: "registryRevision", reason: "must be a non-empty string" });
   }
 
-  const enabledDirections = p["enabledDirections"];
-  if (typeof enabledDirections !== "object" || enabledDirections === null) {
+  // Check 4: enabledDirections
+  const enabledDirsRaw = p["enabledDirections"];
+  let straightDirs: string[] = [];
+  let turnDirs: string[] = [];
+
+  if (
+    typeof enabledDirsRaw !== "object" ||
+    enabledDirsRaw === null ||
+    Array.isArray(enabledDirsRaw)
+  ) {
     errors.push({ field: "enabledDirections", reason: "must be an object" });
   } else {
-    const ed = enabledDirections as Record<string, unknown>;
+    const ed = enabledDirsRaw as Record<string, unknown>;
+    const straight = ed["straight"];
     if (
-      !Array.isArray(ed["straight"]) ||
-      (ed["straight"] as unknown[]).length === 0 ||
-      (ed["straight"] as unknown[]).some((d) => typeof d !== "string" || d === "")
+      !Array.isArray(straight) ||
+      straight.length === 0 ||
+      straight.some((d) => typeof d !== "string" || d === "")
     ) {
-      errors.push({ field: "enabledDirections.straight", reason: "must be a non-empty array of non-empty strings" });
+      errors.push({
+        field: "enabledDirections.straight",
+        reason: "must be a non-empty array of non-empty strings",
+      });
+    } else {
+      straightDirs = straight as string[];
+      if (new Set(straightDirs).size !== straightDirs.length) {
+        errors.push({ field: "enabledDirections.straight", reason: "must not contain duplicates" });
+      }
     }
+    const turn = ed["turn"];
     if (
-      !Array.isArray(ed["turn"]) ||
-      (ed["turn"] as unknown[]).length === 0 ||
-      (ed["turn"] as unknown[]).some((d) => typeof d !== "string" || d === "")
+      !Array.isArray(turn) ||
+      turn.length === 0 ||
+      turn.some((d) => typeof d !== "string" || d === "")
     ) {
-      errors.push({ field: "enabledDirections.turn", reason: "must be a non-empty array of non-empty strings" });
+      errors.push({
+        field: "enabledDirections.turn",
+        reason: "must be a non-empty array of non-empty strings",
+      });
+    } else {
+      turnDirs = turn as string[];
+      if (new Set(turnDirs).size !== turnDirs.length) {
+        errors.push({ field: "enabledDirections.turn", reason: "must not contain duplicates" });
+      }
     }
   }
 
-  const values = p["values"];
-  if (typeof values !== "object" || values === null || Array.isArray(values)) {
-    errors.push({ field: "values", reason: "must be a non-empty record" });
-  } else {
-    const vals = values as Record<string, unknown>;
-    const valKeys = Object.keys(vals);
-    if (valKeys.length === 0) {
-      errors.push({ field: "values", reason: "must be a non-empty record" });
+  // Check 5: no unknown top-level fields
+  for (const key of Object.keys(p)) {
+    if (!ALLOWED_TOP_LEVEL_FIELDS.has(key)) {
+      errors.push({ field: key, reason: "unknown top-level field" });
     }
-    for (const key of valKeys) {
-      const val = vals[key];
-      if (typeof val !== "object" || val === null) {
+  }
+
+  // Check 6: values
+  const valuesRaw = p["values"];
+  let valuesObj: Record<string, unknown> = {};
+  const srhValueKeys = new Set(Object.keys(returnPolicy.values));
+
+  if (
+    typeof valuesRaw !== "object" ||
+    valuesRaw === null ||
+    Array.isArray(valuesRaw)
+  ) {
+    errors.push({ field: "values", reason: "must be an object" });
+  } else {
+    valuesObj = valuesRaw as Record<string, unknown>;
+    for (const key of Object.keys(valuesObj)) {
+      const val = valuesObj[key];
+      if (typeof val !== "object" || val === null || Array.isArray(val)) {
         errors.push({ field: `values.${key}`, reason: "must be an object" });
         continue;
       }
@@ -124,40 +177,49 @@ export function validateBoundedMovementPolicy(
       const min = v["safeMinimum"];
       const def = v["modelDefault"];
       const ceil = v["modelCeiling"];
-      if (typeof min !== "number" || !isFinite(min)) {
+      const minOk = typeof min === "number" && Number.isFinite(min);
+      const defOk = typeof def === "number" && Number.isFinite(def);
+      const ceilOk = typeof ceil === "number" && Number.isFinite(ceil);
+      if (!minOk) {
         errors.push({ field: `values.${key}.safeMinimum`, reason: "must be a finite number" });
       }
-      if (typeof def !== "number" || !isFinite(def)) {
+      if (!defOk) {
         errors.push({ field: `values.${key}.modelDefault`, reason: "must be a finite number" });
       }
-      if (typeof ceil !== "number" || !isFinite(ceil)) {
+      if (!ceilOk) {
         errors.push({ field: `values.${key}.modelCeiling`, reason: "must be a finite number" });
       }
-      if (
-        typeof min === "number" && isFinite(min) &&
-        typeof def === "number" && isFinite(def) &&
-        typeof ceil === "number" && isFinite(ceil)
-      ) {
-        if (min > def) {
+      if (minOk && defOk && ceilOk) {
+        if ((min as number) > (def as number)) {
           errors.push({ field: `values.${key}`, reason: "safeMinimum must be <= modelDefault" });
         }
-        if (def > ceil) {
+        if ((def as number) > (ceil as number)) {
           errors.push({ field: `values.${key}`, reason: "modelDefault must be <= modelCeiling" });
         }
+      }
+      if (v["ownerAdjustable"] !== true) {
+        errors.push({
+          field: `values.${key}.ownerAdjustable`,
+          reason: "must be true; all BM values must be owner-adjustable",
+        });
+      }
+      if (srhValueKeys.has(key)) {
+        errors.push({
+          field: `values.${key}`,
+          reason: `name collides with SRH return policy value "${key}"; SRH values must not be redefined in BM`,
+        });
       }
     }
   }
 
-  const relations = p["relations"];
-  if (!Array.isArray(relations)) {
+  // Check 7: relations
+  const relationsRaw = p["relations"];
+  if (!Array.isArray(relationsRaw)) {
     errors.push({ field: "relations", reason: "must be an array" });
   } else {
-    const vals = (typeof values === "object" && values !== null && !Array.isArray(values))
-      ? (values as Record<string, unknown>)
-      : {};
-    for (let i = 0; i < relations.length; i++) {
-      const rel = relations[i];
-      if (typeof rel !== "object" || rel === null) {
+    for (let i = 0; i < relationsRaw.length; i++) {
+      const rel = relationsRaw[i];
+      if (typeof rel !== "object" || rel === null || Array.isArray(rel)) {
         errors.push({ field: `relations[${i}]`, reason: "must be an object" });
         continue;
       }
@@ -165,231 +227,265 @@ export function validateBoundedMovementPolicy(
       if (typeof r["id"] !== "string" || r["id"] === "") {
         errors.push({ field: `relations[${i}].id`, reason: "must be a non-empty string" });
       }
-      if (
-        !Array.isArray(r["valueNames"]) ||
-        (r["valueNames"] as unknown[]).length === 0 ||
-        (r["valueNames"] as unknown[]).some((n) => typeof n !== "string")
-      ) {
-        errors.push({ field: `relations[${i}].valueNames`, reason: "must be a non-empty array of strings" });
-      } else {
-        for (const name of r["valueNames"] as string[]) {
-          if (!(name in vals)) {
-            errors.push({ field: `relations[${i}].valueNames`, reason: `references unknown value "${name}"` });
-          }
-        }
+      if (r["kind"] !== "lte") {
+        errors.push({ field: `relations[${i}].kind`, reason: 'must be "lte"' });
       }
-      if (typeof r["expression"] !== "string" || r["expression"] === "") {
-        errors.push({ field: `relations[${i}].expression`, reason: "must be a non-empty string" });
+      const leftKey = r["left"];
+      if (typeof leftKey !== "string" || leftKey === "") {
+        errors.push({ field: `relations[${i}].left`, reason: "must be a non-empty string" });
+      } else if (!(leftKey in valuesObj)) {
+        errors.push({ field: `relations[${i}].left`, reason: `references unknown value "${leftKey}"` });
+      }
+      const rightKey = r["right"];
+      if (typeof rightKey !== "string" || rightKey === "") {
+        errors.push({ field: `relations[${i}].right`, reason: "must be a non-empty string" });
+      } else if (!(rightKey in valuesObj)) {
+        errors.push({
+          field: `relations[${i}].right`,
+          reason: `references unknown value "${rightKey}"`,
+        });
       }
     }
   }
 
-  const normalization = p["normalization"];
-  if (typeof normalization !== "object" || normalization === null) {
+  // Check 8: normalization
+  const normRaw = p["normalization"];
+  if (typeof normRaw !== "object" || normRaw === null || Array.isArray(normRaw)) {
     errors.push({ field: "normalization", reason: "must be an object" });
   } else {
-    const n = normalization as Record<string, unknown>;
+    const n = normRaw as Record<string, unknown>;
     if (typeof n["aggregateDistanceRule"] !== "string" || n["aggregateDistanceRule"] === "") {
-      errors.push({ field: "normalization.aggregateDistanceRule", reason: "must be a non-empty string" });
+      errors.push({
+        field: "normalization.aggregateDistanceRule",
+        reason: "must be a non-empty string",
+      });
     }
     if (typeof n["plannedTimeRule"] !== "string" || n["plannedTimeRule"] === "") {
       errors.push({ field: "normalization.plannedTimeRule", reason: "must be a non-empty string" });
     }
   }
 
-  const driverExecution = p["driverExecution"];
-  if (typeof driverExecution !== "object" || driverExecution === null) {
-    errors.push({ field: "driverExecution", reason: "must be an object" });
+  // Check 9: driverGeometry
+  const dgRaw = p["driverGeometry"];
+  if (typeof dgRaw !== "object" || dgRaw === null || Array.isArray(dgRaw)) {
+    errors.push({ field: "driverGeometry", reason: "must be an object" });
   } else {
-    const de = driverExecution as Record<string, unknown>;
-    if (!Array.isArray(de["geometryValues"]) || (de["geometryValues"] as unknown[]).some((v) => typeof v !== "string")) {
-      errors.push({ field: "driverExecution.geometryValues", reason: "must be an array of strings" });
-    }
-  }
-
-  const allDirections: string[] = [];
-  if (typeof enabledDirections === "object" && enabledDirections !== null) {
-    const ed = enabledDirections as Record<string, unknown>;
-    if (Array.isArray(ed["straight"])) {
-      allDirections.push(...(ed["straight"] as string[]).filter((d) => typeof d === "string"));
-    }
-    if (Array.isArray(ed["turn"])) {
-      allDirections.push(...(ed["turn"] as string[]).filter((d) => typeof d === "string"));
-    }
-  }
-
-  const directionalGuards = p["directionalGuards"];
-  if (typeof directionalGuards !== "object" || directionalGuards === null) {
-    errors.push({ field: "directionalGuards", reason: "must be an object" });
-  } else {
-    const dg = directionalGuards as Record<string, unknown>;
-    const vals = (typeof values === "object" && values !== null && !Array.isArray(values))
-      ? (values as Record<string, unknown>)
-      : {};
-
-    for (const dir of allDirections) {
-      if (!(dir in dg)) {
-        errors.push({ field: `directionalGuards.${dir}`, reason: `missing guard rule for enabled direction "${dir}"` });
-      }
-    }
-
-    for (const dir of Object.keys(dg)) {
-      const rule = dg[dir];
-      if (typeof rule !== "object" || rule === null) {
-        errors.push({ field: `directionalGuards.${dir}`, reason: "must be an object" });
-        continue;
-      }
-      const r = rule as Record<string, unknown>;
-      if (
-        !Array.isArray(r["requiredReadMethods"]) ||
-        (r["requiredReadMethods"] as unknown[]).length === 0
-      ) {
-        errors.push({ field: `directionalGuards.${dir}.requiredReadMethods`, reason: "must be a non-empty array" });
-      }
-      for (const settingField of ["responseTimeSetting", "freshnessSetting", "monitoringIntervalSetting"] as const) {
-        const sv = r[settingField];
-        if (typeof sv !== "string" || sv === "") {
-          errors.push({ field: `directionalGuards.${dir}.${settingField}`, reason: "must be a non-empty string" });
-        } else if (!(sv in vals)) {
-          errors.push({ field: `directionalGuards.${dir}.${settingField}`, reason: `references unknown value "${sv}"` });
-        }
-      }
-      if (typeof r["classificationRule"] !== "object" || r["classificationRule"] === null) {
-        errors.push({ field: `directionalGuards.${dir}.classificationRule`, reason: "must be an object" });
-      }
-    }
-  }
-
-  const compatibleReturn = p["compatibleReturn"];
-  if (typeof compatibleReturn !== "object" || compatibleReturn === null) {
-    errors.push({ field: "compatibleReturn", reason: "must be an object" });
-  } else {
-    const cr = compatibleReturn as Record<string, unknown>;
-    if (typeof cr["movementMethod"] !== "string" || cr["movementMethod"] === "") {
-      errors.push({ field: "compatibleReturn.movementMethod", reason: "must be a non-empty string" });
-    }
-    if (cr["returnKind"] !== "route_based" && cr["returnKind"] !== "self_returning") {
-      errors.push({ field: "compatibleReturn.returnKind", reason: 'must be "route_based" or "self_returning"' });
+    const dg = dgRaw as Record<string, unknown>;
+    if (
+      typeof dg["encoderMmPerTick"] !== "number" ||
+      !Number.isFinite(dg["encoderMmPerTick"]) ||
+      dg["encoderMmPerTick"] <= 0
+    ) {
+      errors.push({
+        field: "driverGeometry.encoderMmPerTick",
+        reason: "must be a positive finite number",
+      });
     }
     if (
-      !Array.isArray(cr["requiredDriverMethods"]) ||
-      (cr["requiredDriverMethods"] as unknown[]).length === 0
+      typeof dg["wheelbaseMm"] !== "number" ||
+      !Number.isFinite(dg["wheelbaseMm"]) ||
+      dg["wheelbaseMm"] <= 0
     ) {
-      errors.push({ field: "compatibleReturn.requiredDriverMethods", reason: "must be a non-empty array" });
+      errors.push({
+        field: "driverGeometry.wheelbaseMm",
+        reason: "must be a positive finite number",
+      });
     }
-    if (typeof cr["requiredHomeEvidenceMethod"] !== "string" || cr["requiredHomeEvidenceMethod"] === "") {
-      errors.push({ field: "compatibleReturn.requiredHomeEvidenceMethod", reason: "must be a non-empty string" });
+  }
+
+  // Check 10: every enabled direction has a guard in returnPolicy.directionalGuards
+  // Straight directions use their own name; all turn directions use "forward"
+  for (const dir of straightDirs) {
+    if (!(dir in returnPolicy.directionalGuards)) {
+      errors.push({
+        field: "enabledDirections.straight",
+        reason: `no directional guard in return policy for direction "${dir}"`,
+      });
+    }
+  }
+  let reportedMissingForwardGuard = false;
+  for (const dir of turnDirs) {
+    if (!("forward" in returnPolicy.directionalGuards) && !reportedMissingForwardGuard) {
+      errors.push({
+        field: "enabledDirections.turn",
+        reason: `no "forward" directional guard in return policy (required for turn direction "${dir}")`,
+      });
+      reportedMissingForwardGuard = true;
+    }
+  }
+
+  // Check 11: compatibleReturn
+  const crRaw = p["compatibleReturn"];
+  if (typeof crRaw !== "object" || crRaw === null || Array.isArray(crRaw)) {
+    errors.push({ field: "compatibleReturn", reason: "must be an object" });
+  } else {
+    const cr = crRaw as Record<string, unknown>;
+    if (typeof cr["movementMethod"] !== "string" || cr["movementMethod"] === "") {
+      errors.push({
+        field: "compatibleReturn.movementMethod",
+        reason: "must be a non-empty string",
+      });
+    } else if (!returnPolicy.movementMethods.includes(cr["movementMethod"])) {
+      errors.push({
+        field: "compatibleReturn.movementMethod",
+        reason: `"${cr["movementMethod"]}" is not in return policy movementMethods`,
+      });
+    }
+    const returnKind = cr["returnKind"];
+    if (returnKind !== "route_based" && returnKind !== "self_returning") {
+      errors.push({
+        field: "compatibleReturn.returnKind",
+        reason: 'must be "route_based" or "self_returning"',
+      });
+    } else {
+      if (!returnPolicy.returnMethods.some((m) => m.kind === returnKind)) {
+        errors.push({
+          field: "compatibleReturn.returnKind",
+          reason: `"${returnKind}" does not match any return method in return policy`,
+        });
+      }
+    }
+    const rdm = cr["requiredDriverMethods"];
+    if (
+      !Array.isArray(rdm) ||
+      rdm.length === 0 ||
+      rdm.some((m) => typeof m !== "string" || m === "")
+    ) {
+      errors.push({
+        field: "compatibleReturn.requiredDriverMethods",
+        reason: "must be a non-empty array of non-empty strings",
+      });
+    }
+    if (
+      typeof cr["requiredHomeEvidenceMethod"] !== "string" ||
+      cr["requiredHomeEvidenceMethod"] === ""
+    ) {
+      errors.push({
+        field: "compatibleReturn.requiredHomeEvidenceMethod",
+        reason: "must be a non-empty string",
+      });
     }
   }
 
   if (errors.length > 0) {
     return { valid: false, errors };
   }
-  return { valid: true, errors: [] };
+  return { valid: true };
 }
 
-const FRONT_GUARD_RULE: DirectionalGuardRule = {
-  direction: "forward",
-  requiredReadMethods: [
-    "front_bumper",
-    "front_cliff_left",
-    "front_cliff_front_left",
-    "front_cliff_front_right",
-    "front_cliff_right",
-    "light_bumper",
-  ],
-  responseTimeSetting: "guard_reading_response_time",
-  freshnessSetting: "guard_freshness",
-  monitoringIntervalSetting: "moving_monitoring_interval",
-  classificationRule: { type: "front_bumper_or_cliff_or_light_bumper" },
-};
+// ---------------------------------------------------------------------------
+// ROOMBA_960_BOUNDED_MOVEMENT_POLICY
+// ---------------------------------------------------------------------------
 
 export const ROOMBA_960_BOUNDED_MOVEMENT_POLICY: BoundedMovementPolicy = {
   schemaVersion: 1,
   deviceModelId: "roomba-960",
-  registryRevision: "roomba-960-v1",
+  registryRevision: "roomba-960-bm-v1",
   enabledDirections: {
     straight: ["forward", "reverse"],
     turn: ["left", "right"],
   },
   values: {
-    // owner-adjustable movement values
-    forward_distance: { unit: "mm", safeMinimum: 50, modelDefault: 500, modelCeiling: 1000 },
-    reverse_distance: { unit: "mm", safeMinimum: 50, modelDefault: 200, modelCeiling: 300 },
-    turn_heading_change: { unit: "degrees", safeMinimum: 5, modelDefault: 180, modelCeiling: 180 },
-    speed: { unit: "mm/s", safeMinimum: 50, modelDefault: 150, modelCeiling: 150 },
-    step_count: { unit: "steps", safeMinimum: 1, modelDefault: 5, modelCeiling: 6 },
-    aggregate_distance: { unit: "mm", safeMinimum: 50, modelDefault: 2000, modelCeiling: 2000 },
-    planned_movement_time: { unit: "seconds", safeMinimum: 1, modelDefault: 30, modelCeiling: 30 },
-    // fixed values: safe return home shared values
-    battery_reading_response_time: { unit: "milliseconds", safeMinimum: 500, modelDefault: 500, modelCeiling: 500 },
-    battery_polling_interval: { unit: "seconds", safeMinimum: 10, modelDefault: 10, modelCeiling: 10 },
-    guard_reading_response_time: { unit: "milliseconds", safeMinimum: 50, modelDefault: 50, modelCeiling: 50 },
-    self_return_retry_count: { unit: "retries", safeMinimum: 3, modelDefault: 3, modelCeiling: 3 },
-    self_return_retry_interval: { unit: "seconds", safeMinimum: 30, modelDefault: 30, modelCeiling: 30 },
-    local_alert_repetition_cap: { unit: "repetitions", safeMinimum: 3, modelDefault: 3, modelCeiling: 3 },
-    local_alert_repetition_gap: { unit: "seconds", safeMinimum: 20, modelDefault: 20, modelCeiling: 20 },
-    guard_freshness: { unit: "milliseconds", safeMinimum: 100, modelDefault: 100, modelCeiling: 100 },
-    moving_monitoring_interval: { unit: "milliseconds", safeMinimum: 50, modelDefault: 50, modelCeiling: 50 },
-    // owner-adjustable return values (Safe Return Home owns these)
-    battery_floor: { unit: "percent", safeMinimum: 20, modelDefault: 30, modelCeiling: 80 },
-    idle_timeout: { unit: "seconds", safeMinimum: 10, modelDefault: 60, modelCeiling: 120 },
-    return_deadline: { unit: "seconds", safeMinimum: 60, modelDefault: 300, modelCeiling: 300 },
-    // timing rules as fixed values
-    sleep_unavailability_time: { unit: "seconds", safeMinimum: 300, modelDefault: 300, modelCeiling: 300 },
-    max_idle_detection_delay: { unit: "seconds", safeMinimum: 5, modelDefault: 5, modelCeiling: 5 },
-    max_return_start_delay: { unit: "seconds", safeMinimum: 5, modelDefault: 5, modelCeiling: 5 },
-    // driver geometry (verified values from docs/devices/roomba-960-usb-open-interface.md)
-    encoder_mm_per_tick: { unit: "mm/tick", safeMinimum: 0.4446, modelDefault: 0.4446, modelCeiling: 0.4446 },
-    wheelbase_mm: { unit: "mm", safeMinimum: 235, modelDefault: 235, modelCeiling: 235 },
+    forwardDistance: {
+      unit: "mm",
+      safeMinimum: 50,
+      modelDefault: 500,
+      modelCeiling: 1000,
+      ownerAdjustable: true,
+    },
+    reverseDistance: {
+      unit: "mm",
+      safeMinimum: 50,
+      modelDefault: 200,
+      modelCeiling: 300,
+      ownerAdjustable: true,
+    },
+    turnHeadingChange: {
+      unit: "degrees",
+      safeMinimum: 5,
+      modelDefault: 180,
+      modelCeiling: 180,
+      ownerAdjustable: true,
+    },
+    speed: {
+      unit: "mm/s",
+      safeMinimum: 50,
+      modelDefault: 150,
+      modelCeiling: 150,
+      ownerAdjustable: true,
+    },
+    stepCount: {
+      unit: "steps",
+      safeMinimum: 1,
+      modelDefault: 5,
+      modelCeiling: 6,
+      ownerAdjustable: true,
+    },
+    aggregateDistance: {
+      unit: "mm",
+      safeMinimum: 50,
+      modelDefault: 2000,
+      modelCeiling: 2000,
+      ownerAdjustable: true,
+    },
+    plannedMovementTime: {
+      unit: "seconds",
+      safeMinimum: 1,
+      modelDefault: 30,
+      modelCeiling: 30,
+      ownerAdjustable: true,
+    },
   },
   relations: [
     {
-      id: "speed_within_forward_ceiling",
-      valueNames: ["speed", "forward_distance"],
-      expression: "speed.value <= 150",
+      id: "forward_within_aggregate",
+      kind: "lte",
+      left: "forwardDistance",
+      right: "aggregateDistance",
     },
     {
-      id: "planned_time_within_ceiling",
-      valueNames: ["planned_movement_time", "step_count", "speed", "aggregate_distance"],
-      expression: "planned_movement_time.value <= planned_movement_time.modelCeiling",
+      id: "reverse_within_aggregate",
+      kind: "lte",
+      left: "reverseDistance",
+      right: "aggregateDistance",
     },
   ],
   normalization: {
     aggregateDistanceRule: "sum_of_linear_distance_contributions",
     plannedTimeRule: "sum_of_per_step_planned_times",
   },
-  driverExecution: {
-    geometryValues: ["encoder_mm_per_tick", "wheelbase_mm"],
-  },
-  directionalGuards: {
-    forward: { ...FRONT_GUARD_RULE, direction: "forward" },
-    reverse: {
-      direction: "reverse",
-      requiredReadMethods: ["rear_floor_left", "rear_floor_right"],
-      responseTimeSetting: "guard_reading_response_time",
-      freshnessSetting: "guard_freshness",
-      monitoringIntervalSetting: "moving_monitoring_interval",
-      classificationRule: { type: "rear_floor_presence" },
-    },
-    left: { ...FRONT_GUARD_RULE, direction: "left" },
-    right: { ...FRONT_GUARD_RULE, direction: "right" },
+  driverGeometry: {
+    encoderMmPerTick: 0.4446,
+    wheelbaseMm: 235,
   },
   compatibleReturn: {
-    movementMethod: "usb_open_interface",
+    movementMethod: "direct_drive",
     returnKind: "route_based",
-    requiredDriverMethods: ["straight_drive", "turn_drive", "wheel_encoders", "stop_effect"],
-    requiredHomeEvidenceMethod: "dock_sensor",
+    requiredDriverMethods: [
+      "straight_drive",
+      "turn_drive",
+      "wheel_encoders",
+      "stop_effect",
+    ],
+    requiredHomeEvidenceMethod: "charging_sources_home_base",
   },
-};
+} as const;
 
-// --- Task 1.2 ---
+const _bmValidation = validateBoundedMovementPolicy(
+  ROOMBA_960_BOUNDED_MOVEMENT_POLICY,
+  ROOMBA_960_POLICY,
+);
+if (!_bmValidation.valid) {
+  throw new Error(
+    `ROOMBA_960_BOUNDED_MOVEMENT_POLICY failed validation: ${JSON.stringify(_bmValidation.errors)}`,
+  );
+}
 
-export type OwnerSettingValue = Readonly<{
-  value: number;
-  unit: string;
-}>;
+// ---------------------------------------------------------------------------
+// Owner settings
+// ---------------------------------------------------------------------------
 
+export type OwnerSettingValue = Readonly<{ value: number; unit: string }>;
 export type OwnerSelections = Readonly<Record<string, OwnerSettingValue | undefined>>;
 
 export type ResolvedMovementSettings = Readonly<{
@@ -414,7 +510,7 @@ export type SettingRejection = Readonly<{
   reason: string;
   permittedRange: Readonly<{ min: number; max: number; unit: string }>;
   modelDefault: number;
-  activeValue: number;
+  activeValue: number; // from lastAccepted or modelDefault
   suppliedUnit: string | null;
   requiredUnit: string;
   violatedRelations: readonly string[];
@@ -424,15 +520,113 @@ export type SettingsResolutionResult =
   | { accepted: true; settings: ResolvedMovementSettings }
   | { accepted: false; rejections: readonly SettingRejection[] };
 
+// Persistence of ResolvedMovementSettings and Durable Owner Enablement is in task 3.1 (packages/postgres).
+
 export function resolveMovementSettings(
   policy: BoundedMovementPolicy,
   ownerSelections: OwnerSelections,
   lastAccepted: ResolvedMovementSettings | null,
 ): SettingsResolutionResult {
+  const names = Object.keys(policy.values);
+  const invalidNames = new Set<string>();
+  const candidateActiveValues: Record<string, number> = {};
+  const candidateSources: Record<string, "owner" | "default"> = {};
+  const perNameViolatedRelations: Record<string, string[]> = {};
+
+  for (const name of names) {
+    perNameViolatedRelations[name] = [];
+  }
+
+  // Step 1: determine validity and candidate values
+  for (const name of names) {
+    const def = policy.values[name];
+    if (def === undefined) continue;
+    const selection = ownerSelections[name];
+
+    if (selection !== undefined) {
+      const { value, unit } = selection;
+      const valueOk = typeof value === "number" && Number.isFinite(value);
+      const unitOk = unit === def.unit;
+      const rangeOk = valueOk && value >= def.safeMinimum && value <= def.modelCeiling;
+
+      if (!valueOk || !unitOk || !rangeOk) {
+        invalidNames.add(name);
+        candidateActiveValues[name] = def.modelDefault;
+        candidateSources[name] = "default";
+      } else {
+        candidateActiveValues[name] = value;
+        candidateSources[name] = "owner";
+      }
+    } else {
+      candidateActiveValues[name] = def.modelDefault;
+      candidateSources[name] = "default";
+    }
+  }
+
+  // Step 3: evaluate relations against candidate resolved map
+  for (const rel of policy.relations) {
+    if (rel.kind === "lte") {
+      const leftVal = candidateActiveValues[rel.left];
+      const rightVal = candidateActiveValues[rel.right];
+      if (leftVal !== undefined && rightVal !== undefined && leftVal > rightVal) {
+        const leftList = perNameViolatedRelations[rel.left];
+        const rightList = perNameViolatedRelations[rel.right];
+        if (leftList !== undefined) leftList.push(rel.id);
+        if (rightList !== undefined) rightList.push(rel.id);
+      }
+    }
+  }
+
+  // Step 4: build rejections
   const rejections: SettingRejection[] = [];
-  const resolved: Record<
+
+  for (const name of names) {
+    const def = policy.values[name];
+    if (def === undefined) continue;
+    const isInvalid = invalidNames.has(name);
+    const violatedRelations = perNameViolatedRelations[name] ?? [];
+
+    if (!isInvalid && violatedRelations.length === 0) continue;
+
+    const selection = ownerSelections[name];
+    const activeValue =
+      lastAccepted?.settings[name]?.activeValue ?? def.modelDefault;
+    const suppliedUnit = selection !== undefined ? selection.unit : null;
+
+    let reason: string;
+    if (isInvalid && selection !== undefined) {
+      const { value, unit } = selection;
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        reason = "value must be a finite number";
+      } else if (unit !== def.unit) {
+        reason = `unit must be "${def.unit}"`;
+      } else {
+        reason = `value ${value} is outside permitted range [${def.safeMinimum}, ${def.modelCeiling}]`;
+      }
+    } else {
+      reason = `violates relation constraint(s): ${violatedRelations.join(", ")}`;
+    }
+
+    rejections.push({
+      name,
+      reason,
+      permittedRange: { min: def.safeMinimum, max: def.modelCeiling, unit: def.unit },
+      modelDefault: def.modelDefault,
+      activeValue,
+      suppliedUnit,
+      requiredUnit: def.unit,
+      violatedRelations,
+    });
+  }
+
+  if (rejections.length > 0) {
+    return { accepted: false, rejections };
+  }
+
+  // Step 6: build accepted settings
+  const resolvedSettings: Record<
     string,
-    {
+    Readonly<{
       name: string;
       unit: string;
       safeMinimum: number;
@@ -440,140 +634,100 @@ export function resolveMovementSettings(
       modelCeiling: number;
       activeValue: number;
       source: "owner" | "default";
-    }
+    }>
   > = {};
 
-  for (const name of Object.keys(policy.values)) {
+  for (const name of names) {
     const def = policy.values[name];
     if (def === undefined) continue;
-    const selection = ownerSelections[name];
-
-    if (selection !== undefined) {
-      const { value, unit } = selection;
-
-      if (typeof value !== "number" || !isFinite(value)) {
-        const activeValue =
-          lastAccepted?.settings[name]?.activeValue ?? def.modelDefault;
-        rejections.push({
-          name,
-          reason: "value must be a finite number",
-          permittedRange: { min: def.safeMinimum, max: def.modelCeiling, unit: def.unit },
-          modelDefault: def.modelDefault,
-          activeValue,
-          suppliedUnit: unit ?? null,
-          requiredUnit: def.unit,
-          violatedRelations: [],
-        });
-        continue;
-      }
-
-      if (unit !== def.unit) {
-        const activeValue =
-          lastAccepted?.settings[name]?.activeValue ?? def.modelDefault;
-        rejections.push({
-          name,
-          reason: `unit must be "${def.unit}"`,
-          permittedRange: { min: def.safeMinimum, max: def.modelCeiling, unit: def.unit },
-          modelDefault: def.modelDefault,
-          activeValue,
-          suppliedUnit: unit,
-          requiredUnit: def.unit,
-          violatedRelations: [],
-        });
-        continue;
-      }
-
-      if (value < def.safeMinimum || value > def.modelCeiling) {
-        const activeValue =
-          lastAccepted?.settings[name]?.activeValue ?? def.modelDefault;
-        rejections.push({
-          name,
-          reason: `value ${value} is outside permitted range [${def.safeMinimum}, ${def.modelCeiling}]`,
-          permittedRange: { min: def.safeMinimum, max: def.modelCeiling, unit: def.unit },
-          modelDefault: def.modelDefault,
-          activeValue,
-          suppliedUnit: unit,
-          requiredUnit: def.unit,
-          violatedRelations: [],
-        });
-        continue;
-      }
-
-      // Check violated relations for this value name
-      const violatedRelations = policy.relations
-        .filter((rel) => rel.valueNames.includes(name))
-        .map((rel) => rel.id);
-
-      resolved[name] = {
-        name,
-        unit: def.unit,
-        safeMinimum: def.safeMinimum,
-        modelDefault: def.modelDefault,
-        modelCeiling: def.modelCeiling,
-        activeValue: value,
-        source: "owner",
-      };
-
-      // Store violated relations for reference but don't reject on them yet
-      // (relation expression evaluation is deferred; we validate value names exist)
-      void violatedRelations;
-    } else {
-      resolved[name] = {
-        name,
-        unit: def.unit,
-        safeMinimum: def.safeMinimum,
-        modelDefault: def.modelDefault,
-        modelCeiling: def.modelCeiling,
-        activeValue: def.modelDefault,
-        source: "default",
-      };
-    }
+    const activeValue = candidateActiveValues[name];
+    const source = candidateSources[name];
+    if (activeValue === undefined || source === undefined) continue;
+    resolvedSettings[name] = {
+      name,
+      unit: def.unit,
+      safeMinimum: def.safeMinimum,
+      modelDefault: def.modelDefault,
+      modelCeiling: def.modelCeiling,
+      activeValue,
+      source,
+    };
   }
 
-  // Validate that every valueNames in each relation references an existing key
-  for (const rel of policy.relations) {
-    for (const valueName of rel.valueNames) {
-      if (!(valueName in policy.values)) {
-        // This would be caught by policy validation; skip silently here
-      }
-    }
-  }
-
-  if (rejections.length > 0) {
-    return { accepted: false, rejections };
-  }
-
-  return { accepted: true, settings: { settings: resolved } };
+  return { accepted: true, settings: { settings: resolvedSettings } };
 }
 
-export type MovementValidationInput = Readonly<{
-  deviceModelId: string;
-  registryRevision: string;
-  driverRevision: string;
+// ---------------------------------------------------------------------------
+// Movement Validation key
+// ---------------------------------------------------------------------------
+
+export type MovementValidationKeyInput = Readonly<{
+  boundedPolicy: BoundedMovementPolicy;
+  returnPolicy: MovementReturnPolicy;
+  driverManifest: Readonly<Record<string, unknown>>;
   compatibleReturnCapabilityId: string;
 }>;
 
-export function computeMovementValidationKey(
-  input: MovementValidationInput,
-): string {
-  const sorted = {
-    compatibleReturnCapabilityId: input.compatibleReturnCapabilityId,
-    deviceModelId: input.deviceModelId,
-    driverRevision: input.driverRevision,
-    registryRevision: input.registryRevision,
-  };
-  const payload = Object.entries(sorted)
-    .map(([k, v]) => `${k}=${v}`)
-    .join("|");
-  return createHash("sha256").update(payload, "utf8").digest("hex");
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_k, v: unknown) => {
+    if (v !== null && typeof v === "object" && !Array.isArray(v)) {
+      const obj = v as Record<string, unknown>;
+      return Object.fromEntries(
+        Object.keys(obj)
+          .sort()
+          .map((k) => [k, obj[k]]),
+      );
+    }
+    return v;
+  });
 }
+
+export function computeMovementValidationKey(
+  input: MovementValidationKeyInput,
+): string {
+  const { boundedPolicy, returnPolicy, driverManifest, compatibleReturnCapabilityId } = input;
+
+  // Build directional guard entries: straight uses named direction, turn uses "forward"
+  const guardEntries: Record<string, unknown> = {};
+  for (const dir of boundedPolicy.enabledDirections.straight) {
+    guardEntries[dir] = returnPolicy.directionalGuards[dir];
+  }
+  for (const dir of boundedPolicy.enabledDirections.turn) {
+    guardEntries[dir] = returnPolicy.directionalGuards["forward"];
+  }
+
+  const payload = {
+    deviceModelId: boundedPolicy.deviceModelId,
+    values: boundedPolicy.values,
+    relations: boundedPolicy.relations,
+    normalization: boundedPolicy.normalization,
+    driverGeometry: boundedPolicy.driverGeometry,
+    enabledDirections: boundedPolicy.enabledDirections,
+    compatibleReturn: boundedPolicy.compatibleReturn,
+    directionalGuards: guardEntries,
+    guardTimingValues: {
+      guardReadingResponseTime: returnPolicy.values["guardReadingResponseTime"],
+      guardFreshness: returnPolicy.values["guardFreshness"],
+      movingGuardMonitoringInterval: returnPolicy.values["movingGuardMonitoringInterval"],
+    },
+    driverManifest,
+    compatibleReturnCapabilityId,
+  };
+
+  return createHash("sha256").update(stableJson(payload)).digest("hex");
+}
+
+// ---------------------------------------------------------------------------
+// Capability readiness
+// ---------------------------------------------------------------------------
 
 export type CapabilityReadinessInput = Readonly<{
   policy: BoundedMovementPolicy | null;
-  policyValidation: PolicyValidationResult | null;
+  policyValid: boolean;
   driverRevision: string | null;
   compatibleReturnCapabilityId: string | null;
-  movementValidationKey: string | null;
+  currentValidationKey: string | null; // computed from current policy/driver/return
+  passedValidationKey: string | null; // the key stored with the passed validation result
   movementValidationPassed: boolean;
   activeSettings: ResolvedMovementSettings | null;
   durableOwnerEnabled: boolean;
@@ -591,11 +745,7 @@ export function checkCapabilityReadiness(
 ): CapabilityReadinessResult {
   const failures: string[] = [];
 
-  if (
-    input.policy === null ||
-    input.policyValidation === null ||
-    !input.policyValidation.valid
-  ) {
+  if (!input.policyValid || input.policy === null) {
     failures.push("No valid registry entry for this Device Model");
   }
 
@@ -607,12 +757,19 @@ export function checkCapabilityReadiness(
     failures.push("No Compatible Return Capability");
   }
 
-  if (input.movementValidationKey === null) {
-    failures.push("Movement Validation not configured");
+  if (input.currentValidationKey === null) {
+    failures.push("Movement Validation key not computed");
   }
 
   if (!input.movementValidationPassed) {
-    failures.push("Movement Validation required");
+    failures.push("Movement Validation has not passed");
+  }
+
+  if (
+    input.passedValidationKey === null ||
+    input.passedValidationKey !== input.currentValidationKey
+  ) {
+    failures.push("Movement Validation result is for a different policy version");
   }
 
   if (input.activeSettings === null) {
@@ -624,7 +781,7 @@ export function checkCapabilityReadiness(
   }
 
   if (input.mateBodyId === null) {
-    failures.push("No embodied Mate for this Body");
+    failures.push("No Mate is embodied by this Body");
   }
 
   if (input.mateBodyId !== null && input.mateBodyId !== input.targetBodyId) {
