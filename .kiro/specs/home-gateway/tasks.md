@@ -53,22 +53,22 @@ Tasks 1 to 5 can be built and tested without the camera. Task 6 needs a migratio
   - [x] 3.5 Tests.
     - _Requirements: 1.3, 3.2, 3.3, 9.5, 9.8_
 
-- [ ] 4. Gateway program and installer
-  - [ ] 4.1 `packages/gateway/animates_gateway.py`:
+- [x] 4. Gateway program and installer
+  - [x] 4.1 `packages/gateway/animates_gateway.py`:
     - `pair`, `run`, `login` (asking the declared fields), `settings`, `status` and `update`.
     - `~/.animates-gateway/` with mode `0600` files, `SECRETS` and `redact()`.
     - The device list loop, login cleanup, and the outbox.
     - The driver contract, the feature-to-capability mapping before sending, and the unknown-protocol check.
     - _Requirements: 2.3, 2.5, 4.1-4.5, 5.4, 8.1, 8.2, 9.6, 9.7, 9.9_
-  - [ ] 4.2 `gateway-install.sh`: pair, log in from `/dev/tty`, then a LaunchAgent on macOS or a systemd unit on Linux.
+  - [x] 4.2 `gateway-install.sh`: pair, log in from `/dev/tty`, then a LaunchAgent on macOS or a systemd unit on Linux.
     - _Requirements: 2.2, 2.5_
-  - [ ] 4.3 The `rtsp-onvif` driver, dealing only in its own feature names:
+  - [x] 4.3 The `rtsp-onvif` driver, dealing only in its own feature names:
     - Stills, and the frame and motion checks, with no movement code.
     - The motion listener and `Episodes`.
     - Routine_Stills.
     - The ffmpeg-missing check.
     - _Requirements: 2.7, 4.6, 5.1, 5.2, 6.1-6.6, 7.1-7.4, 8.3_
-  - [ ] 4.4 `test_animates_gateway.py` and `npm run test:gateway`, including the mapped capability names and declared-field login.
+  - [x] 4.4 `test_animates_gateway.py` and `npm run test:gateway`, including the mapped capability names and declared-field login.
     - _Requirements: 4.1, 4.3, 4.5, 6.2, 6.3, 7.3, 9.6_
 
 - [ ] 5. Checkpoint: build, lint and test

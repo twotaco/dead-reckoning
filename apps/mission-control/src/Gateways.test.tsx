@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   gatewayBody, GatewayMapping, GatewaysPanel, gatewayLoginCommand, GATEWAY_UPDATE_COMMAND, reachedByGateway, ReachedThrough,
@@ -116,8 +116,14 @@ describe("the card for a device behind a gateway", () => {
   });
 
   it("says when it was last reachable, from its checks", () => {
-    expect(setup([device({ gateway: link(), found: checked(true) })])).toMatch(/Last reachable \d+ min ago\./u);
-    expect(setup([device({ gateway: link(), found: checked(false) })])).toMatch(/Not reachable when last checked/u);
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    try {
+      expect(setup([device({ gateway: link(), found: checked(true) })])).toMatch(/Last reachable \d+ min ago\./u);
+      expect(setup([device({ gateway: link(), found: checked(false) })])).toMatch(/Not reachable when last checked/u);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("says the gateway needs updating, with the update command, only when told so", () => {
