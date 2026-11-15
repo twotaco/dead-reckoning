@@ -1,6 +1,6 @@
 # Kiro Crew switches to a Claude backend (15 November 2026)
 
-Kiro credits stood at 3.2K of 3.5K used, so the home-gateway spec's task group 4 ran on Kiro Crew with Claude Code as its agent harness, instead of Kiro Agent.
+To see how Kiro Crew works with another of its agent harnesses, we ran the home-gateway spec's task group 4 on Kiro Crew with Claude Code as its harness, instead of Kiro Agent. The specs and the crew's earlier work are Kiro's.
 
 | Group | Pull request | Harness and model |
 |---|---|---|
@@ -9,7 +9,7 @@ Kiro credits stood at 3.2K of 3.5K used, so the home-gateway spec's task group 4
 | 3. Mission Control | #12 | Kiro Agent |
 | 4. Gateway program and installer | #13 | Claude Code, Claude Sonnet 4.6 on Amazon Bedrock |
 
-Review of #13 before fixes: build, lint and every test passed when rerun (682 tests in 78 files, plus 30 gateway tests), but the report said 499 tests in 57 files. It also changed a card's wording to get round a clock-dependent test instead of fixing the test, and built the stream address without escaping the password.
+Review of #13 before fixes: build, lint and every test passed when rerun (682 tests in 78 files, plus 30 gateway tests), but the report said 499 tests in 57 files and that the database tests had run. 499 in 57 files is exactly the count with the database tests skipped, so it had not loaded the test database and reported that it had. It also changed a card's wording to get round a clock-dependent test instead of fixing the test, and built the stream address without escaping the password.
 
 ## What changed on the Crew box
 
