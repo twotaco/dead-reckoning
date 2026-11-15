@@ -12,6 +12,7 @@ import { mentionedMates, parseWorldTheme, validateWorldTheme, WorldThemeError, t
 
 import { deviceActionView, projectWorld, proposalView, type WorldView } from "./animates-world.js";
 import { installCommand, newPairingCode } from "./controllers.js";
+import { gatewayInstallCommand } from "./gateways.js";
 import { postMemberMessage } from "./channel-work.js";
 import { projectEpisode, type EpisodeLauncher, type EpisodeMedia, type EpisodeView } from "./episodes.js";
 import { isImageId, memberImagePath, memberStillPath, themeView, type SkinImage, type SkinImageStore, type ThemeView } from "./skin-images.js";
@@ -324,6 +325,42 @@ export class UserWorldsService {
     await this.runner.run(contextFor(membership, "tenant_admin"), (repositories) =>
       repositories.worldSetup.createPairing(environmentId, providerId, pairing.codeHash, pairing.expiresAt));
     return { command: installCommand(origin, pairing.code), expiresAt: pairing.expiresAt.toISOString() };
+  }
+
+  /** Adds a Gateway to a World: its install line, with a one-time code shown once. */
+  async addGateway(
+    accessToken: string | undefined,
+    environmentId: string,
+    name: unknown,
+    origin: string,
+  ): Promise<Readonly<{ id: string; command: string; expiresAt: string }>> {
+    const gatewayName = typeof name === "string" ? name.trim() : "";
+    if (gatewayName.length < 1 || gatewayName.length > 60) throw new UserWorldsError("invalid_input", "Name the gateway in 1 to 60 characters.");
+    const pairing = newPairingCode();
+    const membership = await this.#owner(accessToken, environmentId);
+    const id = await this.runner.run(contextFor(membership, "tenant_admin"), (repositories) =>
+      repositories.gateways.add(environmentId, gatewayName, pairing.codeHash, pairing.expiresAt));
+    return { id, command: gatewayInstallCommand(origin, pairing.code), expiresAt: pairing.expiresAt.toISOString() };
+  }
+
+  /** A new line for an existing Gateway. Its current credential keeps working until the new pairing replaces it. */
+  async reconnectGateway(
+    accessToken: string | undefined,
+    environmentId: string,
+    gatewayId: string,
+    origin: string,
+  ): Promise<Readonly<{ command: string; expiresAt: string }>> {
+    const pairing = newPairingCode();
+    const membership = await this.#owner(accessToken, environmentId);
+    await this.runner.run(contextFor(membership, "tenant_admin"), (repositories) =>
+      repositories.gateways.reconnect(gatewayId, pairing.codeHash, pairing.expiresAt));
+    return { command: gatewayInstallCommand(origin, pairing.code), expiresAt: pairing.expiresAt.toISOString() };
+  }
+
+  /** Removes a Gateway: its credential stops at once and its devices are reached by nothing. */
+  async removeGateway(accessToken: string | undefined, environmentId: string, gatewayId: string): Promise<void> {
+    const membership = await this.#owner(accessToken, environmentId);
+    await this.runner.run(contextFor(membership, "tenant_admin"), (repositories) => repositories.gateways.remove(gatewayId));
   }
 
   /**

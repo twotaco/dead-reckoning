@@ -29,6 +29,7 @@ import type { WorldService } from "./animates-world.js";
 import { UserWorldsError, type UserWorldsService } from "./user-worlds.js";
 import { AgentAccessError, type AgentAccessManagement } from "./agent-access.js";
 import { ControllerError, MAX_STILL_BYTES, type ControllerService } from "./controllers.js";
+import type { GatewayService } from "./gateways.js";
 import { episodeDate } from "./episodes.js";
 import { isImageId, type SkinImage } from "./skin-images.js";
 import { WorldThemeError } from "@dead-reckoning/application";
@@ -92,6 +93,10 @@ export type CreateApiOptions = Readonly<{
   gatewayInvestigations?: GatewayInvestigationBoundary;
   /** Boards paired to devices: pairing, recognition rules, and inventories. */
   controllers?: ControllerService;
+  /** Gateways paired to a World: pairing, their devices, and what they report for them. */
+  gateways?: GatewayService;
+  /** The gateway program and its installer, served to a computer at home. */
+  gatewayProgram?: Readonly<{ installer: string; program: string }>;
   /** The device agent and its installer, served to boards. */
   deviceAgent?: Readonly<{ installer: string; agent: string }>;
   /** This site's public origin, for the line an owner pastes on a board; otherwise from the request. */
@@ -191,6 +196,7 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
     registerAgentAccessRoutes(api, options.agentAccess, options.publicOrigin);
   }
   registerControllerRoutes(api, options);
+  registerGatewayRoutes(api, options);
 
   api.post<{ Body: SubmitObservationInput }>(
     "/api/observations",
@@ -531,6 +537,25 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
     )),
   );
 
+  // A World's Gateways: add one (its install line is shown once), get a new line, or remove it.
+  api.post<{ Params: WorldParams; Body: Record<string, unknown> }>(
+    "/api/worlds/:environmentId/gateways",
+    (request, reply) => send(reply, async () => reply.code(201).send(await users.addGateway(
+      bearerToken(request), request.params.environmentId, request.body?.name, publicOrigin ?? requestOrigin(request)))),
+  );
+  api.post<{ Params: WorldParams & { gatewayId: string } }>(
+    "/api/worlds/:environmentId/gateways/:gatewayId/connect",
+    (request, reply) => send(reply, () => users.reconnectGateway(
+      bearerToken(request), request.params.environmentId, request.params.gatewayId, publicOrigin ?? requestOrigin(request))),
+  );
+  api.delete<{ Params: WorldParams & { gatewayId: string } }>(
+    "/api/worlds/:environmentId/gateways/:gatewayId",
+    (request, reply) => send(reply, async () => {
+      await users.removeGateway(bearerToken(request), request.params.environmentId, request.params.gatewayId);
+      return { status: "ok" };
+    }),
+  );
+
   // An owner or operator approves or declines a Mate's proposed action in the Channel.
   api.post<{ Params: WorldParams & { actionId: string }; Body: Record<string, unknown> }>(
     "/api/worlds/:environmentId/actions/:actionId/decision",
@@ -677,6 +702,63 @@ function registerControllerRoutes(api: FastifyInstance, options: CreateApiOption
     }));
 }
 
+/**
+ * What a paired Gateway talks to, beside the controller routes. A device route
+ * names one device, and the service refuses it unless the device is assigned
+ * to the Gateway that sent the request. Nothing here claims or runs an action.
+ */
+function registerGatewayRoutes(api: FastifyInstance, options: CreateApiOptions): void {
+  const { gateways, gatewayProgram } = options;
+  if (gatewayProgram !== undefined) {
+    api.get("/gateway", async (request, reply) => reply
+      .type("text/x-shellscript; charset=utf-8")
+      .header("cache-control", "no-store")
+      .send(gatewayProgram.installer.replaceAll("__ANIMATES_ORIGIN__", options.publicOrigin ?? requestOrigin(request))));
+    api.get("/api/gateway/gateway.py", async (_request, reply) => reply
+      .type("text/x-python; charset=utf-8")
+      .header("cache-control", "no-store")
+      .send(gatewayProgram.program));
+  }
+  if (gateways === undefined) return;
+  const send = async (reply: FastifyReply, work: () => Promise<unknown>) => {
+    try {
+      return await work();
+    } catch (error) {
+      if (error instanceof ControllerError) {
+        return reply.code(error.code === "unauthenticated" ? 401 : 400).send({ status: "error", message: error.message });
+      }
+      api.log.error(error);
+      return reply.code(503).send({ status: "error", message: "Animates is temporarily unavailable." });
+    }
+  };
+  type DeviceParams = { Params: { deviceId: string } };
+  api.post<{ Body: Record<string, unknown> }>("/api/gateway/pair", (request, reply) =>
+    send(reply, () => gateways.pair(request.body ?? {})));
+  api.get<{ Querystring: { speaks?: string } }>("/api/gateway/devices", (request, reply) =>
+    send(reply, async () => ({ devices: await gateways.devices(bearerToken(request), request.query.speaks) })));
+  api.post<DeviceParams>("/api/gateway/devices/:deviceId/checks", (request, reply) =>
+    send(reply, async () => {
+      await gateways.checks(bearerToken(request), request.params.deviceId, request.body);
+      return { status: "ok" };
+    }));
+  api.post<DeviceParams>("/api/gateway/devices/:deviceId/observations", (request, reply) =>
+    send(reply, async () => {
+      const result = await gateways.observe(bearerToken(request), request.params.deviceId, request.body);
+      if (result.disposition === "created" && options.missionControl?.acceptGenuineObservation !== undefined) {
+        await options.missionControl.acceptGenuineObservation(result.observation, "authenticated");
+      }
+      reply.code(result.disposition === "created" ? 201 : 200);
+      return { status: "ok", observationId: result.observation.id, disposition: result.disposition };
+    }));
+  api.register(async (stills) => {
+    stills.addContentTypeParser("image/jpeg", { parseAs: "buffer", bodyLimit: MAX_STILL_BYTES },
+      (_request, body, done) => { done(null, body); });
+    stills.post<DeviceParams & { Body: Buffer }>("/api/gateway/devices/:deviceId/stills", { bodyLimit: MAX_STILL_BYTES }, (request, reply) =>
+      send(reply, async () => ({ mediaId: await gateways.addStill(bearerToken(request), request.params.deviceId,
+        Buffer.isBuffer(request.body) ? new Uint8Array(request.body) : new Uint8Array()) })));
+  });
+}
+
 /** The origin the browser used, behind the load balancer. */
 function requestOrigin(request: FastifyRequest): string {
   const forwarded = request.headers["x-forwarded-proto"];
@@ -690,6 +772,8 @@ function deviceInput(body: Record<string, unknown> | undefined) {
     model: stringField(body?.model),
     parts: Array.isArray(body?.parts) ? body.parts.map(stringField).filter(Boolean) : [],
     placement: stringField(body?.placement),
+    // Omitted leaves it as it is; null or an empty string is none.
+    ...(body !== undefined && "gatewayId" in body ? { gatewayId: stringField(body.gatewayId) || null } : {}),
   };
 }
 

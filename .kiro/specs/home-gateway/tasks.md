@@ -29,16 +29,16 @@ Tasks 1 to 5 can be built and tested without the camera. Task 6 needs a migratio
     - The registry check refuses each bad way to connect, and accepts the camera's.
     - _Requirements: 1.4, 1.7, 2.4, 2.6, 3.4, 9.4_
 
-- [ ] 2. Gateway API
-  - [ ] 2.1 The owner routes to add, reconnect and remove a Gateway, and `gatewayId` in device setup.
+- [x] 2. Gateway API
+  - [x] 2.1 The owner routes to add, reconnect and remove a Gateway, and `gatewayId` in device setup.
     - _Requirements: 2.1, 2.6, 3.1_
-  - [ ] 2.2 The gateway routes:
+  - [x] 2.2 The gateway routes:
     - `/gateway` and `/api/gateway/gateway.py`.
     - `pair`, recording the protocols the Gateway speaks.
     - `devices`, merging each device's protocol definition with its model's defaults and feature map.
     - The per-device `checks`, `observations` and `stills`, run through the existing controller handlers in the Gateway's device scope.
     - _Requirements: 2.2, 2.3, 3.5, 5.1, 5.4, 9.6, 9.7_
-  - [ ] 2.3 API tests, including that the device list carries no login fields and merges defaults.
+  - [x] 2.3 API tests, including that the device list carries no login fields and merges defaults.
     - _Requirements: 3.5, 4.3, 9.3_
 
 - [ ] 3. Mission Control
