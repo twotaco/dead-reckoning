@@ -1,0 +1,471 @@
+"""
+Tests for the Roomba 960 Driver — Safe Return Home task 6.4.
+
+A byte-level simulated Roomba stands in for the serial port: it parses the
+Open Interface bytes the Driver writes, answers Query List with correctly
+sized packets, integrates wheel speeds into encoder ticks over fake time, and
+logs every command. No serial port, Wi-Fi, cloud, or hardware is touched.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import math
+import unittest
+from typing import Any, Dict, List
+
+import pytest
+
+pytest.importorskip("hypothesis")
+
+import roomba_960_driver as rd  # noqa: E402
+from return_home import (  # noqa: E402
+    PHASE_RETURN_IN_PROGRESS,
+    PHASE_RETURNED,
+    parse_policy,
+    supervise,
+)
+from roomba_960_driver import Roomba960Driver, integrate  # noqa: E402
+from test_return_home_properties import ROOMBA_RAW  # noqa: E402
+from test_return_supervisor import ROUTE, Clock, Rig, completion  # noqa: E402
+
+OP_FULL = 132
+OP_MOTORS = 138
+
+
+class SimulatedRoomba(object):
+    """Speaks just enough Open Interface to exercise the Driver."""
+
+    def __init__(self, clock: Clock) -> None:
+        self.clock = clock
+        self.log = []  # type: List[List[int]]
+        self.mode = rd.MODE_OFF
+        self.refuse_safe = False
+        self.silent = False
+        self.short = False
+        self.values = {7: 0, 9: 0, 10: 0, 11: 0, 12: 0, 17: 0, 21: 0, 22: 15700, 25: 3280, 26: 3414,
+                       34: 0, 45: 0, 52: 0, 53: 0, 60: 2100, 61: 2100}
+        self.ticks = [0.0, 0.0]  # left, right (float ticks; reported wrapped)
+        self.speeds = [0, 0]  # right, left mm/s
+        self.since = clock.mono
+        self.queue = b""
+        self.pending = b""
+
+    # -- physics
+    def _advance(self) -> None:
+        dt = self.clock.mono - self.since
+        self.since = self.clock.mono
+        self.ticks[0] += self.speeds[1] * dt / rd.MM_PER_TICK
+        self.ticks[1] += self.speeds[0] * dt / rd.MM_PER_TICK
+
+    def packet(self, pid: int) -> int:
+        self._advance()
+        if pid == 35:
+            return self.mode
+        if pid == 43:
+            return int(round(self.ticks[0])) & 0xFFFF
+        if pid == 44:
+            return int(round(self.ticks[1])) & 0xFFFF
+        return self.values[pid]
+
+    # -- transport interface
+    def discard_input(self) -> None:
+        self.queue = b""
+
+    def close(self) -> None:
+        self.log.append(["close"])
+
+    def read(self, count: int, timeout: float) -> bytes:
+        if self.silent:
+            return b""
+        out, self.queue = self.queue[:count], self.queue[count:]
+        return out[:-1] if self.short and out else out
+
+    def write(self, data: bytes) -> None:
+        self.pending += bytes(data)
+        while self.pending:
+            consumed = self._command(self.pending)
+            if consumed == 0:
+                break
+            self.pending = self.pending[consumed:]
+
+    def _command(self, buf: bytes) -> int:
+        op = buf[0]
+        sizes = {rd.OP_START: 1, rd.OP_SAFE: 1, OP_FULL: 1, rd.OP_SEEK_DOCK: 1, rd.OP_STOP_OI: 1,
+                 rd.OP_DRIVE_DIRECT: 5, rd.OP_LEDS: 4, rd.OP_PLAY: 2, OP_MOTORS: 2}
+        if op == rd.OP_QUERY_LIST:
+            if len(buf) < 2 or len(buf) < 2 + buf[1]:
+                return 0
+            ids = list(buf[2:2 + buf[1]])
+            self.log.append([op, buf[1]] + ids)
+            for pid in ids:
+                size = rd.PACKET_LENGTHS[pid]
+                self.queue += (self.packet(pid) & ((1 << (8 * size)) - 1)).to_bytes(size, "big")
+            return 2 + buf[1]
+        if op == rd.OP_SONG:
+            if len(buf) < 3 or len(buf) < 3 + 2 * buf[2]:
+                return 0
+            size = 3 + 2 * buf[2]
+            self.log.append(list(buf[:size]))
+            return size
+        size = sizes.get(op)
+        if size is None or len(buf) < size:
+            return 0 if size else 1
+        self.log.append(list(buf[:size]))
+        if op == rd.OP_START:
+            self.mode = rd.MODE_PASSIVE
+        elif op == rd.OP_SAFE and not self.refuse_safe:
+            self.mode = rd.MODE_SAFE
+        elif op == rd.OP_DRIVE_DIRECT and self.mode in (rd.MODE_SAFE, rd.MODE_FULL):
+            self._advance()
+            right = int.from_bytes(buf[1:3], "big", signed=True)
+            left = int.from_bytes(buf[3:5], "big", signed=True)
+            self.speeds = [right, left]
+        elif op == rd.OP_STOP_OI:
+            self.mode = rd.MODE_OFF
+            self.speeds = [0, 0]
+        return size
+
+    def sent(self, op: int) -> List[List[int]]:
+        return [c for c in self.log if c and c[0] == op]
+
+
+def make(clock: Clock = None):
+    clock = clock or Clock()
+    roomba = SimulatedRoomba(clock)
+    driver = Roomba960Driver(lambda: roomba, monotonic=clock.monotonic)
+    return driver, roomba, clock
+
+
+def never_full_or_motors(test: unittest.TestCase, roomba: SimulatedRoomba) -> None:
+    test.assertEqual(roomba.sent(OP_FULL), [])
+    test.assertEqual(roomba.sent(OP_MOTORS), [])
+
+
+class TestPacketsAndModes(unittest.TestCase):
+    def test_start_once_then_query_list_with_exact_lengths(self):
+        driver, roomba, _ = make()
+        driver.read_battery({}, 0.5)
+        driver.read_battery({}, 0.5)
+        self.assertEqual(len(roomba.sent(rd.OP_START)), 1)  # every Start beeps; open once
+        self.assertEqual(roomba.sent(rd.OP_QUERY_LIST)[0], [149, 4, 21, 22, 25, 26])
+
+    def test_short_or_missing_reply_is_unavailable(self):
+        for flag in ("silent", "short"):
+            driver, roomba, _ = make()
+            setattr(roomba, flag, True)
+            self.assertFalse(driver.read_battery({}, 0.5)["available"], flag)
+            self.assertFalse(driver.read_guards("forward", {}, 0.05)["available"], flag)
+            self.assertFalse(driver.read_home_contact({}, 0.5)["available"], flag)
+            self.assertFalse(driver.begin_step_measurement({})["valid"], flag)
+
+    def test_battery_validity(self):
+        cases = [
+            ({}, True),
+            ({25: 3500}, False),          # charge above capacity
+            ({26: 0}, False),             # no capacity
+            ({22: 9000}, False),          # implausible voltage
+            ({22: 19000}, False),
+            ({21: rd.CHARGING_FAULT}, False),
+        ]
+        for change, valid in cases:
+            driver, roomba, _ = make()
+            roomba.values.update(change)
+            reading = driver.read_battery({}, 0.5)
+            self.assertEqual(reading["valid"], valid, change)
+        driver, roomba, _ = make()
+        self.assertAlmostEqual(driver.read_battery({}, 0.5)["percent"], 96.07, places=2)
+
+    def test_front_guards(self):
+        cases = {
+            (7, 0x01): "bumperContactRight", (7, 0x02): "bumperContactLeft",
+            (7, 0x04): "wheelDropRight", (7, 0x08): "wheelDropLeft",
+            (9, 1): "cliffLeft", (10, 1): "cliffFrontLeft", (11, 1): "cliffFrontRight", (12, 1): "cliffRight",
+            (45, 0x04): "lightBumperAboveThreshold",
+        }
+        for (pid, value), name in cases.items():
+            driver, roomba, _ = make()
+            roomba.values[pid] = value
+            reading = driver.read_guards("forward", {}, 0.05)
+            self.assertEqual(reading["conditions"], [name], name)
+            self.assertTrue(reading["valid"])
+
+    def test_rear_floor_guards_see_drops_only(self):
+        driver, roomba, _ = make()
+        roomba.values[60] = 80
+        self.assertEqual(driver.read_guards("reverse", {}, 0.05)["conditions"], ["rearFloorLeft"])
+        roomba.values[60], roomba.values[61] = 2100, rd.REAR_FLOOR_MIN - 1
+        self.assertEqual(driver.read_guards("reverse", {}, 0.05)["conditions"], ["rearFloorRight"])
+        roomba.values[61] = rd.REAR_FLOOR_MIN
+        self.assertEqual(driver.read_guards("reverse", {}, 0.05)["conditions"], [])
+
+    def test_propulsion_enters_safe_and_drives_each_wheel(self):
+        expected = {"forward": (150, 150), "reverse": (-150, -150), "left": (150, -150), "right": (-150, 150)}
+        for direction, (right, left) in expected.items():
+            driver, roomba, _ = make()
+            response = driver.perform_effect({"kind": "propulsion", "purpose": "movement",
+                                              "direction": direction, "parameters": {"speedMmPerS": 150}})
+            self.assertTrue(response["performed"])
+            self.assertEqual(roomba.sent(rd.OP_SAFE), [[131]])
+            self.assertEqual(roomba.speeds, [right, left], direction)
+            never_full_or_motors(self, roomba)
+
+    def test_no_drive_when_safe_mode_does_not_take(self):
+        driver, roomba, _ = make()
+        roomba.refuse_safe = True
+        response = driver.perform_effect({"kind": "propulsion", "purpose": "movement", "direction": "forward",
+                                          "parameters": {"speedMmPerS": 100}})
+        self.assertFalse(response["performed"])
+        self.assertEqual(roomba.sent(rd.OP_DRIVE_DIRECT), [])
+
+    def test_bad_speeds_and_directions_are_refused(self):
+        for params, direction in (({"speedMmPerS": 0}, "forward"), ({"speedMmPerS": 501}, "forward"),
+                                  ({}, "forward"), ({"speedMmPerS": True}, "forward"),
+                                  ({"speedMmPerS": 100}, "sideways")):
+            driver, roomba, _ = make()
+            response = driver.perform_effect({"kind": "propulsion", "purpose": "movement",
+                                              "direction": direction, "parameters": params})
+            self.assertFalse(response["performed"], (params, direction))
+            self.assertEqual(roomba.sent(rd.OP_DRIVE_DIRECT), [])
+
+    def test_unexpected_passive_while_driving_fails_the_guard_reading(self):
+        driver, roomba, _ = make()
+        driver.perform_effect({"kind": "propulsion", "purpose": "movement", "direction": "forward",
+                               "parameters": {"speedMmPerS": 100}})
+        roomba.mode = rd.MODE_PASSIVE  # the Roomba protected itself
+        self.assertFalse(driver.read_guards("forward", {}, 0.05)["valid"])
+
+    def test_stop_is_zero_on_both_wheels(self):
+        driver, roomba, _ = make()
+        response = driver.perform_effect({"kind": "stop", "reason": "x"})
+        self.assertEqual(response, {"performed": True, "stopped": True})
+        self.assertEqual(roomba.sent(rd.OP_DRIVE_DIRECT), [[145, 0, 0, 0, 0]])
+
+    def test_self_return_is_seek_dock(self):
+        driver, roomba, _ = make()
+        driver.perform_effect({"kind": "propulsion", "purpose": "return", "direction": "self_return",
+                               "parameters": {}})
+        self.assertEqual(roomba.sent(rd.OP_SEEK_DOCK), [[143]])
+
+    def test_home_contact_is_the_home_base_bit_only(self):
+        rule = {"method": "charging_sources_home_base", "bodyId": "b", "movementSessionId": "s"}
+        for value, home in ((0x02, True), (0x03, True), (0x01, False), (0x00, False)):
+            driver, roomba, _ = make()
+            roomba.values[34] = value
+            evidence = driver.read_home_contact(rule, 0.5)
+            self.assertEqual(evidence["atHome"], home, value)
+            self.assertEqual((evidence["bodyId"], evidence["movementSessionId"]), ("b", "s"))
+
+    def test_dock_beacon_visibility(self):
+        for ir17, ir53, seen in ((0, 0, False), (168, 0, True), (0, 172, True), (100, 0, False)):
+            driver, roomba, _ = make()
+            roomba.values[17], roomba.values[53] = ir17, ir53
+            self.assertEqual(driver._dock_visible(), seen)  # noqa: SLF001
+
+    def test_songs_and_leds(self):
+        for outputs, song, leds in ((["sound", "lights"], True, True), (["sound"], True, False),
+                                    (["lights"], False, True)):
+            driver, roomba, _ = make()
+            self.assertTrue(driver.play_local_alert({"patternId": "p"}, outputs)["played"])
+            self.assertEqual(bool(roomba.sent(rd.OP_SONG)) and bool(roomba.sent(rd.OP_PLAY)), song)
+            self.assertEqual(roomba.sent(rd.OP_LEDS) == [[139, 0x08, 255, 255]], leds)
+
+
+class TestMeasurement(unittest.TestCase):
+    def test_signed_encoders_and_wrap(self):
+        self.assertEqual(rd._signed16(0xFFFF), -1)  # noqa: SLF001
+        self.assertEqual(rd._wrap_delta(5, 0xFFF0), 21)  # noqa: SLF001
+        self.assertEqual(rd._wrap_delta(0xFFF0, 5), -21)  # noqa: SLF001
+        driver, roomba, clock = make()
+        roomba.ticks = [32760.0, 32760.0]
+        start = driver.begin_step_measurement({})
+        roomba.ticks = [32780.0, 32790.0]  # crosses the signed boundary
+        measured = driver.measure_step_completion(start, {})
+        self.assertTrue(measured["valid"])
+        self.assertAlmostEqual(measured["linearDistance"]["value"], 25 * rd.MM_PER_TICK, places=1)
+        self.assertAlmostEqual(measured["turn"]["value"],
+                               math.degrees(10 * rd.MM_PER_TICK / rd.WHEELBASE_MM), places=1)
+
+    def test_driven_step_measures_distance_and_turn(self):
+        driver, roomba, clock = make()
+        start = driver.begin_step_measurement({})
+        driver.perform_effect({"kind": "propulsion", "purpose": "movement", "direction": "forward",
+                               "parameters": {"speedMmPerS": 100}})
+        clock.mono += 2.0
+        driver.perform_effect({"kind": "stop", "reason": "x"})
+        measured = driver.measure_step_completion(start, {})
+        self.assertAlmostEqual(measured["linearDistance"]["value"], 200.0, delta=1.0)
+        self.assertAlmostEqual(measured["turn"]["value"], 0.0, delta=0.5)
+        self.assertEqual(sorted(measured), ["linearDistance", "turn", "valid"])  # nothing raw leaves
+
+    def test_implausible_travel_is_invalid(self):
+        driver, roomba, _ = make()
+        start = driver.begin_step_measurement({})
+        roomba.ticks = [8000.0, 8000.0]  # about 3.5 m in one step
+        self.assertFalse(driver.measure_step_completion(start, {})["valid"])
+
+    def test_route_plan_is_forward_first_and_bounded(self):
+        driver, roomba, _ = make()
+        out = [completion(1, 600.0, 0.0), completion(2, 300.0, 90.0)]
+        plan = driver.reconstruct_return({}, out, {})
+        op = plan["operations"][0]
+        self.assertIn(op["direction"], ("left", "right"))
+        self.assertEqual(op["parameters"]["guardDirection"], "forward")
+        self.assertGreater(op["parameters"]["maxSeconds"], 0)
+        x, y, h = integrate(out)
+        facing = [completion(1, 600.0, 0.0), completion(2, 300.0, 90.0),
+                  completion(3, 0.0, math.degrees(math.atan2(-y, -x) - h))]
+        op = driver.reconstruct_return({}, facing, {})["operations"][0]
+        self.assertEqual(op["direction"], "forward")  # never reverses
+        self.assertLessEqual(op["parameters"]["targetLinearMm"], 1000.0)
+
+    def test_at_the_origin_seek_dock_only_with_the_beacon_in_view(self):
+        driver, roomba, _ = make()
+        self.assertEqual(driver.reconstruct_return({}, [completion(1, 10.0, 0.0)], {})["operations"], [])
+        roomba.values[17] = 168
+        op = driver.reconstruct_return({}, [completion(1, 10.0, 0.0)], {})["operations"][0]
+        self.assertEqual(op["direction"], "self_return")
+
+
+class TestThroughTheSupervisor(unittest.TestCase):
+    def rig(self) -> Rig:
+        rig = Rig()
+        roomba = SimulatedRoomba(rig.clock)
+        rig.driver = Roomba960Driver(lambda: roomba, monotonic=rig.clock.monotonic)
+        rig.sup._driver = rig.driver  # noqa: SLF001
+        rig.roomba = roomba
+        return rig
+
+    def test_route_return_brings_the_simulated_roomba_back(self):
+        rig = self.rig()
+        sid = rig.sup.admit({"actionId": "a"}, *ROUTE)
+        # Drive out one step through the supervisor, as Bounded Movement will.
+        start = rig.driver.begin_step_measurement({})
+        self.assertTrue(rig.sup.authorize_effect(sid, {"kind": "propulsion", "purpose": "movement",
+                                                       "direction": "forward",
+                                                       "parameters": {"speedMmPerS": 150}})["performed"])
+        rig.clock.mono += 4.0
+        rig.sup.authorize_effect(sid, {"kind": "stop", "reason": "step done"})
+        out = rig.driver.measure_step_completion(start, {})
+        rig.sup.append_step_completion(sid, {"sequence": 1, "linearDistance": out["linearDistance"],
+                                             "turn": out["turn"]})
+        rig.sup.movement_ended(sid, "complete")
+        for _ in range(20):
+            rig.clock.wall += 1.0
+            rig.clock.mono += 1.0
+            supervise(rig.sup)
+        x, y, _ = integrate(rig.session()["stepCompletions"])
+        self.assertLess(math.hypot(x, y), rd.ARRIVED_MM + 10)
+        # Home only when packet 34 says so.
+        self.assertEqual(rig.session()["phase"], PHASE_RETURN_IN_PROGRESS)
+        rig.roomba.values[34] = 0x02
+        rig.clock.wall += 1.0
+        supervise(rig.sup)
+        self.assertEqual(rig.session()["phase"], PHASE_RETURNED)
+        never_full_or_motors(self, rig.roomba)
+        text = json.dumps(rig.saved())
+        for raw in ("ticks", "left", "right", "voltage", "mode"):
+            self.assertNotIn('"%s"' % raw, text)
+
+    def test_a_cliff_mid_return_stops_first_then_alerts(self):
+        rig = self.rig()
+        sid = rig.sup.admit({"actionId": "a"}, *ROUTE)
+        rig.sup.append_step_completion(sid, completion(1, 800.0, 0.0))
+        rig.roomba.values[10] = 1  # cliff ahead of the turn home
+        rig.sup.movement_ended(sid, "complete")
+        stops = rig.roomba.sent(rd.OP_DRIVE_DIRECT)
+        self.assertTrue(all(c == [145, 0, 0, 0, 0] for c in stops))
+        self.assertEqual(rig.session()["phase"], "alerted")
+
+
+class TestFixedDescriptorsAndValidation(unittest.TestCase):
+    def test_fixed_values_reach_the_driver_unchanged(self):
+        policy = parse_policy(copy.deepcopy(ROOMBA_RAW))
+        fixed = {
+            "batteryReadingResponseTime": (500, "milliseconds"),
+            "batteryPollingInterval": (10, "seconds"),
+            "guardReadingResponseTime": (50, "milliseconds"),
+            "selfReturnRetryCount": (3, "retries"),
+            "selfReturnRetryInterval": (30, "seconds"),
+            "localAlertRepetitionCap": (3, "repetitions"),
+            "localAlertRepetitionGap": (20, "seconds"),
+        }
+        for name, (value, unit) in fixed.items():
+            rv = policy.values[name]
+            self.assertEqual((rv.safe_minimum, rv.model_default, rv.model_ceiling, rv.unit),
+                             (value, value, value, unit), name)
+        seen = {}
+        rig = TestThroughTheSupervisor.rig(self)
+        battery, guards = rig.driver.read_battery, rig.driver.read_guards
+        rig.driver.read_battery = lambda rule, t: seen.setdefault("battery", t) and battery(rule, t)
+        rig.driver.read_guards = lambda d, rule, t: seen.setdefault("guard", t) and guards(d, rule, t)
+        sid = rig.sup.admit({"actionId": "a"}, *ROUTE)
+        rig.sup.authorize_effect(sid, {"kind": "propulsion", "purpose": "movement", "direction": "forward",
+                                       "parameters": {"speedMmPerS": 100}})
+        self.assertEqual(seen, {"battery": 0.5, "guard": 0.05})
+
+    def test_sensor_validation_never_moves(self):
+        driver, roomba, _ = make()
+        evidence = rd.validate(driver, "none", sleep=lambda s: None)
+        self.assertTrue(evidence["passed"])
+        self.assertTrue(all(c == [145, 0, 0, 0, 0] for c in roomba.sent(rd.OP_DRIVE_DIRECT)))
+        for op in (rd.OP_SEEK_DOCK, rd.OP_SONG, rd.OP_PLAY, rd.OP_LEDS, rd.OP_SAFE):
+            self.assertEqual(roomba.sent(op), [], op)
+        self.assertEqual(sorted(c["name"] for c in evidence["checks"]),
+                         ["battery", "charging sources", "encoders", "forward guards", "infrared",
+                          "reverse guards"])
+
+    def test_armed_step_is_capped_and_ends_at_zero(self):
+        driver, roomba, clock = make()
+
+        def sleep(seconds):
+            clock.mono += seconds
+
+        evidence = rd.validate(driver, "step", sleep=sleep)
+        self.assertTrue(evidence["passed"])
+        self.assertEqual(roomba.speeds, [0, 0])
+        self.assertLessEqual(roomba.ticks[0] * rd.MM_PER_TICK, rd.STEP_MM + 5)
+        never_full_or_motors(self, roomba)
+
+    def test_armed_step_does_not_move_with_a_cliff(self):
+        driver, roomba, _ = make()
+        roomba.values[11] = 1
+        evidence = rd.validate(driver, "step", sleep=lambda s: None)
+        self.assertFalse(evidence["passed"])
+        self.assertTrue(all(c == [145, 0, 0, 0, 0] for c in roomba.sent(rd.OP_DRIVE_DIRECT)))
+
+    def test_validation_reports_the_semantic_key(self):
+        driver, _, _ = make()
+        evidence = rd.validate(driver, "none", policy=copy.deepcopy(ROOMBA_RAW), sleep=lambda s: None)
+        self.assertRegex(evidence["validationKey"], r"^[0-9a-f]{64}$")
+
+    def test_armed_modes_need_arm(self):
+        opened = []
+        original = rd.SerialTransport
+        rd.SerialTransport = lambda *a, **k: opened.append(a)  # type: ignore[assignment]
+        try:
+            for mode in rd.ARMED_MODES:
+                self.assertEqual(rd.main([mode]), 2)
+        finally:
+            rd.SerialTransport = original
+        self.assertEqual(opened, [])
+
+    def test_manifest_matches_the_registry(self):
+        driver, _, _ = make()
+        manifest = driver.manifest()
+        policy = parse_policy(copy.deepcopy(ROOMBA_RAW))
+        self.assertEqual(manifest["deviceModelId"], policy.device_model_id)
+        self.assertEqual(sorted(manifest["movementMethods"]), sorted(policy.movement_methods))
+        self.assertEqual(sorted(manifest["returnMethods"]), sorted(m["id"] for m in policy.return_methods))
+        self.assertEqual(sorted(manifest["alertOutputs"]), sorted(policy.local_alert_signal["outputs"]))
+        stops = set(policy.directional_guards["forward"]["classification"]["stopConditions"]) | set(
+            policy.directional_guards["reverse"]["classification"]["stopConditions"])
+        emitted = {"bumperContactRight", "bumperContactLeft", "wheelDropRight", "wheelDropLeft", "cliffLeft",
+                   "cliffFrontLeft", "cliffFrontRight", "cliffRight", "lightBumperAboveThreshold",
+                   "rearFloorLeft", "rearFloorRight"}
+        # Every condition the Driver can report is one the registry classifies.
+        self.assertTrue(emitted <= stops, emitted - stops)
+
+
+if __name__ == "__main__":
+    unittest.main()

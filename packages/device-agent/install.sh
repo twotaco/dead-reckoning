@@ -26,6 +26,14 @@ DIR="$HOME/.animates"
 mkdir -p "$DIR"
 curl -fsSL "$ORIGIN/api/controller/agent.py" -o "$DIR/animates_agent.py.new"
 mv "$DIR/animates_agent.py.new" "$DIR/animates_agent.py"
+# Safe Return Home modules. The agent runs without them, so a failed download isn't fatal.
+for module in device_driver.py return_home.py roomba_960_driver.py; do
+  if curl -fsSL "$ORIGIN/api/controller/agent/$module" -o "$DIR/$module.new"; then
+    mv "$DIR/$module.new" "$DIR/$module"
+  else
+    rm -f "$DIR/$module.new"
+  fi
+done
 
 # A running agent holds parts that allow one connection (a Roomba on Wi-Fi), so pause it while pairing checks them.
 PAUSED=""

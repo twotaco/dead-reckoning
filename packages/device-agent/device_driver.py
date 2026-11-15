@@ -104,6 +104,9 @@ class DeviceDriver(object):
 
     perform_effect(effect):
         {"performed": bool, ...}; a Stop Effect reports "stopped": bool.
+        A propulsion effect STARTS motion and returns; the caller samples
+        guards and measurement and ends it with a Stop Effect. A model's own
+        return command (direction "self_return") is fire-and-forget.
 
     measure_step_completion(state, rule):
         {"valid": bool, "linearDistance": {"value", "unit"},
@@ -111,6 +114,10 @@ class DeviceDriver(object):
 
     reconstruct_return(departure_point, ordered_step_completions, policy):
         {"valid": bool, "operations": [effect], "reason": str}
+        Each operation's parameters name exactly one target, either
+        "targetLinearMm" or "targetTurnDegrees" (positive), plus
+        "speedMmPerS", "maxSeconds" (the step's hard time cap), and, when its
+        direction has no registry guard of its own, "guardDirection".
 
     read_home_contact(rule, timeout_seconds):
         {"available": bool, "valid": bool, "atHome": bool, ...}

@@ -306,7 +306,7 @@ class TestProperty12Delivery(unittest.TestCase):
         self.assertLessEqual(attempt_times[0], 1.0)
         for n, (a, b) in enumerate(zip(attempt_times, attempt_times[1:])):
             gap = b - a
-            restart_between = restarted_at is not None and calls[n][0] < restarted_at <= calls[n + 1][0]
+            restart_between = restarted_at is not None and calls[n][0] <= restarted_at <= calls[n + 1][0]
             if outcomes[n] == "ack-unsaved":
                 # The wait after an unsaved acknowledgment lives in memory; a
                 # restart may resend sooner, which the service de-duplicates.

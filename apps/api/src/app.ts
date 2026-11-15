@@ -98,7 +98,12 @@ export type CreateApiOptions = Readonly<{
   /** The gateway program and its installer, served to a computer at home. */
   gatewayProgram?: Readonly<{ installer: string; program: string }>;
   /** The device agent and its installer, served to boards. */
-  deviceAgent?: Readonly<{ installer: string; agent: string }>;
+  deviceAgent?: Readonly<{
+    installer: string;
+    agent: string;
+    /** The agent's companion modules (Safe Return Home), by file name. */
+    modules?: Readonly<Record<string, string>>;
+  }>;
   /** This site's public origin, for the line an owner pastes on a board; otherwise from the request. */
   publicOrigin?: string;
   /** The Agent Client MCP resource at POST /mcp; absent means the route does not exist. */
@@ -660,6 +665,12 @@ function registerControllerRoutes(api: FastifyInstance, options: CreateApiOption
       .type("text/x-python; charset=utf-8")
       .header("cache-control", "no-store")
       .send(deviceAgent.agent));
+    api.get<{ Params: { name: string } }>("/api/controller/agent/:name", async (request, reply) => {
+      const modules = deviceAgent.modules ?? {};
+      const source = Object.hasOwn(modules, request.params.name) ? modules[request.params.name] : undefined;
+      if (source === undefined) return reply.code(404).send({ status: "error", message: "No such agent file." });
+      return reply.type("text/x-python; charset=utf-8").header("cache-control", "no-store").send(source);
+    });
   }
   if (controllers === undefined) return;
   const send = async (reply: FastifyReply, work: () => Promise<unknown>) => {

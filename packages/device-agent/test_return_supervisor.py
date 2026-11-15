@@ -152,7 +152,12 @@ class Rig(object):
         ids = iter("id-%d" % n for n in range(1, 10_000))
         self.sup = ReturnSupervisor("body-1", snapshot(ready=ready, deadline=deadline), self.store,
                                     self.driver, wall_clock=self.clock.wall_clock,
-                                    monotonic=self.clock.monotonic, new_id=lambda: next(ids))
+                                    monotonic=self.clock.monotonic, new_id=lambda: next(ids),
+                                    sleep=self._sleep)
+
+    def _sleep(self, seconds: float) -> None:
+        self.clock.wall += seconds
+        self.clock.mono += seconds
 
     def saved(self) -> Dict[str, Any]:
         with open(self.path, encoding="utf-8") as fh:
@@ -173,7 +178,7 @@ def completion(seq: int, mm: float = 200.0, deg: float = 0.0) -> Dict[str, Any]:
 
 
 SAFE_GUARD = {"available": True, "valid": True, "direction": "forward", "ageSeconds": 0.01, "conditions": []}
-UNSAFE_GUARD = dict(SAFE_GUARD, conditions=["cliff_front_left"])
+UNSAFE_GUARD = dict(SAFE_GUARD, conditions=["cliffFrontLeft"])
 
 # ---------------------------------------------------------------------------
 # Property 5: admission
@@ -513,14 +518,14 @@ class TestContract(unittest.TestCase):
         sid = rig.sup.admit({"actionId": "a"}, *ROUTE)
         rig.trace.clear()
         bad = {"available": True, "valid": True, "direction": "forward", "ageSeconds": 0.01,
-               "conditions": ["cliff_front_left"]}
+               "conditions": ["cliffFrontLeft"]}
         result = rig.sup.authorize_effect(sid, drive(), lambda: dict(bad))
         self.assertFalse(result["performed"])
         self.assertEqual(rig.trace, [("read", "guard", "forward"), ("effect", "stop", None), ("write",)])
         session = rig.session()
         self.assertEqual(session["phase"], PHASE_RETURN_IN_PROGRESS)
         saved = dict(session["causalReadings"][0]["reading"])
-        self.assertEqual(saved.pop("problem"), "unsafe: cliff_front_left")
+        self.assertEqual(saved.pop("problem"), "unsafe: cliffFrontLeft")
         self.assertEqual(saved, bad)
         self.assertIsNotNone(session["absoluteReturnDeadline"])
         # Outward movement stays ended.

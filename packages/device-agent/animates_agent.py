@@ -39,7 +39,15 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "0.1.1"
+try:  # Safe Return Home ships as companion modules; an install without them runs as before.
+    import return_home
+    import roomba_960_driver
+except ImportError:
+    return_home = None  # type: ignore[assignment]
+    roomba_960_driver = None  # type: ignore[assignment]
+
+VERSION = "0.2.0"
+SUPERVISE_SECONDS = 1  # well inside Safe Return Home's 5-second detection and start delays
 REPORT_SECONDS = 300
 ROOT = os.environ.get("ANIMATES_ROOT", "")  # lets tests point at a fake /proc, /sys and /dev
 CONFIG = os.path.expanduser(os.environ.get("ANIMATES_CONFIG", "~/.animates/config.json"))
@@ -860,6 +868,60 @@ ACTION_LEDGER = os.path.join(os.path.dirname(CONFIG), "action-ledger.json")
 ACTION_POLL_SECONDS = 5
 
 
+def usb_open_interface_port() -> str | None:
+    """The tty of a Roomba wired by USB, found by its USB ID without opening it (opening wakes it)."""
+    for port in sorted(glob.glob(path("/dev/ttyACM*"))):
+        if SERIAL_BY_USB.get(usb_identity(port)) == "irobot-open-interface":
+            return port
+    return None
+
+
+def start_return_supervisor(config: dict, port: str | None = None, driver=None, store_path: str | None = None):
+    """
+    The one ReturnSupervisor for this board's Body, or None while Safe Return
+    Home can't govern it: the modules are missing, no Roomba is wired by USB,
+    or the board holds no passed validation for its policy. Its restart
+    recovery (Safe Stop first, then resume any return) runs before anything
+    else may move.
+    """
+    if return_home is None or roomba_960_driver is None:
+        return None
+    if driver is None:
+        port = port or usb_open_interface_port()
+        if port is None:
+            return None
+        driver = roomba_960_driver.Roomba960Driver(lambda: roomba_960_driver.SerialTransport(port))
+    store = return_home.LocalStore(store_path or return_home.store_path_from_config(CONFIG))
+    try:
+        store.load()
+    except ValueError:
+        log("Safe Return Home's saved state is unreadable. Stopping the wheels; nothing may move until it's fixed.")
+        driver.perform_effect({"kind": "stop", "reason": "unreadable safety state"})
+        return None
+    state = store.get_state() or {}
+    snapshot = return_home.snapshot_from_state(state, driver)
+    if snapshot is None:
+        if (state.get("activeSession") or {}).get("phase") not in (None, "returned", "alerted"):
+            log("A movement was under way but no valid policy is saved. Stopping the wheels.")
+            driver.perform_effect({"kind": "stop", "reason": "no valid policy for a movement in progress"})
+        return None
+    supervisor = return_home.ReturnSupervisor(
+        config.get("bodyId") or "this-body", snapshot, store, driver,
+        alert_sender=return_home.controller_alert_sender(
+            lambda route, body: call(config["server"], "POST", route, body, token=config["token"])))
+    return_home.recover_after_restart(supervisor)
+    return supervisor
+
+
+def supervise_forever(supervisor) -> None:
+    while True:
+        try:
+            return_home.supervise(supervisor)
+        except Exception as error:  # noqa: BLE001 - keep supervising; the store keeps the last good state
+            log(f"Safe Return Home: {error}")
+        time.sleep(SUPERVISE_SECONDS)
+
+
 class ActionRunner:
     """
     Runs approved actions for this board's device, each at most once. Before
@@ -869,9 +931,12 @@ class ActionRunner:
     short: the runner keeps checking for that while a run goes on.
     """
 
-    def __init__(self, config: dict, watcher):
+    def __init__(self, config: dict, watcher, supervisor=None):
         self.config = config
         self.watcher = watcher
+        # Safe Return Home, when it governs this Body: movement is admitted
+        # through it and every way a run ends hands the return to it.
+        self.supervisor = supervisor
 
     def forever(self) -> None:
         self.recover()
@@ -925,7 +990,7 @@ class ActionRunner:
                     f"It was sent home, but wasn't on the dock after 4 minutes (it was {self.describe_phase()}).", keep_ledger)
         return False
 
-    def run_for(self, seconds: int) -> dict | None:
+    def run_for(self, seconds: int, each_second=None) -> dict | None:
         """Lets a run go on for its time unless someone sends it home first; returns that request.
 
         Takes a few pictures out on the floor on the way, each reported as it's taken."""
@@ -945,11 +1010,21 @@ class ActionRunner:
                     return claimed
                 if claimed:
                     self.finish(claimed, "not_sent", "failed", "It was busy with another action.", keep_ledger=True)
+            if each_second is not None:
+                each_second()
             time.sleep(1)
         return None
 
     def bounded_run(self, claimed: dict, command: dict) -> None:
         seconds = max(10, min(120, int(command.get("seconds") or 45)))
+        session = None
+        if self.supervisor is not None:
+            try:
+                session = self.supervisor.admit({"actionId": claimed["actionId"]}, "wifi_cleaning", "seek_dock")
+            except return_home.AdmissionRefused as refused:
+                return self.finish(claimed, "not_sent", "failed", f"Safe Return Home didn't allow it: {refused.reason}.")
+        if session is not None:
+            return self.supervised_run(claimed, seconds, session)
         self.write_ledger({"claimed": claimed, "startedAt": iso_now()})
         self.watcher.asked = (f"a {seconds}-second run {claimed.get('mateName') or 'its Mate'} asked for, approved in the Channel"
                               if claimed.get("requestedBy") == "mate"
@@ -974,6 +1049,45 @@ class ActionRunner:
             return self.finish(claimed, "sent", "successful", f"Started, cleaned for {seconds} seconds, then went back to the dock.")
         return self.finish(claimed, "sent", "inconclusive",
                            f"Started and cleaned for {seconds} seconds, but it wasn't back on the dock after 4 minutes (it was {self.describe_phase()}).")
+
+    def supervised_run(self, claimed: dict, seconds: int, session: str) -> None:
+        """A Wi-Fi run under Safe Return Home: it, not the run, decides how the Roomba gets home."""
+        self.write_ledger({"claimed": claimed, "startedAt": iso_now(), "movementSessionId": session})
+        self.watcher.asked = (f"a {seconds}-second run {claimed.get('mateName') or 'its Mate'} asked for, approved in the Channel"
+                              if claimed.get("requestedBy") == "mate"
+                              else f"a {seconds}-second run asked for with Try it on the device card")
+        self.supervisor.append_state_transition(session, {"phase": "moving", "reason": "wifi run starting"})
+        self.watcher.send_command("start")
+        if not self.wait_for(lambda phase: phase == "run", 25):
+            home, said = self.hand_back(session, "failure")
+            return self.finish(claimed, "sent", "failed", f"It didn't start (it was {self.describe_phase()}); {said}")
+        began = time.time()
+
+        def still_running() -> None:
+            # The Roomba's own run is movement, not idleness (memory only; nothing is written).
+            if self.watcher.phase() == "run":
+                return_home.note_movement(self.supervisor)
+
+        recall = self.run_for(seconds, still_running)
+        ran = int(time.time() - began)
+        home, said = self.hand_back(session, "recalled" if recall is not None else "complete")
+        outcome = "successful" if home else "inconclusive"
+        if recall is not None:
+            self.finish(recall, "sent", outcome, f"Safe Return Home took it home: {said}", keep_ledger=True)
+        return self.finish(claimed, "sent", outcome, f"Started and cleaned for {ran} seconds; {said}")
+
+    def hand_back(self, session: str, reason: str) -> tuple[bool, str]:
+        """Ends the movement through Safe Return Home and waits for a factual Home or alert."""
+        self.supervisor.movement_ended(session, reason)
+        deadline = time.time() + 330  # the return deadline's ceiling, plus a little
+        while time.time() < deadline:
+            phase = return_home.session_phase(self.supervisor, session)
+            if phase == "returned":
+                return True, "its Home Contact confirmed it's on the dock."
+            if phase == "alerted":
+                return False, "it didn't get home, and Safe Return Home raised a missed-return alert."
+            time.sleep(1)
+        return False, "it wasn't confirmed home yet."
 
     def recover(self) -> None:
         """A ledger entry without a result means the agent stopped mid-action: send the device home first."""
@@ -1151,7 +1265,11 @@ def main() -> int:
         start_background(sender.forever)
         start_background(ROOMBA_WATCHER.forever)
         time.sleep(8)  # let it connect, so the first inventory includes the Roomba
-    start_background(ActionRunner(config, ROOMBA_WATCHER).forever)
+    supervisor = start_return_supervisor(config)
+    if supervisor is not None:
+        log("Safe Return Home is governing movement.")
+        start_background(lambda: supervise_forever(supervisor))
+    start_background(ActionRunner(config, ROOMBA_WATCHER, supervisor).forever)
     while True:
         try:
             found = report(config)

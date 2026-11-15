@@ -49,18 +49,30 @@ def integrate(completions: List[Dict[str, Any]]):
 
 
 class RouteDriver(FakeDriver):
-    """Plans one bounded step at a time back to the zero origin from measured facts only."""
+    """
+    A small physics model. A propulsion effect starts motion at its speed;
+    Stop freezes it; a measurement is speed times elapsed time. It plans one
+    bounded step at a time back to the zero origin from measured facts only,
+    slowing near the target so the 50 ms sampling overshoot stays small.
+    """
+
+    WHEELBASE_MM = 235.0
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.pending = None  # type: Optional[Dict[str, Any]]
+        self.motion = None  # type: Optional[Dict[str, Any]]
         self.reconstruct_calls = []  # type: List[Any]
         self.guard_safe = True
+        self.unsafe_after_samples = None  # type: Optional[int]
+        self.samples = 0
 
     def read_guards(self, direction: str, rule: Dict[str, Any], timeout_seconds: float) -> Dict[str, Any]:
         reading = super().read_guards(direction, rule, timeout_seconds)
-        if not self.guard_safe:
-            reading["conditions"] = list(reading.get("conditions") or []) + ["cliff_front_left"]
+        self.samples += 1
+        unsafe = not self.guard_safe or (
+            self.unsafe_after_samples is not None and self.samples > self.unsafe_after_samples)
+        if unsafe:
+            reading["conditions"] = list(reading.get("conditions") or []) + ["cliffFrontLeft"]
         return reading
 
     def reconstruct_return(self, departure_point, ordered_step_completions, policy):
@@ -72,33 +84,46 @@ class RouteDriver(FakeDriver):
         target = math.atan2(-y, -x)
         delta = math.degrees(math.atan2(math.sin(target - heading), math.cos(target - heading)))
         if abs(delta) > 1.0:
+            degrees = min(abs(delta), 180.0)
             return {"valid": True, "operations": [{
                 "kind": "propulsion", "purpose": "return", "direction": "left" if delta > 0 else "right",
-                "parameters": {"degrees": min(abs(delta), 180.0), "guardDirection": "forward"}}]}
+                "parameters": {"targetTurnDegrees": degrees, "speedMmPerS": max(5.0, min(100.0, degrees * 2)),
+                               "maxSeconds": 20, "guardDirection": "forward"}}]}
+        leg = min(distance, 1000.0)
         return {"valid": True, "operations": [{
             "kind": "propulsion", "purpose": "return", "direction": "forward",
-            "parameters": {"distanceMm": min(distance, 1000.0)}}]}
+            "parameters": {"targetLinearMm": leg, "speedMmPerS": max(5.0, min(150.0, leg)),
+                           "maxSeconds": 30}}]}
 
     def begin_step_measurement(self, measurement_rule: Dict[str, Any]) -> Dict[str, Any]:
+        self.motion = None
         return {"started": True}
 
     def perform_effect(self, effect: Dict[str, Any]) -> Dict[str, Any]:
         result = super().perform_effect(effect)
-        if effect["kind"] == "propulsion" and effect["purpose"] == "return":
-            self.pending = effect
+        if effect["kind"] == "propulsion" and effect.get("purpose") == "return" and effect["direction"] != "self_return":
+            self.motion = {"direction": effect["direction"],
+                           "speed": float(effect["parameters"].get("speedMmPerS", 100.0)),
+                           "start": self.clock.mono, "stoppedAt": None}
+        elif effect["kind"] == "stop" and self.motion is not None and self.motion["stoppedAt"] is None:
+            self.motion["stoppedAt"] = self.clock.mono
         return result
 
     def measure_step_completion(self, measurement_state, measurement_rule):
-        effect, self.pending = self.pending, None
-        if effect is None:
-            return {"valid": False}
-        params = effect["parameters"]
-        if effect["direction"] in ("left", "right"):
-            sign = 1.0 if effect["direction"] == "left" else -1.0
-            return {"valid": True, "linearDistance": {"value": 0.0, "unit": "mm"},
-                    "turn": {"value": sign * params["degrees"], "unit": "degrees"}}
-        return {"valid": True, "linearDistance": {"value": params["distanceMm"], "unit": "mm"},
-                "turn": {"value": 0.0, "unit": "degrees"}}
+        linear = turn = 0.0
+        if self.motion is not None:
+            end = self.motion["stoppedAt"] if self.motion["stoppedAt"] is not None else self.clock.mono
+            travelled = self.motion["speed"] * (end - self.motion["start"])
+            direction = self.motion["direction"]
+            if direction == "forward":
+                linear = travelled
+            elif direction == "reverse":
+                linear = -travelled
+            else:
+                spin = math.degrees(2.0 * travelled / self.WHEELBASE_MM)
+                turn = spin if direction == "left" else -spin
+        return {"valid": True, "linearDistance": {"value": round(linear, 3), "unit": "mm"},
+                "turn": {"value": round(turn, 3), "unit": "degrees"}}
 
 
 class SelfDriver(FakeDriver):
@@ -440,6 +465,68 @@ class TestReturnAndRecovery(unittest.TestCase):
         tick_for(rig, 30)
         self.assertEqual(return_effects(rig.trace), [])
         self.assertFalse(rig.sup.authorize_effect(sid, drive("return"))["performed"])
+
+    def test_a_guard_failure_mid_step_stops_then_saves_the_partial_step_then_alerts(self):
+        rig = Rig(driver_cls=RouteDriver)
+        sid = outward(rig, [completion(1, 800.0, 0.0), completion(2, 0.0, 180.0)])  # out, then turned to face home
+        rig.driver.samples = 0
+        rig.driver.unsafe_after_samples = 6  # 1 pre-start read, then 5 safe samples while moving
+        rig.trace.clear()
+        rig.sup.movement_ended(sid, "complete")
+        moves = [t for t in rig.trace if t[0] in ("effect", "write")]
+        start = moves.index(("effect", "propulsion", "return"))
+        # Stop is the next effect after the start; only then the writes.
+        self.assertEqual(moves[start + 1], ("effect", "stop", None))
+        self.assertEqual(moves[start + 2:], [("write",), ("write",)])
+        session = rig.session()
+        partial = session["stepCompletions"][-1]
+        self.assertGreater(partial["linearDistance"]["value"], 0)  # what really moved is saved
+        self.assertLess(partial["linearDistance"]["value"], 800)
+        self.assertEqual(session["phase"], "alerted")
+
+    def test_a_step_that_overruns_its_time_cap_stops_and_halts(self):
+        class SlowRoute(RouteDriver):
+            def reconstruct_return(self, departure_point, ordered_step_completions, policy):
+                plan = super().reconstruct_return(departure_point, ordered_step_completions, policy)
+                for op in plan["operations"]:
+                    op["parameters"]["maxSeconds"] = 0.2  # far too short for the leg
+                return plan
+
+        rig = Rig(driver_cls=SlowRoute)
+        sid = outward(rig, [completion(1, 800.0, 0.0), completion(2, 0.0, 180.0)])
+        rig.sup.movement_ended(sid, "complete")
+        self.assertEqual(rig.sup._return_halted_reason, "the return step ran past its time cap")  # noqa: SLF001
+        self.assertEqual(len(return_effects(rig.trace)), 1)
+        last = [t for t in rig.trace if t[0] == "effect"][-1]
+        self.assertEqual(last, ("effect", "stop", None))
+
+    def test_a_failed_measurement_mid_step_stops_and_halts(self):
+        class Blind(RouteDriver):
+            calls = 0
+
+            def measure_step_completion(self, measurement_state, measurement_rule):
+                Blind.calls += 1
+                if Blind.calls > 2:
+                    return {"valid": False}
+                return super().measure_step_completion(measurement_state, measurement_rule)
+
+        rig = Rig(driver_cls=Blind)
+        sid = outward(rig, [completion(1, 800.0, 0.0), completion(2, 0.0, 180.0)])
+        rig.sup.movement_ended(sid, "complete")
+        self.assertEqual(rig.sup._return_halted_reason, "the return step could not be measured")  # noqa: SLF001
+        effects = [t for t in rig.trace if t[0] == "effect"]
+        self.assertEqual(effects[-1], ("effect", "stop", None))
+
+    def test_an_operation_without_a_target_or_cap_never_starts(self):
+        class Unbounded(RouteDriver):
+            def reconstruct_return(self, departure_point, ordered_step_completions, policy):
+                return {"valid": True, "operations": [{"kind": "propulsion", "purpose": "return",
+                                                       "direction": "forward", "parameters": {"speedMmPerS": 100}}]}
+
+        rig = Rig(driver_cls=Unbounded)
+        sid = outward(rig, [completion(1, 800.0, 0.0), completion(2, 0.0, 180.0)])
+        rig.sup.movement_ended(sid, "complete")
+        self.assertEqual(return_effects(rig.trace), [])
 
     def test_self_return_three_retries_thirty_seconds_apart(self):
         rig = Rig(driver_cls=SelfDriver)

@@ -1313,6 +1313,8 @@ class ReturnSupervisor(object):
     alert_sender:
         Delivers a Missed Return Alert payload; returns True only when the
         service acknowledged it. See ``controller_alert_sender``.
+    sleep:
+        Waits between guard and measurement samples during a return step.
     """
 
     def __init__(
@@ -1325,6 +1327,7 @@ class ReturnSupervisor(object):
         monotonic: Callable[[], float] = time.monotonic,
         new_id: Callable[[], str] = lambda: str(uuid.uuid4()),
         alert_sender: Optional[Callable[[Dict[str, Any]], bool]] = None,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         if store.get_state() is None:
             raise ValueError("load the store before constructing the supervisor")
@@ -1337,6 +1340,7 @@ class ReturnSupervisor(object):
         self._new_id = new_id
         # Delivers one Missed Return Alert; True only when the service acknowledged it.
         self._alert_sender = alert_sender
+        self._sleep = sleep
         # When a delivery result could not be saved, wait this long before resending.
         self._delivery_floor = {}  # type: Dict[str, float]
         self._lock = threading.RLock()
@@ -1707,11 +1711,13 @@ class ReturnSupervisor(object):
         reading: Dict[str, Any],
         resulting_phase: str,
         why: str,
+        stop_response: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        # 1. Block propulsion in memory. 2. Stop is the next Movement Effect.
-        # 3. Only then commit the causal reading and transition.
+        # 1. Block propulsion in memory. 2. Stop is the next Movement Effect
+        # (unless the caller has just performed it). 3. Only then commit the
+        # causal reading and transition.
         self._propulsion_blocked_reason = why
-        stop = self._perform(stop_effect(why))
+        stop = stop_response if stop_response is not None else self._perform(stop_effect(why))
         if session is None:
             return {"stopped": bool(stop.get("stopped", stop.get("performed"))), "phase": None}
         causal = {
@@ -2150,30 +2156,98 @@ class ReturnSupervisor(object):
             # Stop first; then save the cause, the alerted transition, and the alert.
             self._guard_stop(session, reading["reading"], PURPOSE_RETURN, problem)
             return
+        target = _operation_target(effect)
+        if target is None:
+            self._halt_return("the Driver planned a return operation without a bounded target and time cap")
+            return
+        self._run_return_step(session, effect, guard_direction, rule, target)
+
+    def _run_return_step(
+        self,
+        session: Dict[str, Any],
+        effect: Dict[str, Any],
+        guard_direction: str,
+        rule: Dict[str, Any],
+        target: Dict[str, float],
+    ) -> None:
+        """
+        Start one bounded step, then sample the guards and the measurement
+        every monitoring interval until the target, a guard failure, a failed
+        measurement, or the step's time cap. Stop is always the next effect;
+        the measured step and any cause are saved only after it.
+        """
+        policy = self._snapshot.parsed_policy
+        interval = _value_seconds(policy, rule["monitoringIntervalValue"])
+        measure_rule = {"direction": effect["direction"]}
         try:
-            baseline = self._driver.begin_step_measurement({"direction": effect["direction"]})
+            baseline = self._driver.begin_step_measurement(measure_rule)
         except Exception as exc:  # noqa: BLE001
             self._halt_return("return measurement could not start: %s" % type(exc).__name__)
             return
+        started = self._monotonic()
         response = self._perform(effect)
+        guard_failure = None  # type: Optional[Tuple[Dict[str, Any], str]]
+        failure = None  # type: Optional[str]
         if not response.get("performed"):
-            self._halt_return("the return operation did not run")
+            failure = "the return operation did not start"
+        while failure is None and guard_failure is None:
+            self._sleep(interval)
+            reading = self._read_guard(guard_direction, rule)
+            problem = self._guard_problem(reading["reading"], guard_direction, rule, reading["elapsed"])
+            if problem is not None:
+                guard_failure = (reading["reading"], problem)
+                break
+            progress = self._measure(baseline, measure_rule)
+            if progress is None:
+                failure = "the return step could not be measured"
+            elif _reached(progress, target):
+                break
+            elif self._monotonic() - started > target["maxSeconds"]:
+                failure = "the return step ran past its time cap"
+        why = guard_failure[1] if guard_failure is not None else (failure or "return step complete")
+        stop = self._perform(stop_effect(why))
+        stopped = bool(stop.get("stopped", stop.get("performed")))
+        final = self._measure(baseline, measure_rule)
+        if final is not None:
+            try:
+                # Whatever actually moved is a measured fact, even a partial step.
+                self._append_completion(session, {
+                    "sequence": len(session["stepCompletions"]) + 1,
+                    "linearDistance": {"value": final[0], "unit": ROUTE_LINEAR_UNIT},
+                    "turn": {"value": final[1], "unit": ROUTE_TURN_UNIT},
+                })
+            except (ValueError, OSError) as error:
+                failure = failure or "the return step could not be saved: %s" % error
+        else:
+            failure = failure or "the return step could not be measured"
+        if guard_failure is not None:
+            current = self._active_session()
+            if current is not None:
+                try:
+                    self._stop_then_record_guard(current, dict(guard_failure[0], problem=guard_failure[1]),
+                                                 PHASE_ALERTED, guard_failure[1], stop_response=stop)
+                except OSError:
+                    pass  # propulsion stays frozen; the deadline alert follows
+            self._return_halted_reason = "the return path is blocked"
             return
+        if not stopped:
+            failure = failure or "the return step could not be stopped"
+        if failure is not None:
+            self._return_halted_reason = failure  # already stopped above
+
+    def _measure(self, baseline: Any, rule: Dict[str, Any]) -> Optional[Tuple[float, float]]:
         try:
-            measured = self._driver.measure_step_completion(baseline, {"direction": effect["direction"]})
-        except Exception as exc:  # noqa: BLE001
-            measured = {"valid": False, "reason": type(exc).__name__}
+            measured = self._driver.measure_step_completion(baseline, rule)
+        except Exception:  # noqa: BLE001 - an unreadable measurement is no measurement
+            return None
         if not isinstance(measured, dict) or measured.get("valid") is not True:
-            self._halt_return("the return step could not be measured")
-            return
+            return None
         try:
-            self._append_completion(session, {
-                "sequence": len(completions) + 1,
-                "linearDistance": measured.get("linearDistance"),
-                "turn": measured.get("turn"),
-            })
-        except ValueError as error:
-            self._halt_return("the return step's measurement was invalid: %s" % error)
+            linear = _measured(measured.get("linearDistance"), ROUTE_LINEAR_UNIT, "linearDistance")
+            turn = _measured(measured.get("turn"), ROUTE_TURN_UNIT, "turn")
+        except ValueError:
+            return None
+        return float(linear["value"]), float(turn["value"])
 
     def _route_policy(self, session: Dict[str, Any]) -> Dict[str, Any]:
         return {
@@ -2416,6 +2490,35 @@ def _home_problem(
     return None
 
 
+_MAX_STEP_SECONDS = 60.0
+
+
+def _operation_target(effect: Dict[str, Any]) -> Optional[Dict[str, float]]:
+    """A return operation must name exactly one positive target and a time cap."""
+    params = effect.get("parameters", {})
+
+    def positive(name: str, ceiling: float) -> Optional[float]:
+        value = params.get(name)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            return None
+        return float(value) if 0 < value <= ceiling else None
+
+    cap = positive("maxSeconds", _MAX_STEP_SECONDS)
+    linear = positive("targetLinearMm", 1e6)
+    turn = positive("targetTurnDegrees", 360.0)
+    if cap is None or (linear is None) == (turn is None):
+        return None
+    if linear is not None:
+        return {"linear": linear, "maxSeconds": cap}
+    return {"turn": turn, "maxSeconds": cap}  # type: ignore[dict-item]
+
+
+def _reached(progress: Tuple[float, float], target: Dict[str, float]) -> bool:
+    if "linear" in target:
+        return abs(progress[0]) >= target["linear"]
+    return abs(progress[1]) >= target["turn"]
+
+
 def _delivery_delay(cloud_delivery: Dict[str, Any], failures: int) -> float:
     """After failure n: the registry's initial delays in order, then the recurring interval, uncapped."""
     initial = list(cloud_delivery["initialRetryDelays"])
@@ -2466,6 +2569,46 @@ def _return_state(session: Dict[str, Any]) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# The local policy snapshot
+# ---------------------------------------------------------------------------
+
+
+def semantic_key(policy: ParsedPolicy, driver: DeviceDriver) -> str:
+    """The Movement Return Validation key for this policy and this Driver."""
+    manifest = driver.manifest()
+    return compute_validation_key(policy, manifest, {"returnMethods": list(manifest.get("returnMethods", []))})
+
+
+def snapshot_from_state(state: Dict[str, Any], driver: DeviceDriver) -> Optional[PolicySnapshot]:
+    """
+    Rebuilds the active PolicySnapshot from the local store:
+    ``policySnapshot`` = {"policy": <registry entry>, "ownerSettings": {name: value}} and
+    ``validationResult`` = {"key", "passed", "checkedAt", "bodyId", "limitations"}.
+    None when either is missing or invalid; nothing can then be admitted.
+    """
+    stored = state.get("policySnapshot")
+    result = state.get("validationResult")
+    if not isinstance(stored, dict) or not isinstance(result, dict):
+        return None
+    try:
+        policy = parse_policy(stored.get("policy"))
+    except (ValueError, TypeError, KeyError):
+        return None
+    selections = stored.get("ownerSettings") if isinstance(stored.get("ownerSettings"), dict) else {}
+    settings, problems = resolve_owner_settings(policy, selections, None)
+    if problems:
+        return None
+    try:
+        validation = ValidationResult(
+            key=str(result["key"]), passed=result.get("passed") is True, checked_at=str(result.get("checkedAt")),
+            body_id=str(result.get("bodyId")), limitations=list(result.get("limitations") or []))
+    except (KeyError, TypeError):
+        return None
+    return PolicySnapshot(parsed_policy=policy, owner_settings=settings,
+                          validation_key=semantic_key(policy, driver), validation_result=validation)
+
+
+# ---------------------------------------------------------------------------
 # Local Device Agent entry points (not sibling operations)
 # ---------------------------------------------------------------------------
 
@@ -2482,6 +2625,27 @@ def supervise(supervisor: ReturnSupervisor) -> None:
 def recover_after_restart(supervisor: ReturnSupervisor) -> Dict[str, Any]:
     """Run once at startup, before anything else may move."""
     return supervisor._recover()  # noqa: SLF001
+
+
+def note_movement(supervisor: ReturnSupervisor) -> None:
+    """
+    Observed movement (for example the Roomba's own Wi-Fi run phase) keeps an
+    admitted or moving session from counting as idle. Memory only: an
+    observation never writes or changes safety state.
+    """
+    with supervisor._lock:  # noqa: SLF001
+        session = supervisor._active_session()  # noqa: SLF001
+        if session is not None and session["phase"] in (PHASE_ADMITTED, PHASE_MOVING):
+            supervisor._last_activity = supervisor._monotonic()  # noqa: SLF001
+
+
+def session_phase(supervisor: ReturnSupervisor, movement_session_id: str) -> Optional[str]:
+    """The saved phase of a Movement Session, for the agent's factual result."""
+    with supervisor._lock:  # noqa: SLF001
+        session = supervisor._active_session()  # noqa: SLF001
+        if session is None or session["sessionId"] != movement_session_id:
+            return None
+        return session["phase"]
 
 
 def controller_alert_sender(post: Callable[[str, Dict[str, Any]], Any]) -> Callable[[Dict[str, Any]], bool]:
