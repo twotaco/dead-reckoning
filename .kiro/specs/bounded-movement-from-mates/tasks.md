@@ -224,30 +224,34 @@ Safe Return Home creates and owns the sole Movement Session and its route-based 
     - _Requirements: 1.13, 1.14, 5.6-5.8_
     - Note: `BoundedMovement.test.tsx`: every range and endpoint, sources, on/off, pending, validation-required and unavailable, moving, step, stopping, terminal and return lines, refused-change details, the member view without controls, no private board details, and the sibling alert (with Body, reason, deadline and Home in words) before the movement controls. The GET route's tests are in `movement-capability.test.ts`.
 
-- [ ] 7. Checkpoint - Run the complete automated validation suite
+- [x] 7. Checkpoint - Run the complete automated validation suite
   - Require `POSTGRES_TEST_DATABASE_URL` to point to a migrated throwaway PostgreSQL database so database tests run; never use production.
   - Run `npm run build`, then `npm run lint`, then `npm test` in that order.
   - Report each command's pass/fail result and the number of tests run, explicitly confirming that database tests ran. Ensure all tests pass, ask the user if questions arise.
+  - Note (2026-11-15): on the crew machine, a fresh scratch PostgreSQL with all migrations (story/bounded-movement-g6 at 3a32a16): `npm run build` passed and the full `npm test` with `POSTGRES_TEST_DATABASE_URL` set ran 847 tests, all passed, none skipped; `npm run lint` passed and 256 device-agent tests passed locally.
 
-- [ ] 8. Wire and verify the complete bounded-movement slice
-  - [ ] 8.1 Wire the cross-stack capability without new runtime services or ownership paths
+- [x] 8. Wire and verify the complete bounded-movement slice
+  - [x] 8.1 Wire the cross-stack capability without new runtime services or ownership paths
     - Connect registry and semantic validation state, owner settings, Durable Owner Enablement, World projection, Mate capability exposure, proposal validation, immutable Action Record bytes/digest, approval, claim, local synchronization, digest verification, independent Python validation, the existing ActionRunner ledger, and factual result submission.
     - Inject the existing in-process Safe Return Home supervisor and Driver into bounded execution and keep all Movement Session, zero Departure Point, return, Home, restart recovery, and alert ownership in Safe Return Home.
     - Verify there is one route to movement effects and one terminal transfer: stored approved bytes and digest, local validation, `admit`, `authorize_effect`, stopped/measured/appended steps, and one `movement_ended` call.
     - Add no worker, second ledger, supervisor facade, handoff protocol, session repository, return route service, or generalized Driver/plugin layer.
     - _Requirements: 1.1-1.15, 2.1-2.13, 3.1-3.14, 4.1-4.11, 5.1-5.8_
+    - Note: The slice was already connected by groups 1-6: the Mate's turn proposes through `proposeBoundedMovement` (`apps/api/src/channel-work.ts`), the claim carries the stored bytes and digest, and the agent's ActionRunner verifies, runs through the injected executor and Safe Return Home supervisor, and posts one factual result. No worker, ledger, facade, handoff, session repository or Driver layer was added; 8.2 and 8.3 prove the single route.
 
-  - [ ]* 8.2 Add deterministic cross-stack integration and regression tests
+  - [x]* 8.2 Add deterministic cross-stack integration and regression tests
     - Exercise owner settings and enablement, semantic validation, embodied-Mate capability projection, proposal, Ask/Auto approval, exact approved bytes and digest, claim-once ledger, local drift validation, admission, multi-step execution, completion barriers, guard stop, factual result, return transfer, and device-card refresh with deterministic fakes.
     - Cover offline/restart boundaries, response loss, stale revisions, deactivation races, cross-tenant attempts, duplicate claims/results, final-completion write failure, repeated terminal signals, and existing non-movement action regression behavior.
     - Run database cases only with migrated throwaway PostgreSQL and `POSTGRES_TEST_DATABASE_URL` set. Assert routine guard readings are not durable and every terminal path uses the same sibling-owned session.
     - _Requirements: 1.1-1.15, 2.1-2.13, 3.1-3.14, 4.1-4.11, 5.1-5.8_
+    - Note: `apps/api/src/bounded-movement.cross-stack.test.ts` (database only) drives the real stack: the owner's settings, the controller configurations exactly as the routes build them, the real Python agent (`packages/device-agent/cross_stack_board.py`: real SafeReturnHome, BoundedMovement and ActionRunner over a simulated Roomba and fake time) applying and reporting them, Mate exposure, proposal, approval, one claim with the stored bytes, the board's run and Safe Return Home's return, the factual result, a refused second result, and the card's view; then a guard stop, tampered bytes, and tighter local limits, none of which move for refused commands.
 
-  - [ ]* 8.3 Add architecture-boundary checks
+  - [x]* 8.3 Add architecture-boundary checks
     - Add static/import tests proving bounded-movement modules do not define or wrap `ReturnSupervisor`, add a seventh supervisor operation, construct or directly persist a Movement Session, create a handoff object, store a nonzero/raw-counter Departure Point, write Open Interface movement commands directly, or implement return, Home, recovery, docking, or alert behavior.
     - Assert production Python remains standard-library-only and uses the repository's existing deferred-annotation setup without annotation-rewrite work.
     - Assert the only imported sibling operations used by bounded movement are `admit`, `authorize_effect`, `append_step_completion`, `append_state_transition`, `record_guard_stop`, and `movement_ended`.
     - _Requirements: 1.8, 3.1, 3.6-3.9, 4.7-4.11, 5.1-5.5_
+    - Note: `test_bounded_movement_architecture.py` reads `bounded_movement.py`: only the six supervisor operations, Driver reads only, no supervisor definition or wrapper, nothing from return_home but two phase names and AdmissionRefused, no store, session, return, docking, alert or Open Interface work, standard library only with deferred annotations; and TypeScript normalization stays model-neutral.
 
 - [ ] 9. Final checkpoint - Run the complete automated validation suite
   - Require `POSTGRES_TEST_DATABASE_URL` to point to a migrated throwaway PostgreSQL database so database tests run; never use production.
