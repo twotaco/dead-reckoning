@@ -230,6 +230,7 @@ Over November 14 and 15 Kiro Crew built [Epic Board](https://github.com/twotaco/
 
 - Make the database tests fail loudly when a crew is expected to run them.
 - Install the evidence hooks on the crew machine.
+- Around December 1–2, once building is done, refresh the evidence before submitting: recount `evidence/crew-activity.json` from Crew's records and GitHub, copy any new property catches from the crew's checkout into `evidence/property-catches.jsonl`, and regenerate the usage log.
 - Try a Bot on the next story, "Setup-focused Animates MCP tools", stopping at every pull request for review.
 - Point animates.world at the service, so the MCP address is `animates.world/mcp`.
 - Give the crew agile roles and a board, once one bot works.
