@@ -8,8 +8,8 @@ Safe Return Home supplies the one authoritative `ReturnSupervisor`. Its sibling-
 
 ## Tasks
 
-- [ ] 1. Implement generic movement-and-return policy and local durable state
-  - [ ] 1.1 Add the generic registry schema, rule validator, and Roomba 960 policy fixture
+- [x] 1. Implement generic movement-and-return policy and local durable state
+  - [x] 1.1 Add the generic registry schema, rule validator, and Roomba 960 policy fixture
     - Create reusable TypeScript movement/return policy contracts and strict validators for required methods, return strategies, Home evidence, directional guards, battery rules, timing rules, local alert outputs, retry rules, named values, units, and cross-value relations.
     - Enforce finite fixed `Safe Minimum <= Model Default <= Model Ceiling` definitions, compatible-unit relations, the aggregate Idle Timeout ceiling rule, and independent strict checks that every named away-from-Home idle-wait ceiling, including self-return retry intervals, is below Sleep Unavailability Time.
     - Encode the fully specified Roomba proof values exactly: battery floor `20/30/80 percent`, Idle Timeout `10/60/120 seconds`, return deadline `60/300/300 seconds`, battery-reading response time `500/500/500 milliseconds`, away-from-Home battery polling interval `10/10/10 seconds`, guard-reading response time `50/50/50 milliseconds`, self-return retry count `3/3/3 retries`, self-return retry interval `30/30/30 seconds`, local-alert repetition cap `3/3/3 repetitions`, local-alert repetition gap `20/20/20 seconds`, Sleep Unavailability Time `300 seconds`, Maximum Idle Detection Delay `5 seconds`, Maximum Return Start Delay `5 seconds`, guard freshness `100 milliseconds`, and moving guard monitoring `50 milliseconds`.
@@ -17,38 +17,38 @@ Safe Return Home supplies the one authoritative `ReturnSupervisor`. Its sibling-
     - Validate equal Safe Minimum, Model Default, and Model Ceiling for each fixed registry value; every physical away-from-Home wait strictly below `300 seconds`; `120 + 5 + 5 = 130 < 300`; and `3 × 30 = 90 < 300`. Mark the first registry entry fully specified when its complete approved methods, guards, Home evidence, values, and retry schedules pass validation.
     - _Requirements: 1.1, 1.2, 1.6, 1.7_
 
-  - [ ] 1.2 Implement Python policy parsing, owner-setting resolution, and semantic validation
+  - [x] 1.2 Implement Python policy parsing, owner-setting resolution, and semantic validation
     - Create `packages/device-agent/return_home.py` with strict versioned parsing for the validated registry snapshot and Python 3.7-compatible immutable value objects.
     - Resolve absent owner selections to Model Defaults; accept only finite, same-unit, inclusive-range values satisfying every relation; and preserve the complete last accepted snapshot with range, default, active value, unit, and relation diagnostics on rejection or persistence failure.
     - Calculate a semantic validation key from movement/return-relevant registry, Driver, and compatible-return manifests; require a matching passed result after initial setup or a relevant change while retaining it across unrelated changes.
     - Keep registry ceilings fixed and independent of exact-device calibration evidence, and make online and offline policy decisions from the same local snapshot.
     - _Requirements: 1.3-1.5, 1.8-1.12_
 
-  - [ ] 1.3 Implement the atomic local store and safety-state models
+  - [x] 1.3 Implement the atomic local store and safety-state models
     - Add strict models for one active Movement Session, transitions, a route-based session-relative zero Departure Point, ordered measured Step Completions, causal battery/guard records, the immutable Absolute Return Deadline, terminal summaries, and one Missed Return Alert per session.
     - Persist one versioned JSON snapshot beside `ANIMATES_CONFIG` through mode-`0600` temporary files, file and directory `fsync`, and atomic replacement; update authoritative memory only after commit except for the stop-first in-memory propulsion block.
     - Reject corrupt or unknown initialized state without replacing it with defaults, expose only Safe Stop while required state is invalid, and store no raw encoder counts, sampled poses, derived waypoints, routine sensor history, or second local ledger.
     - _Requirements: 1.11, 1.12, 2.3-2.9, 3.3, 4.4-4.11_
 
-  - [ ]* 1.4 Write the property test for complete registry policy and sleep bounds
+  - [x]* 1.4 Write the property test for complete registry policy and sleep bounds
     - **Property 1: Registry policy is complete and satisfies every sleep bound**
     - Generate complete and incomplete policies, units, finite and nonfinite ranges, timing boundaries, and named away-from-Home waits; compare validation results and diagnostics with a small reference validator.
     - Run at least 100 generated cases and include the exact fully specified Roomba fixture: fixed descriptors have equal minimum/default/ceiling values, every physical wait is `< 300 seconds`, `120 + 5 + 5 = 130 < 300`, and `3 × 30 = 90 < 300`; verify the post-alert `10/30/60/then 300 seconds uncapped` cloud schedule is accepted as a non-physical-wait exception.
     - **Validates: Requirements 1.1, 1.2, 1.6, 1.7**
 
-  - [ ]* 1.5 Write the property test for bounded atomic owner settings
+  - [x]* 1.5 Write the property test for bounded atomic owner settings
     - **Property 2: Owner setting resolution is bounded, defaulted, and atomic**
     - Generate absent, boundary, invalid-unit, nonfinite, out-of-range, relation-violating, and persistence-failing selections; verify defaults, last-accepted retention, and complete diagnostics.
     - Run at least 100 generated cases against a reference reducer.
     - **Validates: Requirements 1.3, 1.4, 1.5**
 
-  - [ ]* 1.6 Write the property test for semantic readiness changes
+  - [x]* 1.6 Write the property test for semantic readiness changes
     - **Property 3: Readiness follows semantic movement and return changes only**
     - Generate registry, Driver, return-capability, validation-result, and relevant/unrelated change combinations; verify exact-key readiness and unchanged fixed ceilings.
     - Run at least 100 generated cases.
     - **Validates: Requirements 1.8, 1.9, 1.10**
 
-  - [ ]* 1.7 Write the property test for offline fail-closed local authority
+  - [x]* 1.7 Write the property test for offline fail-closed local authority
     - **Property 4: Local authority is connectivity-independent and fail-closed**
     - Generate connectivity and valid, missing, corrupt, and unsupported local snapshots; verify identical online/offline decisions and Safe-Stop-only behavior for invalid required state.
     - Run at least 100 generated cases.
