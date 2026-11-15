@@ -1458,19 +1458,28 @@ class ReturnSupervisor(object):
             refusal = self._propulsion_refusal(session, movement_session_id, checked)
             if refusal is not None:
                 return {"performed": False, "refused": refusal}
+            guard_direction = _guard_direction(checked)
+            rule = self._snapshot.parsed_policy.directional_guards.get(guard_direction)
+            if rule is None:
+                return {"performed": False,
+                        "refused": "the registry has no guard for direction %r" % guard_direction}
 
-            if guard_check is not None:
-                # Directly before the effect, under the lock, with nothing in between.
+            # Every required guard, read and judged under registry rules.
+            reading = self._read_guard(guard_direction, rule)
+            problem = self._guard_problem(reading["reading"], guard_direction, rule, reading["elapsed"])
+            if problem is None and guard_check is not None:
+                # The final check: under the lock, directly before the effect,
+                # with no other read, write, callback, or effect in between.
+                started = self._monotonic()
                 try:
-                    reading = guard_check()
+                    final = guard_check()
                 except Exception as exc:  # noqa: BLE001 - any failure is a failed guard
-                    reading = {"available": False, "valid": False, "safe": False,
-                               "reason": "guard check raised %s" % type(exc).__name__}
-                if not _guard_is_safe(reading, checked["direction"]):
-                    stop = self._stop_then_record_guard(
-                        session, reading, PHASE_RETURN_IN_PROGRESS, "the immediate guard check failed")
-                    return {"performed": False, "refused": "the immediate guard check failed",
-                            "stop": stop}
+                    final = unavailable("guard check raised %s" % type(exc).__name__)
+                reading = {"reading": final, "elapsed": self._monotonic() - started}
+                problem = self._guard_problem(final, guard_direction, rule, reading["elapsed"])
+            if problem is not None:
+                stop = self._guard_stop(session, reading["reading"], checked["purpose"], problem)
+                return {"performed": False, "refused": problem, "stop": stop}
 
             response = self._perform(checked)
             if checked["purpose"] == PURPOSE_MOVEMENT and response.get("performed"):
@@ -1537,10 +1546,10 @@ class ReturnSupervisor(object):
         """Stop first, then durably record the causal guard and transition."""
         if not isinstance(guard_reading, dict):
             raise ValueError("a guard reading must be a dict")
-        if resulting_phase != PHASE_RETURN_IN_PROGRESS:
-            # A Blocked Return Path also creates the session's one alert; that
-            # path is added with alert creation (task 4.1).
-            raise ValueError("a guard stop currently results in %s only" % PHASE_RETURN_IN_PROGRESS)
+        if resulting_phase not in (PHASE_RETURN_IN_PROGRESS, PHASE_ALERTED):
+            # return_in_progress ends outward movement; alerted is a Blocked
+            # Return Path, which also creates the session's one alert.
+            raise ValueError("a guard stop results in %s or %s" % (PHASE_RETURN_IN_PROGRESS, PHASE_ALERTED))
         with self._lock:
             session = self._require_session(movement_session_id)
             for causal in session["causalReadings"]:
@@ -1702,18 +1711,109 @@ class ReturnSupervisor(object):
             "recordedAt": self._now_iso(),
         }
 
-        def apply(s: Dict[str, Any]) -> None:
+        def apply(s: Dict[str, Any], state: Dict[str, Any]) -> None:
+            if s["phase"] in TERMINAL_PHASES:
+                return  # a later reading never revives or rewrites an ended session
             s["causalReadings"].append(causal)
             if s["phase"] in (PHASE_ADMITTED, PHASE_MOVING):
                 self._enter_return(s, "guard_stop")
+            if resulting_phase == PHASE_ALERTED:
+                self._raise_alert(s, state, "blocked_return_path", "blocked")
 
+        if resulting_phase == PHASE_ALERTED:
+            # No later return propulsion, even if this write fails.
+            self._return_halted_reason = "the return path is blocked"
         # A failed write leaves propulsion blocked; the stop has already happened.
-        self._commit_session(session, apply, stop_on_failure=False)
+        self._commit_session(session, apply, stop_on_failure=False, with_state=True)
         # The causal record is durable. Outward movement stays ended; return
-        # movement may proceed under its own guards.
+        # movement may proceed under its own guards unless the path is blocked.
         self._propulsion_blocked_reason = None
         self._awaiting_completion = False
         return {"stopped": causal["stopped"], "phase": self._active_session()["phase"]}
+
+    def _guard_stop(
+        self,
+        session: Optional[Dict[str, Any]],
+        reading: Dict[str, Any],
+        purpose: str,
+        problem: str,
+    ) -> Dict[str, Any]:
+        """
+        An unsafe guard while moving out ends the movement; on the way home it
+        is a Blocked Return Path: the pending return movement cannot proceed.
+        """
+        resulting = PHASE_ALERTED if purpose == PURPOSE_RETURN else PHASE_RETURN_IN_PROGRESS
+        return self._stop_then_record_guard(session, dict(reading, problem=problem), resulting, problem)
+
+    def _guard_problem(
+        self,
+        reading: Any,
+        guard_direction: str,
+        rule: Dict[str, Any],
+        elapsed: float,
+    ) -> Optional[str]:
+        """None when the reading is safe under the registry rule; otherwise why not."""
+        policy = self._snapshot.parsed_policy
+        if not isinstance(reading, dict):
+            return "no guard reading"
+        if elapsed > _value_seconds(policy, rule["responseTimeValue"]):
+            return "the guard reading was late"
+        if reading.get("available") is not True:
+            return "the guard reading was unavailable"
+        if reading.get("valid") is not True:
+            return "the guard reading was invalid"
+        if reading.get("direction") != guard_direction:
+            return "the guard reading was for another direction"
+        age = reading.get("ageSeconds")
+        if isinstance(age, bool) or not isinstance(age, (int, float)) or not math.isfinite(age) or age < 0:
+            return "the guard reading has no age"
+        if age > _value_seconds(policy, rule["freshnessValue"]):
+            return "the guard reading was stale"
+        conditions = reading.get("conditions")
+        if not isinstance(conditions, list) or not all(isinstance(c, str) for c in conditions):
+            return "the guard reading lists no conditions"
+        classification = rule.get("classification")
+        stops = classification.get("stopConditions") if isinstance(classification, dict) else None
+        if not isinstance(stops, list) or not stops:
+            return "the registry classifies no stop conditions for %r" % guard_direction
+        active = [c for c in conditions if c in stops]
+        if active:
+            return "unsafe: %s" % ", ".join(active)
+        if reading.get("safe") is False:
+            return "the Driver reported the path unsafe"
+        return None
+
+    def _raise_alert(self, s: Dict[str, Any], state: Dict[str, Any], reason: str, return_status: str) -> None:
+        """Mutates copies into Alerted with the session's one Missed Return Alert."""
+        if s["phase"] in TERMINAL_PHASES or s.get("alertId"):
+            return
+        policy = self._snapshot.parsed_policy
+        signal = policy.local_alert_signal
+        now = self._now_iso()
+        alert_id = "return-alert:%s" % s["sessionId"]
+        alert = MissedReturnAlert(
+            alert_id=alert_id,
+            movement_session_id=s["sessionId"],
+            reason=reason,
+            absolute_return_deadline=s.get("absoluteReturnDeadline") or "",
+            return_status=return_status,
+            home_status="unconfirmed",
+            created_at=now,
+            local_signal={
+                "patternId": signal["patternId"],
+                "declaredOutputs": list(signal["outputs"]),
+                "reservedRepetitions": 0,
+                "cap": int(policy.values[signal["repetitionCapValue"]].model_default),
+                "lastAttemptAt": None,
+            },
+            cloud_delivery={"status": "pending", "attempts": 0, "nextAttemptAt": now, "acknowledgedAt": None},
+        ).to_dict()
+        s["phase"] = PHASE_ALERTED
+        s["alertId"] = alert_id
+        s["transitions"].append({"phase": PHASE_ALERTED, "reason": reason, "occurredAt": now})
+        alerts = [a for a in state.get("pendingAlerts", []) if a.get("alertId") != alert_id]
+        alerts.append(alert)
+        state["pendingAlerts"] = alerts
 
     def _enter_return(self, session: Dict[str, Any], reason: str) -> None:
         """Mutates a session copy into Return_In_Progress with its one deadline."""
@@ -1891,19 +1991,16 @@ class ReturnSupervisor(object):
         if effect["kind"] != EFFECT_PROPULSION or effect["purpose"] != PURPOSE_RETURN:
             self._halt_return("the Driver planned something other than return movement")
             return
-        guard_direction = effect["parameters"].get("guardDirection", effect["direction"])
+        guard_direction = _guard_direction(effect)
         rule = self._snapshot.parsed_policy.directional_guards.get(guard_direction)
         if rule is None:
             self._halt_return("no registry guard covers return direction %r" % effect["direction"])
             return
         reading = self._read_guard(guard_direction, rule)
-        if not _guard_is_safe(reading, guard_direction):
-            # Stop first, then save the causal reading. Whether this is a
-            # Blocked Return Path, and its alert, is task 4.1.
-            self._stop_then_record_guard(session, reading, PHASE_RETURN_IN_PROGRESS,
-                                         "a guard stopped return movement")
-            # Already stopped: halt without a second Stop Effect.
-            self._return_halted_reason = "a guard stopped return movement"
+        problem = self._guard_problem(reading["reading"], guard_direction, rule, reading["elapsed"])
+        if problem is not None:
+            # Stop first; then save the cause, the alerted transition, and the alert.
+            self._guard_stop(session, reading["reading"], PURPOSE_RETURN, problem)
             return
         try:
             baseline = self._driver.begin_step_measurement({"direction": effect["direction"]})
@@ -1939,6 +2036,7 @@ class ReturnSupervisor(object):
         }
 
     def _read_guard(self, direction: str, rule: Dict[str, Any]) -> Dict[str, Any]:
+        """Reads one direction's guards and times the read. Judging is _guard_problem's."""
         policy = self._snapshot.parsed_policy
         limit = _value_seconds(policy, rule["responseTimeValue"])
         started = self._monotonic()
@@ -1948,9 +2046,7 @@ class ReturnSupervisor(object):
             reading = unavailable("guard read raised %s" % type(exc).__name__)
         if not isinstance(reading, dict):
             reading = unavailable("the guard read returned no reading")
-        if self._monotonic() - started > limit:
-            reading = dict(reading, safe=False, late=True)
-        return reading
+        return {"reading": reading, "elapsed": self._monotonic() - started}
 
     def _append_completion(self, session: Dict[str, Any], completion: Dict[str, Any]) -> Dict[str, Any]:
         if session["phase"] not in (PHASE_ADMITTED, PHASE_MOVING, PHASE_RETURN_IN_PROGRESS):
@@ -1971,14 +2067,20 @@ class ReturnSupervisor(object):
     def _commit_session(
         self,
         session: Dict[str, Any],
-        apply: Callable[[Dict[str, Any]], None],
+        apply: Callable[..., None],
         stop_on_failure: bool = True,
+        with_state: bool = False,
     ) -> None:
+        """Applies a change to copies and commits it; memory follows only on success.
+        With ``with_state`` the change also receives the whole state copy."""
         new_state = copy.deepcopy(self._state())
         target = new_state["activeSession"]
         if target is None or target.get("sessionId") != session["sessionId"]:
             raise ValueError("that is not the active Movement Session")
-        apply(target)
+        if with_state:
+            apply(target, new_state)  # type: ignore[call-arg]
+        else:
+            apply(target)
         try:
             self._store.save(new_state)
         except Exception:
@@ -2071,12 +2173,14 @@ def _same_completion(saved: Dict[str, Any], entry: Dict[str, Any]) -> bool:
             and saved.get("turn") == entry["turn"])
 
 
-def _guard_is_safe(reading: Any, direction: str) -> bool:
-    return (isinstance(reading, dict)
-            and reading.get("available") is True
-            and reading.get("valid") is True
-            and reading.get("safe") is True
-            and reading.get("direction", direction) == direction)
+def _guard_direction(effect: Dict[str, Any]) -> str:
+    """
+    The registry guard an effect runs under: the one it names, or its own
+    direction. A Driver names the guard for movements the registry lists no
+    guard for (a turn in place runs under the forward guards on a Roomba).
+    """
+    named = effect.get("parameters", {}).get("guardDirection")
+    return named if isinstance(named, str) and named else effect["direction"]
 
 
 def _causal_reading(reading: Dict[str, Any], elapsed: float) -> Dict[str, Any]:

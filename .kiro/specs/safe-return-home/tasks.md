@@ -66,7 +66,7 @@ Safe Return Home supplies the one authoritative `ReturnSupervisor`. Its sibling-
     - Make `authorize_effect` accept the optional immediate guard callback and run it under the movement lock directly before the requested Driver effect with no intervening read, write, callback, or effect.
     - Keep timers, startup recovery, return advancement, Home checks, alert work, and status projection private; add no handoff operation, alternate wrapper, direct Driver movement seam, or sibling store writer.
     - _Requirements: 2.3, 2.8, 2.9, 3.4, 3.10-3.12_
-    - Note: `movement_ended` commits `Return_In_Progress` and the one Absolute Return Deadline, then takes the first return step (task 3.1). `record_guard_stop` accepts `return_in_progress` only until task 4.1 adds the Blocked Return Path and its alert. Guard-to-direction rules are task 4.1. An incomplete session found at startup blocks all propulsion until `recover_after_restart` runs.
+    - Note: `movement_ended` commits `Return_In_Progress` and the one Absolute Return Deadline, then takes the first return step (task 3.1). An incomplete session found at startup blocks all propulsion until `recover_after_restart` runs.
 
   - [x] 2.3 Implement movement admission and strategy-correct session creation
     - In `admit`, require valid local policy/settings, a matching Driver, a compatible return capability, passed semantic validation, and a fresh Battery Reading returned within the fixed `500 milliseconds` response time at or above the active floor.
@@ -136,21 +136,22 @@ Safe Return Home supplies the one authoritative `ReturnSupervisor`. Its sibling-
     - Keep this as one focused state-machine integration suite and send no command to physical hardware.
     - _Requirements: 3.1-3.9_
 
-- [ ] 4. Implement battery and directional-guard stop-first supervision
-  - [ ] 4.1 Implement guarded effect authorization and causal-only safety persistence
+- [x] 4. Implement battery and directional-guard stop-first supervision
+  - [x] 4.1 Implement guarded effect authorization and causal-only safety persistence
     - Before each Propulsive Movement Effect, obtain every registry-required directional Guard Reading within the fixed `50 milliseconds` response time and evaluate identity, freshness, validity, and classification; use the optional immediate callback for the final check under the movement lock.
     - Keep safe routine guard and battery readings in memory. On a stop-causing guard or battery result, mark propulsion unavailable in memory, make Stop Effect the next Movement Effect, and perform no intervening durable write or propulsion.
     - After Stop Effect completes, fails, or times out, atomically save only the causal reading and resulting transition; make `record_guard_stop` idempotent and prevent later safe readings from reviving a terminal operation.
     - If a guard establishes Blocked Return Path, prohibit all later return propulsion and create the session's one alert immediately after Stop Effect.
     - _Requirements: 3.8, 3.10-3.14_
+    - Note: a reading is safe only if it arrives within the guard response time, is available and valid, names the guard's direction, carries an `ageSeconds` within guard freshness, and lists none of the registry's `classification.stopConditions` among its `conditions`; a rule with no stop conditions fails closed. The supervisor reads the guards itself before every propulsion, then runs the sibling's optional final check. An unsafe guard while moving out ends the movement and starts return; an unsafe guard on return movement is a Blocked Return Path (stop, then save the cause, the alerted transition, and the one `return-alert:<session>` alert). Signalling and delivering that alert are tasks 5.2 and 5.3.
 
-  - [ ]* 4.2 Write the property test for stop-before-write supervision
+  - [x]* 4.2 Write the property test for stop-before-write supervision
     - **Property 9: Battery and guard supervision stops before causal persistence**
     - Generate fixed `10-second` battery polling schedules, guard results at, below, and beyond the fixed `50-millisecond` response boundary, guard classification outcomes, pending directions, immediate-guard races, stop outcomes, later safe readings, and blocked-path results.
     - Run at least 100 generated cases and assert the exact effect/write trace, routine-reading absence, terminal monotonicity, and one blocked-path alert.
     - **Validates: Requirements 3.8, 3.10, 3.11, 3.12, 3.13, 3.14**
 
-  - [ ]* 4.3 Add deterministic immediate-guard and stop-order tests
+  - [x]* 4.3 Add deterministic immediate-guard and stop-order tests
     - Use a blocking fake Driver and concurrent callers to prove the optional immediate guard runs directly before the effect while the movement lock excludes competing propulsion.
     - Cover Guard Readings at, below, and beyond the fixed `50-millisecond` response boundary, plus stale, unavailable, mismatched, invalid, and unsafe readings; cover Stop Effect success/failure/timeout, battery-caused stop, blocked return, and persistence failure after stopping.
     - Assert that the first post-failure durable write follows Stop Effect and no later reading restarts movement.
