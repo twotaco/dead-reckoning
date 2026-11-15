@@ -244,6 +244,16 @@ describe("the movement routes", () => {
     expect(changes).toEqual([]);
   });
 
+  it("shows any member the Body's settings and readiness, read-only", async () => {
+    const { api, contexts } = harness("observer");
+    const response = await api.inject({ method: "GET", url, headers: auth });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().movementCapability).toMatchObject({ supported: true, readiness: expect.any(String) });
+    expect(contexts.every((context) => context.operation === "tenant_read")).toBe(true);
+    expect((await harness("observer", false).api.inject({ method: "GET", url, headers: auth })).statusCode).toBe(404);
+    expect((await harness("observer").api.inject({ method: "GET", url })).statusCode).toBe(401);
+  });
+
   it("is for the owner of a known device only", async () => {
     const payload = { requestId: "r5", enabled: true };
     expect((await harness("observer").api.inject({ method: "PATCH", url, headers: auth, payload })).statusCode).toBe(403);

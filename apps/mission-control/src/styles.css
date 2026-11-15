@@ -594,3 +594,5 @@ textarea, select { font: inherit; }
 .return-settings table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
 .return-settings th, .return-settings td { padding: 0.25rem 0.4rem; text-align: left; vertical-align: top; }
 .return-settings input { width: 5.5rem; }
+.bounded-switch { display: block; margin: 0.25rem 0 0.5rem; font-size: 0.85rem; }
+.bounded-switch input { width: auto; }

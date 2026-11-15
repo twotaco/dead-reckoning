@@ -13,7 +13,7 @@ import {
   type GatewayDraft, type GatewaySummary,
 } from "./Gateways.js";
 import { apiRequest, sendSignInLink, type SessionState } from "./session.js";
-import { ReturnSafety } from "./ReturnSafety.js";
+import { DeviceSafety } from "./BoundedMovement.js";
 
 export type MemberWorld = Readonly<{
   environmentId: string;
@@ -1229,8 +1229,8 @@ function DeviceCard({ worldId, device, mate, waiting, registry, gateways, change
         {device.lastReportedAt === null ? "Has not reported yet." : `Last reported ${formatWhen(device.lastReportedAt)}.`}
       </p>
 
-      {/* Before the movement controls, so a missed-return alert is the first thing read. */}
-      <ReturnSafety worldId={worldId} deviceId={device.id} alias={device.alias} owner />
+      {/* Before the movement controls, so a missed-return alert is the first thing read; then bounded movement. */}
+      <DeviceSafety worldId={worldId} deviceId={device.id} alias={device.alias} owner />
 
       {mode === "try" && tryables.length > 0 && (
         <TryPanel device={device} capabilities={tryables} change={change} onDone={close} />

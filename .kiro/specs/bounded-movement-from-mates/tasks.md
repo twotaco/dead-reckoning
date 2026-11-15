@@ -208,19 +208,21 @@ Safe Return Home creates and owns the sole Movement Session and its route-based 
     - _Requirements: 1.1-1.3, 1.8-1.14, 3.1-3.12, 4.1-4.11, 5.1-5.5; Initial Acceptance Proof_
     - Note: `test_bounded_movement_roomba.py` runs the real executor and supervisor over the byte-level simulated Roomba from the dock: zero Departure Point, measured completions only, return to the origin and docking, each direction's registry guard at 50 ms, a rear-floor drop mid-step stopping before its cause is written, and the movement check passing, failing without Home, and refusing when unready. 6 more planted bugs, all caught.
 
-- [ ] 6. Show bounded movement and sibling return status on the existing device card
-  - [ ] 6.1 Add the owner-facing bounded movement projection and device-card section
+- [x] 6. Show bounded movement and sibling return status on the existing device card
+  - [x] 6.1 Add the owner-facing bounded movement projection and device-card section
     - Extend the existing World projection and `DeviceCard` in `apps/mission-control/src/MakerPages.tsx` with Durable Owner Enablement, pending/applied state, every Safe Minimum, Model Default, Model Ceiling, declared unit, active value, owner/default source, registry and Driver revisions, return compatibility, semantic validation, readiness failures, and last report time.
     - Show current Movement Session, active step, movement, Stop Effect, terminal reason, and return state without implying that a sent command, completed sequence, or entered return state proves physical success or Home contact.
     - Render the Safe Return Home-owned active missed-return alert before movement controls with programmatic alert semantics and text labels for Body, reason, Absolute Return Deadline, and Home status; consume the sibling projection without creating or modifying alerts.
     - Prevent owner submission outside registry ranges and clearly show rejected-value and persistence-failure details, while keeping local paths, credentials, routine guard history, raw counters, and return geometry out of the view.
     - _Requirements: 5.6-5.8_
+    - Note: `apps/mission-control/src/BoundedMovement.tsx`: the device card's `DeviceSafety` renders Safe Return Home's section (its missed-return alert first) and then the Bounded movement section: on/off and pending, readiness in words with every failure, the movement check result, the last movement's state, step, stop, ending and return in words that never claim it got home unless its board confirmed the dock, every Safe Minimum, Model Default, Model Ceiling, unit, value in force and its source, and, for the owner, the switch and inputs bounded by `min`/`max`. A refused change shows the server's complete diagnostics as an alert. Added `GET /api/worlds/:worldId/devices/:deviceId/movement-capability` for any member (read context); changes stay owner-only. Not yet looked at in a browser.
 
-  - [ ]* 6.2 Add device-card component and accessibility tests
+  - [x]* 6.2 Add device-card component and accessibility tests
     - Render default and owner-selected values, both inclusive endpoints, enabled/disabled and pending/applied states, unavailable and validation-required readiness, moving/step/stopping/terminal/return states, and complete rejection details.
     - Verify alert placement before movement controls, `role="alert"` or equivalent semantics, text independent of color, and required Body, reason, deadline, and Home labels.
     - Verify another Mate or Body cannot see or invoke the capability and public/member projections omit private local details and routine sensor history.
     - _Requirements: 1.13, 1.14, 5.6-5.8_
+    - Note: `BoundedMovement.test.tsx`: every range and endpoint, sources, on/off, pending, validation-required and unavailable, moving, step, stopping, terminal and return lines, refused-change details, the member view without controls, no private board details, and the sibling alert (with Body, reason, deadline and Home in words) before the movement controls. The GET route's tests are in `movement-capability.test.ts`.
 
 - [ ] 7. Checkpoint - Run the complete automated validation suite
   - Require `POSTGRES_TEST_DATABASE_URL` to point to a migrated throwaway PostgreSQL database so database tests run; never use production.
