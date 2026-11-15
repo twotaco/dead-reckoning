@@ -58,8 +58,10 @@ class RouteDriver(FakeDriver):
         self.guard_safe = True
 
     def read_guards(self, direction: str, rule: Dict[str, Any], timeout_seconds: float) -> Dict[str, Any]:
-        self.trace.append(("read", "guard", direction))
-        return {"available": True, "valid": True, "safe": self.guard_safe, "direction": direction}
+        reading = super().read_guards(direction, rule, timeout_seconds)
+        if not self.guard_safe:
+            reading["conditions"] = list(reading.get("conditions") or []) + ["cliff_front_left"]
+        return reading
 
     def reconstruct_return(self, departure_point, ordered_step_completions, policy):
         self.reconstruct_calls.append((departure_point, ordered_step_completions, sorted(policy.keys())))

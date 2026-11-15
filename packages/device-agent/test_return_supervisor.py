@@ -72,6 +72,9 @@ class FakeDriver(DeviceDriver):
         self.battery = battery if battery is not None else {"available": True, "valid": True, "percent": 80.0}
         self.battery_delay = battery_delay
         self.model = "roomba-960"
+        self.guard_conditions = []  # type: List[str]
+        self.guard_delay = 0.0
+        self.guard_overrides = {}  # type: Dict[str, Any]
 
     def manifest(self) -> Dict[str, Any]:
         return {"deviceModelId": self.model, "driverRevision": "fake-1",
@@ -91,7 +94,9 @@ class FakeDriver(DeviceDriver):
 
     def read_guards(self, direction: str, rule: Dict[str, Any], timeout_seconds: float) -> Dict[str, Any]:
         self.trace.append(("read", "guard", direction))
-        return {"available": True, "valid": True, "safe": True, "direction": direction}
+        self.clock.mono += self.guard_delay
+        return dict({"available": True, "valid": True, "direction": direction, "ageSeconds": 0.01,
+                     "conditions": list(self.guard_conditions)}, **self.guard_overrides)
 
     def reconstruct_return(self, departure_point, ordered_step_completions, policy):
         # Nothing left to drive: Home confirmation is a later task.
@@ -167,7 +172,8 @@ def completion(seq: int, mm: float = 200.0, deg: float = 0.0) -> Dict[str, Any]:
             "turn": {"value": deg, "unit": "degrees"}}
 
 
-SAFE_GUARD = {"available": True, "valid": True, "safe": True, "direction": "forward"}
+SAFE_GUARD = {"available": True, "valid": True, "direction": "forward", "ageSeconds": 0.01, "conditions": []}
+UNSAFE_GUARD = dict(SAFE_GUARD, conditions=["cliff_front_left"])
 
 # ---------------------------------------------------------------------------
 # Property 5: admission
@@ -320,7 +326,7 @@ class TestProperty6Persistence(unittest.TestCase):
                     result = rig.sup.authorize_effect(
                         sid, drive("movement"),
                         lambda: {"available": True, "valid": True, "safe": False, "direction": "forward"})
-                    new = rig.trace[before:]
+                    new = [t for t in rig.trace[before:] if t[0] in ("effect", "write")]
                     if "stop" in result:
                         # Stop is the next effect, before any write, with no propulsion.
                         self.assertEqual(new[0], ("effect", "stop", None))
@@ -506,14 +512,16 @@ class TestContract(unittest.TestCase):
         rig = Rig()
         sid = rig.sup.admit({"actionId": "a"}, *ROUTE)
         rig.trace.clear()
-        bad = {"available": True, "valid": True, "safe": False, "direction": "forward",
+        bad = {"available": True, "valid": True, "direction": "forward", "ageSeconds": 0.01,
                "conditions": ["cliff_front_left"]}
         result = rig.sup.authorize_effect(sid, drive(), lambda: dict(bad))
         self.assertFalse(result["performed"])
-        self.assertEqual(rig.trace, [("effect", "stop", None), ("write",)])
+        self.assertEqual(rig.trace, [("read", "guard", "forward"), ("effect", "stop", None), ("write",)])
         session = rig.session()
         self.assertEqual(session["phase"], PHASE_RETURN_IN_PROGRESS)
-        self.assertEqual(session["causalReadings"][0]["reading"], bad)
+        saved = dict(session["causalReadings"][0]["reading"])
+        self.assertEqual(saved.pop("problem"), "unsafe: cliff_front_left")
+        self.assertEqual(saved, bad)
         self.assertIsNotNone(session["absoluteReturnDeadline"])
         # Outward movement stays ended.
         self.assertFalse(rig.sup.authorize_effect(sid, drive())["performed"])

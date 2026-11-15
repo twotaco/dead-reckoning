@@ -114,7 +114,7 @@ ROOMBA_RAW: Dict[str, Any] = {
             "monitoringIntervalValue": "movingGuardMonitoringInterval",
             # Exact packet IDs and bit masks: task 6.1.
             "classification": {
-                "stop_conditions": [
+                "stopConditions": [
                     "bumper_contact_left",
                     "bumper_contact_right",
                     "light_bumper_above_threshold",
@@ -137,7 +137,7 @@ ROOMBA_RAW: Dict[str, Any] = {
             # Packets 60 (rear floor left) and 61 (rear floor right);
             # also stops if front cliff sensors fire while reversing.
             "classification": {
-                "stop_conditions": [
+                "stopConditions": [
                     "rear_floor_left",
                     "rear_floor_right",
                     "cliff_front_left",
