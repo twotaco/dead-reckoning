@@ -15,8 +15,29 @@ export type GatewaySummary = Readonly<{
   devices: readonly Readonly<{ id: string; name: string }>[];
 }>;
 
-/** The line a new or reconnecting Gateway is shown once. */
-export type GatewayLine = Readonly<{ name: string; command: string; expiresAt: string }>;
+/**
+ * The line a new or reconnecting Gateway is shown once, with how its Gateway stood
+ * when the line was made, so the panel can tell when the line has done its work.
+ */
+export type GatewayLine = Readonly<{
+  name: string;
+  command: string;
+  expiresAt: string;
+  gatewayId?: string;
+  wasOnline?: boolean;
+  lastSeenAt?: string | null;
+}>;
+
+/**
+ * True once the Gateway the line is for has connected: a new one is seen for the
+ * first time, or an offline one comes back. A Gateway that was online when its line
+ * was made keeps it until the owner hides it, since its old self still reports in.
+ */
+export function lineConnected(line: GatewayLine, gateways: readonly GatewaySummary[] | undefined): boolean {
+  if (line.gatewayId === undefined || line.wasOnline === true) return false;
+  const gateway = gateways?.find((item) => item.id === line.gatewayId);
+  return gateway !== undefined && gateway.online && gateway.lastSeenAt !== (line.lastSeenAt ?? null);
+}
 
 type Device = WorldView["smallWorld"]["devices"][number];
 
@@ -53,6 +74,10 @@ export function useGateways(environmentId: string, refreshKey: string) {
   }, [environmentId]);
   // Reload when the World changes under it (a device assigned or taken off), and every so often for online status.
   useEffect(() => { void reload(); }, [reload, refreshKey]);
+  // The line has done its work once its gateway connects
+  useEffect(() => {
+    if (line !== null && lineConnected(line, gateways)) setLine(null);
+  }, [line, gateways]);
   useEffect(() => {
     const timer = window.setInterval(() => { void reload(); }, WORLD_REFRESH_MS);
     return () => { window.clearInterval(timer); };
@@ -73,12 +98,15 @@ export function useGateways(environmentId: string, refreshKey: string) {
     line,
     hideLine: () => setLine(null),
     add: (name: string) => run(async () => {
-      const added = await apiRequest<{ command: string; expiresAt: string }>(`/api/worlds/${environmentId}/gateways`, { method: "POST", body: { name } });
-      setLine({ name: name.trim(), command: added.command, expiresAt: added.expiresAt });
+      const added = await apiRequest<{ id: string; command: string; expiresAt: string }>(`/api/worlds/${environmentId}/gateways`, { method: "POST", body: { name } });
+      setLine({ name: name.trim(), command: added.command, expiresAt: added.expiresAt, gatewayId: added.id, wasOnline: false, lastSeenAt: null });
     }),
     reconnect: (gateway: GatewaySummary) => run(async () => {
       const again = await apiRequest<{ command: string; expiresAt: string }>(`/api/worlds/${environmentId}/gateways/${gateway.id}/connect`, { method: "POST" });
-      setLine({ name: gateway.name, command: again.command, expiresAt: again.expiresAt });
+      setLine({
+        name: gateway.name, command: again.command, expiresAt: again.expiresAt,
+        gatewayId: gateway.id, wasOnline: gateway.online, lastSeenAt: gateway.lastSeenAt,
+      });
     }),
     remove: (gateway: GatewaySummary) => run(async () => {
       await apiRequest(`/api/worlds/${environmentId}/gateways/${gateway.id}`, { method: "DELETE" });
@@ -152,7 +180,7 @@ export function GatewaysPanel({ gateways, error, line, onAdd, onReconnect, onRem
           {gateways.length === 0 && <li className="device-row"><p className="muted">No gateways yet.</p></li>}
         </ul>
       )}
-      {line !== null && <GatewayLineSteps line={line} onDone={onHideLine} />}
+      {line !== null && !lineConnected(line, gateways) && <GatewayLineSteps line={line} onDone={onHideLine} />}
       {adding ? (
         <form className="setup-form inline-form" onSubmit={submit}>
           <label htmlFor="new-gateway-name">Name for the computer</label>
@@ -232,6 +260,11 @@ export function lastReachable(device: Pick<Device, "found">): { at: string; reac
   return { at: device.found.reportedAt, reachable: device.found.parts.some((part) => part.checks.some((check) => check.ok)) };
 }
 
+/** The checks that failed when its Gateway last checked the device, each with the reason the Gateway gave. */
+export function failingChecks(device: Pick<Device, "found">): readonly Readonly<{ summary: string; result: string }>[] {
+  return (device.found?.parts ?? []).flatMap((part) => part.checks.filter((check) => !check.ok));
+}
+
 /**
  * What a device card says about how a device is reached when it is reached through
  * a Gateway, in place of a board: which one, when it was last reachable, the login
@@ -245,6 +278,7 @@ export function GatewayReach({ device, reachedByModel, now }: Readonly<{ device:
       : null;
   }
   const last = lastReachable(device);
+  const failing = failingChecks(device);
   return (
     <>
       <p className={`muted board-line${gateway.online ? " board-online" : ""}`}>
@@ -255,6 +289,9 @@ export function GatewayReach({ device, reachedByModel, now }: Readonly<{ device:
           : last.reachable ? `Last reachable ${formatWhen(last.at, now)}.`
             : `Not reachable when last checked ${formatWhen(last.at, now)}.`}
       </p>
+      {failing.map((check, index) => (
+        <p className="form-error" key={index}>{check.summary}: {check.result}</p>
+      ))}
       {gateway.needsUpdate && (
         <div className="connect-line">
           <p>{gateway.name} needs updating to reach this device. On its computer, run:</p>

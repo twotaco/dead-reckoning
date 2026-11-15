@@ -36,7 +36,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.1.3"
+VERSION = "0.1.4"
 DEVICE_LOOP_SECONDS = 300
 
 CONFIG_DIR = os.path.expanduser(os.environ.get("ANIMATES_GATEWAY_DIR", "~/.animates-gateway"))
@@ -57,13 +57,19 @@ def redact(text: str) -> str:
 
 
 def log(message: str) -> None:
-    line = f"[animates-gateway] {redact(message)}"
-    print(line, file=sys.stderr, flush=True)
+    """One timestamped line in the log file, and on the terminal when someone is watching.
+
+    The service's own output also goes to the log file (for crashes), so printing every
+    line there as well would write it twice.
+    """
+    line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} [animates-gateway] {redact(message)}"
+    if sys.stderr.isatty():
+        print(line, file=sys.stderr, flush=True)
     try:
         with open(LOG_FILE, "a", encoding="utf-8") as handle:
             handle.write(line + "\n")
     except OSError:
-        pass
+        print(line, file=sys.stderr, flush=True)
 
 
 def iso_now() -> str:
@@ -186,26 +192,35 @@ def add_to_secrets(device: dict, login: dict) -> None:
 
 # ---------------------------------------------------------- Episodes ---
 
+#: The longest one visit lasts. Motion that never stops (wind in the trees) still
+#: brings a new picture this often, so it can't keep its device quiet for good.
+EPISODE_MAX_SECONDS = 300
+
+
 class Episodes:
     """Turns a stream of motion reports into episode starts."""
 
-    def __init__(self, gap_seconds: int, clock=None):
+    def __init__(self, gap_seconds: int, clock=None, max_seconds: int = EPISODE_MAX_SECONDS):
         self._clock = clock or time.time
         self._open = False
+        self._started_at: float = 0.0
         self._last_true_at: float = 0.0
         self._gap = gap_seconds
+        self._max = max_seconds
 
     def report(self, motion: bool) -> str | None:
         """Process a report; returns 'start' when a new episode opens.
 
         A "motion stopped" report doesn't end an episode: cameras send one between
-        moments of the same visit. Only the gap without motion does (check_timeout).
+        moments of the same visit. Only the gap without motion does (check_timeout),
+        or the visit reaching its longest, when the motion starts a new one.
         """
         if not motion:
             return None
         now = self._clock()
-        if not self._open:
+        if not self._open or now - self._started_at >= self._max:
             self._open = True
+            self._started_at = now
             self._last_true_at = now
             return "start"
         self._last_true_at = now
@@ -331,14 +346,75 @@ def _parse_iso_ts(s: str) -> float:
         return time.time() + 600
 
 
+# ------------------------------------------------------ tools it needs ---
+
+#: How to install a program this gateway needs, on each kind of computer: the command,
+#: and the program that must already be there to run it. The first that can run is offered.
+INSTALLERS: dict[str, dict[str, list[tuple[list[str], str]]]] = {
+    "ffmpeg": {
+        "Darwin": [(["brew", "install", "ffmpeg"], "brew")],
+        "Linux": [(["sudo", "apt-get", "install", "-y", "ffmpeg"], "apt-get"),
+                  (["sudo", "dnf", "install", "-y", "ffmpeg"], "dnf")],
+    },
+}
+
+
+def install_command(tool: str, system: str | None = None, which=shutil.which) -> list[str] | None:
+    """The command that installs tool on this computer, or None when none can run here."""
+    for command, needs in INSTALLERS.get(tool, {}).get(system or platform.system(), []):
+        if which(needs) is not None:
+            return command
+    return None
+
+
+def install_hint(tool: str, system: str | None = None, which=shutil.which) -> str:
+    """How the owner installs tool here, in words they can follow."""
+    command = install_command(tool, system, which)
+    if command is not None:
+        return " ".join(command)
+    if (system or platform.system()) == "Darwin":
+        return f"install Homebrew from https://brew.sh, then run: brew install {tool}"
+    return f"install {tool} with this computer's package manager"
+
+
+def tool_missing_message(tool: str, system: str | None = None, which=shutil.which) -> str:
+    return f"{tool} isn't installed on this computer. Install it with: {install_hint(tool, system, which)}"
+
+
+def missing_tools(which=shutil.which) -> dict[str, str]:
+    """Each program a driver needs that this computer lacks, with what it's for."""
+    missing: dict[str, str] = {}
+    for driver_class in DRIVERS.values():
+        for tool, purpose in getattr(driver_class, "needs", {}).items():
+            if which(tool) is None:
+                missing.setdefault(tool, purpose)
+    return missing
+
+
+def cmd_tools(offer: bool, ask=input, which=shutil.which, run=subprocess.run) -> int:
+    """Says which programs are missing and, with offer, offers to install each one."""
+    missing = missing_tools(which)
+    if not missing:
+        print("Everything this gateway needs is installed.", flush=True)
+        return 0
+    for tool, purpose in missing.items():
+        command = install_command(tool, which=which)
+        print(f"This gateway needs {tool} {purpose}, and it isn't installed.", flush=True)
+        if offer and command is not None:
+            try:
+                answer = ask(f"Install it now with: {' '.join(command)} ? [Y/n] ").strip().lower()
+            except EOFError:
+                answer = "n"
+            if answer in ("", "y", "yes"):
+                if run(command).returncode == 0 and which(tool) is not None:
+                    print(f"Installed {tool}.", flush=True)
+                    continue
+                print(f"Installing {tool} didn't finish.", flush=True)
+        print(f"To install it later: {install_hint(tool, which=which)}", flush=True)
+    return 0
+
+
 # --------------------------------------------------- rtsp-onvif driver ---
-
-FFMPEG_INSTALL = {
-    "Darwin": "brew install ffmpeg",
-    "Linux": "sudo apt install ffmpeg  # or: sudo dnf install ffmpeg",
-}.get(platform.system(), "install ffmpeg")
-
-FFMPEG_MISSING_MSG = f"ffmpeg is missing: {FFMPEG_INSTALL}"
 
 
 class RtspOnvifDriver:
@@ -347,6 +423,8 @@ class RtspOnvifDriver:
     protocol = "rtsp-onvif"
     version = 1
     checkable_features = frozenset({"still", "motion"})
+    #: Programs this driver needs on the computer, and what for.
+    needs = {"ffmpeg": "to take pictures from cameras"}
 
     def __init__(self, device: dict, login: dict, settings: dict, report) -> None:
         self._device = device
@@ -389,10 +467,11 @@ class RtspOnvifDriver:
 
     def _take_still(self) -> tuple[bytes | None, str]:
         if shutil.which("ffmpeg") is None:
+            message = tool_missing_message("ffmpeg")
             if not self._ffmpeg_warned:
-                log(FFMPEG_MISSING_MSG)
+                log(message)
                 self._ffmpeg_warned = True
-            return None, FFMPEG_MISSING_MSG
+            return None, message
         url = self._stream_url()
         with tempfile.TemporaryDirectory() as folder:
             target = os.path.join(folder, "still.jpg")
@@ -826,11 +905,37 @@ def _get_devices(config: dict) -> list:
         return []
 
 
+def computer_description(system: str | None = None, run=subprocess.run) -> str:
+    """The computer's own name and what it runs, as its owner would recognise it: "Study Mac · macOS 15.6"."""
+    system = system or platform.system()
+    name = ""
+    if system == "Darwin":
+        try:
+            name = run(["scutil", "--get", "ComputerName"], capture_output=True, text=True, timeout=5).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            name = ""
+        version = platform.mac_ver()[0]
+        kind = f"macOS {version}" if version else "macOS"
+    elif system == "Linux":
+        kind = "Linux"
+        try:
+            with open("/etc/os-release", encoding="utf-8") as handle:
+                for line in handle:
+                    if line.startswith("PRETTY_NAME="):
+                        kind = line.split("=", 1)[1].strip().strip('"') or kind
+        except OSError:
+            pass
+    else:
+        kind = f"{system} {platform.release()}".strip()
+    name = name or platform.node().removesuffix(".local")
+    return (f"{name} · {kind}" if name else kind)[:120]
+
+
 def cmd_pair(args) -> int:
     try:
         result = call(args.server, "POST", "/api/gateway/pair", {
             "code": args.code,
-            "computer": f"{platform.system()} {platform.release()}",
+            "computer": computer_description(),
             "speaks": [{"protocol": slug, "version": ver} for (slug, ver) in DRIVERS],
         })
     except (GatewayError, urllib.error.URLError, OSError) as error:
@@ -1040,6 +1145,8 @@ def main() -> int:
 
     commands.add_parser("status", help="list devices and reachability")
     commands.add_parser("update", help="download and restart with the latest version")
+    tools_p = commands.add_parser("tools", help="check for programs this gateway needs")
+    tools_p.add_argument("--offer", action="store_true", help="offer to install what's missing")
 
     args = parser.parse_args()
 
@@ -1053,6 +1160,8 @@ def main() -> int:
         return cmd_settings(args)
     if args.command == "status":
         return cmd_status()
+    if args.command == "tools":
+        return cmd_tools(args.offer)
     if args.command == "update":
         try:
             config = load_config()

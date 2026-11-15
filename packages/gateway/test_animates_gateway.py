@@ -142,6 +142,20 @@ class TestEpisodes(unittest.TestCase):
         ep = gw.Episodes(60)
         self.assertIsNone(ep.report(False))
 
+    def test_motion_that_never_stops_starts_a_new_visit_every_five_minutes(self):
+        """Wind in the trees can't keep the device quiet for good."""
+        ticks = [0.0]
+        ep = gw.Episodes(60, clock=lambda: ticks[0])
+        self.assertEqual(ep.report(True), "start")
+        starts = 0
+        for second in range(10, 601, 10):
+            ticks[0] = float(second)
+            ep.check_timeout()
+            if ep.report(True) == "start":
+                starts += 1
+        self.assertEqual(gw.EPISODE_MAX_SECONDS, 300)
+        self.assertEqual(starts, 2)  # at 300 s and 600 s
+
 
 class TestPasswordDigest(unittest.TestCase):
     """_ws_digest implements Base64(SHA1(nonce + created + password))."""
@@ -660,6 +674,70 @@ class TestMotionSubscription(unittest.TestCase):
         root = ET.fromstring(self.SUBSCRIBED)
         self.assertEqual(gw.renew_deadline(root, now=1000.0), 1075.0)
         self.assertEqual(gw.renew_deadline(ET.fromstring("<e/>"), now=1000.0), 1075.0)
+
+
+
+class TestLog(unittest.TestCase):
+    """Each line goes to the log file once, with the time, and never with a secret."""
+
+    def test_one_timestamped_line_without_secrets(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "gateway.log")
+            with unittest.mock.patch.object(gw, "LOG_FILE", path), \
+                    unittest.mock.patch.object(gw, "SECRETS", {"hunter2"}), \
+                    unittest.mock.patch.object(sys.stderr, "isatty", lambda: False), \
+                    unittest.mock.patch("builtins.print") as printed:
+                gw.log("login hunter2 failed")
+            with open(path, encoding="utf-8") as handle:
+                lines = handle.read().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertRegex(lines[0], r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d \[animates-gateway\] login \*\*\* failed$")
+        printed.assert_not_called()  # the service's own output already goes to this file
+
+
+class TestTools(unittest.TestCase):
+    """The gateway says which programs it needs and offers to install them."""
+
+    @staticmethod
+    def which(present):
+        return lambda name: f"/usr/bin/{name}" if name in present else None
+
+    def test_names_ffmpeg_with_the_install_command_this_computer_can_run(self):
+        self.assertEqual(gw.missing_tools(self.which({"brew"})), {"ffmpeg": "to take pictures from cameras"})
+        self.assertEqual(gw.missing_tools(self.which({"ffmpeg"})), {})
+        self.assertEqual(gw.tool_missing_message("ffmpeg", "Darwin", self.which({"brew"})),
+                         "ffmpeg isn't installed on this computer. Install it with: brew install ffmpeg")
+        self.assertIn("https://brew.sh", gw.install_hint("ffmpeg", "Darwin", self.which(set())))
+        self.assertEqual(gw.install_command("ffmpeg", "Linux", self.which({"dnf"})),
+                         ["sudo", "dnf", "install", "-y", "ffmpeg"])
+
+    def test_offers_to_install_and_runs_the_command_on_yes(self):
+        present = {"brew", "apt-get"}
+        ran = []
+
+        def run(command):
+            ran.append(command)
+            present.add("ffmpeg")
+            return unittest.mock.Mock(returncode=0)
+
+        with unittest.mock.patch("builtins.print"):
+            gw.cmd_tools(True, ask=lambda prompt: "", which=self.which(present), run=run)
+        self.assertEqual(len(ran), 1)
+        self.assertEqual(ran[0][-1], "ffmpeg")
+
+    def test_runs_nothing_on_no_or_without_offer(self):
+        ran = []
+        with unittest.mock.patch("builtins.print"):
+            gw.cmd_tools(True, ask=lambda prompt: "n", which=self.which({"brew", "apt-get"}), run=ran.append)
+            gw.cmd_tools(False, ask=lambda prompt: "", which=self.which({"brew", "apt-get"}), run=ran.append)
+        self.assertEqual(ran, [])
+
+
+class TestComputerDescription(unittest.TestCase):
+    def test_a_mac_by_its_own_name(self):
+        run = lambda *a, **k: unittest.mock.Mock(stdout="Study Mac\n")  # noqa: E731
+        with unittest.mock.patch.object(gw.platform, "mac_ver", lambda: ("15.6", ("", "", ""), "")):
+            self.assertEqual(gw.computer_description("Darwin", run=run), "Study Mac · macOS 15.6")
 
 
 if __name__ == "__main__":
