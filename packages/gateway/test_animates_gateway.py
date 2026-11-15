@@ -12,6 +12,7 @@ import tempfile
 import time
 import unittest
 import unittest.mock
+import urllib.parse
 import xml.etree.ElementTree as ET
 
 # Add the package directory to the path so the import works from any cwd.
@@ -419,6 +420,43 @@ class TestCapabilityMapping(unittest.TestCase):
         self.assertIn("cap.event-observation", checks)
         self.assertTrue(checks["cap.frame-observation"]["ok"])
         self.assertFalse(checks["cap.event-observation"]["ok"])
+
+
+class TestStreamUrl(unittest.TestCase):
+    """RtspOnvifDriver._stream_url percent-encodes credentials in the URL."""
+
+    def _make_driver(self, login: dict) -> gw.RtspOnvifDriver:
+        device = {"id": "d", "features": {}, "connectionFields": {}, "settings": {}}
+        return gw.RtspOnvifDriver(device, login, {}, lambda *a: None)
+
+    def setUp(self):
+        gw.SECRETS.clear()
+
+    def tearDown(self):
+        gw.SECRETS.clear()
+
+    def test_special_chars_in_credentials_are_encoded(self):
+        """@ : / # in username/password become percent-encoded sequences, not literal chars."""
+        driver = self._make_driver({
+            "username": "user@cam", "password": "p@ss:w/ord#1",
+            "address": "10.0.0.1", "streamPort": 554,
+        })
+        url = driver._stream_url()
+        self.assertTrue(url.startswith("rtsp://"))
+        self.assertIn("user%40cam", url)
+        self.assertIn("p%40ss%3Aw%2Ford%231", url)
+        # The credentials section must not contain a literal @ before the host
+        credentials_part = url[len("rtsp://"):url.rfind("@")]
+        self.assertNotIn("@", credentials_part)
+
+    def test_redact_catches_encoded_password(self):
+        """redact() removes both the plain password and its percent-encoded form."""
+        password = "p@ss:w/ord"
+        encoded = urllib.parse.quote(password, safe="")
+        gw.SECRETS.add(password)
+        gw.SECRETS.add(encoded)
+        self.assertEqual(gw.redact(f"error: {encoded} in log"), "error: *** in log")
+        self.assertEqual(gw.redact(f"error: {password} in log"), "error: *** in log")
 
 
 class TestLoginCommand(unittest.TestCase):

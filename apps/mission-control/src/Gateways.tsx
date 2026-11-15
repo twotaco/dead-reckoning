@@ -232,12 +232,6 @@ export function lastReachable(device: Pick<Device, "found">): { at: string; reac
   return { at: device.found.reportedAt, reachable: device.found.parts.some((part) => part.checks.some((check) => check.ok)) };
 }
 
-/** Minutes elapsed since an ISO timestamp — always in minutes, for gateway check-cycle displays. */
-function minutesSince(iso: string, now?: Date): string {
-  const minutes = Math.round(((now ?? new Date()).getTime() - new Date(iso).getTime()) / 60_000);
-  return minutes < 1 ? "just now" : `${minutes} min ago`;
-}
-
 /**
  * What a device card says about how a device is reached when it is reached through
  * a Gateway, in place of a board: which one, when it was last reachable, the login
@@ -258,8 +252,8 @@ export function GatewayReach({ device, reachedByModel, now }: Readonly<{ device:
       </p>
       <p className="muted">
         {last === null ? "Not checked yet."
-          : last.reachable ? `Last reachable ${minutesSince(last.at, now)}.`
-            : `Not reachable when last checked ${minutesSince(last.at, now)}.`}
+          : last.reachable ? `Last reachable ${formatWhen(last.at, now)}.`
+            : `Not reachable when last checked ${formatWhen(last.at, now)}.`}
       </p>
       {gateway.needsUpdate && (
         <div className="connect-line">

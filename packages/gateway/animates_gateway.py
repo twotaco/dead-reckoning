@@ -31,6 +31,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
@@ -336,12 +337,18 @@ class RtspOnvifDriver:
         return self._login.get(key, default)
 
     def _stream_url(self) -> str:
-        u = self._login_val("username", "")
-        p = self._login_val("password", "")
+        u = str(self._login_val("username", ""))
+        p = str(self._login_val("password", ""))
         addr = self._login_val("address", "")
         port = self._login_val("streamPort", 554)
         path = self._login_val("streamPath", "stream1")
-        return f"rtsp://{u}:{p}@{addr}:{port}/{path}"
+        u_enc = urllib.parse.quote(u, safe="")
+        p_enc = urllib.parse.quote(p, safe="")
+        if u_enc != u:
+            SECRETS.add(u_enc)
+        if p_enc != p:
+            SECRETS.add(p_enc)
+        return f"rtsp://{u_enc}:{p_enc}@{addr}:{port}/{path}"
 
     def _device_url(self) -> str:
         addr = self._login_val("address", "")
