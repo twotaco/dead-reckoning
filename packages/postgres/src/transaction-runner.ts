@@ -35,8 +35,14 @@ export type VerifiedPrincipalContext = Readonly<{
       organizationRole: OrganizationRole;
     }>
   | Readonly<{
-      principalType: "background_agent" | "environment_gateway";
+      principalType: "background_agent";
       organizationRole?: never;
+    }>
+  | Readonly<{
+      principalType: "environment_gateway";
+      organizationRole?: never;
+      /** The one device a Gateway's request speaks for; the database checks it is assigned to that Gateway. */
+      deviceId?: string;
     }>
   | AgentClientContext
 );
@@ -114,6 +120,14 @@ export function assertVerifiedPrincipalContext(
     throw new TypeError("an Environment Gateway must have exactly one authorized Environment");
   }
 
+  const deviceId = (context as { deviceId?: unknown }).deviceId;
+  if (deviceId !== undefined) {
+    if (context.principalType !== "environment_gateway") {
+      throw new TypeError("only an Environment Gateway may name a device");
+    }
+    assertUuid(deviceId, "deviceId");
+  }
+
   if (
     typeof context.operation !== "string"
     || context.operation.trim().length === 0
@@ -147,6 +161,17 @@ export function snapshotContext(context: VerifiedPrincipalContext): VerifiedPrin
     } satisfies AgentClientContext);
   }
 
+  if (context.principalType === "environment_gateway") {
+    return Object.freeze({
+      principalId: context.principalId,
+      principalType: "environment_gateway" as const,
+      organizationId: context.organizationId,
+      environmentIds,
+      operation: context.operation,
+      ...(context.deviceId === undefined ? {} : { deviceId: context.deviceId }),
+    });
+  }
+
   return Object.freeze({
     principalId: context.principalId,
     principalType: context.principalType,
@@ -178,6 +203,9 @@ export async function establishContext(
       context.operation,
     ],
   );
+  if (context.principalType === "environment_gateway" && context.deviceId !== undefined) {
+    await client.query("SELECT set_config('app.device_id', $1, true)", [context.deviceId]);
+  }
   await client.query("SELECT app.validate_runtime_context()");
 }
 
