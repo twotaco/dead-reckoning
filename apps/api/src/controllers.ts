@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   DeviceActionError,
   MovementCapabilityError,
+  ReturnPolicyError,
   ObservationIngestError,
   ObservationIngestService,
   type ClaimedDeviceAction,
@@ -14,6 +15,13 @@ import {
   type VerifiedPrincipalContext,
 } from "@dead-reckoning/postgres";
 
+import {
+  controllerReturnConfiguration,
+  parseControllerReturnStatus,
+  returnPolicyFor,
+  ReturnPolicyInputError,
+  type ControllerReturnConfiguration,
+} from "./return-policy.js";
 import {
   controllerMovementConfiguration,
   movementPolicyFor,
@@ -203,6 +211,32 @@ export class ControllerService {
     const state = await this.runner.run(context, (repositories) => repositories.movementCapability.controllerState());
     if (state === null) throw new ControllerError("invalid_input", "This board's device has no movement settings.");
     return controllerMovementConfiguration(state);
+  }
+
+  /** The return policy and owner choices a board should apply for its own device, and no other. */
+  async returnPolicyConfiguration(token: string | undefined): Promise<ControllerReturnConfiguration> {
+    const { context } = await this.#authenticate(token);
+    const state = await this.runner.run(context, (repositories) => repositories.returnPolicy.controllerState());
+    if (state === null) throw new ControllerError("invalid_input", "This board has no installed device.");
+    return controllerReturnConfiguration(state);
+  }
+
+  /** The board's Safe Return Home status, as it says it is; the cloud gains no authority from it. */
+  async reportReturnStatus(token: string | undefined, body: unknown): Promise<void> {
+    const { context } = await this.#authenticate(token);
+    try {
+      await this.runner.run(context, async (repositories) => {
+        const state = await repositories.returnPolicy.controllerState();
+        const policy = state === null ? null : returnPolicyFor(state.modelSlug);
+        if (policy === null) throw new ControllerError("invalid_input", "This board's device has no return policy.");
+        const report = parseControllerReturnStatus(body, policy);
+        await repositories.returnPolicy.reportStatus(report.appliedRevision, report.status);
+      });
+    } catch (error) {
+      if (error instanceof ReturnPolicyInputError) throw new ControllerError("invalid_input", error.message);
+      if (error instanceof ReturnPolicyError && error.code !== "not_allowed") throw new ControllerError("invalid_input", error.message);
+      throw error;
+    }
   }
 
   /** What the board applied and how ready it is. Only the revision the owner wants now is ever applied. */

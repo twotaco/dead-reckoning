@@ -577,6 +577,21 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
       request.params.providerId, request.body ?? {})),
   );
 
+  // Safe Return Home: the owner reads and requests return settings; the board, not the cloud, applies them.
+  api.get<{ Params: WorldParams & { providerId: string } }>(
+    "/api/worlds/:environmentId/devices/:providerId/return-policy",
+    (request, reply) => send(reply, async () => ({
+      returnPolicy: await users.getReturnPolicy(bearerToken(request), request.params.environmentId, request.params.providerId),
+    })),
+  );
+  api.patch<{ Params: WorldParams & { providerId: string }; Body: Record<string, unknown> }>(
+    "/api/worlds/:environmentId/devices/:providerId/return-policy",
+    (request, reply) => send(reply, async () => ({
+      returnPolicy: await users.setReturnPolicy(bearerToken(request), request.params.environmentId,
+        request.params.providerId, request.body ?? {}),
+    })),
+  );
+
   // The owner enables or limits bounded movement for one Body; the board applies it and reports back.
   api.patch<{ Params: WorldParams & { providerId: string }; Body: Record<string, unknown> }>(
     "/api/worlds/:environmentId/devices/:providerId/movement-capability",
@@ -708,6 +723,14 @@ function registerControllerRoutes(api: FastifyInstance, options: CreateApiOption
   api.put("/api/controller/movement-capability/status", (request, reply) =>
     send(reply, async () => {
       await controllers.reportMovementStatus(bearerToken(request), request.body);
+      return { status: "ok" };
+    }));
+  // The board reads its own device's return policy and reports its Safe Return Home status.
+  api.get("/api/controller/return-policy", (request, reply) =>
+    send(reply, async () => ({ returnPolicy: await controllers.returnPolicyConfiguration(bearerToken(request)) })));
+  api.put("/api/controller/return-policy/status", (request, reply) =>
+    send(reply, async () => {
+      await controllers.reportReturnStatus(bearerToken(request), request.body);
       return { status: "ok" };
     }));
   // A board waiting for the owner asks whether it has been chosen.

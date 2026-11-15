@@ -764,7 +764,7 @@ The first Device Model Registry Entry is fully specified. Its owner-adjustable d
 |---|---|---:|---:|---:|
 | Battery floor | percent | 20 | 30 | 80 |
 | Idle Timeout | seconds | 10 | 60 | 120 |
-| Return deadline | seconds | 60 | 300 | 300 |
+| Return deadline | seconds | 120 | 300 | 300 |
 
 Its fixed, non-owner-adjustable descriptors use equal Safe Minimum, Model Default, and Model Ceiling values:
 

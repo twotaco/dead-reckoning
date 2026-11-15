@@ -159,6 +159,12 @@ export {
   type DeviceCommand,
 } from "./device-action-repository.js";
 export {
+  PgReturnPolicyRepository,
+  ReturnPolicyError,
+  type ReturnPolicyRepository,
+  type ReturnPolicyState,
+} from "./return-policy-repository.js";
+export {
   MovementCapabilityError,
   PgMovementCapabilityRepository,
   type MovementCapabilityConfig,

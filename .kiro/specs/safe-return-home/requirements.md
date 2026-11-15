@@ -145,7 +145,7 @@ This story builds on the existing command-ledger, Safe Stop, hard-time-limit, au
 
 This section is non-normative. The first Device_Model registry entry and Driver cover Moulder's Roomba 960 and use the exact-device evidence in `docs/devices/roomba-960-usb-open-interface.md`.
 
-The initial registry entry sets the battery floor Safe_Minimum to 20%, Model_Default to 30%, and Model_Ceiling to 80%; the Idle_Timeout Safe_Minimum to 10 seconds, Model_Default to 60 seconds, and Model_Ceiling to 120 seconds; and the return-deadline Safe_Minimum to 60 seconds, Model_Default to 300 seconds, and Model_Ceiling to 300 seconds. The initial registry entry sets Maximum_Idle_Detection_Delay to 5 seconds, Maximum_Return_Start_Delay to 5 seconds, guard freshness to 100 milliseconds, and the moving guard monitoring interval to 50 milliseconds.
+The initial registry entry sets the battery floor Safe_Minimum to 20%, Model_Default to 30%, and Model_Ceiling to 80%; the Idle_Timeout Safe_Minimum to 10 seconds, Model_Default to 60 seconds, and Model_Ceiling to 120 seconds; and the return-deadline Safe_Minimum to 120 seconds (it must exceed the self-return retry count times its interval, 3 × 30 = 90 seconds), Model_Default to 300 seconds, and Model_Ceiling to 300 seconds. The initial registry entry sets Maximum_Idle_Detection_Delay to 5 seconds, Maximum_Return_Start_Delay to 5 seconds, guard freshness to 100 milliseconds, and the moving guard monitoring interval to 50 milliseconds.
 
 The initial registry entry also defines these fixed, non-owner-adjustable values, represented by equal Safe_Minimum, Model_Default, and Model_Ceiling values:
 
