@@ -41,8 +41,8 @@ This story builds on, and does not redefine:
 - **Device_Login**: The values of a Gateway_Device's Connection_Fields, such as a camera's address and local camera account.
 - **Still**: One JPEG frame taken from a Network_Camera's stream.
 - **Routine_Still**: A Still taken on a schedule, with nothing happening.
-- **Motion_Episode**: One stretch of motion as a Network_Camera reports it, from its first motion report until it reports that motion stopped, or reports nothing for the Episode_Gap.
-- **Episode_Gap**: How long without a motion report ends a Motion_Episode.
+- **Motion_Episode**: One stretch of motion as a Network_Camera reports it, from its first motion report until it has reported no motion for the Episode_Gap. A camera's own "motion stopped" report does not end it: cameras send one between moments of the same visit.
+- **Episode_Gap**: How long without a report of motion ends a Motion_Episode.
 - **Device_Card**: A device's card in Mission Control.
 - **Gateways_Panel**: The part of a World's setup in Mission Control that lists its Gateways.
 

@@ -35,7 +35,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 DEVICE_LOOP_SECONDS = 300
 
 CONFIG_DIR = os.path.expanduser(os.environ.get("ANIMATES_GATEWAY_DIR", "~/.animates-gateway"))
@@ -195,16 +195,19 @@ class Episodes:
         self._gap = gap_seconds
 
     def report(self, motion: bool) -> str | None:
-        """Process a report; returns 'start' when a new episode opens."""
-        now = self._clock()
-        if motion:
-            if not self._open:
-                self._open = True
-                self._last_true_at = now
-                return "start"
-            self._last_true_at = now
+        """Process a report; returns 'start' when a new episode opens.
+
+        A "motion stopped" report doesn't end an episode: cameras send one between
+        moments of the same visit. Only the gap without motion does (check_timeout).
+        """
+        if not motion:
             return None
-        self._open = False
+        now = self._clock()
+        if not self._open:
+            self._open = True
+            self._last_true_at = now
+            return "start"
+        self._last_true_at = now
         return None
 
     def check_timeout(self) -> None:

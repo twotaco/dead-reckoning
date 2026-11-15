@@ -96,10 +96,20 @@ class TestEpisodes(unittest.TestCase):
         ep.report(True)
         self.assertIsNone(ep.report(True))
 
-    def test_false_closes_episode(self):
-        ep = gw.Episodes(60)
-        ep.report(True)
+    def test_motion_stopped_does_not_end_the_episode(self):
+        """A camera says "stopped" between moments of one visit; only the gap ends it."""
+        ticks = [0.0]
+        ep = gw.Episodes(60, clock=lambda: ticks[0])
+        self.assertEqual(ep.report(True), "start")
+        for second in (5.0, 9.0, 20.0, 31.0):
+            ticks[0] = second
+            ep.report(False)
+            ep.check_timeout()
+            ticks[0] = second + 2
+            self.assertIsNone(ep.report(True))
+        ticks[0] = 33.0 + 60
         ep.report(False)
+        ep.check_timeout()
         self.assertEqual(ep.report(True), "start")
 
     def test_timeout_closes_episode_with_fake_clock(self):
