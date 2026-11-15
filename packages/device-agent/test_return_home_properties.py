@@ -19,13 +19,13 @@ import tempfile
 import unittest
 from typing import Any, Dict, List, Optional, Tuple
 
-try:
-    from hypothesis import given, settings, assume, HealthCheck
-    from hypothesis import strategies as st
+import pytest
 
-    HYPOTHESIS_AVAILABLE = True
-except ImportError:
-    HYPOTHESIS_AVAILABLE = False
+hypothesis = pytest.importorskip("hypothesis")
+from hypothesis import given, settings, assume, HealthCheck  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
+
+HYPOTHESIS_AVAILABLE = True
 
 from return_home import (
     LocalStore,
@@ -76,21 +76,21 @@ ROOMBA_RAW: Dict[str, Any] = {
         },
     },
     "values": {
-        "batteryFloor": {"unit": "percent", "safeMinimum": 20, "modelDefault": 30, "modelCeiling": 80},
-        "idleTimeout": {"unit": "seconds", "safeMinimum": 10, "modelDefault": 60, "modelCeiling": 120},
-        "returnDeadline": {"unit": "seconds", "safeMinimum": 60, "modelDefault": 300, "modelCeiling": 300},
-        "batteryReadingResponseTime": {"unit": "milliseconds", "safeMinimum": 500, "modelDefault": 500, "modelCeiling": 500},
-        "batteryPollingInterval": {"unit": "seconds", "safeMinimum": 10, "modelDefault": 10, "modelCeiling": 10},
-        "guardReadingResponseTime": {"unit": "milliseconds", "safeMinimum": 50, "modelDefault": 50, "modelCeiling": 50},
-        "selfReturnRetryCount": {"unit": "retries", "safeMinimum": 3, "modelDefault": 3, "modelCeiling": 3},
-        "selfReturnRetryInterval": {"unit": "seconds", "safeMinimum": 30, "modelDefault": 30, "modelCeiling": 30},
-        "localAlertRepetitionCap": {"unit": "repetitions", "safeMinimum": 3, "modelDefault": 3, "modelCeiling": 3},
-        "localAlertRepetitionGap": {"unit": "seconds", "safeMinimum": 20, "modelDefault": 20, "modelCeiling": 20},
-        "sleepUnavailabilityTime": {"unit": "seconds", "safeMinimum": 300, "modelDefault": 300, "modelCeiling": 300},
-        "maximumIdleDetectionDelay": {"unit": "seconds", "safeMinimum": 5, "modelDefault": 5, "modelCeiling": 5},
-        "maximumReturnStartDelay": {"unit": "seconds", "safeMinimum": 5, "modelDefault": 5, "modelCeiling": 5},
-        "guardFreshness": {"unit": "milliseconds", "safeMinimum": 100, "modelDefault": 100, "modelCeiling": 100},
-        "movingGuardMonitoringInterval": {"unit": "milliseconds", "safeMinimum": 50, "modelDefault": 50, "modelCeiling": 50},
+        "batteryFloor": {"unit": "percent", "safeMinimum": 20, "modelDefault": 30, "modelCeiling": 80, "ownerAdjustable": True},
+        "idleTimeout": {"unit": "seconds", "safeMinimum": 10, "modelDefault": 60, "modelCeiling": 120, "ownerAdjustable": True},
+        "returnDeadline": {"unit": "seconds", "safeMinimum": 120, "modelDefault": 300, "modelCeiling": 300, "ownerAdjustable": True},
+        "batteryReadingResponseTime": {"unit": "milliseconds", "safeMinimum": 500, "modelDefault": 500, "modelCeiling": 500, "ownerAdjustable": False},
+        "batteryPollingInterval": {"unit": "seconds", "safeMinimum": 10, "modelDefault": 10, "modelCeiling": 10, "ownerAdjustable": False},
+        "guardReadingResponseTime": {"unit": "milliseconds", "safeMinimum": 50, "modelDefault": 50, "modelCeiling": 50, "ownerAdjustable": False},
+        "selfReturnRetryCount": {"unit": "retries", "safeMinimum": 3, "modelDefault": 3, "modelCeiling": 3, "ownerAdjustable": False},
+        "selfReturnRetryInterval": {"unit": "seconds", "safeMinimum": 30, "modelDefault": 30, "modelCeiling": 30, "ownerAdjustable": False},
+        "localAlertRepetitionCap": {"unit": "repetitions", "safeMinimum": 3, "modelDefault": 3, "modelCeiling": 3, "ownerAdjustable": False},
+        "localAlertRepetitionGap": {"unit": "seconds", "safeMinimum": 20, "modelDefault": 20, "modelCeiling": 20, "ownerAdjustable": False},
+        "sleepUnavailabilityTime": {"unit": "seconds", "safeMinimum": 300, "modelDefault": 300, "modelCeiling": 300, "ownerAdjustable": False},
+        "maximumIdleDetectionDelay": {"unit": "seconds", "safeMinimum": 5, "modelDefault": 5, "modelCeiling": 5, "ownerAdjustable": False},
+        "maximumReturnStartDelay": {"unit": "seconds", "safeMinimum": 5, "modelDefault": 5, "modelCeiling": 5, "ownerAdjustable": False},
+        "guardFreshness": {"unit": "milliseconds", "safeMinimum": 100, "modelDefault": 100, "modelCeiling": 100, "ownerAdjustable": False},
+        "movingGuardMonitoringInterval": {"unit": "milliseconds", "safeMinimum": 50, "modelDefault": 50, "modelCeiling": 50, "ownerAdjustable": False},
     },
     "relations": [],
     "battery": {
@@ -142,6 +142,11 @@ ROOMBA_RAW: Dict[str, Any] = {
                     "rear_floor_right",
                     "cliff_front_left",
                     "cliff_front_right",
+                    "wheel_drop_left",
+                    "wheel_drop_right",
+                    "wheel_drop_caster",
+                    "cliff_left",
+                    "cliff_right",
                 ],
             },
         },
@@ -347,6 +352,24 @@ class TestProperty1PolicyCompleteness(unittest.TestCase):
             "Feature: safe-return-home, Property 1: cloud delivery 300s must NOT be rejected",
         )
 
+    def test_missing_battery_reference_is_rejected(self) -> None:
+        """Fix 2: a battery.responseTimeValue naming a non-existent value must be rejected."""
+        raw = copy.deepcopy(ROOMBA_RAW)
+        raw["battery"]["responseTimeValue"] = "nonexistent_value"
+        with self.assertRaises(ValueError, msg=(
+            "Feature: safe-return-home, Property 1: missing battery reference must raise ValueError"
+        )):
+            parse_policy(raw)
+
+    def test_unknown_unit_on_time_value_is_rejected(self) -> None:
+        """Fix 2: a timing value with unit 'minutes' (unrecognized) must be rejected."""
+        raw = copy.deepcopy(ROOMBA_RAW)
+        raw["values"]["selfReturnRetryInterval"]["unit"] = "minutes"
+        with self.assertRaises(ValueError, msg=(
+            "Feature: safe-return-home, Property 1: unknown time unit must raise ValueError"
+        )):
+            parse_policy(raw)
+
     @given(
         idle_ceiling=st.floats(min_value=1.0, max_value=289.0),
         away_wait=st.floats(min_value=1.0, max_value=299.0),
@@ -441,6 +464,7 @@ def _make_parsed_policy_with_adjustable_values(
             safe_minimum=float(vdef["safeMinimum"]),
             model_default=float(vdef["modelDefault"]),
             model_ceiling=float(vdef["modelCeiling"]),
+            owner_adjustable=bool(vdef.get("ownerAdjustable", False)),
         )
     return ParsedPolicy(
         schema_version=1,

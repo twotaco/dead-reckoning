@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional, Tuple
 class RegistryValue:
     """Parsed, immutable registry value definition."""
 
-    __slots__ = ("name", "unit", "safe_minimum", "model_default", "model_ceiling")
+    __slots__ = ("name", "unit", "safe_minimum", "model_default", "model_ceiling", "owner_adjustable")
 
     def __init__(
         self,
@@ -30,12 +30,14 @@ class RegistryValue:
         safe_minimum: float,
         model_default: float,
         model_ceiling: float,
+        owner_adjustable: bool = False,
     ) -> None:
         object.__setattr__(self, "name", name)
         object.__setattr__(self, "unit", unit)
         object.__setattr__(self, "safe_minimum", safe_minimum)
         object.__setattr__(self, "model_default", model_default)
         object.__setattr__(self, "model_ceiling", model_ceiling)
+        object.__setattr__(self, "owner_adjustable", owner_adjustable)
 
     def __setattr__(self, name: str, value: object) -> None:
         raise AttributeError("RegistryValue is immutable")
@@ -44,7 +46,7 @@ class RegistryValue:
         return (
             f"RegistryValue(name={self.name!r}, unit={self.unit!r}, "
             f"safe_minimum={self.safe_minimum}, model_default={self.model_default}, "
-            f"model_ceiling={self.model_ceiling})"
+            f"model_ceiling={self.model_ceiling}, owner_adjustable={self.owner_adjustable})"
         )
 
 
@@ -181,6 +183,7 @@ def parse_policy(raw: dict) -> ParsedPolicy:
             safe_minimum=float(vdef["safeMinimum"]),
             model_default=float(vdef["modelDefault"]),
             model_ceiling=float(vdef["modelCeiling"]),
+            owner_adjustable=bool(vdef.get("ownerAdjustable", False)),
         )
 
     relations_raw = raw.get("relations")
@@ -229,7 +232,9 @@ def parse_policy(raw: dict) -> ParsedPolicy:
     # Semantic validation — independent of the TypeScript validator
     # -----------------------------------------------------------------------
 
-    # 1. Every value bound must be finite and ordered: safeMin ≤ default ≤ ceiling
+    # 1. Every value bound must be finite and ordered: safeMin ≤ default ≤ ceiling.
+    #    If ownerAdjustable is false (or absent, treated as false), all three bounds
+    #    must be equal.
     for name, rv in values.items():
         for bound_label, bound_val in [
             ("safeMinimum", rv.safe_minimum),
@@ -250,24 +255,39 @@ def parse_policy(raw: dict) -> ParsedPolicy:
                 f"values[{name!r}]: modelDefault ({rv.model_default}) > "
                 f"modelCeiling ({rv.model_ceiling})"
             )
+        if not rv.owner_adjustable:
+            if not (rv.safe_minimum == rv.model_default == rv.model_ceiling):
+                raise ValueError(
+                    f"values[{name!r}]: ownerAdjustable is false but bounds are not equal "
+                    f"(safeMinimum={rv.safe_minimum}, modelDefault={rv.model_default}, "
+                    f"modelCeiling={rv.model_ceiling})"
+                )
 
-    # 2. Every value referenced in named fields must exist in the values map
+    # 2. Every value referenced in named fields must exist in the values map.
+    #    Fail closed: a missing or empty reference is an error.
+
     # Battery references
     for field in ("responseTimeValue", "pollingIntervalValue", "floorValue"):
         ref = battery.get(field)
-        if isinstance(ref, str) and ref and ref not in values:
-            raise ValueError(
-                f"battery.{field} references unknown value {ref!r}"
-            )
+        if not isinstance(ref, str) or not ref:
+            raise ValueError(f"battery.{field} must be a non-empty string")
+        if ref not in values:
+            raise ValueError(f"battery.{field} references unknown value {ref!r}")
+
     # DirectionalGuards references
     for dir_name, guard in directional_guards.items():
         for field in ("responseTimeValue", "freshnessValue", "monitoringIntervalValue"):
             ref = guard.get(field)
-            if isinstance(ref, str) and ref and ref not in values:
+            if not isinstance(ref, str) or not ref:
+                raise ValueError(
+                    f"directionalGuards[{dir_name!r}].{field} must be a non-empty string"
+                )
+            if ref not in values:
                 raise ValueError(
                     f"directionalGuards[{dir_name!r}].{field} references "
                     f"unknown value {ref!r}"
                 )
+
     # Timing named-value references
     for field in (
         "idleTimeoutValue",
@@ -277,25 +297,32 @@ def parse_policy(raw: dict) -> ParsedPolicy:
         "returnDeadlineValue",
     ):
         ref = timing.get(field)
-        if isinstance(ref, str) and ref and ref not in values:
+        if not isinstance(ref, str) or not ref:
+            raise ValueError(f"timing.{field} must be a non-empty string")
+        if ref not in values:
             raise ValueError(f"timing.{field} references unknown value {ref!r}")
+
     for wait_name in timing.get("awayFromHomeIdleWaitValues", []):
         if wait_name not in values:
             raise ValueError(
                 f"timing.awayFromHomeIdleWaitValues references unknown "
                 f"value {wait_name!r}"
             )
+
     # ReturnRetries references
     for field in ("countValue", "intervalValue"):
         ref = return_retries.get(field)
-        if isinstance(ref, str) and ref and ref not in values:
-            raise ValueError(
-                f"returnRetries.{field} references unknown value {ref!r}"
-            )
+        if not isinstance(ref, str) or not ref:
+            raise ValueError(f"returnRetries.{field} must be a non-empty string")
+        if ref not in values:
+            raise ValueError(f"returnRetries.{field} references unknown value {ref!r}")
+
     # LocalAlertSignal references
     for field in ("repetitionCapValue", "repetitionGapValue"):
         ref = local_alert_signal.get(field)
-        if isinstance(ref, str) and ref and ref not in values:
+        if not isinstance(ref, str) or not ref:
+            raise ValueError(f"localAlertSignal.{field} must be a non-empty string")
+        if ref not in values:
             raise ValueError(
                 f"localAlertSignal.{field} references unknown value {ref!r}"
             )
@@ -303,67 +330,101 @@ def parse_policy(raw: dict) -> ParsedPolicy:
     # 3. Idle timeout timing bound:
     #    idleTimeoutCeiling + maximumIdleDetectionDelaySafeMin
     #    + maximumReturnStartDelaySafeMin < sleepUnavailabilityTimeSafeMin
-    sut_name = timing.get("sleepUnavailabilityTimeValue", "")
-    it_name = timing.get("idleTimeoutValue", "")
-    midd_name = timing.get("maximumIdleDetectionDelayValue", "")
-    mrsd_name = timing.get("maximumReturnStartDelayValue", "")
-    if all(n in values for n in (sut_name, it_name, midd_name, mrsd_name)):
-        sut_def = values[sut_name]
-        it_def = values[it_name]
-        midd_def = values[midd_name]
-        mrsd_def = values[mrsd_name]
-        sut_secs = _to_seconds(sut_def.safe_minimum, sut_def.unit)
-        it_secs = _to_seconds(it_def.model_ceiling, it_def.unit)
-        midd_secs = _to_seconds(midd_def.safe_minimum, midd_def.unit)
-        mrsd_secs = _to_seconds(mrsd_def.safe_minimum, mrsd_def.unit)
-        if None not in (sut_secs, it_secs, midd_secs, mrsd_secs):
-            if it_secs + midd_secs + mrsd_secs >= sut_secs:  # type: ignore[operator]
-                raise ValueError(
-                    f"Idle timeout timing bound violated: "
-                    f"idleTimeoutCeiling({it_secs}s) + "
-                    f"maxIdleDetectionDelay({midd_secs}s) + "
-                    f"maxReturnStartDelay({mrsd_secs}s) = "
-                    f"{it_secs + midd_secs + mrsd_secs}s must be strictly less than "  # type: ignore[operator]
-                    f"sleepUnavailabilityTime({sut_secs}s)"
-                )
+    #    All references are guaranteed to exist in values (validated above).
+    sut_name = timing["sleepUnavailabilityTimeValue"]
+    it_name = timing["idleTimeoutValue"]
+    midd_name = timing["maximumIdleDetectionDelayValue"]
+    mrsd_name = timing["maximumReturnStartDelayValue"]
+
+    sut_def = values[sut_name]
+    it_def = values[it_name]
+    midd_def = values[midd_name]
+    mrsd_def = values[mrsd_name]
+
+    sut_secs = _to_seconds(sut_def.safe_minimum, sut_def.unit)
+    if sut_secs is None:
+        raise ValueError(
+            f"timing.sleepUnavailabilityTimeValue unit {sut_def.unit!r} is unrecognized "
+            f"for time conversion (expected 'seconds' or 'milliseconds')"
+        )
+    it_secs = _to_seconds(it_def.model_ceiling, it_def.unit)
+    if it_secs is None:
+        raise ValueError(
+            f"timing.idleTimeoutValue unit {it_def.unit!r} is unrecognized "
+            f"for time conversion (expected 'seconds' or 'milliseconds')"
+        )
+    midd_secs = _to_seconds(midd_def.safe_minimum, midd_def.unit)
+    if midd_secs is None:
+        raise ValueError(
+            f"timing.maximumIdleDetectionDelayValue unit {midd_def.unit!r} is unrecognized "
+            f"for time conversion (expected 'seconds' or 'milliseconds')"
+        )
+    mrsd_secs = _to_seconds(mrsd_def.safe_minimum, mrsd_def.unit)
+    if mrsd_secs is None:
+        raise ValueError(
+            f"timing.maximumReturnStartDelayValue unit {mrsd_def.unit!r} is unrecognized "
+            f"for time conversion (expected 'seconds' or 'milliseconds')"
+        )
+
+    if it_secs + midd_secs + mrsd_secs >= sut_secs:
+        raise ValueError(
+            f"Idle timeout timing bound violated: "
+            f"idleTimeoutCeiling({it_secs}s) + "
+            f"maxIdleDetectionDelay({midd_secs}s) + "
+            f"maxReturnStartDelay({mrsd_secs}s) = "
+            f"{it_secs + midd_secs + mrsd_secs}s must be strictly less than "
+            f"sleepUnavailabilityTime({sut_secs}s)"
+        )
 
     # 4. Away-from-home idle wait: each awayFromHomeIdleWaitValues modelCeiling
-    #    must be strictly less than sleepUnavailabilityTime safeMinimum
-    if sut_name in values:
-        sut_def2 = values[sut_name]
-        sut_secs2 = _to_seconds(sut_def2.safe_minimum, sut_def2.unit)
-        if sut_secs2 is not None:
-            for wait_name in timing.get("awayFromHomeIdleWaitValues", []):
-                if wait_name in values:
-                    wait_def = values[wait_name]
-                    wait_secs = _to_seconds(wait_def.model_ceiling, wait_def.unit)
-                    if wait_secs is not None and wait_secs >= sut_secs2:
-                        raise ValueError(
-                            f"Away-from-home wait {wait_name!r} "
-                            f"modelCeiling({wait_secs}s) >= "
-                            f"sleepUnavailabilityTime({sut_secs2}s)"
-                        )
+    #    must be strictly less than sleepUnavailabilityTime safeMinimum.
+    for wait_name in timing.get("awayFromHomeIdleWaitValues", []):
+        wait_def = values[wait_name]
+        wait_secs = _to_seconds(wait_def.model_ceiling, wait_def.unit)
+        if wait_secs is None:
+            raise ValueError(
+                f"timing.awayFromHomeIdleWaitValues value {wait_name!r} unit "
+                f"{wait_def.unit!r} is unrecognized for time conversion "
+                f"(expected 'seconds' or 'milliseconds')"
+            )
+        if wait_secs >= sut_secs:
+            raise ValueError(
+                f"Away-from-home wait {wait_name!r} "
+                f"modelCeiling({wait_secs}s) >= "
+                f"sleepUnavailabilityTime({sut_secs}s)"
+            )
 
-    # 5. Self-return retry count × retry interval < return deadline
-    rd_name = timing.get("returnDeadlineValue", "")
-    rr_count_name = return_retries.get("countValue", "")
-    rr_interval_name = return_retries.get("intervalValue", "")
-    if all(n in values for n in (rd_name, rr_count_name, rr_interval_name)):
-        rd_def = values[rd_name]
-        count_def = values[rr_count_name]
-        interval_def = values[rr_interval_name]
-        rd_secs = _to_seconds(rd_def.model_ceiling, rd_def.unit)
-        interval_secs = _to_seconds(interval_def.model_ceiling, interval_def.unit)
-        if rd_secs is not None and interval_secs is not None:
-            total_retry_secs = count_def.model_ceiling * interval_secs
-            if total_retry_secs >= rd_secs:
-                raise ValueError(
-                    f"Return retry bound violated: "
-                    f"retryCount({count_def.model_ceiling}) × "
-                    f"retryInterval({interval_secs}s) = {total_retry_secs}s "
-                    f"must be strictly less than "
-                    f"returnDeadline({rd_secs}s)"
-                )
+    # 5. Self-return retry count × retry interval < return deadline safeMinimum.
+    #    All references are guaranteed to exist in values (validated above).
+    rd_name = timing["returnDeadlineValue"]
+    rr_count_name = return_retries["countValue"]
+    rr_interval_name = return_retries["intervalValue"]
+
+    rd_def = values[rd_name]
+    count_def = values[rr_count_name]
+    interval_def = values[rr_interval_name]
+
+    rd_secs = _to_seconds(rd_def.safe_minimum, rd_def.unit)
+    if rd_secs is None:
+        raise ValueError(
+            f"timing.returnDeadlineValue unit {rd_def.unit!r} is unrecognized "
+            f"for time conversion (expected 'seconds' or 'milliseconds')"
+        )
+    interval_secs = _to_seconds(interval_def.model_ceiling, interval_def.unit)
+    if interval_secs is None:
+        raise ValueError(
+            f"returnRetries.intervalValue unit {interval_def.unit!r} is unrecognized "
+            f"for time conversion (expected 'seconds' or 'milliseconds')"
+        )
+    total_retry_secs = count_def.model_ceiling * interval_secs
+    if total_retry_secs >= rd_secs:
+        raise ValueError(
+            f"Return retry bound violated: "
+            f"retryCount({count_def.model_ceiling}) × "
+            f"retryInterval({interval_secs}s) = {total_retry_secs}s "
+            f"must be strictly less than "
+            f"returnDeadline safeMinimum({rd_secs}s)"
+        )
 
     return ParsedPolicy(
         schema_version=int(schema_version),

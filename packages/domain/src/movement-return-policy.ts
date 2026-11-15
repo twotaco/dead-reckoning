@@ -15,6 +15,7 @@ export type RegistryValueDefinition = Readonly<{
   safeMinimum: number;
   modelDefault: number;
   modelCeiling: number;
+  ownerAdjustable: boolean;
 }>;
 
 export type MovementReturnPolicy = Readonly<{
@@ -130,6 +131,17 @@ function validateRegistryValueDefinition(
   if ((v.modelDefault as number) > (v.modelCeiling as number))
     return fail(
       `values["${name}"]: modelDefault (${v.modelDefault}) > modelCeiling (${v.modelCeiling})`,
+    );
+  if (typeof v.ownerAdjustable !== "boolean")
+    return fail(`values["${name}"].ownerAdjustable must be a boolean`);
+  if (
+    !(v.ownerAdjustable as boolean) &&
+    ((v.safeMinimum as number) !== (v.modelDefault as number) ||
+      (v.modelDefault as number) !== (v.modelCeiling as number))
+  )
+    return fail(
+      `values["${name}"]: ownerAdjustable is false but bounds are not equal ` +
+        `(safeMinimum=${v.safeMinimum}, modelDefault=${v.modelDefault}, modelCeiling=${v.modelCeiling})`,
     );
   return null;
 }
@@ -474,9 +486,9 @@ export function validateMovementReturnPolicy(
   );
   if (typeof rrIntervalSecsOrFail !== "number") return rrIntervalSecsOrFail;
   const rdSecsOrFail = toSecondsOrFail(
-    rdDef.modelCeiling,
+    rdDef.safeMinimum,
     rdDef.unit,
-    `timing.returnDeadlineValue ("${rdName}") modelCeiling`,
+    `timing.returnDeadlineValue ("${rdName}") safeMinimum`,
   );
   if (typeof rdSecsOrFail !== "number") return rdSecsOrFail;
   const totalRetrySecs = rrCountDef.modelCeiling * rrIntervalSecsOrFail;
@@ -484,7 +496,7 @@ export function validateMovementReturnPolicy(
     return fail(
       `Return retry bound violated: retryCount(${rrCountDef.modelCeiling}) × ` +
         `retryInterval(${rrIntervalSecsOrFail}s) = ${totalRetrySecs}s must be strictly ` +
-        `less than returnDeadline(${rdSecsOrFail}s)`,
+        `less than returnDeadline safeMinimum(${rdSecsOrFail}s)`,
     );
   }
 
@@ -535,18 +547,21 @@ const _ROOMBA_960_RAW = {
       safeMinimum: 20,
       modelDefault: 30,
       modelCeiling: 80,
+      ownerAdjustable: true,
     },
     idleTimeout: {
       unit: "seconds",
       safeMinimum: 10,
       modelDefault: 60,
       modelCeiling: 120,
+      ownerAdjustable: true,
     },
     returnDeadline: {
       unit: "seconds",
-      safeMinimum: 60,
+      safeMinimum: 120,
       modelDefault: 300,
       modelCeiling: 300,
+      ownerAdjustable: true,
     },
     // Fixed model constants (all bounds equal)
     batteryReadingResponseTime: {
@@ -554,42 +569,49 @@ const _ROOMBA_960_RAW = {
       safeMinimum: 500,
       modelDefault: 500,
       modelCeiling: 500,
+      ownerAdjustable: false,
     },
     batteryPollingInterval: {
       unit: "seconds",
       safeMinimum: 10,
       modelDefault: 10,
       modelCeiling: 10,
+      ownerAdjustable: false,
     },
     guardReadingResponseTime: {
       unit: "milliseconds",
       safeMinimum: 50,
       modelDefault: 50,
       modelCeiling: 50,
+      ownerAdjustable: false,
     },
     selfReturnRetryCount: {
       unit: "retries",
       safeMinimum: 3,
       modelDefault: 3,
       modelCeiling: 3,
+      ownerAdjustable: false,
     },
     selfReturnRetryInterval: {
       unit: "seconds",
       safeMinimum: 30,
       modelDefault: 30,
       modelCeiling: 30,
+      ownerAdjustable: false,
     },
     localAlertRepetitionCap: {
       unit: "repetitions",
       safeMinimum: 3,
       modelDefault: 3,
       modelCeiling: 3,
+      ownerAdjustable: false,
     },
     localAlertRepetitionGap: {
       unit: "seconds",
       safeMinimum: 20,
       modelDefault: 20,
       modelCeiling: 20,
+      ownerAdjustable: false,
     },
     // Fixed timing model constants
     sleepUnavailabilityTime: {
@@ -597,30 +619,35 @@ const _ROOMBA_960_RAW = {
       safeMinimum: 300,
       modelDefault: 300,
       modelCeiling: 300,
+      ownerAdjustable: false,
     },
     maximumIdleDetectionDelay: {
       unit: "seconds",
       safeMinimum: 5,
       modelDefault: 5,
       modelCeiling: 5,
+      ownerAdjustable: false,
     },
     maximumReturnStartDelay: {
       unit: "seconds",
       safeMinimum: 5,
       modelDefault: 5,
       modelCeiling: 5,
+      ownerAdjustable: false,
     },
     guardFreshness: {
       unit: "milliseconds",
       safeMinimum: 100,
       modelDefault: 100,
       modelCeiling: 100,
+      ownerAdjustable: false,
     },
     movingGuardMonitoringInterval: {
       unit: "milliseconds",
       safeMinimum: 50,
       modelDefault: 50,
       modelCeiling: 50,
+      ownerAdjustable: false,
     },
   },
 
@@ -681,6 +708,11 @@ const _ROOMBA_960_RAW = {
           "rearFloorRight",
           "cliffFrontLeft",
           "cliffFrontRight",
+          "wheelDropLeft",
+          "wheelDropRight",
+          "wheelDropCaster",
+          "cliffLeft",
+          "cliffRight",
         ],
       } as Record<string, unknown>,
     },
