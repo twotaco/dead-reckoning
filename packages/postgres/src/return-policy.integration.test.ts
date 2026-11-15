@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Pool } from "pg";
@@ -126,6 +127,19 @@ describeDatabase("PostgreSQL Safe Return Home request, status, and alert deliver
     await report(ids.bodyB, 0, { ...STATUS, policyFailure: "board B" });
     expect((await ownerState(ids.bodyA))!.reportedStatus).toMatchObject({ policyState: "blocked", policyFailure: null });
     expect((await ownerState(ids.bodyB))!.reportedStatus).toMatchObject({ policyFailure: "board B" });
+  });
+
+  it("stores the real agent's status report exactly as sent", async () => {
+    // Written by the device agent's own reporter in test_safe_return_home_slice.py, after a missed return.
+    const golden = JSON.parse(readFileSync(
+      new URL("../../device-agent/fixtures/return-status-alerted.json", import.meta.url), "utf8")) as {
+      appliedRevision: number; status: Record<string, unknown>;
+    };
+    await request(ids.bodyB, "golden", { returnDeadline: 120 });
+    await report(ids.bodyB, golden.appliedRevision, golden.status);
+    const stored = await ownerState(ids.bodyB);
+    expect(stored).toMatchObject({ reportedRevision: golden.appliedRevision });
+    expect(stored!.reportedStatus).toEqual(golden.status);
   });
 
   it("refuses reports from the wrong operation and oversized status", async () => {

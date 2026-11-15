@@ -2582,13 +2582,14 @@ def semantic_key(policy: ParsedPolicy, driver: DeviceDriver) -> str:
 def snapshot_from_state(state: Dict[str, Any], driver: DeviceDriver) -> Optional[PolicySnapshot]:
     """
     Rebuilds the active PolicySnapshot from the local store:
-    ``policySnapshot`` = {"policy": <registry entry>, "ownerSettings": {name: value}} and
+    ``policySnapshot`` = {"policy": <registry entry>, "ownerSettings": {name: value}, "revision": n} and
     ``validationResult`` = {"key", "passed", "checkedAt", "bodyId", "limitations"}.
-    None when either is missing or invalid; nothing can then be admitted.
+    None when no valid policy is saved. Without a matching passed validation
+    the snapshot exists but is not ready, so nothing can be admitted.
     """
     stored = state.get("policySnapshot")
     result = state.get("validationResult")
-    if not isinstance(stored, dict) or not isinstance(result, dict):
+    if not isinstance(stored, dict):
         return None
     try:
         policy = parse_policy(stored.get("policy"))
@@ -2598,14 +2599,142 @@ def snapshot_from_state(state: Dict[str, Any], driver: DeviceDriver) -> Optional
     settings, problems = resolve_owner_settings(policy, selections, None)
     if problems:
         return None
-    try:
-        validation = ValidationResult(
-            key=str(result["key"]), passed=result.get("passed") is True, checked_at=str(result.get("checkedAt")),
-            body_id=str(result.get("bodyId")), limitations=list(result.get("limitations") or []))
-    except (KeyError, TypeError):
-        return None
+    validation = None  # type: Optional[ValidationResult]
+    if isinstance(result, dict):
+        try:
+            validation = ValidationResult(
+                key=str(result["key"]), passed=result.get("passed") is True, checked_at=str(result.get("checkedAt")),
+                body_id=str(result.get("bodyId")), limitations=list(result.get("limitations") or []))
+        except (KeyError, TypeError):
+            validation = None
     return PolicySnapshot(parsed_policy=policy, owner_settings=settings,
                           validation_key=semantic_key(policy, driver), validation_result=validation)
+
+
+def _session_running(state: Dict[str, Any]) -> bool:
+    active = state.get("activeSession")
+    return isinstance(active, dict) and active.get("phase") not in TERMINAL_PHASES
+
+
+def apply_policy_request(store: LocalStore, configuration: Dict[str, Any], now: float) -> Dict[str, Any]:
+    """
+    Applies the owner's request from the cloud (``GET /api/controller/return-policy``)
+    only through local validation and one atomic write. The previous policy
+    stays on any problem. Nothing changes while a movement is under way, and
+    nothing is applied before the owner has saved a request (revision 0).
+    """
+    revision = configuration.get("revision")
+    if configuration.get("supported") is not True or isinstance(revision, bool) or not isinstance(revision, int):
+        return {"applied": False, "changed": False, "problem": "this device has no return policy"}
+    if revision < 1:
+        return {"applied": False, "changed": False, "problem": None}  # the owner hasn't turned it on
+    state = store.get_state() or {}
+    current = state.get("policySnapshot") or {}
+    raw = configuration.get("policy")
+    selections = configuration.get("ownerSettings") or {}
+    if current.get("revision") == revision and current.get("policy") == raw and current.get("ownerSettings") == selections:
+        return {"applied": True, "changed": False, "problem": None}
+    if _session_running(state):
+        return {"applied": False, "changed": False, "problem": "a movement is under way; the new settings apply after it ends"}
+    try:
+        policy = parse_policy(copy.deepcopy(raw))
+    except (ValueError, TypeError, KeyError) as error:
+        return {"applied": False, "changed": False, "problem": "the policy failed local validation: %s" % error}
+    if not isinstance(selections, dict):
+        return {"applied": False, "changed": False, "problem": "the owner's settings are malformed"}
+    _, problems = resolve_owner_settings(policy, selections, None)
+    owner_only = [n for n in selections if n not in policy.values or not policy.values[n].owner_adjustable]
+    if problems or owner_only:
+        named = [d.name for d in problems] + owner_only
+        return {"applied": False, "changed": False, "problem": "settings refused locally: %s" % ", ".join(sorted(set(named)))}
+    new_state = copy.deepcopy(state)
+    new_state["policySnapshot"] = {"policy": raw, "ownerSettings": dict(selections), "revision": revision,
+                                   "appliedAt": _iso(now)}
+    try:
+        store.save(new_state)
+    except OSError:
+        return {"applied": False, "changed": False, "problem": "the new settings couldn't be saved; the previous ones stay"}
+    return {"applied": True, "changed": True, "problem": None}
+
+
+def record_validation(store: LocalStore, evidence: Dict[str, Any], body_id: str, now: float) -> bool:
+    """Saves a supervised validation result (see roomba_960_driver.validate). Never during a movement."""
+    state = store.get_state() or {}
+    if _session_running(state) or not isinstance(evidence.get("validationKey"), str):
+        return False
+    failed = [c.get("name") for c in evidence.get("checks", []) if not c.get("ok")]
+    new_state = copy.deepcopy(state)
+    new_state["validationResult"] = {
+        "key": evidence["validationKey"],
+        "passed": evidence.get("passed") is True,
+        "checkedAt": _iso(now),
+        "bodyId": body_id,
+        "limitations": ["Failed: %s." % ", ".join(str(f) for f in failed)] if failed else [],
+    }
+    store.save(new_state)
+    return True
+
+
+def return_status_report(store: LocalStore, driver: DeviceDriver, now: float,
+                         problem: Optional[str] = None) -> Dict[str, Any]:
+    """The board's status for PUT /api/controller/return-policy/status: what it holds, nothing more."""
+    state = store.get_state() or {}
+    stored = state.get("policySnapshot") if isinstance(state.get("policySnapshot"), dict) else {}
+    snapshot = snapshot_from_state(state, driver)
+    result = state.get("validationResult") if isinstance(state.get("validationResult"), dict) else None
+    if snapshot is not None and snapshot.is_ready():
+        validation = {"state": "passed", "checkedAt": result.get("checkedAt") if result else None,
+                      "limitations": list((result or {}).get("limitations") or [])}
+    elif snapshot is not None and result is not None and result.get("key") == snapshot.validation_key:
+        validation = {"state": "failed", "checkedAt": result.get("checkedAt"), "limitations": list(result.get("limitations") or [])}
+    else:
+        validation = {"state": "required", "checkedAt": None, "limitations": []}
+    values = []
+    if snapshot is not None:
+        for name, rv in snapshot.parsed_policy.values.items():
+            if rv.owner_adjustable:
+                values.append({"name": name, "unit": rv.unit, "safeMinimum": rv.safe_minimum,
+                               "modelDefault": rv.model_default, "modelCeiling": rv.model_ceiling,
+                               "activeValue": snapshot.owner_settings.values.get(name, rv.model_default)})
+    movement = None
+    active = state.get("activeSession")
+    if isinstance(active, dict) and _session_shape_ok(active):
+        phase = active["phase"]
+        movement = {
+            "movementSessionId": active["sessionId"], "phase": phase, "returnKind": active["returnKind"],
+            "returnReason": active.get("returnReason"),
+            "homeStatus": "confirmed" if phase == PHASE_RETURNED else ("away" if phase not in TERMINAL_PHASES else "unknown"),
+            "absoluteReturnDeadline": active.get("absoluteReturnDeadline"),
+        }
+    alert = None
+    alerts = [a for a in state.get("pendingAlerts", []) if isinstance(a, dict)]
+    if alerts:
+        latest = alerts[-1]
+        signal = latest.get("localSignal") or {}
+        alert = {
+            "alertId": latest.get("alertId"), "reason": latest.get("reason"),
+            "absoluteReturnDeadline": latest.get("absoluteReturnDeadline"), "homeStatus": latest.get("homeStatus"),
+            "localSignalStatus": "%s of %s played" % (signal.get("reservedRepetitions", 0), signal.get("cap", 0)),
+            "cloudDeliveryStatus": (latest.get("cloudDelivery") or {}).get("status", "pending"),
+        }
+    if snapshot is None:
+        failure = problem or "no return policy is saved on this board"
+    elif not snapshot.is_ready():
+        failure = problem or "a supervised check of this exact policy is needed"
+    else:
+        failure = problem
+    return {
+        "appliedRevision": int(stored.get("revision", 0) or 0),
+        "status": {
+            "policyState": "ready" if snapshot is not None and snapshot.is_ready() else "blocked",
+            "policyFailure": failure if (snapshot is None or not snapshot.is_ready() or problem) else None,
+            "validation": validation,
+            "values": values,
+            "movement": movement,
+            "alert": alert,
+            "reportedAt": _iso(now),
+        },
+    }
 
 
 # ---------------------------------------------------------------------------

@@ -281,22 +281,25 @@ Safe Return Home supplies the one authoritative `ReturnSupervisor`. Its sibling-
     - Assert every range/value/unit/report time is present, the alert precedes controls, status meaning does not depend on color, and private route/controller details are absent.
     - _Requirements: 5.1-5.3_
 
-- [ ] 10. Wire and verify the complete Safe Return Home slice
-  - [ ] 10.1 Wire policy synchronization, local status reporting, and terminal action results
+- [x] 10. Wire and verify the complete Safe Return Home slice
+  - [x] 10.1 Wire policy synchronization, local status reporting, and terminal action results
     - Poll the paired device's latest owner request, apply it only through local validation and atomic persistence, and report the active local snapshot and request outcome through the controller status route.
     - Advance internal timers, recovery, return, Home checks, signal reservations, and alert delivery from the existing device-agent process without adding another worker or service.
     - Map confirmed durable Home Contact to factual successful return, a durable Missed Return Alert to inconclusive return, and admission refusal to not sent while preserving the existing command ledger and claim-once result delivery.
     - _Requirements: 1.3-1.12, 2.1-2.9, 3.1-3.14, 4.1-4.12, 5.1-5.3_
+    - Note: Safe Return Home is opt-in per device: the board applies a policy only once the owner has saved return settings (request revision 1 or more); until then the device behaves as before. After that, movement is refused until a supervised check of that exact policy passes: `python3 roomba_960_driver.py all --arm --store ~/.animates/return-home.json`, with the agent stopped so the serial port is free. Only the full `all` check can be saved. A new policy is applied only while no movement is under way. One `SafeReturnHome` in the agent syncs and reports every 60 seconds and supervises every second in the existing process.
 
-  - [ ]* 10.2 Add one cross-stack fake integration suite
+  - [x]* 10.2 Add one cross-stack fake integration suite
     - Exercise an owner setting request through migrated PostgreSQL/API, local atomic application, one admitted movement from a fake sibling, terminal `movement_ended`, self-return and route-return cases with exactly `3` retries at `30-second` intervals, Home confirmation or an alert with at most `3` signal repetitions separated by `20 seconds`, response loss, cloud retries after `10/30/60/then 300 seconds` without a cap, idempotent retry, status projection, and World-card rendering.
     - Verify exactly one Movement Session and one six-operation supervisor are used, no separate handoff exists, routine readings are absent from durable state, and all persistence/effect ordering remains intact across restart.
     - Require migrated throwaway PostgreSQL and `POSTGRES_TEST_DATABASE_URL` for database cases; use fake Drivers and transports and contact no physical hardware or paid service.
     - _Requirements: 1.1-1.12, 2.1-2.9, 3.1-3.14, 4.1-4.12, 5.1-5.3_
+    - Note: Python and TypeScript share one golden file, `packages/device-agent/fixtures/return-status-alerted.json`, written by the agent's own reporter at the end of the missed-return scenario. The TypeScript API parser, the PostgreSQL store, and the World card all consume it, so the contract can't drift unnoticed.
 
-- [ ] 11. Final checkpoint - Run all required repository checks
+- [x] 11. Final checkpoint - Run all required repository checks
   - Run the focused Python unit/property test command, `npm run build`, `npm run lint`, and `npm test` after applying migrations to the throwaway test database.
   - Ensure all tests pass, ask the user if questions arise, and report the exact number of Python and Vitest tests that ran, confirmation that database tests ran with `POSTGRES_TEST_DATABASE_URL`, and any skips.
+  - Note (2026-11-15): on a fresh scratch PostgreSQL with migrations 1–36 applied, `npm run build`, `npm run lint`, and the full `npm test` with `POSTGRES_TEST_DATABASE_URL` set ran 834 tests, all passed, none skipped; `npm run test:device-agent` ran 186, all passed. Not yet run on the real Roomba: the supervised check (task 6.5) is still to do.
 
 ## Notes
 
