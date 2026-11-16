@@ -258,6 +258,17 @@ Safe Return Home creates and owns the sole Movement Session and its route-based 
   - Run `npm run build`, then `npm run lint`, then `npm test` in that order after all selected implementation and optional test tasks are complete.
   - Report each command's pass/fail result and the number of tests run, explicitly confirming that database tests ran. Ensure all tests pass, ask the user if questions arise.
   - Note (2026-11-15): on the crew machine, a fresh scratch PostgreSQL with all migrations (story/bounded-movement-g8 at d15ca25, Python 3.9): `npm run build` passed and the full `npm test` with `POSTGRES_TEST_DATABASE_URL` set ran 849 tests, all passed, none skipped, including the cross-stack test that runs the real Python agent; `npm run lint` passed and 263 device-agent tests passed locally. Not yet run on the real Roomba: `animates_agent.py movement-check --arm` with the owner present.
+  - Note (2026-11-16): first supervised Movement Validation on the real Roomba 960, agent 0.3.0, with the owner present.
+    - **First run: failed.** The three moves were right: reverse 106.9 mm, left 33.1°, forward 107.6 mm.
+      - It ended about 6 cm from the dock, turned. Safe Return Home's route return turned to face home, and its forward guard read `lightBumperAboveThreshold`, which was the dock itself. A silent sensor read where it stopped showed beacon 161 and the right light bumper lit.
+      - The return was treated as a blocked path. It stopped and raised the missed-return alert, as designed.
+    - **Fix (#38):** within 150 mm of the departure point with the dock's beacon in view, the Roomba Driver's route return hands over to Seek Dock (`self_return`). It used to do that only within 30 mm. The check's "routine readings" detail now says when a stopping reading was saved.
+      - No policy, manifest, or validation key changed, so Safe Return Home's saved validation stayed valid.
+      - Tests replay the real completions, and both new tests fail with the old 30 mm rule.
+    - **Rerun with #38 deployed: passed.** Reverse 107.1 mm, left 33.2°, forward 107.1 mm. All 3 stops were answered, and only the zero origin and the 3 ordered completions were saved. Seek Dock docked it, and Safe Return Home ended `returned` on packet 34.
+      - The board saved the result for semantic key `06dc4ac8…`.
+      - The device card shows "Ready: its Mate can propose short moves for you to approve." and "Movement check on this device: passed."
+    - Built by Claude (Claude Code).
 
 ## Notes
 
