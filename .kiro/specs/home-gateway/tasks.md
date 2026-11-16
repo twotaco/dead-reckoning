@@ -71,12 +71,12 @@ Tasks 1 to 5 can be built and tested without the camera. Task 6 needs a migratio
   - [x] 4.4 `test_animates_gateway.py` and `npm run test:gateway`, including the mapped capability names and declared-field login.
     - _Requirements: 4.1, 4.3, 4.5, 6.2, 6.3, 7.3, 9.6_
 
-- [ ] 5. Checkpoint: build, lint and test
+- [x] 5. Checkpoint: build, lint and test
   - Run `npm run build`, `npm run lint`, `npm test` with the database tests, and `npm run test:gateway`.
 
-- [ ] 6. The owner migrates and deploys.
+- [x] 6. The owner migrates and deploys.
 
-- [ ] 7. Live check with the owner's camera
+- [x] 7. Live check with the owner's camera
   - Add a Gateway on the owner's computer, and assign the camera to it.
   - Enter its login, then press "Looks right".
   - Confirm the motion topic names the camera really sends, and adjust the parsing if they differ.
