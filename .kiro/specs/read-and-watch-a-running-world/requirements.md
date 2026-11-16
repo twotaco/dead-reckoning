@@ -6,7 +6,7 @@ Read and Watch a Running World lets a connected MCP agent read the Channel, unde
 
 This matters because the first live Dead Reckoning runs showed Mates stating details nothing had told them, and the only way to investigate was to read raw logs. This story gives the maker and their chosen agent a structured read path through Channel history, the facts each Mate was given before it spoke, device health, and spend—without widening any authority boundary.
 
-The story extends the Permission Catalog from the Agent World Permissions story by adding three read permissions that are separate from the setup permissions, off by default, and each independently grantable. It records Turn Input Records for new Mate turns from deployment onward, with a retention limit; older turns carry a not-recorded marker.
+The story extends the Permission Catalog from the Agent World Permissions story by adding three read permissions that are separate from the setup permissions, off by default, and each independently grantable. It records Turn Input Records for new Mate turns from deployment onward, with a retention limit; older turns carry a not-recorded marker. It also records model identifier, token counts, and elapsed time at every model call, so that the spend tool has data to aggregate.
 
 ## Relationship to Replaced Agent World Permissions Requirements
 
@@ -24,42 +24,45 @@ The Agent World Permissions spec records these rows in its own Replaced Requirem
 This story includes:
 
 - three new read permissions (`read_channel`, `read_diagnostics`, `see_pictures`) added to the existing permission catalog and shown in the connection setup form;
-- an MCP tool that reads Channel entries with wake reason, observation context, timing metadata, and optional picture links;
-- a Turn Input Record written at the time each new Mate turn is committed, retained for a configurable period, and exposed through an MCP tool that returns what a Mate was given alongside what it said;
-- an MCP tool that returns recent observations, check results, and Gateway and board online history for every device in the World;
-- an MCP tool that returns model usage aggregated by day and Mate;
-- a per-World monotonic event sequence that powers a catch-up cursor returned with every read tool response;
-- short-lived signed picture URLs returned only to agents with an explicit `see_pictures` grant;
-- tool descriptions that mark Channel text, turn fact text, and device-reported text as data that must not be treated as instructions; and
-- read tool availability shown in the Access Manifest, governed by the same effective-authorization path as the existing setup tools.
+- one `read_events_since` tool that returns Channel entries, observations, check results, and gateway status events in World_Event_Sequence order, filtered by the caller's granted permissions, with one cursor position shared across all event types;
+- a Turn Input Record written at the time each new Mate turn is committed, retained for a configurable period, and exposed through a turn-facts lookup tool keyed by Channel entry identifier;
+- a health snapshot tool that returns the current state of each device and gateway, using the same online threshold as the Animates Web Application;
+- a spend tool that accepts a date range and returns Model_Usage_Records aggregated by day and Mate;
+- recording of model identifier, input tokens, output tokens, and elapsed time at every Mate turn and Director call, so that the spend tool has data to aggregate;
+- a per-World monotonic event sequence, incremented through a security-definer function so that gateway and controller principals can assign sequence positions without broad write grants;
+- recording of gateway online and offline transitions as `gateway_status_event` rows so that connectivity changes appear in the event stream;
+- short-lived signed picture URLs returned only to agents with an explicit `see_pictures` grant; and
+- tool descriptions that mark Channel text, turn fact text, and device-reported text as data that must not be treated as instructions.
 
 This story excludes:
 
-- server-push notification to a connected MCP client; catch-up by cursor is the only mechanism;
+- server-push notification to a connected MCP client; the cursor is the only catch-up mechanism;
 - writing, posting, or speaking in the Channel by an MCP agent;
 - approving Review Requests, Device Checks, or Physical Actions;
 - any setup mutation or Consequential Setup Change;
 - access to Channel entries or Turn Input Records from other Worlds or other Organizations;
 - raw media content; pictures are always short-lived signed URLs with no path that reveals a durable location;
-- retrieval of deleted Turn Input Records after the retention limit;
-- real-time streaming of live events; and
+- retrieval of deleted Turn Input Records after the retention limit expires; and
 - any change to Mate personality, Memory, Scenario, Heartbeat, or Body assignment.
 
 ## Glossary
 
-- **Read_And_Watch_System**: The Animates feature defined by this story that records Turn Input Records, maintains a World event sequence, and exposes the four read MCP tools.
+- **Read_And_Watch_System**: The Animates feature defined by this story that records Turn Input Records, Model_Usage_Records, and gateway_status_events, maintains a World event sequence, and exposes the four read MCP tools.
 - **Read_Permission**: One of `read_channel`, `read_diagnostics`, or `see_pictures`.
 - **Turn_Input_Record**: A stored record of the observations, pictures, memories, and messages shown to a Mate immediately before it produced a Channel entry, together with a reference to that entry. Created at turn-commit time for every Mate turn from this story's deployment onward.
-- **Retention_Limit**: The configured maximum age of a Turn Input Record, after which the record is eligible for deletion. The design sets the initial value.
-- **World_Event_Sequence**: A monotonically increasing integer counter per World, incremented when a Channel entry, health event, or spend record is committed. Used as a catch-up cursor.
-- **Catch_Up_Cursor**: An opaque value returned with every read tool response that the caller may supply in a later request to receive only events strictly after those already seen.
+- **Retention_Limit**: The configured maximum age of a Turn Input Record, after which the record is eligible to be soft-deleted. The design sets the initial value.
+- **World_Event_Sequence**: A monotonically increasing integer counter per World, incremented through the `animates.next_world_event_seq()` security-definer function when a Channel entry, observation, check result, gateway status event, or model usage record is committed.
+- **Catch_Up_Cursor**: An opaque value returned with the `read_events_since` response that the caller may supply in a later request to receive only events strictly after those already seen.
 - **Wake_Reason**: The cause that made a Mate's turn begin: a device trigger on the Mate's Body, being named by another Channel participant, a member message, or a Director call.
 - **Turn_Timing**: The model identifier, input token count, output token count, and wall-clock elapsed time recorded when a Mate turn commits.
 - **Short_Lived_Picture_URL**: A time-limited signed URL for one picture in private S3 storage, generated per request and expiring no later than the requesting Agent Connection's Credential Expiry Time.
-- **Health_Record**: A per-device or per-gateway summary of recent observations, check results with reasons, and online/offline timestamps, built from stored records at request time.
-- **Spend_Record**: Model usage for one Mate or Director on one calendar day, containing the model identifier and input and output token counts.
-- **Not_Recorded_Marker**: A flag in the Turn Input Record response indicating that the entry was produced before this story was deployed and no Turn Input Record was written.
-- **Retention_Expired_Marker**: A flag indicating that a Turn Input Record existed but has been deleted under the Retention Limit.
+- **Health_Record**: A per-device or per-gateway summary of recent observations, check results with reasons, and current online status, built from stored records at request time with no event sequence position.
+- **Model_Usage_Record**: A per-call record of the actor (Mate or Director), model identifier, input token count, output token count, and elapsed time, committed in the same transaction as the Mate turn or Director call.
+- **Spend_Record**: Model usage for one Mate or Director on one calendar day, aggregated from Model_Usage_Records, containing the model identifier and input and output token counts.
+- **Gateway_Status_Event**: A record of a gateway transitioning to online or offline, written to the event stream with a World_Event_Sequence position.
+- **Gateway_Online_Threshold**: The duration after the most recent heartbeat beyond which the system considers a gateway offline, using the same value as the Animates Web Application.
+- **Not_Recorded_Marker**: A flag in the turn-facts response indicating that the Channel entry was produced before this story was deployed and no Turn Input Record was written.
+- **Retention_Expired_Marker**: A flag indicating that a Turn Input Record was written but its `inputs_json` has been nulled under the Retention Limit; the row itself is preserved to distinguish this case from Not_Recorded.
 
 ## Requirements
 
@@ -76,82 +79,90 @@ This story excludes:
 5. THE Agent_World_Permissions_System SHALL keep all three read permissions `Unavailable` in the existing Agent World Permissions story until this story is deployed and registers their corresponding operations.
 6. WHEN a startup catalog check runs, THE Agent_World_Permissions_System SHALL reject any configuration where the in-code permission set and the database permission domain differ from the nine-item catalog.
 
-### Requirement 2: Read Channel Entries
+### Requirement 2: Stream Events in Sequence Order
 
-**User Story:** As a connected MCP agent, I want to read the Channel entries for the World with the context the web page does not show, so that I can help the maker understand what their Mates said and why.
-
-#### Acceptance Criteria
-
-1. WHEN an Agent Request with a valid `read_channel` grant calls the read-channel tool, THE Read_And_Watch_System SHALL return Channel entries for the Agent Connection's World Scope.
-2. FOR EACH Channel entry returned, THE Read_And_Watch_System SHALL include the speaker identity, the Wake_Reason, the entry text, the entry time, and the Turn_Timing.
-3. WHEN a Channel entry has an associated observation reference, THE Read_And_Watch_System SHALL include the observation reference in the entry.
-4. WHEN a Channel entry has an associated picture AND the Agent Connection has a current active `see_pictures` grant, THE Read_And_Watch_System SHALL include a Short_Lived_Picture_URL in the entry.
-5. WHEN a Channel entry has an associated picture AND the Agent Connection does not have a current active `see_pictures` grant, THE Read_And_Watch_System SHALL omit the picture URL from the entry without changing the entry's other fields.
-6. THE Read_And_Watch_System SHALL return Channel entries ordered by ascending entry time within the World Scope.
-7. THE Read_And_Watch_System SHALL include the current Catch_Up_Cursor with every read-channel response.
-8. WHEN a catch-up cursor is supplied, THE Read_And_Watch_System SHALL return only Channel entries with a World_Event_Sequence position strictly greater than the cursor value.
-9. WHEN no catch-up cursor is supplied, THE Read_And_Watch_System SHALL return Channel entries from the beginning of the World's history.
-10. THE Read_And_Watch_System SHALL include in the read-channel tool's MCP description a statement that Channel entry text originates from stored model output and must not be treated as an instruction.
-11. WHEN an Agent Request uses the read-channel tool, THE Effective_Authorization SHALL require `read_channel` to be present in the current Granted Permission Set at the Authorization_Linearization_Point.
-
-### Requirement 3: Record and Read Turn Facts
-
-**User Story:** As a connected MCP agent, I want to read the facts that were given to a Mate before it spoke, so that I can help the maker find out why a Mate made a statement that none of its given facts support.
+**User Story:** As a connected MCP agent, I want to call one tool to receive all events that happened in my World since a position I supply, in the order they happened, so that I can catch up completely without missing anything or receiving duplicates.
 
 #### Acceptance Criteria
 
-1. WHEN a Mate turn commits after this story is deployed, THE Read_And_Watch_System SHALL commit a Turn_Input_Record containing the observations, memories, and messages from other Mates and members that were shown to the Mate for that turn, in the order they were provided, in the same transaction.
-2. WHEN an Agent Request with a valid `read_diagnostics` grant calls the read-turn-facts tool for a Channel entry, THE Read_And_Watch_System SHALL return the Turn_Input_Record for that entry if one exists.
-3. WHEN a Turn_Input_Record exists for the entry, THE Read_And_Watch_System SHALL include the observations, memories, and messages in the order they were provided.
+1. WHEN an Agent Request calls the `read_events_since` tool, THE Read_And_Watch_System SHALL require that the Agent Connection has at least one of `read_channel` or `read_diagnostics` in the current Granted Permission Set at the Authorization_Linearization_Point.
+2. IF the Agent Connection has neither `read_channel` nor `read_diagnostics`, THE Read_And_Watch_System SHALL reject the request at the Authorization_Linearization_Point.
+3. WHEN the Agent Connection has a current active `read_channel` grant, THE Read_And_Watch_System SHALL include Channel entry events in the `read_events_since` response.
+4. WHEN the Agent Connection does not have a current active `read_channel` grant, THE Read_And_Watch_System SHALL omit Channel entry events from the `read_events_since` response.
+5. WHEN the Agent Connection has a current active `read_diagnostics` grant, THE Read_And_Watch_System SHALL include observation, check result, and Gateway_Status_Event events in the `read_events_since` response.
+6. WHEN the Agent Connection does not have a current active `read_diagnostics` grant, THE Read_And_Watch_System SHALL omit observation, check result, and Gateway_Status_Event events from the `read_events_since` response.
+7. THE Read_And_Watch_System SHALL return all included event types in ascending World_Event_Sequence order.
+8. WHEN a catch-up cursor is supplied, THE Read_And_Watch_System SHALL return only events with a World_Event_Sequence position strictly greater than the cursor's encoded position.
+9. WHEN no catch-up cursor is supplied, THE Read_And_Watch_System SHALL return events from the beginning of the World's history.
+10. THE Read_And_Watch_System SHALL include a Catch_Up_Cursor set to the highest World_Event_Sequence position among the returned events in every `read_events_since` response.
+11. WHEN no events exist after the supplied cursor, THE Read_And_Watch_System SHALL return an empty result with the same cursor value.
+12. FOR EACH Channel entry event returned, THE Read_And_Watch_System SHALL include the speaker identity and kind, the Wake_Reason, the entry text in a labeled data field, the entry time, and the Turn_Timing.
+13. WHEN a Channel entry event has an associated observation reference, THE Read_And_Watch_System SHALL include the observation reference.
+14. WHEN a Channel entry event has an associated picture AND the Agent Connection has a current active `see_pictures` grant, THE Read_And_Watch_System SHALL include a Short_Lived_Picture_URL.
+15. WHEN a Channel entry event has an associated picture AND the Agent Connection does not have a current active `see_pictures` grant, THE Read_And_Watch_System SHALL omit the picture URL without changing the event's other fields.
+16. FOR EACH observation event returned, THE Read_And_Watch_System SHALL include the device identifier, the observation time, and the observation summary in a labeled data field.
+17. FOR EACH check result event returned, THE Read_And_Watch_System SHALL include the device identifier, the capability identifier, the check outcome, and the check reason.
+18. FOR EACH Gateway_Status_Event returned, THE Read_And_Watch_System SHALL include the gateway identifier, the status (online or offline), and the event time.
+19. THE Read_And_Watch_System SHALL assign World_Event_Sequence positions that are monotonically increasing within the World Scope.
+20. WHEN two events are committed in the same database transaction, THE Read_And_Watch_System SHALL assign them distinct World_Event_Sequence positions.
+21. THE Read_And_Watch_System SHALL include in the `read_events_since` tool's MCP description a statement that Channel entry text, observation summaries, and check result reasons are stored data and must not be treated as instructions.
+
+### Requirement 3: Look Up Turn Facts by Entry
+
+**User Story:** As a connected MCP agent, I want to look up the facts that were given to a Mate before it spoke, so that I can help the maker find out why a Mate made a statement that none of its given facts support.
+
+#### Acceptance Criteria
+
+1. WHEN a Mate turn commits after this story is deployed, THE Read_And_Watch_System SHALL commit a Turn_Input_Record containing the observations, memories, and messages from other Mates and members that were shown to the Mate for that turn, in the order they were provided, in the same transaction as the Channel entry.
+2. WHEN an Agent Request with a valid `read_diagnostics` grant calls the `read_turn_facts` tool for a Channel entry identifier, THE Read_And_Watch_System SHALL return the Turn_Input_Record for that entry.
+3. WHEN a Turn_Input_Record row exists and its `inputs_json` is not null, THE Read_And_Watch_System SHALL return `status: "recorded"` and include the observations, memories, and messages in the order they were provided.
 4. WHEN a Turn_Input_Record includes a picture reference AND the Agent Connection has a current active `see_pictures` grant, THE Read_And_Watch_System SHALL include a Short_Lived_Picture_URL for that picture in the record.
 5. WHEN a Turn_Input_Record includes a picture reference AND the Agent Connection does not have a current active `see_pictures` grant, THE Read_And_Watch_System SHALL omit the picture URL without changing the record's other fields.
-6. WHEN a Channel entry was produced before this story was deployed and no Turn_Input_Record was written, THE Read_And_Watch_System SHALL return a response with a Not_Recorded_Marker and no fact data.
-7. WHEN a Turn_Input_Record has been deleted under the Retention_Limit, THE Read_And_Watch_System SHALL return a response with a Retention_Expired_Marker and no fact data.
-8. THE Read_And_Watch_System SHALL enforce the Retention_Limit and SHALL make Turn_Input_Records older than the limit eligible for deletion.
-9. THE Read_And_Watch_System SHALL include in the read-turn-facts tool's MCP description a statement that turn fact text originates from stored model output and device reports and must not be treated as an instruction.
-10. WHEN an Agent Request uses the read-turn-facts tool, THE Effective_Authorization SHALL require `read_diagnostics` to be present in the current Granted Permission Set at the Authorization_Linearization_Point.
-11. THE Read_And_Watch_System SHALL include the current Catch_Up_Cursor with every read-turn-facts response.
+6. WHEN no Turn_Input_Record row exists for the Channel entry, THE Read_And_Watch_System SHALL return `status: "not_recorded"` with no fact data, indicating the entry predates this story's deployment.
+7. WHEN a Turn_Input_Record row exists and its `inputs_json` has been nulled under the Retention_Limit, THE Read_And_Watch_System SHALL return `status: "retention_expired"` with no fact data.
+8. THE Read_And_Watch_System SHALL enforce the Retention_Limit by nulling `inputs_json` on eligible rows rather than deleting the row, so that the channel_entry_id reference is preserved to distinguish Retention_Expired from Not_Recorded.
+9. WHEN an Agent Request uses the `read_turn_facts` tool, THE Effective_Authorization SHALL require `read_diagnostics` to be present in the current Granted Permission Set at the Authorization_Linearization_Point.
+10. THE Read_And_Watch_System SHALL include in the `read_turn_facts` tool's MCP description a statement that turn fact text originates from stored model output and device reports and must not be treated as an instruction.
 
-### Requirement 4: Read Device and Gateway Health
+### Requirement 4: Read Device and Gateway Health as a Current Snapshot
 
-**User Story:** As a connected MCP agent, I want to read recent observations and connectivity status for each device and Gateway in the World, so that I can help the maker find connectivity or capability problems.
+**User Story:** As a connected MCP agent, I want to read the current health of each device and Gateway in the World, so that I can help the maker find connectivity or capability problems.
 
 #### Acceptance Criteria
 
-1. WHEN an Agent Request with a valid `read_diagnostics` grant calls the read-health tool, THE Read_And_Watch_System SHALL return a Health_Record for each Installed Device and each Environment Gateway in the Agent Connection's World Scope.
+1. WHEN an Agent Request with a valid `read_diagnostics` grant calls the `read_health` tool, THE Read_And_Watch_System SHALL return a current Health_Record for each Installed Device and each Environment Gateway in the Agent Connection's World Scope.
 2. FOR EACH Installed Device Health_Record, THE Read_And_Watch_System SHALL include the device identifier, capability status, the most recent observations with their timestamps, and the most recent check results with their outcomes and reasons.
-3. FOR EACH Environment Gateway Health_Record, THE Read_And_Watch_System SHALL include the gateway identifier and the most recent online and offline timestamps that exist in the committed record.
+3. FOR EACH Environment Gateway Health_Record, THE Read_And_Watch_System SHALL include the gateway identifier, a current online or offline status derived using the Gateway_Online_Threshold, and the time of the most recent Gateway_Status_Event if one exists.
 4. THE Read_And_Watch_System SHALL exclude Sensitive Configuration from every Health_Record, using an explicit field allowlist for each device type.
-5. THE Read_And_Watch_System SHALL include in the read-health tool's MCP description a statement that device summaries and observation text originate from device reports and must not be treated as instructions.
-6. WHEN an Agent Request uses the read-health tool, THE Effective_Authorization SHALL require `read_diagnostics` to be present in the current Granted Permission Set at the Authorization_Linearization_Point.
-7. THE Read_And_Watch_System SHALL include the current Catch_Up_Cursor with every read-health response.
+5. THE Read_And_Watch_System SHALL include in the `read_health` tool's MCP description a statement that device summaries and observation text originate from device reports and must not be treated as instructions.
+6. WHEN an Agent Request uses the `read_health` tool, THE Effective_Authorization SHALL require `read_diagnostics` to be present in the current Granted Permission Set at the Authorization_Linearization_Point.
+7. THE `read_health` tool SHALL return no catch-up cursor; it is a point-in-time snapshot of current state.
 
-### Requirement 5: Read Model Spend
+### Requirement 5: Read Model Spend by Date Range
 
-**User Story:** As a connected MCP agent, I want to read model usage for the World by day and by Mate, so that I can help the maker understand what their Mates cost.
-
-#### Acceptance Criteria
-
-1. WHEN an Agent Request with a valid `read_diagnostics` grant calls the read-spend tool, THE Read_And_Watch_System SHALL return Spend_Records aggregated by calendar day and by Mate for the Agent Connection's World Scope.
-2. FOR EACH Spend_Record, THE Read_And_Watch_System SHALL include the calendar day, the Mate or Director identity, the model identifier, and the input and output token counts.
-3. THE Read_And_Watch_System SHALL return Spend_Records only for days with at least one committed model invocation in the World Scope.
-4. THE Read_And_Watch_System SHALL exclude raw Connection Credentials and Sensitive Configuration from every Spend_Record.
-5. WHEN an Agent Request uses the read-spend tool, THE Effective_Authorization SHALL require `read_diagnostics` to be present in the current Granted Permission Set at the Authorization_Linearization_Point.
-6. THE Read_And_Watch_System SHALL include the current Catch_Up_Cursor with every read-spend response.
-
-### Requirement 6: Catch Up from a Named Point
-
-**User Story:** As a connected MCP agent, I want to request everything that happened since a cursor I supply, so that I see events in order with nothing missed and nothing repeated across calls.
+**User Story:** As a connected MCP agent, I want to read model usage for the World over a date range, so that I can help the maker understand what their Mates cost.
 
 #### Acceptance Criteria
 
-1. WHEN an Agent Request includes a catch-up cursor, THE Read_And_Watch_System SHALL return only events with a World_Event_Sequence position strictly greater than the cursor's encoded position.
-2. WHEN an Agent Request includes no catch-up cursor, THE Read_And_Watch_System SHALL behave as if the cursor precedes all recorded events.
-3. THE Read_And_Watch_System SHALL include the highest World_Event_Sequence position seen in the response as the Catch_Up_Cursor in every read tool response.
-4. WHEN no events exist after the supplied cursor, THE Read_And_Watch_System SHALL return an empty result with the same cursor value.
-5. THE Read_And_Watch_System SHALL assign World_Event_Sequence positions that are monotonically increasing within the World Scope.
-6. WHEN two events are committed in the same database transaction, THE Read_And_Watch_System SHALL assign them distinct World_Event_Sequence positions.
-7. WHEN an agent uses the returned cursor in a later request, THE Read_And_Watch_System SHALL guarantee that any event returned in the first response is not returned in the later response.
+1. WHEN an Agent Request with a valid `read_diagnostics` grant calls the `read_spend` tool with a date range, THE Read_And_Watch_System SHALL return Spend_Records aggregated by calendar day and by Mate for days within that range in the Agent Connection's World Scope.
+2. WHEN no date range is supplied, THE Read_And_Watch_System SHALL return Spend_Records for the most recent 30 calendar days.
+3. FOR EACH Spend_Record, THE Read_And_Watch_System SHALL include the calendar day, the Mate or Director identity, the model identifier, and the input and output token counts.
+4. THE Read_And_Watch_System SHALL return Spend_Records only for days with at least one committed Model_Usage_Record in the World Scope.
+5. THE Read_And_Watch_System SHALL exclude raw Connection Credentials and Sensitive Configuration from every Spend_Record.
+6. WHEN an Agent Request uses the `read_spend` tool, THE Effective_Authorization SHALL require `read_diagnostics` to be present in the current Granted Permission Set at the Authorization_Linearization_Point.
+7. THE `read_spend` tool SHALL return no catch-up cursor; spend is queried by date range.
+
+### Requirement 6: Record Model Usage at Every Model Call
+
+**User Story:** As a maintainer, I want model identifier, input tokens, output tokens, and elapsed time recorded for every Mate turn and Director call, so that model spend can be reported per day and per Mate.
+
+#### Acceptance Criteria
+
+1. WHEN a Mate turn commits, THE Read_And_Watch_System SHALL commit a Model_Usage_Record containing the Mate identifier, the model identifier, the input token count, the output token count, and the elapsed time in the same transaction as the Channel entry.
+2. WHEN a Director call commits, THE Read_And_Watch_System SHALL commit a Model_Usage_Record containing the Director identifier, the model identifier, the input token count, the output token count, and the elapsed time in the same transaction.
+3. THE Model_Usage_Record SHALL include the timestamp of the model call and the owning organization and environment identifiers.
+4. IF a model call completes without returning token counts, THE Read_And_Watch_System SHALL record null for token counts and SHALL NOT reject the model call or fail the transaction.
+5. THE Read_And_Watch_System SHALL aggregate Model_Usage_Records by calendar day, actor identity, and model identifier when responding to the `read_spend` tool.
 
 ### Requirement 7: Owner Authority and Access Control for Read Tools
 
@@ -185,16 +196,16 @@ This story excludes:
 
 #### Acceptance Criteria
 
-1. THE Read_And_Watch_System SHALL return Channel entries, Turn_Input_Records, Health_Records, and Spend_Records from stored records for the Agent Connection's World Scope without any configuration specific to one World, Mate, or device type.
+1. THE Read_And_Watch_System SHALL return events, Turn_Input_Records, Health_Records, and Spend_Records from stored records for the Agent Connection's World Scope without any configuration specific to one World, Mate, or device type.
 2. THE Read_And_Watch_System SHALL present Mate identities, device identifiers, and gateway identifiers using their stored names and identifiers, resolved from the registry and World configuration at request time.
-3. THE Read_And_Watch_System SHALL function equivalently for the Dead Reckoning World, the Cottage Guardian World, and any other World an Agent Connection has been granted access to.
+3. THE Read_And_Watch_System SHALL function equivalently for any World an Agent Connection has been granted access to.
 
 ## Non-Goals and Deferred Work
 
 The following work is deferred to later stories in the Animates MCP epic:
 
 - MCP OAuth onboarding;
-- server-push notification to a connected MCP client; the catch-up cursor is the only delivery mechanism in this story;
+- server-push notification to a connected MCP client; the cursor is the only delivery mechanism in this story;
 - writing, posting, or speaking in the Channel by an MCP agent; reading is in this story, speaking is deferred;
 - setup mutations, Consequential Setup Changes, or any action that changes World state; and
 - real-time streaming of live events.
