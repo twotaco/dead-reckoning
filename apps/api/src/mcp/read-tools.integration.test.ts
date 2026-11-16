@@ -201,7 +201,7 @@ describePostgres("the read tools, end to end", () => {
       VALUES ($1, $2, 'director', 'Director', 'A new line.')`, [ids.organization, ids.world]);
     const later = await all(credential, first.value.cursor as string);
     expect(later.outcome === "ok" && (later.value.events as Events).map((event) => event.text)).toEqual(["A new line."]);
-    expect(await all(credential, encodeCursor(ids.foreignWorld, 0))).toEqual({ outcome: "invalid_params" });
+    expect(await all(credential, encodeCursor(ids.foreignWorld, 0))).toMatchObject({ outcome: "invalid_params" });
   });
 
   it("reads what a Mate was given, and says when a turn wasn't recorded or has expired", async () => {

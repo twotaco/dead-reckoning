@@ -60,9 +60,9 @@ export const READ_TOOLS = Object.freeze([
     inputSchema: Object.freeze({
       type: "object" as const,
       properties: Object.freeze({
-        entry_id: Object.freeze({ type: "string", format: "uuid", description: "The entryId of a Mate's Channel message." }),
+        entryId: Object.freeze({ type: "string", format: "uuid", description: "The entryId of a Mate's Channel message, as read_events_since returns it." }),
       }),
-      required: Object.freeze(["entry_id"]),
+      required: Object.freeze(["entryId"]),
       additionalProperties: false,
     }),
     annotations: readOnly,
@@ -75,7 +75,7 @@ export const READ_TOOLS = Object.freeze([
     inputSchema: Object.freeze({
       type: "object" as const,
       properties: Object.freeze({
-        observations_per_device: Object.freeze({ type: "integer", minimum: 0, maximum: 50, description: "Recent observations per device (default 5)." }),
+        observationsPerDevice: Object.freeze({ type: "integer", minimum: 0, maximum: 50, description: "Recent observations per device (default 5)." }),
       }),
       additionalProperties: false,
     }),
@@ -88,8 +88,8 @@ export const READ_TOOLS = Object.freeze([
     inputSchema: Object.freeze({
       type: "object" as const,
       properties: Object.freeze({
-        from_date: Object.freeze({ type: "string", format: "date", description: "First UTC day, YYYY-MM-DD." }),
-        to_date: Object.freeze({ type: "string", format: "date", description: "Last UTC day, YYYY-MM-DD." }),
+        fromDate: Object.freeze({ type: "string", format: "date", description: "First UTC day, YYYY-MM-DD." }),
+        toDate: Object.freeze({ type: "string", format: "date", description: "Last UTC day, YYYY-MM-DD." }),
       }),
       additionalProperties: false,
     }),
@@ -126,10 +126,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function onlyKeys(value: Record<string, unknown>, allowed: readonly string[]): boolean {
-  return Object.keys(value).every((key) => allowed.includes(key));
-}
-
 function boundedInteger(value: unknown, min: number, max: number, fallback: number): number | null {
   if (value === undefined) return fallback;
   return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max ? value : null;
@@ -142,35 +138,65 @@ function validDay(value: unknown): string | null | undefined {
   return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value ? undefined : value;
 }
 
-/** The checked arguments of a read tool, or null when they are not exactly what it takes. */
-export function parseReadToolArguments(name: ReadToolName, raw: unknown): ReadToolArguments | null {
+/** A read tool's checked arguments, or what was wrong with them, in words an agent can act on. */
+export type CheckedReadToolArguments =
+  | Readonly<{ ok: true; value: ReadToolArguments }>
+  | Readonly<{ ok: false; problem: string }>;
+
+const ARGUMENT_NAMES: Readonly<Record<ReadToolName, readonly string[]>> = Object.freeze({
+  [READ_EVENTS_TOOL_NAME]: ["cursor", "limit"],
+  [READ_TURN_FACTS_TOOL_NAME]: ["entryId"],
+  [READ_HEALTH_TOOL_NAME]: ["observationsPerDevice"],
+  [READ_SPEND_TOOL_NAME]: ["fromDate", "toDate"],
+});
+
+/** An argument name as the agent sent it, short and printable, for an error message. */
+function shown(key: string): string {
+  return JSON.stringify(key.replace(/[^\x20-\x7e]/gu, "?").slice(0, 40));
+}
+
+export function checkReadToolArguments(name: ReadToolName, raw: unknown): CheckedReadToolArguments {
+  const fail = (problem: string): CheckedReadToolArguments => ({ ok: false, problem });
   const args = raw === undefined ? {} : raw;
-  if (!isRecord(args)) return null;
+  if (!isRecord(args)) return fail("arguments must be an object");
+  const allowed = ARGUMENT_NAMES[name];
+  const unknown = Object.keys(args).find((key) => !allowed.includes(key));
+  if (unknown !== undefined) {
+    return fail(`unknown argument ${shown(unknown)}; ${name} takes ${allowed.length === 0 ? "no arguments" : allowed.join(" and ")}`);
+  }
   switch (name) {
     case READ_EVENTS_TOOL_NAME: {
-      if (!onlyKeys(args, ["cursor", "limit"])) return null;
       const cursor = args.cursor;
-      if (cursor !== undefined && (typeof cursor !== "string" || cursor.length === 0 || cursor.length > 200)) return null;
+      if (cursor !== undefined && (typeof cursor !== "string" || cursor.length === 0 || cursor.length > 200)) {
+        return fail("cursor must be a cursor from an earlier response; leave it out to start from the beginning");
+      }
       const limit = boundedInteger(args.limit, 1, 500, 100);
-      return limit === null ? null : { tool: name, cursor: cursor ?? null, limit };
+      if (limit === null) return fail("limit must be an integer from 1 to 500");
+      return { ok: true, value: { tool: name, cursor: cursor ?? null, limit } };
     }
     case READ_TURN_FACTS_TOOL_NAME: {
-      if (!onlyKeys(args, ["entry_id"]) || typeof args.entry_id !== "string" || !UUID.test(args.entry_id)) return null;
-      return { tool: name, entryId: args.entry_id.toLowerCase() };
+      if (typeof args.entryId !== "string" || !UUID.test(args.entryId)) return fail("entryId must be the UUID of a Channel message");
+      return { ok: true, value: { tool: name, entryId: args.entryId.toLowerCase() } };
     }
     case READ_HEALTH_TOOL_NAME: {
-      if (!onlyKeys(args, ["observations_per_device"])) return null;
-      const count = boundedInteger(args.observations_per_device, 0, 50, 5);
-      return count === null ? null : { tool: name, observationsPerDevice: count };
+      const count = boundedInteger(args.observationsPerDevice, 0, 50, 5);
+      if (count === null) return fail("observationsPerDevice must be an integer from 0 to 50");
+      return { ok: true, value: { tool: name, observationsPerDevice: count } };
     }
     case READ_SPEND_TOOL_NAME: {
-      if (!onlyKeys(args, ["from_date", "to_date"])) return null;
-      const fromDate = validDay(args.from_date);
-      const toDate = validDay(args.to_date);
-      if (fromDate === undefined || toDate === undefined) return null;
-      return { tool: name, fromDate, toDate };
+      const fromDate = validDay(args.fromDate);
+      if (fromDate === undefined) return fail("fromDate must be a day as YYYY-MM-DD");
+      const toDate = validDay(args.toDate);
+      if (toDate === undefined) return fail("toDate must be a day as YYYY-MM-DD");
+      return { ok: true, value: { tool: name, fromDate, toDate } };
     }
   }
+}
+
+/** The checked arguments of a read tool, or null when they are not exactly what it takes. */
+export function parseReadToolArguments(name: ReadToolName, raw: unknown): ReadToolArguments | null {
+  const checked = checkReadToolArguments(name, raw);
+  return checked.ok ? checked.value : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -208,7 +234,7 @@ export const PICTURE_LINK_MAX_SECONDS = 15 * 60;
 
 export type ReadToolResult =
   | Readonly<{ outcome: "ok"; value: Readonly<Record<string, unknown>>; isError?: boolean }>
-  | Readonly<{ outcome: "invalid_params" }>
+  | Readonly<{ outcome: "invalid_params"; problem: string }>
   | Readonly<{ outcome: "unauthenticated" }>
   | Readonly<{ outcome: "denied"; category: AgentDenialCategory }>;
 
@@ -235,7 +261,11 @@ export type ReadToolsOptions = Readonly<{
   now?: () => Date;
 }>;
 
-class InvalidArgumentsError extends Error {}
+class InvalidArgumentsError extends Error {
+  constructor(readonly problem: string) {
+    super(problem);
+  }
+}
 
 type Gathered = Readonly<{ worldId: string; body: Record<string, unknown>; pictureKeys: readonly string[]; isError?: boolean }>;
 
@@ -303,7 +333,7 @@ async function gather(
   switch (args.tool) {
     case READ_EVENTS_TOOL_NAME: {
       const after = args.cursor === null ? 0 : decodeCursor(args.cursor, worldId);
-      if (after === null) throw new InvalidArgumentsError();
+      if (after === null) throw new InvalidArgumentsError("cursor is not a cursor for this World; leave it out to start from the beginning");
       const events = (await reads.events(after, args.limit)).map(eventView);
       const last = events.at(-1)?.seq;
       return {
@@ -351,7 +381,7 @@ async function gather(
       const toDate = args.toDate ?? isoDay(now);
       const fromDate = args.fromDate ?? isoDay(new Date(Date.parse(`${toDate}T00:00:00Z`) - 29 * DAY_MS));
       const span = (Date.parse(`${toDate}T00:00:00Z`) - Date.parse(`${fromDate}T00:00:00Z`)) / DAY_MS;
-      if (span < 0 || span > 366) throw new InvalidArgumentsError();
+      if (span < 0 || span > 366) throw new InvalidArgumentsError("toDate must be on or after fromDate, and at most 366 days after it");
       return { worldId, body: { fromDate, toDate, timeZone: "UTC", days: await reads.spend(fromDate, toDate) }, pictureKeys: [] };
     }
   }
@@ -400,7 +430,7 @@ export class ReadTools {
         (repositories, authorization) => gather(repositories.agentReads, authorization, request.args, this.options, now),
       );
     } catch (error) {
-      if (error instanceof InvalidArgumentsError) return { outcome: "invalid_params" };
+      if (error instanceof InvalidArgumentsError) return { outcome: "invalid_params", problem: error.problem };
       throw error;
     }
     if (result.outcome !== "ok") return result;

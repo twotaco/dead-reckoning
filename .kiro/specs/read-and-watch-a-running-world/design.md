@@ -160,6 +160,8 @@ The connection setup form renders the three new permissions in a separate "Read 
 
 ## MCP Tools
 
+Every tool argument and every result field is camelCase, so an agent can pass a field from one result straight into the next call (`entryId`, `fromDate`, `toDate`, `observationsPerDevice`). The snake_case names below are the database columns the fields come from. A refused argument returns JSON-RPC `-32602` with a message naming the argument and saying what the tool takes.
+
 All four tools are registered on the existing stateless `POST /mcp` endpoint. Each tool follows the same authorization path: credential verification, Authorization Linearization Point, Effective Authorization check, then the read query.
 
 ### `read_events_since`
@@ -198,7 +200,7 @@ Tool description includes: *"The `text`, `summary`, and `reason` fields contain 
 
 Requires `read_diagnostics`.
 
-Accepts `channel_entry_id`. Looks up the matching `turn_input_record` row. Returns:
+Accepts `entryId`, the Channel entry's id. Looks up the matching `turn_input_record` row. Returns:
 
 - `channel_entry_id`, `mate_id`, `mate_name`
 - `status: "recorded" | "not_recorded" | "retention_expired"`
@@ -236,7 +238,7 @@ Tool description includes: *"Device summaries and observation text originate fro
 
 Requires `read_diagnostics`.
 
-Accepts optional `from_date` and `to_date` (ISO 8601 dates). Defaults to the most recent 30 calendar days. Aggregates `model_usage_record` rows by calendar day and actor. No cursor.
+Accepts optional `fromDate` and `toDate` (ISO 8601 dates). Defaults to the most recent 30 calendar days. Aggregates `model_usage_record` rows by calendar day and actor. No cursor.
 
 Spend record:
 - `day`: ISO 8601 date

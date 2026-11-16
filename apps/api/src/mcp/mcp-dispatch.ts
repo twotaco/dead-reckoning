@@ -40,7 +40,7 @@ import { parseBearerCredential } from "./authorization-header.js";
 import {
   READ_TOOLS,
   isReadToolName,
-  parseReadToolArguments,
+  checkReadToolArguments,
   type ReadToolArguments,
   type ReadToolRequest,
   type ReadToolResult,
@@ -274,9 +274,9 @@ function validateMessage(body: unknown, readsOffered: boolean): ValidMessage | M
     }
     if (readsOffered && isReadToolName(params.name)) {
       if (params.arguments !== undefined && !isPlainRecord(params.arguments)) return rpcFailure(200, id, -32602, "Invalid params");
-      const parsed = parseReadToolArguments(params.name, params.arguments);
-      if (parsed === null) return rpcFailure(200, id, -32602, "Invalid params");
-      read = parsed;
+      const checked = checkReadToolArguments(params.name, params.arguments);
+      if (!checked.ok) return rpcFailure(200, id, -32602, `Invalid params: ${checked.problem}`);
+      read = checked.value;
     } else if (
       params.name !== ACCESS_MANIFEST_TOOL_NAME
       || (params.arguments !== undefined
@@ -350,7 +350,7 @@ class RequestDispatch implements McpRequestDispatch {
       } catch {
         return MCP_SERVICE_UNAVAILABLE;
       }
-      if (read.outcome === "invalid_params") return rpcFailure(200, validated.id, -32602, "Invalid params");
+      if (read.outcome === "invalid_params") return rpcFailure(200, validated.id, -32602, `Invalid params: ${read.problem}`);
       if (read.outcome === "unauthenticated") {
         await options.gate.release(startedAt);
         return fromFixed(UNAUTHENTICATED_RESPONSE);
