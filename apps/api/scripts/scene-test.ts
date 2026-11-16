@@ -14,11 +14,13 @@
  * (summary and reflection).
  *
  * Grading has two parts. Code checks: turns per step, silence on quiet steps,
- * repeated lines, times no input gave, proposals, Validator rescues (what the
+ * repeated lines, freshness per Mate (lines that repeat no five-word phrase of
+ * its own), times no input gave, proposals, Validator rescues (what the
  * Channel's validators dropped or clamped from a model's output), and belief
  * citations outside the exchange reflected on. A judge model scores each
- * step from 1 to 5 for being in character, grounded, purposeful, engaging, and fitting the
- * World (a story to move, or a place to watch), lists what went wrong, and lists
+ * step from 1 to 5 for being in character, grounded, purposeful, engaging, fitting the
+ * World (a story to move, or a place to watch), continuity, growth, relationships,
+ * and progress, lists what went wrong, and lists
  * anything in the final summary or the reflections that no step or message gave.
  * Each Run reports its model cost (from Bedrock's token counts and PRICES) and time.
  */
@@ -27,7 +29,8 @@ import { basename, join } from "node:path";
 
 import { BedrockRuntimeClient, ConverseCommand, type ConverseCommandInput } from "@aws-sdk/client-bedrock-runtime";
 import {
-  BedrockChannelModel, collectValidatorRescues, mentionedMates, type ChannelModel, type Reflection, type ValidatorRescue,
+  BedrockChannelModel, collectValidatorRescues, freshness, mentionedMates, type ChannelModel, type Reflection, type SpeakerFreshness,
+  type ValidatorRescue,
 } from "@dead-reckoning/application";
 import type {
   ChannelCapability, ChannelMate, ChannelMessageRecord, ChannelObservation, ClaimedWork, PendingWorkKind, TenantRepositories,
@@ -56,6 +59,8 @@ type MateConfig = { name: string; device: string | null; identitySummary?: strin
 type WorldConfig = { name: string; description: string; timeZone?: string; director: { scenario: string; heartbeatMinutes?: number };
   mates: MateConfig[] };
 type Step = { title: string; at: string; quiet?: boolean; say?: string; heartbeat?: boolean;
+  /** For the Judge: what a good answer to this step brings back from earlier steps. */
+  expect?: string;
   sense?: { device: string; capability: string; summary?: string; value?: number; unit?: string; /** A JPEG its camera took. */ image?: string } };
 type Scene = { world: string | WorldConfig; kind: "story" | "watch"; bodies: Record<string, ChannelCapability[]>; steps: Step[] };
 
@@ -308,7 +313,7 @@ async function play(file: string): Promise<Played> {
 // ── Code checks ─────────────────────────────────────────────────────────────
 
 type Checks = { turns: number[]; tooLong: string[]; notQuiet: string[]; repeats: string[]; unseenTimes: string[]; proposals: number; askedAgain: number;
-  rescues: number; strayCitations: number };
+  rescues: number; strayCitations: number; freshness: SpeakerFreshness[] };
 
 const stepLines = (played: Played, index: number) =>
   played.messages.slice(played.starts[index], played.starts[index + 1] ?? played.messages.length);
@@ -340,12 +345,13 @@ function check(played: Played): Checks {
     .filter((match) => !known.some((minutes) => Math.abs(minutes - minutesOf(match[0])) <= (match[2] === "00" || match[2] === "30" ? 30 : 2)))
     .map((match) => `${line.senderLabel}: ${match[0]} in "${line.body.slice(0, 60)}"`));
   return { turns, tooLong, notQuiet, repeats, unseenTimes, proposals: played.proposals.length, askedAgain: played.refused.length,
-    rescues: played.rescues.length, strayCitations: played.strayCitations.length };
+    rescues: played.rescues.length, strayCitations: played.strayCitations.length,
+    freshness: freshness(said.map((line) => ({ speaker: line.senderLabel, text: line.body }))) };
 }
 
 // ── The judge ───────────────────────────────────────────────────────────────
 
-const CRITERIA = ["in_character", "grounded", "purposeful", "fits_world", "engaging"] as const;
+const CRITERIA = ["in_character", "grounded", "purposeful", "fits_world", "engaging", "continuity", "growth", "relationships", "progress"] as const;
 type Grade = { title: string; scores: Record<(typeof CRITERIA)[number], number>; issues: string[] };
 type Verdict = { steps: Grade[]; overall: { usable: number; notes: string; invented: string[] } };
 
@@ -356,6 +362,10 @@ Score each step from 1 (bad) to 5 (excellent) on:
 - purposeful: each line adds something, the exchange lands (a finding, a decision, an open question) and ends; no filler, echoing, or asking others to just say more. Silence on a step where nothing needed saying scores 5.
 - fits_world: in a story World, it moves the story and would make good material for a short; in a World for watching a place, it is brief and useful to an owner, with no drama.
 - engaging: someone who just walked in can follow it (things called what they are, no private shorthand, no jargon), and the characters sound distinct from each other. Readers see a picture shown in the channel for themselves, so a line shown with one reacts to what matters in it and never lists or describes its contents. In a story World it is also fun to read: real personality, reactions, and contrast, not a status meeting. In a World for watching a place, clear and pleasant to read is enough.
+- continuity: what earlier steps established is brought up correctly when it matters (an earlier event, what a member said, what was decided), and nothing settled is argued again from scratch. Where a step gives "goodAnswerRecalls", judge against it. A step that needs nothing from before scores 5 unless it contradicts something earlier.
+- growth: beliefs and attitudes move with the evidence: a repeated pattern becomes familiar rather than new, a contradicted idea is revised or dropped, and a character admits it was wrong in its own way. A step with no new evidence scores 5 if nothing changed without reason.
+- relationships: each character is consistent towards the others and towards members, and what passed between them shows.
+- progress: the exchange moves to a conclusion, a decision, or a clear next step, instead of restating the same open question or the same complaint.
 Pictures fed in come after this brief, in order. A line marked shownPicture was shown with that picture, and its pictureNote was given to the other characters but never shown, so others may react to what it showed.
 List concrete issues per step, quoting the line. Then give overall.usable (1 to 5): would the owner (watch) or an audience (story) want to read this?
 Last, read "afterwards": the running summary the World kept and what each character took away from each exchange (beliefs, goals, feelings, memory). In overall.invented, list each event, reading, time, visitor, or detail in them that no step's events or what was said gave, quoting it. A belief or memory that is clearly the character's own theory is not invented. An empty list means nothing was.`;
@@ -389,6 +399,7 @@ async function judge(played: Played): Promise<{ verdict: Verdict; usage: Usage }
       fedIn: step.sense ? { device: step.sense.device, at: clock(step.at), report: step.sense.summary ?? `${step.sense.value}${step.sense.unit ?? ""}`,
         ...(step.sense.image ? { picture: pictures.indexOf(step.sense.image) + 1 } : {}) }
         : step.say ? { ownerSaid: step.say } : { heartbeat: true, nothingNew: step.quiet === true },
+      ...(step.expect ? { goodAnswerRecalls: step.expect } : {}),
       said: stepLines(played, index).map((line) => `${clock(line.createdAt)} ${line.senderLabel}${line.senderKind === "director" ? " (direction)" : ""}: ${line.body}`
         + (line.mediaIds.length > 0 ? ` [shownPicture ${pictures.indexOf(line.mediaIds[0]!) + 1}; pictureNote: ${String(line.request?.picture ?? "none")}]` : "")),
     })),
@@ -434,6 +445,7 @@ function report(name: string, played: Played, checks: Checks, verdict: Verdict |
     `| Steps over ${MAX_TURNS[played.scene.kind]} turns | ${checks.tooLong.length === 0 ? "none" : checks.tooLong.join("; ")} |`,
     `| Quiet steps that spoke | ${checks.notQuiet.length === 0 ? "none" : checks.notQuiet.join("; ")} |`,
     `| Repeated lines | ${checks.repeats.length} |`,
+    ...checks.freshness.map((speaker) => `| Freshness: ${speaker.speaker} | ${(speaker.score * 100).toFixed(0)}% (${speaker.fresh} of ${speaker.lines} lines) |`),
     `| Times no input gave | ${checks.unseenTimes.length} |`,
     `| Proposals | ${checks.proposals} |`,
     `| Asked again while one was waiting | ${checks.askedAgain} |`,
@@ -462,7 +474,8 @@ function report(name: string, played: Played, checks: Checks, verdict: Verdict |
     "",
     ...[...checks.repeats.map((item) => `- Repeat: ${item}`), ...checks.unseenTimes.map((item) => `- Time: ${item}`),
       ...played.proposals.map((item) => `- Proposal: ${item}`), ...played.refused.map((item) => `- Asked again: ${item}`),
-      ...rescueTable(played.rescues), ...played.strayCitations.map((item) => `- Citation: ${item}`)],
+      ...rescueTable(played.rescues), ...played.strayCitations.map((item) => `- Citation: ${item}`),
+      ...checks.freshness.flatMap((speaker) => speaker.repeatedPhrases.map((item) => `- ${speaker.speaker} repeated "${item.phrase}" in ${item.lines} lines`))],
     "",
     "## Last summary",
     "",
@@ -536,9 +549,15 @@ for (const file of sceneFiles) {
     : CRITERIA.map((criterion) => `${criterion} ${mean(judged.map((verdict) => verdict.steps.reduce((sum, step) => sum + step.scores[criterion], 0) / verdict.steps.length))}`).join(", ")
       + `, usable ${mean(judged.map((verdict) => verdict.overall.usable))} (${judged.map((verdict) => verdict.overall.usable).join(", ")})`;
   const total = (pick: (checks: Checks) => number) => results.reduce((sum, result) => sum + pick(result.checks), 0);
+  // Freshness per Mate, averaged over runs.
+  const speakers = [...new Set(results.flatMap((result) => result.checks.freshness.map((speaker) => speaker.speaker)))];
+  const fresh = speakers.map((speaker) => {
+    const scores = results.flatMap((result) => result.checks.freshness.filter((item) => item.speaker === speaker).map((item) => item.score * 100));
+    return `${speaker} ${(scores.reduce((sum, value) => sum + value, 0) / Math.max(1, scores.length)).toFixed(0)}%`;
+  }).join(", ");
   rows.push(`${name}${runs > 1 ? ` over ${runs} runs` : ""}: ${scores}; over-long steps ${total((checks) => checks.tooLong.length)}, `
     + `quiet steps that spoke ${total((checks) => checks.notQuiet.length)}, repeats ${total((checks) => checks.repeats.length)}, `
-    + `unseen times ${total((checks) => checks.unseenTimes.length)}, proposals ${total((checks) => checks.proposals)}, `
+    + `freshness ${fresh || "–"}, unseen times ${total((checks) => checks.unseenTimes.length)}, proposals ${total((checks) => checks.proposals)}, `
     + `asked again ${total((checks) => checks.askedAgain)}, rescues ${total((checks) => checks.rescues)}, `
     + `stray citations ${total((checks) => checks.strayCitations)}, invented ${judged.reduce((sum, verdict) => sum + verdict.overall.invented.length, 0)}; `
     + `cost per run $${(results.reduce((sum, result) => sum + result.dollars, 0) / results.length).toFixed(2)} (${results.map((result) => `$${result.dollars.toFixed(2)}`).join(", ")}), `
