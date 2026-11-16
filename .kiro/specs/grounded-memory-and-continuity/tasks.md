@@ -6,11 +6,12 @@ Task 1 records the baseline before anything changes. Tasks 2 to 7 each leave the
 
 ## Tasks
 
-- [ ] 1. Record the baseline
+- [x] 1. Record the baseline
   - Add the freshness Code_Check and the `continuity`, `growth`, `relationships`, and `progress` Judge criteria to the Scene_Eval.
   - Write the `return-visit` Scene_Fixture.
-  - Run `cottage`, `house-watch`, and `return-visit` three times each on the current code and record the Scorecard in `design.md` under "Baseline".
-  - Add `scripts/channel-freshness.mjs` and record one live day's freshness per Mate beside it.
+  - Add `npm run channel:freshness` (`apps/api/scripts/channel-freshness.ts`) and record one live day's freshness per Mate.
+  - Run `return-visit` once on the current code and record it, with the live freshness, in `design.md` under "Baseline". No three-run Scorecard; the design says why.
+  - Done 2026-11-16 by Claude: the code in #44/#45, the Baseline in `design.md`.
   - _Requirements: 7.1-7.5_
 
 - [ ] 2. New memory shapes and the upgrade of existing memories
@@ -50,6 +51,7 @@ Task 1 records the baseline before anything changes. Tasks 2 to 7 each leave the
   - _Requirements: 4.1-4.6, 8.3_
 
 - [ ] 8. Measure the result
-  - Run the same three fixtures three times on the same models and record the Scorecard in `design.md` under "After", beside the baseline.
-  - After a day live, run `scripts/channel-freshness.mjs` again and read a sample of turn facts through the Animates MCP; record both.
+  - After a day live, run `npm run channel:freshness` and read a sample of turn facts through the Animates MCP.
+  - Run `return-visit` once on the same models.
+  - Record both in `design.md` beside the Baseline.
   - _Requirements: 7.4, 7.5_

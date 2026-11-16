@@ -135,7 +135,7 @@ The frozen spec decided memories without numeric scoring. Recall by importance n
 1. THE Scene_Eval SHALL report, per Mate, a freshness score: the share of its messages in a Run that do not repeat a phrase of five or more words from its earlier messages in the same Run.
 2. THE Scene_Eval SHALL include a Scene_Fixture whose later Steps can only be answered well by recalling an earlier Step, and the Judge SHALL score continuity on it.
 3. THE Judge_Rubric SHALL add: continuity (earlier events brought up correctly), growth (beliefs change with evidence), relationships (consistent towards other Mates and members), and progress (a thread reaches a conclusion or a next step).
-4. THE system SHALL record a Scorecard from before the first change in this story and one after the last, on the same Scene_Fixtures and model.
+4. THE maker SHALL record the same measures before the first change in this story and after the last: live freshness where a live World is connected, and a Scene_Eval run of the same Scene_Fixture on the same models.
 5. WHERE a live World is connected through the Animates MCP, THE maker SHALL compare a day of Channel messages and turn facts from before and after, using the same freshness measure.
 
 ### Requirement 8: Work for Any World

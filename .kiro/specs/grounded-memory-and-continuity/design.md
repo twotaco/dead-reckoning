@@ -193,8 +193,36 @@ These are additions to the Scene_Eval, in `apps/api/scripts/scene-test.ts`:
 - **Freshness (Code_Check).** Per Mate, the share of its lines with no 5-word sequence (lower-cased, punctuation removed) from its earlier lines in the Run. This sits beside the existing 80%-overlap repeat check.
 - **Judge.** The `continuity`, `growth`, `relationships` and `progress` criteria are added to the Judge_Rubric, with quoted findings like the others.
 - **New fixture `return-visit`.** A Story_World over two simulated days. On day 1 a member is seen and then says it was them, and a device keeps reporting the same routine. On day 2 the same routine recurs, and a Step contradicts a day-1 belief. The Judge is told what a good answer recalls.
-- **Baseline.** Before task 2, run both existing fixtures and `return-visit` three times and record the Scorecard in this design. Do the same after task 7.
+- **Baseline.** Recorded below, before task 2. After task 7, take the same two measures again and record them beside it.
 - **Live check.** `scripts/channel-freshness.mjs` reads a day of `read_events_since` through the Animates MCP with a saved credential and prints freshness per Mate, so the same measure runs on a live World.
+
+## Baseline
+
+Taken on 16 November 2026, before any memory change, on the code at `64ea440` (main after #45). Compare the result of task 7 with this.
+
+**Live freshness**, through the Animates MCP (`npm run channel:freshness`), over the 24 hours to 13:48 UTC, Yamanakako cottage. There were 301 Mate lines: 209 from a Mate answering another Mate, 46 from the Director's pick, 42 from device triggers, 2 from members and 2 from Heartbeats.
+
+| Mate | Fresh lines | Most repeated phrases |
+|---|---|---|
+| Moulder | 57% (63 of 111) | "and i am at 100", "and i am sitting here", "bounded start stop is still" |
+| Scullery | 67% (64 of 96) | "the box has not moved", "and i am not filing", "and that is exactly what" |
+| Deep Focus | 70% (66 of 94) | "figure at left edge closer", "edge closer than any prior", "at left edge closer than" |
+
+The turn facts showed the cause: each memory restated the Mate's own lines, so the twelve memories given on a turn held the same complaint many times over.
+
+**One Scene_Eval run of `return-visit`**, with Mates and Director on Claude Sonnet 4.6 and the Judge on Claude Opus 4.6. It cost $1.84 and took 7.5 minutes.
+
+| Measure | Result |
+|---|---|
+| In character, grounded, purposeful, fits the World, engaging | 5.0, 4.7, 4.5, 4.5, 4.6 |
+| Continuity, growth, relationships, progress | 4.9, 4.3, 4.7, 4.3 |
+| Usable | 4 |
+| Freshness | Deep Focus 100%, Moulder 83%, Scullery 94% |
+| Invented in the summary or reflections | 5. Beliefs and a memory claimed a bag "moved with the couch" though nothing sensed it, and the summary called it confirmed |
+| Steps over 8 turns | 3 |
+| Validator rescues | 6 |
+
+**Why there is no three-run Scorecard.** One run costs about $1.80 and uses the same daily Sonnet quota as the live Mates. A two-day scene also never builds up the memories or hours of repetition that the live World shows: freshness was 83–100% in the scene and 57–70% live. So the live check is the measure of improvement, and the scene run checks that nothing got worse and that invented details go down. A three-run Scorecard can still be run later against `64ea440`, if one is wanted.
 
 ## Testing
 
