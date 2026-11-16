@@ -36,8 +36,11 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.1.6"
+VERSION = "0.1.7"
 DEVICE_LOOP_SECONDS = 300
+# How often the gateway looks for a changed login between passes, so rerunning
+# `login` (say, after a camera moves to a new address) reconnects it in seconds.
+LOGIN_POLL_SECONDS = 5
 
 CONFIG_DIR = os.path.expanduser(os.environ.get("ANIMATES_GATEWAY_DIR", "~/.animates-gateway"))
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
@@ -834,6 +837,21 @@ def post_checks(config: dict, device: dict, driver, driver_class) -> None:
 RUNNING: dict[str, object] = {}
 
 
+#: device_id -> the login a running Driver was started with, to notice a new one.
+LOGINS_IN_USE: dict[str, dict] = {}
+
+
+def stop_driver(driver) -> None:
+    """Stop a driver and give back what it holds on its device; never raises."""
+    try:
+        driver.stop()  # type: ignore[union-attr]
+        release = getattr(driver, "release", None)
+        if release is not None:
+            release()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def shutdown(signum=None, frame=None) -> None:
     """Stop every driver and give back what it holds on its device, then exit.
 
@@ -841,20 +859,94 @@ def shutdown(signum=None, frame=None) -> None:
     motion listener stays taken until it expires.
     """
     for driver in list(RUNNING.values()):
-        try:
-            driver.stop()  # type: ignore[union-attr]
-            release = getattr(driver, "release", None)
-            if release is not None:
-                release()
-        except Exception:  # noqa: BLE001
-            pass
+        stop_driver(driver)
     RUNNING.clear()
+    LOGINS_IN_USE.clear()
     sys.exit(0)
 
 
-def run_device_loop(config: dict, outbox: Outbox) -> None:
-    running = RUNNING
+def login_signature() -> dict[str, tuple[int, int]]:
+    """Each saved login file's change time and size: enough to notice a new login."""
+    try:
+        names = os.listdir(LOGINS_DIR)
+    except OSError:
+        return {}
+    signature = {}
+    for name in names:
+        if name.endswith(".json"):
+            try:
+                stat = os.stat(os.path.join(LOGINS_DIR, name))
+            except OSError:
+                continue
+            signature[name] = (stat.st_mtime_ns, stat.st_size)
+    return signature
 
+
+def wait_for_next_pass(seconds: float, sleep=time.sleep, signature=login_signature,
+                       step: float = LOGIN_POLL_SECONDS) -> bool:
+    """Wait up to ``seconds``, returning early (True) as soon as a login changes."""
+    before = signature()
+    waited = 0.0
+    while waited < seconds:
+        sleep(step)
+        waited += step
+        if signature() != before:
+            return True
+    return False
+
+
+def sync_drivers(config: dict, devices: list, outbox: Outbox,
+                 running: dict | None = None, in_use: dict | None = None) -> None:
+    """One pass over the World's devices: stop removed ones, (re)start the rest, post checks."""
+    running = RUNNING if running is None else running
+    in_use = LOGINS_IN_USE if in_use is None else in_use
+    current_ids = {d["id"] for d in devices}
+
+    # Stop drivers for devices that have left; delete their logins
+    for device_id in list(running.keys()):
+        if device_id not in current_ids:
+            stop_driver(running.pop(device_id))
+            in_use.pop(device_id, None)
+            delete_login(device_id)
+            log(f"Device removed and login deleted: {device_id}")
+
+    for device in devices:
+        device_id = device["id"]
+        name = device.get("name", device_id)
+        proto = device.get("protocol", {})
+        driver_class = DRIVERS.get((proto.get("slug"), proto.get("version")))
+        login = load_login(device_id)
+
+        # A new login (rerunning `login`, say after the device moved) replaces the
+        # running driver; a login that was removed stops it.
+        if device_id in running and login != in_use.get(device_id):
+            stop_driver(running.pop(device_id))
+            in_use.pop(device_id, None)
+            log(f"Login changed for {name}: reconnecting" if login is not None
+                else f"Login removed for {name}: stopped")
+
+        # Start a driver if we have a login and the protocol is known
+        if device_id not in running and driver_class is not None and login is not None:
+            add_to_secrets(device, login)
+            settings = load_settings(device_id) or device_settings(device)
+            reporter = make_reporter(device, outbox)
+            try:
+                driver = driver_class(device, login, settings, reporter)
+                driver.start()
+                running[device_id] = driver
+                in_use[device_id] = login
+                log(f"Driver started for {name}")
+            except Exception as error:  # noqa: BLE001
+                log(f"Failed to start driver for {device_id}: {redact(str(error))}")
+
+        # Post checks for this device (one failing device never stops the others)
+        try:
+            post_checks(config, device, running.get(device_id), driver_class)
+        except Exception as error:  # noqa: BLE001
+            log(f"Unexpected check error for {device_id}: {redact(str(error))}")
+
+
+def run_device_loop(config: dict, outbox: Outbox) -> None:
     while True:
         try:
             result = call(config["server"], "GET",
@@ -863,52 +955,10 @@ def run_device_loop(config: dict, outbox: Outbox) -> None:
             devices: list = result.get("devices", [])  # type: ignore[union-attr]
         except (GatewayError, urllib.error.URLError, OSError) as error:
             log(f"Couldn't get device list: {redact(str(error))}")
-            time.sleep(DEVICE_LOOP_SECONDS)
+            wait_for_next_pass(DEVICE_LOOP_SECONDS)
             continue
-
-        current_ids = {d["id"] for d in devices}
-
-        # Stop drivers for devices that have left; delete their logins
-        for device_id in list(running.keys()):
-            if device_id not in current_ids:
-                try:
-                    running[device_id].stop()  # type: ignore[union-attr]
-                    release = getattr(running[device_id], "release", None)
-                    if release is not None:
-                        release()
-                except Exception:  # noqa: BLE001
-                    pass
-                del running[device_id]
-                delete_login(device_id)
-                log(f"Device removed and login deleted: {device_id}")
-
-        for device in devices:
-            device_id = device["id"]
-            proto = device.get("protocol", {})
-            driver_class = DRIVERS.get((proto.get("slug"), proto.get("version")))
-
-            # Start a driver if we have a login and the protocol is known
-            if device_id not in running and driver_class is not None:
-                login = load_login(device_id)
-                if login is not None:
-                    add_to_secrets(device, login)
-                    settings = load_settings(device_id) or device_settings(device)
-                    reporter = make_reporter(device, outbox)
-                    try:
-                        driver = driver_class(device, login, settings, reporter)
-                        driver.start()
-                        running[device_id] = driver
-                        log(f"Driver started for {device.get('name', device_id)}")
-                    except Exception as error:  # noqa: BLE001
-                        log(f"Failed to start driver for {device_id}: {redact(str(error))}")
-
-            # Post checks for this device (one failing device never stops the others)
-            try:
-                post_checks(config, device, running.get(device_id), driver_class)
-            except Exception as error:  # noqa: BLE001
-                log(f"Unexpected check error for {device_id}: {redact(str(error))}")
-
-        time.sleep(DEVICE_LOOP_SECONDS)
+        sync_drivers(config, devices, outbox)
+        wait_for_next_pass(DEVICE_LOOP_SECONDS)
 
 
 # --------------------------------------------------------- commands ---
@@ -1018,7 +1068,7 @@ def cmd_login(args) -> int:
                 value = str(default)
             login[field_name] = value
         save_login(device["id"], login)
-        print("  Saved.", flush=True)
+        print("  Saved. A running gateway reconnects with it within a few seconds.", flush=True)
 
     return 0
 
