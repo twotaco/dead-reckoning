@@ -219,6 +219,18 @@ Over November 14 and 15 Kiro Crew built [Epic Board](https://github.com/twotaco/
 
 **Every story done, and back on Kiro.** By the evening all eight stories of the epic were in Done ([10](evidence/2026-11-14-epic-board/10-board-in-crew-design.png)). Midway, Bedrock's daily token limit for Claude Sonnet 4.6 ("Too many tokens per day") stopped the crew in the middle of a job, and chats started on Bedrock stayed bound to it. We switched the harness back to Kiro: the three build groups of "Board design" were built by the crew on Kiro, at under a credit per conductor turn. While the crew was blocked, Claude finished the host checks and two small fixes from the Mac, and pointed one card's record at a fresh conductor by hand.
 
+## November 16, 2026
+
+### Reading a live World through the MCP
+
+The second MCP story, "Read and watch a running World", gives a connected agent read access to a World: the Channel, why each Mate spoke, what it was given before it spoke, device health and model spend. Kiro Crew on Bedrock wrote the spec from the epic, started from its card on Epic Board ([#35](https://github.com/twotaco/dead-reckoning/pull/35)), and built groups 1 and 2 ([#36](https://github.com/twotaco/dead-reckoning/pull/36), [#37](https://github.com/twotaco/dead-reckoning/pull/37)). When Bedrock's daily token limit stopped the crew, Claude fixed group 2 after review and built groups 3 and 4 ([#39](https://github.com/twotaco/dead-reckoning/pull/39), [#40](https://github.com/twotaco/dead-reckoning/pull/40)), so the crew's Bedrock use would not eat into the Mates' quota.
+
+**The first client was Claude.** Once it was deployed, we created a read-only connection to the cottage and Claude connected from Claude Code. It read all 1,550 Channel messages since November 6, and the inputs behind individual Mate turns. The record is in [the runbook](../agent-access/read-tools-claude-code-check.md).
+
+**It found why the dialogue circles.** The Mates sounded right but went in circles: each motion event set off the same exchange, and the same complaints came back for hours. The turn facts showed the cause. Each memory restated how the Mate sounded rather than what it had learned, so a Mate was handed a dozen copies of its own catchphrase every turn. We had suspected memory; the MCP showed it in the inputs. The finding went into the epic as evidence, and Claude wrote the spec for Grounded memory and continuity from it.
+
+**Measured, not guessed.** The same read tool now scores freshness, the share of each Mate's lines that repeat no phrase of its own: Moulder 57%, Scullery 67%, Deep Focus 70% over the day. The memory work will be judged by whether that goes up.
+
 ## Open threads
 
 - Let a card follow work on its story that another conductor started, for example by its branch.
