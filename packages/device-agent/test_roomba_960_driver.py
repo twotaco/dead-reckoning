@@ -415,6 +415,28 @@ class TestMeasurement(unittest.TestCase):
         op = driver.reconstruct_return({}, [completion(1, 10.0, 0.0)], {})["operations"][0]
         self.assertEqual(op["direction"], "self_return")
 
+    # Moulder's movement check: back out, turn left, forward, ending about 6 cm from
+    # the dock with its beacon (161) in view and a light bumper lit by the dock itself.
+    MOULDER = [completion(1, -106.9, 0.1), completion(2, 1.1, 33.1), completion(3, 107.6, 0.2)]
+
+    def test_near_the_dock_with_its_beacon_in_view_seek_dock_takes_over(self):
+        driver, roomba, _ = make()
+        x, y, _ = integrate(self.MOULDER)
+        self.assertGreater(math.hypot(x, y), rd.ARRIVED_MM)
+        self.assertLess(math.hypot(x, y), rd.DOCK_APPROACH_MM)
+        # Without the beacon it still turns to face home, as before.
+        self.assertIn(driver.reconstruct_return({}, self.MOULDER, {})["operations"][0]["direction"], ("left", "right"))
+        roomba.values[17] = 161
+        op = driver.reconstruct_return({}, self.MOULDER, {})["operations"][0]
+        self.assertEqual(op["direction"], "self_return")
+
+    def test_further_out_the_route_is_driven_even_with_the_beacon_in_view(self):
+        driver, roomba, _ = make()
+        roomba.values[17] = 161
+        out = [completion(1, -400.0, 0.0)]
+        self.assertGreater(400.0, rd.DOCK_APPROACH_MM)
+        self.assertEqual(driver.reconstruct_return({}, out, {})["operations"][0]["direction"], "forward")
+
 
 class TestThroughTheSupervisor(unittest.TestCase):
     def rig(self) -> Rig:
@@ -455,6 +477,27 @@ class TestThroughTheSupervisor(unittest.TestCase):
         text = json.dumps(rig.saved())
         for raw in ("ticks", "left", "right", "voltage", "mode"):
             self.assertNotIn('"%s"' % raw, text)
+
+    def test_a_light_bumper_lit_by_the_dock_does_not_block_the_way_home(self):
+        # Moulder's failed movement check, replayed: ended 6 cm from the dock, turned,
+        # beacon 161 in view and the right light bumper (bit 5) seeing the dock.
+        rig = self.rig()
+        rig.roomba.values[17], rig.roomba.values[45] = 161, 0x20
+        sid = rig.sup.admit({"actionId": "a"}, *ROUTE)
+        for entry in TestMeasurement.MOULDER:
+            rig.sup.append_step_completion(sid, entry)
+        rig.sup.movement_ended(sid, "complete")
+        for _ in range(5):
+            rig.clock.wall += 1.0
+            rig.clock.mono += 1.0
+            supervise(rig.sup)
+        self.assertEqual(len(rig.roomba.sent(rd.OP_SEEK_DOCK)), 1)
+        self.assertEqual(rig.session()["phase"], PHASE_RETURN_IN_PROGRESS)
+        self.assertEqual(rig.session()["causalReadings"], [])
+        rig.roomba.values[34] = 0x02
+        rig.clock.wall += 1.0
+        supervise(rig.sup)
+        self.assertEqual(rig.session()["phase"], PHASE_RETURNED)
 
     def test_at_the_origin_the_route_return_docks_with_the_fixed_retries(self):
         rig = self.rig()
