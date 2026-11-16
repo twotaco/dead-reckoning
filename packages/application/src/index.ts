@@ -22,3 +22,4 @@ export const BOUNDED_INVOCATION_POLICY: BoundedInvocationPolicy = Object.freeze(
 });
 export * from "./world-theme.js";
 export * from "./channel.js";
+export * from "./freshness.js";
