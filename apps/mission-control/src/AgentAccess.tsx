@@ -19,6 +19,12 @@ export const SETUP_PERMISSIONS = [
 ] as const;
 export type SetupPermissionId = (typeof SETUP_PERMISSIONS)[number];
 
+export const READ_PERMISSIONS: readonly { id: string; label: string }[] = [
+  { id: "read_channel", label: "Watch the World's channel — messages, wake reasons, and timing" },
+  { id: "read_diagnostics", label: "Read device health, turn facts, and model spend" },
+  { id: "see_pictures", label: "Include picture URLs in channel and turn fact responses" },
+];
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const MIN_EXPIRY_MS = 60_000;
 export const MAX_EXPIRY_MS = 30 * DAY_MS;
@@ -285,11 +291,21 @@ function SetupFlow({ base, onCreated }: Readonly<{ base: string; onCreated: (res
       <select id="agent-world" disabled value="this"><option value="this">This world only</option></select>
       <fieldset className="agent-permissions" aria-describedby={fields.permissions ? "agent-permissions-error" : undefined}>
         <legend>Permissions</legend>
+        <p className="permission-section-label">Setup permissions</p>
         {SETUP_PERMISSIONS.map((permission) => (
           <label className="choice" key={permission} htmlFor={`permission-${permission}`}>
             <input id={`permission-${permission}`} type="checkbox" checked={granted.includes(permission)}
               onChange={(event) => setGranted(event.target.checked ? [...granted, permission] : granted.filter((item) => item !== permission))} />
             <code>{permission}</code>
+          </label>
+        ))}
+        <p className="permission-section-label">Read permissions</p>
+        {READ_PERMISSIONS.map(({ id, label }) => (
+          <label className="choice" key={id} htmlFor={`permission-${id}`}>
+            <input id={`permission-${id}`} type="checkbox" checked={granted.includes(id)}
+              onChange={(event) => setGranted(event.target.checked ? [...granted, id] : granted.filter((item) => item !== id))} />
+            <code>{id}</code>
+            <span className="permission-desc">{label}</span>
           </label>
         ))}
       </fieldset>

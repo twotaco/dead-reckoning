@@ -101,7 +101,7 @@ describe("Access Manifest examples", () => {
     const result = buildMcpAccessManifest(source({ permissions: [...SETUP_PERMISSION_CATALOG] }), NOW);
     expect(result.status).toBe("available");
     if (result.status === "available") {
-      expect(result.value.permissions.map((p) => p.availability)).toEqual(Array(6).fill("unavailable"));
+      expect(result.value.permissions.map((p) => p.availability)).toEqual(Array(9).fill("unavailable"));
       expect(result.value.permissions.every((p) => p.grant === "granted")).toBe(true);
       expect(result.value.approvalsGranted).toBe(false);
     }

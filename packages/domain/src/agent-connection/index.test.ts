@@ -4,12 +4,13 @@
  * Task 1.3 — Requirements: 1.3, 3.5, 3.11, 3.12, 6.10, 6.12, 8.16, 8.21
  *
  * These tests verify:
- * - exactly six permission identifiers, each appearing exactly once
- * - every setup operation is Unavailable
- * - Connection Introspection is NOT a seventh permission
+ * - exactly nine permission identifiers, each appearing exactly once
+ * - read_channel, read_diagnostics, and see_pictures carry no setup authority
+ * - every setup operation and every read operation is Unavailable
+ * - Connection Introspection is NOT a catalog permission
  * - wildcard / aggregate scope values are denied
  * - unknown connection state, permission, operation, principal values deny
- * - catalog drift detection (missing, extra, duplicate values)
+ * - catalog drift detection (missing, extra, duplicate, eight-item, ten-item)
  * - operation registry startup invariant
  */
 
@@ -21,6 +22,8 @@ import {
   CONNECTION_STATES,
   LIFECYCLE_EVENT_KINDS,
   OPERATION_REGISTRY,
+  READ_OPERATION_REGISTRY,
+  READ_PERMISSIONS,
   parseSetupPermission,
   SETUP_PERMISSION_CATALOG,
   isSetupPermission,
@@ -29,15 +32,15 @@ import {
 } from "./index.js";
 
 // ---------------------------------------------------------------------------
-// 1. Closed catalog: exactly six values, each exactly once
+// 1. Closed catalog: exactly nine values, each exactly once
 // ---------------------------------------------------------------------------
 
 describe("SETUP_PERMISSION_CATALOG", () => {
-  it("contains exactly six values", () => {
-    expect(SETUP_PERMISSION_CATALOG).toHaveLength(6);
+  it("contains exactly nine values", () => {
+    expect(SETUP_PERMISSION_CATALOG).toHaveLength(9);
   });
 
-  it("contains each of the six specified identifiers", () => {
+  it("contains each of the nine specified identifiers", () => {
     const expected: readonly string[] = [
       "inspect_world_setup",
       "inspect_registry",
@@ -45,6 +48,9 @@ describe("SETUP_PERMISSION_CATALOG", () => {
       "draft_device_setup",
       "draft_mate_onboarding",
       "request_device_check",
+      "read_channel",
+      "read_diagnostics",
+      "see_pictures",
     ];
     for (const id of expected) {
       expect(SETUP_PERMISSION_CATALOG).toContain(id);
@@ -62,15 +68,45 @@ describe("SETUP_PERMISSION_CATALOG", () => {
 });
 
 // ---------------------------------------------------------------------------
-// 2. Every setup operation is Unavailable
+// 1a. Read permissions: present, non-duplicated, carry no setup authority
+// ---------------------------------------------------------------------------
+
+describe("READ_PERMISSIONS", () => {
+  it("contains exactly three values: read_channel, read_diagnostics, see_pictures", () => {
+    expect(READ_PERMISSIONS).toHaveLength(3);
+    expect(READ_PERMISSIONS).toContain("read_channel");
+    expect(READ_PERMISSIONS).toContain("read_diagnostics");
+    expect(READ_PERMISSIONS).toContain("see_pictures");
+  });
+
+  it("every read permission is in SETUP_PERMISSION_CATALOG", () => {
+    for (const p of READ_PERMISSIONS) {
+      expect(SETUP_PERMISSION_CATALOG).toContain(p);
+    }
+  });
+
+  it("no read permission appears in OPERATION_REGISTRY (carries no setup authority)", () => {
+    for (const p of READ_PERMISSIONS) {
+      expect(OPERATION_REGISTRY.has(p as SetupPermission)).toBe(false);
+    }
+  });
+
+  it("has no duplicate values", () => {
+    const set = new Set(READ_PERMISSIONS);
+    expect(set.size).toBe(READ_PERMISSIONS.length);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 2. Setup operations: exactly six, all Unavailable, no read permissions
 // ---------------------------------------------------------------------------
 
 describe("OPERATION_REGISTRY", () => {
-  it("has exactly one entry per catalog permission", () => {
-    expect(OPERATION_REGISTRY.size).toBe(SETUP_PERMISSION_CATALOG.length);
+  it("has exactly six entries — one per setup permission, not one per catalog permission", () => {
+    expect(OPERATION_REGISTRY.size).toBe(6);
   });
 
-  it("every registered operation has availability = 'unavailable'", () => {
+  it("every registered setup operation has availability = 'unavailable'", () => {
     for (const [permission, def] of OPERATION_REGISTRY.entries()) {
       expect(def.availability).toBe("unavailable");
       // Calling projectSafeResponse on an unavailable op must throw, not silently succeed.
@@ -80,9 +116,47 @@ describe("OPERATION_REGISTRY", () => {
     }
   });
 
-  it("covers every catalog permission (no gaps)", () => {
+  it("covers every non-read catalog permission (no gaps)", () => {
+    const readSet = new Set<string>(READ_PERMISSIONS);
     for (const p of SETUP_PERMISSION_CATALOG) {
+      if (readSet.has(p)) continue;
       expect(OPERATION_REGISTRY.has(p)).toBe(true);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 2a. Read operations: exactly five, all Unavailable
+// ---------------------------------------------------------------------------
+
+describe("READ_OPERATION_REGISTRY", () => {
+  it("has exactly five entries", () => {
+    expect(READ_OPERATION_REGISTRY.size).toBe(5);
+  });
+
+  it("contains the five expected read operations", () => {
+    const expected = [
+      "read_channel_events",
+      "read_diagnostics_events",
+      "read_diagnostics_facts",
+      "read_diagnostics_health",
+      "read_diagnostics_spend",
+    ];
+    for (const op of expected) {
+      expect(READ_OPERATION_REGISTRY.has(op)).toBe(true);
+    }
+  });
+
+  it("every read operation has availability = 'unavailable'", () => {
+    for (const def of READ_OPERATION_REGISTRY.values()) {
+      expect(def.availability).toBe("unavailable");
+    }
+  });
+
+  it("every read operation's requiredPermission is a read permission", () => {
+    const readSet = new Set<string>(READ_PERMISSIONS);
+    for (const [op, def] of READ_OPERATION_REGISTRY.entries()) {
+      expect(readSet.has(def.requiredPermission), `${op}.requiredPermission must be a read permission`).toBe(true);
     }
   });
 });
@@ -96,8 +170,12 @@ describe("Connection Introspection", () => {
     expect(SETUP_PERMISSION_CATALOG).not.toContain(CONNECTION_INTROSPECTION_OPERATION);
   });
 
-  it("is not in the operation registry", () => {
+  it("is not in the setup operation registry", () => {
     expect(OPERATION_REGISTRY.has(CONNECTION_INTROSPECTION_OPERATION as SetupPermission)).toBe(false);
+  });
+
+  it("is not in the read operation registry", () => {
+    expect(READ_OPERATION_REGISTRY.has(CONNECTION_INTROSPECTION_OPERATION)).toBe(false);
   });
 
   it("parseSetupPermission rejects the introspection operation name", () => {
@@ -277,6 +355,19 @@ describe("assertCatalogNoDrift", () => {
   it("throws when the external source contains an unknown value only", () => {
     expect(() =>
       assertCatalogNoDrift("test-source", ["unknown_value"])
+    ).toThrow(/unknown permission/);
+  });
+
+  it("fails on an eight-item catalog (one value missing)", () => {
+    const eightItem = SETUP_PERMISSION_CATALOG.slice(0, 8);
+    expect(() =>
+      assertCatalogNoDrift("test-source", [...eightItem])
+    ).toThrow(/absent/);
+  });
+
+  it("fails on a ten-item catalog (one extra value)", () => {
+    expect(() =>
+      assertCatalogNoDrift("test-source", [...SETUP_PERMISSION_CATALOG, "extra_permission"])
     ).toThrow(/unknown permission/);
   });
 });
