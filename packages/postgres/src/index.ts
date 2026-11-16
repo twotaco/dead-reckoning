@@ -210,6 +210,13 @@ export {
 export { computeProposalDigest } from "./agent-review-digest.js";
 
 export {
+  PgEventInfrastructureRepository,
+  type EventInfrastructureRepository,
+  type ModelUsageInput,
+  type TurnInputRecordInput,
+} from "./event-infrastructure.js";
+
+export {
   AgentRequestCancelledError,
   AgentTenantTransactionRunner,
   defaultAgentOperationRules,

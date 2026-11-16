@@ -25,7 +25,7 @@ import {
 } from "@dead-reckoning/postgres";
 
 import { createApi } from "./app.js";
-import { PgWorldService, publicViewerFromEnvironment, type WorldService } from "./animates-world.js";
+import { GATEWAY_ONLINE_MS, PgWorldService, publicViewerFromEnvironment, type WorldService } from "./animates-world.js";
 import { LocalMissionControlService } from "./mission-control.js";
 import { characterAgentFromEnvironment, PgMissionControlRepository } from "./mission-control-store.js";
 import { SignedTokenVerifier } from "./auth.js";
@@ -40,6 +40,8 @@ import { AgentAccessManagement } from "./agent-access.js";
 import { servesWebApp } from "./web-fallback.js";
 
 const host = process.env.HOST ?? "0.0.0.0";
+/** How many days a Mate's turn facts are kept; never under 7, which the database also refuses. */
+const turnInputRetentionDays = () => Math.max(7, Number.parseInt(process.env.TURN_INPUT_RECORD_RETENTION_DAYS ?? "", 10) || 30);
 const port = Number.parseInt(process.env.PORT ?? "3000", 10);
 const selectionUrl = new URL(
   "../../../artifacts/capability-manifest/selection.json",
@@ -248,7 +250,17 @@ const worker = queue && runner && process.env.ANIMATES_WORKER !== "off"
       } : {}),
       log: (message) => console.log(`[worker] ${message}`),
     }), {
-      idleTask: () => queue.queueDueHeartbeats(),
+      idleTask: async () => {
+        await queue.queueDueHeartbeats();
+        // Each upkeep step runs even if another failed.
+        const upkeep = await Promise.allSettled([
+          pool!.query("SELECT app.record_gateway_offline_events($1)", [GATEWAY_ONLINE_MS]),
+          pool!.query("SELECT app.soft_delete_expired_turn_input_records($1)", [turnInputRetentionDays()]),
+        ]);
+        for (const step of upkeep) {
+          if (step.status === "rejected") console.error(`[worker] upkeep failed: ${String(step.reason)}`);
+        }
+      },
       log: (message) => console.log(`[worker] ${message}`),
     })
   : undefined;

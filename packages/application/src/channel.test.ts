@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   BedrockChannelModel,
+  collectModelUsage,
   evaluateTrigger,
+  type ModelCallUsage,
   mentionedMates,
   validateDirectorChoice,
   validateMateTurn,
@@ -110,6 +112,32 @@ describe("the Channel", () => {
     const choice = await model.next({ world: { name: "", description: "" }, scenario: "", situation: "", crew, recent: [], actsOnItsOwn: false });
     expect(choice).toEqual({ mateId: "moulder", request: null });
     expect(commands[1]!.input.modelId).toBe("director-model");
+  });
+
+  it("reports each call's usage only to the work that made it, failed calls too", async () => {
+    let fail = false;
+    const client = {
+      send: async () => {
+        if (fail) throw new Error("throttled");
+        return { output: { message: { content: [{ text: JSON.stringify({ mateId: null, request: "" }) }] } }, usage: { inputTokens: 900, outputTokens: 12 } };
+      },
+    };
+    const model = new BedrockChannelModel({ region: "us-east-1", mateModelId: "mate-model", directorModelId: "director-model", client });
+    const input = { world: { name: "", description: "" }, scenario: "", situation: "", crew, recent: [], actsOnItsOwn: false };
+    const first: ModelCallUsage[] = [];
+    const second: ModelCallUsage[] = [];
+    // Two jobs at once: each sees only its own call.
+    await Promise.all([collectModelUsage(first, () => model.next(input)), collectModelUsage(second, () => model.next(input))]);
+    expect(first).toEqual([{ modelId: "director-model", inputTokens: 900, outputTokens: 12, elapsedMs: expect.any(Number) }]);
+    expect(second).toHaveLength(1);
+
+    fail = true;
+    const failed: ModelCallUsage[] = [];
+    await expect(collectModelUsage(failed, () => model.next(input))).rejects.toThrow("throttled");
+    expect(failed).toEqual([{ modelId: "director-model", inputTokens: null, outputTokens: null, elapsedMs: expect.any(Number) }]);
+    // A call made outside any collecting work is reported to nobody.
+    await expect(model.next(input)).rejects.toThrow("throttled");
+    expect([...first, ...second, ...failed]).toHaveLength(3);
   });
 });
 

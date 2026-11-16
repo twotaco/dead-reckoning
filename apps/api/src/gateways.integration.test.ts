@@ -125,6 +125,7 @@ describeDatabase("the Gateway API against PostgreSQL", () => {
     await db.query("DELETE FROM app.device_inventory WHERE provider_id = ANY($1)", providerIds);
     await db.query("DELETE FROM app.provider_capability WHERE provider_id = ANY($1)", providerIds);
     await db.query("UPDATE app.installed_device SET gateway_id = NULL WHERE provider_id = ANY($1)", providerIds);
+    await db.query("DELETE FROM app.gateway_status_event WHERE gateway_id = ANY($1)", gatewayIds);
     await db.query("DELETE FROM app.gateway_pairing WHERE gateway_id = ANY($1)", gatewayIds);
     await db.query("DELETE FROM app.gateway WHERE id = ANY($1)", gatewayIds);
     await db.query("DELETE FROM app.service_principal_environment WHERE service_principal_id = ANY($1)", principalIds);

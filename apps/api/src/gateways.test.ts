@@ -53,6 +53,7 @@ function harness(options: { assigned?: boolean } = {}) {
     query: vi.fn(async (sql: string, values: readonly unknown[]) => {
       calls.push({ sql, values });
       if (sql.includes("app.touch_gateway")) return { rows: [{ seen: values[0] instanceof Buffer && values[0].equals(createHash("sha256").update(TOKEN).digest()) }] };
+      if (sql.includes("app.record_gateway_online")) return { rows: [] };
       if (sql.includes("app.list_gateway_devices")) return { rows: assigned ? [camera] : [] };
       if (sql.includes("app.resolve_gateway_device")) {
         return { rows: assigned && values[1] === DEVICE

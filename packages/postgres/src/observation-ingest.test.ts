@@ -229,6 +229,10 @@ describe("ObservationIngestService", () => {
         observations: {
           ingest: vi.fn(async () => ({ disposition: "created", observation: committed })),
         },
+        events: {
+          nextWorldEventSeq: vi.fn(async () => 1),
+          assignObservationSeq: vi.fn(async () => undefined),
+        },
         pendingWork: { enqueue },
       } as unknown as TenantRepositories);
     });

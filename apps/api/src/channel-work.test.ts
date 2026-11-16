@@ -1,3 +1,4 @@
+import { noteModelUsage } from "@dead-reckoning/application";
 import type {
   ChannelModel, DirectorChoice, DirectorInput, MateTurn, MateTurnInput, Reflection, ReflectionInput, SummaryInput,
 } from "@dead-reckoning/application";
@@ -65,6 +66,8 @@ function harness(options: Readonly<{
   const continuities: unknown[][] = [];
   const queued: Record<string, unknown>[] = [];
   const proposed: unknown[][] = [];
+  const turnInputs: Record<string, unknown>[] = [];
+  const usage: Record<string, unknown>[] = [];
   const observations = new Map((options.observations ?? [motion, damp]).map((item) => [item.id, item]));
   const repositories = {
     channel: {
@@ -112,6 +115,10 @@ function harness(options: Readonly<{
         return `job-${queued.length}`;
       },
     },
+    events: {
+      insertTurnInputRecord: async (_env: string, input: Record<string, unknown>) => { turnInputs.push(input); },
+      insertModelUsageRecord: async (_env: string, input: Record<string, unknown>) => { usage.push(input); },
+    },
   } as unknown as TenantRepositories;
   const runner: TenantTransactionRunner = { run: async (_context, operation) => operation(repositories) };
   const model = {
@@ -131,10 +138,49 @@ function harness(options: Readonly<{
   const run = (kind: ClaimedWork["kind"], payload: Record<string, unknown>) => handlers[kind]!({
     id: "job", organizationId: "org", environmentId: ENV, kind, payload, attempts: 1, agentPrincipalId: "agent",
   }, as);
-  return { run, posted, queued, proposed, model, stills, summaries, continuities };
+  return { run, posted, queued, proposed, model, stills, summaries, continuities, turnInputs, usage };
 }
 
 describe("the Channel's work", () => {
+  it("records each model call's usage for the Mate or the Director that made it", async () => {
+    const { run, model, usage } = harness();
+    model.speak.mockImplementationOnce(async () => {
+      noteModelUsage({ modelId: "mate-model", inputTokens: 1200, outputTokens: 40, elapsedMs: 900 });
+      return { say: "02:14. Movement.", addressMateIds: [], showImage: false, picture: null, propose: null };
+    });
+    model.next.mockImplementationOnce(async () => {
+      noteModelUsage({ modelId: "director-model", inputTokens: 800, outputTokens: 10, elapsedMs: 300 });
+      return { mateId: null, request: null };
+    });
+    await run("mate_turn", { mateId: "deep-focus", observationId: "obs-motion", wake: "trigger", chain: 0 });
+    await run("director_turn", { afterMessageId: "", chain: 1 });
+    expect(usage).toEqual([
+      expect.objectContaining({ actorId: "deep-focus", actorKind: "mate", modelIdentifier: "mate-model", inputTokens: 1200, outputTokens: 40, elapsedMs: 900 }),
+      expect.objectContaining({ actorId: null, actorKind: "director", modelIdentifier: "director-model", inputTokens: 800 }),
+    ]);
+  });
+
+  it("records a failed call's usage for its own Mate, and never carries it into the next job", async () => {
+    const { run, model, usage } = harness();
+    model.speak.mockImplementationOnce(async () => {
+      noteModelUsage({ modelId: "mate-model", inputTokens: null, outputTokens: null, elapsedMs: 120_000 });
+      throw new Error("timed out");
+    });
+    await expect(run("mate_turn", { mateId: "deep-focus", observationId: "obs-motion", wake: "trigger", chain: 0 })).rejects.toThrow("timed out");
+    await run("director_turn", { afterMessageId: "", chain: 1 });
+    expect(usage).toEqual([expect.objectContaining({ actorId: "deep-focus", actorKind: "mate", inputTokens: null, elapsedMs: 120_000 })]);
+  });
+
+  it("keeps what a Mate was given with what it said, the running summary first", async () => {
+    const { run, turnInputs } = harness({ summary: { summary: "Moulder suspects the deck.", throughSequence: 4 } });
+    await run("mate_turn", { mateId: "deep-focus", observationId: "obs-motion", wake: "trigger", chain: 0 });
+    expect(turnInputs).toHaveLength(1);
+    const inputs = turnInputs[0]!.inputsJson as { kind: string }[];
+    expect(turnInputs[0]).toMatchObject({ mateId: "deep-focus" });
+    expect(inputs[0]).toEqual({ kind: "summary", text: "Moulder suspects the deck." });
+    expect(inputs.some((item) => item.kind === "observation")).toBe(true);
+  });
+
   it("wakes only the Mate whose own device sensed a trigger", async () => {
     const { run, queued, posted } = harness();
     await run("observation", { observationId: "obs-motion" });
