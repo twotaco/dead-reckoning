@@ -51,13 +51,13 @@ This story excludes:
 - **Read_Permission**: One of `read_channel`, `read_diagnostics`, or `see_pictures`.
 - **Turn_Input_Record**: A stored record of the observations, pictures, memories, and messages shown to a Mate immediately before it produced a Channel entry, together with a reference to that entry. Created at turn-commit time for every Mate turn from this story's deployment onward.
 - **Retention_Limit**: The configured maximum age of a Turn Input Record, after which the record is eligible to be soft-deleted. The design sets the initial value.
-- **World_Event_Sequence**: A monotonically increasing integer counter per World, incremented through the `animates.next_world_event_seq()` security-definer function when a Channel entry, observation, check result, gateway status event, or model usage record is committed.
+- **World_Event_Sequence**: A monotonically increasing integer counter per World, incremented through the `app.next_world_event_seq(target_environment_id uuid)` security-definer function when a Channel entry, observation, check result, or gateway status event is committed.
 - **Catch_Up_Cursor**: An opaque value returned with the `read_events_since` response that the caller may supply in a later request to receive only events strictly after those already seen.
 - **Wake_Reason**: The cause that made a Mate's turn begin: a device trigger on the Mate's Body, being named by another Channel participant, a member message, or a Director call.
 - **Turn_Timing**: The model identifier, input token count, output token count, and wall-clock elapsed time recorded when a Mate turn commits.
 - **Short_Lived_Picture_URL**: A time-limited signed URL for one picture in private S3 storage, generated per request and expiring no later than the requesting Agent Connection's Credential Expiry Time.
 - **Health_Record**: A per-device or per-gateway summary of recent observations, check results with reasons, and current online status, built from stored records at request time with no event sequence position.
-- **Model_Usage_Record**: A per-call record of the actor (Mate or Director), model identifier, input token count, output token count, and elapsed time, committed in the same transaction as the Mate turn or Director call.
+- **Model_Usage_Record**: A per-call record of the actor (Mate or Director), model identifier, input token count, output token count, and elapsed time, committed in its own independent transaction immediately after the model call returns, regardless of whether the Mate turn or Director call transaction succeeds.
 - **Spend_Record**: Model usage for one Mate or Director on one calendar day, aggregated from Model_Usage_Records, containing the model identifier and input and output token counts.
 - **Gateway_Status_Event**: A record of a gateway transitioning to online or offline, written to the event stream with a World_Event_Sequence position.
 - **Gateway_Online_Threshold**: The duration after the most recent heartbeat beyond which the system considers a gateway offline, using the same value as the Animates Web Application.
@@ -158,8 +158,8 @@ This story excludes:
 
 #### Acceptance Criteria
 
-1. WHEN a Mate turn commits, THE Read_And_Watch_System SHALL commit a Model_Usage_Record containing the Mate identifier, the model identifier, the input token count, the output token count, and the elapsed time in the same transaction as the Channel entry.
-2. WHEN a Director call commits, THE Read_And_Watch_System SHALL commit a Model_Usage_Record containing the Director identifier, the model identifier, the input token count, the output token count, and the elapsed time in the same transaction.
+1. WHEN a Mate turn model call completes (whether or not the Mate turn transaction commits), THE Read_And_Watch_System SHALL commit a Model_Usage_Record containing the Mate identifier, the model identifier, the input token count, the output token count, and the elapsed time in an independent transaction.
+2. WHEN a Director call completes (whether or not the Director call transaction commits), THE Read_And_Watch_System SHALL commit a Model_Usage_Record containing the Director identifier, the model identifier, the input token count, the output token count, and the elapsed time in an independent transaction.
 3. THE Model_Usage_Record SHALL include the timestamp of the model call and the owning organization and environment identifiers.
 4. IF a model call completes without returning token counts, THE Read_And_Watch_System SHALL record null for token counts and SHALL NOT reject the model call or fail the transaction.
 5. THE Read_And_Watch_System SHALL aggregate Model_Usage_Records by calendar day, actor identity, and model identifier when responding to the `read_spend` tool.

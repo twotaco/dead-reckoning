@@ -43,36 +43,38 @@ The additive components are: a Turn Input Record written at the time each Mate t
 
 ## Database Changes
 
-### Security-definer counter function: `animates.next_world_event_seq()`
+### Security-definer counter function: `app.next_world_event_seq(target_environment_id uuid)`
 
 Observations and gateway status events are written by gateway and controller principals who must not have direct UPDATE rights on the `world_event_sequence` table. The counter is exposed through a SECURITY DEFINER function that runs as the migration owner role:
 
 ```sql
-CREATE FUNCTION animates.next_world_event_seq()
+CREATE FUNCTION app.next_world_event_seq(target_environment_id uuid)
 RETURNS bigint
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = animates, pg_temp
+SET search_path = app, pg_temp
 AS $$
 DECLARE
-  v_environment_id uuid;
-  v_next_seq       bigint;
+  v_organization_id uuid;
+  v_next_seq        bigint;
 BEGIN
-  PERFORM app.validate_runtime_context();
-  v_environment_id := current_setting('app.environment_id')::uuid;
+  v_organization_id := current_setting('app.organization_id')::uuid;
+  IF NOT app.principal_has_environment_scope(v_organization_id, target_environment_id) THEN
+    RAISE EXCEPTION 'principal does not have scope for environment %', target_environment_id;
+  END IF;
+  INSERT INTO world_event_sequence (environment_id, organization_id, last_seq)
+    VALUES (target_environment_id, v_organization_id, 0)
+    ON CONFLICT (environment_id) DO NOTHING;
   UPDATE world_event_sequence
      SET last_seq = last_seq + 1
-   WHERE environment_id = v_environment_id
+   WHERE environment_id = target_environment_id
   RETURNING last_seq INTO v_next_seq;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'world_event_sequence row not found for environment %', v_environment_id;
-  END IF;
   RETURN v_next_seq;
 END;
 $$;
 ```
 
-The function requires a valid `app.validate_runtime_context()` to pass and derives the environment from the transaction context, so a gateway principal can only increment its own World's counter. No principal can supply an arbitrary environment ID. `dead_reckoning_runtime` is granted EXECUTE on this function only; it has no direct INSERT, UPDATE, or DELETE on `world_event_sequence`.
+The function takes `target_environment_id` explicitly and verifies the caller's principal has environment scope via `app.principal_has_environment_scope` with the organization from the transaction context, so a gateway principal can only increment its own World's counter. The `INSERT ... ON CONFLICT DO NOTHING` before the `UPDATE` ensures the row exists for brand-new Worlds, eliminating the need for a separate seeding step. `dead_reckoning_runtime` is granted EXECUTE on this function only; it has no direct INSERT, UPDATE, or DELETE on `world_event_sequence`.
 
 ### New table: `world_event_sequence`
 
@@ -82,7 +84,7 @@ One row per World.
 - `organization_id` UUID not null, references `organization`
 - `last_seq` bigint not null default 0
 
-RLS: no direct access by `dead_reckoning_runtime`; access is only through `animates.next_world_event_seq()`.
+RLS: no direct access by `dead_reckoning_runtime`; access is only through `app.next_world_event_seq(target_environment_id)`. The migration backfills one row for every existing World so the first call for a pre-existing environment never fails; the function's INSERT ON CONFLICT handles rows created after migration by any new World.
 
 ### New table: `turn_input_record`
 
@@ -120,7 +122,7 @@ Columns:
 - `elapsed_ms` int not null
 - `called_at` timestamptz not null
 
-RLS: readable only by an `agent_client` principal whose `environment_id` matches and whose operation context is `read_diagnostics_spend`. Writable by the Background Agent principal in the Mate-turn and Director-call paths.
+RLS: readable only by an `agent_client` principal whose `environment_id` matches and whose operation context is `read_diagnostics_spend`. Writable by the Background Agent principal at any time, including when the Mate-turn or Director-call transaction rolls back; model usage is committed in its own independent transaction immediately after the model call returns, so failed turns still appear in spend.
 
 ### New table: `gateway_status_event`
 
@@ -142,16 +144,17 @@ RLS: readable only by an `agent_client` principal whose `environment_id` matches
 
 A `world_event_seq` bigint column (nullable, default null, assigned on write) is added to:
 
-- the Channel entry table (assigned by `animates.next_world_event_seq()` in the Mate-turn commit path)
-- the `turn_input_record` table (same call, same transaction as the Channel entry, so the sequence positions are distinct within the same transaction per requirement 2.20)
-- the device observation table (assigned by `animates.next_world_event_seq()` when the observation is committed)
+- the Channel entry table (assigned by `app.next_world_event_seq(environment_id)` in the Mate-turn commit path)
+- the device observation table (assigned by `app.next_world_event_seq(environment_id)` when the observation is committed)
 - the check result table (assigned at check-result commit time)
+
+`turn_input_record` has no `world_event_seq` column; it is a lookup record keyed by `channel_entry_id`, not a stream event, and nothing reads a sequence position from it.
 
 ## Permission Catalog Extension
 
-The `SetupPermission` union type in `packages/domain` is extended from six to nine members: the existing six plus `read_channel`, `read_diagnostics`, and `see_pictures`. The startup catalog drift check is updated to expect exactly nine. The operation registry registers four new operations (`read_channel_events`, `read_diagnostics_events`, `read_diagnostics_facts`, `read_diagnostics_health`, `read_diagnostics_spend`) — initially `Unavailable` — that become `Implemented` when this story is deployed and their tool handlers are registered.
+The `SetupPermission` union type in `packages/domain` is extended from six to nine members: the existing six plus `read_channel`, `read_diagnostics`, and `see_pictures`. The startup catalog drift check is updated to expect exactly nine. The operation registry registers five new operations (`read_channel_events`, `read_diagnostics_events`, `read_diagnostics_facts`, `read_diagnostics_health`, `read_diagnostics_spend`) — initially `Unavailable` — that become `Implemented` when this story is deployed and their tool handlers are registered.
 
-The `read_events_since` tool is backed by two operations (`read_channel_events` and `read_diagnostics_events`) and the Authorization Linearization Point grants it when at least one of `read_channel` or `read_diagnostics` is in the Granted Permission Set; the event types returned are filtered to those whose corresponding operation is both Implemented and covered by a granted permission.
+The `read_events_since` tool is backed by two operations (`read_channel_events` and `read_diagnostics_events`) and the Authorization Linearization Point grants it when at least one of `read_channel` or `read_diagnostics` is in the Granted Permission Set; the event types returned are filtered to those whose corresponding operation is both Implemented and covered by a granted permission. All callers of `app.next_world_event_seq` pass `environment_id` explicitly; the function validates it against the transaction context's organization via `app.principal_has_environment_scope`.
 
 The connection setup form renders the three new permissions in a separate "Read permissions" section below the existing "Setup permissions" section, each unselected by default.
 
@@ -255,4 +258,4 @@ Spend record:
 | Picture URL expiry | Min(credential expiry, 15 minutes) | Short enough to limit re-use; long enough for a request session. |
 | see_pictures gating | Explicit grant required beyond `read_channel` or `read_diagnostics` | Pictures are most private; requiring a separate grant lets the maker control picture exposure independently. |
 | Data trust labeling | In each tool's description string and in labeled JSON fields | The agent reads descriptions before calling tools; labeled fields prevent field-name confusion. |
-| Model usage recording | `model_usage_record` committed in the same transaction as the Mate turn or Director call | Atomic write ensures token counts are never recorded without the corresponding Channel entry. Spend tool aggregates from this table, not from Channel entry metadata. |
+| Model usage recording | `model_usage_record` committed in its own independent transaction, immediately after the model call returns | Records all calls including failures and calls that produce no Channel entry. Spend tool aggregates from this table, not from Channel entry metadata. |
