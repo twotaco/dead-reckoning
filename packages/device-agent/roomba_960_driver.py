@@ -97,6 +97,11 @@ TURN_TOLERANCE_DEG = 3.0
 RETURN_STRAIGHT_MM_PER_S = 150.0
 RETURN_TURN_MM_PER_S = 100.0
 SLOW_ZONE_MM = 150.0
+# Within this distance of the departure point (the dock), with the dock's beacon
+# in view, the Roomba's own Seek Dock takes over. Its light bumpers see the dock
+# itself, so planned turns and drives this close are read as a blocked path
+# (verified on the 960: beacon 161 and a lit light bumper 6 cm from the dock).
+DOCK_APPROACH_MM = 150.0
 
 
 # ---------------------------------------------------------------------------
@@ -460,7 +465,7 @@ class Roomba960Driver(DeviceDriver):
     ) -> Dict[str, Any]:
         """
         Forward-first: turn to face the zero origin, then drive straight to it,
-        one bounded operation at a time. Never reverses. At the origin, use
+        one bounded operation at a time. Never reverses. Near the origin, use
         Seek Dock only when the dock's infrared is visible.
         """
         try:
@@ -468,11 +473,11 @@ class Roomba960Driver(DeviceDriver):
         except (KeyError, TypeError, ValueError):
             return {"valid": False, "reason": "the route facts could not be read"}
         distance = math.hypot(x, y)
+        if distance <= DOCK_APPROACH_MM and self._dock_visible():
+            return {"valid": True, "operations": [{
+                "kind": EFFECT_PROPULSION, "purpose": PURPOSE_RETURN, "direction": "self_return",
+                "parameters": {"dock": True}}]}
         if distance <= ARRIVED_MM:
-            if self._dock_visible():
-                return {"valid": True, "operations": [{
-                    "kind": EFFECT_PROPULSION, "purpose": PURPOSE_RETURN, "direction": "self_return",
-                    "parameters": {"dock": True}}]}
             return {"valid": True, "operations": []}
         bearing = math.atan2(-y, -x)
         delta = math.degrees(math.atan2(math.sin(bearing - heading), math.cos(bearing - heading)))

@@ -124,7 +124,9 @@ class SharedRuntimeTest(unittest.TestCase):
         self.assertEqual(session["phase"], PHASE_RETURNED)
         # Return used only the zero origin and the ordered measured completions.
         x, y, _ = integrate(session["stepCompletions"])
-        self.assertLess(math.hypot(x, y), rd.ARRIVED_MM + 10)
+        # Near the dock with its beacon in view, the Roomba's own Seek Dock finished the return.
+        self.assertLess(math.hypot(x, y), rd.DOCK_APPROACH_MM)
+        self.assertTrue(shared.roomba.sent(rd.OP_SEEK_DOCK))
         text = json.dumps(shared.rig.saved())
         for raw in ('"ticks"', '"left"', '"right"', '"pose"', '"waypoint"', '"conditions"'):
             self.assertNotIn(raw, text)

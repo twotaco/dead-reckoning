@@ -1222,7 +1222,9 @@ def movement_check_results(steps: List[PlannedStep], result: Dict[str, Any], ses
     check("route record", point.get("kind") == "movement_session_zero" and facts_only
           and [c.get("sequence") for c in outward] == list(range(1, len(steps) + 1)),
           "zero origin and %d ordered completions" % len(outward))
-    check("routine readings", not session.get("causalReadings"), "no guard or battery reading was saved")
+    causal = session.get("causalReadings") or []
+    check("routine readings", not causal, "no guard or battery reading was saved" if not causal
+          else "%d reading(s) that stopped it were saved" % len(causal))
     check("home", session.get("phase") == "returned",
           "Safe Return Home ended in %s" % session.get("phase"))
     return checks
