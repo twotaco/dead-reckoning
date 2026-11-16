@@ -8,7 +8,7 @@ The plan preserves the accepted transport and authorization decisions: stateless
 
 ## Tasks
 
-- [ ] 1. Extend the permission catalog to nine items
+- [x] 1. Extend the permission catalog to nine items
   - [x] 1.1 Extend domain types and startup checks
     - Add `read_channel`, `read_diagnostics`, and `see_pictures` to the `SetupPermission` union type in `packages/domain`.
     - Register five new operations (`read_channel_events`, `read_diagnostics_events`, `read_diagnostics_facts`, `read_diagnostics_health`, `read_diagnostics_spend`) as `Unavailable`; they become `Implemented` when their tool handlers are registered in task 3.
@@ -27,8 +27,8 @@ The plan preserves the accepted transport and authorization decisions: stateless
     - Confirm the new permissions appear in the Final Confirmation Summary and in the Access Manifest.
     - _Requirements: 1.1, 1.4_
 
-- [ ] 2. Add the data infrastructure for recording and sequencing events
-  - [ ] 2.1 Create the migration
+- [x] 2. Add the data infrastructure for recording and sequencing events
+  - [x] 2.1 Create the migration
     - Add the `world_event_sequence` table (one row per World: `environment_id`, `organization_id`, `last_seq`).
     - Create the `app.next_world_event_seq(target_environment_id uuid)` SECURITY DEFINER function as described in design.md. Grant `dead_reckoning_runtime` EXECUTE on this function only; grant no direct INSERT, UPDATE, or DELETE on `world_event_sequence`.
     - Backfill one `world_event_sequence` row for every existing World (environment) in the migration, so the first call for any pre-existing environment succeeds without relying on the function's INSERT ON CONFLICT path.
@@ -40,25 +40,25 @@ The plan preserves the accepted transport and authorization decisions: stateless
     - Update `packages/postgres/MIGRATIONS.md`.
     - _Requirements: 2.19, 2.20, 3.1, 3.8, 6.1–6.3, 7.4_
 
-  - [ ] 2.2 Write Turn Input Records at Mate-turn commit time
+  - [x] 2.2 Write Turn Input Records at Mate-turn commit time
     - In the Mate-turn commit path, before the transaction commits: call `app.next_world_event_seq(environment_id)` to get the next sequence value, assign it as `world_event_seq` on the Channel entry, and insert a `turn_input_record` row with the ordered observations, memories, and messages shown to the Mate, with Sensitive Configuration excluded and `deleted_at` null.
     - Confirm that the `turn_input_record` insertion is part of the same transaction as the Channel entry; on rollback neither row is committed. The `turn_input_record` row gets no `world_event_seq`; it is a lookup record keyed by `channel_entry_id`.
     - _Requirements: 2.19, 2.20, 3.1_
 
-  - [ ] 2.3 Write Model_Usage_Records at Mate-turn and Director-call commit time
+  - [x] 2.3 Write Model_Usage_Records at Mate-turn and Director-call commit time
     - After every Mate-turn model call completes, commit a `model_usage_record` row (actor kind `mate`, actor identifier, model identifier, input tokens, output tokens, elapsed time) in its own independent transaction, regardless of whether the Mate-turn transaction commits or rolls back.
     - After every Director-call model call completes, commit a matching `model_usage_record` row (actor kind `director`) in its own independent transaction.
     - Confirm that a model call that fails before producing a Channel entry still produces a committed `model_usage_record`.
     - _Requirements: 6.1–6.4_
 
-  - [ ] 2.4 Assign sequence numbers to observations, check results, and gateway status events
+  - [x] 2.4 Assign sequence numbers to observations, check results, and gateway status events
     - In the device observation write path, call `app.next_world_event_seq(environment_id)` and assign the result to `world_event_seq`.
     - In the check result write path, call `app.next_world_event_seq(environment_id)` and assign the result to `world_event_seq`.
     - In the gateway heartbeat handler: when a heartbeat arrives and `last_seen_at` was more than the Gateway_Online_Threshold ago, call `app.next_world_event_seq(environment_id)`, insert a `gateway_status_event` row with status `online`, and assign the sequence value to it.
     - In the background gateway checker: when a gateway's `last_seen_at` has crossed the Gateway_Online_Threshold and no prior `offline` event exists for the current absence period, call `app.next_world_event_seq(environment_id)`, insert a `gateway_status_event` row with status `offline`, and assign the sequence value.
     - _Requirements: 2.5, 2.19, 2.20_
 
-  - [ ] 2.5 Add data infrastructure integration tests
+  - [x] 2.5 Add data infrastructure integration tests
     - Apply the new migration to isolated PostgreSQL.
     - Verify that a Mate turn commit writes the Channel entry and a matching `turn_input_record` in the same transaction; rollback commits neither row.
     - Verify that `world_event_seq` values are strictly increasing across concurrent inserts for the same World.
@@ -67,7 +67,7 @@ The plan preserves the accepted transport and authorization decisions: stateless
     - Verify that the first observation for a brand-new World (no pre-existing `world_event_sequence` row and no backfill row) succeeds and returns sequence value 1.
     - _Requirements: 2.19, 2.20, 3.1, 7.4_
 
-  - [ ] 2.6 Add Turn Input Record retention job
+  - [x] 2.6 Add Turn Input Record retention job
     - Add a background task that soft-deletes `turn_input_record` rows where `created_at < now() - retention_days * interval '1 day'` and `deleted_at IS NULL`, by setting `deleted_at = now()` and `inputs_json = NULL`.
     - Use `TURN_INPUT_RECORD_RETENTION_DAYS` from environment (default 30).
     - _Requirements: 3.8_
@@ -130,12 +130,13 @@ The plan preserves the accepted transport and authorization decisions: stateless
     - Verify that the `see_pictures` gate causes picture URLs to be omitted from `read_events_since` and `read_turn_facts` responses when the grant is absent.
     - _Requirements: 2.1–2.6, 2.8, 2.11, 3.9, 4.6, 5.6, 7.1–7.4_
 
-- [ ] 4. Update Access Manifest and integration
-  - [ ] 4.1 Add read permissions to the Access Manifest
+- [x] 4. Update Access Manifest and integration
+  - [x] 4.1 Add read permissions to the Access Manifest
     - Update the Access Manifest response to include `read_channel`, `read_diagnostics`, and `see_pictures` with their current Permission Availability alongside the existing six setup permissions.
     - Confirm that Connection Introspection returns the nine-permission manifest for a connection holding one or more read permissions.
     - _Requirements: 1.4_
 
-  - [ ] 4.2 Add an end-to-end test for a read-only connection
+  - [x] 4.2 Add an end-to-end test for a read-only connection
     - Create a test Agent Connection with only `read_channel` granted. Confirm that `read_turn_facts`, `read_health`, and `read_spend` are denied. Confirm that `read_events_since` returns only channel_entry events. Confirm that adding `see_pictures` to the grant causes picture URLs to appear in channel_entry events. Confirm that revoking the connection causes all read tool calls to be rejected.
+    - Grants are fixed when a connection is created, so the test adds `see_pictures` by creating a second connection that holds `read_channel` and `see_pictures`.
     - _Requirements: 1.3, 2.3, 2.4, 2.14, 2.15, 7.1_

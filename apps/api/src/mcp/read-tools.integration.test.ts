@@ -9,6 +9,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
+  AgentAccessService,
   AgentConnectionService,
   AgentTenantTransactionRunner,
   PgTenantTransactionRunner,
@@ -131,6 +132,7 @@ describePostgres("the read tools, end to end", () => {
   const runner = new PgTenantTransactionRunner(pool);
   const connections = new AgentConnectionService({ runner, pepper });
   const agentRunner = new AgentTenantTransactionRunner({ pool, pepper });
+  const access = new AgentAccessService({ runner, agentRunner, connections });
   const signed: string[] = [];
   const tools = new ReadTools({
     runner: agentRunner,
@@ -138,13 +140,14 @@ describePostgres("the read tools, end to end", () => {
     pictures: { sign: async (key, seconds) => { signed.push(key); return `https://signed.test/${key}?expires=${seconds}`; } },
   });
 
-  async function connect(permissions: string[]) {
+  async function open(permissions: string[]) {
     const delivery = await connections.create(adminSession, {
       setupSubmissionId: randomUUID(), agentName: "Read agent", environmentId: ids.world, permissions,
       credentialExpiresAt: new Date(Date.now() + 3600_000),
     });
-    return delivery.credential!.consume();
+    return { connectionId: delivery.connection.connectionId, credential: delivery.credential!.consume() };
   }
+  const connect = async (permissions: string[]) => (await open(permissions)).credential;
   const read = (credential: string, args: ReadToolArguments) => tools.run({ credential, args });
   const all = (credential: string, cursor: string | null = null) => read(credential, { tool: "read_events_since", cursor, limit: 500 });
 
@@ -258,5 +261,56 @@ describePostgres("the read tools, end to end", () => {
     expect(await all(credential)).toEqual({ outcome: "unauthenticated" });
     await expect(pool.query("SELECT * FROM app.agent_read_events(0, 10)")).rejects.toThrow(/only an authorized agent connection/u);
     await pool.query(`UPDATE app.agent_connection SET state = 'active' WHERE organization_id = $1`, [ids.organization]);
+  });
+
+  it("introspection reports granted read permissions like setup ones: granted, with their availability", async () => {
+    // The manifest lists the Granted Permission Set (Agent World Permissions 4.7-4.8), in catalog order.
+    const result = await access.introspect({ credential: await connect(["see_pictures", "inspect_registry", "read_channel"]) });
+    if (result.outcome !== "ok") throw new Error(`expected ok, got ${result.outcome}`);
+    expect(result.value.permissions).toEqual([
+      { id: "inspect_registry", grant: "granted", availability: "unavailable" },
+      { id: "read_channel", grant: "granted", availability: "implemented" },
+      { id: "see_pictures", grant: "granted", availability: "implemented" },
+    ]);
+    expect(result.value.approvalsGranted).toBe(false);
+
+    const readsOnly = await access.introspect({ credential: await connect(["read_channel", "read_diagnostics", "see_pictures"]) });
+    if (readsOnly.outcome !== "ok") throw new Error("expected ok");
+    expect(readsOnly.value.permissions.map((permission) => [permission.id, permission.availability])).toEqual([
+      ["read_channel", "implemented"], ["read_diagnostics", "implemented"], ["see_pictures", "implemented"],
+    ]);
+  });
+
+  it("a read-only connection end to end: Channel only, pictures with see_pictures, nothing once revoked", async () => {
+    // Grants are fixed when a connection is made, so seeing pictures takes a connection that also holds see_pictures.
+    const channelOnly = await open(["read_channel"]);
+    for (const args of [
+      { tool: "read_turn_facts", entryId: ids.recorded }, { tool: "read_health", observationsPerDevice: 1 },
+      { tool: "read_spend", fromDate: null, toDate: null },
+    ] as const) {
+      expect(await read(channelOnly.credential, args)).toEqual({ outcome: "denied", category: "permission_denied" });
+    }
+    const plain = await all(channelOnly.credential);
+    if (plain.outcome !== "ok") throw new Error("expected ok");
+    expect([...new Set((plain.value.events as Events).map((event) => event.type))]).toEqual(["channel_entry"]);
+    expect((plain.value.events as Events).every((event) => event.pictureUrls === undefined)).toBe(true);
+
+    const withPictures = await open(["read_channel", "see_pictures"]);
+    const pictured = await all(withPictures.credential);
+    if (pictured.outcome !== "ok") throw new Error("expected ok");
+    expect([...new Set((pictured.value.events as Events).map((event) => event.type))]).toEqual(["channel_entry"]);
+    expect((pictured.value.events as Events).filter((event) => event.pictureUrls !== undefined).map((event) => event.text))
+      .toEqual(["02:14. Movement."]);
+
+    for (const connection of [channelOnly, withPictures]) {
+      await connections.revoke(adminSession, { connectionId: connection.connectionId, environmentId: ids.world });
+      for (const args of [
+        { tool: "read_events_since", cursor: null, limit: 10 }, { tool: "read_turn_facts", entryId: ids.recorded },
+        { tool: "read_health", observationsPerDevice: 1 }, { tool: "read_spend", fromDate: null, toDate: null },
+      ] as const) {
+        expect(await read(connection.credential, args)).toEqual({ outcome: "unauthenticated" });
+      }
+      expect(await access.introspect({ credential: connection.credential })).toEqual({ outcome: "unauthenticated" });
+    }
   });
 });
