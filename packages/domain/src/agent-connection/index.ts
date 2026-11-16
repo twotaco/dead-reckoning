@@ -7,9 +7,13 @@
  * - `agent_client` is a distinct principal discriminant; it cannot be substituted for
  *   interactive_user, background_agent, or environment_gateway.
  * - Each Agent Connection is scoped to exactly one World (environmentId).
- * - SetupPermission is a closed six-value union; no wildcard or aggregate values exist.
- * - The operation registry is separate from grants; availability is not implied by a grant.
- * - All six setup operations are Unavailable in this story.
+ * - SetupPermission is a closed nine-value union: six setup permissions plus three read
+ *   permissions (read_channel, read_diagnostics, see_pictures). No wildcard or aggregate
+ *   values exist.
+ * - The setup operation registry (OPERATION_REGISTRY) covers only the six setup permissions.
+ *   The read operation registry (READ_OPERATION_REGISTRY) covers the five read operations.
+ *   see_pictures is a gate permission with no corresponding operation.
+ * - All six setup operations and all five read operations are Unavailable in this story.
  * - Connection Introspection is NOT a SetupPermission; it is built-in.
  * - Fail-closed parsing: unknown values are denied, never accepted as a fallback.
  */
@@ -57,8 +61,9 @@ export const CONNECTION_STATES: readonly ConnectionState[] = [
 // ---------------------------------------------------------------------------
 
 /**
- * The closed six-value permission catalog.
- * Requirements: 1.3, 3.5, 3.11, 3.12 — exactly six values, no wildcard, no aggregate.
+ * The closed nine-value permission catalog.
+ * Six setup permissions plus three read permissions.
+ * Requirements: 1.3, 3.5, 3.11, 3.12 — exactly nine values, no wildcard, no aggregate.
  */
 export type SetupPermission =
   | "inspect_world_setup"
@@ -66,7 +71,10 @@ export type SetupPermission =
   | "draft_device_model"
   | "draft_device_setup"
   | "draft_mate_onboarding"
-  | "request_device_check";
+  | "request_device_check"
+  | "read_channel"
+  | "read_diagnostics"
+  | "see_pictures";
 
 /**
  * The immutable ordered catalog array. Used for startup catalog drift checks.
@@ -79,6 +87,19 @@ export const SETUP_PERMISSION_CATALOG: readonly SetupPermission[] = Object.freez
   "draft_device_setup",
   "draft_mate_onboarding",
   "request_device_check",
+  "read_channel",
+  "read_diagnostics",
+  "see_pictures",
+] as const);
+
+/**
+ * The three read-only permissions that extend the catalog.
+ * These have no entries in OPERATION_REGISTRY; see_pictures has no operation at all.
+ */
+export const READ_PERMISSIONS: readonly SetupPermission[] = Object.freeze([
+  "read_channel",
+  "read_diagnostics",
+  "see_pictures",
 ] as const);
 
 /** Type-guard: return true only for known catalog values. */
@@ -118,7 +139,8 @@ export type AgentOperationDefinition = Readonly<{
 }>;
 
 /**
- * The immutable operation registry. This story registers no Implemented setup operation.
+ * The immutable setup operation registry. Covers only the six setup permissions;
+ * read permissions (read_channel, read_diagnostics, see_pictures) are absent.
  * Requirements: 3.4 — all six setup operations are Unavailable.
  */
 export const OPERATION_REGISTRY: ReadonlyMap<SetupPermission, AgentOperationDefinition> =
@@ -188,6 +210,47 @@ export const OPERATION_REGISTRY: ReadonlyMap<SetupPermission, AgentOperationDefi
         availability: "unavailable",
         projectSafeResponse: () => { throw new Error("request_device_check is not implemented in this story"); },
       },
+    ],
+  ]);
+
+// ---------------------------------------------------------------------------
+// Read operation registry (five MCP tool operations, all Unavailable)
+// ---------------------------------------------------------------------------
+
+/** Definition of one read-only Agent Operation in the read registry. */
+export type ReadOperationDefinition = Readonly<{
+  operation: string;
+  /** The read permission that gates this operation. */
+  requiredPermission: SetupPermission;
+  availability: PermissionAvailability;
+}>;
+
+/**
+ * The five read operations registered as Unavailable. They become Implemented
+ * when their tool handlers are registered in task group 3.
+ * see_pictures is not an operation; it is a gate applied within other operations.
+ */
+export const READ_OPERATION_REGISTRY: ReadonlyMap<string, ReadOperationDefinition> =
+  new Map<string, ReadOperationDefinition>([
+    [
+      "read_channel_events",
+      { operation: "read_channel_events", requiredPermission: "read_channel", availability: "unavailable" },
+    ],
+    [
+      "read_diagnostics_events",
+      { operation: "read_diagnostics_events", requiredPermission: "read_diagnostics", availability: "unavailable" },
+    ],
+    [
+      "read_diagnostics_facts",
+      { operation: "read_diagnostics_facts", requiredPermission: "read_diagnostics", availability: "unavailable" },
+    ],
+    [
+      "read_diagnostics_health",
+      { operation: "read_diagnostics_health", requiredPermission: "read_diagnostics", availability: "unavailable" },
+    ],
+    [
+      "read_diagnostics_spend",
+      { operation: "read_diagnostics_spend", requiredPermission: "read_diagnostics", availability: "unavailable" },
     ],
   ]);
 
@@ -351,27 +414,37 @@ export function assertCatalogNoDrift(
 }
 
 /**
- * Verifies the OPERATION_REGISTRY covers exactly the SETUP_PERMISSION_CATALOG
- * and that every registered operation is Unavailable in this story.
+ * Verifies OPERATION_REGISTRY covers exactly the six setup permissions, and
+ * READ_OPERATION_REGISTRY has exactly the five read operations, all Unavailable.
+ * The three read permissions (read_channel, read_diagnostics, see_pictures) must
+ * NOT appear in OPERATION_REGISTRY; see_pictures has no operation at all.
  *
  * Throws on any mismatch — called once at startup.
  * Requirements: 3.4, 8.16, 8.21
  */
 export function assertOperationRegistryInvariant(): void {
-  // Every catalog permission must have exactly one registry entry.
-  for (const permission of SETUP_PERMISSION_CATALOG) {
-    if (!OPERATION_REGISTRY.has(permission)) {
-      throw new Error(
-        `Operation registry invariant violated: no entry for catalog permission "${permission}".`,
-      );
-    }
-  }
+  const readPermissionSet = new Set<string>(READ_PERMISSIONS);
 
-  // No entry outside the catalog.
+  // Every OPERATION_REGISTRY key must be in the catalog but NOT a read permission.
   for (const key of OPERATION_REGISTRY.keys()) {
     if (!isSetupPermission(key)) {
       throw new Error(
         `Operation registry invariant violated: registry key "${key}" is not in the closed catalog.`,
+      );
+    }
+    if (readPermissionSet.has(key)) {
+      throw new Error(
+        `Operation registry invariant violated: read permission "${key}" must not be in OPERATION_REGISTRY.`,
+      );
+    }
+  }
+
+  // Every non-read catalog permission must have exactly one registry entry.
+  for (const permission of SETUP_PERMISSION_CATALOG) {
+    if (readPermissionSet.has(permission)) continue;
+    if (!OPERATION_REGISTRY.has(permission)) {
+      throw new Error(
+        `Operation registry invariant violated: no entry for setup permission "${permission}".`,
       );
     }
   }
@@ -385,10 +458,39 @@ export function assertOperationRegistryInvariant(): void {
     }
   }
 
-  // Connection Introspection must NOT be in the registry.
+  // READ_OPERATION_REGISTRY must have exactly five entries, all Unavailable.
+  if (READ_OPERATION_REGISTRY.size !== 5) {
+    throw new Error(
+      `Operation registry invariant violated: READ_OPERATION_REGISTRY has ${READ_OPERATION_REGISTRY.size} entries; expected 5.`,
+    );
+  }
+  for (const [operation, def] of READ_OPERATION_REGISTRY.entries()) {
+    if (def.availability !== "unavailable") {
+      throw new Error(
+        `Operation registry invariant violated: read operation "${operation}" is "${def.availability}" but must be "unavailable" in this story.`,
+      );
+    }
+    if (!isSetupPermission(def.requiredPermission)) {
+      throw new Error(
+        `Operation registry invariant violated: read operation "${operation}" requiredPermission "${def.requiredPermission}" is not in the catalog.`,
+      );
+    }
+    if (!readPermissionSet.has(def.requiredPermission)) {
+      throw new Error(
+        `Operation registry invariant violated: read operation "${operation}" requiredPermission "${def.requiredPermission}" is not a read permission.`,
+      );
+    }
+  }
+
+  // Connection Introspection must NOT be in either registry.
   if ((OPERATION_REGISTRY as Map<string, unknown>).has(CONNECTION_INTROSPECTION_OPERATION)) {
     throw new Error(
       `Operation registry invariant violated: Connection Introspection ("${CONNECTION_INTROSPECTION_OPERATION}") must not be a SetupPermission.`,
+    );
+  }
+  if (READ_OPERATION_REGISTRY.has(CONNECTION_INTROSPECTION_OPERATION)) {
+    throw new Error(
+      `Operation registry invariant violated: Connection Introspection ("${CONNECTION_INTROSPECTION_OPERATION}") must not be in READ_OPERATION_REGISTRY.`,
     );
   }
 }

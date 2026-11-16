@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import {
-  AgentAccess, clientConfiguration, ConfirmationSummary, ConnectionCard, CredentialPanel, localInputValue, SETUP_PERMISSIONS,
+  AgentAccess, clientConfiguration, ConfirmationSummary, ConnectionCard, CredentialPanel, localInputValue, READ_PERMISSIONS, SETUP_PERMISSIONS,
   type ConnectionEntry,
 } from "./AgentAccess.js";
 import source from "./AgentAccess.tsx?raw";
@@ -53,13 +53,16 @@ const delivered = {
 describe("Agent access setup form", () => {
   const html = renderToStaticMarkup(<AgentAccess environmentId="w1" />);
 
-  it("shows the name field, one World, six unchecked permissions, bounded expiry and the revocation notice", () => {
+  it("shows the name field, one World, nine unchecked permissions, bounded expiry and the revocation notice", () => {
     expect(html).toContain('id="agent-name"');
     expect(html).toContain("This world only");
     for (const permission of SETUP_PERMISSIONS) {
       expect(html.match(new RegExp(`id="permission-${permission}"`, "gu"))).toHaveLength(1);
     }
-    expect(html.match(/type="checkbox"/gu)).toHaveLength(6);
+    for (const { id } of READ_PERMISSIONS) {
+      expect(html.match(new RegExp(`id="permission-${id}"`, "gu"))).toHaveLength(1);
+    }
+    expect(html.match(/type="checkbox"/gu)).toHaveLength(9);
     expect(html).not.toContain("checked");
     expect(html).toContain('type="datetime-local"');
     expect(html).toMatch(/min="[^"]+"/u);
@@ -67,6 +70,14 @@ describe("Agent access setup form", () => {
     expect(html).toContain("From 1 minute to 30 days");
     expect(html).toContain("revoke an active connection");
     expect(html).toContain("Permissions are not approvals");
+  });
+
+  it("shows setup and read permission sections", () => {
+    expect(html).toContain("Setup permissions");
+    expect(html).toContain("Read permissions");
+    expect(html).toContain("read_channel");
+    expect(html).toContain("read_diagnostics");
+    expect(html).toContain("see_pictures");
   });
 
   it("labels every control", () => {

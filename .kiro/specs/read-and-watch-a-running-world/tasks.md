@@ -9,19 +9,19 @@ The plan preserves the accepted transport and authorization decisions: stateless
 ## Tasks
 
 - [ ] 1. Extend the permission catalog to nine items
-  - [ ] 1.1 Extend domain types and startup checks
+  - [x] 1.1 Extend domain types and startup checks
     - Add `read_channel`, `read_diagnostics`, and `see_pictures` to the `SetupPermission` union type in `packages/domain`.
     - Register five new operations (`read_channel_events`, `read_diagnostics_events`, `read_diagnostics_facts`, `read_diagnostics_health`, `read_diagnostics_spend`) as `Unavailable`; they become `Implemented` when their tool handlers are registered in task 3.
     - Update the startup catalog drift check to expect exactly nine permission identifiers and five new operations (one per new registered operation).
     - _Requirements: 1.2, 1.5, 1.6_
 
-  - [ ] 1.2 Update contract tests for the nine-item catalog
+  - [x] 1.2 Update contract tests for the nine-item catalog
     - Update the contract test that asserts the six-item catalog to assert the nine-item catalog.
     - Add assertions that `read_channel`, `read_diagnostics`, and `see_pictures` are present, non-duplicated, and carry no setup authority.
     - Verify that drift detection fails on eight-item or ten-item catalogs.
     - _Requirements: 1.2, 1.3, 1.6_
 
-  - [ ] 1.3 Update the connection setup form
+  - [x] 1.3 Update the connection setup form
     - Add a "Read permissions" section to the Agent Connection setup form in the Animates Web Application, below the existing "Setup permissions" section.
     - Render `read_channel`, `read_diagnostics`, and `see_pictures` as unselected checkboxes with labels describing their purpose.
     - Confirm the new permissions appear in the Final Confirmation Summary and in the Access Manifest.
