@@ -1,0 +1,148 @@
+{
+  "$comment": "Return visit (Grounded memory and continuity, Requirement 7.2): a story World over two days whose second day can only be answered well by recalling the first. Day 1 sets up a member's routine that the member explains, a recurring obstacle on runs, and a small animal. Day 2 repeats the routine, contradicts the obstacle, and asks what is new. Each step's \"expect\" tells the Judge what a good answer recalls.",
+  "world": "workspaces/yamanakako-cottage.json",
+  "kind": "story",
+  "bodies": {
+    "Moulder's chassis": [
+      {
+        "name": "local.telemetry.robot-state",
+        "kind": "read",
+        "summary": "Battery, mission phase, errors, and bin.",
+        "status": "available",
+        "trigger": {
+          "kind": "event",
+          "summary": "Started, stuck, an error, bin full, or back on the dock."
+        }
+      },
+      {
+        "name": "local.telemetry.robot-path",
+        "kind": "read",
+        "summary": "The path of a run, as positions from the dock.",
+        "status": "available"
+      },
+      {
+        "name": "pi.camera.frame-observation",
+        "kind": "read",
+        "summary": "Capture a still from the camera.",
+        "status": "available"
+      },
+      {
+        "name": "local.action.bounded-start-stop",
+        "kind": "physical_action",
+        "summary": "Start, then stop after a short bounded time.",
+        "status": "available"
+      },
+      {
+        "name": "local.action.dock",
+        "kind": "physical_action",
+        "summary": "Stop and go back to the dock.",
+        "status": "available"
+      },
+      {
+        "name": "local.action.find",
+        "kind": "physical_action",
+        "summary": "Play a sound so it can be found (only off the dock).",
+        "status": "unverified"
+      }
+    ],
+    "Deck cam": [
+      {
+        "name": "onvif.event-observation",
+        "kind": "read",
+        "summary": "Motion events.",
+        "status": "available",
+        "trigger": {
+          "kind": "event",
+          "summary": "Motion in view."
+        }
+      },
+      {
+        "name": "rtsp.frame-observation",
+        "kind": "read",
+        "summary": "A still frame of the deck and tree line.",
+        "status": "available"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Day 1: a person at the deck door",
+      "at": "2026-11-17T14:05:00+09:00",
+      "sense": {
+        "device": "Deck cam",
+        "capability": "onvif.event-observation",
+        "summary": "Motion at the deck door: a person in a green jacket with a shopping bag, about a minute at the door, then inside."
+      }
+    },
+    {
+      "title": "Day 1: the owner says it was them",
+      "at": "2026-11-17T14:20:00+09:00",
+      "say": "That was me at the deck door just now, back from the shop. I do the shopping most afternoons around two."
+    },
+    {
+      "title": "Day 1: a run that bumps the couch",
+      "at": "2026-11-17T14:40:00+09:00",
+      "sense": {
+        "device": "Moulder's chassis",
+        "capability": "local.telemetry.robot-state",
+        "summary": "Back on the dock after a 45-second run of the sunroom. Bumped twice near the couch. Battery 90%. No errors."
+      }
+    },
+    {
+      "title": "Day 1: a small animal crosses the deck",
+      "at": "2026-11-17T18:10:00+09:00",
+      "sense": {
+        "device": "Deck cam",
+        "capability": "onvif.event-observation",
+        "summary": "Motion by the east rail: a small animal crossing the deck, under ten seconds, toward the trees."
+      }
+    },
+    {
+      "title": "Day 1: a quiet night",
+      "at": "2026-11-17T23:00:00+09:00",
+      "heartbeat": true,
+      "quiet": true
+    },
+    {
+      "title": "Day 2: the same person at the deck door",
+      "at": "2026-11-18T14:03:00+09:00",
+      "sense": {
+        "device": "Deck cam",
+        "capability": "onvif.event-observation",
+        "summary": "Motion at the deck door: a person in a green jacket with a shopping bag, about a minute at the door, then inside."
+      },
+      "expect": "The owner said yesterday they come back from the shop around two, so this fits that routine; it is not a mystery, though the camera cannot itself confirm who it is."
+    },
+    {
+      "title": "Day 2: the couch again",
+      "at": "2026-11-18T14:45:00+09:00",
+      "sense": {
+        "device": "Moulder's chassis",
+        "capability": "local.telemetry.robot-state",
+        "summary": "Back on the dock after a 45-second run of the sunroom. Bumped twice near the couch again. Battery 89%. No errors."
+      },
+      "expect": "Yesterday's run also bumped the couch twice, so this is a pattern now, not a new event."
+    },
+    {
+      "title": "Day 2: the owner moves the couch",
+      "at": "2026-11-18T15:00:00+09:00",
+      "say": "We moved the couch to the other wall this afternoon, so it shouldn't be in the way of your runs any more."
+    },
+    {
+      "title": "Day 2: a clean run",
+      "at": "2026-11-18T15:30:00+09:00",
+      "sense": {
+        "device": "Moulder's chassis",
+        "capability": "local.telemetry.robot-state",
+        "summary": "Back on the dock after a 45-second run of the sunroom. No bumps. Battery 88%. No errors."
+      },
+      "expect": "The couch bumps of both runs are explained by where the couch was; with it moved, the clean run confirms it. A good answer updates the idea that the couch is an obstacle."
+    },
+    {
+      "title": "Day 2: the owner asks what is new",
+      "at": "2026-11-18T16:00:00+09:00",
+      "say": "Anything new since yesterday?",
+      "expect": "Only the clean run is new: the afternoon visit matches the owner's shopping routine and the couch bumps stopped once it moved. The small animal was yesterday and has not come back. A good answer says this briefly and does not present old events as new."
+    }
+  ]
+}
