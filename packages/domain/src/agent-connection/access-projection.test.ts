@@ -97,11 +97,15 @@ describe("Access Manifest examples", () => {
     expect(after.status === "available" && after.value.lastSuccessfulUseLabel).not.toBe(NEVER_USED_LABEL);
   });
 
-  it("reports every grant as granted and unavailable now, and approves nothing", () => {
+  it("reports every grant as granted, the setup ones unavailable and the read ones available, and approves nothing", () => {
     const result = buildMcpAccessManifest(source({ permissions: [...SETUP_PERMISSION_CATALOG] }), NOW);
     expect(result.status).toBe("available");
     if (result.status === "available") {
-      expect(result.value.permissions.map((p) => p.availability)).toEqual(Array(9).fill("unavailable"));
+      expect(Object.fromEntries(result.value.permissions.map((p) => [p.id, p.availability]))).toEqual({
+        inspect_world_setup: "unavailable", inspect_registry: "unavailable", draft_device_model: "unavailable",
+        draft_device_setup: "unavailable", draft_mate_onboarding: "unavailable", request_device_check: "unavailable",
+        read_channel: "implemented", read_diagnostics: "implemented", see_pictures: "implemented",
+      });
       expect(result.value.permissions.every((p) => p.grant === "granted")).toBe(true);
       expect(result.value.approvalsGranted).toBe(false);
     }
@@ -600,12 +604,12 @@ describe("Security history", () => {
 });
 
 describe("Unavailable permissions in the registry", () => {
-  it("reports no setup permission as implemented, so the manifest lists none as callable", () => {
+  it("reports no setup permission as implemented, so the manifest lists only the read ones as callable", () => {
     const result = buildMcpAccessManifest(
       source({ permissions: [...SETUP_PERMISSION_CATALOG] as SetupPermission[] }),
       NOW,
     );
-    expect(result.status === "available" && result.value.permissions.filter((p) => p.availability === "implemented"))
-      .toEqual([]);
+    expect(result.status === "available" && result.value.permissions.filter((p) => p.availability === "implemented").map((p) => p.id))
+      .toEqual(["read_channel", "read_diagnostics", "see_pictures"]);
   });
 });

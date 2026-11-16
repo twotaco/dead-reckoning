@@ -1,0 +1,83 @@
+import type { RepositoryTransactionClient } from "./repositories.js";
+
+/**
+ * What the Animates MCP read tools read, inside an Agent transaction the runner
+ * has already authorized. Each method calls one database function that checks
+ * the Agent Client, its operation and its current grants itself, and takes the
+ * World from the transaction, never from an argument.
+ */
+
+/** One event in a World's stream, oldest first. Detail fields depend on the kind. */
+export type WorldEventRow = Readonly<{
+  kind: "channel_entry" | "observation" | "check_result" | "gateway_status";
+  seq: number;
+  at: Date;
+  detail: Readonly<Record<string, unknown>>;
+}>;
+
+export type SpendRow = Readonly<{
+  day: string;
+  actorKind: "mate" | "director";
+  mateId: string | null;
+  mate: string | null;
+  model: string;
+  calls: number;
+  failedCalls: number;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  elapsedMs: number;
+}>;
+
+export interface AgentReadRepository {
+  /** Events after a position, at most max, as the connection's grants allow. */
+  events(afterSeq: number, max: number): Promise<readonly WorldEventRow[]>;
+  /** What a Mate was shown for one of its Channel messages; null when it isn't one in this World. */
+  turnFacts(entryId: string): Promise<Readonly<Record<string, unknown>> | null>;
+  /** Each device's capabilities and recent observations, and each Gateway's contact. */
+  health(observationsPerDevice: number): Promise<Readonly<{ devices: readonly Record<string, unknown>[]; gateways: readonly Record<string, unknown>[] }>>;
+  /** Model usage per UTC day, actor and model, between two days inclusive. */
+  spend(fromDay: string, toDay: string): Promise<readonly SpendRow[]>;
+}
+
+const nullableNumber = (value: unknown): number | null => (value === null || value === undefined ? null : Number(value));
+
+export class PgAgentReadRepository implements AgentReadRepository {
+  constructor(private readonly client: RepositoryTransactionClient) {}
+
+  async events(afterSeq: number, max: number): Promise<readonly WorldEventRow[]> {
+    const result = await this.client.query<{ kind: WorldEventRow["kind"]; seq: string; at: Date; detail: Record<string, unknown> }>(
+      "SELECT kind, seq, at, detail FROM app.agent_read_events($1, $2)", [afterSeq, max]);
+    return result.rows.map((row) => Object.freeze({ kind: row.kind, seq: Number(row.seq), at: row.at, detail: row.detail }));
+  }
+
+  async turnFacts(entryId: string): Promise<Readonly<Record<string, unknown>> | null> {
+    const result = await this.client.query<{ facts: Record<string, unknown> | null }>(
+      "SELECT app.agent_read_turn_facts($1) AS facts", [entryId]);
+    return result.rows[0]?.facts ?? null;
+  }
+
+  async health(observationsPerDevice: number) {
+    const result = await this.client.query<{ health: { devices: Record<string, unknown>[]; gateways: Record<string, unknown>[] } }>(
+      "SELECT app.agent_read_health($1) AS health", [observationsPerDevice]);
+    const health = result.rows[0]?.health;
+    return { devices: health?.devices ?? [], gateways: health?.gateways ?? [] };
+  }
+
+  async spend(fromDay: string, toDay: string): Promise<readonly SpendRow[]> {
+    const result = await this.client.query<Record<string, unknown>>(
+      "SELECT to_char(day, 'YYYY-MM-DD') AS day, actor_kind, mate_id, mate, model, calls, failed_calls, input_tokens, output_tokens, elapsed_ms FROM app.agent_read_spend($1::date, $2::date)",
+      [fromDay, toDay]);
+    return result.rows.map((row) => Object.freeze({
+      day: String(row.day),
+      actorKind: row.actor_kind as SpendRow["actorKind"],
+      mateId: (row.mate_id as string | null) ?? null,
+      mate: (row.mate as string | null) ?? null,
+      model: String(row.model),
+      calls: Number(row.calls),
+      failedCalls: Number(row.failed_calls),
+      inputTokens: nullableNumber(row.input_tokens),
+      outputTokens: nullableNumber(row.output_tokens),
+      elapsedMs: Number(row.elapsed_ms),
+    }));
+  }
+}

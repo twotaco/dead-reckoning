@@ -4,6 +4,7 @@ import {
   CONNECTION_INTROSPECTION_OPERATION,
   OPERATION_REGISTRY,
   parseSetupPermission,
+  READ_OPERATION_REGISTRY,
   type SetupPermission,
 } from "@dead-reckoning/domain";
 
@@ -42,8 +43,12 @@ import {
 /** What the runner needs to know about one registered Agent Operation. */
 export type AgentOperationRule = Readonly<{
   operation: string;
-  /** Null only for Connection Introspection, which needs no setup permission. */
-  requiredPermission: SetupPermission | null;
+  /**
+   * Null only for Connection Introspection, which needs no permission. A list
+   * means any one of them: the operation runs when at least one is granted, and
+   * reads only what the granted ones allow.
+   */
+  requiredPermission: SetupPermission | readonly SetupPermission[] | null;
   minimumOwnerRole: OrganizationRole;
   availability: "implemented" | "unavailable";
 }>;
@@ -54,6 +59,11 @@ export type AgentOperationRule = Readonly<{
  * only callable operation. Introspection follows the web manifest rule: the
  * owner needs a current active Membership and no particular role.
  */
+/** The operation the read_events_since tool runs as, made of the two event operations. */
+export const READ_EVENTS_SINCE_OPERATION = "read_events_since";
+const READ_EVENTS_CHANNEL_OPERATION = "read_channel_events";
+const READ_EVENTS_DIAGNOSTICS_OPERATION = "read_diagnostics_events";
+
 export function defaultAgentOperationRules(): ReadonlyMap<string, AgentOperationRule> {
   const rules = new Map<string, AgentOperationRule>();
   for (const [permission, definition] of OPERATION_REGISTRY) {
@@ -64,6 +74,26 @@ export function defaultAgentOperationRules(): ReadonlyMap<string, AgentOperation
       availability: definition.availability,
     }));
   }
+  for (const definition of READ_OPERATION_REGISTRY.values()) {
+    rules.set(definition.operation, Object.freeze({
+      operation: definition.operation,
+      requiredPermission: definition.requiredPermission,
+      minimumOwnerRole: definition.minimumOwnerRole,
+      availability: definition.availability,
+    }));
+  }
+  // The catch-up tool reads Channel events, diagnostic events, or both, as the
+  // grants allow; any member may run it, and the database narrows what it returns.
+  const channelEvents = READ_OPERATION_REGISTRY.get(READ_EVENTS_CHANNEL_OPERATION);
+  const diagnosticEvents = READ_OPERATION_REGISTRY.get(READ_EVENTS_DIAGNOSTICS_OPERATION);
+  rules.set(READ_EVENTS_SINCE_OPERATION, Object.freeze({
+    operation: READ_EVENTS_SINCE_OPERATION,
+    requiredPermission: Object.freeze(["read_channel", "read_diagnostics"] as const),
+    minimumOwnerRole: "observer",
+    availability: channelEvents?.availability === "implemented" || diagnosticEvents?.availability === "implemented"
+      ? "implemented"
+      : "unavailable",
+  }));
   rules.set(CONNECTION_INTROSPECTION_OPERATION, Object.freeze({
     operation: CONNECTION_INTROSPECTION_OPERATION,
     requiredPermission: null,
@@ -141,7 +171,13 @@ export type EffectiveAgentAuthorization = Readonly<{
   organizationId: string;
   environmentId: string;
   operation: string;
-  requiredPermission: SetupPermission | null;
+  requiredPermission: SetupPermission | readonly SetupPermission[] | null;
+  /** The permissions the connection held at the Authorization_Linearization_Point. */
+  grantedPermissions: readonly SetupPermission[];
+  /** When the presented credential stops working; nothing handed out may outlive it. */
+  credentialExpiresAt: Date;
+  /** The owner's Organization Role at the Authorization_Linearization_Point. */
+  ownerRole: OrganizationRole;
 }>;
 
 export type AgentDecision =
@@ -217,10 +253,14 @@ export function evaluateAgentAuthorization(input: AgentDecisionInput): AgentDeci
     return deny("owner_authority_denied");
   }
 
-  if (
-    rule.requiredPermission !== null
-    && !snapshot.permissions.some((value) => parseSetupPermission(value) === rule.requiredPermission)
-  ) {
+  const granted = snapshot.permissions.flatMap((value) => {
+    const permission = parseSetupPermission(value);
+    return permission === null ? [] : [permission];
+  });
+  const needed = rule.requiredPermission === null
+    ? null
+    : typeof rule.requiredPermission === "string" ? [rule.requiredPermission] : rule.requiredPermission;
+  if (needed !== null && !needed.some((permission) => granted.includes(permission))) {
     return deny("permission_denied");
   }
 
@@ -237,6 +277,9 @@ export function evaluateAgentAuthorization(input: AgentDecisionInput): AgentDeci
       environmentId: snapshot.environmentId,
       operation: rule.operation,
       requiredPermission: rule.requiredPermission,
+      grantedPermissions: Object.freeze(granted),
+      credentialExpiresAt: snapshot.credentialExpiresAt,
+      ownerRole: snapshot.ownerRole as OrganizationRole,
     }),
   });
 }

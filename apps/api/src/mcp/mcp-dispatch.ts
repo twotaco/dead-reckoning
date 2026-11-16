@@ -9,11 +9,13 @@
  * and disposes both in `finally`. Nothing is kept between requests: no server,
  * transport, session, request-ID map or negotiated-version map.
  *
- * Connection Introspection is the only tool. It is advertised as
- * `animates_access_manifest`, takes no arguments, and returns the manifest the
- * runner already built inside the authorizing transaction. There is no second
- * authorization path: every message that reaches the SDK first passed
- * `AgentTenantTransactionRunner` through `AgentAccessService.introspect`.
+ * Connection Introspection is advertised as `animates_access_manifest`, takes
+ * no arguments, and returns the manifest the runner already built inside the
+ * authorizing transaction. When read tools are configured, the four read tools
+ * (read_events_since, read_turn_facts, read_health, read_spend) are listed
+ * too; a call to one is authorized by the same runner under that tool's own
+ * operation instead of introspection. There is no other authorization path:
+ * every message that reaches the SDK first passed `AgentTenantTransactionRunner`.
  */
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -25,7 +27,6 @@ import {
   ListToolsRequestSchema,
   type JSONRPCMessage,
 } from "@modelcontextprotocol/sdk/types.js";
-import type { AccessManifest } from "@dead-reckoning/domain";
 import type { AgentDenialCategory } from "@dead-reckoning/postgres";
 
 import {
@@ -34,7 +35,16 @@ import {
   type FixedResponse,
   type ResponseGate,
 } from "./agent-denial.js";
+import type { AccessManifest } from "@dead-reckoning/domain";
 import { parseBearerCredential } from "./authorization-header.js";
+import {
+  READ_TOOLS,
+  isReadToolName,
+  parseReadToolArguments,
+  type ReadToolArguments,
+  type ReadToolRequest,
+  type ReadToolResult,
+} from "./read-tools.js";
 import {
   MCP_MAX_JSON_DEPTH,
   MCP_MAX_METHOD_NAME_LENGTH,
@@ -90,6 +100,8 @@ export type McpDispatchOptions = Readonly<{
   /** Monotonic milliseconds. */
   now: () => number;
   access: McpAgentAccess;
+  /** The read tools; absent means only the Access Manifest tool exists. */
+  reads?: Readonly<{ run(request: ReadToolRequest): Promise<ReadToolResult> }>;
   observer?: McpLifecycleObserver;
 }>;
 
@@ -214,6 +226,8 @@ type ValidMessage = Readonly<{
   method: "initialize" | "ping" | "tools/list" | "tools/call" | "notifications/initialized";
   id: string | number | undefined;
   message: Record<string, unknown>;
+  /** Set for a call to a read tool: its checked arguments. */
+  read?: ReadToolArguments;
 }>;
 
 const REQUEST_METHODS = new Set(["initialize", "ping", "tools/list", "tools/call"]);
@@ -224,7 +238,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
-function validateMessage(body: unknown): ValidMessage | McpDispatchOutput {
+function validateMessage(body: unknown, readsOffered: boolean): ValidMessage | McpDispatchOutput {
   if (body === INVALID_JSON_BODY) return rpcFailure(400, null, -32700, "Parse error");
   // A batch, a primitive or a client-sent response is not one JSON-RPC message we accept.
   if (!isPlainRecord(body) || body.jsonrpc !== "2.0" || typeof body.method !== "string") {
@@ -252,13 +266,19 @@ function validateMessage(body: unknown): ValidMessage | McpDispatchOutput {
   if (method === "initialize" && !InitializeRequestSchema.safeParse(body).success) {
     return rpcFailure(200, id, -32602, "Invalid params");
   }
+  let read: ReadToolArguments | undefined;
   if (method === "tools/call") {
     const params = body.params;
-    if (
-      !isPlainRecord(params)
-      || typeof params.name !== "string"
-      || params.name.length > MCP_MAX_TOOL_NAME_LENGTH
-      || params.name !== ACCESS_MANIFEST_TOOL_NAME
+    if (!isPlainRecord(params) || typeof params.name !== "string" || params.name.length > MCP_MAX_TOOL_NAME_LENGTH) {
+      return rpcFailure(200, id, -32602, "Invalid params");
+    }
+    if (readsOffered && isReadToolName(params.name)) {
+      if (params.arguments !== undefined && !isPlainRecord(params.arguments)) return rpcFailure(200, id, -32602, "Invalid params");
+      const parsed = parseReadToolArguments(params.name, params.arguments);
+      if (parsed === null) return rpcFailure(200, id, -32602, "Invalid params");
+      read = parsed;
+    } else if (
+      params.name !== ACCESS_MANIFEST_TOOL_NAME
       || (params.arguments !== undefined
         && !(isPlainRecord(params.arguments) && Object.keys(params.arguments).length === 0))
     ) {
@@ -270,6 +290,7 @@ function validateMessage(body: unknown): ValidMessage | McpDispatchOutput {
     method: method as ValidMessage["method"],
     id,
     message: body,
+    ...(read === undefined ? {} : { read }),
   });
 }
 
@@ -306,7 +327,7 @@ class RequestDispatch implements McpRequestDispatch {
       return fromFixed(UNAUTHENTICATED_RESPONSE);
     }
 
-    const validated = validateMessage(input.body);
+    const validated = validateMessage(input.body, options.reads !== undefined);
     if (!("kind" in validated)) return validated;
 
     // The version header is required on every message except initialize, which
@@ -316,6 +337,34 @@ class RequestDispatch implements McpRequestDispatch {
       && !isSupportedProtocolVersion(input.protocolVersionHeader)
     ) {
       return plainFailure(400, "unsupported_protocol_version");
+    }
+
+    if (validated.read !== undefined && options.reads !== undefined) {
+      let read: ReadToolResult;
+      try {
+        read = await options.reads.run({
+          credential,
+          args: validated.read,
+          ...(this.signal === undefined ? {} : { signal: this.signal }),
+        });
+      } catch {
+        return MCP_SERVICE_UNAVAILABLE;
+      }
+      if (read.outcome === "invalid_params") return rpcFailure(200, validated.id, -32602, "Invalid params");
+      if (read.outcome === "unauthenticated") {
+        await options.gate.release(startedAt);
+        return fromFixed(UNAUTHENTICATED_RESPONSE);
+      }
+      if (read.outcome === "denied") {
+        await options.gate.release(startedAt);
+        return fromFixed(denialResponseFor(read.category));
+      }
+      if (this.signal?.aborted === true) return MCP_SERVICE_UNAVAILABLE;
+      return this.dispatchToSdk(validated, input.protocolVersionHeader, {
+        content: [{ type: "text" as const, text: JSON.stringify(read.value) }],
+        structuredContent: JSON.parse(JSON.stringify(read.value)) as Record<string, unknown>,
+        ...(read.isError === true ? { isError: true } : {}),
+      });
     }
 
     let result: McpAgentAccessResult;
@@ -337,14 +386,19 @@ class RequestDispatch implements McpRequestDispatch {
     }
     if (this.signal?.aborted === true) return MCP_SERVICE_UNAVAILABLE;
 
-    return this.dispatchToSdk(validated, input.protocolVersionHeader, result.value);
+    const manifest = result.value;
+    return this.dispatchToSdk(validated, input.protocolVersionHeader, {
+      content: [{ type: "text" as const, text: JSON.stringify(manifest) }],
+      structuredContent: JSON.parse(JSON.stringify(manifest)) as Record<string, unknown>,
+    });
   }
 
   /** A fresh Server and a fresh stateless transport, disposed before returning. */
   private async dispatchToSdk(
     message: ValidMessage,
     protocolVersionHeader: string | undefined,
-    manifest: AccessManifest,
+    /** What a tools/call in this request returns, already authorized and read. */
+    toolResult: Readonly<{ content: { type: "text"; text: string }[]; structuredContent: Record<string, unknown>; isError?: boolean }>,
   ): Promise<McpDispatchOutput> {
     const { observer } = this.options;
     let server: Server | undefined;
@@ -369,11 +423,10 @@ class RequestDispatch implements McpRequestDispatch {
           capabilities: { tools: { listChanged: false } },
           serverInfo: SERVER_INFO,
         }));
-        server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [ACCESS_MANIFEST_TOOL] }));
-        server.setRequestHandler(CallToolRequestSchema, () => ({
-          content: [{ type: "text" as const, text: JSON.stringify(manifest) }],
-          structuredContent: JSON.parse(JSON.stringify(manifest)) as Record<string, unknown>,
+        server.setRequestHandler(ListToolsRequestSchema, () => ({
+          tools: this.options.reads === undefined ? [ACCESS_MANIFEST_TOOL] : [ACCESS_MANIFEST_TOOL, ...READ_TOOLS],
         }));
+        server.setRequestHandler(CallToolRequestSchema, () => toolResult);
 
         if (observer?.sent !== undefined) {
           const original = transport.send.bind(transport);

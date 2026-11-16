@@ -214,12 +214,21 @@ export {
   type EventInfrastructureRepository,
   type ModelUsageInput,
   type TurnInputRecordInput,
+  type TurnTiming,
 } from "./event-infrastructure.js";
+
+export {
+  PgAgentReadRepository,
+  type AgentReadRepository,
+  type SpendRow,
+  type WorldEventRow,
+} from "./agent-read-repository.js";
 
 export {
   AgentRequestCancelledError,
   AgentTenantTransactionRunner,
   defaultAgentOperationRules,
+  READ_EVENTS_SINCE_OPERATION,
   evaluateAgentAuthorization,
   parseRequestedWorld,
   requestedWorldMatches,

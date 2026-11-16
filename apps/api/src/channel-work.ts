@@ -78,8 +78,9 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
     environmentId: string,
     mateId: string | null,
     call: () => Promise<T>,
+    /** Also receives each call's usage, for a caller that keeps it with what the call produced. */
+    calls: ModelCallUsage[] = [],
   ): Promise<T> {
-    const calls: ModelCallUsage[] = [];
     try {
       return await collectModelUsage(calls, call);
     } finally {
@@ -148,6 +149,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         ? await dependencies.stills.read(scene.stillKey)
         : null;
       const profile = mate.profile;
+      const speaking: ModelCallUsage[] = [];
       const turn = await metered(as, job.environmentId, mate.id, () => model.speak({
         world: scene.world,
         scenario: scene.scenario,
@@ -178,7 +180,8 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             ...(image === null ? {} : { image }),
           },
         }),
-      }));
+      }), speaking);
+      const spoke = speaking.at(-1);
       if (turn.say === null) {
         // Nothing to add: this exchange is winding down.
         await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
@@ -206,6 +209,9 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           channelEntryId: message.id,
           mateId: mate.id,
           inputsJson: turnInputsJson(scene, mate, sensed),
+          timing: spoke === undefined ? null : {
+            model: spoke.modelId, inputTokens: spoke.inputTokens, outputTokens: spoke.outputTokens, elapsedMs: spoke.elapsedMs,
+          },
         });
         if (chain + 1 >= RUNAWAY_FUSE) {
           log(`fuse: stopped an exchange in ${job.environmentId} after ${chain + 1} turns`);

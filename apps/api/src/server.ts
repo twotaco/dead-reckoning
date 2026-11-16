@@ -6,6 +6,7 @@ import fastifyStatic from "@fastify/static";
 import pg from "pg";
 
 import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import {
   BedrockChannelModel,
   createBedrockCharacterModelFromEnvironment,
@@ -26,6 +27,7 @@ import {
 
 import { createApi } from "./app.js";
 import { GATEWAY_ONLINE_MS, PgWorldService, publicViewerFromEnvironment, type WorldService } from "./animates-world.js";
+import { ReadTools } from "./mcp/read-tools.js";
 import { LocalMissionControlService } from "./mission-control.js";
 import { characterAgentFromEnvironment, PgMissionControlRepository } from "./mission-control-store.js";
 import { SignedTokenVerifier } from "./auth.js";
@@ -161,12 +163,21 @@ const agentServices = pool && runner && process.env.ANIMATES_PUBLIC_ORIGIN && pr
   ? (() => {
       const pepper = createCredentialPepper(process.env.AGENT_CREDENTIAL_PEPPER);
       const connections = new AgentConnectionService({ runner, pepper });
-      const access = new AgentAccessService({
-        runner,
-        agentRunner: new AgentTenantTransactionRunner({ pool, pepper }),
-        connections,
+      const agentRunner = new AgentTenantTransactionRunner({ pool, pepper });
+      const access = new AgentAccessService({ runner, agentRunner, connections });
+      // The read tools sign picture links with the same store the pictures live in.
+      const pictureBucket = process.env.EVIDENCE_BUCKET;
+      const reads = new ReadTools({
+        runner: agentRunner,
+        gatewayOnlineMs: GATEWAY_ONLINE_MS,
+        ...(pictureBucket ? {
+          pictures: {
+            sign: (objectKey: string, expiresIn: number) =>
+              getSignedUrl(boardStills, new GetObjectCommand({ Bucket: pictureBucket, Key: objectKey }), { expiresIn }),
+          },
+        } : {}),
       });
-      return { access, connections };
+      return { access, connections, reads };
     })()
   : undefined;
 const mcpAccess = agentServices?.access;
@@ -191,6 +202,7 @@ const api = createApi({
   ...(mcpAccess && process.env.ANIMATES_PUBLIC_ORIGIN ? {
     mcp: {
       access: mcpAccess,
+      ...(agentServices?.reads ? { reads: agentServices.reads } : {}),
       publicOrigin: process.env.ANIMATES_PUBLIC_ORIGIN,
       // Only behind the load balancer that sets X-Forwarded-Proto.
       trustForwardedProto: process.env.ANIMATES_TRUST_FORWARDED_PROTO === "1",

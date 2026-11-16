@@ -17,6 +17,7 @@ import {
   createMcpDispatchFactory,
   parseBoundedJson,
   type McpAgentAccess,
+  type McpDispatchOptions,
   type McpLifecycleObserver,
 } from "./mcp-dispatch.js";
 import {
@@ -30,6 +31,8 @@ import {
 
 export type McpRouteOptions = Readonly<{
   access: McpAgentAccess;
+  /** The read tools; absent means only the Access Manifest tool exists. */
+  reads?: McpDispatchOptions["reads"];
   /** https://animates.world: Host must equal its host. */
   publicOrigin: string;
   /** Exact Origin values accepted when an Origin header is present. Defaults to the public origin. */
@@ -95,6 +98,7 @@ export function registerMcpRoute(api: FastifyInstance, options: McpRouteOptions)
     gate,
     now: () => performance.now(),
     access: options.access,
+    ...(options.reads === undefined ? {} : { reads: options.reads }),
     ...(options.observer === undefined ? {} : { observer: options.observer }),
   });
 
