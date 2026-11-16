@@ -10,7 +10,7 @@ The read tools from [Read and watch a running World](../../.kiro/specs/read-and-
 4. `tools/list`: expect `animates_access_manifest` and the four read tools.
 5. Call `animates_access_manifest`: expect the three read permissions granted and `implemented`.
 6. Call `read_events_since` with no cursor, then with each returned cursor until `more` is false.
-7. Call `read_turn_facts` with a Mate's `entryId` from an event, passed as `entry_id`, the name in the tool's input schema.
+7. Call `read_turn_facts` with a Mate's `entryId` from an event.
 8. Call `read_health` and `read_spend`.
 9. Run `npm run channel:freshness -- --url <address>/mcp` for the same check as a script.
 
@@ -33,5 +33,5 @@ Learned on the way:
 
 - `animates.world` has no address on public DNS, so the documented `https://animates.world/mcp` does not resolve; the ECS address works.
 - `read_events_since` refuses `cursor: null`. Leave the cursor out to start from the beginning, as the schema says.
-- The first `read_turn_facts` call passed `entryId`, copied from the event, and was refused with `Invalid params`. The input schema names it `entry_id`. The tools return camelCase fields and take snake_case arguments, so an agent that copies a field from a result into a call will trip on this, and `Invalid params` does not say which argument was wrong.
+- The first `read_turn_facts` call passed `entryId`, copied from the event, and was refused with a bare `Invalid params`: the input schema named it `entry_id`, because the tools returned camelCase fields but took snake_case arguments. [#47](https://github.com/twotaco/dead-reckoning/pull/47) made every argument camelCase and made a refusal name the argument.
 - What the turn facts showed is in the [Mates and the Channel](../epics/mates-and-the-channel.md) epic, under Grounded memory and continuity: each memory restated how the Mate sounded rather than what it learned, and that is why the dialogue circled.
