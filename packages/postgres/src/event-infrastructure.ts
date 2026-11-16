@@ -12,10 +12,19 @@ export type ModelUsageInput = Readonly<{
   calledAt: Date;
 }>;
 
+/** What one Mate turn's model call cost: its model, tokens and time. */
+export type TurnTiming = Readonly<{
+  model: string;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  elapsedMs: number;
+}>;
+
 export type TurnInputRecordInput = Readonly<{
   channelEntryId: string;
   mateId: string;
   inputsJson: unknown;
+  timing?: TurnTiming | null;
 }>;
 
 export interface EventInfrastructureRepository {
@@ -42,14 +51,15 @@ export class PgEventInfrastructureRepository implements EventInfrastructureRepos
   async insertTurnInputRecord(environmentId: string, input: TurnInputRecordInput): Promise<void> {
     this.#assertScope(environmentId);
     await this.client.query(`
-      INSERT INTO app.turn_input_record (organization_id, environment_id, channel_entry_id, mate_id, inputs_json)
-      VALUES ($1, $2, $3, $4, $5::jsonb)
+      INSERT INTO app.turn_input_record (organization_id, environment_id, channel_entry_id, mate_id, inputs_json, turn_timing)
+      VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)
     `, [
       this.context.organizationId,
       environmentId,
       input.channelEntryId,
       input.mateId,
       input.inputsJson !== undefined ? JSON.stringify(input.inputsJson) : null,
+      input.timing ? JSON.stringify(input.timing) : null,
     ]);
   }
 

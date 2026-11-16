@@ -13,7 +13,9 @@
  * - The setup operation registry (OPERATION_REGISTRY) covers only the six setup permissions.
  *   The read operation registry (READ_OPERATION_REGISTRY) covers the five read operations.
  *   see_pictures is a gate permission with no corresponding operation.
- * - All six setup operations and all five read operations are Unavailable in this story.
+ * - All six setup operations are Unavailable. The five read operations are Implemented by the
+ *   Read and watch a running World story; read_events_since is authorized when either of its two
+ *   event operations' permissions is granted.
  * - Connection Introspection is NOT a SetupPermission; it is built-in.
  * - Fail-closed parsing: unknown values are denied, never accepted as a fallback.
  */
@@ -222,35 +224,40 @@ export type ReadOperationDefinition = Readonly<{
   operation: string;
   /** The read permission that gates this operation. */
   requiredPermission: SetupPermission;
+  /**
+   * The least role the connection's owner must hold, matching what that role may see in the
+   * web app: any member sees the Channel; only an administrator sees device checks and health.
+   */
+  minimumOwnerRole: "administrator" | "operator" | "observer";
   availability: PermissionAvailability;
 }>;
 
 /**
- * The five read operations registered as Unavailable. They become Implemented
- * when their tool handlers are registered in task group 3.
+ * The five read operations, Implemented by the read MCP tools: read_events_since uses the two
+ * event operations, and read_turn_facts, read_health and read_spend one each.
  * see_pictures is not an operation; it is a gate applied within other operations.
  */
 export const READ_OPERATION_REGISTRY: ReadonlyMap<string, ReadOperationDefinition> =
   new Map<string, ReadOperationDefinition>([
     [
       "read_channel_events",
-      { operation: "read_channel_events", requiredPermission: "read_channel", availability: "unavailable" },
+      { operation: "read_channel_events", requiredPermission: "read_channel", minimumOwnerRole: "observer", availability: "implemented" },
     ],
     [
       "read_diagnostics_events",
-      { operation: "read_diagnostics_events", requiredPermission: "read_diagnostics", availability: "unavailable" },
+      { operation: "read_diagnostics_events", requiredPermission: "read_diagnostics", minimumOwnerRole: "administrator", availability: "implemented" },
     ],
     [
       "read_diagnostics_facts",
-      { operation: "read_diagnostics_facts", requiredPermission: "read_diagnostics", availability: "unavailable" },
+      { operation: "read_diagnostics_facts", requiredPermission: "read_diagnostics", minimumOwnerRole: "administrator", availability: "implemented" },
     ],
     [
       "read_diagnostics_health",
-      { operation: "read_diagnostics_health", requiredPermission: "read_diagnostics", availability: "unavailable" },
+      { operation: "read_diagnostics_health", requiredPermission: "read_diagnostics", minimumOwnerRole: "administrator", availability: "implemented" },
     ],
     [
       "read_diagnostics_spend",
-      { operation: "read_diagnostics_spend", requiredPermission: "read_diagnostics", availability: "unavailable" },
+      { operation: "read_diagnostics_spend", requiredPermission: "read_diagnostics", minimumOwnerRole: "administrator", availability: "implemented" },
     ],
   ]);
 
@@ -465,9 +472,9 @@ export function assertOperationRegistryInvariant(): void {
     );
   }
   for (const [operation, def] of READ_OPERATION_REGISTRY.entries()) {
-    if (def.availability !== "unavailable") {
+    if (def.availability !== "implemented") {
       throw new Error(
-        `Operation registry invariant violated: read operation "${operation}" is "${def.availability}" but must be "unavailable" in this story.`,
+        `Operation registry invariant violated: read operation "${operation}" is "${def.availability}" but must be "implemented".`,
       );
     }
     if (!isSetupPermission(def.requiredPermission)) {

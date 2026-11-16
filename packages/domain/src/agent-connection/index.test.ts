@@ -147,9 +147,10 @@ describe("READ_OPERATION_REGISTRY", () => {
     }
   });
 
-  it("every read operation has availability = 'unavailable'", () => {
+  it("every read operation is implemented, the Channel open to any member and diagnostics to administrators", () => {
     for (const def of READ_OPERATION_REGISTRY.values()) {
-      expect(def.availability).toBe("unavailable");
+      expect(def.availability).toBe("implemented");
+      expect(def.minimumOwnerRole).toBe(def.requiredPermission === "read_channel" ? "observer" : "administrator");
     }
   });
 

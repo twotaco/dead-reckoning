@@ -72,8 +72,8 @@ The plan preserves the accepted transport and authorization decisions: stateless
     - Use `TURN_INPUT_RECORD_RETENTION_DAYS` from environment (default 30).
     - _Requirements: 3.8_
 
-- [ ] 3. Implement the read MCP tools
-  - [ ] 3.1 Implement the `read_events_since` tool
+- [x] 3. Implement the read MCP tools
+  - [x] 3.1 Implement the `read_events_since` tool
     - Register the `read_events_since` tool on the existing `POST /mcp` endpoint.
     - At the Authorization Linearization Point, check for at least one of `read_channel` or `read_diagnostics`; reject if neither is present.
     - Accept optional `cursor` and `limit` parameters.
@@ -87,13 +87,13 @@ The plan preserves the accepted transport and authorization decisions: stateless
     - Mark the `read_channel_events` and `read_diagnostics_events` operations as `Implemented`.
     - _Requirements: 2.1–2.21_
 
-  - [ ] 3.2 Implement Short_Lived_Picture_URL generation
+  - [x] 3.2 Implement Short_Lived_Picture_URL generation
     - Add a service that generates a signed S3 URL for a given picture key, expiring at `min(credential_expiry_time, now + 15 minutes)`.
     - Reuse this service for picture links in `read_events_since` and `read_turn_facts`.
     - Ensure raw S3 paths or long-lived URLs are never returned directly.
     - _Requirements: 2.14, 3.4, 7.5_
 
-  - [ ] 3.3 Implement the `read_turn_facts` tool
+  - [x] 3.3 Implement the `read_turn_facts` tool
     - Register the `read_turn_facts` tool on `POST /mcp`.
     - Authorize with `read_diagnostics`.
     - Accept a `channel_entry_id` parameter. Look up the matching `turn_input_record` row.
@@ -103,7 +103,7 @@ The plan preserves the accepted transport and authorization decisions: stateless
     - Mark the `read_diagnostics_facts` operation as `Implemented`.
     - _Requirements: 3.2–3.10_
 
-  - [ ] 3.4 Implement the `read_health` tool
+  - [x] 3.4 Implement the `read_health` tool
     - Register the `read_health` tool on `POST /mcp`.
     - Authorize with `read_diagnostics`.
     - For each Installed Device in the World Scope: query capability status, the most recent N observations, and the most recent check results with outcomes and reasons. Apply the explicit field allowlist to exclude Sensitive Configuration.
@@ -113,7 +113,7 @@ The plan preserves the accepted transport and authorization decisions: stateless
     - Mark the `read_diagnostics_health` operation as `Implemented`.
     - _Requirements: 4.1–4.7_
 
-  - [ ] 3.5 Implement the `read_spend` tool
+  - [x] 3.5 Implement the `read_spend` tool
     - Register the `read_spend` tool on `POST /mcp`.
     - Authorize with `read_diagnostics`.
     - Accept optional `from_date` and `to_date` parameters (ISO 8601 dates). Default to the most recent 30 calendar days.
@@ -122,7 +122,7 @@ The plan preserves the accepted transport and authorization decisions: stateless
     - Mark the `read_diagnostics_spend` operation as `Implemented`.
     - _Requirements: 5.1–5.7, 6.5_
 
-  - [ ] 3.6 Add read tool authorization and isolation tests
+  - [x] 3.6 Add read tool authorization and isolation tests
     - For each tool, verify that a request without the required permission is rejected at the Authorization Linearization Point.
     - Verify that a request with the permission but a revoked or expired connection is rejected.
     - Verify that the tool returns no data from other Worlds or other Organizations.

@@ -13,6 +13,7 @@
 
 import {
   OPERATION_REGISTRY,
+  READ_OPERATION_REGISTRY,
   isSetupPermission,
   SETUP_PERMISSION_CATALOG,
   type AccessManifest,
@@ -89,10 +90,16 @@ const unavailable = (reason: ManifestFailure): ManifestResult<never> =>
 /** Looks up current availability; anything unknown is Unavailable. */
 export type AvailabilityLookup = (permission: SetupPermission) => PermissionAvailability;
 
-export const registryAvailability: AvailabilityLookup = (permission) =>
-  OPERATION_REGISTRY.get(permission)?.availability === "implemented"
-    ? "implemented"
-    : "unavailable";
+export const registryAvailability: AvailabilityLookup = (permission) => {
+  if (OPERATION_REGISTRY.get(permission)?.availability === "implemented") return "implemented";
+  // A read permission is available when a read operation it gates is; see_pictures gates the
+  // pictures inside those operations, so it is available when any of them is.
+  const reads = [...READ_OPERATION_REGISTRY.values()].filter((definition) => definition.availability === "implemented");
+  const available = permission === "see_pictures"
+    ? reads.length > 0
+    : reads.some((definition) => definition.requiredPermission === permission);
+  return available ? "implemented" : "unavailable";
+};
 
 function validDate(value: unknown): value is Date {
   return value instanceof Date && !Number.isNaN(value.getTime());
