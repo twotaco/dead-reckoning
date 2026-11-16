@@ -280,36 +280,104 @@ class TestLoginCleanup(unittest.TestCase):
                 gw.LOGINS_DIR = orig_dir
 
     def test_run_loop_deletes_login_on_device_removal(self):
-        """Devices that disappear from the list have their logins deleted."""
-        with tempfile.TemporaryDirectory() as tmp:
-            orig_logins = gw.LOGINS_DIR
-            orig_settings = gw.SETTINGS_DIR
-            try:
-                gw.LOGINS_DIR = tmp
-                gw.SETTINGS_DIR = tmp
+        """Devices that disappear from the list are stopped and their logins deleted."""
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.object(gw, "LOGINS_DIR", tmp), \
+                unittest.mock.patch.object(gw, "SETTINGS_DIR", tmp), \
+                unittest.mock.patch.object(gw, "post_checks", lambda *a: None):
+            gw.save_login("gone-device", {"address": "1.2.3.4", "username": "u", "password": "p"})
+            driver = unittest.mock.MagicMock()
+            running, in_use = {"gone-device": driver}, {"gone-device": {"address": "1.2.3.4"}}
+            gw.sync_drivers({}, [], None, running, in_use)
+            driver.stop.assert_called_once()
+            driver.release.assert_called_once()
+            self.assertEqual((running, in_use), ({}, {}))
+            self.assertIsNone(gw.load_login("gone-device"))
 
-                device_id = "gone-device"
-                gw.save_login(device_id, {"address": "1.2.3.4", "username": "u", "password": "p"})
-                self.assertIsNotNone(gw.load_login(device_id))
 
-                # Simulate that the device is no longer in the list
-                mock_driver = unittest.mock.MagicMock()
-                running = {device_id: mock_driver}
-                current_ids: set = set()  # device is gone
+class FakeDriver(object):
+    started: list = []
 
-                for did in list(running.keys()):
-                    if did not in current_ids:
-                        try:
-                            running[did].stop()
-                        except Exception:
-                            pass
-                        del running[did]
-                        gw.delete_login(did)
+    def __init__(self, device, login, settings, reporter):
+        self.login = login
+        self.stopped = self.released = False
 
-                self.assertIsNone(gw.load_login(device_id))
-            finally:
-                gw.LOGINS_DIR = orig_logins
-                gw.SETTINGS_DIR = orig_settings
+    def start(self):
+        FakeDriver.started.append(self)
+
+    def stop(self):
+        self.stopped = True
+
+    def release(self):
+        self.released = True
+
+
+class TestLoginChange(unittest.TestCase):
+    """Rerunning `login` reaches a running gateway without a restart."""
+
+    DEVICE = {"id": "cam-1", "name": "Deck cam", "protocol": {"slug": "fake", "version": 1}}
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        FakeDriver.started = []
+        self.logged: list = []
+        self.running: dict = {}
+        self.in_use: dict = {}
+        for patch in (unittest.mock.patch.object(gw, "LOGINS_DIR", self.tmp.name),
+                      unittest.mock.patch.object(gw, "SETTINGS_DIR", self.tmp.name),
+                      unittest.mock.patch.dict(gw.DRIVERS, {("fake", 1): FakeDriver}),
+                      unittest.mock.patch.object(gw, "post_checks", lambda *a: None),
+                      unittest.mock.patch.object(gw, "make_reporter", lambda *a: None),
+                      unittest.mock.patch.object(gw, "log", self.logged.append)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def sync(self):
+        gw.sync_drivers({}, [self.DEVICE], None, self.running, self.in_use)
+
+    def test_a_new_address_restarts_the_driver_with_it(self):
+        gw.save_login("cam-1", {"address": "192.168.11.20", "username": "u", "password": "p"})
+        self.sync()
+        first = self.running["cam-1"]
+        self.sync()  # nothing changed: the same driver keeps running
+        self.assertIs(self.running["cam-1"], first)
+        self.assertEqual(len(FakeDriver.started), 1)
+
+        gw.save_login("cam-1", {"address": "192.168.128.151", "username": "u", "password": "p"})
+        self.sync()
+        self.assertTrue(first.stopped and first.released)
+        self.assertEqual(self.running["cam-1"].login["address"], "192.168.128.151")
+        self.assertEqual(len(FakeDriver.started), 2)
+        self.assertIn("Login changed for Deck cam: reconnecting", self.logged)
+        self.assertFalse(any("192.168" in m for m in self.logged))  # no login details in the log
+
+    def test_a_removed_login_stops_the_driver(self):
+        gw.save_login("cam-1", {"address": "a", "username": "u", "password": "p"})
+        self.sync()
+        driver = self.running["cam-1"]
+        gw.delete_login("cam-1")
+        self.sync()
+        self.assertTrue(driver.stopped)
+        self.assertEqual((self.running, self.in_use), ({}, {}))
+        self.assertIn("Login removed for Deck cam: stopped", self.logged)
+
+    def test_the_wait_ends_early_when_a_login_changes(self):
+        gw.save_login("cam-1", {"address": "a"})
+        slept: list = []
+
+        def sleep(seconds):
+            slept.append(seconds)
+            if len(slept) == 3:
+                gw.save_login("cam-1", {"address": "a-new-and-longer"})
+
+        self.assertTrue(gw.wait_for_next_pass(300, sleep=sleep, step=5))
+        self.assertEqual(slept, [5, 5, 5])
+
+    def test_otherwise_the_wait_runs_its_full_length(self):
+        slept: list = []
+        self.assertFalse(gw.wait_for_next_pass(20, sleep=slept.append, step=5))
+        self.assertEqual(slept, [5, 5, 5, 5])
 
 
 class TestUnknownProtocol(unittest.TestCase):
