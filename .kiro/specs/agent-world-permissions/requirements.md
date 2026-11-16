@@ -1,5 +1,14 @@
 # Requirements Document
 
+## Replaced requirements
+
+Requirements here that a later story has taken over. The story named in a row is the only place that requirement is now edited. Stories add their own rows; nothing else in this spec changes.
+
+| Requirement | Replaced by | Date |
+|---|---|---|
+| 1.3 (the six-item permission display in setup) | [Read and watch a running World](../read-and-watch-a-running-world/requirements.md), Requirement 1 | 2026-11-16 |
+| 6.10 (the catalog SHALL contain exactly those six items) | [Read and watch a running World](../read-and-watch-a-running-world/requirements.md), Requirement 1 | 2026-11-16 |
+
 ## Introduction
 
 Agent World Permissions lets a maker connect a named MCP-compatible agent to Animates, grant an explicit set of setup permissions for exactly one World, inspect the resulting authority, and revoke access. The feature establishes the authority boundary for later Animates MCP setup tools. The feature does not itself add device onboarding, Mate onboarding, Device Model drafting, setup mutation, or Device Check execution tools.
