@@ -169,8 +169,11 @@ export class ObservationIngestService {
       // The worker decides whether it is a trigger and who wakes; queuing it
       // here keeps that decision in the same commit as the fact.
       if (result.disposition === "created") {
+        const envId = authenticatedGateway.environmentIds[0]!;
+        const seq = await repositories.events.nextWorldEventSeq(envId);
+        await repositories.events.assignObservationSeq(result.observation.id, envId, seq);
         await repositories.pendingWork.enqueue({
-          environmentId: authenticatedGateway.environmentIds[0]!,
+          environmentId: envId,
           kind: "observation",
           payload: { observationId: result.observation.id },
           dedupeKey: `observation:${result.observation.id}`,

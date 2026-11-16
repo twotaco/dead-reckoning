@@ -112,6 +112,12 @@ function harness(options: Readonly<{
         return `job-${queued.length}`;
       },
     },
+    events: {
+      nextWorldEventSeq: async () => 1,
+      assignChannelMessageSeq: async () => undefined,
+      insertTurnInputRecord: async () => undefined,
+      insertModelUsageRecord: async () => undefined,
+    },
   } as unknown as TenantRepositories;
   const runner: TenantTransactionRunner = { run: async (_context, operation) => operation(repositories) };
   const model = {

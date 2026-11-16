@@ -101,6 +101,7 @@ export class GatewayService {
     const seen = await this.database.query<{ seen: boolean }>(
       "SELECT app.touch_gateway($1, $2::jsonb) AS seen", [digest, speaks === undefined ? null : JSON.stringify(speaks)]);
     if (seen.rows[0]?.seen !== true) throw gatewayGone();
+    await this.database.query("SELECT app.record_gateway_online($1)", [digest]);
     const rows = await this.database.query<DeviceRow>("SELECT * FROM app.list_gateway_devices($1)", [digest]);
     return rows.rows.map((row) => mergeDevice(row).device);
   }

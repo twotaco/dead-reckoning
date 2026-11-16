@@ -32,6 +32,7 @@ import { PgDeviceActionRepository, type DeviceActionRepository } from "./device-
 import { PgMovementCapabilityRepository, type MovementCapabilityRepository } from "./movement-capability-repository.js";
 import { PgReturnPolicyRepository, type ReturnPolicyRepository } from "./return-policy-repository.js";
 import { PgAgentConnectionRepository, type AgentConnectionRepository } from "./agent-connection-repository.js";
+import { PgEventInfrastructureRepository, type EventInfrastructureRepository } from "./event-infrastructure.js";
 
 import { ObservationIngestError } from "./observation-ingest.js";
 import {
@@ -235,6 +236,7 @@ export type TenantRepositories = Readonly<{
   movementCapability: MovementCapabilityRepository;
   returnPolicy: ReturnPolicyRepository;
   agentConnections: AgentConnectionRepository;
+  events: EventInfrastructureRepository;
 }>;
 
 const repositoryTransaction = Symbol("repositoryTransaction");
@@ -1761,5 +1763,6 @@ export function createTenantRepositories(
     movementCapability: new PgMovementCapabilityRepository(client, context),
     returnPolicy: new PgReturnPolicyRepository(client, context),
     agentConnections: new PgAgentConnectionRepository(client, context),
+    events: new PgEventInfrastructureRepository(client, context),
   });
 }

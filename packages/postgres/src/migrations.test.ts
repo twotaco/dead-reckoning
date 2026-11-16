@@ -72,12 +72,14 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       { table_schema: "app", table_name: "external_source" },
       { table_schema: "app", table_name: "gateway" },
       { table_schema: "app", table_name: "gateway_pairing" },
+      { table_schema: "app", table_name: "gateway_status_event" },
       { table_schema: "app", table_name: "installed_device" },
       { table_schema: "app", table_name: "installed_device_part" },
       { table_schema: "app", table_name: "investigation" },
       { table_schema: "app", table_name: "mate" },
       { table_schema: "app", table_name: "media_object" },
       { table_schema: "app", table_name: "membership" },
+      { table_schema: "app", table_name: "model_usage_record" },
       { table_schema: "app", table_name: "movement_capability_configuration" },
       { table_schema: "app", table_name: "movement_validation" },
       { table_schema: "app", table_name: "observation" },
@@ -90,6 +92,8 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       { table_schema: "app", table_name: "return_policy_state" },
       { table_schema: "app", table_name: "service_principal" },
       { table_schema: "app", table_name: "service_principal_environment" },
+      { table_schema: "app", table_name: "turn_input_record" },
+      { table_schema: "app", table_name: "world_event_sequence" },
       { table_schema: "app", table_name: "world_summary" },
       { table_schema: "catalog", table_name: "connection_protocol" },
       { table_schema: "catalog", table_name: "device_model" },
@@ -429,7 +433,7 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       ORDER BY relation.relname
     `);
 
-    expect(tables.rows).toHaveLength(36);
+    expect(tables.rows).toHaveLength(40);
     for (const table of tables.rows) {
       expect(table, table.table_name).toMatchObject({
         row_security: true,

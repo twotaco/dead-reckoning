@@ -8,6 +8,7 @@ import {
   type DirectorChoice,
   type InnerLife,
   type MateTurnInput,
+  type ModelCallUsage,
   type Reflection,
   type TriggerSettings,
 } from "@dead-reckoning/application";
@@ -53,6 +54,8 @@ export interface StillReader {
 type Dependencies = Readonly<{
   runner: TenantTransactionRunner;
   model: ChannelModel;
+  /** Shared buffer that receives usage telemetry from the model's onModelUsage callback. */
+  usageCapture?: ModelCallUsage[];
   /** The current time, in milliseconds; the real clock unless a test plays a scene. */
   now?: () => number;
   stills?: StillReader;
@@ -64,6 +67,27 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
   const { runner, model } = dependencies;
   const log = dependencies.log ?? (() => undefined);
   const now = dependencies.now ?? Date.now;
+  const usageCapture = dependencies.usageCapture;
+
+  function recordUsage(
+    as: (operation: string) => VerifiedPrincipalContext,
+    environmentId: string,
+    actorId: string,
+    actorKind: "mate" | "director",
+  ): void {
+    if (usageCapture === undefined) return;
+    const drained = usageCapture.splice(0);
+    for (const usage of drained) {
+      void runner.run(as("character_write"), (repositories) =>
+        repositories.events.insertModelUsageRecord(environmentId, {
+          actorId, actorKind, modelIdentifier: usage.modelId,
+          inputTokens: usage.inputTokens, outputTokens: usage.outputTokens,
+          elapsedMs: usage.elapsedMs, calledAt: new Date(),
+        }),
+      ).catch((err: unknown) =>
+        log(`model usage recording failed: ${err instanceof Error ? err.message : String(err)}`));
+    }
+  }
 
   return {
     // A new Observation: does it wake anyone, and who?
@@ -148,6 +172,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           },
         }),
       });
+      recordUsage(as, job.environmentId, mateId, "mate");
       if (turn.say === null) {
         // Nothing to add: this exchange is winding down.
         await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
@@ -170,6 +195,14 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           ...(turn.showImage && turn.picture !== null ? { request: { picture: turn.picture } } : {}),
         });
         proposedIn = message.id;
+        // Assign a world event sequence and record the turn's inputs.
+        const seq = await repositories.events.nextWorldEventSeq(job.environmentId);
+        await repositories.events.assignChannelMessageSeq(message.id, job.environmentId, seq);
+        await repositories.events.insertTurnInputRecord(job.environmentId, {
+          channelEntryId: message.id,
+          mateId: mate.id,
+          inputsJson: turnInputsJson(scene, mate, sensed),
+        });
         if (chain + 1 >= RUNAWAY_FUSE) {
           log(`fuse: stopped an exchange in ${job.environmentId} after ${chain + 1} turns`);
           await wrapUpLater(repositories, job);
@@ -244,6 +277,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         turnsSoFar: chain,
         ...(addressed.length > 0 ? { addressed } : {}),
       });
+      recordUsage(as, job.environmentId, "director", "director");
       const answering = choice.mateId !== null && addressed.includes(choice.mateId);
       await direct(job, as, choice, answering ? "mention" : "director", chain, scene.crew,
         answering ? text(job.payload.addressedBy) : undefined, text(job.payload.askedIn) || undefined, after || undefined);
@@ -270,6 +304,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const situation = await model.summarize({
         world, scenario, crew: gathered.crew.map((mate) => mate.name), previous: gathered.summary?.summary ?? "", lines,
       });
+      recordUsage(as, job.environmentId, "director", "director");
       const throughSequence = gathered.lines.at(-1)!.sequence;
       const saved = await runner.run(as("character_write"), (repositories) =>
         repositories.channel.saveSummary(job.environmentId, { summary: situation, throughSequence }));
@@ -293,6 +328,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           others: gathered.crew.filter((other) => other.id !== mate.id).map((other) => other.name),
           lines,
         });
+        recordUsage(as, job.environmentId, mate.id, "mate");
         const continuity = grownContinuity(mate.continuity, reflection, gathered.crew, {
           organizationId: job.organizationId, environmentId: job.environmentId, cited, at: new Date().toISOString(),
         });
@@ -329,6 +365,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           source: reading.providerAlias, summary: observationSummary(reading), at: scene.clock(reading.at),
         })),
       });
+      recordUsage(as, job.environmentId, "director", "director");
       const asked = scene.crew.find((member) => member.id === choice.mateId);
       log(`heartbeat in ${job.environmentId}: ${asked === undefined ? "nothing needed doing" : `asked ${asked.name}: ${choice.request ?? "(no request)"}`}`);
       await direct(job, as, choice, "heartbeat", 0, scene.crew);
@@ -603,6 +640,29 @@ export function grownContinuity(
       createdAt: context.at,
     }].slice(-MEMORIES_KEPT),
   };
+}
+
+/** The ordered observations, memories, and messages shown to the Mate, without Sensitive Configuration or binary data. */
+function turnInputsJson(
+  scene: ReturnType<typeof loadScene> extends Promise<infer T> ? T : never,
+  mate: ChannelMate,
+  sensed: ChannelObservation | null,
+): unknown[] {
+  const items: unknown[] = [];
+  if (sensed !== null) {
+    items.push({ kind: "observation", label: sensed.providerAlias, text: observationSummary(sensed) });
+  }
+  for (const report of mate.body?.latest ?? []) {
+    items.push({ kind: "observation", label: report.providerAlias, text: observationSummary(report) });
+  }
+  const life = innerLife(mate.continuity, scene.crew);
+  for (const memory of life.memories) {
+    items.push({ kind: "memory", text: memory });
+  }
+  for (const line of scene.told.filter((l) => l.kind !== "director")) {
+    items.push({ kind: "message", label: line.speaker, text: line.text });
+  }
+  return items;
 }
 
 function strings(value: unknown): string[] {

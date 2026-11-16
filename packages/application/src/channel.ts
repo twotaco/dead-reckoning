@@ -413,6 +413,13 @@ const REFLECTION_SYSTEM = `You are the inner life of one character in a World of
 You reflect for mate.name only. Lines it spoke are its own; everyone else's lines are theirs, never its. It has only its own device (mate.body), or none: a character without a device senses nothing itself and only knows what it was told. Think as the character, through its identity, traits, voice, and lens, not as a neutral observer. Keep everything from before unless the exchange changed it. Change a belief only because of something actually said or sensed in the lines: a suspicion can firm up, be disputed, or be dropped; something seen again becomes familiar rather than new. Feelings shift only a little at a time, and only from what passed between them. Goals are what it now wants to find out or do.
 Keep a memory only if the exchange mattered to the character: one or two sentences in its own voice about what happened and what it made of it. Otherwise leave memory empty. Never invent events, readings, or visitors. Personality grows slowly, and only from what really happened.`;
 
+export type ModelCallUsage = Readonly<{
+  modelId: string;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  elapsedMs: number;
+}>;
+
 export type BedrockChannelModelConfig = Readonly<{
   region: string;
   /** The character model, for Mate turns. */
@@ -421,6 +428,7 @@ export type BedrockChannelModelConfig = Readonly<{
   directorModelId: string;
   client?: { send(command: ConverseCommand, options?: { abortSignal?: AbortSignal }): Promise<unknown> };
   timeoutMs?: number;
+  onModelUsage?: (usage: ModelCallUsage) => void;
 }>;
 
 export class BedrockChannelModel implements ChannelModel {
@@ -481,9 +489,24 @@ export class BedrockChannelModel implements ChannelModel {
         textFormat: { type: "json_schema", structure: { jsonSchema: { name, description: name, schema: JSON.stringify(schema) } } },
       },
     } as ConverseCommandInput;
-    const response = await this.#client.send(new ConverseCommand(request), {
-      abortSignal: AbortSignal.timeout(this.#config.timeoutMs ?? 120_000),
-    }) as { output?: { message?: { content?: { text?: string }[] } } };
+    const start = Date.now();
+    let response: { output?: { message?: { content?: { text?: string }[] } }; usage?: { inputTokens?: number; outputTokens?: number } };
+    try {
+      response = await this.#client.send(new ConverseCommand(request), {
+        abortSignal: AbortSignal.timeout(this.#config.timeoutMs ?? 120_000),
+      }) as typeof response;
+    } catch (error) {
+      this.#config.onModelUsage?.({ modelId, inputTokens: null, outputTokens: null, elapsedMs: Date.now() - start });
+      throw error;
+    }
+    const elapsedMs = Date.now() - start;
+    const usage = response.usage;
+    this.#config.onModelUsage?.({
+      modelId,
+      inputTokens: typeof usage?.inputTokens === "number" ? usage.inputTokens : null,
+      outputTokens: typeof usage?.outputTokens === "number" ? usage.outputTokens : null,
+      elapsedMs,
+    });
     const text = (response.output?.message?.content ?? []).map((block) => block.text ?? "").join("").trim();
     try {
       return JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/gu, ""));

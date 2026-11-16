@@ -12,6 +12,7 @@ import {
   generateBackdropImage,
   generateWorldTheme,
   matchPaletteToImage,
+  type ModelCallUsage,
 } from "@dead-reckoning/application";
 import { createSelectedObservationAdapter } from "@dead-reckoning/environment-gateway";
 import { environmentId, organizationId } from "@dead-reckoning/domain";
@@ -229,6 +230,7 @@ if (existsSync(missionControlDist)) {
 const s3 = new S3Client({ region: awsRegion });
 const evidenceBucket = process.env.EVIDENCE_BUCKET;
 const queue = pool ? new PgPendingWorkQueue(pool) : undefined;
+const usageCapture: ModelCallUsage[] = [];
 const worker = queue && runner && process.env.ANIMATES_WORKER !== "off"
   ? new PendingWorkWorker(queue, channelWorkHandlers({
       runner,
@@ -237,7 +239,9 @@ const worker = queue && runner && process.env.ANIMATES_WORKER !== "off"
         // Mates see their devices' pictures, so their model must take images.
         mateModelId: process.env.MATE_MODEL_ID ?? process.env.BEDROCK_MODEL_ID ?? "",
         directorModelId: process.env.DIRECTOR_MODEL_ID ?? process.env.THEME_MODEL_ID ?? "qwen.qwen3-next-80b-a3b",
+        onModelUsage: (usage) => usageCapture.push(usage),
       }),
+      usageCapture,
       ...(evidenceBucket ? {
         stills: {
           read: async (objectKey: string) => {
@@ -248,7 +252,12 @@ const worker = queue && runner && process.env.ANIMATES_WORKER !== "off"
       } : {}),
       log: (message) => console.log(`[worker] ${message}`),
     }), {
-      idleTask: () => queue.queueDueHeartbeats(),
+      idleTask: async () => {
+        await queue.queueDueHeartbeats();
+        await pool!.query("SELECT app.record_gateway_offline_events()");
+        const retentionDays = Number(process.env.TURN_INPUT_RECORD_RETENTION_DAYS) || 30;
+        await pool!.query("SELECT app.soft_delete_expired_turn_input_records($1)", [retentionDays]);
+      },
       log: (message) => console.log(`[worker] ${message}`),
     })
   : undefined;
