@@ -89,6 +89,10 @@ Tasks 1 to 4 can ship before the Safe Return Home and Bounded Movement changes l
   - Run `npm run build`, `npm run lint` and `npm test`, and report the counts.
   - Repeat the rhino run through the Channel, as described in the design's "Supervised Roomba check".
 
+- [x] 11. Report refused proposals (added by GoodVibes)
+  - When the database refuses a Mate's proposal, the Director says so in the Channel with the real reason, and the Mate is told on its next turn. Built in 64d49fb.
+  - _Requirements: 6.6_
+
 ## Notes
 
 - Tasks marked with `*` are optional and can be skipped for a faster first version.

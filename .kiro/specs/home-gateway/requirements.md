@@ -75,6 +75,7 @@ This story builds on, and does not redefine:
 5. WHEN pairing succeeds, THE Gateway SHALL keep running in the background and start again when the owner logs in to the Gateway_Computer.
 6. WHEN the owner removes a Gateway, THE Gateway's token SHALL stop working at once, and its devices SHALL show that nothing reaches them.
 7. IF a tool the Gateway needs for one of its kinds of device is missing on the Gateway_Computer, THEN THE Gateway SHALL say which tool and how to install it.
+8. WHEN the Gateway the line was made for has connected, THE Gateways_Panel SHALL stop showing the line.
 
 ### Requirement 3: Assign devices to a Gateway
 
@@ -97,7 +98,7 @@ This story builds on, and does not redefine:
 1. WHEN a Gateway_Device assigned to the Gateway has no Device_Login yet, THE Gateway SHALL let the owner enter it on the Gateway_Computer, asking for exactly the Connection_Fields of the device's Connection_Protocol, offering the defaults its registry entry gives, and hiding every secret field as it is typed.
 2. THE Gateway SHALL store each Device_Login only on the Gateway_Computer, in files that only the owner's account can read.
 3. THE Gateway SHALL never send a Device_Login, or any part of it, to Animates, and SHALL leave it out of every log line, error message, Observation, and check result.
-4. WHEN the owner enters a device's Device_Login again, THE Gateway SHALL replace the stored one.
+4. WHEN the owner enters a device's Device_Login again, THE Gateway SHALL replace the stored one, and a running Gateway SHALL start using it within seconds, without being restarted.
 5. WHEN a device stops being assigned to the Gateway, THE Gateway SHALL delete that device's Device_Login.
 6. IF a device refuses its Device_Login, THEN THE Gateway SHALL report a failed check that says the login was refused, without the login itself.
 
@@ -161,3 +162,12 @@ This story builds on, and does not redefine:
 7. THE Gateway SHALL report which Connection_Protocols, at which versions, it speaks.
 8. IF a Gateway_Device's Connection_Protocol is one its Gateway doesn't speak, THEN THE Device_Card SHALL say that the Gateway needs updating and show the command that updates it.
 9. WHEN the owner runs the Gateway's update command, THE Gateway SHALL replace its program with the current one, keep its token and every Device_Login, and start again.
+
+## Changes from iteration
+
+Requirements updated by GoodVibes from requests made while building.
+
+| Date | Requirement | Change | Request | Commit |
+|---|---|---|---|---|
+| 2026-11-16 | 2.8 | New: the Gateways_Panel stops showing the install line once its Gateway connects. | "I would like that it now would hide that curl URL" | 253afcd |
+| 2026-11-16 | 4.4 | A running Gateway uses a replaced Device_Login within seconds, without a restart. | "can you use the animates mcp to see why our Deck cam… is not connected?" | 88e9c65 |

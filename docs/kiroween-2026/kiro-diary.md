@@ -17,6 +17,7 @@ Related: [checkpoint of November 13](kiro-checkpoint-2026-11-13.md), [epic layer
 | Custom agent | `epic`, a product owner that can write only in `docs/epics/` | `.kiro/agents/epic.md` | Ran in the Kiro IDE as a sub-agent; visible to Kiro Crew |
 | Hooks | A no-credit check that every spec is placed in an epic | `.kiro/hooks/story-needs-epic.json` | Fired in the Kiro IDE; does not run under Crew (see below) |
 | Hooks | GoodVibes capture and a turn log, both shell commands | `.kiro/hooks/evidence.json` | Built and tested with simulated input; not yet run in Kiro |
+| Skills | `good-vibes`, which folds captured requests into the specs after the owner approves | `.kiro/skills/good-vibes/` | First sync ran on November 16 in the Kiro CLI; three requirements added ([evidence](evidence/2026-11-16-goodvibes-first-sync/README.md)) |
 | Evidence reporter | Logs what the property tests catch | `.kiro/scripts/property-reporter.mjs` | Wired into the test run; tested with a deliberate failure |
 | Analyze Requirements | Kiro's built-in review of a requirements document | Kiro IDE | Used on the first story |
 | Kiro Crew | A hosted crew that implements a story's tasks | AWS, launched with `kirocrew cloud launch` | Delivered the whole first MCP story, nine task groups as pull requests #1 to #9, by November 14 |
@@ -230,6 +231,18 @@ The second MCP story, "Read and watch a running World", gives a connected agent 
 **It found why the dialogue circles.** The Mates sounded right but went in circles: each motion event set off the same exchange, and the same complaints came back for hours. The turn facts showed the cause. Each memory restated how the Mate sounded rather than what it had learned, so a Mate was handed a dozen copies of its own catchphrase every turn. We had suspected memory; the MCP showed it in the inputs. The finding went into the epic as evidence, and Claude wrote the spec for Grounded memory and continuity from it.
 
 **Measured, not guessed.** The same read tool now scores freshness, the share of each Mate's lines that repeat no phrase of its own: Moulder 57%, Scullery 67%, Deep Focus 70% over the day. The memory work will be judged by whether that goes up.
+
+### GoodVibes runs for the first time
+
+We have captured every request in a git-ignored inbox since November 13, one file per session. Today we ran the sync for the first time, with `/good-vibes all` in a Kiro CLI session, across 8 sessions and 598 requests from Claude Code and Kiro.
+
+**What Kiro's skill did.** It followed the skill's steps without help: it dropped the requests that cannot change a product (reviews, git help, logs, questions), matched the rest to commits, sorted each one, found the owning spec through `docs/epics/` and the frozen spec's index, and stopped to ask before editing anything. It read about 25 candidate requests closely and proposed three changes.
+
+**What it found.** Three behaviours had been built from requests and written in no spec: the gateway panel hiding its install line once connected, a running gateway adopting a changed login without a restart, and the Director reporting a refused proposal in the Channel. They are now requirements 2.8 and 4.4 of `home-gateway` and 6.6 of `mates-choose-to-move`, each with the request and commit in a "Changes from iteration" table. It also kept the frozen `dead-reckoning` spec untouched, as the steering requires.
+
+**What it chose not to change.** Layout and wording, a removed cooldown that a story already covers, fixes that restore the written requirement, and a visit cap that nobody asked for. It named each one instead of silently skipping it.
+
+**What we learned.** Sessions that are still open keep adding requests while a sync runs, so the sync marks must record the last request actually reviewed, not the last one in the file. We corrected that during this run. The details, with counts and limits, are in [the evidence](evidence/2026-11-16-goodvibes-first-sync/README.md).
 
 ## Open threads
 

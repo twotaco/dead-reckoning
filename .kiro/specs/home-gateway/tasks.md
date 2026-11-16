@@ -86,3 +86,11 @@ Tasks 1 to 5 can be built and tested without the camera. Task 6 needs a migratio
     - A Routine_Still after the interval.
     - No password in the log, the card or any request.
   - _Requirements: 1-8_
+
+- [x] 8. Put the install line away once the Gateway connects (added by GoodVibes)
+  - The Gateways_Panel stops showing the line when its Gateway is online. Built in 253afcd.
+  - _Requirements: 2.8_
+
+- [x] 9. Adopt a changed login without a restart (added by GoodVibes)
+  - A running Gateway uses a replaced Device_Login within seconds. Built in 88e9c65 as Gateway 0.1.7.
+  - _Requirements: 4.4_

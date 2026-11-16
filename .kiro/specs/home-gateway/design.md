@@ -198,6 +198,8 @@ The proposal goes through the existing review path. After that, any World owner 
 
 `packages/gateway/animates_gateway.py` is one Python 3 file with the standard library only. It is separate from the board agent: the two share no code and keep separate folders. The few helpers it needs, an HTTP call and an outbox, are written again in it, small.
 
+**Changed login, 2026-11-16.** Between passes the Gateway checks the logins folder every 5 seconds. When a device's login changes it stops and releases that device's driver and starts one with the new login, and when a login is removed it stops the driver, so a new login takes effect within seconds instead of at the next pass (Requirement 4.4, Gateway 0.1.7).
+
 It keeps its files in `~/.animates-gateway/`:
 
 - `config.json`: the server and the token, mode `0600`.

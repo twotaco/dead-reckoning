@@ -123,6 +123,7 @@ This requirement replaces frozen Dead Reckoning Requirements 6.15 and 6.16.
 3. WHEN no person asked, THE Director SHALL ask a Mate for a physical action only in a Live World inside its Operating_Hours, and THE Dead_Reckoning_System SHALL run an unasked action without Human_Approval only when it is tested and the World is Live inside its Operating_Hours.
 4. WHEN no person asked, THE Dead_Reckoning_System SHALL let a Mate's Body act again as soon as nothing else is waiting or running for it.
 5. WHEN a Movement_Loop needs Human_Approval and no Loop_Request covers it, THE Dead_Reckoning_System SHALL require Human_Approval for each sequence, as frozen Dead Reckoning Requirement 6.6 requires.
+6. WHEN the database refuses a Mate's proposed action, THE Director SHALL say so in the Channel with the real reason, and THE Mate SHALL be told on its next turn.
 
 ### Requirement 7: Record and Show the Loop
 
@@ -153,3 +154,11 @@ This section is non-normative. The first Moving_Mate is Moulder in the Dead Reck
 - **Image_Sense_Facing:** the camera faced the Roomba's rear during the rhino run, so its Body configuration records "rear". Moving toward what Moulder sees then means reversing, limited by the 300 mm reverse ceiling and guarded only by the rear floor sensors. If the camera is turned to face forward, the configuration changes to "forward" and nothing in this story changes.
 - **Timing:** the Idle_Timeout default is 60 seconds and its ceiling is 120 seconds. Each turn of the loop must fit inside the Idle_Timeout: taking the still, delivering it, the Mate's turn, and dispatching the next sequence. In a Live World, or under a Loop_Request, no person needs to approve in between. A loop waiting for per-sequence Human_Approval will often reach the Idle_Timeout and return home. Requirement 5.5 then refuses the stale proposal.
 - **The proof:** the owner asks Moulder in the Channel to find the rhino stool. Moulder proposes a survey turn citing the request. Each Look_Again wakes Moulder with a new picture, and Moulder proposes the next move citing it. Moulder shows the picture that finds the stool and ends the loop, and the Roomba returns home under Safe Return Home. The Channel, the Action_Records, and the World_Page show every move, its grounds, and the picture after it.
+
+## Changes from iteration
+
+Requirements updated by GoodVibes from requests made while building.
+
+| Date | Requirement | Change | Request | Commit |
+|---|---|---|---|---|
+| 2026-11-16 | 6.6 | New: a refused proposal is reported in the Channel with the real reason, and the Mate is told. | "you can do the open gap 1 while we wait" | 64d49fb |
