@@ -31,6 +31,13 @@ Every spec in `.kiro/specs/` is a card, grouped under its epic from `docs/epics/
 
 The page is plain JavaScript on the host's React, with no build step, and draws Crew's components from the host. The backend is the Python standard library only: it reads each project's main branch with git, keeps which chat belongs to which card, and accepts only requests signed by Crew's gateway. The page reads chat state through Crew's own API, as the signed-in person.
 
+## What running a crew in parallel taught us
+
+Running several stories at once showed where Crew's defaults and a team board pull apart, and each finding became a story on the board.
+
+- **A started story should look started.** A card stayed in Planned until its first pull request landed, while its chat was already working. Now a card moves to In progress the moment its conductor starts, and only main moves it to Done.
+- **Parallel work needs separate folders.** A Crew chat works in its folder's project directory, so every conductor on a project shared one checkout: when one switched to its story's branch, the files changed under the others, and one conductor read an old copy of the plan and reported its story missing. Crew already has worktrees, but leaves them to the person, as a "Start in new worktree" button on a follow-up card, because most Crew chats are questions or carry on in the same files. A card on the board is always branch work, so the next story gives each card its own worktree, fresh from main, as a setting on each project.
+
 ## Built with Kiro, by Kiro Crew
 
 The board was planned with the kiro-epics power: one epic, eight stories, each an ordinary Kiro spec with requirements, design and tasks. Kiro wrote most of the specs. Crew conductors built them, Claude reviewed every pull request, and once the board could start work, the board started its own stories. In two days that came to 44 merged pull requests and about 800 tests.
