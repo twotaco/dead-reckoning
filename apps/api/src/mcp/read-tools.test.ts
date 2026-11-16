@@ -18,6 +18,7 @@ import {
   PICTURE_LINK_MAX_SECONDS,
   READ_TOOLS,
   ReadTools,
+  checkReadToolArguments,
   decodeCursor,
   encodeCursor,
   parseReadToolArguments,
@@ -35,17 +36,39 @@ describe("read tool arguments", () => {
     expect(parseReadToolArguments("read_events_since", undefined)).toEqual({ tool: "read_events_since", cursor: null, limit: 100 });
     expect(parseReadToolArguments("read_events_since", { cursor: "abc", limit: 500 })).toEqual({ tool: "read_events_since", cursor: "abc", limit: 500 });
     expect(parseReadToolArguments("read_health", {})).toEqual({ tool: "read_health", observationsPerDevice: 5 });
-    expect(parseReadToolArguments("read_spend", { from_date: "2026-11-01" })).toEqual({ tool: "read_spend", fromDate: "2026-11-01", toDate: null });
-    expect(parseReadToolArguments("read_turn_facts", { entry_id: "C0000000-0000-4000-8000-0000000000AA" }))
+    expect(parseReadToolArguments("read_spend", { fromDate: "2026-11-01" })).toEqual({ tool: "read_spend", fromDate: "2026-11-01", toDate: null });
+    expect(parseReadToolArguments("read_turn_facts", { entryId: "C0000000-0000-4000-8000-0000000000AA" }))
       .toEqual({ tool: "read_turn_facts", entryId: "c0000000-0000-4000-8000-0000000000aa" });
     for (const [tool, args] of [
       ["read_events_since", { limit: 501 }], ["read_events_since", { limit: 0 }], ["read_events_since", { limit: 2.5 }],
       ["read_events_since", { cursor: "" }], ["read_events_since", { cursor: "x".repeat(201) }], ["read_events_since", { world: WORLD }],
-      ["read_turn_facts", {}], ["read_turn_facts", { entry_id: "not-a-uuid" }],
-      ["read_health", { observations_per_device: 51 }], ["read_spend", { from_date: "2026-02-30" }], ["read_spend", { to_date: "yesterday" }],
+      ["read_turn_facts", {}], ["read_turn_facts", { entryId: "not-a-uuid" }], ["read_turn_facts", { entry_id: WORLD }],
+      ["read_health", { observationsPerDevice: 51 }], ["read_spend", { fromDate: "2026-02-30" }], ["read_spend", { toDate: "yesterday" }],
       ["read_health", []],
     ] as const) {
       expect(parseReadToolArguments(tool, args), `${tool} ${JSON.stringify(args)}`).toBeNull();
+    }
+  });
+
+  it("says which argument was wrong, and what the tool takes", () => {
+    expect(checkReadToolArguments("read_turn_facts", { entry_id: WORLD }))
+      .toEqual({ ok: false, problem: 'unknown argument "entry_id"; read_turn_facts takes entryId' });
+    expect(checkReadToolArguments("read_spend", { fromDate: "2026-11-01", to_date: "x" }))
+      .toEqual({ ok: false, problem: 'unknown argument "to_date"; read_spend takes fromDate and toDate' });
+    expect(checkReadToolArguments("read_turn_facts", {})).toEqual({ ok: false, problem: "entryId must be the UUID of a Channel message" });
+    expect(checkReadToolArguments("read_events_since", { limit: 0 })).toEqual({ ok: false, problem: "limit must be an integer from 1 to 500" });
+    expect(checkReadToolArguments("read_health", { observationsPerDevice: -1 }))
+      .toEqual({ ok: false, problem: "observationsPerDevice must be an integer from 0 to 50" });
+    expect(checkReadToolArguments("read_spend", { toDate: "yesterday" })).toEqual({ ok: false, problem: "toDate must be a day as YYYY-MM-DD" });
+    expect(checkReadToolArguments("read_health", [])).toEqual({ ok: false, problem: "arguments must be an object" });
+    // An argument name is shown short and printable.
+    const long = checkReadToolArguments("read_health", { ["x".repeat(100) + "\n"]: 1 });
+    expect(long.ok === false && long.problem).toBe(`unknown argument "${"x".repeat(40)}"; read_health takes observationsPerDevice`);
+  });
+
+  it("takes its arguments in camelCase, like the fields it returns", () => {
+    for (const tool of READ_TOOLS) {
+      for (const name of Object.keys(tool.inputSchema.properties)) expect(name, `${tool.name}.${name}`).toMatch(/^[a-z][a-zA-Z]*$/u);
     }
   });
 
@@ -118,7 +141,7 @@ describe("running a read tool", () => {
     const { runner } = fakeRunner([message(1)], ["read_channel"]);
     const tools = new ReadTools({ runner, gatewayOnlineMs: 600_000, now: () => NOW });
     expect(await tools.run({ credential: "t", args: { tool: "read_events_since", cursor: encodeCursor(OTHER_WORLD, 0), limit: 10 } }))
-      .toEqual({ outcome: "invalid_params" });
+      .toEqual({ outcome: "invalid_params", problem: "cursor is not a cursor for this World; leave it out to start from the beginning" });
   });
 
   it("links pictures for at most 15 minutes and never past the credential, and never hands out storage keys", async () => {
@@ -156,7 +179,7 @@ describe("running a read tool", () => {
     const spend = await tools.run({ credential: "t", args: { tool: "read_spend", fromDate: null, toDate: null } });
     expect(spend).toMatchObject({ outcome: "ok", value: { fromDate: "2026-10-18", toDate: "2026-11-16", timeZone: "UTC" } });
     expect(await tools.run({ credential: "t", args: { tool: "read_spend", fromDate: "2025-01-01", toDate: "2026-11-16" } }))
-      .toEqual({ outcome: "invalid_params" });
+      .toEqual({ outcome: "invalid_params", problem: "toDate must be on or after fromDate, and at most 366 days after it" });
   });
 });
 
@@ -225,9 +248,12 @@ describe("POST /mcp with the read tools", () => {
     ]) {
       expect(JSON.parse((await call("tools/call", params)).body).error.code).toBe(-32602);
     }
+    expect(JSON.parse((await call("tools/call", { name: "read_turn_facts", arguments: { entry_id: WORLD } })).body).error)
+      .toEqual({ code: -32602, message: 'Invalid params: unknown argument "entry_id"; read_turn_facts takes entryId' });
     expect(requests).toEqual([]);
-    reply = { outcome: "invalid_params" };
-    expect(JSON.parse((await call("tools/call", { name: "read_events_since", arguments: { cursor: "x" } })).body).error.code).toBe(-32602);
+    reply = { outcome: "invalid_params", problem: "cursor is not a cursor for this World; leave it out to start from the beginning" };
+    expect(JSON.parse((await call("tools/call", { name: "read_events_since", arguments: { cursor: "x" } })).body).error)
+      .toEqual({ code: -32602, message: "Invalid params: cursor is not a cursor for this World; leave it out to start from the beginning" });
     reply = { outcome: "denied", category: "permission_denied" };
     expect((await call("tools/call", { name: "read_health" })).status).toBe(403);
     reply = { outcome: "unauthenticated" };
@@ -236,7 +262,7 @@ describe("POST /mcp with the read tools", () => {
 
   it("marks a read that found nothing to report as a tool error", async () => {
     reply = { outcome: "ok", value: { error: "That is not a Mate's Channel message in this World." }, isError: true };
-    const called = JSON.parse((await call("tools/call", { name: "read_turn_facts", arguments: { entry_id: WORLD } })).body);
+    const called = JSON.parse((await call("tools/call", { name: "read_turn_facts", arguments: { entryId: WORLD } })).body);
     expect(called.result.isError).toBe(true);
   });
 });
