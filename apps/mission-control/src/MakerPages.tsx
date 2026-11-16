@@ -534,7 +534,11 @@ export function SkinDesigner({ view, preview, onPreview, onSaved, environmentId 
 }
 
 /** A member speaks in the Channel; the Mates answer through the worker, so the page checks back a few times. */
-function SpeakBox({ environmentId, onSpoken }: Readonly<{ environmentId: string; onSpoken: (view: MemberWorldView) => void }>) {
+/** Enter sends; Shift+Enter is a new line. Not while an input method is still composing (Japanese, Chinese…). */
+export const enterSends = (key: Readonly<{ key: string; shiftKey: boolean; isComposing: boolean }>): boolean =>
+  key.key === "Enter" && !key.shiftKey && !key.isComposing;
+
+export function SpeakBox({ environmentId, onSpoken }: Readonly<{ environmentId: string; onSpoken: (view: MemberWorldView) => void }>) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string>();
@@ -564,9 +568,14 @@ function SpeakBox({ environmentId, onSpoken }: Readonly<{ environmentId: string;
   return (
     <form className="speak-form" onSubmit={(event) => { event.preventDefault(); void send(); }}>
       <label className="visually-hidden" htmlFor="speak-text">Say something to the World</label>
-      <textarea id="speak-text" required maxLength={1000} value={text} placeholder="Say something. Name a Mate to ask them directly."
-        onChange={(event) => setText(event.target.value)} />
-      <button type="submit" disabled={sending || text.trim() === ""}>{sending ? "Sending…" : "Say it"}</button>
+      <textarea id="speak-text" required maxLength={1000} value={text} placeholder="Say something. Name a Mate to ask them directly. Enter sends; Shift+Enter for a new line."
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={(event) => {
+          if (!enterSends({ key: event.key, shiftKey: event.shiftKey, isComposing: event.nativeEvent.isComposing })) return;
+          event.preventDefault();
+          if (!sending && text.trim() !== "") event.currentTarget.form?.requestSubmit();
+        }} />
+      <button type="submit" disabled={sending || text.trim() === ""}>{sending ? "Sending…" : "Send to World"}</button>
       {waiting && <span className="muted" role="status">The Mates are thinking…</span>}
       {error !== undefined && <p className="form-error" role="alert">{error}</p>}
     </form>

@@ -447,15 +447,19 @@ const WAKE_LABELS: Readonly<Record<ChannelEntry["wake"], string>> = {
   none: "",
 };
 
-/** The World's shared conversation: device cards with source and time, and each speaker's words attributed to them. */
+/**
+ * The World's shared conversation: device cards with source and time, and each speaker's words attributed to them.
+ * Newest first, under the box to speak in, so what just happened is what you see.
+ */
 export function Channel({ entries, speak, decide }: Readonly<{ entries: readonly ChannelEntry[]; speak?: ReactNode; decide?: DecideAction | undefined }>) {
   return (
     <>
+      {speak}
       {entries.length === 0 ? (
         <p className="empty-state">The channel is quiet. Mates speak here when their devices sense something, when they are named, or when the Director sends them.</p>
       ) : (
         <ol className="channel">
-          {entries.map((entry) => (
+          {[...entries].reverse().map((entry) => (
             <li key={entry.id} className={`channel-${entry.kind}`}>
               {entry.kind === "card" ? (
                 <p><span className="card-kicker">{entry.speaker} · <time dateTime={entry.at}>{formatWhen(entry.at)}</time></span><br />{entry.text}</p>
@@ -479,7 +483,6 @@ export function Channel({ entries, speak, decide }: Readonly<{ entries: readonly
           ))}
         </ol>
       )}
-      {speak}
     </>
   );
 }

@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { ActionStatus, ConnectedNote, ConnectLine, DeviceForm, modeLine, SkinDesigner, sshLine, WorldSetup, type MemberWorldView } from "./MakerPages.js";
+import { ActionStatus, ConnectedNote, ConnectLine, DeviceForm, enterSends, modeLine, SkinDesigner, SpeakBox, sshLine, WorldSetup, type MemberWorldView } from "./MakerPages.js";
 import { Channel, Platform, routeFor, type ChannelEntry, type WorldView } from "./Platform.js";
 
 const world: WorldView = {
@@ -102,6 +102,20 @@ describe("Platform", () => {
     expect(html).toContain("Showed the channel a picture.");
     expect(html).toContain("Humidity 86%. 86 is above 80.");
     expect(html).toContain("Senses and acts only through its own device");
+  });
+
+  it("shows the Channel newest first, under the box to speak in", () => {
+    const html = renderToStaticMarkup(<Channel entries={world.smallWorld.channel} speak={<form id="speak-box" />} />);
+    expect(html.indexOf("speak-box")).toBeLessThan(html.indexOf("02:14. Movement, east rail."));
+    expect(html.indexOf("02:14. Movement, east rail.")).toBeLessThan(html.indexOf("Humidity 86%. 86 is above 80."));
+  });
+
+  it("sends what is typed with Send to World or Enter, keeping Shift+Enter and input-method Enter for writing", () => {
+    expect(renderToStaticMarkup(<SpeakBox environmentId="w1" onSpoken={() => undefined} />)).toContain(">Send to World</button>");
+    expect(enterSends({ key: "Enter", shiftKey: false, isComposing: false })).toBe(true);
+    expect(enterSends({ key: "Enter", shiftKey: true, isComposing: false })).toBe(false);
+    expect(enterSends({ key: "Enter", shiftKey: false, isComposing: true })).toBe(false);
+    expect(enterSends({ key: "a", shiftKey: false, isComposing: false })).toBe(false);
   });
 
   it("lists registry device models without household details", () => {
