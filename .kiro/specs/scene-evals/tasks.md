@@ -25,18 +25,21 @@ Tasks 1 to 4 are done: they came with the Scene Evals in the Dead Reckoning desi
   - Done 2026-11-14 (`7711f1b`).
   - _Requirements: 4.1, 4.2, 4.4, 6.1, 6.3, 7.1, 7.2_
 
-- [ ] 5. Count Validator_Rescues
+- [x] 5. Count Validator_Rescues
   - Have `validateMateTurn`, `validateDirectorChoice`, and `validateReflection` report what they dropped or clamped (an action the Mate doesn't have, an addressee not in the crew, a disposition out of range, a feeling about someone who isn't a Mate) without changing what they return; count them per call kind and model in each Run and the Scorecard.
   - Add unit tests that each rescue is counted once.
+  - Done 2026-11-16: each validator takes an optional note; `BedrockChannelModel` reports through `collectValidatorRescues`, which only the eval uses.
   - _Requirements: 3.5_
 
-- [ ] 6. Check summaries and reflections
+- [x] 6. Check summaries and reflections
   - Code: every belief citation in a reflection names an Observation from the exchange's lines.
   - Judge: add the final summary and each Mate's reflections to the brief, and a finding list for anything in them no Step or message gave.
+  - Done 2026-11-16. Today the wrap-up re-cites every belief to the latest exchange's Observations, so the citation check passes by construction; it guards against a regression. Grounded memory and continuity keeps each belief's own Sources.
   - _Requirements: 3.6, 4.3_
 
-- [ ] 7. Add cost and time to the Scorecard
+- [x] 7. Add cost and time to the Scorecard
   - Sum Bedrock's reported input and output tokens per model per Run, price them from a small table, and time each Run; report both per fixture and per model.
+  - Done 2026-11-16: the in-memory World keeps the same model usage records production writes, plus the Judge's; `PRICES` in `scene-test.ts` holds list prices.
   - _Requirements: 6.2_
 
 - [ ] 8. Judge with another model family

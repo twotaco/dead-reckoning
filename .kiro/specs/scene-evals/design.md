@@ -36,12 +36,12 @@ Each Step queues its work, then the Run processes the queue until only the wrap-
 - **Repeats**: a Mate line whose words (longer than two letters) overlap an earlier Mate line's by 80% or more.
 - **Unseen times**: an `HH:MM` in a Mate line more than two minutes from every Step and message time, or more than thirty minutes for a time on the hour or half hour.
 - **Proposals**, and **asked again**: proposals refused because one for the same Body was waiting.
-- **Validator_Rescues** (to build): the validators in `packages/application/src/channel.ts` (`validateMateTurn`, `validateDirectorChoice`, `validateReflection`) count what they drop or clamp; the Run reads the counts per call kind.
-- **Cited beliefs** (to build): every citation in a reflection's beliefs names an Observation from the exchange's lines.
+- **Validator_Rescues**: the validators in `packages/application/src/channel.ts` (`validateMateTurn`, `validateDirectorChoice`, `validateReflection`) count what they drop or clamp; the Run reads the counts per call kind.
+- **Cited beliefs**: every citation in a reflection's beliefs names an Observation from the exchange's lines.
 
 ## The Judge
 
-One Bedrock call per Run, with structured output: per Step, scores from 1 to 5 for in character, grounded, purposeful, fits the World, and engaging (easy to follow, distinct voices, and in a Story_World fun to read), and the issues found, quoting lines; overall, a usability score and notes. The brief gives the World and its kind, that the World is not live and what that means, each character's profile and abilities, the Shared Tools, and per Step what was fed in and what was said. The default Judge is Claude Opus 4.6. A Judge from another family (an OpenAI, DeepSeek, or Mistral model on Bedrock) is chosen with `--judge`; the Scorecard records which was used. The Judge will also read the final summary and the reflections and report anything in them that no Step or message gave.
+One Bedrock call per Run, with structured output: per Step, scores from 1 to 5 for in character, grounded, purposeful, fits the World, and engaging (easy to follow, distinct voices, and in a Story_World fun to read), and the issues found, quoting lines; overall, a usability score and notes. The brief gives the World and its kind, that the World is not live and what that means, each character's profile and abilities, the Shared Tools, and per Step what was fed in and what was said. The default Judge is Claude Opus 4.6. A Judge from another family (an OpenAI, DeepSeek, or Mistral model on Bedrock) is chosen with `--judge`; the Scorecard records which was used. The Judge also reads the final summary and the reflections and lists anything in them that no Step or message gave.
 
 ## Calibration
 
@@ -49,7 +49,7 @@ The owner rates Run reports on the same criteria in a small file next to each re
 
 ## Scorecard and reports
 
-`--runs N` plays each fixture N times (3 for any decision). The Scorecard line per fixture gives each criterion's average and the per-run usability scores, and the totals of each Code_Check; it will add pass rates, token cost, and time per Run, from Bedrock's reported usage. Each Run's report holds the check table, the Judge's notes, the transcript per Step with the Judge's findings under it, the Code_Check details, the final summary, each Mate's beliefs, goals, feelings, and memories, and the worker log. Reports go to `scene-results/` (ignored by git) or `--out`.
+`--runs N` plays each fixture N times (3 for any decision). The Scorecard line per fixture gives each criterion's average and the per-run usability scores, and the totals of each Code_Check; it adds cost (from Bedrock's reported tokens and the `PRICES` list) and time per Run. Each Run's report holds the check table, the Judge's notes, the transcript per Step with the Judge's findings under it, the Code_Check details, the final summary, each Mate's beliefs, goals, feelings, and memories, and the worker log. Reports go to `scene-results/` (ignored by git) or `--out`.
 
 ## What it has decided so far (2026-11-14)
 
