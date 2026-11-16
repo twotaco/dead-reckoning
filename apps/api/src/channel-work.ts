@@ -8,6 +8,7 @@ import {
   type DirectorChoice,
   type InnerLife,
   type MateTurnInput,
+  collectModelUsage,
   type ModelCallUsage,
   type Reflection,
   type TriggerSettings,
@@ -54,8 +55,6 @@ export interface StillReader {
 type Dependencies = Readonly<{
   runner: TenantTransactionRunner;
   model: ChannelModel;
-  /** Shared buffer that receives usage telemetry from the model's onModelUsage callback. */
-  usageCapture?: ModelCallUsage[];
   /** The current time, in milliseconds; the real clock unless a test plays a scene. */
   now?: () => number;
   stills?: StillReader;
@@ -67,25 +66,33 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
   const { runner, model } = dependencies;
   const log = dependencies.log ?? (() => undefined);
   const now = dependencies.now ?? Date.now;
-  const usageCapture = dependencies.usageCapture;
 
-  function recordUsage(
+  /**
+   * Makes one model call for a Mate (its id) or the Director (null) and records
+   * what it cost, in its own transaction, even when the call fails. Only the
+   * calls made inside this one are recorded here, so nothing is ever booked to
+   * another job, Mate or World.
+   */
+  async function metered<T>(
     as: (operation: string) => VerifiedPrincipalContext,
     environmentId: string,
-    actorId: string,
-    actorKind: "mate" | "director",
-  ): void {
-    if (usageCapture === undefined) return;
-    const drained = usageCapture.splice(0);
-    for (const usage of drained) {
-      void runner.run(as("character_write"), (repositories) =>
-        repositories.events.insertModelUsageRecord(environmentId, {
-          actorId, actorKind, modelIdentifier: usage.modelId,
-          inputTokens: usage.inputTokens, outputTokens: usage.outputTokens,
-          elapsedMs: usage.elapsedMs, calledAt: new Date(),
-        }),
-      ).catch((err: unknown) =>
-        log(`model usage recording failed: ${err instanceof Error ? err.message : String(err)}`));
+    mateId: string | null,
+    call: () => Promise<T>,
+  ): Promise<T> {
+    const calls: ModelCallUsage[] = [];
+    try {
+      return await collectModelUsage(calls, call);
+    } finally {
+      for (const usage of calls) {
+        await runner.run(as("character_write"), (repositories) =>
+          repositories.events.insertModelUsageRecord(environmentId, {
+            actorId: mateId, actorKind: mateId === null ? "director" : "mate", modelIdentifier: usage.modelId,
+            inputTokens: usage.inputTokens, outputTokens: usage.outputTokens,
+            elapsedMs: usage.elapsedMs, calledAt: new Date(),
+          }),
+        ).catch((error: unknown) =>
+          log(`model usage wasn't recorded: ${error instanceof Error ? error.message : String(error)}`));
+      }
     }
   }
 
@@ -141,7 +148,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         ? await dependencies.stills.read(scene.stillKey)
         : null;
       const profile = mate.profile;
-      const turn = await model.speak({
+      const turn = await metered(as, job.environmentId, mate.id, () => model.speak({
         world: scene.world,
         scenario: scene.scenario,
         situation: scene.situation,
@@ -171,8 +178,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             ...(image === null ? {} : { image }),
           },
         }),
-      });
-      recordUsage(as, job.environmentId, mateId, "mate");
+      }));
       if (turn.say === null) {
         // Nothing to add: this exchange is winding down.
         await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
@@ -195,9 +201,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           ...(turn.showImage && turn.picture !== null ? { request: { picture: turn.picture } } : {}),
         });
         proposedIn = message.id;
-        // Assign a world event sequence and record the turn's inputs.
-        const seq = await repositories.events.nextWorldEventSeq(job.environmentId);
-        await repositories.events.assignChannelMessageSeq(message.id, job.environmentId, seq);
+        // What this Mate was given for the turn, kept with what it said.
         await repositories.events.insertTurnInputRecord(job.environmentId, {
           channelEntryId: message.id,
           mateId: mate.id,
@@ -267,7 +271,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const newest = scene.lines.filter((line) => line.kind !== "director").at(-1);
       if (after !== "" && newest !== undefined && newest.id !== after) return;
       const addressed = Array.isArray(job.payload.addressed) ? job.payload.addressed.map(String) : [];
-      const choice = await model.next({
+      const choice = await metered(as, job.environmentId, null, () => model.next({
         world: scene.world,
         scenario: scene.scenario,
         situation: scene.situation,
@@ -276,8 +280,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         actsOnItsOwn: scene.actsOnItsOwn,
         turnsSoFar: chain,
         ...(addressed.length > 0 ? { addressed } : {}),
-      });
-      recordUsage(as, job.environmentId, "director", "director");
+      }));
       const answering = choice.mateId !== null && addressed.includes(choice.mateId);
       await direct(job, as, choice, answering ? "mention" : "director", chain, scene.crew,
         answering ? text(job.payload.addressedBy) : undefined, text(job.payload.askedIn) || undefined, after || undefined);
@@ -301,10 +304,9 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const world = { name: gathered.direction?.name ?? "", description: gathered.direction?.description ?? "", now: clock(new Date(now()).toISOString()) };
       const scenario = gathered.direction?.scenario ?? "";
       const lines = said.map((line) => ({ ...toLine(line), at: clock(line.createdAt) }));
-      const situation = await model.summarize({
+      const situation = await metered(as, job.environmentId, null, () => model.summarize({
         world, scenario, crew: gathered.crew.map((mate) => mate.name), previous: gathered.summary?.summary ?? "", lines,
-      });
-      recordUsage(as, job.environmentId, "director", "director");
+      }));
       const throughSequence = gathered.lines.at(-1)!.sequence;
       const saved = await runner.run(as("character_write"), (repositories) =>
         repositories.channel.saveSummary(job.environmentId, { summary: situation, throughSequence }));
@@ -314,7 +316,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const cited = [...new Set(said.flatMap((line) => line.observationIds))].slice(0, 5);
       for (const mate of gathered.crew.filter((member) => speakers.has(member.id))) {
         const profile = mate.profile;
-        const reflection = await model.reflect({
+        const reflection = await metered(as, job.environmentId, mate.id, () => model.reflect({
           world, scenario, situation,
           mate: {
             name: mate.name,
@@ -327,8 +329,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           },
           others: gathered.crew.filter((other) => other.id !== mate.id).map((other) => other.name),
           lines,
-        });
-        recordUsage(as, job.environmentId, mate.id, "mate");
+        }));
         const continuity = grownContinuity(mate.continuity, reflection, gathered.crew, {
           organizationId: job.organizationId, environmentId: job.environmentId, cited, at: new Date().toISOString(),
         });
@@ -354,7 +355,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         log(`heartbeat in ${job.environmentId}: a conversation is going on, so it waits`);
         return;
       }
-      const choice = await model.heartbeat({
+      const choice = await metered(as, job.environmentId, null, () => model.heartbeat({
         world: scene.world,
         scenario: scene.scenario,
         situation: scene.situation,
@@ -364,8 +365,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         readings: scene.readings.map((reading) => ({
           source: reading.providerAlias, summary: observationSummary(reading), at: scene.clock(reading.at),
         })),
-      });
-      recordUsage(as, job.environmentId, "director", "director");
+      }));
       const asked = scene.crew.find((member) => member.id === choice.mateId);
       log(`heartbeat in ${job.environmentId}: ${asked === undefined ? "nothing needed doing" : `asked ${asked.name}: ${choice.request ?? "(no request)"}`}`);
       await direct(job, as, choice, "heartbeat", 0, scene.crew);
@@ -642,13 +642,15 @@ export function grownContinuity(
   };
 }
 
-/** The ordered observations, memories, and messages shown to the Mate, without Sensitive Configuration or binary data. */
+/** What the Mate was shown, in order: the running summary, observations, memories and messages, without Sensitive Configuration or binary data. */
 function turnInputsJson(
   scene: ReturnType<typeof loadScene> extends Promise<infer T> ? T : never,
   mate: ChannelMate,
   sensed: ChannelObservation | null,
 ): unknown[] {
   const items: unknown[] = [];
+  // The running summary comes first: it is where a detail from earlier turns reaches this one.
+  if (scene.situation.trim() !== "") items.push({ kind: "summary", text: scene.situation });
   if (sensed !== null) {
     items.push({ kind: "observation", label: sensed.providerAlias, text: observationSummary(sensed) });
   }

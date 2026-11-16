@@ -442,16 +442,13 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
       const names = new Set((slug === undefined ? [] : definitions.get(slug) ?? []).map((definition) => definition.name));
       for (const check of Array.isArray(part.checks) ? part.checks as { capability?: unknown; ok?: unknown; result?: unknown }[] : []) {
         if (typeof check.capability !== "string" || !names.has(check.capability)) continue;
-        const seqResult = await this.client.query<{ next_world_event_seq: string }>(
-          "SELECT app.next_world_event_seq($1) AS next_world_event_seq", [environmentId]);
-        const capSeq = Number(seqResult.rows[0]!.next_world_event_seq);
         await this.#query(`
           UPDATE app.provider_capability
           SET status = $5, behavior_checked = 'Checked by its board when it was found', observed_result = $6,
-              evidence_time = $7, world_event_seq = $8, version = version + 1, updated_at = now()
+              evidence_time = $7, version = version + 1, updated_at = now()
           WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3 AND name = $4 AND removed_at IS NULL
         `, [org, environmentId, providerId, check.capability, check.ok === true ? "available" : "unavailable",
-          typeof check.result === "string" ? check.result.slice(0, 300) : null, row.reported_at, capSeq]);
+          typeof check.result === "string" ? check.result.slice(0, 300) : null, row.reported_at]);
       }
     }
     await this.#query(`

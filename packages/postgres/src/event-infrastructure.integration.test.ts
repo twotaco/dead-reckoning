@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
 import { Pool } from "pg";
 
 import { establishContext, PgTenantTransactionRunner, type VerifiedPrincipalContext } from "./transaction-runner.js";
@@ -21,7 +22,9 @@ const ids = Object.freeze({
   agentConnection: "7e100000-0000-4000-8000-000000000ac1",
   brandNewWorld: "7e100000-0000-4000-8000-000000000e01",
   otherWorld: "7e100000-0000-4000-8000-000000000e02",
+  homeGateway: "7e100000-0000-4000-8000-000000000a01",
 });
+const gatewayToken = createHash("sha256").update("event-test-gateway-token").digest();
 
 const backgroundAgent = (operation = "character_write"): VerifiedPrincipalContext => ({
   principalId: seed.agent, principalType: "background_agent",
@@ -69,6 +72,17 @@ describeDatabase("PostgreSQL Event Infrastructure", () => {
       VALUES ($1, $2, $3, $4, 'event-test-agent', 'active', 'event-test-setup', now() + interval '1 day')
       ON CONFLICT (id) DO NOTHING
     `, [ids.agentConnection, seed.organization, seed.environment, seed.owner]);
+    const principal = await pool.query<{ id: string }>(`
+      INSERT INTO app.service_principal (organization_id, kind, token_subject)
+      VALUES ($1, 'environment_gateway', 'gateway:event-test') RETURNING id
+    `, [seed.organization]);
+    await pool.query(`
+      INSERT INTO app.service_principal_environment (organization_id, service_principal_id, environment_id) VALUES ($1, $2, $3)
+    `, [seed.organization, principal.rows[0]!.id, seed.environment]);
+    await pool.query(`
+      INSERT INTO app.gateway (id, organization_id, environment_id, name, service_principal_id, token_hash, last_seen_at)
+      VALUES ($1, $2, $3, 'Event test gateway', $4, $5, now())
+    `, [ids.homeGateway, seed.organization, seed.environment, principal.rows[0]!.id, gatewayToken]);
   });
 
   afterAll(async () => {
@@ -109,8 +123,6 @@ describeDatabase("PostgreSQL Event Infrastructure", () => {
         wakeReason: "trigger",
         body: "Hello from event test",
       });
-      const seq = await repositories.events.nextWorldEventSeq(seed.environment);
-      await repositories.events.assignChannelMessageSeq(message.id, seed.environment, seq);
       await repositories.events.insertTurnInputRecord(seed.environment, {
         channelEntryId: message.id,
         mateId: ids.mate,
@@ -130,6 +142,87 @@ describeDatabase("PostgreSQL Event Infrastructure", () => {
       "SELECT world_event_seq FROM app.channel_message WHERE id = $1",
       [messageId]);
     expect(msgRow.rows[0]!.world_event_seq).not.toBeNull();
+  });
+
+  it("gives every Channel message a position as it is saved: a Mate, the Director, a member, and a card", async () => {
+    const bodies = ["A Mate speaks", "The Director directs", "A card reads"];
+    await runner.run(backgroundAgent(), async (repositories) => {
+      await repositories.channel.post({ environmentId: seed.environment, senderKind: "mate", senderMateId: ids.mate,
+        senderLabel: "EventTestMate", wakeReason: "trigger", body: bodies[0]! });
+      await repositories.channel.post({ environmentId: seed.environment, senderKind: "director", senderLabel: "Director",
+        wakeReason: "none", body: bodies[1]! });
+      await repositories.channel.post({ environmentId: seed.environment, senderKind: "card", senderLabel: "Event test camera",
+        wakeReason: "trigger", body: bodies[2]! });
+    });
+    // A member's message, written as the owner would write it.
+    await pool.query(`
+      INSERT INTO app.channel_message (organization_id, environment_id, sender_kind, sender_user_id, sender_label, body)
+      VALUES ($1, $2, 'member', $3, 'Owner', 'A member speaks')
+    `, [seed.organization, seed.environment, seed.owner]);
+    const rows = await pool.query<{ body: string; world_event_seq: string | null }>(`
+      SELECT body, world_event_seq FROM app.channel_message
+      WHERE environment_id = $1 AND body = ANY($2) ORDER BY sequence
+    `, [seed.environment, [...bodies, "A member speaks"]]);
+    expect(rows.rows.map((row) => row.body)).toEqual([...bodies, "A member speaks"]);
+    const positions = rows.rows.map((row) => Number(row.world_event_seq));
+    expect(positions.every((position) => position > 0)).toBe(true);
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+    expect(new Set(positions).size).toBe(positions.length);
+  });
+
+  it("records a Director call's usage with no Mate, and refuses a Mate call without one", async () => {
+    await runner.run(backgroundAgent(), (repositories) =>
+      repositories.events.insertModelUsageRecord(seed.environment, {
+        actorId: null, actorKind: "director", modelIdentifier: "director-model",
+        inputTokens: 800, outputTokens: 10, elapsedMs: 300, calledAt: new Date(),
+      }));
+    const stored = await pool.query("SELECT actor_id, actor_kind FROM app.model_usage_record WHERE model_identifier = 'director-model'");
+    expect(stored.rows).toEqual([{ actor_id: null, actor_kind: "director" }]);
+    await expect(runner.run(backgroundAgent(), (repositories) =>
+      repositories.events.insertModelUsageRecord(seed.environment, {
+        actorId: null, actorKind: "mate", modelIdentifier: "mate-model",
+        inputTokens: 1, outputTokens: 1, elapsedMs: 1, calledAt: new Date(),
+      }))).rejects.toThrow();
+  });
+
+  it("records a gateway online once while it stays online, then offline and online again", async () => {
+    const report = () => pool.query("SELECT app.record_gateway_online($1)", [gatewayToken]);
+    // It reports every few minutes; a later report while online adds nothing.
+    for (let i = 0; i < 12; i++) await report();
+    await pool.query("UPDATE app.gateway_status_event SET event_time = now() - interval '1 hour' WHERE gateway_id = $1", [ids.homeGateway]);
+    await report();
+    // Silent past the threshold: one offline, however often the sweep runs.
+    await pool.query("UPDATE app.gateway SET last_seen_at = now() - interval '20 minutes' WHERE id = $1", [ids.homeGateway]);
+    await pool.query("SELECT app.record_gateway_offline_events(600000)");
+    await pool.query("SELECT app.record_gateway_offline_events(600000)");
+    await report();
+    await report();
+    const events = await pool.query<{ status: string; world_event_seq: string }>(
+      "SELECT status, world_event_seq FROM app.gateway_status_event WHERE gateway_id = $1 ORDER BY world_event_seq", [ids.homeGateway]);
+    expect(events.rows.map((event) => event.status)).toEqual(["online", "offline", "online"]);
+  });
+
+  it("keeps turn facts at least 7 days, whatever it is asked", async () => {
+    await expect(pool.query("SELECT app.soft_delete_expired_turn_input_records(0)")).rejects.toThrow(/at least 7 days/u);
+    await expect(pool.query("SELECT app.soft_delete_expired_turn_input_records(6)")).rejects.toThrow(/at least 7 days/u);
+  });
+
+  it("never lets the runtime role rewrite an observation or a message, or take positions itself", async () => {
+    const client = await pool.connect();
+    try {
+      for (const statement of [
+        "UPDATE app.observation SET fact = '{}'::jsonb WHERE organization_id = $1",
+        "UPDATE app.channel_message SET body = 'rewritten' WHERE organization_id = $1",
+        "SELECT app.take_world_event_seq($1, $1)",
+      ]) {
+        await client.query("BEGIN");
+        await establishContext(client, statement.includes("observation") ? gatewayContext() : backgroundAgent());
+        await expect(client.query(statement, [seed.organization])).rejects.toThrow(/permission denied/u);
+        await client.query("ROLLBACK");
+      }
+    } finally {
+      client.release();
+    }
   });
 
   it("agent client can read turn_input_record with read_diagnostics_facts", async () => {
@@ -255,6 +348,9 @@ async function cleanup(pool: Pool): Promise<void> {
   await pool.query("DELETE FROM app.turn_input_record WHERE organization_id = $1", [seed.organization]).catch(() => undefined);
   await pool.query("DELETE FROM app.model_usage_record WHERE organization_id = $1", [seed.organization]).catch(() => undefined);
   await pool.query("DELETE FROM app.gateway_status_event WHERE organization_id = $1", [seed.organization]).catch(() => undefined);
+  await pool.query("DELETE FROM app.gateway WHERE id = $1", [ids.homeGateway]).catch(() => undefined);
+  await pool.query("DELETE FROM app.service_principal_environment WHERE service_principal_id IN (SELECT id FROM app.service_principal WHERE token_subject = 'gateway:event-test')").catch(() => undefined);
+  await pool.query("DELETE FROM app.service_principal WHERE token_subject = 'gateway:event-test'").catch(() => undefined);
   await pool.query("DELETE FROM app.agent_connection WHERE id = $1", [ids.agentConnection]).catch(() => undefined);
   await pool.query("DELETE FROM app.pending_work WHERE organization_id = $1", [seed.organization]).catch(() => undefined);
   await pool.query("DELETE FROM app.channel_message WHERE organization_id = $1 AND environment_id = $2",
