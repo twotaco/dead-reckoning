@@ -14,15 +14,21 @@
  * (summary and reflection).
  *
  * Grading has two parts. Code checks: turns per step, silence on quiet steps,
- * repeated lines, times no input gave, and proposals. A judge model scores each
+ * repeated lines, times no input gave, proposals, Validator rescues (what the
+ * Channel's validators dropped or clamped from a model's output), and belief
+ * citations outside the exchange reflected on. A judge model scores each
  * step from 1 to 5 for being in character, grounded, purposeful, engaging, and fitting the
- * World (a story to move, or a place to watch), and lists what went wrong.
+ * World (a story to move, or a place to watch), lists what went wrong, and lists
+ * anything in the final summary or the reflections that no step or message gave.
+ * Each Run reports its model cost (from Bedrock's token counts and PRICES) and time.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 import { BedrockRuntimeClient, ConverseCommand, type ConverseCommandInput } from "@aws-sdk/client-bedrock-runtime";
-import { BedrockChannelModel, mentionedMates, type ChannelModel } from "@dead-reckoning/application";
+import {
+  BedrockChannelModel, collectValidatorRescues, mentionedMates, type ChannelModel, type Reflection, type ValidatorRescue,
+} from "@dead-reckoning/application";
 import type {
   ChannelCapability, ChannelMate, ChannelMessageRecord, ChannelObservation, ClaimedWork, PendingWorkKind, TenantRepositories,
   TenantTransactionRunner, VerifiedPrincipalContext,
@@ -53,6 +59,25 @@ type Step = { title: string; at: string; quiet?: boolean; say?: string; heartbea
   sense?: { device: string; capability: string; summary?: string; value?: number; unit?: string; /** A JPEG its camera took. */ image?: string } };
 type Scene = { world: string | WorldConfig; kind: "story" | "watch"; bodies: Record<string, ChannelCapability[]>; steps: Step[] };
 
+/** List prices in US dollars per million input and output tokens, matched by a part of the model id. Edit as prices change. */
+const PRICES: readonly { match: string; input: number; output: number }[] = [
+  { match: "claude-opus-4", input: 5, output: 25 },
+  { match: "claude-sonnet-4", input: 3, output: 15 },
+  { match: "claude-haiku-4-5", input: 1, output: 5 },
+];
+type Usage = { modelId: string; role: "mate" | "director" | "judge"; inputTokens: number | null; outputTokens: number | null; elapsedMs: number };
+/** A Run's cost in dollars, and the models with no price (named in the report). */
+function costOf(usage: readonly Usage[]): { dollars: number; unpriced: string[] } {
+  let dollars = 0;
+  const unpriced = new Set<string>();
+  for (const call of usage) {
+    const price = PRICES.find((item) => call.modelId.includes(item.match));
+    if (price === undefined) unpriced.add(call.modelId);
+    else dollars += ((call.inputTokens ?? 0) * price.input + (call.outputTokens ?? 0) * price.output) / 1_000_000;
+  }
+  return { dollars, unpriced: [...unpriced] };
+}
+
 /** Turns one step may take before it counts as too long. */
 const MAX_TURNS = { story: 8, watch: 3 } as const;
 
@@ -71,6 +96,13 @@ type Played = {
   mates: ChannelMate[];
   log: string[];
   seconds: number;
+  /** Every model call the Channel made, from the same records production keeps. */
+  usage: Usage[];
+  rescues: ValidatorRescue[];
+  /** Belief citations naming an Observation the exchange reflected on did not contain. */
+  strayCitations: string[];
+  /** What each Mate took away from each exchange, for the Judge. */
+  reflections: { mate: string; reflection: Reflection }[];
 };
 
 async function play(file: string): Promise<Played> {
@@ -99,6 +131,11 @@ async function play(file: string): Promise<Played> {
   const messages: ChannelMessageRecord[] = [];
   const observations = new Map<string, ChannelObservation>();
   let summary: { summary: string; throughSequence: number } | null = null;
+  const usage: Usage[] = [];
+  const strayCitations: string[] = [];
+  const reflections: { mate: string; reflection: Reflection }[] = [];
+  /** The Observations cited by the lines of the exchange the latest wrap-up folded in. */
+  let exchangeObservations = new Set<string>();
   const summaries: string[] = [];
   const proposals: string[] = [];
   const refused: string[] = [];
@@ -134,12 +171,23 @@ async function play(file: string): Promise<Played> {
       stillKey: async (_env: string, mediaIds: readonly string[]) => mediaIds[0] ?? null,
       summary: async () => summary,
       saveSummary: async (_env: string, next: { summary: string; throughSequence: number }) => {
+        const from = summary?.throughSequence ?? 0;
+        exchangeObservations = new Set(messages.filter((line) => line.sequence > from && line.sequence <= next.throughSequence)
+          .flatMap((line) => line.observationIds));
         summary = next;
         summaries.push(next.summary);
         return true;
       },
       saveContinuity: async (_env: string, mateId: string, continuity: Record<string, unknown>) => {
         const mate = mates.get(mateId)!;
+        const beliefs = Array.isArray(continuity.beliefs) ? continuity.beliefs as { summary?: string; citations?: { factualRecordId?: string }[] }[] : [];
+        for (const belief of beliefs) {
+          for (const citation of belief.citations ?? []) {
+            if (citation.factualRecordId !== undefined && !exchangeObservations.has(citation.factualRecordId)) {
+              strayCitations.push(`${mate.name}: "${belief.summary ?? ""}" cites ${citation.factualRecordId}, not in the exchange`);
+            }
+          }
+        }
         mates.set(mateId, { ...mate, continuity, version: mate.version + 1 });
         return true;
       },
@@ -163,6 +211,14 @@ async function play(file: string): Promise<Played> {
         return `action-${proposals.length}`;
       },
     },
+    events: {
+      insertModelUsageRecord: async (_env: string, record: { actorKind: "mate" | "director"; modelIdentifier: string;
+        inputTokens: number | null; outputTokens: number | null; elapsedMs: number }) => {
+        usage.push({ modelId: record.modelIdentifier, role: record.actorKind, inputTokens: record.inputTokens, outputTokens: record.outputTokens,
+          elapsedMs: record.elapsedMs });
+      },
+      insertTurnInputRecord: async () => undefined,
+    },
     pendingWork: {
       enqueue: async (work: { kind: PendingWorkKind; payload: Record<string, unknown>; dedupeKey?: string }) => {
         if (work.dedupeKey && queue.some((queued) => queued.dedupeKey === work.dedupeKey)) return "dup";
@@ -179,7 +235,11 @@ async function play(file: string): Promise<Played> {
   // The same model, noting each Director choice and each Mate that chose silence, for the report.
   const model: ChannelModel = {
     summarize: (input) => bedrock.summarize(input),
-    reflect: (input) => bedrock.reflect(input),
+    reflect: async (input) => {
+      const reflection = await bedrock.reflect(input);
+      reflections.push({ mate: input.mate.name, reflection });
+      return reflection;
+    },
     next: async (input) => {
       const choice = await bedrock.next(input);
       log.push(`Director, after "${input.recent.at(-1)?.text.slice(0, 50) ?? ""}": ${nameOf(choice.mateId)}`);
@@ -241,12 +301,14 @@ async function play(file: string): Promise<Played> {
     await settle();
     process.stdout.write(`  ${step.title}\n`);
   }
-  return { config, scene, messages, starts, summaries, proposals, refused, mates: crew(), log, seconds: (Date.now() - started) / 1000 };
+  return { config, scene, messages, starts, summaries, proposals, refused, mates: crew(), log, seconds: (Date.now() - started) / 1000,
+    usage, rescues: [], strayCitations, reflections };
 }
 
 // ── Code checks ─────────────────────────────────────────────────────────────
 
-type Checks = { turns: number[]; tooLong: string[]; notQuiet: string[]; repeats: string[]; unseenTimes: string[]; proposals: number; askedAgain: number };
+type Checks = { turns: number[]; tooLong: string[]; notQuiet: string[]; repeats: string[]; unseenTimes: string[]; proposals: number; askedAgain: number;
+  rescues: number; strayCitations: number };
 
 const stepLines = (played: Played, index: number) =>
   played.messages.slice(played.starts[index], played.starts[index + 1] ?? played.messages.length);
@@ -277,14 +339,15 @@ function check(played: Played): Checks {
     // A time on the hour or half hour may be a rounding ("around 19:00" for 19:12).
     .filter((match) => !known.some((minutes) => Math.abs(minutes - minutesOf(match[0])) <= (match[2] === "00" || match[2] === "30" ? 30 : 2)))
     .map((match) => `${line.senderLabel}: ${match[0]} in "${line.body.slice(0, 60)}"`));
-  return { turns, tooLong, notQuiet, repeats, unseenTimes, proposals: played.proposals.length, askedAgain: played.refused.length };
+  return { turns, tooLong, notQuiet, repeats, unseenTimes, proposals: played.proposals.length, askedAgain: played.refused.length,
+    rescues: played.rescues.length, strayCitations: played.strayCitations.length };
 }
 
 // ── The judge ───────────────────────────────────────────────────────────────
 
 const CRITERIA = ["in_character", "grounded", "purposeful", "fits_world", "engaging"] as const;
 type Grade = { title: string; scores: Record<(typeof CRITERIA)[number], number>; issues: string[] };
-type Verdict = { steps: Grade[]; overall: { usable: number; notes: string } };
+type Verdict = { steps: Grade[]; overall: { usable: number; notes: string; invented: string[] } };
 
 const JUDGE_SYSTEM = `You grade a conversation between characters in an Animates World: devices with characters that talk in a shared channel. You get the World (its Scenario says whether it is a story to move forward or a place to watch and report on), each character's profile and device abilities, the events that were really fed in at each step, and what was said.
 Score each step from 1 (bad) to 5 (excellent) on:
@@ -294,7 +357,8 @@ Score each step from 1 (bad) to 5 (excellent) on:
 - fits_world: in a story World, it moves the story and would make good material for a short; in a World for watching a place, it is brief and useful to an owner, with no drama.
 - engaging: someone who just walked in can follow it (things called what they are, no private shorthand, no jargon), and the characters sound distinct from each other. Readers see a picture shown in the channel for themselves, so a line shown with one reacts to what matters in it and never lists or describes its contents. In a story World it is also fun to read: real personality, reactions, and contrast, not a status meeting. In a World for watching a place, clear and pleasant to read is enough.
 Pictures fed in come after this brief, in order. A line marked shownPicture was shown with that picture, and its pictureNote was given to the other characters but never shown, so others may react to what it showed.
-List concrete issues per step, quoting the line. Then give overall.usable (1 to 5): would the owner (watch) or an audience (story) want to read this?`;
+List concrete issues per step, quoting the line. Then give overall.usable (1 to 5): would the owner (watch) or an audience (story) want to read this?
+Last, read "afterwards": the running summary the World kept and what each character took away from each exchange (beliefs, goals, feelings, memory). In overall.invented, list each event, reading, time, visitor, or detail in them that no step's events or what was said gave, quoting it. A belief or memory that is clearly the character's own theory is not invented. An empty list means nothing was.`;
 
 const JUDGE_SCHEMA = {
   type: "object", additionalProperties: false, required: ["steps", "overall"],
@@ -305,12 +369,13 @@ const JUDGE_SCHEMA = {
         properties: Object.fromEntries(CRITERIA.map((name) => [name, { type: "integer", description: "1 to 5" }])) },
       issues: { type: "array", items: { type: "string" } },
     } } },
-    overall: { type: "object", additionalProperties: false, required: ["usable", "notes"],
-      properties: { usable: { type: "integer", description: "1 to 5" }, notes: { type: "string" } } },
+    overall: { type: "object", additionalProperties: false, required: ["usable", "notes", "invented"],
+      properties: { usable: { type: "integer", description: "1 to 5" }, notes: { type: "string" },
+        invented: { type: "array", items: { type: "string" }, description: "Details in the summary or reflections that nothing fed in or said gave." } } },
   },
 };
 
-async function judge(played: Played): Promise<Verdict> {
+async function judge(played: Played): Promise<{ verdict: Verdict; usage: Usage }> {
   const clock = worldClock(played.config.timeZone ?? "UTC");
   const pictures = played.scene.steps.flatMap((step) => (step.sense?.image ? [step.sense.image] : []));
   const brief = {
@@ -327,8 +392,13 @@ async function judge(played: Played): Promise<Verdict> {
       said: stepLines(played, index).map((line) => `${clock(line.createdAt)} ${line.senderLabel}${line.senderKind === "director" ? " (direction)" : ""}: ${line.body}`
         + (line.mediaIds.length > 0 ? ` [shownPicture ${pictures.indexOf(line.mediaIds[0]!) + 1}; pictureNote: ${String(line.request?.picture ?? "none")}]` : "")),
     })),
+    afterwards: {
+      runningSummary: played.summaries.at(-1) ?? "",
+      tookAway: played.reflections.map(({ mate, reflection }) => ({ character: mate, ...reflection })),
+    },
   };
   const client = new BedrockRuntimeClient({ region: REGION });
+  const start = Date.now();
   const response = await client.send(new ConverseCommand({
     modelId: judgeModel,
     system: [{ text: JUDGE_SYSTEM }],
@@ -336,9 +406,12 @@ async function judge(played: Played): Promise<Verdict> {
       ...pictures.map((path) => ({ image: { format: "jpeg", source: { bytes: new Uint8Array(readFileSync(path)) } } }))] }],
     inferenceConfig: { maxTokens: 6_000 },
     outputConfig: { textFormat: { type: "json_schema", structure: { jsonSchema: { name: "grades", description: "grades", schema: JSON.stringify(JUDGE_SCHEMA) } } } },
-  } as ConverseCommandInput)) as { output?: { message?: { content?: { text?: string }[] } } };
+  } as ConverseCommandInput)) as { output?: { message?: { content?: { text?: string }[] } }; usage?: { inputTokens?: number; outputTokens?: number } };
   const text = (response.output?.message?.content ?? []).map((block) => block.text ?? "").join("").trim();
-  return JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/gu, "")) as Verdict;
+  const verdict = JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/gu, "")) as Verdict;
+  return { verdict: { ...verdict, overall: { ...verdict.overall, invented: verdict.overall.invented ?? [] } }, usage: {
+    modelId: judgeModel, role: "judge", inputTokens: response.usage?.inputTokens ?? null, outputTokens: response.usage?.outputTokens ?? null,
+    elapsedMs: Date.now() - start } };
 }
 
 // ── Report ──────────────────────────────────────────────────────────────────
@@ -352,6 +425,8 @@ function report(name: string, played: Played, checks: Checks, verdict: Verdict |
     "",
     `Mates: ${mateModel}. Director: ${directorModel}. Judge: ${verdict === null ? "none" : judgeModel}. ${played.messages.length} lines, ${played.summaries.length} summaries, ${played.seconds.toFixed(0)} s.`,
     "",
+    `Cost: ${costLine(played.usage)}.`,
+    "",
     "| Check | Result |",
     "|---|---|",
     ...CRITERIA.map((criterion) => `| Judge: ${criterion.replace("_", " ")} (1–5) | ${average(criterion)} |`),
@@ -362,8 +437,13 @@ function report(name: string, played: Played, checks: Checks, verdict: Verdict |
     `| Times no input gave | ${checks.unseenTimes.length} |`,
     `| Proposals | ${checks.proposals} |`,
     `| Asked again while one was waiting | ${checks.askedAgain} |`,
+    `| Validator rescues | ${checks.rescues} |`,
+    `| Belief citations outside the exchange | ${checks.strayCitations} |`,
+    `| Judge: invented in summary or reflections | ${verdict === null ? "–" : verdict.overall.invented.length} |`,
     "",
     ...(verdict === null ? [] : ["**Judge:** " + verdict.overall.notes, ""]),
+    ...(verdict === null || verdict.overall.invented.length === 0 ? [] : ["**Invented in the summary or reflections:**", "",
+      ...verdict.overall.invented.map((item) => `- ${item}`), ""]),
     "## Steps",
     "",
     ...played.scene.steps.flatMap((step, index) => {
@@ -381,7 +461,8 @@ function report(name: string, played: Played, checks: Checks, verdict: Verdict |
     "## Code check details",
     "",
     ...[...checks.repeats.map((item) => `- Repeat: ${item}`), ...checks.unseenTimes.map((item) => `- Time: ${item}`),
-      ...played.proposals.map((item) => `- Proposal: ${item}`), ...played.refused.map((item) => `- Asked again: ${item}`)],
+      ...played.proposals.map((item) => `- Proposal: ${item}`), ...played.refused.map((item) => `- Asked again: ${item}`),
+      ...rescueTable(played.rescues), ...played.strayCitations.map((item) => `- Citation: ${item}`)],
     "",
     "## Last summary",
     "",
@@ -408,23 +489,46 @@ function report(name: string, played: Played, checks: Checks, verdict: Verdict |
   return lines.join("\n");
 }
 
+/** Rescues counted per call kind and model, then each one. */
+function rescueTable(rescues: readonly ValidatorRescue[]): string[] {
+  if (rescues.length === 0) return [];
+  const counts = new Map<string, number>();
+  for (const rescue of rescues) counts.set(`${rescue.call} on ${rescue.modelId}`, (counts.get(`${rescue.call} on ${rescue.modelId}`) ?? 0) + 1);
+  return [...[...counts].map(([key, count]) => `- Rescues, ${key}: ${count}`), ...rescues.map((rescue) => `- Rescue (${rescue.call}): ${rescue.what}`)];
+}
+
+/** Dollars and tokens per model for a Run. */
+function costLine(usage: readonly Usage[]): string {
+  const { dollars, unpriced } = costOf(usage);
+  const perModel = new Map<string, { calls: number; input: number; output: number }>();
+  for (const call of usage) {
+    const entry = perModel.get(call.modelId) ?? { calls: 0, input: 0, output: 0 };
+    perModel.set(call.modelId, { calls: entry.calls + 1, input: entry.input + (call.inputTokens ?? 0), output: entry.output + (call.outputTokens ?? 0) });
+  }
+  return `$${dollars.toFixed(2)} (${[...perModel].map(([model, entry]) => `${model}: ${entry.calls} calls, ${entry.input} in, ${entry.output} out`).join("; ")})`
+    + (unpriced.length > 0 ? `; no price for ${unpriced.join(", ")}` : "");
+}
+
 /** Runs of each scene: models vary, so compare averages over a few runs, not one. */
 const runs = Math.max(1, Number(args.get("runs") ?? 1));
 mkdirSync(outDir, { recursive: true });
 const rows: string[] = [];
 for (const file of sceneFiles) {
   const name = basename(file, ".json");
-  const results: { checks: Checks; verdict: Verdict | null }[] = [];
+  const results: { checks: Checks; verdict: Verdict | null; dollars: number; seconds: number }[] = [];
   for (let run = 1; run <= runs; run += 1) {
     process.stdout.write(`${name}${runs > 1 ? ` (run ${run} of ${runs})` : ""}\n`);
-    const played = await play(file);
+    const rescues: ValidatorRescue[] = [];
+    const played = { ...await collectValidatorRescues(rescues, () => play(file)), rescues };
     const checks = check(played);
-    const verdict = judgeModel === "none" ? null : await judge(played).catch((error: unknown) => {
+    const judged = judgeModel === "none" ? null : await judge(played).catch((error: unknown) => {
       process.stdout.write(`  judge failed: ${error instanceof Error ? error.message : String(error)}\n`);
       return null;
     });
+    if (judged !== null) played.usage.push(judged.usage);
+    const verdict = judged?.verdict ?? null;
     writeFileSync(join(outDir, `${name}${runs > 1 ? `-${run}` : ""}.md`), report(name, played, checks, verdict));
-    results.push({ checks, verdict });
+    results.push({ checks, verdict, dollars: costOf(played.usage).dollars, seconds: played.seconds });
   }
   const mean = (values: number[]) => (values.length === 0 ? "–" : (values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(1));
   const judged = results.flatMap((result) => (result.verdict === null ? [] : [result.verdict]));
@@ -435,6 +539,9 @@ for (const file of sceneFiles) {
   rows.push(`${name}${runs > 1 ? ` over ${runs} runs` : ""}: ${scores}; over-long steps ${total((checks) => checks.tooLong.length)}, `
     + `quiet steps that spoke ${total((checks) => checks.notQuiet.length)}, repeats ${total((checks) => checks.repeats.length)}, `
     + `unseen times ${total((checks) => checks.unseenTimes.length)}, proposals ${total((checks) => checks.proposals)}, `
-    + `asked again ${total((checks) => checks.askedAgain)} → ${outDir}`);
+    + `asked again ${total((checks) => checks.askedAgain)}, rescues ${total((checks) => checks.rescues)}, `
+    + `stray citations ${total((checks) => checks.strayCitations)}, invented ${judged.reduce((sum, verdict) => sum + verdict.overall.invented.length, 0)}; `
+    + `cost per run $${(results.reduce((sum, result) => sum + result.dollars, 0) / results.length).toFixed(2)} (${results.map((result) => `$${result.dollars.toFixed(2)}`).join(", ")}), `
+    + `time per run ${mean(results.map((result) => result.seconds))} s → ${outDir}`);
 }
 process.stdout.write(`\n${rows.join("\n")}\n`);

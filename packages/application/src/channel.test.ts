@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   BedrockChannelModel,
   collectModelUsage,
+  collectValidatorRescues,
   evaluateTrigger,
   type ModelCallUsage,
   mentionedMates,
@@ -14,6 +15,7 @@ import {
   type DirectorInput,
   type MateTurnInput,
   type ReflectionInput,
+  type ValidatorRescue,
 } from "./channel.js";
 
 const humidity = { name: "tuya.reading.humidity", kind: "read", trigger: { kind: "threshold" as const, below: 20, above: 80 } };
@@ -88,6 +90,29 @@ describe("the Channel", () => {
     expect(validateDirectorChoice({ mateId: "deep-focus", request: " Check the rail. " }, input))
       .toEqual({ mateId: "deep-focus", request: "Check the rail." });
     expect(validateDirectorChoice({ mateId: "", request: "Anything" }, input)).toEqual({ mateId: null, request: null });
+  });
+
+  it("reports what it rescued from a Mate's turn and a Director's choice, once each", () => {
+    const heard: string[] = [];
+    const note = (what: string) => heard.push(what);
+    const run = "local.action.bounded-start-stop";
+    const withRun: MateTurnInput = { ...turnInput, mate: { ...turnInput.mate, actions: [{ what: "Short run.", working: true, id: run }] } };
+    const unsensed: MateTurnInput = { ...withRun };
+    delete (unsensed as { sensed?: unknown }).sensed;
+    expect(validateMateTurn({ say: "Go.", addressMateIds: ["deep-focus", "moulder", "nobody"], showImage: true, propose: { action: run, seconds: 600 } }, unsensed, note))
+      .toEqual(validateMateTurn({ say: "Go.", addressMateIds: ["deep-focus", "moulder", "nobody"], showImage: true, propose: { action: run, seconds: 600 } }, unsensed));
+    expect(heard).toEqual(["addressed 2 who are not another crew member", "proposal seconds 600 clamped to 10–120", "showed a picture it had not sensed"]);
+    heard.length = 0;
+    validateMateTurn({ say: "", addressMateIds: [], showImage: false, propose: { action: run, seconds: 30 } }, withRun, note);
+    validateMateTurn({ say: "Hm.", addressMateIds: [], showImage: false, propose: { action: "onvif.ptz-control", seconds: 30 } }, withRun, note);
+    validateMateTurn({ say: "Fine.", addressMateIds: ["deep-focus"], showImage: false, propose: { action: "", seconds: 30 } }, withRun, note);
+    expect(heard).toEqual(["proposed an action without saying anything", "proposed onvif.ptz-control, which is not one of its own actions"]);
+    heard.length = 0;
+    const input: DirectorInput = { world: { name: "", description: "" }, scenario: "", situation: "", crew, recent: [], actsOnItsOwn: false };
+    validateDirectorChoice({ mateId: "nobody", request: "Look." }, input, note);
+    validateDirectorChoice({ mateId: "", request: "" }, input, note);
+    validateDirectorChoice({ mateId: "deep-focus", request: "r".repeat(400) }, input, note);
+    expect(heard).toEqual(["chose someone who is not in the crew", "request clamped to 300 characters"]);
   });
 
   it("asks Bedrock for a structured turn and shows the Mate its own picture", async () => {
@@ -170,6 +195,41 @@ describe("growing a Mate's inner life", () => {
     expect(reflection.memory).toBeNull();
     expect(validateReflection({ beliefs: [{ summary: "Odd", disposition: "certain" }] }, input).beliefs)
       .toEqual([{ summary: "Odd", disposition: "unresolved" }]);
+  });
+
+  it("reports each rescue once without changing what it returns", () => {
+    const heard: string[] = [];
+    const note = (what: string) => heard.push(what);
+    const raw = {
+      beliefs: [{ summary: "Odd", disposition: "certain" }, ...Array.from({ length: 6 }, (_, index) => ({ summary: `B${index}`, disposition: "supported" }))],
+      goals: ["a", "b", "c", "d"],
+      feelings: [{ about: "scullery", summary: "Fair." }, { about: "Scullery", summary: "Again." }, { about: "The owner", summary: "Not a Mate." }],
+      memory: "x".repeat(600),
+    };
+    expect(validateReflection(raw, input, note)).toEqual(validateReflection(raw, input));
+    expect(heard).toEqual([
+      'belief disposition "certain" became unresolved', "1 beliefs over the limit of 6 dropped", "1 goals over the limit of 3 dropped",
+      'a feeling about "The owner", who is not another Mate, dropped', "1 repeated feelings about the same Mate dropped",
+      "memory clamped to 500 characters",
+    ]);
+    heard.length = 0;
+    expect(validateReflection({ beliefs: [{ summary: "Fine", disposition: "supported" }], goals: [], feelings: [], memory: "Kept." }, input, note).memory)
+      .toBe("Kept.");
+    expect(heard).toEqual([]);
+    expect(() => validateSummary("y".repeat(5_000), note)).not.toThrow();
+    expect(heard).toEqual(["summary clamped to 4000 characters"]);
+  });
+
+  it("collects the rescues of each model call, with the call and model, only for work that asks", async () => {
+    const reply = (body: unknown) => ({ output: { message: { content: [{ text: JSON.stringify(body) }] } } });
+    const client = { send: async () => reply({ mateId: "nobody", request: "" }) };
+    const model = new BedrockChannelModel({ region: "us-east-1", mateModelId: "mate-model", directorModelId: "director-model", client });
+    const director = { world: { name: "", description: "" }, scenario: "", situation: "", crew: [], recent: [], actsOnItsOwn: false };
+    const rescues: ValidatorRescue[] = [];
+    await collectValidatorRescues(rescues, () => model.heartbeat(director));
+    expect(rescues).toEqual([{ call: "heartbeat", modelId: "director-model", what: "chose someone who is not in the crew" }]);
+    await model.heartbeat(director);
+    expect(rescues).toHaveLength(1);
   });
 
   it("refuses an empty summary", () => {

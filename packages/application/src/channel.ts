@@ -238,25 +238,39 @@ export interface ChannelModel {
   reflect(input: ReflectionInput): Promise<Reflection>;
 }
 
+/** Hears what a validator dropped or clamped from a model's output, as a short description. */
+export type RescueNote = (what: string) => void;
+const unheard: RescueNote = () => {};
+
 /** Keeps model output within what the Mate may do. */
-export function validateMateTurn(raw: unknown, input: MateTurnInput): MateTurn {
+export function validateMateTurn(raw: unknown, input: MateTurnInput, rescued: RescueNote = unheard): MateTurn {
+  if (!isRecord(raw)) rescued("the turn was not an object");
   const value = isRecord(raw) ? raw : {};
-  const say = typeof value.say === "string" && value.say.trim().length > 0 ? value.say.trim().slice(0, 1_200) : null;
+  const said = typeof value.say === "string" ? value.say.trim() : "";
+  if (said.length > 1_200) rescued("say clamped to 1200 characters");
+  const say = said.length > 0 ? said.slice(0, 1_200) : null;
   const crewIds = new Set(input.crew.map((member) => member.id));
-  const addressMateIds = Array.isArray(value.addressMateIds)
-    ? [...new Set(value.addressMateIds.filter((id): id is string => typeof id === "string" && crewIds.has(id) && id !== input.mate.id))]
-    : [];
+  const named = Array.isArray(value.addressMateIds) ? value.addressMateIds : [];
+  const addressMateIds = [...new Set(named.filter((id): id is string => typeof id === "string" && crewIds.has(id) && id !== input.mate.id))];
+  const strays = named.filter((id) => !(typeof id === "string" && crewIds.has(id) && id !== input.mate.id));
+  if (strays.length > 0) rescued(`addressed ${strays.length} who ${strays.length === 1 ? "is" : "are"} not another crew member`);
   // Only its own actions, and only with something said about it.
   const proposal = isRecord(value.propose) ? value.propose : {};
+  const asked = typeof proposal.action === "string" && proposal.action !== "" ? proposal.action : null;
   const ownActions = new Set(input.mate.actions.map((action) => action.id).filter((id): id is string => typeof id === "string"));
   const seconds = typeof proposal.seconds === "number" && Number.isFinite(proposal.seconds) ? proposal.seconds : 30;
-  const propose = say !== null && typeof proposal.action === "string" && ownActions.has(proposal.action)
+  const allowed = say !== null && asked !== null && ownActions.has(asked);
+  if (asked !== null && !ownActions.has(asked)) rescued(`proposed ${asked}, which is not one of its own actions`);
+  else if (asked !== null && say === null) rescued("proposed an action without saying anything");
+  if (allowed && Math.round(Math.min(120, Math.max(10, seconds))) !== Math.round(seconds)) rescued(`proposal seconds ${seconds} clamped to 10–120`);
+  const propose = allowed
     ? {
-        action: proposal.action,
+        action: asked,
         seconds: Math.round(Math.min(120, Math.max(10, seconds))),
-        ...(proposal.action === BOUNDED_MOVEMENT_CAPABILITY && "sequence" in proposal ? { sequence: proposal.sequence } : {}),
+        ...(asked === BOUNDED_MOVEMENT_CAPABILITY && "sequence" in proposal ? { sequence: proposal.sequence } : {}),
       }
     : null;
+  if (value.showImage === true && say !== null && input.sensed?.image === undefined) rescued("showed a picture it had not sensed");
   const showImage = say !== null && value.showImage === true && input.sensed?.image !== undefined;
   return {
     say,
@@ -268,46 +282,57 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput): MateTurn {
 }
 
 /** Keeps the Director's choice to a real Mate with a body of work it can do. */
-export function validateDirectorChoice(raw: unknown, input: DirectorInput): DirectorChoice {
+export function validateDirectorChoice(raw: unknown, input: DirectorInput, rescued: RescueNote = unheard): DirectorChoice {
+  if (!isRecord(raw)) rescued("the choice was not an object");
   const value = isRecord(raw) ? raw : {};
   const mateId = typeof value.mateId === "string" && input.crew.some((member) => member.id === value.mateId)
     ? value.mateId
     : null;
-  const request = mateId !== null && typeof value.request === "string" && value.request.trim().length > 0
-    ? value.request.trim().slice(0, 300)
-    : null;
+  if (mateId === null && typeof value.mateId === "string" && value.mateId !== "") rescued("chose someone who is not in the crew");
+  const asked = typeof value.request === "string" ? value.request.trim() : "";
+  if (mateId !== null && asked.length > 300) rescued("request clamped to 300 characters");
+  const request = mateId !== null && asked.length > 0 ? asked.slice(0, 300) : null;
   return { mateId, request };
 }
 
 /** Keeps a summary to plain text of a sane length. */
-export function validateSummary(raw: unknown): string {
+export function validateSummary(raw: unknown, rescued: RescueNote = unheard): string {
   const value = isRecord(raw) ? raw.summary : raw;
   if (typeof value !== "string" || value.trim() === "") throw new Error("The summary was empty.");
+  if (value.trim().length > 4_000) rescued("summary clamped to 4000 characters");
   return value.trim().slice(0, 4_000);
 }
 
 /** Keeps a reflection small, well-formed, and about the Mates who exist. */
-export function validateReflection(raw: unknown, input: ReflectionInput): Reflection {
+export function validateReflection(raw: unknown, input: ReflectionInput, rescued: RescueNote = unheard): Reflection {
+  if (!isRecord(raw)) rescued("the reflection was not an object");
   const value = isRecord(raw) ? raw : {};
   const text = (item: unknown, max: number) => (typeof item === "string" && item.trim() ? item.trim().slice(0, max) : null);
-  const beliefs = (Array.isArray(value.beliefs) ? value.beliefs : []).flatMap((item) => {
+  const allBeliefs = (Array.isArray(value.beliefs) ? value.beliefs : []).flatMap((item) => {
     const belief = isRecord(item) ? item : {};
     const summary = text(belief.summary, 300);
-    const disposition = BELIEF_DISPOSITIONS.find((known) => known === belief.disposition) ?? "unresolved";
-    return summary === null ? [] : [{ summary, disposition }];
-  }).slice(0, 6);
-  const goals = (Array.isArray(value.goals) ? value.goals : []).flatMap((item) => {
+    const known = BELIEF_DISPOSITIONS.find((disposition) => disposition === belief.disposition);
+    if (summary !== null && known === undefined) rescued(`belief disposition ${JSON.stringify(belief.disposition)} became unresolved`);
+    return summary === null ? [] : [{ summary, disposition: known ?? "unresolved" }];
+  });
+  if (allBeliefs.length > 6) rescued(`${allBeliefs.length - 6} beliefs over the limit of 6 dropped`);
+  const allGoals = (Array.isArray(value.goals) ? value.goals : []).flatMap((item) => {
     const goal = text(item, 200);
     return goal === null ? [] : [goal];
-  }).slice(0, 3);
+  });
+  if (allGoals.length > 3) rescued(`${allGoals.length - 3} goals over the limit of 3 dropped`);
   const others = new Map(input.others.map((name) => [name.toLowerCase(), name]));
-  const feelings = (Array.isArray(value.feelings) ? value.feelings : []).flatMap((item) => {
+  const named = (Array.isArray(value.feelings) ? value.feelings : []).flatMap((item) => {
     const feeling = isRecord(item) ? item : {};
     const about = typeof feeling.about === "string" ? others.get(feeling.about.trim().toLowerCase()) : undefined;
     const summary = text(feeling.summary, 300);
+    if (summary !== null && about === undefined) rescued(`a feeling about ${JSON.stringify(feeling.about)}, who is not another Mate, dropped`);
     return about === undefined || summary === null ? [] : [{ about, summary }];
-  }).filter((feeling, index, all) => all.findIndex((other) => other.about === feeling.about) === index);
-  return { beliefs, goals, feelings, memory: text(value.memory, 500) };
+  });
+  const feelings = named.filter((feeling, index, all) => all.findIndex((other) => other.about === feeling.about) === index);
+  if (feelings.length < named.length) rescued(`${named.length - feelings.length} repeated feelings about the same Mate dropped`);
+  if (typeof value.memory === "string" && value.memory.trim().length > 500) rescued("memory clamped to 500 characters");
+  return { beliefs: allBeliefs.slice(0, 6), goals: allGoals.slice(0, 3), feelings, memory: text(value.memory, 500) };
 }
 
 // ── Bedrock ─────────────────────────────────────────────────────────────────
@@ -439,6 +464,20 @@ export function noteModelUsage(usage: ModelCallUsage): void {
   usageScope.getStore()?.push(usage);
 }
 
+/** A validator's change to one model call's output: which call, which model, and what it changed. */
+export type ValidatorRescue = Readonly<{ call: "mate_turn" | "director_next" | "heartbeat" | "summary" | "reflection"; modelId: string; what: string }>;
+
+const rescueScope = new AsyncLocalStorage<ValidatorRescue[]>();
+
+/** Runs work and collects every Validator rescue made inside it, for an eval to count. Production does not collect them. */
+export function collectValidatorRescues<T>(rescues: ValidatorRescue[], work: () => Promise<T>): Promise<T> {
+  return rescueScope.run(rescues, work);
+}
+
+function noteRescue(call: ValidatorRescue["call"], modelId: string): RescueNote {
+  return (what) => rescueScope.getStore()?.push({ call, modelId, what });
+}
+
 export type BedrockChannelModelConfig = Readonly<{
   region: string;
   /** The character model, for Mate turns. */
@@ -469,32 +508,32 @@ export class BedrockChannelModel implements ChannelModel {
     }];
     if (sensed?.image !== undefined) content.push({ image: { format: "jpeg", source: { bytes: sensed.image } } });
     const raw = await this.#call(this.#config.mateModelId, MATE_SYSTEM, content, "mate_turn", MATE_TURN_SCHEMA);
-    return validateMateTurn(raw, input);
+    return validateMateTurn(raw, input, noteRescue("mate_turn", this.#config.mateModelId));
   }
 
   async next(input: DirectorInput): Promise<DirectorChoice> {
     const raw = await this.#call(this.#config.directorModelId, DIRECTOR_NEXT_SYSTEM,
       [{ text: JSON.stringify({ task: "who_speaks_next", ...input }) }], "director_choice", DIRECTOR_SCHEMA);
     // Between turns the Director only picks who speaks; the character speaks for itself.
-    return { ...validateDirectorChoice(raw, input), request: null };
+    return { ...validateDirectorChoice(raw, input, noteRescue("director_next", this.#config.directorModelId)), request: null };
   }
 
   async heartbeat(input: DirectorInput): Promise<DirectorChoice> {
     const raw = await this.#call(this.#config.directorModelId, DIRECTOR_HEARTBEAT_SYSTEM,
       [{ text: JSON.stringify({ task: "heartbeat_review", ...input }) }], "director_choice", DIRECTOR_SCHEMA);
-    return validateDirectorChoice(raw, input);
+    return validateDirectorChoice(raw, input, noteRescue("heartbeat", this.#config.directorModelId));
   }
 
   async summarize(input: SummaryInput): Promise<string> {
     const raw = await this.#call(this.#config.directorModelId, SUMMARY_SYSTEM,
       [{ text: JSON.stringify({ task: "update_the_summary", ...input }) }], "world_summary", SUMMARY_SCHEMA, 1_500);
-    return validateSummary(raw);
+    return validateSummary(raw, noteRescue("summary", this.#config.directorModelId));
   }
 
   async reflect(input: ReflectionInput): Promise<Reflection> {
     const raw = await this.#call(this.#config.mateModelId, REFLECTION_SYSTEM,
       [{ text: JSON.stringify({ task: "reflect_on_the_exchange", ...input }) }], "reflection", REFLECTION_SCHEMA, 1_500);
-    return validateReflection(raw, input);
+    return validateReflection(raw, input, noteRescue("reflection", this.#config.mateModelId));
   }
 
   async #call(modelId: string, system: string, content: ContentBlock[], name: string, schema: object, maxTokens = 1_000): Promise<unknown> {
