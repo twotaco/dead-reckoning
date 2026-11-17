@@ -76,7 +76,7 @@ Tasks 1 to 4 can ship before the Safe Return Home and Bounded Movement changes l
   - When an Investigation is open at loop start, add each sequence's proposal, result, and Look_Again to its Case_History.
   - _Requirements: 7.2_
 
-- [ ] 8. Measure Moving Mates in Scene Evals
+- [x] 8. Measure Moving Mates in Scene Evals
   - Add the `moving-search` fixture with seeded Look_Agains from `docs/kiroween-2026/evidence/2026-11-13-moulder-finds-rhino/`.
   - Add the Code_Checks and the Judge criterion.
   - _Requirements: 8.1-8.3_
