@@ -147,7 +147,7 @@ function harness(options: Readonly<{
     next: vi.fn<(input: DirectorInput) => Promise<DirectorChoice>>(async () => ({ mateId: null, request: null })),
     heartbeat: vi.fn<(input: DirectorInput) => Promise<DirectorChoice>>(async () => ({ mateId: null, request: null })),
     establish: vi.fn<(input: EstablishInput) => Promise<Established>>(async () => ({ add: [], retire: [] })),
-    consolidate: vi.fn<(input: ConsolidationInput) => Promise<Consolidation>>(async () => ({ beliefs: [], merge: [], lower: [], contradicted: [] })),
+    consolidate: vi.fn<(input: ConsolidationInput) => Promise<Consolidation>>(async () => ({ beliefs: [], mergeBeliefs: [], merge: [], lower: [], contradicted: [] })),
     summarize: vi.fn<(input: SummaryInput) => Promise<string>>(async () => "Moulder suspects the deck; Scullery wants the frame."),
     reflect: vi.fn<(input: ReflectionInput) => Promise<Reflection>>(async () => ({
       beliefs: [{ summary: "Something uses the east rail at night.", disposition: "suspected" }],
@@ -578,7 +578,7 @@ describe("the Channel's work", () => {
 
     it("shows the model the Mate's active Memories, applies its answer, and saves with the version it read", async () => {
       const { run, model, continuities } = harness();
-      model.consolidate.mockResolvedValueOnce({ beliefs: [], merge: [{ keep: "a", retire: ["b"] }], lower: [], contradicted: [] });
+      model.consolidate.mockResolvedValueOnce({ beliefs: [], mergeBeliefs: [], merge: [{ keep: "a", retire: ["b"] }], lower: [], contradicted: [] });
       await withContinuity({ memories: [stored("a", hoursAgo(5)), stored("b", hoursAgo(4))] }, () => run("consolidate", { mateId: "moulder" }));
       expect(model.consolidate.mock.calls[0]![0]).toMatchObject({ mate: { name: "Moulder" }, unconsolidated: ["a", "b"], memories: [{ id: "a" }, { id: "b" }] });
       const [, mateId, saved, version] = continuities[0] as [string, string, { memories: { id: string; retired?: { reason: string } }[] }, number];
@@ -589,7 +589,7 @@ describe("the Channel's work", () => {
 
     it("reads again and applies the same answer once if the Mate changed meanwhile, then gives up", async () => {
       const retry = harness({ saves: [false, true] });
-      retry.model.consolidate.mockResolvedValueOnce({ beliefs: [], merge: [{ keep: "a", retire: ["b"] }], lower: [], contradicted: [] });
+      retry.model.consolidate.mockResolvedValueOnce({ beliefs: [], mergeBeliefs: [], merge: [{ keep: "a", retire: ["b"] }], lower: [], contradicted: [] });
       await withContinuity({ memories: [stored("a", hoursAgo(5)), stored("b", hoursAgo(4))] }, () => retry.run("consolidate", { mateId: "moulder" }));
       expect(retry.continuities).toHaveLength(2);
       expect(retry.model.consolidate).toHaveBeenCalledTimes(1);

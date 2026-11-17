@@ -477,6 +477,8 @@ export type ConsolidationBelief = Readonly<{ id: string; summary: string; dispos
 export type Consolidation = Readonly<{
   /** Beliefs formed or strengthened from several Memories. An id names a held Belief to strengthen. */
   beliefs: readonly Readonly<{ id: string | null; summary: string; disposition: string; formedFrom: readonly string[] }>[];
+  /** Beliefs that say the same thing: keep one, retire the rest into it. */
+  mergeBeliefs: readonly Readonly<{ keep: string; retire: readonly string[] }>[];
   /** Memories that say the same thing: keep one, retire the rest. */
   merge: readonly Readonly<{ keep: string; retire: readonly string[] }>[];
   /** Memories folded into a Belief, with a lower Importance. */
@@ -591,6 +593,22 @@ export function applyConsolidation(
     }
   }
 
+  // Beliefs that say the same thing: one kept with what the others rested on, the rest retired as merged (never contradicted).
+  for (const { keep, retire: gone } of consolidation.mergeBeliefs) {
+    const kept = activeBelief(keep);
+    if (kept === undefined) { changes += 1 + gone.length; continue; }
+    for (const id of new Set(gone)) {
+      const old = activeBelief(id);
+      if (old === undefined || id === keep) { changes += 1; continue; }
+      const sources = uniqueBy([...list(kept.sources), ...list(old.sources)], (source) => JSON.stringify(source));
+      Object.assign(kept, {
+        sources, citations: factualCitations(sources),
+        formedFrom: [...new Set([...list(kept.formedFrom), ...list(old.formedFrom)].map(String))],
+      });
+      Object.assign(old, { retired: { at: context.at, reason: "merged", into: keep } });
+    }
+  }
+
   // Memories folded into a Belief lose Importance, never gain it.
   for (const { id, importance } of consolidation.lower) {
     const memory = memories.get(id);
@@ -615,7 +633,7 @@ export function applyConsolidation(
       id: context.newId(), organizationId: context.organizationId, environmentId: context.environmentId,
       title: `Was wrong: ${String(belief.summary).slice(0, 60)}`,
       recollection: [
-        { text: `It had believed that ${String(belief.summary).replace(/[.!?\s]+$/u, "")}. Later evidence showed otherwise.`, label, citations },
+        { text: `It had believed: "${String(belief.summary).replace(/[.!?\s]+$/u, "")}". Later evidence showed otherwise.`, label, citations },
         { text: take, label: "character_interpretation", citations },
       ],
       createdAt: context.at, sources: evidence, importance: 4,

@@ -59,7 +59,7 @@ describeDatabase("Consolidation racing a wrap-up", () => {
           { ...mate!.continuity, memories: [...(mate!.continuity.memories as unknown[]), memory("from-wrap-up", new Date().toISOString())] }, mate!.version);
         expect(saved).toBe(true);
       });
-      return { beliefs: [], merge: [{ keep: "a", retire: ["b"] }], lower: [], contradicted: [] };
+      return { beliefs: [], mergeBeliefs: [], merge: [{ keep: "a", retire: ["b"] }], lower: [], contradicted: [] };
     });
     const model = { consolidate } as unknown as ChannelModel;
     const handlers = channelWorkHandlers({ runner, model });

@@ -204,6 +204,22 @@ describe("growing a Mate's inner life", () => {
       .toEqual([{ summary: "Odd", disposition: "unresolved" }]);
   });
 
+  it("updates a held belief by id, and treats an id it does not hold as a new belief", () => {
+    const heard: string[] = [];
+    const held = { ...input, mate: { ...input.mate, beliefs: [{ id: "b-1", summary: "It walks by.", disposition: "supported" as const }] } };
+    const beliefs = validateReflection({ beliefs: [
+      { id: " b-1 ", summary: "It walks by at dusk.", disposition: "supported" },
+      { id: "b-9", summary: "Made-up id.", disposition: "suspected" },
+      { id: "", summary: "New.", disposition: "suspected" },
+    ], decision: { reason: "Nothing new.", sameAs: "", keep: { account: "" } } }, held, (what) => heard.push(what)).beliefs;
+    expect(beliefs).toEqual([
+      { id: "b-1", summary: "It walks by at dusk.", disposition: "supported" },
+      { summary: "Made-up id.", disposition: "suspected" },
+      { summary: "New.", disposition: "suspected" },
+    ]);
+    expect(heard).toEqual(["a belief named an id it does not hold, so it was added as new"]);
+  });
+
   it("reports each rescue once without changing what it returns", () => {
     const heard: string[] = [];
     const note = (what: string) => heard.push(what);
@@ -330,7 +346,25 @@ describe("what a Consolidation may say", () => {
     expect(result.lower).toEqual([{ id: "m1", importance: 5 }]);
     expect(result.contradicted).toEqual([{ beliefId: "b1", byMemoryIds: ["m3"], take: "Wrong." }]);
     expect(heard.length).toBeGreaterThan(3);
-    expect(validateConsolidation("nonsense", input)).toEqual({ beliefs: [], merge: [], lower: [], contradicted: [] });
+    expect(validateConsolidation("nonsense", input)).toEqual({ beliefs: [], mergeBeliefs: [], merge: [], lower: [], contradicted: [] });
+  });
+
+  it("keeps a belief merge only between beliefs the Mate holds", () => {
+    const heard: string[] = [];
+    const result = validateConsolidation({
+      mergeBeliefs: [{ keep: "b1", retire: ["b1", "b9"] }, { keep: "b9", retire: ["b1"] }, { keep: "b1", retire: ["b1"] }],
+    }, { ...input, beliefs: [...input.beliefs, { id: "b2", summary: "T.", disposition: "supported", formedFrom: [] }] }, (what) => heard.push(what));
+    expect(result.mergeBeliefs).toEqual([]);
+    expect(heard).toContain("a belief merge kept a belief it does not hold");
+    expect(validateConsolidation({ mergeBeliefs: [{ keep: "b1", retire: ["b2"] }] },
+      { ...input, beliefs: [...input.beliefs, { id: "b2", summary: "T.", disposition: "supported", formedFrom: [] }] }).mergeBeliefs)
+      .toEqual([{ keep: "b1", retire: ["b2"] }]);
+  });
+
+  it("is told to merge memories and beliefs that say the same thing in different words", async () => {
+    const { CONSOLIDATE_SYSTEM } = await import("./channel.js");
+    expect(CONSOLIDATE_SYSTEM).toContain("even when they are worded differently");
+    expect(CONSOLIDATE_SYSTEM).toContain("Duplicate beliefs are merged, never contradicted");
   });
 
   it("is told not to change the character, and names no Mate, World, or device", async () => {

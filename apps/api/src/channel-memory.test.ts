@@ -32,6 +32,30 @@ describe("memory in the wrap-up", () => {
   });
 });
 
+describe("beliefs in the wrap-up", () => {
+  const belief = (id: string, summary: string, extra: Record<string, unknown> = {}) => ({
+    id, summary, disposition: "supported", reason: "r", citations: [{ kind: "factual_record", factualRecordId: "obs-0" }], sources: [], formedFrom: [], ...extra,
+  });
+  const reflect = (beliefs: Record<string, unknown>[]) => ({ ...reflection, beliefs } as unknown as typeof reflection);
+
+  it("updates a belief in place when the reflection names it, so rewording never adds a copy", () => {
+    const stored = { beliefs: [belief("b1", "A deer passes at dusk."), belief("b2", "The box is brown.")] };
+    const grown = grownContinuity(stored, reflect([{ id: "b1", summary: "A deer passes the deck at dusk, most days.", disposition: "supported" }]), [], context);
+    const beliefs = grown.beliefs as { id: string; summary: string; citations: unknown[] }[];
+    expect(beliefs.map((b) => b.id).sort()).toEqual(["b1", "b2"]);
+    expect(beliefs.find((b) => b.id === "b1")?.summary).toBe("A deer passes the deck at dusk, most days.");
+    // Its earlier evidence stays, with this Exchange's added.
+    expect(beliefs.find((b) => b.id === "b1")?.citations).toHaveLength(2);
+  });
+
+  it("keeps beliefs the reflection does not list, including retired ones, and adds a belief with no id", () => {
+    const stored = { beliefs: [belief("b1", "Old."), belief("b2", "Gone.", { retired: { at: "2026-11-01T00:00:00.000Z", reason: "merged" } })] };
+    const grown = grownContinuity(stored, reflect([{ summary: "Something new.", disposition: "suspected" }]), [], context);
+    expect((grown.beliefs as { id: string }[]).map((b) => b.id).slice(0, 2)).toEqual(["b1", "b2"]);
+    expect(grown.beliefs).toHaveLength(3);
+  });
+});
+
 describe("members in the wrap-up", () => {
   it("keeps a Person_Record only for a member who spoke, from that member's own line", () => {
     const talk = {

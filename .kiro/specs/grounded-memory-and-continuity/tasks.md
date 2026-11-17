@@ -58,6 +58,14 @@ Task 1 records the baseline before anything changes. Tasks 2 to 7 build on each 
   - Done 2026-11-17 by Claude: `applyConsolidation`, `consolidationView` and `consolidationDue` are in `memory.ts`; `model.consolidate` with `CONSOLIDATE_SYSTEM`, its schema and `validateConsolidation` are in `channel.ts`; the `consolidate` job, its queueing from the wrap-up (8 unseen Memories) and from the Heartbeat (a Memory unseen for a day), and the cap check before a save are in `channel-work.ts`. The `consolidate` kind needed migration `1762100000041_consolidate_work.sql`, because `app.pending_work` limits its kinds. A Mate keeps at most 200 active Memories with one place free, so Consolidation retires the least important, then the oldest, past 199. Mission Control hides retired Memories and Beliefs.
   - _Requirements: 4.1-4.6, 8.3_
 
+- [x] 7.1 Fixes from the first scene runs
+  - Beliefs: the reflection is given its active beliefs by id and updates one in place; rewording or newer detail never adds a copy. Beliefs it does not list stay as they are. Consolidation merges duplicate beliefs (`mergeBeliefs`) instead of contradicting them, and a contradicted belief is quoted in the Memory of having been wrong, not spliced into the sentence.
+  - Short ids (m1, b1, l1, r1, p1, f1) wherever the model names a record, mapped back to real ids in code (`short-ids.ts`), because the model garbled UUIDs.
+  - The schema descriptions state the validators' real limits.
+  - `CONSOLIDATE_SYSTEM` says memories that describe the same events or repeat the same complaint are merged even when worded differently.
+  - Tests changed because this replaces what they checked: `Consolidation` literals gained `mergeBeliefs` in `memory.test.ts`, `channel.test.ts`, `channel-work.test.ts` and `consolidation.integration.test.ts`.
+  - _Requirements: 1.7, 2.1, 4.2-4.4_
+
 - [ ] 8. Measure the result
   - After a day live, run `npm run channel:freshness` and read a sample of turn facts through the Animates MCP.
   - Run `return-visit` once on the same models.

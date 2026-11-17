@@ -338,7 +338,7 @@ describe("applyConsolidation", () => {
     recollection: [{ text: `Visit ${id}`, label: "fact", citations: [] }], sources: [sensed(`obs-${id}`)], importance: 3, about: ["shelf"],
     from: "2026-11-10T00:00:00.000Z", to: "2026-11-10T01:00:00.000Z", ...extra,
   });
-  const none = { beliefs: [], merge: [], lower: [], contradicted: [] };
+  const none = { beliefs: [], mergeBeliefs: [], merge: [], lower: [], contradicted: [] };
   const held = { memories: [memory("a"), memory("bb"), memory("ccc")], beliefs: [], goals: [{ id: "g" }], relationships: [{ id: "r" }], people: [{ memberUserId: "u1" }] };
 
   it("forms one Belief from several Memories with their Sources, and lowers the Memories it folded", () => {
@@ -393,9 +393,55 @@ describe("applyConsolidation", () => {
     expect(wrong.sources).toEqual([sensed("obs-bb")]);
   });
 
+  it("merges near-duplicate Memories worded differently, so only one stays active and recallable", () => {
+    const worded = [
+      "Pale object in, pale object out, brown box returned to the same spot.",
+      "A pale object went in and came out; the brown box is back where it was.",
+      "The pale object left again and the brown box was returned to its place.",
+    ];
+    const twelve = Array.from({ length: 12 }, (_, i) => memory(`d${i}`, {
+      recollection: [{ text: worded[i % 3], label: "fact", citations: [] }], sources: [sensed(`obs-d${i}`)],
+    }));
+    const { continuity } = applyConsolidation({ memories: twelve, beliefs: [] }, {
+      ...none,
+      beliefs: [{ id: null, summary: "Things come and go from the shelf.", disposition: "supported", formedFrom: ["d0", "d1", "d2"] }],
+      merge: [{ keep: "d0", retire: twelve.slice(1).map((m) => m.id) }],
+      lower: twelve.map((m) => ({ id: m.id, importance: 1 })),
+    }, context);
+    const memories = continuity.memories as { id: string; sources: unknown[]; retired?: { reason: string; into: string } }[];
+    expect(memories.filter((m) => m.retired === undefined).map((m) => m.id)).toEqual(["d0"]);
+    expect(memories.filter((m) => m.retired?.reason === "merged" && m.retired.into === "d0")).toHaveLength(11);
+    expect(memories.find((m) => m.id === "d0")?.sources).toHaveLength(12);
+    const recalled = recall(continuity, { now: at, tags: ["shelf"], words: ["brown box"], memberIds: [] });
+    expect(recalled.memories.map((m) => m.id)).toEqual(["d0"]);
+  });
+
+  it("merges duplicate Beliefs into one, retiring the rest as merged and not contradicted", () => {
+    const belief = (id: string, summary: string, obs: string) => ({ id, summary, disposition: "supported", reason: "r", citations: [], sources: [sensed(obs)], formedFrom: [] });
+    const { continuity } = applyConsolidation({
+      ...held, beliefs: [belief("b1", "The box moves.", "o1"), belief("b2", "The brown box gets moved around.", "o2"), belief("b3", "Unrelated.", "o3")],
+    }, { ...none, mergeBeliefs: [{ keep: "b1", retire: ["b2", "ghost", "b1"] }, { keep: "ghost", retire: ["b3"] }] }, context);
+    const beliefs = continuity.beliefs as Record<string, unknown>[];
+    expect(beliefs.find((b) => b.id === "b1")).toMatchObject({ sources: [sensed("o1"), sensed("o2")], citations: [{ kind: "factual_record", factualRecordId: "o1" }, { kind: "factual_record", factualRecordId: "o2" }] });
+    expect(beliefs.find((b) => b.id === "b2")).toMatchObject({ retired: { at, reason: "merged", into: "b1" } });
+    expect(beliefs.find((b) => b.id === "b3")?.retired).toBeUndefined();
+    // Nothing was wrong, so no Memory of having been wrong.
+    expect(continuity.memories).toEqual(upgradeContinuity(held).memories);
+  });
+
+  it("quotes a contradicted Belief instead of splicing it into a sentence", () => {
+    const belief = { id: "b1", summary: "Moulder keeps the shelf clear.", disposition: "supported", reason: "r", citations: [], sources: [], formedFrom: [] };
+    const { continuity } = applyConsolidation({ ...held, beliefs: [belief] }, {
+      ...none, contradicted: [{ beliefId: "b1", byMemoryIds: ["bb"], take: "Wrong." }],
+    }, context);
+    const wrong = (continuity.memories as { recollection: { text: string }[] }[]).at(-1)!;
+    expect(wrong.recollection[0]?.text).toBe('It had believed: "Moulder keeps the shelf clear". Later evidence showed otherwise.');
+  });
+
   it("ignores ids it does not hold and a contradiction with no evidence", () => {
     const result = applyConsolidation(held, {
       beliefs: [{ id: "nope", summary: "S.", disposition: "supported", formedFrom: ["ghost"] }],
+      mergeBeliefs: [{ keep: "nope", retire: ["a"] }],
       merge: [{ keep: "ghost", retire: ["a"] }],
       lower: [{ id: "ghost", importance: 1 }],
       contradicted: [{ beliefId: "nope", byMemoryIds: ["a"], take: "x" }, { beliefId: "nope", byMemoryIds: [], take: "x" }],
@@ -429,6 +475,7 @@ describe("applyConsolidation", () => {
     const ids = fc.constantFrom("a", "bb", "ccc", "ghost", "gone");
     const consolidation = fc.record({
       beliefs: fc.array(fc.record({ id: fc.constantFrom(null, "b1", "ghost"), summary: fc.constant("S."), disposition: fc.constant("supported"), formedFrom: fc.array(ids, { maxLength: 3 }) }), { maxLength: 3 }),
+      mergeBeliefs: fc.array(fc.record({ keep: fc.constantFrom("b1", "ghost"), retire: fc.array(fc.constantFrom("b1", "ghost"), { maxLength: 2 }) }), { maxLength: 2 }),
       merge: fc.array(fc.record({ keep: ids, retire: fc.array(ids, { maxLength: 3 }) }), { maxLength: 3 }),
       lower: fc.array(fc.record({ id: ids, importance: fc.integer({ min: 0, max: 9 }) }), { maxLength: 3 }),
       contradicted: fc.array(fc.record({ beliefId: fc.constantFrom("b1", "ghost"), byMemoryIds: fc.array(ids, { maxLength: 2 }), take: fc.constant("t") }), { maxLength: 2 }),
