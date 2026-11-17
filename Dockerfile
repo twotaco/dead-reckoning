@@ -1,6 +1,7 @@
 # One image: the Fastify API with the built web app, and the Daily Episode
 # command (same image, different command), which needs ffmpeg 6.1 or later.
-FROM node:22-trixie-slim AS build
+# The official node image from AWS's mirror of Docker Hub: CodeBuild's shared addresses hit Docker Hub's pull limit.
+FROM public.ecr.aws/docker/library/node:22-trixie-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json tsconfig.base.json tsconfig.json ./
 COPY apps/api/package.json apps/api/
@@ -16,7 +17,7 @@ RUN npm ci
 COPY . .
 RUN npm run build && npm prune --omit=dev && chmod -R a+rX artifacts packages apps
 
-FROM node:22-trixie-slim
+FROM public.ecr.aws/docker/library/node:22-trixie-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg \
  && rm -rf /var/lib/apt/lists/*
