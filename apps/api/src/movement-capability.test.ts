@@ -20,6 +20,9 @@ const KEY = "cd".repeat(32);
 const defaults = resolveMovementSettings(POLICY, {}, null);
 if (!defaults.accepted) throw new Error("defaults must resolve");
 
+/** No movement loop has ever run on this Body. */
+const noLoop = { deviceActions: { latestLoop: async () => null }, returnPolicy: { state: async () => null } };
+
 describe("the owner's movement request", () => {
   const ok = { requestId: "req-1", enabled: true, settings: { forwardDistance: { value: 400, unit: "mm" } } };
 
@@ -205,7 +208,7 @@ describe("the movement routes", () => {
     };
     const runner = { run: async (context: { operation: string }, work: (repositories: TenantRepositories) => Promise<unknown>) => {
       contexts.push(context);
-      return work({ movementCapability } as unknown as TenantRepositories);
+      return work({ movementCapability, ...noLoop } as unknown as TenantRepositories);
     } } as unknown as TenantTransactionRunner;
     const users = new UserWorldsService(
       { verify: async (token) => { if (token !== "good-token") throw new Error("bad"); return { subject: "s" }; } },

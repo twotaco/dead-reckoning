@@ -218,6 +218,21 @@ export type MovementCapabilityView = Readonly<{
   requestedAt: string | null;
   appliedAt: string | null;
   reportedAt: string | null;
+  /** The Body's open Movement_Loop, or else the latest one that ended; added by the World's API, not by this view. */
+  loop?: MovementLoopView | null;
+}>;
+
+/** A Movement_Loop as the World page shows it. */
+export type MovementLoopView = Readonly<{
+  mate: string;
+  open: boolean;
+  used: number;
+  budget: number;
+  bodyState: "home" | "waiting_away" | "returning" | "unknown";
+  /** Why it ended, in a sentence; null while it is open. */
+  endedBecause: string | null;
+  endedAt: string | null;
+  latestLook: Readonly<{ summary: string; at: string; pictureUrl: string | null }> | null;
 }>;
 
 export function movementCapabilityView(state: MovementCapabilityState): MovementCapabilityView {

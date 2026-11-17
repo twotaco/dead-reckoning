@@ -2,7 +2,8 @@ import type { DirectorChoice, MateTurnInput } from "@dead-reckoning/application"
 import { BOUNDED_MOVEMENT_CAPABILITY } from "@dead-reckoning/domain";
 import type { ChannelMate, TenantRepositories } from "@dead-reckoning/postgres";
 
-import { movementCapabilityView } from "./movement-capability.js";
+import { movementCapabilityView, type MovementLoopView } from "./movement-capability.js";
+import { memberStillPath } from "./skin-images.js";
 import type { ReportedReturnStatus } from "./return-policy.js";
 
 /** The Observation a Body takes after each movement sequence in a loop. */
@@ -23,14 +24,7 @@ export async function movementFor(repositories: TenantRepositories, environmentI
   const view = state === null ? null : movementCapabilityView(state);
   const loop = await repositories.deviceActions.openLoop(environmentId, body.providerId);
   const returned = await repositories.returnPolicy.state(environmentId, body.providerId);
-  const phase = ((returned?.reportedStatus ?? null) as ReportedReturnStatus | null)?.movement?.phase;
-  // Shortcut: "waiting away" is read from the board's last report plus an open loop with nothing running;
-  // Safe Return Home's own waiting state is not reported to the cloud yet. Upgrade when it is.
-  const idle = loop !== null && loop.sequences.every((sequence) => sequence.finished);
-  const bodyState: MovementBlock["bodyState"] = phase === undefined ? (returned?.reportedStatus ? "home" : "unknown")
-    : phase === "return_in_progress" ? "returning"
-    : phase === "returned" || phase === "alerted" ? "home"
-    : idle ? "waiting_away" : "unknown";
+  const bodyState = bodyStateOf(returned?.reportedStatus ?? null, loop !== null && loop.sequences.every((sequence) => sequence.finished));
   return {
     limits: view === null ? [] : [
       view.readiness === "available" ? "Movement is ready." : `Movement is not ready (${view.readiness}).`,
@@ -42,6 +36,47 @@ export async function movementFor(repositories: TenantRepositories, environmentI
       used: loop.used,
       budget: loop.budget,
       moves: loop.sequences.filter((sequence) => sequence.finished).map((sequence, index) => moveWords(index + 1, sequence.response)),
+    },
+  };
+}
+
+/**
+ * Where a Body is, from the board's last report.
+ * Shortcut: "waiting away" is read from the board's last report plus an open loop with nothing running;
+ * Safe Return Home's own waiting state is not reported to the cloud yet. Upgrade when it is.
+ */
+export function bodyStateOf(reported: Readonly<Record<string, unknown>> | null, idle: boolean): MovementBlock["bodyState"] {
+  const phase = (reported as ReportedReturnStatus | null)?.movement?.phase;
+  if (phase === undefined) return reported === null ? "unknown" : "home";
+  if (phase === "return_in_progress") return "returning";
+  if (phase === "returned" || phase === "alerted") return "home";
+  return idle ? "waiting_away" : "unknown";
+}
+
+const ENDINGS: Readonly<Record<string, string>> = {
+  ended_by_mate: "its Mate ended the loop",
+  budget: "it used all its moves",
+  stopped: "a member stopped it",
+  look_failed: "the look after a move failed",
+  not_completed: "a move did not finish every step",
+  idle_timeout: "it waited too long for the next move, so it went home",
+  stale: "the next move was out of date, so it did not run",
+};
+
+/** A Body's open loop, or else its latest ended one, for the World page; null when it has never had one. */
+export async function loopFor(repositories: TenantRepositories, environmentId: string, providerId: string): Promise<MovementLoopView | null> {
+  const loop = await repositories.deviceActions.latestLoop(environmentId, providerId);
+  if (loop === null) return null;
+  const returned = await repositories.returnPolicy.state(environmentId, providerId);
+  const open = loop.endedAt === null;
+  return {
+    mate: loop.mateName, open, used: loop.used, budget: loop.budget,
+    bodyState: bodyStateOf(returned?.reportedStatus ?? null, open),
+    endedBecause: loop.endReason === null ? null : ENDINGS[loop.endReason] ?? loop.endReason,
+    endedAt: loop.endedAt,
+    latestLook: loop.lastLook === null ? null : {
+      summary: loop.lastLook.summary, at: loop.lastLook.at,
+      pictureUrl: loop.lastLook.mediaId === null ? null : memberStillPath(environmentId)(loop.lastLook.mediaId),
     },
   };
 }

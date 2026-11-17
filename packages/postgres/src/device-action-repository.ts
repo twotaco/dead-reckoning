@@ -75,6 +75,17 @@ export type OpenMovementLoop = Readonly<{
   sequences: readonly Readonly<{ id: string; finished: boolean; response: Readonly<Record<string, unknown>> | null }>[];
 }>;
 
+/** A Body's latest Movement_Loop and the Look_Again that followed its last sequence, for showing. */
+export type MovementLoopSummary = Readonly<{
+  mateName: string;
+  used: number;
+  budget: number;
+  startedAt: string;
+  endedAt: string | null;
+  endReason: "ended_by_mate" | "budget" | "stopped" | "look_failed" | "not_completed" | "idle_timeout" | "stale" | null;
+  lastLook: Readonly<{ summary: string; at: string; mediaId: string | null }> | null;
+}>;
+
 export class DeviceActionError extends Error {
   constructor(readonly code: "not_allowed" | "invalid_input" | "busy" | "not_found", message: string) {
     super(message);
@@ -109,6 +120,8 @@ export interface DeviceActionRepository {
   stopLoop(environmentId: string, providerId: string, askedIn?: string | null): Promise<boolean>;
   /** A Body's open loop with each of its sequences and what the board reported for them, or null. */
   openLoop(environmentId: string, providerId: string): Promise<OpenMovementLoop | null>;
+  /** A Body's open loop, or else its latest ended one, for the World page. */
+  latestLoop(environmentId: string, providerId: string): Promise<MovementLoopSummary | null>;
   /** Closes a Body's open loop for a reason the Channel work knows. */
   closeLoop(environmentId: string, providerId: string, why: "ended_by_mate" | "budget" | "look_failed" | "not_completed" | "idle_timeout" | "stale"): Promise<void>;
   /** Links the Look_Again Observation to the sequence it followed. */
@@ -234,6 +247,41 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
   async closeLoop(environmentId: string, providerId: string, why: string): Promise<void> {
     this.#assertScope(environmentId);
     await this.#call("SELECT app.end_movement_loop($1, $2, $3)", [environmentId, providerId, why]);
+  }
+
+  async latestLoop(environmentId: string, providerId: string): Promise<MovementLoopSummary | null> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT m.display_name AS mate_name, l.used, l.budget, l.started_at, l.ended_at, l.end_reason,
+             o.fact AS look_fact, o.received_at AS look_at, o.media_ids AS look_media
+      FROM app.movement_loop AS l
+      JOIN app.mate AS m ON m.organization_id = l.organization_id AND m.id = l.mate_id
+      LEFT JOIN LATERAL (
+        SELECT obs.fact, obs.received_at, obs.media_ids
+        FROM app.action_record AS a
+        JOIN app.observation AS obs ON obs.id = a.look_again_observation_id
+        WHERE a.movement_loop_id = l.id
+        ORDER BY a.created_at DESC
+        LIMIT 1
+      ) AS o ON true
+      WHERE l.organization_id = $1 AND l.environment_id = $2 AND l.provider_id = $3
+      ORDER BY (l.ended_at IS NULL) DESC, l.started_at DESC
+      LIMIT 1
+    `, [this.context.organizationId, environmentId, providerId]);
+    const row = result.rows[0];
+    if (row === undefined) return null;
+    const fact = row.look_fact !== null && typeof row.look_fact === "object" ? row.look_fact as Record<string, unknown> : null;
+    const media = Array.isArray(row.look_media) && typeof row.look_media[0] === "string" ? row.look_media[0] as string : null;
+    return {
+      mateName: String(row.mate_name), used: Number(row.used), budget: Number(row.budget),
+      startedAt: new Date(row.started_at as string).toISOString(),
+      endedAt: row.ended_at === null ? null : new Date(row.ended_at as string).toISOString(),
+      endReason: (row.end_reason ?? null) as MovementLoopSummary["endReason"],
+      lastLook: fact === null ? null : {
+        summary: typeof fact.summary === "string" ? fact.summary : "Looked again.",
+        at: new Date(row.look_at as string).toISOString(), mediaId: media,
+      },
+    };
   }
 
   async linkLookAgain(actionId: string, observationId: string): Promise<void> {

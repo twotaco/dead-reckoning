@@ -23,6 +23,7 @@ import {
 } from "./movement-capability.js";
 import { gatewayInstallCommand } from "./gateways.js";
 import { postMemberMessage } from "./channel-work.js";
+import { loopFor } from "./movement-loop-view.js";
 import { projectEpisode, type EpisodeLauncher, type EpisodeMedia, type EpisodeView } from "./episodes.js";
 import { isImageId, memberImagePath, memberStillPath, themeView, type SkinImage, type SkinImageStore, type ThemeView } from "./skin-images.js";
 
@@ -154,6 +155,7 @@ export type MemberWorldView = WorldView & Readonly<{
     themePrompt: string | null;
     scenario: string;
     heartbeatMinutes: number | null;
+    moveBudget: number;
     mode: WorldMode;
     hours: OperatingHours;
     /** The World's own time zone (IANA); its operating hours are in it. */
@@ -271,6 +273,7 @@ export class UserWorldsService {
         themePrompt: snapshot.environment.themePrompt,
         scenario: snapshot.environment.scenario,
         heartbeatMinutes: snapshot.environment.heartbeatMinutes,
+        moveBudget: snapshot.environment.moveBudget,
         mode: snapshot.environment.mode,
         hours: snapshot.environment.hours,
         timeZone: snapshot.environment.timeZone,
@@ -306,10 +309,11 @@ export class UserWorldsService {
   /** A Body's bounded movement settings, readiness and last movement, for any member of its World. */
   async getMovementCapability(accessToken: string | undefined, environmentId: string, providerId: string): Promise<MovementCapabilityView> {
     const membership = await this.#membership(accessToken, environmentId);
-    const state = await this.runner.run(contextFor(membership, "tenant_read"), (repositories) =>
-      repositories.movementCapability.state(environmentId, providerId));
-    if (state === null) throw new UserWorldsError("not_found", "That device isn't in this world.");
-    return movementCapabilityView(state);
+    return this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => {
+      const state = await repositories.movementCapability.state(environmentId, providerId);
+      if (state === null) throw new UserWorldsError("not_found", "That device isn't in this world.");
+      return { ...movementCapabilityView(state), loop: await loopFor(repositories, environmentId, providerId) };
+    });
   }
 
   /**
@@ -337,7 +341,7 @@ export class UserWorldsService {
           selected: request.selections, resolved,
         });
         const after = await repositories.movementCapability.state(environmentId, providerId);
-        return movementCapabilityView(after!);
+        return { ...movementCapabilityView(after!), loop: await loopFor(repositories, environmentId, providerId) };
       });
     } catch (error) {
       if (error instanceof MovementCapabilityInputError) throw new UserWorldsError("invalid_input", error.message);

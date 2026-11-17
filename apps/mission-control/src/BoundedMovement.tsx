@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 
-import { formatWhen } from "./Platform.js";
+import { ChannelPicture, formatWhen } from "./Platform.js";
 import { ReturnSafety, ReturnSafetyPanel, settingLabel, type ReturnPolicyView } from "./ReturnSafety.js";
 import { apiRequest } from "./session.js";
 
@@ -32,7 +32,45 @@ export type MovementCapabilityView = Readonly<{
   requestedAt: string | null;
   appliedAt: string | null;
   reportedAt: string | null;
+  /** The Body's open movement loop, or the latest one that ended. */
+  loop?: MovementLoopView | null;
 }>;
+
+/** A movement loop as the API shows it. */
+export type MovementLoopView = Readonly<{
+  mate: string;
+  open: boolean;
+  used: number;
+  budget: number;
+  bodyState: "home" | "waiting_away" | "returning" | "unknown";
+  endedBecause: string | null;
+  endedAt: string | null;
+  latestLook: Readonly<{ summary: string; at: string; pictureUrl: string | null }> | null;
+}>;
+
+const BODY_STATES: Readonly<Record<MovementLoopView["bodyState"], string>> = {
+  home: "at Home", waiting_away: "waiting away from Home for the next move", returning: "on its way Home", unknown: "somewhere the board has not said",
+};
+
+/** The Movement_Loop section: who is searching, how many moves are used and left, the latest look, and why it ended. */
+export function MovementLoopLines({ loop, now }: Readonly<{ loop: MovementLoopView; now?: Date }>) {
+  const left = Math.max(0, loop.budget - loop.used);
+  return (
+    <>
+      <li>
+        {loop.open
+          ? `${loop.mate} is searching: ${loop.used} of ${loop.budget} moves used, ${left} left. Its Body is ${BODY_STATES[loop.bodyState]}.`
+          : `${loop.mate}'s last search made ${loop.used} of ${loop.budget} moves and ended because ${loop.endedBecause ?? "it ended"}${loop.endedAt === null ? "" : ` (${formatWhen(loop.endedAt, now)})`}.`}
+      </li>
+      {loop.latestLook !== null && (
+        <li>
+          Latest look, {formatWhen(loop.latestLook.at, now)}: {loop.latestLook.summary}
+          {loop.latestLook.pictureUrl !== null && <ChannelPicture url={loop.latestLook.pictureUrl} speaker={loop.mate} />}
+        </li>
+      )}
+    </>
+  );
+}
 
 type Execution = Readonly<{
   actionId: string | null;
@@ -136,6 +174,7 @@ export function BoundedMovementPanel({ alias, view, owner, onSave, saving = fals
           Movement check on this device: {view.validationResult === "passed" ? "passed" : view.validationResult === "failed" ? "failed" : "not yet"}.
         </li>
         {lines.map((line) => <li key={line}>{line}</li>)}
+        {view.loop != null && <MovementLoopLines loop={view.loop} {...(now ? { now } : {})} />}
         {view.reportedAt !== null && <li className="muted">{`Reported ${formatWhen(view.reportedAt, now)}.`}</li>}
       </ul>
       <form onSubmit={submit} className="return-settings" aria-label={`Bounded movement settings for ${alias}`}>

@@ -315,6 +315,21 @@ describeDatabase("PostgreSQL movement loops (Mates choose to move, group 2)", ()
     await reset();
   });
 
+  it("saves the World's Move_Budget with its other settings, keeps it when they are saved without one, and refuses one out of range", async () => {
+    await reset();
+    const save = (moveBudget?: number) => runner.run(asOwner("tenant_admin"), (repositories) => repositories.worldSetup.setDirector(seed.environment, {
+      scenario: "Rounds.", heartbeatMinutes: null, mode: "setup", hours: null, ...(moveBudget === undefined ? {} : { moveBudget }),
+    }));
+    const stored = async () => (await pool.query("SELECT director->>'moveBudget' AS budget FROM app.environment WHERE id = $1", [seed.environment])).rows[0].budget;
+    await save(6);
+    expect(await stored()).toBe("6");
+    await save();
+    expect(await stored()).toBe("6");
+    for (const bad of [0, 21, 2.5]) await expect(save(bad)).rejects.toMatchObject({ code: "invalid_input" });
+    expect(await stored()).toBe("6");
+    await reset();
+  });
+
   it("Feature: mates-choose-to-move, Property 3: A loop never exceeds its budget or overlaps another", async () => {
     const operation = fc.constantFrom("propose", "complete", "stop", "end", "late");
     await fc.assert(fc.asyncProperty(fc.integer({ min: 1, max: 4 }), fc.array(operation, { minLength: 1, maxLength: 9 }), async (budget, operations) => {

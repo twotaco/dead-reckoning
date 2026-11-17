@@ -67,7 +67,7 @@ Tasks 1 to 4 can ship before the Safe Return Home and Bounded Movement changes l
     - Report each camera's `facing` from the device's configuration in its inventory, and carry it to the Mate's `Ability`.
     - _Requirements: 1.4_
 
-- [ ] 6. Show the loop on the World page
+- [x] 6. Show the loop on the World page
   - Add the Movement_Loop line to the Body card and the Move_Budget field to World settings.
   - Add component tests for open, ended, and stopped loops.
   - _Requirements: 5.1, 7.3, 7.4_
