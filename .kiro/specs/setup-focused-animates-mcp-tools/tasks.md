@@ -46,46 +46,54 @@ The accepted transport and authorization decisions stay as they are: stateless `
     - _Requirements: 7.1, 7.3–7.7, 3.6_
     - Done: `packages/postgres/src/agent-review-request.integration.test.ts`. The only existing test changed is `migrations.test.ts` (one table added to the list, the RLS table count 42 to 43), because this story adds `app.review_request`.
 
-- [ ] 3. Inspect tools
-  - [ ] 3.1 Add the setup tools module
+- [x] 3. Inspect tools
+  - [x] 3.1 Add the setup tools module
     - Create `apps/api/src/mcp/setup-tools.ts` with the four tool definitions, argument checks that name the wrong argument, and a `SETUP_TOOL_OPERATION` map.
     - Add an optional `setup` object to `mcp-dispatch.ts` beside `reads`, list the tools in `tools/list` only when it is present, and route `tools/call` through the same runner. Wire it where `reads` is wired.
     - Put the untrusted-text sentence in every description that returns World or registry text.
     - Cap each text value a tool accepts or returns at the web app's length for that field, and read no World or registry text to choose a tool, a Review Request or the values applied.
     - _Requirements: 2.5, 2.6, 8.8, 9.1–9.4_
+    - Done: `apps/api/src/mcp/setup-tools.ts` defines all four tools and checks all four tools' arguments, but `tools/list` and `tools/call` offer only the two inspect tools (`OFFERED_SETUP_TOOLS`); group 4 adds the draft tools to that list when it gives them a handler. `mcp-dispatch.ts` and `mcp-route.ts` take an optional `setup` object, wired in `server.ts`. The four stub projectors on the setup operations are replaced by real ones built from explicit field lists (`packages/domain/src/agent-connection/setup-projectors.ts`); `safe-projection.ts` gains a `{ text: max }` field so each text value has the web app's length limit.
 
-  - [ ] 3.2 Implement `inspect_world_setup`
+  - [x] 3.2 Implement `inspect_world_setup`
     - Call `app.agent_inspect_world()` under the `inspect_world_setup` operation and return the shape in design.md.
     - _Requirements: 3.1–3.7, 10.1, 10.2_
+    - Done: `AgentReadRepository.inspectWorld()` calls `app.agent_inspect_world()`. The tool turns each Gateway's `lastSeenAt` into `online` before projecting, so the time never leaves. No migration change.
 
-  - [ ] 3.3 Implement `inspect_registry`
+  - [x] 3.3 Implement `inspect_registry`
     - Accept `search` and `limit`, call `app.agent_inspect_registry`, and return `more` when others matched.
     - _Requirements: 4.1–4.5, 10.1_
+    - Done: `AgentReadRepository.inspectRegistry(search, max)` calls `app.agent_inspect_registry`. The limit is checked at 1 to 50 (default 20) before any authorization.
 
-  - [ ] 3.4 Test the inspect tools
+  - [x] 3.4 Test the inspect tools
     - Canary values in pairing codes, addresses, keys and memories never appear in either response. No data from another World or Organization. An empty World returns empty lists. Search ignores case and the limit is capped at 50. An unknown argument is refused by name.
     - _Requirements: 3.5, 3.6, 4.2–4.4, 10.2_
+    - Done: `setup-tools.test.ts` (no database), `setup-tools.integration.test.ts` (database) and `setup-projectors.test.ts`, which also fails if an Implemented setup operation in the real registry keeps a stub projector.
 
-- [ ] 4. Draft tools
-  - [ ] 4.1 Share the validation with the web app
+- [x] 4. Draft tools
+  - [x] 4.1 Share the validation with the web app
     - Extract `validateNewDevice` and `validateNewMate` from `PgWorldSetupRepository.addDevice` and `createMate` without changing their rules, and call them from both. The existing setup tests must pass unchanged.
     - Replace the body of `validateMateOnboardingDraft` in the domain package with the real Mate fields, and replace its tests.
     - _Requirements: 5.1, 6.1_
+    - Done: `validateNewDevice` and `validateNewMate` are exported from `packages/postgres/src/world-setup-repository.ts` and called by `addDevice`, `createMate` and the draft tools; the rules are unchanged. `validateMateOnboardingDraft` now checks the web form's fields (name, identitySummary, traits, optional deviceId) and its test is replaced.
 
-  - [ ] 4.2 Implement `draft_device_setup`
+  - [x] 4.2 Implement `draft_device_setup`
     - Validate, resolve model, parts and Gateway in the authorizing transaction, build the values, call `app.submit_review_request`, and return the identifier, revision, status and message.
     - Reject unknown models, unknown fields, and a Gateway outside the World with the generic message.
     - _Requirements: 5.1–5.6, 7.1–7.5, 7.8_
+    - Done: `draft_device_setup` in `apps/api/src/mcp/setup-tools.ts`. An Agent Client has no table access, so the model, parts and Gateway are resolved by a new function, `app.agent_draft_lookup`, in migration 044. Input text over a limit is rejected; only output text is truncated.
 
-  - [ ] 4.3 Implement `draft_mate_onboarding`
+  - [x] 4.3 Implement `draft_mate_onboarding`
     - Validate, check the device is in the World and free, build the values, and call the same function.
     - Accept no field that names an existing Mate.
     - Make the response say that the new Mate can be renamed or detached later, and offer no removal.
     - _Requirements: 6.1–6.7, 7.1–7.5, 7.8_
+    - Done: `draft_mate_onboarding` in the same file; a device that is in the World and free becomes the proposal's one affected target. The response says the new Mate can be renamed or detached later and mentions no removal. Both draft tools are now in `OFFERED_SETUP_TOOLS`.
 
-  - [ ] 4.4 Test the draft tools
+  - [x] 4.4 Test the draft tools
     - Exactly one Review Request per call and no change to the World. Supersede marks the earlier one and bumps the revision. A request that names another connection's, another operation's or a decided request is refused. The eleventh open request is refused. A secret-looking extra field is refused. No Mate memory or Body changes. The `draft_mate_onboarding` response says a new Mate can be renamed or detached later and offers no removal. A draft from a revoked or expired connection is rejected, and stores no Review Request.
     - _Requirements: 5.1–5.6, 6.1–6.7, 7.3–7.5, 11.6_
+    - Done: `apps/api/src/mcp/draft-tools.integration.test.ts` (database), the draft tests in `setup-tools.test.ts`, and `packages/postgres/src/world-setup-validation.test.ts`.
 
 - [ ] 5. Review and apply
   - [ ] 5.1 Add the review service and routes

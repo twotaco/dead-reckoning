@@ -110,10 +110,7 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
 
   async createMate(environmentId: string, input: NewMateInput): Promise<string> {
     this.#assertScope(environmentId);
-    const name = text(input.name, "Mate name", 1, 40);
-    const identitySummary = text(input.identitySummary, "Who they are", 1, 300);
-    const traits = (Array.isArray(input.traits) ? input.traits : [])
-      .map((trait) => text(trait, "Trait", 1, 30)).slice(0, 6);
+    const { name, identitySummary, traits } = validateNewMate(input);
     const id = randomUUID();
     const profile = {
       schemaVersion: 1,
@@ -189,8 +186,7 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
 
   async addDevice(environmentId: string, input: NewDeviceInput): Promise<string> {
     this.#assertScope(environmentId);
-    const alias = text(input.alias, "Device name", 1, 60);
-    const placement = input.placement === undefined ? "" : text(input.placement, "Placement", 0, 120);
+    const { alias, placement } = validateNewDevice(input);
     const { model, parts } = await this.#modelAndParts(input);
 
     const org = this.context.organizationId;
@@ -532,6 +528,31 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
 
 function capabilityDefinitions(model: Row): CapabilityDefinition[] {
   return Array.isArray(model.capability_definitions) ? model.capability_definitions as CapabilityDefinition[] : [];
+}
+
+/**
+ * The rules for a new device's own fields, shared by the add-device action and
+ * the draft_device_setup tool so the two cannot drift apart. It checks lengths
+ * and trims; whether the model, parts and Gateway exist is checked where they are read.
+ */
+export function validateNewDevice(input: NewDeviceInput): Readonly<{
+  alias: string; placement: string; model: string; parts: readonly string[];
+}> {
+  return {
+    alias: text(input.alias, "Device name", 1, 60),
+    placement: input.placement === undefined ? "" : text(input.placement, "Placement", 0, 120),
+    model: text(input.model, "Device model", 1, 80),
+    parts: (Array.isArray(input.parts) ? input.parts : []).slice(0, 6).map((part) => text(part, "Part", 1, 80)),
+  };
+}
+
+/** The rules for a new Mate's own fields, shared by the add-Mate action and the draft_mate_onboarding tool. */
+export function validateNewMate(input: NewMateInput): Readonly<{ name: string; identitySummary: string; traits: readonly string[] }> {
+  return {
+    name: text(input.name, "Mate name", 1, 40),
+    identitySummary: text(input.identitySummary, "Who they are", 1, 300),
+    traits: (Array.isArray(input.traits) ? input.traits : []).map((trait) => text(trait, "Trait", 1, 30)).slice(0, 6),
+  };
 }
 
 function text(value: unknown, label: string, min: number, max: number): string {

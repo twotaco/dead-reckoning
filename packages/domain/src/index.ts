@@ -12,6 +12,7 @@ export type UnattendedOutcomeState =
 export * from "./agent-connection/index.js";
 export * from "./agent-connection/security-history.js";
 export * from "./agent-connection/safe-projection.js";
+export * from "./agent-connection/setup-projectors.js";
 export * from "./agent-connection/manifest.js";
 export * from "./agent-connection/review-request.js";
 export * from "./bounded-movement.js";

@@ -316,19 +316,27 @@ describe("Review Request contract", () => {
     }
   });
 
-  it("accepts exactly one new Mate and exactly one device with one capability", () => {
-    const good = { newMates: [{ displayName: "  Pip ", profile: { voice: "dry" } }] };
+  it("accepts exactly one new Mate with the web form's fields, and one device with one capability", () => {
+    const good = { name: "  Pip ", identitySummary: "A porch light.", traits: ["dry", "patient"], deviceId: "65000000-0000-4000-8000-000000000021" };
     const parsed = validateMateOnboardingDraft(good);
-    expect(parsed.ok && parsed.value.displayName).toBe("Pip");
+    expect(parsed.ok && parsed.value).toEqual({ name: "Pip", identitySummary: "A porch light.", traits: ["dry", "patient"], deviceId: good.deviceId });
+    const bare = validateMateOnboardingDraft({ name: "Pip", identitySummary: "A porch light." });
+    expect(bare.ok && bare.value).toMatchObject({ traits: [], deviceId: null });
     for (const bad of [
       null,
-      { newMates: [] },
-      { newMates: [good.newMates[0], good.newMates[0]] },
-      { newMates: [{ displayName: "Pip", profile: {}, mateId: "existing" }] },
-      { newMates: [{ displayName: "Pip", profile: {}, continuity: {} }] },
-      { newMates: [{ displayName: "", profile: {} }] },
-      { newMates: [{ displayName: "Pip", profile: [] }] },
-      { newMates: [{ displayName: "Pip", profile: {} }], extra: true },
+      [],
+      { name: "Pip" },
+      { ...good, mateId: "existing" },
+      { ...good, continuity: {} },
+      { ...good, memories: [] },
+      { ...good, name: "" },
+      { ...good, name: "x".repeat(41) },
+      { ...good, identitySummary: "x".repeat(301) },
+      { ...good, traits: ["a", "b", "c", "d", "e", "f", "g"] },
+      { ...good, traits: ["x".repeat(31)] },
+      { ...good, traits: "dry" },
+      { ...good, deviceId: "not-a-uuid" },
+      { newMates: [{ displayName: "Pip", profile: {} }] },
     ]) {
       expect(validateMateOnboardingDraft(bad).ok).toBe(false);
     }
@@ -488,7 +496,9 @@ describe("Setup Safe Projection", () => {
   });
 
   it("refuses to mark an operation Implemented without its own projector", () => {
-    const definition = { ...OPERATION_REGISTRY.get("inspect_registry")!, availability: "unavailable" as const };
+    // inspect_registry now has its own projector, so give the copy a stub to stand for an operation without one.
+    const stub = () => { throw new Error("no projector yet"); };
+    const definition = { ...OPERATION_REGISTRY.get("inspect_registry")!, availability: "unavailable" as const, projectSafeResponse: stub };
     expect(() => assertCanRegisterImplemented(definition)).not.toThrow();
     expect(() => assertCanRegisterImplemented({ ...definition, availability: "implemented" })).toThrow(/projector/u);
     const own = createSafeProjector("inspect_registry", { id: "string" });
