@@ -33,6 +33,8 @@ export type MemberWorldView = WorldView & Readonly<{
     themePrompt: string | null;
     scenario: string;
     heartbeatMinutes: number | null;
+    /** Most sequences one movement loop may use, 1 to 20. */
+    moveBudget?: number;
     mode?: "setup" | "live";
     hours?: Readonly<{ from: string; to: string }> | null;
     /** The world's time zone; its hours are in it. */
@@ -598,10 +600,12 @@ function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldView; ch
   const [limited, setLimited] = useState(Boolean(view.world.hours));
   const [from, setFrom] = useState(view.world.hours?.from ?? "08:00");
   const [to, setTo] = useState(view.world.hours?.to ?? "18:00");
+  const [budget, setBudget] = useState(String(view.world.moveBudget ?? 10));
   const [state, save] = useSave(change);
-  const draft = { scenario, heartbeatMinutes: minutes, mode, hours: limited ? { from, to } : null };
+  const draft = { scenario, heartbeatMinutes: minutes, mode, hours: limited ? { from, to } : null, moveBudget: Number(budget) };
   const saved = { scenario: view.world.scenario, heartbeatMinutes: view.world.heartbeatMinutes,
-    mode: view.world.mode ?? "setup", hours: view.world.hours ? { from: view.world.hours.from, to: view.world.hours.to } : null };
+    mode: view.world.mode ?? "setup", hours: view.world.hours ? { from: view.world.hours.from, to: view.world.hours.to } : null,
+    moveBudget: view.world.moveBudget ?? 10 };
   const zone = view.world.timeZone;
   const yours = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return (
@@ -657,6 +661,12 @@ function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldView; ch
       <p className="muted">
         Heartbeats only happen in these hours, and a live world acts on its own only then. Anything you ask a Mate to do in the
         channel runs right away, in any mode.
+      </p>
+      <label htmlFor="director-move-budget">Moves in one search</label>
+      <input id="director-move-budget" type="number" min={1} max={20} step={1} required value={budget}
+        onChange={(event) => setBudget(event.target.value)} />
+      <p className="muted">
+        The most short moves a Mate may make in one search before it has to stop and come home, from 1 to 20.
       </p>
       <SaveButton state={state} dirty={JSON.stringify(draft) !== JSON.stringify(saved)}>Save director</SaveButton>
     </form>

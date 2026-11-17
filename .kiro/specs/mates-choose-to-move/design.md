@@ -26,7 +26,7 @@ This design assumes the three changes listed in the requirements introduction:
 - A Continuation_Sequence is admitted into that waiting session.
 - `movement_ended` carries whether the loop continues.
 
-Until those changes land, the agent treats every loop as one sequence long. Each sequence ends the loop, and Safe Return Home returns the Body as it does now. The rest of this design still works under that rule, so the Channel and database parts can ship first.
+These changes are built in this story (task 5.0, Requirement 9), by owner decision on 2026-11-17. There is no one-sequence fallback. `movement_ended(session, reason, loop)` waits only for a sequence that completed every step with `loop="continue"`; a waiting session stays in the moving phase with a durable `loop_waiting` transition, so the Idle_Timeout, battery polling and restart recovery apply to it unchanged. `admit` with `continuesActionId` joins that session, and its Step_Completions number on from the loop's earlier ones. The board's next movement status report that says the Body is returning or back closes the cloud's open loop (`app.close_returned_movement_loop`).
 
 ## Architecture
 
@@ -272,7 +272,6 @@ For any terminal reason and camera outcome, each sequence in a loop produces exa
 | Look_Again never reaches the cloud | The Mate is not woken. The Idle_Timeout ends the session and the Body returns home. The loop row is closed when the agent next reports status. |
 | Idle_Timeout expires while the Mate is deciding | Safe Return Home returns the Body; any later continuation is stale |
 | Member stops the loop | Loop ends; the waiting continuation is declined; an already-running sequence finishes under Bounded Movement's stop rules |
-| Safe Return Home change not yet shipped | Every loop is one sequence long; the Body returns after each |
 
 ## Testing Strategy
 

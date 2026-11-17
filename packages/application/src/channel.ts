@@ -84,7 +84,18 @@ export type ChannelLine = Readonly<{
 }>;
 
 /** An ability of a Mate's device, and whether it actually works yet. */
-export type Ability = Readonly<{ what: string; working: boolean; /** For its own actions: the id it proposes them by. */ id?: string }>;
+export type ImageSenseFacing = "forward" | "rear" | "left" | "right" | "up" | "down";
+
+export type Ability = Readonly<{
+  what: string;
+  working: boolean;
+  /** For its own actions: the id it proposes them by. */
+  id?: string;
+  /** For a sense that takes pictures: which way it points relative to the Body's front, when its configuration says. */
+  facing?: ImageSenseFacing;
+  /** A sense that takes pictures (an Image_Sense). */
+  takesPictures?: boolean;
+}>;
 
 export type CrewMember = Readonly<{
   id: string;
@@ -134,6 +145,18 @@ export type MateTurnInput = Readonly<{
     sampleLines?: readonly string[];
     /** Its own device's latest reports, newest first: all it knows about its own state. */
     latestReports: readonly Readonly<{ at: string; summary: string }>[];
+    /** Present only for a Moving_Mate: its Body's movement limits, where it is, and its open Movement_Loop. */
+    movement?: Readonly<{
+      /** From Bounded Movement's reported status, in plain words and declared units. */
+      limits: readonly string[];
+      bodyState: "home" | "waiting_away" | "returning" | "unknown";
+      loop: Readonly<{
+        used: number;
+        budget: number;
+        /** Each completed sequence's measured result, oldest first, in plain words. */
+        moves: readonly string[];
+      }> | null;
+    }>;
   }>;
   crew: readonly CrewMember[];
   /** The latest lines, after the situation. */
@@ -169,6 +192,12 @@ export type MateTurn = Readonly<{
     seconds: number;
     /** Only for bounded movement: the untrusted ordered sequence, validated again before anything is stored. */
     sequence?: unknown;
+    /** Only for bounded movement: ids of Observations or Channel_Messages the Mate was given this turn. */
+    grounds?: readonly string[];
+    /** Only for bounded movement: what it expects or hopes to see afterward. */
+    intendedResult?: string;
+    /** Only for bounded movement: true to end the open Movement_Loop instead of moving. */
+    endLoop?: boolean;
   }> | null;
 }>;
 
@@ -186,8 +215,10 @@ export type DirectorInput = Readonly<{
   actsOnItsOwn: boolean;
   /** How many turns the current exchange has had. */
   turnsSoFar?: number;
+  /** A member's message is what this choice answers; without it, a move or look is asked only in a Live World inside its hours. */
+  memberAsked?: boolean;
   /** Latest readings from Shared Tools, for the Heartbeat's review. */
-  readings?: readonly Readonly<{ source: string; summary: string; at: string }>[];
+  readings?: readonly Readonly<{ source: string; summary: string; at: string; id?: string }>[];
 }>;
 
 export type DirectorChoice = Readonly<{
@@ -195,6 +226,8 @@ export type DirectorChoice = Readonly<{
   mateId: string | null;
   /** A few words pointing that Mate at something real, shown in the Channel, or null. */
   request: string | null;
+  /** A move or a look it asks a capable Mate for, with what prompted it and the question being answered. */
+  ask?: Readonly<{ kind: "move" | "look"; grounds: readonly string[]; question: string }> | null;
 }>;
 
 export type SummaryInput = Readonly<{
@@ -336,13 +369,11 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput, rescued: Re
   if (asked !== null && !ownActions.has(asked)) rescued(`proposed ${asked}, which is not one of its own actions`);
   else if (asked !== null && say === null) rescued("proposed an action without saying anything");
   if (allowed && Math.round(Math.min(120, Math.max(10, seconds))) !== Math.round(seconds)) rescued(`proposal seconds ${seconds} clamped to 10–120`);
-  const propose = allowed
-    ? {
-        action: asked,
-        seconds: Math.round(Math.min(120, Math.max(10, seconds))),
-        ...(asked === BOUNDED_MOVEMENT_CAPABILITY && "sequence" in proposal ? { sequence: proposal.sequence } : {}),
-      }
-    : null;
+  const moving = allowed && asked === BOUNDED_MOVEMENT_CAPABILITY;
+  const movement = moving ? movementProposal(proposal, input, rescued) : null;
+  const propose = !allowed || (moving && movement === null)
+    ? null
+    : { action: asked, seconds: Math.round(Math.min(120, Math.max(10, seconds))), ...movement };
   if (value.showImage === true && say !== null && input.sensed?.image === undefined) rescued("showed a picture it had not sensed");
   const showImage = say !== null && value.showImage === true && input.sensed?.image !== undefined;
   return {
@@ -352,6 +383,49 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput, rescued: Re
     picture: showImage && typeof value.picture === "string" && value.picture.trim() ? value.picture.trim().slice(0, 400) : null,
     propose,
   };
+}
+
+/** The ids of what a Mate was given this turn: its sensed Observation and the lines of the Channel. */
+function givenIds(input: MateTurnInput): Set<string> {
+  return new Set([...(input.sensed ? [input.sensed.id] : []), ...input.recent.map((line) => line.id)]);
+}
+
+/** Keeps a movement proposal only with grounds the Mate was given and what it hopes to see. The sequence is never edited: Bounded Movement validates it. */
+function movementProposal(
+  proposal: Record<string, unknown>, input: MateTurnInput, rescued: RescueNote,
+): Readonly<{ sequence?: unknown; grounds?: readonly string[]; intendedResult?: string; endLoop?: boolean }> | null {
+  if (proposal.endLoop === true) {
+    if (input.mate.movement?.loop != null) return { endLoop: true };
+    rescued("asked to end a movement loop it has not opened, so the proposal was dropped");
+    return null;
+  }
+  const given = givenIds(input);
+  const cited = Array.isArray(proposal.grounds) ? proposal.grounds.filter((id): id is string => typeof id === "string") : [];
+  const grounds = [...new Set(cited.filter((id) => given.has(id)))];
+  const intendedResult = typeof proposal.intendedResult === "string" ? proposal.intendedResult.trim().slice(0, 400) : "";
+  if (proposal.sequence === undefined || proposal.sequence === null) { rescued("proposed a move without a sequence, so the proposal was dropped"); return null; }
+  if (grounds.length === 0) { rescued("proposed a move citing nothing it was given, so the proposal was dropped"); return null; }
+  if (intendedResult === "") { rescued("proposed a move without saying what it hoped to see, so the proposal was dropped"); return null; }
+  return { sequence: proposal.sequence, grounds, intendedResult };
+}
+
+/** Keeps the Director's move or look ask only for a capable Mate, citing something the Director was given, with a question. */
+function directorAsk(raw: unknown, mateId: string, input: DirectorInput, rescued: RescueNote): NonNullable<DirectorChoice["ask"]> | null {
+  if (!isRecord(raw) || (raw.kind !== "move" && raw.kind !== "look")) return null;
+  const kind = raw.kind;
+  if (!input.actsOnItsOwn && input.memberAsked !== true) {
+    rescued(`a ${kind} ask was dropped: nobody asked and the World is not live inside its hours`);
+    return null;
+  }
+  const mate = input.crew.find((member) => member.id === mateId);
+  const capable = kind === "move"
+    ? mate?.actions.some((action) => action.id === BOUNDED_MOVEMENT_CAPABILITY && action.working) === true
+    : mate?.senses.some((sense) => (sense.takesPictures === true || sense.facing !== undefined) && sense.working) === true;
+  const given = new Set([...input.recent.map((line) => line.id), ...(input.readings ?? []).flatMap((reading) => (reading.id ? [reading.id] : []))]);
+  const grounds = [...new Set((Array.isArray(raw.grounds) ? raw.grounds : []).filter((id): id is string => typeof id === "string" && given.has(id)))];
+  const question = typeof raw.question === "string" ? raw.question.trim().slice(0, 300) : "";
+  if (!capable || grounds.length === 0 || question === "") { rescued(`a ${kind} ask was dropped: it needs a Mate that can do it, grounds it was given, and a question`); return null; }
+  return { kind, grounds, question };
 }
 
 /** Keeps the Director's choice to a real Mate with a body of work it can do. */
@@ -365,7 +439,8 @@ export function validateDirectorChoice(raw: unknown, input: DirectorInput, rescu
   const asked = typeof value.request === "string" ? value.request.trim() : "";
   if (mateId !== null && asked.length > 300) rescued("request clamped to 300 characters");
   const request = mateId !== null && asked.length > 0 ? asked.slice(0, 300) : null;
-  return { mateId, request };
+  const ask = mateId === null ? null : directorAsk(value.ask, mateId, input, rescued);
+  return ask === null ? { mateId, request } : { mateId, request, ask };
 }
 
 /** Keeps a summary to plain text of a sane length. */
@@ -557,6 +632,13 @@ export function validateDecision(raw: unknown, input: ReflectionInput, rescued: 
 
 // ── Bedrock ─────────────────────────────────────────────────────────────────
 
+const QUANTITY_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["value", "unit"],
+  properties: { value: { type: "number" }, unit: { type: "string" } },
+};
+
 const MATE_TURN_SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -574,6 +656,33 @@ const MATE_TURN_SCHEMA = {
       properties: {
         action: { type: "string", description: "The id of one of your own actions, or an empty string." },
         seconds: { type: "number", description: "For an action that runs for a while, how long, in seconds (10 to 120); otherwise 0." },
+        sequence: {
+          type: "object",
+          additionalProperties: false,
+          required: ["steps"],
+          description: "Only for the bounded movement action: the ordered steps, as that action's description gives them. Omit otherwise.",
+          properties: {
+            steps: {
+              type: "array",
+              items: {
+                type: "object",
+                additionalProperties: false,
+                required: ["kind", "direction", "speed"],
+                description: "A straight step has distance; a turn step has headingChange. Quantities are { value, unit }.",
+                properties: {
+                  kind: { type: "string", enum: ["straight", "turn"] },
+                  direction: { type: "string" },
+                  distance: QUANTITY_SCHEMA,
+                  headingChange: QUANTITY_SCHEMA,
+                  speed: QUANTITY_SCHEMA,
+                },
+              },
+            },
+          },
+        },
+        grounds: { type: "array", items: { type: "string" }, description: "Only for a move: ids of what you were given this turn (the sensed id or ids of recent lines) that make you move. Omit otherwise." },
+        intendedResult: { type: "string", description: "Only for a move: what you hope or expect to see afterward, in a sentence. For a survey or search, the question you are answering and what you hope to see, without predicting. Omit otherwise." },
+        endLoop: { type: "boolean", description: "Only while your movement loop is open: true to end it instead of moving. Omit otherwise." },
       },
     },
   },
@@ -586,6 +695,17 @@ const DIRECTOR_SCHEMA = {
   properties: {
     mateId: { type: "string", description: "Id of the Mate who should speak or act next, or an empty string for nobody." },
     request: { type: "string", description: "Usually empty. At most a few words, and never over 300 characters, pointing that Mate at something real; never lines for it to say." },
+    ask: {
+      type: "object",
+      additionalProperties: false,
+      required: ["kind", "grounds", "question"],
+      description: "Only to ask a Mate that can move to move, or a Mate with a camera to look: what prompted it and the question being answered. Omit otherwise.",
+      properties: {
+        kind: { type: "string", enum: ["move", "look"] },
+        grounds: { type: "array", items: { type: "string" }, description: "Ids of the lines or readings you were given that prompted the ask." },
+        question: { type: "string", description: "What the move or look is meant to find out, in a sentence." },
+      },
+    },
   },
 };
 
@@ -802,13 +922,15 @@ Why you speak: only to add something new: what you sensed, what it means, an ans
 What kind of World this is comes from its Scenario. In a story, you are a character in it. In a World for watching a place, be useful above all: what happened, what it likely means, and whether anyone should do something, still in your own voice.
 How you speak: you are this character, not a narrator. Talk in your voice and make sense of things through your lens; your theories come from what your kind of device knows, so they can be wrong in ways that make sense to you. Build on your inner life: what you've seen before isn't new to you, what you were wrong about you remember, and how you feel about the others colors how you answer them. Your sampleLines show how you sound; never reuse them word for word. Your voice is yours alone: never pick up another character's phrases or way of talking. Talk so that someone who just walked in can follow: call things what they are, or say what your name for them means, and don't lean on shorthand from earlier. Each turn is one or two short spoken sentences, three at most, and does one thing. Use the concrete details you were given (a time, a place, a reading), never vague mood. A picture shown in the channel, everyone sees for themselves: never list or describe what's in it. Pick the one thing in it that matters to you, or nothing, and react to it in your voice. When you show yours, put a plain description in picture: the others get it as their record of what it showed, and nobody sees it. A line in recent with picture was shown with that picture; react to it if you like, but don't retell it. Disagree when your character would. Never repeat what was already said. Underplay the joke: you don't know you're funny.
 Actions: you may propose one of your own actions (propose.action is its id, propose.seconds how long, for one that runs for a while). It happens later: if actsOnItsOwn is true, a working action runs on its own; otherwise only once a person approves it (a person asking you to do it is their approval). Going back to your dock never needs approval: when a person asks you to stop or go home, propose it. You will hear from your own device what happened. An action does only what its description says, and you learn how it went only from your device's reports as they arrive (for a run: pictures when the camera takes them, and the path when it's back). You don't choose where pictures are taken, and you can't zoom, process, measure, or keep coordinates beyond what a report gives you. Until a report arrives, you have nothing new about it, so don't narrate it as it goes. When you propose, say plainly what you want to do and why. If myAction is present, one of your actions is already waiting for a person or running: don't propose again, and don't bring it up again unless someone asks; you'll hear how it went. If myRefusal is present, your last proposal didn't go ahead, and it says why: don't propose it again while that reason still holds, and never talk as if it is happening. Only a person can approve an action; no character can. Otherwise propose rarely: when a person asked, or when acting would really change what happens next; never the same thing twice in a row, and never an action that isn't in your own actions list.
+Moving: if mate.movement is present, your device can move in short bounded steps, and mate.movement says its limits, where it is, and how many moves you have used and have left. Move only for a reason you can point to: put the ids of what you were given this turn (the sensed id, or ids of recent lines) in propose.grounds, and say in propose.intendedResult what you hope to see afterward; for a search or a survey turn, name the question you are answering and what you hope to see, without predicting it. If a sense of yours has a facing, that is the way its picture points relative to your front, so moving toward what you see may mean turning or reversing. Look before you choose again: after each move you get a new picture from where you stopped. When you have found what you were looking for, or have nothing more to try, end the loop with propose.endLoop true, and say what you found. A Director's request to move is a pointer; you may decline.
 A request, if present, is a private pointer from the Director at something real; use it if you have something to say about it, in your own words, and never mention the Director. To learn what another device senses, or to get another device to act, ask its character; they may refuse, misread, or disagree.`;
 
 const DIRECTOR_ROLE = `You are the Director of a World. You have no character and never speak in the channel yourself.
 What kind of World this is comes from its Scenario and description. Some are stories to move forward; some are places to watch and report on, like a house, a garden, or a workshop; some are something else. Follow it. In a story, let the characters' differences carry things toward something: a finding, a decision, an open question worth coming back to. In a World for watching a place, keep to what was sensed, what it means, and whether anyone needs to know or do anything; don't make drama.
 situation is the running summary of everything so far; recent is the latest lines, including your own earlier pointers (kind "director").
 You never write a character's lines or tell it what to say. Ask a character to move or take any physical action (a run, a round, a sweep, a patrol) only when actsOnItsOwn is true; when it is false, people ask for those, and nothing in the Scenario changes that: ask only for looking and reporting. Never invent events, readings, frames, or visitors.
-underway, on a crew member, means one of its own actions is waiting for a person or running. That one member's device will report how it went, so don't wake it just to ask about that action. This changes nothing else about whom you choose.`;
+underway, on a crew member, means one of its own actions is waiting for a person or running. That one member's device will report how it went, so don't wake it just to ask about that action. This changes nothing else about whom you choose.
+You may ask a character that can move to move, or one with a camera to look, by setting ask: its kind, the ids of the lines or readings that prompted it, and the question it answers, even when the result is uncertain; the character decides whether to do it.`;
 
 const DIRECTOR_NEXT_SYSTEM = `${DIRECTOR_ROLE}
 Now: after the latest message, decide who, if anyone, speaks next. Leave request empty: the character speaks for itself.

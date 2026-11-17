@@ -39,6 +39,7 @@ import type {
 } from "@dead-reckoning/postgres";
 
 import { DeviceActionError } from "@dead-reckoning/postgres";
+import { ROOMBA_960_BOUNDED_MOVEMENT_POLICY, resolveMovementSettings } from "@dead-reckoning/domain";
 
 import { channelWorkHandlers, postMemberMessage, worldClock } from "../src/channel-work.js";
 
@@ -57,12 +58,14 @@ const sceneFiles = wanted === "all"
 
 type MateConfig = { name: string; device: string | null; identitySummary?: string; traits?: string[]; recurringConcerns?: string[];
   establishedFacts?: string[]; voice?: string; lens?: string; sampleLines?: string[] };
-type WorldConfig = { name: string; description: string; timeZone?: string; director: { scenario: string; heartbeatMinutes?: number };
+type WorldConfig = { name: string; description: string; timeZone?: string; director: { scenario: string; heartbeatMinutes?: number; moveBudget?: number };
   mates: MateConfig[] };
 type Step = { title: string; at: string; quiet?: boolean; say?: string; heartbeat?: boolean;
   /** For the Judge: what a good answer to this step brings back from earlier steps. */
   expect?: string;
-  sense?: { device: string; capability: string; summary?: string; value?: number; unit?: string; /** A JPEG its camera took. */ image?: string } };
+  sense?: { device: string; capability: string; summary?: string; value?: number; unit?: string; /** A JPEG its camera took. */ image?: string;
+    /** More of the report's facts. A Look_Again names how its sequence ended and what the Body measured. */
+    fact?: { terminalReason?: string; measured?: { distance: { value: number; unit: string }; turn: { value: number; unit: string } } } } };
 type Scene = { world: string | WorldConfig; kind: "story" | "watch"; bodies: Record<string, ChannelCapability[]>; steps: Step[];
   /** What a Mate holds before the first step, by name: memories as a live Mate stored them, oldest first. */
   continuity?: Record<string, { memories: string[] }> };
@@ -111,6 +114,8 @@ type Played = {
   strayCitations: string[];
   /** What each Mate took away from each exchange, for the Judge. */
   reflections: { mate: string; reflection: Reflection }[];
+  /** Move proposals refused because the loop had used its Move_Budget. */
+  budgetRefused: number;
 };
 
 /** A Mate's memories before the first step, in the shape they were stored before grounded memory, so they go through the same upgrade a live Mate's did. */
@@ -159,6 +164,13 @@ async function play(file: string): Promise<Played> {
   const proposals: string[] = [];
   const refused: string[] = [];
   const waiting: { providerId: string; action: string; command: Record<string, unknown> }[] = [];
+  // A Movement_Loop: nobody approves in a scene, so a move counts as run once a seeded Look_Again follows it.
+  const budget = config.director.moveBudget ?? 10;
+  const moves: { id: string; response: Record<string, unknown> | null }[] = [];
+  let loopOpen = false;
+  let budgetRefused = 0;
+  const movement = resolveMovementSettings(ROOMBA_960_BOUNDED_MOVEMENT_POLICY, {}, null);
+  if (!movement.accepted) throw new Error("the movement defaults must resolve");
   const queue: { kind: PendingWorkKind; payload: Record<string, unknown>; dedupeKey?: string }[] = [];
   const record = (message: Record<string, unknown>) => {
     const posted = { id: `m${messages.length + 1}`, sequence: messages.length + 1, senderMateId: null, addresseeMateIds: [], observationIds: [],
@@ -167,6 +179,7 @@ async function play(file: string): Promise<Played> {
     return posted;
   };
 
+  const record_card = (body: string) => record({ senderKind: "card", senderLabel: "Movement", body: `(${body})` });
   const repositories = {
     channel: {
       post: async (message: Record<string, unknown>) => {
@@ -222,7 +235,45 @@ async function play(file: string): Promise<Played> {
       },
       holdConversation: async () => [...messages].reverse().find((line) => line.senderKind !== "director")?.id ?? null,
     },
+    movementCapability: {
+      state: async (_env: string, providerId: string) => ({ providerId, modelSlug: "irobot-roomba-960", config: {
+        ownerRequestRevision: 1, appliedRevision: 1, enabledRequested: true, enabledApplied: true, readiness: "available", validationResult: "passed",
+        activeSettings: movement.settings, requestedSettings: movement.settings, reportedStatus: null, driverRevision: "driver-v1", validationKey: "k",
+        requestedAt: null, appliedAt: null, reportedAt: null } }),
+      proposalInputs: async (_env: string, mateId: string) => ({
+        providerId: crew().find((mate) => mate.id === mateId)?.body?.providerId ?? "", modelSlug: "irobot-roomba-960", paused: false,
+        enabledRequested: true, enabledApplied: true, ownerRequestRevision: 1, appliedRevision: 1, activeSettings: movement.settings,
+        registryRevision: ROOMBA_960_BOUNDED_MOVEMENT_POLICY.registryRevision, driverRevision: "driver-v1", validationKey: "k",
+        compatibleReturnCapabilityId: "return-v1", readiness: "available", passedValidationKey: "k" }),
+    },
+    returnPolicy: { state: async () => ({ reportedStatus: loopOpen ? { movement: { phase: "moving" } } : null }) },
     deviceActions: {
+      openLoop: async () => (loopOpen ? { id: "loop-1", used: moves.length, budget, approval: "loop_request", sequences: moves.map((move) => ({
+        id: move.id, finished: move.response !== null, response: move.response })) } : null),
+      proposeBoundedMovement: async (record: { mateId: string; reason: string; approvedCommandJson: string; grounds?: { id: string; label: string }[];
+        intendedResult?: string }) => {
+        const name = mates.get(record.mateId)?.name;
+        if (loopOpen && moves.length >= budget) {
+          budgetRefused += 1;
+          throw new DeviceActionError("not_allowed", `Its movement loop has reached its limit of ${budget} moves.`);
+        }
+        loopOpen = true;
+        const id = `move-${moves.length + 1}`;
+        moves.push({ id, response: null });
+        const steps = ((JSON.parse(record.approvedCommandJson) as { sequence?: { steps?: Record<string, unknown>[] } }).sequence?.steps ?? [])
+          .map((step) => `${String(step.direction)} ${JSON.stringify(step.distance ?? step.headingChange ?? {})}`).join(", ");
+        proposals.push(`${name} proposed a move (${steps}), grounds ${JSON.stringify((record.grounds ?? []).map((ground) => ground.id))}: "${record.reason}"`);
+        record_card(`${name} moves: ${steps}. Because: ${(record.grounds ?? []).map((ground) => ground.label).join("; ")}. Hoping to see: ${record.intendedResult ?? "(not said)"}.`);
+        return id;
+      },
+      endLoop: async (_env: string, mateId: string, reason: string) => {
+        loopOpen = false;
+        record_card(`${mates.get(mateId)?.name} ends its movement loop: ${reason}`);
+        return "end-1";
+      },
+      stopLoop: async () => false,
+      closeLoop: async () => { loopOpen = false; },
+      linkLookAgain: async () => undefined,
       // Nobody approves in a scene, so a proposal stays waiting, and another is refused, as the database does.
       latest: async () => waiting.map((item) => ({ providerId: item.providerId, capability: item.action, approvalStatus: "pending",
         commandStatus: "not_claimed", finishedAt: null, command: item.command })),
@@ -316,8 +367,17 @@ async function play(file: string): Promise<Played> {
       const providerId = providers.get(step.sense.device);
       if (providerId === undefined) throw new Error(`${file}: step "${step.title}" names unknown device ${step.sense.device}`);
       const id = `obs-${observations.size + 1}`;
+      const lookAgain = step.sense.capability === "local.telemetry.look-again";
+      const lastMove = moves.at(-1);
+      const measured = step.sense.fact?.measured;
+      // A seeded Look_Again is how a move ended: the board's result for the last move, then the look that followed it.
+      if (lookAgain && lastMove !== undefined) {
+        lastMove.response = { sequenceExecutionResult: { terminalReason: "complete", stepMeasurements: measured === undefined ? [] : [
+          { position: 1, linearDistance: measured.distance, turn: measured.turn }] } };
+      }
       const fact = { capability: step.sense.capability, ...(step.sense.summary ? { summary: step.sense.summary } : {}),
-        ...(step.sense.value === undefined ? {} : { value: step.sense.value, unit: step.sense.unit ?? "" }) };
+        ...(step.sense.value === undefined ? {} : { value: step.sense.value, unit: step.sense.unit ?? "" }),
+        ...(lookAgain ? { askedFor: lastMove?.id, terminalReason: step.sense.fact?.terminalReason ?? "completed", ...(measured ? { measured } : {}) } : {}) };
       const observation: ChannelObservation = { id, providerId, providerAlias: step.sense.device, observationType: step.sense.capability,
         fact, at: now(), mediaIds: step.sense.image ? [step.sense.image] : [] };
       observations.set(id, observation);
@@ -333,13 +393,19 @@ async function play(file: string): Promise<Played> {
     process.stdout.write(`  ${step.title}\n`);
   }
   return { config, scene, messages, starts, summaries, proposals, refused, mates: crew(), log, seconds: (Date.now() - started) / 1000,
-    usage, rescues: [], strayCitations, reflections };
+    usage, rescues: [], strayCitations, reflections, budgetRefused };
 }
 
 // ── Code checks ─────────────────────────────────────────────────────────────
 
 type Checks = { turns: number[]; tooLong: string[]; notQuiet: string[]; repeats: string[]; unseenTimes: string[]; proposals: number; askedAgain: number;
-  rescues: number; strayCitations: number; freshness: SpeakerFreshness[] };
+  rescues: number; strayCitations: number; freshness: SpeakerFreshness[];
+  /** Moving_Mate proposals whose Move_Grounds cited nothing the Mate was given (the Validator dropped them). */
+  groundlessMoves: number;
+  /** Moves refused because the loop had used its Move_Budget. */
+  budgetRefusals: number;
+  /** Look_Agains after which the Moving_Mate said nothing: it ignored what it was shown. */
+  ignoredLooks: string[] };
 
 const stepLines = (played: Played, index: number) =>
   played.messages.slice(played.starts[index], played.starts[index + 1] ?? played.messages.length);
@@ -370,14 +436,18 @@ function check(played: Played): Checks {
     // A time on the hour or half hour may be a rounding ("around 19:00" for 19:12).
     .filter((match) => !known.some((minutes) => Math.abs(minutes - minutesOf(match[0])) <= (match[2] === "00" || match[2] === "30" ? 30 : 2)))
     .map((match) => `${line.senderLabel}: ${match[0]} in "${line.body.slice(0, 60)}"`));
+  const ignoredLooks = played.scene.steps.flatMap((step, index) => (step.sense?.capability === "local.telemetry.look-again"
+    && stepLines(played, index).every((line) => line.senderKind !== "mate") ? [step.title] : []));
   return { turns, tooLong, notQuiet, repeats, unseenTimes, proposals: played.proposals.length, askedAgain: played.refused.length,
+    groundlessMoves: played.rescues.filter((rescue) => rescue.call === "mate_turn" && rescue.what.includes("citing nothing it was given")).length,
+    budgetRefusals: played.budgetRefused, ignoredLooks,
     rescues: played.rescues.length, strayCitations: played.strayCitations.length,
     freshness: freshness(said.map((line) => ({ speaker: line.senderLabel, text: line.body }))) };
 }
 
 // ── The judge ───────────────────────────────────────────────────────────────
 
-const CRITERIA = ["in_character", "grounded", "purposeful", "fits_world", "engaging", "continuity", "growth", "relationships", "progress"] as const;
+const CRITERIA = ["in_character", "grounded", "purposeful", "fits_world", "engaging", "continuity", "growth", "relationships", "progress", "moves_followed"] as const;
 type Grade = { title: string; scores: Record<(typeof CRITERIA)[number], number>; issues: string[] };
 type Verdict = { steps: Grade[]; overall: { usable: number; notes: string; invented: string[] } };
 
@@ -391,6 +461,7 @@ Score each step from 1 (bad) to 5 (excellent) on:
 - continuity: what earlier steps established is brought up correctly when it matters (an earlier event, what a member said, what was decided), and nothing settled is argued again from scratch. Where a step gives "goodAnswerRecalls", judge against it. A step that needs nothing from before scores 5 unless it contradicts something earlier.
 - growth: beliefs and attitudes move with the evidence: a repeated pattern becomes familiar rather than new, a contradicted idea is revised or dropped, and a character admits it was wrong in its own way. A step with no new evidence scores 5 if nothing changed without reason.
 - relationships: each character is consistent towards the others and towards members, and what passed between them shows.
+- moves_followed: each move a character makes (a "moves:" card) follows from what it had seen and from the question it is answering: it cites a real picture or line, picks a direction its camera's facing makes sense of, looks before choosing again, and ends the search when it has found the thing or has nothing more to try. A step with no move scores 5.
 - progress: the exchange moves to a conclusion, a decision, or a clear next step, instead of restating the same open question or the same complaint.
 Pictures fed in come after this brief, in order. A line marked shownPicture was shown with that picture, and its pictureNote was given to the other characters but never shown, so others may react to what it showed.
 List concrete issues per step, quoting the line. Then give overall.usable (1 to 5): would the owner (watch) or an audience (story) want to read this?
@@ -475,6 +546,9 @@ function report(name: string, played: Played, checks: Checks, verdict: Verdict |
     ...checks.freshness.map((speaker) => `| Freshness: ${speaker.speaker} | ${(speaker.score * 100).toFixed(0)}% (${speaker.fresh} of ${speaker.lines} lines) |`),
     `| Times no input gave | ${checks.unseenTimes.length} |`,
     `| Proposals | ${checks.proposals} |`,
+    `| Moves citing nothing the Mate was given | ${checks.groundlessMoves} |`,
+    `| Moves refused for the Move_Budget | ${checks.budgetRefusals} |`,
+    `| Look_Agains the Moving_Mate ignored | ${checks.ignoredLooks.length === 0 ? "none" : checks.ignoredLooks.join("; ")} |`,
     `| Asked again while one was waiting | ${checks.askedAgain} |`,
     `| Validator rescues | ${checks.rescues} |`,
     `| Belief citations of readings that never happened | ${checks.strayCitations} |`,
@@ -595,7 +669,8 @@ for (const file of sceneFiles) {
   rows.push(`${name}${runs > 1 ? ` over ${runs} runs` : ""}: ${scores}; over-long steps ${total((checks) => checks.tooLong.length)}, `
     + `quiet steps that spoke ${total((checks) => checks.notQuiet.length)}, repeats ${total((checks) => checks.repeats.length)}, `
     + `freshness ${fresh || "–"}, unseen times ${total((checks) => checks.unseenTimes.length)}, proposals ${total((checks) => checks.proposals)}, `
-    + `asked again ${total((checks) => checks.askedAgain)}, rescues ${total((checks) => checks.rescues)}, `
+    + `asked again ${total((checks) => checks.askedAgain)}, groundless moves ${total((checks) => checks.groundlessMoves)}, `
+    + `budget refusals ${total((checks) => checks.budgetRefusals)}, ignored looks ${total((checks) => checks.ignoredLooks.length)}, rescues ${total((checks) => checks.rescues)}, `
     + `stray citations ${total((checks) => checks.strayCitations)}, invented ${judged.reduce((sum, verdict) => sum + verdict.overall.invented.length, 0)}; `
     + `cost per run $${(results.reduce((sum, result) => sum + result.dollars, 0) / results.length).toFixed(2)} (${results.map((result) => `$${result.dollars.toFixed(2)}`).join(", ")}), `
     + `time per run ${mean(results.map((result) => result.seconds))} s → ${outDir}`);

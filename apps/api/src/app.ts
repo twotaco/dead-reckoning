@@ -495,6 +495,7 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
         heartbeatMinutes: typeof request.body?.heartbeatMinutes === "number" ? request.body.heartbeatMinutes : null,
         mode: request.body?.mode === "live" ? "live" : "setup",
         hours: hoursField(request.body?.hours),
+        ...(typeof request.body?.moveBudget === "number" ? { moveBudget: request.body.moveBudget } : {}),
       }))),
   );
 

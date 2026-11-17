@@ -47,8 +47,10 @@ except ImportError:
     roomba_960_driver = None  # type: ignore[assignment]
 try:  # Bounded movement from Mates runs through Safe Return Home, so it needs those modules too.
     import bounded_movement
+    import movement_loop
 except ImportError:
     bounded_movement = None  # type: ignore[assignment]
+    movement_loop = None  # type: ignore[assignment]
 
 VERSION = "0.3.0"
 SUPERVISE_SECONDS = 1  # well inside Safe Return Home's 5-second detection and start delays
@@ -778,19 +780,24 @@ def find_serial(rules: list) -> list:
 
 # ------------------------------------------------------------- inventory ---
 
-def inventory(rules: list) -> dict:
+def inventory(rules: list, facing: str | None = None) -> dict:
     board, parts = find_board(rules)
     for finder in (find_cameras, find_usb, find_i2c, find_one_wire, find_serial, find_wifi):
         try:
             parts.extend(finder(rules))
         except Exception as error:  # noqa: BLE001 - one broken bus must not hide the rest
             log(f"{finder.__name__} failed: {error}")
+    if facing is not None:
+        # The camera's facing comes from this Body's configuration; the board cannot see it.
+        for found in parts:
+            if found.get("via") == "camera":
+                found["facing"] = facing
     return {"board": board, "agentVersion": VERSION, "parts": parts[:16]}
 
 
 def report(config: dict) -> dict:
     rules = call(config["server"], "GET", "/api/controller/recognition", token=config["token"]).get("rules", [])
-    found = inventory(rules)
+    found = inventory(rules, camera_facing(config))
     call(config["server"], "POST", "/api/controller/inventory", found, token=config["token"])
     return found
 
@@ -1149,6 +1156,8 @@ class ActionRunner:
         if action == "bounded-movement-sequence":
             # Driven over USB through Safe Return Home, so the Wi-Fi link doesn't matter here.
             return self.bounded_movement_run(claimed)
+        if action == "end-movement-loop":
+            return self.end_movement_loop(claimed)
         if action not in ("bounded-run", "find", "dock"):
             return self.finish(claimed, "not_sent", "failed", "This board doesn't know that action.")
         if self.watcher is None or not self.watcher.connected:
@@ -1297,6 +1306,8 @@ class ActionRunner:
         self.write_ledger({"claimed": claimed, "startedAt": iso_now(), "boundedMovement": True})
         movement.execution = {"actionId": claimed["actionId"], "state": "starting", "movementSessionId": None,
                               "activeStep": None, "stopState": None, "terminalReason": None, "returnState": None}
+        if movement_loop.loop_of(claimed.get("command")):
+            return self.loop_sequence(claimed, verification, executor)
         result = executor.execute(claimed["actionId"], verification, time.monotonic() + MOVEMENT_HARD_LIMIT_SECONDS)
         session = result.get("movementSessionId")
         movement.execution = {
@@ -1310,6 +1321,59 @@ class ActionRunner:
         sent = "sent" if executor.propelled else "not_sent"
         outcome = "inconclusive" if executor.propelled else "failed"
         return self.finish(claimed, sent, outcome, summary, response=bounded_movement.result_response(result, summary))
+
+    def loop_helper(self):
+        """This Body's Movement_Loop helper: its camera, and Look_Agains sent straight to Animates."""
+        facing = camera_facing(self.config)
+        return movement_loop.MovementLoop(self.supervisor, take_still if camera_present() else None,
+                                          self.deliver_observation, facing)
+
+    def loop_sequence(self, claimed: dict, verification, executor) -> None:
+        """One sequence in a Movement_Loop: stale check, the moves, the action's result, then its Look_Again."""
+        movement = self.movement
+
+        def execute(continues, intent, look):
+            return executor.execute(claimed["actionId"], verification, time.monotonic() + MOVEMENT_HARD_LIMIT_SECONDS,
+                                    continues_action_id=continues, loop=intent, look_again=look)
+
+        def finish(sent, outcome, result):
+            session = result.get("movementSessionId")
+            movement.execution = {
+                "movementSessionId": session, "actionId": claimed["actionId"], "state": executor.status.get("state"),
+                "activeStep": executor.status.get("activeStep"), "stopState": executor.status.get("stopState"),
+                "terminalReason": result.get("terminalReason"), "returnState": movement.phase(session) if session else None,
+            }
+            start_background(movement.report)
+            summary = bounded_movement.describe_loop_result(result, len(verification.steps), movement.phase(session) if session else None)
+            self.finish(claimed, sent, outcome, summary, response=bounded_movement.result_response(result, summary))
+
+        self.loop_helper().run_sequence(claimed["actionId"], claimed.get("command") or {}, execute, finish)
+
+    def end_movement_loop(self, claimed: dict) -> None:
+        """A Mate ended its loop: no movement; Safe Return Home takes the Body home."""
+        if self.supervisor is None or movement_loop is None:
+            return self.finish(claimed, "not_sent", "failed", "This board can't run movement loops: Safe Return Home isn't set up here.")
+        if self.loop_helper().end_loop():
+            return self.finish(claimed, "sent", "successful", "The loop ended. Safe Return Home is taking it home.")
+        return self.finish(claimed, "not_sent", "inconclusive", "Nothing was waiting away from Home, so there was no loop to end.")
+
+    def deliver_observation(self, observation_type: str, fact: dict, jpeg: bytes | None) -> bool:
+        """One Observation posted now, with its picture when there is one: a Look_Again must not wait in the queue."""
+        item = {"key": f"look-{fact.get('askedFor')}-{int(time.time() * 1000)}", "observationType": observation_type,
+                "at": iso_now(), "fact": fact}
+        if jpeg is not None:
+            try:
+                item["mediaIds"] = [upload_still(self.config, jpeg)]
+            except (AgentError, urllib.error.URLError, OSError) as error:
+                log(f"Couldn't send the Look_Again's picture: {error}")
+                fact["lookFailed"] = True
+                fact["summary"] = (fact.get("summary", "") + " The picture could not be sent.")[:300]
+        try:
+            call(self.config["server"], "POST", "/api/controller/observations", item, token=self.config["token"])
+            return "mediaIds" in item or jpeg is None
+        except (AgentError, urllib.error.URLError, OSError) as error:
+            log(f"Couldn't send the Look_Again: {error}")
+            return False
 
     def hand_back(self, session: str, reason: str) -> tuple[bool, str]:
         """Ends the movement through Safe Return Home and waits for a factual Home or alert."""
@@ -1399,6 +1463,19 @@ class ActionRunner:
             os.remove(ACTION_LEDGER)
         except OSError:
             pass
+
+
+def camera_present() -> bool:
+    return any(shutil.which(t) for t in ("rpicam-still", "libcamera-still"))
+
+
+CAMERA_FACINGS = ("forward", "rear", "left", "right", "up", "down")
+
+
+def camera_facing(config: dict) -> str | None:
+    """Which way the Body's camera points relative to its front, from the board's configuration (cameraFacing)."""
+    facing = config.get("cameraFacing") if isinstance(config, dict) else None
+    return facing if facing in CAMERA_FACINGS else None
 
 
 def take_still() -> bytes | None:

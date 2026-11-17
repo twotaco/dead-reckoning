@@ -133,3 +133,33 @@ describe("a device card's safety sections", () => {
     }
   });
 });
+
+describe("the movement loop in the Bounded movement section", () => {
+  const loop = (patch: Partial<NonNullable<MovementCapabilityView["loop"]>> = {}): NonNullable<MovementCapabilityView["loop"]> => ({
+    mate: "Moulder", open: true, used: 3, budget: 10, bodyState: "waiting_away", endedBecause: null, endedAt: null,
+    latestLook: { summary: "Moved back 487 mm and turned 46.5 degrees.", at: "2026-11-15T10:00:00.000Z", pictureUrl: "/api/worlds/w1/stills/m1.jpg" },
+    ...patch,
+  });
+
+  it("shows an open loop: who is searching, moves used and left, where its Body is, and the latest look", () => {
+    const html = render(view({ loop: loop() }));
+    for (const text of ["Moulder is searching: 3 of 10 moves used, 7 left.", "waiting away from Home for the next move",
+      "Latest look,", "Moved back 487 mm and turned 46.5 degrees."]) {
+      expect(html, text).toContain(text);
+    }
+  });
+
+  it("says why an ended loop ended, for a Mate that ended it and for a member who stopped it", () => {
+    for (const [why, expected] of [["its Mate ended the loop", "ended because its Mate ended the loop"], ["a member stopped it", "ended because a member stopped it"]] as const) {
+      const html = render(view({ loop: loop({ open: false, used: 4, endedBecause: why, endedAt: "2026-11-15T10:00:10.000Z", bodyState: "home" }) }));
+      expect(html).toContain("Moulder&#x27;s last search made 4 of 10 moves");
+      expect(html).toContain(expected);
+      expect(html).not.toContain("is searching");
+    }
+  });
+
+  it("shows no loop line for a Body that never had one", () => {
+    expect(render(view({ loop: null }))).not.toContain("searching");
+    expect(render(view())).not.toContain("last search");
+  });
+});

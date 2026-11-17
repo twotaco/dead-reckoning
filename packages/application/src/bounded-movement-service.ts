@@ -33,6 +33,8 @@ export type BoundedMovementProposalStoreRecord = Readonly<{
   actionBoundsId: string;
   approvedCommandJson: string;
   approvedCommandSha256: string;
+  grounds?: readonly Readonly<{ id: string; label: string }>[];
+  intendedResult?: string;
 }>;
 
 /** The two operations a movement proposal needs, both run in the caller's one transaction. */
@@ -47,6 +49,9 @@ export type BoundedMovementProposalRequest = Readonly<{
   reason: string;
   channelMessageId: string;
   askedIn?: string | null;
+  /** What the Mate cited as its reason and hoped to see, kept with the proposal. */
+  grounds?: readonly Readonly<{ id: string; label: string }>[];
+  intendedResult?: string;
   /** Untrusted model output. */
   sequence: unknown;
   /** Fresh identifiers for this proposal; the approved command binds both. */
@@ -123,6 +128,8 @@ export async function proposeBoundedMovement(
     actionBoundsId,
     approvedCommandJson: prepared.command.approvedCommandJson,
     approvedCommandSha256: prepared.command.approvedCommandSha256,
+    ...(request.grounds === undefined ? {} : { grounds: request.grounds }),
+    ...(request.intendedResult === undefined ? {} : { intendedResult: request.intendedResult }),
   });
   return { stored: true, actionId };
 }
