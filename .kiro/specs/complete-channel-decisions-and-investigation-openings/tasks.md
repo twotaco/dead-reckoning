@@ -121,7 +121,7 @@ Tasks 1 and 2 stand alone. Task 4 wires them through Channel work, task 5 ends c
   - Done in the spec pull request: one row each for 3.13 (spending-alarm sentence), 5.9, 5.11, 5.12, 5.13, 5.14, 8.10, 18.10 and 18.11 in the frozen Dead Reckoning spec's "Replaced requirements" table, naming this story and the date. Make no other edit there.
   - _Requirements: 10.1-10.3_
 
-- [ ] 10. Final checkpoint: build, lint, and test
+- [x] 10. Final checkpoint: build, lint, and test
   - Run `npm run build`, `npm run lint` and `npm test` with `POSTGRES_TEST_DATABASE_URL` forwarded, and report the counts, including that the database tests ran. Do not run `npm run scene:eval` or anything else that calls Bedrock.
 
 ## Notes
