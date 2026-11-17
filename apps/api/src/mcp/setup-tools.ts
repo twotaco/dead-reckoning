@@ -6,18 +6,19 @@
  * runner under its own operation, so authority, including the owner's current
  * role, is decided at the Authorization_Linearization_Point as for the read tools.
  *
- * This group builds and routes the two inspect tools. The draft tools are
- * defined and their arguments are checked here, but they are not listed or
- * routed until group 4 gives them a handler (shortcut: OFFERED_SETUP_TOOLS names
- * the two inspect tools; add the draft tools to it when group 4 lands).
- *
- * Every response is built by the operation's safe projector from the registry,
- * so only the explicit field list leaves. Nothing here reads World or registry
- * text to choose a tool, a Review Request or a value.
+ * The inspect tools read; every response is built by the operation's safe
+ * projector from the registry, so only the explicit field list leaves. The
+ * draft tools check what they were given with the web app's own rules, look up
+ * the model, Gateway and device in the authorizing transaction, and store one
+ * Review Request through app.submit_review_request. They change nothing else.
+ * Nothing here reads World or registry text to choose a tool, a Review Request
+ * or a value.
  */
 
-import { OPERATION_REGISTRY, type SetupPermission } from "@dead-reckoning/domain";
-import type { TenantRepositories } from "@dead-reckoning/postgres";
+import { createHash } from "node:crypto";
+
+import { OPERATION_REGISTRY, canonicalJson, type SetupPermission } from "@dead-reckoning/domain";
+import { WorldSetupError, validateNewDevice, validateNewMate, type TenantRepositories } from "@dead-reckoning/postgres";
 
 import type { ReadToolResult, ReadToolRunner } from "./read-tools.js";
 
@@ -114,10 +115,8 @@ export const SETUP_TOOL_OPERATION: Readonly<Record<SetupToolName, SetupPermissio
   [DRAFT_MATE_ONBOARDING_TOOL_NAME]: "draft_mate_onboarding",
 });
 
-/** The tools `tools/list` shows and `tools/call` routes today. */
-export const OFFERED_SETUP_TOOLS = Object.freeze(
-  SETUP_TOOLS.filter((tool) => tool.name === INSPECT_WORLD_SETUP_TOOL_NAME || tool.name === INSPECT_REGISTRY_TOOL_NAME),
-);
+/** The tools `tools/list` shows and `tools/call` routes: all four, each with a working handler. */
+export const OFFERED_SETUP_TOOLS = SETUP_TOOLS;
 
 const OFFERED_NAMES: ReadonlySet<string> = new Set(OFFERED_SETUP_TOOLS.map((tool) => tool.name));
 export const isOfferedSetupToolName = (name: string): name is SetupToolName => OFFERED_NAMES.has(name);
@@ -257,7 +256,27 @@ function listOf(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value) ? value.filter(isRecord) : [];
 }
 
-/** Runs one setup tool for one request: authorize, read, project. */
+/** The digest stored with a Review Request: SHA-256 over the canonical form of what the maker is shown. */
+export function reviewRequestDigest(
+  operation: string,
+  affectedTargets: readonly unknown[],
+  currentValues: unknown,
+  proposedValues: unknown,
+): string {
+  return createHash("sha256")
+    .update(canonicalJson({ operation, affectedTargets, currentValues, proposedValues }))
+    .digest("hex");
+}
+
+/** A draft the tool refuses, with the reason the agent is told. Thrown inside the transaction so nothing is stored. */
+class DraftRejected extends Error {}
+
+const DEVICE_MESSAGE =
+  "Stored for the maker to review. Nothing changes until they approve it in Animates. After approval, the maker connects the device's board there.";
+const MATE_MESSAGE =
+  "Stored for the maker to review. Nothing changes until they approve it in Animates. Once approved, the new Mate can be renamed or detached from its device later.";
+
+/** Runs one setup tool for one request: authorize, read or store, project. */
 export class SetupTools {
   private readonly now: () => Date;
 
@@ -267,8 +286,8 @@ export class SetupTools {
 
   async run(request: SetupToolRequest): Promise<ReadToolResult> {
     const { args } = request;
-    if (args.tool !== INSPECT_WORLD_SETUP_TOOL_NAME && args.tool !== INSPECT_REGISTRY_TOOL_NAME) {
-      throw new Error(`${args.tool} is not offered yet`);
+    if (args.tool === DRAFT_DEVICE_SETUP_TOOL_NAME || args.tool === DRAFT_MATE_ONBOARDING_TOOL_NAME) {
+      return this.draft(request, args);
     }
     const now = this.now();
     const result = await this.options.runner.run(
@@ -279,6 +298,29 @@ export class SetupTools {
       },
       (repositories: TenantRepositories) => this.gather(repositories, args, now),
     );
+    if (result.outcome !== "ok") return result;
+    return { outcome: "ok", value: result.value };
+  }
+
+  private async draft(
+    request: SetupToolRequest,
+    args: Extract<SetupToolArguments, { tool: typeof DRAFT_DEVICE_SETUP_TOOL_NAME | typeof DRAFT_MATE_ONBOARDING_TOOL_NAME }>,
+  ): Promise<ReadToolResult> {
+    let result;
+    try {
+      result = await this.options.runner.run(
+        {
+          credential: request.credential,
+          operation: SETUP_TOOL_OPERATION[args.tool],
+          ...(request.signal === undefined ? {} : { signal: request.signal }),
+        },
+        (repositories) => store(repositories, args),
+      );
+    } catch (error) {
+      // A refused draft rolls back, so nothing is stored, and the agent is told why.
+      if (error instanceof DraftRejected) return { outcome: "ok", value: { error: error.message }, isError: true };
+      throw error;
+    }
     if (result.outcome !== "ok") return result;
     return { outcome: "ok", value: result.value };
   }
@@ -300,4 +342,99 @@ export class SetupTools {
     });
     return project({ ...raw, gateways }) as Record<string, unknown>;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Drafts
+// ---------------------------------------------------------------------------
+
+/** The web app's own message for a refused field, or the error itself when it is not one. */
+function asRejection(error: unknown): never {
+  if (error instanceof WorldSetupError) throw new DraftRejected(error.message);
+  throw error;
+}
+
+async function store(
+  repositories: TenantRepositories,
+  args: Extract<SetupToolArguments, { tool: typeof DRAFT_DEVICE_SETUP_TOOL_NAME | typeof DRAFT_MATE_ONBOARDING_TOOL_NAME }>,
+): Promise<Readonly<Record<string, unknown>>> {
+  const reads = repositories.agentReads;
+  let operation: "draft_device_setup" | "draft_mate_onboarding";
+  let targets: unknown[] = [];
+  let proposed: Record<string, unknown>;
+  let message: string;
+
+  if (args.tool === DRAFT_DEVICE_SETUP_TOOL_NAME) {
+    operation = "draft_device_setup";
+    message = DEVICE_MESSAGE;
+    let checked: ReturnType<typeof validateNewDevice>;
+    try {
+      checked = validateNewDevice({
+        alias: args.alias,
+        model: args.model,
+        parts: args.parts,
+        ...(args.placement === null ? {} : { placement: args.placement }),
+      });
+    } catch (error) {
+      return asRejection(error);
+    }
+    const found = await reads.draftLookup(checked.model, checked.parts, args.gatewayId, null);
+    if (found.model === null || found.parts.includes(null)) {
+      throw new DraftRejected("That device model isn't in the registry. Add it to the registry first.");
+    }
+    if (args.gatewayId !== null) {
+      // A Gateway outside this World gets the same answer as one that does not exist.
+      if (found.gatewayInWorld !== true) throw new DraftRejected("Gateway not found.");
+      if (!found.reachedByGateway) throw new DraftRejected("That kind of device isn't reached through a gateway.");
+    }
+    const parts = [...new Set(found.parts as string[])].filter((part) => part !== found.model);
+    proposed = {
+      model: found.model,
+      alias: checked.alias,
+      parts,
+      ...(checked.placement === "" ? {} : { placement: checked.placement }),
+      ...(args.gatewayId === null ? {} : { gatewayId: args.gatewayId }),
+    };
+  } else {
+    operation = "draft_mate_onboarding";
+    message = MATE_MESSAGE;
+    let checked: ReturnType<typeof validateNewMate>;
+    try {
+      checked = validateNewMate({ name: args.name, identitySummary: args.identitySummary, traits: args.traits });
+    } catch (error) {
+      return asRejection(error);
+    }
+    if (args.deviceId !== null) {
+      const found = await reads.draftLookup(null, [], null, args.deviceId);
+      // A device in another World gets the same answer as one that does not exist.
+      if (found.deviceInWorld !== true) throw new DraftRejected("Device not found.");
+      if (found.deviceHasMate === true) throw new DraftRejected("That device already has a Mate.");
+      targets = [{ kind: "device", id: args.deviceId }];
+    }
+    proposed = {
+      name: checked.name,
+      identitySummary: checked.identitySummary,
+      traits: checked.traits,
+      ...(args.deviceId === null ? {} : { providerId: args.deviceId }),
+    };
+  }
+
+  const current = {};
+  let stored;
+  try {
+    stored = await reads.submitReviewRequest({
+      operation,
+      targets,
+      currentValues: current,
+      proposedValues: proposed,
+      digest: reviewRequestDigest(operation, targets, current, proposed),
+      replacesId: args.replacesReviewRequestId,
+    });
+  } catch (error) {
+    const code = (error as { code?: string }).code;
+    if (code === "P0002") throw new DraftRejected("That earlier proposal can't be replaced. It must be your own open proposal from the same tool.");
+    if (code === "53400") throw new DraftRejected("This connection already has 10 proposals waiting. The maker must decide the open ones first.");
+    throw error;
+  }
+  return { reviewRequestId: stored.id, revision: stored.revision, status: stored.status, message };
 }

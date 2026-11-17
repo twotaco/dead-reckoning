@@ -70,26 +70,30 @@ The accepted transport and authorization decisions stay as they are: stateless `
     - _Requirements: 3.5, 3.6, 4.2–4.4, 10.2_
     - Done: `setup-tools.test.ts` (no database), `setup-tools.integration.test.ts` (database) and `setup-projectors.test.ts`, which also fails if an Implemented setup operation in the real registry keeps a stub projector.
 
-- [ ] 4. Draft tools
-  - [ ] 4.1 Share the validation with the web app
+- [x] 4. Draft tools
+  - [x] 4.1 Share the validation with the web app
     - Extract `validateNewDevice` and `validateNewMate` from `PgWorldSetupRepository.addDevice` and `createMate` without changing their rules, and call them from both. The existing setup tests must pass unchanged.
     - Replace the body of `validateMateOnboardingDraft` in the domain package with the real Mate fields, and replace its tests.
     - _Requirements: 5.1, 6.1_
+    - Done: `validateNewDevice` and `validateNewMate` are exported from `packages/postgres/src/world-setup-repository.ts` and called by `addDevice`, `createMate` and the draft tools; the rules are unchanged. `validateMateOnboardingDraft` now checks the web form's fields (name, identitySummary, traits, optional deviceId) and its test is replaced.
 
-  - [ ] 4.2 Implement `draft_device_setup`
+  - [x] 4.2 Implement `draft_device_setup`
     - Validate, resolve model, parts and Gateway in the authorizing transaction, build the values, call `app.submit_review_request`, and return the identifier, revision, status and message.
     - Reject unknown models, unknown fields, and a Gateway outside the World with the generic message.
     - _Requirements: 5.1–5.6, 7.1–7.5, 7.8_
+    - Done: `draft_device_setup` in `apps/api/src/mcp/setup-tools.ts`. An Agent Client has no table access, so the model, parts and Gateway are resolved by a new function, `app.agent_draft_lookup`, in migration 044. Input text over a limit is rejected; only output text is truncated.
 
-  - [ ] 4.3 Implement `draft_mate_onboarding`
+  - [x] 4.3 Implement `draft_mate_onboarding`
     - Validate, check the device is in the World and free, build the values, and call the same function.
     - Accept no field that names an existing Mate.
     - Make the response say that the new Mate can be renamed or detached later, and offer no removal.
     - _Requirements: 6.1–6.7, 7.1–7.5, 7.8_
+    - Done: `draft_mate_onboarding` in the same file; a device that is in the World and free becomes the proposal's one affected target. The response says the new Mate can be renamed or detached later and mentions no removal. Both draft tools are now in `OFFERED_SETUP_TOOLS`.
 
-  - [ ] 4.4 Test the draft tools
+  - [x] 4.4 Test the draft tools
     - Exactly one Review Request per call and no change to the World. Supersede marks the earlier one and bumps the revision. A request that names another connection's, another operation's or a decided request is refused. The eleventh open request is refused. A secret-looking extra field is refused. No Mate memory or Body changes. The `draft_mate_onboarding` response says a new Mate can be renamed or detached later and offers no removal. A draft from a revoked or expired connection is rejected, and stores no Review Request.
     - _Requirements: 5.1–5.6, 6.1–6.7, 7.3–7.5, 11.6_
+    - Done: `apps/api/src/mcp/draft-tools.integration.test.ts` (database), the draft tests in `setup-tools.test.ts`, and `packages/postgres/src/world-setup-validation.test.ts`.
 
 - [ ] 5. Review and apply
   - [ ] 5.1 Add the review service and routes

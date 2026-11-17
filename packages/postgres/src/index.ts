@@ -87,6 +87,8 @@ export {
 export {
   PgWorldSetupRepository,
   WorldSetupError,
+  validateNewDevice,
+  validateNewMate,
   type NewDeviceInput,
   type NewMateInput,
   type WorldSetupErrorCode,
@@ -224,6 +226,8 @@ export {
 export {
   PgAgentReadRepository,
   type AgentReadRepository,
+  type DraftLookup,
+  type SubmittedReviewRequest,
   type SpendRow,
   type WorldEventRow,
 } from "./agent-read-repository.js";
