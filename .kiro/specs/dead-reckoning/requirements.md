@@ -13,6 +13,7 @@ Requirements here that a later story has taken over. The story named in a row is
 | 6.16 | [Mates choose to move](../mates-choose-to-move/requirements.md), Requirement 6 | 2026-11-14 |
 | 6.15 | [Mates choose to move](../mates-choose-to-move/requirements.md), Requirement 6 | 2026-11-17 |
 | 4.9 | [Grounded memory and continuity](../grounded-memory-and-continuity/requirements.md), Requirement 1.4 | 2026-11-16 |
+| 3.13 (spending-alarm sentence) | [Complete Channel decisions and investigation openings](../complete-channel-decisions-and-investigation-openings/requirements.md), Requirement 8 | 2026-11-17 |
 | 5.9 | [Complete Channel decisions and investigation openings](../complete-channel-decisions-and-investigation-openings/requirements.md), Requirement 7 | 2026-11-17 |
 | 5.11 | [Complete Channel decisions and investigation openings](../complete-channel-decisions-and-investigation-openings/requirements.md), Requirement 3 | 2026-11-17 |
 | 5.12 | [Complete Channel decisions and investigation openings](../complete-channel-decisions-and-investigation-openings/requirements.md), Requirement 3 | 2026-11-17 |
