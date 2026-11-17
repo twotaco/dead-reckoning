@@ -27,7 +27,7 @@ const lines: ChannelLine[] = [
 
 const challenge = (messageId = "l-chal") => ({
   messageId, by: "Moulder", byMateId: "moulder", against: "Deep Focus", againstMateId: "deep-focus",
-  againstMessageId: "l-deep", grounds: ["o-deer"], settledBy: "A second frame.",
+  againstMessageId: "l-deep", claim: "A deer at the east rail.", grounds: ["o-deer"], settledBy: "A second frame.",
 });
 const openCase = (...openChallenges: ReturnType<typeof challenge>[]): OpenCaseView => ({ id: "case-1", question: "What is at the rail?", openChallenges, decisions: [] });
 const closedCase: EndedCaseView = {

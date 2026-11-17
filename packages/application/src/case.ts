@@ -26,6 +26,8 @@ export type OpenChallenge = Readonly<{
   againstMateId: string | null;
   /** The challenged Mate's message the Challenge disputes. */
   againstMessageId: string;
+  /** What that message said, cut to 300 characters, so a repeat of it can be told. */
+  claim: string;
   grounds: readonly string[];
   settledBy: string;
 }>;
@@ -128,7 +130,7 @@ export function openChallengesOf(entries: readonly Entry[]): OpenChallenge[] {
     return [{
       messageId: str(entry.messageId), by: str(entry.by), byMateId: str(entry.mateId),
       against: str(entry.against), againstMateId: str(entry.againstMateId) === "" ? null : str(entry.againstMateId),
-      againstMessageId: str(entry.againstMessageId), grounds: strs(entry.grounds), settledBy: str(entry.settledBy),
+      againstMessageId: str(entry.againstMessageId), claim: str(entry.claim), grounds: strs(entry.grounds), settledBy: str(entry.settledBy),
     }];
   });
 }

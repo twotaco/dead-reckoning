@@ -7,8 +7,11 @@ import {
   consolidationDue,
   consolidationView,
   checkSources,
+  CLOSED_CASES_GIVEN,
+  CLOSED_WINDOW_MS,
   continuityForSave,
   evaluateTrigger,
+  linksToCase,
   mergeDecision,
   type CheckedDecision,
   type ExchangeRecords,
@@ -18,8 +21,11 @@ import {
   recall,
   withKinds,
   type RecallSet,
+  type ShownPicture,
   type RecallTurn,
   type CapabilityDeclaration,
+  type CaseOpening,
+  type EndedCaseView,
   type ChannelLine,
   type ChannelModel,
   type CrewMember,
@@ -38,6 +44,7 @@ import type {
   ChannelObservation,
   ClaimedWork,
   DeviceActionSummary,
+  InvestigationRepository,
   PendingWorkKind,
   TenantRepositories,
   TenantTransactionRunner,
@@ -46,6 +53,7 @@ import type {
 import { BOUNDED_MOVEMENT_CAPABILITY } from "@dead-reckoning/domain";
 import { DeviceActionError, MovementCapabilityError } from "@dead-reckoning/postgres";
 
+import { caseState, endedView, repeatedChallenges, repeatedNote, type CaseState } from "./channel-cases.js";
 import { movementPolicyFor } from "./movement-capability.js";
 import { LOOK_AGAIN, askPointer, asksToStop, groundLabels, movementFor } from "./movement-loop-view.js";
 import type { WorkHandler } from "./worker.js";
@@ -155,6 +163,142 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
     return false;
   }
 
+  type Opened = Readonly<{ ok: true; id: string; created: boolean } | { ok: false; why: string }>;
+
+  /** Opens the World's Channel_Case, or joins the one already open. A refusal is returned with its reason, never thrown. */
+  async function openChannelCase(
+    job: ClaimedWork,
+    as: (operation: string) => VerifiedPrincipalContext,
+    opening: CaseOpening,
+    who: Readonly<{ mateIds: readonly string[]; by: { kind: "mate"; mateId: string } | { kind: "director" }; initiating: string | null }>,
+  ): Promise<Opened> {
+    try {
+      const result = await runner.run(as("investigation_advance"), (repositories) => repositories.investigations.openFromChannel({
+        investigationId: randomUUID(), caseHistoryId: randomUUID(), environmentId: job.environmentId, question: opening.question,
+        participantMateIds: who.mateIds, initiatingObservationId: who.initiating, reopens: opening.reopens ?? null,
+        openedBy: who.by, now: new Date(now()).toISOString(),
+      }));
+      return { ok: true, id: result.investigation.investigationId, created: result.disposition === "created" };
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      log(`a case wasn't opened in ${job.environmentId}: ${why}`);
+      return { ok: false, why };
+    }
+  }
+
+  /** A line from the Director in the Channel, linked to a case when it has one. */
+  async function directorLine(
+    job: ClaimedWork,
+    as: (operation: string) => VerifiedPrincipalContext,
+    body: string,
+    more: Readonly<{ to?: string; caseId?: string; request?: Record<string, unknown> }> = {},
+  ): Promise<void> {
+    await runner.run(as("character_write"), (repositories) => repositories.channel.post({
+      environmentId: job.environmentId, senderKind: "director", senderLabel: "Director",
+      addresseeMateIds: more.to === undefined ? [] : [more.to], wakeReason: "none", body,
+      ...(more.request === undefined ? {} : { request: more.request }),
+      ...(more.caseId === undefined ? {} : { investigationId: more.caseId }),
+    }));
+  }
+
+  /** Says in the Channel that a case opened, or why one did not, and gives a refused reopening that case's outcome. */
+  async function announceOpening(
+    job: ClaimedWork,
+    as: (operation: string) => VerifiedPrincipalContext,
+    about: Readonly<{ mate: ChannelMate; caseId: string | null; opened: string | null; why: string | null; refusedFor: string | undefined; ended: readonly EndedCaseView[] }>,
+  ): Promise<void> {
+    try {
+      if (about.opened !== null && about.caseId !== null) {
+        await directorLine(job, as, `Case opened: ${about.opened}`.slice(0, 600), {
+          caseId: about.caseId, request: { case: { id: about.caseId, role: "opened", event: "opened", question: about.opened } },
+        });
+      } else if (about.why !== null) {
+        await directorLine(job, as, `${about.mate.name}: that case didn't open. ${about.why}`.slice(0, 600), { to: about.mate.id });
+      } else if (about.refusedFor !== undefined) {
+        const closed = about.ended.find((candidate) => candidate.id === about.refusedFor);
+        if (closed !== undefined) {
+          const unknown = closed.stillUnknown.length === 0 ? "" : ` Still unknown: ${closed.stillUnknown.join("; ")}.`;
+          await directorLine(job, as, `${about.mate.name}: that was already looked into. "${closed.question}" ended ${closed.outcome}: ${closed.reason}${unknown} Nothing new was cited, so no new case.`.slice(0, 1_200), {
+            to: about.mate.id, request: { case: { event: "refused_opening", caseId: closed.id } },
+          });
+        }
+      }
+    } catch (error) {
+      log(`the case's opening wasn't announced: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /** Adds one entry to the open case. A refusal is logged and said in the Channel, and costs the Mate nothing it said. */
+  async function keepEntry(
+    job: ClaimedWork,
+    as: (operation: string) => VerifiedPrincipalContext,
+    caseId: string,
+    entry: Record<string, unknown>,
+    what: string,
+    evidence: string | null,
+    mateId: string | null,
+  ): Promise<boolean> {
+    try {
+      await runner.run(as("character_write"), (repositories) => repositories.investigations.appendCaseEntry(caseId, entry, evidence));
+      return true;
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      log(`${what} wasn't kept in the case in ${job.environmentId}: ${why}`);
+      await directorLine(job, as, `${what.charAt(0).toUpperCase()}${what.slice(1)} wasn't kept in the case. ${why}`.slice(0, 600), mateId === null ? {} : { to: mateId })
+        .catch(() => undefined);
+      return false;
+    }
+  }
+
+  /** A proposal that waits for a person puts the case in Waiting_For_Approval. */
+  async function waitForApproval(job: ClaimedWork, as: (operation: string) => VerifiedPrincipalContext, caseId: string, actionId: string): Promise<void> {
+    try {
+      const waiting = (await runner.run(as("character_write"), (repositories) => repositories.deviceActions.proposals(job.environmentId)))
+        .find((action) => action.id === actionId)?.approvalStatus === "pending";
+      if (!waiting) return;
+      await runner.run(as("investigation_advance"), async (repositories) => {
+        const current = await repositories.investigations.findById(caseId);
+        // Only a case still deciding waits; one already waiting, observing or ended stays as it is.
+        if (current === null || current.status !== "deciding") return;
+        await repositories.investigations.advance({
+          investigationId: caseId, expectedVersion: current.version, now: new Date(now()).toISOString(),
+          transition: { kind: "wait_for_approval", effectId: `case:${caseId}:approval:${actionId}` },
+        });
+      });
+    } catch (error) {
+      log(`the case wasn't put to wait for approval: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /** The newest picture a Mate showed, as bytes, or undefined when none was shown or its still cannot be read. */
+  async function shownPicture(scene: Scene): Promise<ShownPicture | undefined> {
+    if (scene.shown === null || scene.shown.key === null || dependencies.stills === undefined) return undefined;
+    try {
+      const image = await dependencies.stills.read(scene.shown.key);
+      if (image === null) return undefined;
+      return { messageId: scene.shown.messageId, by: scene.shown.by, label: scene.shown.label, note: scene.shown.note, image };
+    } catch (error) {
+      log(`a shown picture couldn't be read: ${error instanceof Error ? error.message : String(error)}`);
+      return undefined;
+    }
+  }
+
+  /** What the Director's choice may do about the case: open it. Ending is done by the case's own close. */
+  async function applyDirectorCase(
+    job: ClaimedWork,
+    as: (operation: string) => VerifiedPrincipalContext,
+    choice: NonNullable<DirectorChoice["case"]>,
+  ): Promise<void> {
+    if (choice.open !== undefined) {
+      const opened = await openChannelCase(job, as, choice.open, { mateIds: [], by: { kind: "director" }, initiating: null });
+      if (opened.ok && opened.created) {
+        await directorLine(job, as, `Case opened: ${choice.open.question}`.slice(0, 600), {
+          caseId: opened.id, request: { case: { id: opened.id, role: "opened", event: "opened", question: choice.open.question } },
+        }).catch((error: unknown) => log(`the case's opening wasn't announced: ${error instanceof Error ? error.message : String(error)}`));
+      }
+    }
+  }
+
   return {
     // Merges a Mate's repeated memories into beliefs and retires the ones that say the same thing.
     consolidate: async (job, as) => {
@@ -228,6 +372,8 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const profile = mate.profile;
       // Recalled once: the prompt and the Turn Input Record both use this result.
       const recalled = recall(mate.continuity, sceneRecallTurn(now(), scene, mate, sensed));
+      const shown = await shownPicture(scene);
+      const repeated = scene.caseState === null ? undefined : repeatedNote(scene.caseState, mate, scene.lines);
       const speaking: ModelCallUsage[] = [];
       const turn = await metered(as, job.environmentId, mate.id, () => model.speak({
         world: scene.world,
@@ -261,6 +407,9 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             ...(image === null ? {} : { image }),
           },
         }),
+        ...(scene.caseState === null ? {} : { case: { ...scene.caseState.view, ...(repeated === undefined ? {} : { repeated }) } }),
+        ...(scene.ended.length === 0 ? {} : { endedCases: scene.ended }),
+        ...(shown === undefined ? {} : { shown }),
       }), speaking);
       const spoke = speaking.at(-1);
       if (turn.say === null) {
@@ -269,8 +418,43 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         return;
       }
 
+      // A case it opens is opened first, in its own transaction, so a refused opening never costs the Mate its words
+      // and the message that opens the case can carry its link.
+      const block = turn.case;
+      const state = scene.caseState;
+      let caseId = state?.record.investigationId ?? null;
+      let openedHere: string | null = null;
+      let unopened: string | null = null;
+      if (block?.open !== undefined) {
+        const opened = await openChannelCase(job, as, block.open, { mateIds: [mate.id], by: { kind: "mate", mateId: mate.id }, initiating: sensed?.id ?? null });
+        if (opened.ok) {
+          caseId = opened.id;
+          if (opened.created) openedHere = block.open.question;
+        } else {
+          unopened = opened.why;
+        }
+      }
+      const answersId = text(job.payload.answers) || askedIn;
+      const answered = answersId === null ? undefined : scene.lines.find((line) => line.id === answersId);
+      const answeredMate = answered !== undefined && answered.kind === "mate" && answered.speaker !== mate.name ? answered : undefined;
+      const observationIds = sensed === null ? [] : [sensed.id];
+      const repeats = state === null ? [] : repeatedChallenges(state, mate, { text: turn.say, observationIds });
+      const acting = block !== undefined && (block.open !== undefined || block.challenge !== undefined || block.settle !== undefined
+        || block.withdraw !== undefined || block.decide !== undefined || block.close !== undefined);
+      const proposing = turn.propose !== null;
+      const carriesAction = caseId !== null && (acting || proposing || turn.showImage || repeats.length > 0);
+      const linked = caseId !== null && linksToCase({ carriesAction, answers: answersId, observationIds }, {
+        linkedMessageIds: state?.linkedIds ?? [], observationIds: state?.records ?? [],
+      });
+      const role = block?.open !== undefined ? "opened" : block?.challenge !== undefined ? "challenge" : block?.settle !== undefined ? "settle"
+        : block?.withdraw !== undefined ? "withdraw" : block?.decide !== undefined || block?.close !== undefined || proposing ? "decision"
+          : repeats.length > 0 ? "repeat" : turn.showImage ? "shown" : answersId !== null && state?.linkedIds.has(answersId) ? "response" : "cited";
+
       let proposedIn: string | null = null;
       await runner.run(as("character_write"), async (repositories) => {
+        const shownPicture = turn.showImage && turn.picture !== null ? { picture: turn.picture, ...(turn.pictureLabel === undefined ? {} : { pictureLabel: turn.pictureLabel }) } : {};
+        const inCase = linked && caseId !== null ? { case: { id: caseId, role, ...(repeats.length > 0 ? { repeatsChallenge: repeats[0] } : {}) } } : {};
+        const request = { ...shownPicture, ...inCase };
         const message = await repositories.channel.post({
           environmentId: job.environmentId,
           senderKind: "mate",
@@ -281,8 +465,9 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           body: turn.say!,
           observationIds: sensed === null ? [] : [sensed.id],
           mediaIds: turn.showImage && sensed !== null ? sensed.mediaIds.slice(0, 1) : [],
-          // What the picture shows, for the other Mates and the Director; people see the picture itself.
-          ...(turn.showImage && turn.picture !== null ? { request: { picture: turn.picture } } : {}),
+          // What the picture shows, for the other Mates and the Director; people see the picture itself. A message in a case says so.
+          ...(Object.keys(request).length > 0 ? { request } : {}),
+          ...(linked && caseId !== null ? { investigationId: caseId } : {}),
         });
         proposedIn = message.id;
         // What this Mate was given for the turn, kept with what it said.
@@ -306,15 +491,53 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           ...(turn.addressMateIds.length > 0 ? { addressed: [...turn.addressMateIds], addressedBy: mate.name } : {}),
         }, `director:after:${message.id}`);
       });
+
+      // What the Mate decided about the case. Each part is its own transaction after the message is saved, so a part
+      // that is refused costs the Mate nothing it said, and the Director says in the Channel what was not kept.
+      if (proposedIn !== null && (openedHere !== null || unopened !== null || block?.refusedOpening !== undefined)) {
+        await announceOpening(job, as, { mate, caseId, opened: openedHere, why: unopened, refusedFor: block?.refusedOpening?.caseId, ended: scene.ended });
+      }
+      if (proposedIn !== null && caseId !== null) {
+        const note = { messageId: proposedIn, mateId: mate.id, by: mate.name, at: new Date(now()).toISOString() };
+        const crewByName = (name: string) => scene.crew.find((member) => member.name === name)?.id ?? null;
+        const observationGrounds = (ids: readonly string[]) => ids.filter((id) => sensed?.id === id || scene.lines.some((line) => line.observationIds?.includes(id)));
+        const keep: Readonly<{ what: string; entry: Record<string, unknown>; evidence?: string | null }>[] = [];
+        if (turn.showImage && sensed !== null) keep.push({ what: "the picture it showed", entry: { kind: "evidence_shown", ...note, mediaId: sensed.mediaIds[0] ?? null }, evidence: sensed.id });
+        if (answeredMate !== undefined) keep.push({ what: "its answer", entry: { kind: "response", ...note, answersMessageId: answeredMate.id, answers: answeredMate.speaker, answersMateId: crewByName(answeredMate.speaker) } });
+        for (const challengeMessageId of repeats) {
+          keep.push({ what: "that it repeated a disputed claim", entry: { kind: "repeat", ...note, challengeMessageId, claim: turn.say.slice(0, 300) } });
+        }
+        if (block?.challenge !== undefined) {
+          const target = scene.lines.find((line) => line.id === block.challenge!.messageId);
+          keep.push({ what: "its challenge", evidence: observationGrounds(block.challenge.grounds)[0] ?? null, entry: {
+            kind: "challenge", ...note, againstMessageId: block.challenge.messageId, against: target?.speaker ?? "",
+            againstMateId: target === undefined ? null : crewByName(target.speaker), claim: (target?.text ?? "").slice(0, 300),
+            grounds: block.challenge.grounds, settledBy: block.challenge.settledBy,
+          } });
+        }
+        if (block?.settle !== undefined) {
+          keep.push({ what: "that it settled a challenge", evidence: observationGrounds(block.settle.grounds)[0] ?? null, entry: {
+            kind: "settled", ...note, challengeMessageId: block.settle.messageId, grounds: block.settle.grounds,
+            evidenceKind: block.settle.evidenceKind, finding: block.settle.finding,
+          } });
+        }
+        if (block?.withdraw !== undefined) keep.push({ what: "that it withdrew a challenge", entry: { kind: "withdrawn", ...note, challengeMessageId: block.withdraw.messageId } });
+        if (block?.decide !== undefined) {
+          keep.push({ what: "its decision", entry: { kind: "decision", decision: block.decide.kind, ...note, reason: block.decide.reason, actionId: null, addresses: addressesOf(state, block.decide.addresses) } });
+        }
+        for (const item of keep) await keepEntry(job, as, caseId, item.entry, item.what, item.evidence ?? null, mate.id);
+      }
+
       if (turn.propose !== null && proposedIn !== null) {
         // Its own transaction, after the message is saved: a refused proposal never costs the Mate its words.
         // The database checks it's this Mate's own body, within bounds, and nothing else is waiting or running;
         // it approves it when an owner or operator asked, or when it is a tested action in a live World inside its hours.
         const proposal = turn.propose;
         const messageId: string = proposedIn;
+        let actionId: string | null = null;
         try {
           if (proposal.action === BOUNDED_MOVEMENT_CAPABILITY && proposal.endLoop === true) {
-            await runner.run(as("character_write"), (repositories) => repositories.deviceActions.endLoop(job.environmentId, mate.id, turn.say!, messageId));
+            actionId = await runner.run(as("character_write"), (repositories) => repositories.deviceActions.endLoop(job.environmentId, mate.id, turn.say!, messageId));
           } else if (proposal.action === BOUNDED_MOVEMENT_CAPABILITY && proposal.sequence !== undefined) {
             const labels = groundLabels(scene.lines, sensed === null ? null : { id: sensed.id, summary: observationSummary(sensed) });
             // Readiness is read and the proposal stored in one transaction, so a disable cannot slip between them.
@@ -328,8 +551,9 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
               ...(proposal.intendedResult === undefined ? {} : { intendedResult: proposal.intendedResult }),
             }));
             if ("eligibleForApproval" in outcome) throw new DeviceActionError("invalid_input", outcome.reasons.join(" "));
+            actionId = outcome.actionId;
           } else {
-            await runner.run(as("character_write"), (repositories) => repositories.deviceActions.propose(
+            actionId = await runner.run(as("character_write"), (repositories) => repositories.deviceActions.propose(
               job.environmentId, mate.id, proposal.action, { seconds: proposal.seconds }, turn.say!, messageId, askedIn));
           }
         } catch (error) {
@@ -352,6 +576,15 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             request: { refused: { what, reason: error.message } },
           }));
         }
+        // In a case, a proposal is a decision: recorded with the Action_Record and the challenge it answers, and a
+        // proposal that waits for a person puts the case in Waiting_For_Approval.
+        if (actionId !== null && caseId !== null) {
+          await keepEntry(job, as, caseId, {
+            kind: "decision", decision: "act", messageId, mateId: mate.id, by: mate.name, reason: turn.say.slice(0, 300), actionId,
+            addresses: addressesOf(state, proposal.addresses), at: new Date(now()).toISOString(),
+          }, "its decision to act", null, mate.id);
+          await waitForApproval(job, as, caseId, actionId);
+        }
       }
     },
 
@@ -368,6 +601,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const newest = scene.lines.filter((line) => line.kind !== "director").at(-1);
       if (after !== "" && newest !== undefined && newest.id !== after) return;
       const addressed = Array.isArray(job.payload.addressed) ? job.payload.addressed.map(String) : [];
+      const shown = await shownPicture(scene);
       const choice = await metered(as, job.environmentId, null, () => model.next({
         world: scene.world,
         scenario: scene.scenario,
@@ -378,10 +612,13 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         turnsSoFar: chain,
         memberAsked: text(job.payload.askedIn) !== "",
         ...(addressed.length > 0 ? { addressed } : {}),
+        ...(scene.caseState === null ? {} : { case: scene.caseState.view }),
+        ...(scene.ended.length === 0 ? {} : { endedCases: scene.ended }),
+        ...(shown === undefined ? {} : { shown }),
       }));
       const answering = choice.mateId !== null && addressed.includes(choice.mateId);
       await direct(job, as, choice, answering ? "mention" : "director", chain, scene.crew, groundLabels(scene.lines, null),
-        answering ? text(job.payload.addressedBy) : undefined, text(job.payload.askedIn) || undefined, after || undefined);
+        answering ? text(job.payload.addressedBy) : undefined, text(job.payload.askedIn) || undefined, after || undefined, scene);
     },
 
     // An exchange wound down: fold it into the World's summary, then let each Mate who spoke reflect.
@@ -540,6 +777,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         log(`heartbeat in ${job.environmentId}: a conversation is going on, so it waits`);
         return;
       }
+      const shown = await shownPicture(scene);
       const choice = await metered(as, job.environmentId, null, () => model.heartbeat({
         world: scene.world,
         scenario: scene.scenario,
@@ -550,12 +788,15 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         readings: scene.readings.map((reading) => ({
           id: reading.id, source: reading.providerAlias, summary: observationSummary(reading), at: scene.clock(reading.at),
         })),
+        ...(scene.caseState === null ? {} : { case: scene.caseState.view }),
+        ...(scene.ended.length === 0 ? {} : { endedCases: scene.ended }),
+        ...(shown === undefined ? {} : { shown }),
       }));
       const asked = scene.crew.find((member) => member.id === choice.mateId);
       log(`heartbeat in ${job.environmentId}: ${asked === undefined ? "nothing needed doing" : `asked ${asked.name}: ${choice.request ?? "(no request)"}`}`);
       const labels = groundLabels(scene.lines, null);
       for (const reading of scene.readings) labels.set(reading.id, `${reading.providerAlias}: ${observationSummary(reading)}`.slice(0, 120));
-      await direct(job, as, choice, "heartbeat", 0, scene.crew, labels);
+      await direct(job, as, choice, "heartbeat", 0, scene.crew, labels, undefined, undefined, undefined, scene);
     },
   };
 
@@ -570,7 +811,13 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
     addressedBy?: string,
     askedIn?: string,
     afterMessageId?: string,
+    scene?: Scene,
   ): Promise<void> {
+    // The Director may open or end the World's case, whether or not it wakes anyone.
+    if (choice.case !== undefined) {
+      await applyDirectorCase(job, as, choice.case).catch((error: unknown) =>
+        log(`the Director's case choice wasn't applied: ${error instanceof Error ? error.message : String(error)}`));
+    }
     if (choice.mateId === null || chain >= RUNAWAY_FUSE) {
       if (chain >= RUNAWAY_FUSE) log(`fuse: stopped an exchange in ${job.environmentId} after ${chain} turns`);
       // The exchange is over (a Heartbeat that wakes nobody had none).
@@ -602,6 +849,8 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         ...(request === null ? {} : { request }),
         ...(addressedBy ? { addressedBy } : {}),
         ...(askedIn ? { askedIn } : {}),
+        // With a case open, the Mate's turn knows which message it answers.
+        ...(scene?.caseState != null && afterMessageId !== undefined ? { answers: afterMessageId } : {}),
       }, `turn:${choice.mateId}:${job.id}`);
     });
   }
@@ -673,7 +922,22 @@ async function loadScene(repositories: TenantRepositories, environmentId: string
   const observation = observationId === null ? null : await repositories.channel.observation(environmentId, observationId);
   const stillKey = observation === null ? null : await repositories.channel.stillKey(environmentId, observation.mediaIds);
   const clock = worldClock(direction?.timeZone ?? "UTC");
+  // The open case and the recently closed ones. shortcut: a World with no case repository (a test's partial fake) has none.
+  const cases = repositories.investigations as Partial<InvestigationRepository> | undefined;
+  const openRecord = cases?.openChannelCase === undefined ? null : await cases.openChannelCase(environmentId);
+  const closed = cases?.closedChannelCases === undefined ? []
+    : await cases.closedChannelCases(environmentId, new Date(now - CLOSED_WINDOW_MS).toISOString(), CLOSED_CASES_GIVEN);
+  // The newest picture a Mate showed in the Channel: only a shown picture has media on its message.
+  const shownMessage = [...recent].reverse().find((message) => (message.mediaIds ?? []).length > 0);
+  const shownKey = shownMessage === undefined ? null : await repositories.channel.stillKey(environmentId, shownMessage.mediaIds);
   return {
+    caseState: openRecord === null ? null : caseState(openRecord),
+    ended: closed.map(endedView),
+    shown: shownMessage === undefined ? null : {
+      messageId: shownMessage.id, by: shownMessage.senderLabel, key: shownKey,
+      label: shownMessage.request?.pictureLabel === "speculation" ? "speculation" as const : "interpretation" as const,
+      note: typeof shownMessage.request?.picture === "string" ? shownMessage.request.picture : "",
+    },
     world: { name: direction?.name ?? "", description: direction?.description ?? "", now: clock(new Date(now).toISOString()) },
     clock,
     scenario: direction?.scenario ?? "",
@@ -700,9 +964,22 @@ async function loadScene(repositories: TenantRepositories, environmentId: string
 function toLine(message: ChannelMessageRecord): ChannelLine {
   // Kept only with a shown picture.
   const picture = message.request?.picture;
+  const cited = message.observationIds;
   return {
     id: message.id, speaker: message.senderLabel, kind: message.senderKind, text: message.body, at: message.createdAt,
-    ...(typeof picture === "string" ? { picture } : {}),
+    ...(typeof picture === "string" ? { picture, pictureLabel: message.request?.pictureLabel === "speculation" ? "speculation" as const : "interpretation" as const } : {}),
+    ...(Array.isArray(cited) && cited.length > 0 ? { observationIds: cited } : {}),
+  };
+}
+
+type Scene = Awaited<ReturnType<typeof loadScene>>;
+
+/** The Mate and message a decision answers, by the Open_Challenge it names, as the Case_History keeps them. */
+function addressesOf(state: CaseState | null, challengeMessageId: string | undefined): Record<string, unknown> | null {
+  const challenge = challengeMessageId === undefined ? undefined : state?.view.openChallenges.find((open) => open.messageId === challengeMessageId);
+  return challenge === undefined ? null : {
+    challengeMessageId: challenge.messageId, mateId: challenge.byMateId, by: challenge.by,
+    claimMessageId: challenge.againstMessageId, claimMateId: challenge.againstMateId,
   };
 }
 

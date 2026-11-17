@@ -49,21 +49,21 @@ Tasks 1 and 2 stand alone. Task 4 wires them through Channel work, task 5 ends c
 - [x] 3. Checkpoint: build, lint, and test
   - Run `npm run build`, `npm run lint` and `npm test` with `POSTGRES_TEST_DATABASE_URL` forwarded in the command line, and report the counts, including that the database tests ran.
 
-- [ ] 4. Wire cases through Channel work
-  - [ ] 4.1 Load and give the case
+- [x] 4. Wire cases through Channel work
+  - [x] 4.1 Load and give the case
     - In `loadScene`, read the open Channel_Case, its entries, the Closed_Cases of the Closed_Window and the newest shown picture, and give `case`, `endedCases` and `shown` to `mate_turn`, `director_turn` and `heartbeat`. Compute the `repeated` note with `repeatsClaim`.
     - _Requirements: 1.5, 1.8, 2.2, 3.7, 5.9_
-  - [ ] 4.2 Open, challenge, settle, withdraw, decide, close and link
+  - [x] 4.2 Open, challenge, settle, withdraw, decide, close and link
     - In `mate_turn`, link each saved message to the open case only when `linksToCase` says so, record `request.case`, then apply the case block and the proposal, each in its own transaction. Make `director` turns apply their block with the same function. Record a `response` entry when a turn answers another Mate's line, and pass `answers` from `director_turn` to `mate_turn`.
     - Post the Director's line when a case opens, and give a dropped reopening's opener the old case's outcome. When a refused opening, entry, or close happens, say why in the Channel through the Director.
     - _Requirements: 1.1-1.9, 3.1, 3.3-3.8, 4.1-4.4, 5.1, 5.10_
-  - [ ] 4.3 Share a shown picture and label its description
+  - [x] 4.3 Share a shown picture and label its description
     - Read the newest shown picture with `channel.stillKey` and `StillReader.read` and give it to later Mate turns and the Director. Keep the label with the description. Add an `evidence_shown` entry to the open case.
     - _Requirements: 2.1, 2.2, 2.4, 2.5_
-  - [ ] 4.4 Write property test for image sharing
+  - [x] 4.4 Write property test for image sharing
     - **Property 7: Image bytes reach only the capturer, then only what was shown**
     - **Validates: Requirements 2.1, 2.2**
-  - [ ] 4.5 Write Channel work tests
+  - [x] 4.5 Write Channel work tests
     - Cover the cases in the design's "Unit and example tests" for `channel-work.test.ts`. Do not change an existing test.
     - _Requirements: 1.1-1.11, 2.1-2.5, 3.1-3.10, 4.1-4.4_
 

@@ -21,8 +21,8 @@ export type ChannelMessageRecord = Readonly<{
   mediaIds: readonly string[];
   /** Structured detail the code reads back, such as a refused proposal; never shown to models as-is. */
   request?: Readonly<Record<string, unknown>> | null;
-  /** The Channel_Case the message is linked to, or null. */
-  investigationId: string | null;
+  /** The Channel_Case the message is linked to, if any. */
+  investigationId?: string | null;
   createdAt: string;
 }>;
 
