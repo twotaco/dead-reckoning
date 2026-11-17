@@ -14,10 +14,11 @@ Task 1 records the baseline before anything changes. Tasks 2 to 7 each leave the
   - Done 2026-11-16 by Claude: the code in #44/#45, the Baseline in `design.md`.
   - _Requirements: 7.1-7.5_
 
-- [ ] 2. New memory shapes and the upgrade of existing memories
+- [x] 2. New memory shapes and the upgrade of existing memories
   - Add `packages/application/src/memory.ts` with `GroundedMemory`, `GroundedBelief`, `MemoryDecisionRecord`, `PersonRecord`, and `Source`, extending the domain types in `character-schemas.ts`, and `upgradeContinuity`.
   - Use `upgradeContinuity` wherever continuity is read; remove `MEMORIES_KEPT`; cap active Memories at 200 and drop retired entries older than 30 days on save.
   - Unit tests for the upgrade of old memories and the caps.
+  - Done 2026-11-17 by Claude: `memory.ts` also holds `continuityForSave` (the caps); over 200 active, the least important and oldest are retired as `consolidated`, not deleted.
   - _Requirements: 3.5, 8.2, 8.3_
 
 - [ ] 3. Memory_Decision with Accounts, Takes, and checked Sources
