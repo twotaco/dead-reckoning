@@ -1,0 +1,109 @@
+# Implementation Plan: Setup-focused Animates MCP tools
+
+## Overview
+
+This plan turns on four of the six setup operations from Agent World Permissions, adds the Review Request store and the web page where a maker decides each proposal, and extends the Access Manifest with a reason for every unavailable tool. Work goes from the registry and manifest, to the database, to the two inspect tools, to the two draft tools, to the review page.
+
+The accepted transport and authorization decisions stay as they are: stateless `POST /mcp`, JSON only, a fresh dispatch per request, and Effective Authorization at the Authorization_Linearization_Point for every request. No existing test is changed except where this story replaces the behaviour it checks, and each such test is listed in the PR with its requirement. No existing migration is edited.
+
+## Tasks
+
+- [ ] 1. Registry, roles and manifest reason
+  - [ ] 1.1 Turn on four operations and fix the roles
+    - In `packages/domain/src/agent-connection/index.ts`, set `inspect_world_setup`, `inspect_registry`, `draft_device_setup` and `draft_mate_onboarding` to `implemented`. Keep the other two `unavailable`.
+    - Set Minimum_Role to Observer for the two inspect operations and Administrator for the two draft operations.
+    - Change `assertOperationRegistryInvariant` to demand exactly those four implemented, those two unavailable, and those roles.
+    - _Requirements: 1.2, 1.3_
+
+  - [ ] 1.2 Add the reason to the Access Manifest
+    - Add `unavailableReason` to `PermissionGrant`. In `manifest.ts`, derive it from the registry and the owner's role from the same snapshot, with `not_built` first.
+    - Make the maker view and Connection Introspection read the role the same way.
+    - Show the reason in `apps/mission-control/src/AgentAccess.tsx`.
+    - Update the manifest tests that assert six unavailable setup items, and list each changed test and its requirement.
+    - _Requirements: 1.1, 1.4, 1.5, 1.6_
+
+  - [ ] 1.3 Test the role rule
+    - With fake runners: an Observer owner is allowed the inspect operations and denied the draft operations; an Operator owner is denied the draft operations; a demotion between two requests changes the second; the manifest shows `owner_role` after the demotion; a connection without the permission that names the tool is rejected.
+    - _Requirements: 2.1, 2.2, 2.3, 2.4_
+
+- [ ] 2. Database
+  - [ ] 2.1 Write the migration
+    - Add the next free migration number (check `packages/postgres/migrations`; 042 on main now), with a `-- Down Migration` section.
+    - Create `app.review_request` with the columns in design.md, a trigger that blocks changes to every column except `status`, `decided_by_user_id` and `decided_at`, and enabled and forced RLS with Administrator select and update policies only.
+    - Create `app.submit_review_request(...)` as described in design.md. Grant EXECUTE to `dead_reckoning_runtime`. Grant an Agent Client no table access.
+    - Create `app.agent_inspect_world()` and `app.agent_inspect_registry(search, max_rows)` with the field lists in design.md. Before writing them, compare each field with what `getWorld` shows an Observer, and raise the role in task 1.1 if the list shows more.
+    - Extend the Security Event kind constraint with `review_request_decided`, and restore the old list in the Down section. Add the value to `LIFECYCLE_EVENT_KINDS`.
+    - Update `packages/postgres/MIGRATIONS.md` in the same commit.
+    - _Requirements: 3.1–3.6, 4.1–4.4, 7.1, 7.5–7.8, 8.10_
+
+  - [ ] 2.2 Test the database
+    - Immutability trigger, Pending_Limit, supersede in one transaction, another connection's request refused, no direct Agent Client access to the table, forced RLS across two Organizations and two Worlds.
+    - Apply the migration to the test database only. Verify it on a freshly recreated test database if the owner can recreate it, and say so if not.
+    - _Requirements: 7.1, 7.3–7.7, 3.6_
+
+- [ ] 3. Inspect tools
+  - [ ] 3.1 Add the setup tools module
+    - Create `apps/api/src/mcp/setup-tools.ts` with the four tool definitions, argument checks that name the wrong argument, and a `SETUP_TOOL_OPERATION` map.
+    - Add an optional `setup` object to `mcp-dispatch.ts` beside `reads`, list the tools in `tools/list` only when it is present, and route `tools/call` through the same runner. Wire it where `reads` is wired.
+    - Put the untrusted-text sentence in every description that returns World or registry text.
+    - Cap each text value a tool accepts or returns at the web app's length for that field, and read no World or registry text to choose a tool, a Review Request or the values applied.
+    - _Requirements: 2.5, 2.6, 8.8, 9.1–9.4_
+
+  - [ ] 3.2 Implement `inspect_world_setup`
+    - Call `app.agent_inspect_world()` under the `inspect_world_setup` operation and return the shape in design.md.
+    - _Requirements: 3.1–3.7, 10.1, 10.2_
+
+  - [ ] 3.3 Implement `inspect_registry`
+    - Accept `search` and `limit`, call `app.agent_inspect_registry`, and return `more` when others matched.
+    - _Requirements: 4.1–4.5, 10.1_
+
+  - [ ] 3.4 Test the inspect tools
+    - Canary values in pairing codes, addresses, keys and memories never appear in either response. No data from another World or Organization. An empty World returns empty lists. Search ignores case and the limit is capped at 50. An unknown argument is refused by name.
+    - _Requirements: 3.5, 3.6, 4.2–4.4, 10.2_
+
+- [ ] 4. Draft tools
+  - [ ] 4.1 Share the validation with the web app
+    - Extract `validateNewDevice` and `validateNewMate` from `PgWorldSetupRepository.addDevice` and `createMate` without changing their rules, and call them from both. The existing setup tests must pass unchanged.
+    - Replace the body of `validateMateOnboardingDraft` in the domain package with the real Mate fields, and replace its tests.
+    - _Requirements: 5.1, 6.1_
+
+  - [ ] 4.2 Implement `draft_device_setup`
+    - Validate, resolve model, parts and Gateway in the authorizing transaction, build the values, call `app.submit_review_request`, and return the identifier, revision, status and message.
+    - Reject unknown models, unknown fields, and a Gateway outside the World with the generic message.
+    - _Requirements: 5.1–5.6, 7.1–7.5, 7.8_
+
+  - [ ] 4.3 Implement `draft_mate_onboarding`
+    - Validate, check the device is in the World and free, build the values, and call the same function.
+    - Accept no field that names an existing Mate.
+    - Make the response say that the new Mate can be renamed or detached later, and offer no removal.
+    - _Requirements: 6.1–6.7, 7.1–7.5, 7.8_
+
+  - [ ] 4.4 Test the draft tools
+    - Exactly one Review Request per call and no change to the World. Supersede marks the earlier one and bumps the revision. A request that names another connection's, another operation's or a decided request is refused. The eleventh open request is refused. A secret-looking extra field is refused. No Mate memory or Body changes. The `draft_mate_onboarding` response says a new Mate can be renamed or detached later and offers no removal. A draft from a revoked or expired connection is rejected, and stores no Review Request.
+    - _Requirements: 5.1–5.6, 6.1–6.7, 7.3–7.5, 11.6_
+
+- [ ] 5. Review and apply
+  - [ ] 5.1 Add the review service and routes
+    - Create `apps/api/src/agent-review.ts` and register `GET /api/worlds/:environmentId/review-requests` and `POST .../review-requests/:id/decision` in `app.ts`.
+    - Approve with `evaluateApproval`, apply through `addDevice` or `createMate` under `tenant_admin`, and set `approved`, the deciding user and time, plus the Security Event, in one transaction. Roll back and return the setup message on failure. Decline sets `declined`. Repeat decisions return 409.
+    - Read the connection state in the approval transaction. If it is revoked or expired, apply nothing and return 409 with `connection revoked` or `connection expired`. Return `connectionState` with each listed request.
+    - Allow only an authenticated Administrator. Never accept an Agent Client credential on these routes.
+    - _Requirements: 8.2–8.7, 8.9, 8.10, 11.1–11.3, 11.5–11.7_
+
+  - [ ] 5.2 Add the review panel
+    - Create `apps/mission-control/src/AgentProposals.tsx` and show it to Administrators in `OwnedWorld` beside `AgentAccess`, with the open count. Read the host component props from source first.
+    - Show agent name, a plain sentence, current and proposed values, Approve and Decline, and the failure or "request changed" message. Render every agent-written value (agent name, names, summaries, traits, placements, messages) as plain text: React text nodes only, no `dangerouslySetInnerHTML`, markdown, link or image. Show "Connection revoked" or "Connection expired" and hide Approve for such requests, keeping Decline. Say that a Mate can be renamed or detached later but not removed.
+    - _Requirements: 8.1, 8.2, 8.5, 8.6, 9.1, 9.5, 11.4, 11.5_
+
+  - [ ] 5.3 Test review and apply
+    - A matching binding applies and records. A changed digest or revision applies nothing. A failing apply leaves the request awaiting and the World unchanged. A repeat decision is refused. An Observer and an Operator cannot list or decide. An Agent Client credential on the routes is rejected. After approving a device, a Mate draft naming it passes. A revoked or expired connection's request cannot be approved and nothing is written; it can be declined; the list shows its state. A page test renders an agent name and summary containing markup and a link, and finds them as literal text.
+    - _Requirements: 8.3–8.9, 9.5, 10.3, 11.1–11.7_
+
+- [ ] 6. Check and close out
+  - [ ] 6.1 Run the project checks
+    - Load `~/dead-reckoning-test.env` and forward `POSTGRES_TEST_DATABASE_URL` in the test command. Run `npm run build`, `npm run lint` and `npm test`. Report the full test count and confirm the database tests ran, not skipped.
+    - _Requirements: all_
+
+  - [ ] 6.2 Update the records
+    - Set this story's line in `docs/epics/animates-mcp.md` to done, and list every changed existing test with its requirement in the PR.
+    - _Requirements: Replaced requirements_
