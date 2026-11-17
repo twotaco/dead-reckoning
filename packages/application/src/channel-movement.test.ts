@@ -117,6 +117,14 @@ describe("Director asks", () => {
     }
   });
 
+  it("asks for a move or a look only in a Live World inside its hours or in answer to a member", () => {
+    const quiet = { ...input, actsOnItsOwn: false };
+    const heard: string[] = [];
+    expect(validateDirectorChoice(ask("moulder", "move", ["m1"], "Where?"), quiet, (what) => heard.push(what)).ask).toBeUndefined();
+    expect(heard).toHaveLength(1);
+    expect(validateDirectorChoice(ask("moulder", "move", ["m1"], "Where?"), { ...quiet, memberAsked: true }).ask?.kind).toBe("move");
+  });
+
   it("Feature: mates-choose-to-move, Property 2: A Director ask survives only for a capable Mate with grounds and a question", () => {
     fc.assert(fc.property(
       fc.constantFrom("moulder", "deep-focus", "scullery"), fc.constantFrom("move", "look"),

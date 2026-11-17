@@ -47,6 +47,7 @@ import { BOUNDED_MOVEMENT_CAPABILITY } from "@dead-reckoning/domain";
 import { DeviceActionError, MovementCapabilityError } from "@dead-reckoning/postgres";
 
 import { movementPolicyFor } from "./movement-capability.js";
+import { LOOK_AGAIN, askPointer, asksToStop, groundLabels, movementFor } from "./movement-loop-view.js";
 import type { WorkHandler } from "./worker.js";
 
 /**
@@ -170,7 +171,10 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         if (routing === null) return;
         const decision = evaluateTrigger(observation, routing.capabilities as unknown as CapabilityDeclaration[],
           routing.triggerSettings as TriggerSettings);
-        if (!decision.fires) return;
+        // A Look_Again always wakes its own Mate, whatever the owner's trigger settings say: its loop depends on it.
+        const lookAgain = observation.observationType === LOOK_AGAIN;
+        if (lookAgain) await settleLookAgain(repositories, job.environmentId, observation);
+        if (!decision.fires && !lookAgain) return;
         if (routing.mateId !== null) {
           // Its own device sensed it: only that Mate knows, until it says so.
           await enqueue(repositories, job, "mate_turn",
@@ -204,6 +208,17 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const mate = scene.crew.find((member) => member.id === mateId);
       if (mate === undefined) return;
 
+      // A member who may approve asks it to stop: its loop ends and its waiting sequence is declined, before it answers.
+      const asking = askedIn === null ? undefined : scene.lines.find((line) => line.id === askedIn);
+      if (asking !== undefined && asking.kind === "member" && mate.body !== null && asksToStop(asking.text)) {
+        await runner.run(as("character_write"), (repositories) => repositories.deviceActions.stopLoop(job.environmentId, mate.body!.providerId, askedIn))
+          .catch((error: unknown) => {
+            if (!(error instanceof DeviceActionError)) throw error;
+            log(`${mate.name}'s loop wasn't stopped: ${error.message}`);
+          });
+      }
+      const movement = await runner.run(as("character_write"), (repositories) => movementFor(repositories, job.environmentId, mate));
+
       const sensed = scene.observation !== null && scene.observation.providerId === mate.body?.providerId
         ? scene.observation
         : null;
@@ -229,6 +244,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           ...(typeof profile.lens === "string" && profile.lens.trim() ? { lens: profile.lens.trim() } : {}),
           ...(strings(profile.sampleLines).length > 0 ? { sampleLines: strings(profile.sampleLines) } : {}),
           latestReports: (mate.body?.latest ?? []).map((report) => ({ at: scene.clock(report.at), summary: observationSummary(report) })),
+          ...(movement === undefined ? {} : { movement }),
         },
         crew: scene.crew.filter((member) => member.id !== mate.id).map((member) => crewMember(member, scene.actions)),
         // Direction is for the owner to see; to the Mates it is private stage direction.
@@ -297,7 +313,10 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         const proposal = turn.propose;
         const messageId: string = proposedIn;
         try {
-          if (proposal.action === BOUNDED_MOVEMENT_CAPABILITY && proposal.sequence !== undefined) {
+          if (proposal.action === BOUNDED_MOVEMENT_CAPABILITY && proposal.endLoop === true) {
+            await runner.run(as("character_write"), (repositories) => repositories.deviceActions.endLoop(job.environmentId, mate.id, turn.say!, messageId));
+          } else if (proposal.action === BOUNDED_MOVEMENT_CAPABILITY && proposal.sequence !== undefined) {
+            const labels = groundLabels(scene.lines, sensed === null ? null : { id: sensed.id, summary: observationSummary(sensed) });
             // Readiness is read and the proposal stored in one transaction, so a disable cannot slip between them.
             const outcome = await runner.run(as("character_write"), (repositories) => proposeBoundedMovement({
               proposalInputs: (environmentId, mateId) => repositories.movementCapability.proposalInputs(environmentId, mateId),
@@ -305,6 +324,8 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             }, movementPolicyFor, {
               environmentId: job.environmentId, mateId: mate.id, reason: turn.say!, channelMessageId: messageId,
               askedIn, sequence: proposal.sequence, newId: randomUUID,
+              grounds: (proposal.grounds ?? []).map((id) => ({ id, label: labels.get(id) ?? id })),
+              ...(proposal.intendedResult === undefined ? {} : { intendedResult: proposal.intendedResult }),
             }));
             if ("eligibleForApproval" in outcome) throw new DeviceActionError("invalid_input", outcome.reasons.join(" "));
           } else {
@@ -314,6 +335,11 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         } catch (error) {
           if (!(error instanceof DeviceActionError) && !(error instanceof MovementCapabilityError)) throw error;
           log(`${mate.name}'s proposal wasn't recorded: ${error.message}`);
+          // A loop that has used its budget is over; Safe Return Home takes the Body home when its last sequence ended.
+          if (error instanceof DeviceActionError && error.code === "not_allowed" && /reached its limit/u.test(error.message) && mate.body !== null) {
+            await runner.run(as("character_write"), (repositories) =>
+              repositories.deviceActions.closeLoop(job.environmentId, mate.body!.providerId, "budget")).catch(() => undefined);
+          }
           // Said in the Channel, so the owner sees why nothing happened, and kept so the Mate hears it next turn.
           const what = proposedWhat(proposal.action, proposal.seconds);
           await runner.run(as("character_write"), (repositories) => repositories.channel.post({
@@ -350,10 +376,11 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         recent: scene.told,
         actsOnItsOwn: scene.actsOnItsOwn,
         turnsSoFar: chain,
+        memberAsked: text(job.payload.askedIn) !== "",
         ...(addressed.length > 0 ? { addressed } : {}),
       }));
       const answering = choice.mateId !== null && addressed.includes(choice.mateId);
-      await direct(job, as, choice, answering ? "mention" : "director", chain, scene.crew,
+      await direct(job, as, choice, answering ? "mention" : "director", chain, scene.crew, groundLabels(scene.lines, null),
         answering ? text(job.payload.addressedBy) : undefined, text(job.payload.askedIn) || undefined, after || undefined);
     },
 
@@ -521,12 +548,14 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         recent: scene.told,
         actsOnItsOwn: scene.actsOnItsOwn,
         readings: scene.readings.map((reading) => ({
-          source: reading.providerAlias, summary: observationSummary(reading), at: scene.clock(reading.at),
+          id: reading.id, source: reading.providerAlias, summary: observationSummary(reading), at: scene.clock(reading.at),
         })),
       }));
       const asked = scene.crew.find((member) => member.id === choice.mateId);
       log(`heartbeat in ${job.environmentId}: ${asked === undefined ? "nothing needed doing" : `asked ${asked.name}: ${choice.request ?? "(no request)"}`}`);
-      await direct(job, as, choice, "heartbeat", 0, scene.crew);
+      const labels = groundLabels(scene.lines, null);
+      for (const reading of scene.readings) labels.set(reading.id, `${reading.providerAlias}: ${observationSummary(reading)}`.slice(0, 120));
+      await direct(job, as, choice, "heartbeat", 0, scene.crew, labels);
     },
   };
 
@@ -537,6 +566,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
     wake: "director" | "heartbeat" | "mention",
     chain: number,
     crew: readonly ChannelMate[],
+    labels: ReadonlyMap<string, string>,
     addressedBy?: string,
     askedIn?: string,
     afterMessageId?: string,
@@ -548,13 +578,15 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       return;
     }
     const mate = crew.find((member) => member.id === choice.mateId);
+    // A move or look the Director asks for is a pointer in plain words; the Mate decides.
+    const request = askPointer(choice, labels) ?? choice.request;
     await runner.run(as("character_write"), async (repositories) => {
       // One conversation at a time, decided under the World's conversation hold:
       // if anyone spoke since this exchange's last message, the newer one carries on.
       const newest = await repositories.channel.holdConversation(job.environmentId);
       if (afterMessageId !== undefined && newest !== null && newest !== afterMessageId) return;
       // Direction is visible, so the owner can see why a Mate spoke.
-      if (choice.request !== null && mate !== undefined) {
+      if (request !== null && mate !== undefined) {
         await repositories.channel.post({
           environmentId: job.environmentId,
           senderKind: "director",
@@ -562,12 +594,12 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           addresseeMateIds: [mate.id],
           wakeReason: wake,
           // The model often names the Mate itself; don't name it twice.
-          body: choice.request.toLowerCase().startsWith(mate.name.toLowerCase()) ? choice.request : `${mate.name}: ${choice.request}`,
+          body: request.toLowerCase().startsWith(mate.name.toLowerCase()) ? request : `${mate.name}: ${request}`,
         });
       }
       await enqueue(repositories, job, "mate_turn", {
         mateId: choice.mateId, wake, chain,
-        ...(choice.request === null ? {} : { request: choice.request }),
+        ...(request === null ? {} : { request }),
         ...(addressedBy ? { addressedBy } : {}),
         ...(askedIn ? { askedIn } : {}),
       }, `turn:${choice.mateId}:${job.id}`);
@@ -603,6 +635,23 @@ export async function postMemberMessage(
     });
   }
   return message;
+}
+
+/**
+ * A Look_Again links to the sequence it followed, and ends the loop when the sequence did not complete or the
+ * look failed. The Moving_Mate is woken either way, so it can say what happened.
+ */
+async function settleLookAgain(repositories: TenantRepositories, environmentId: string, observation: ChannelObservation): Promise<void> {
+  const fact = typeof observation.fact === "object" && observation.fact !== null ? observation.fact as Record<string, unknown> : {};
+  try {
+    if (typeof fact.askedFor === "string") await repositories.deviceActions.linkLookAgain(fact.askedFor, observation.id);
+    const why = fact.terminalReason === "stale" ? "stale"
+      : typeof fact.terminalReason === "string" && fact.terminalReason !== "completed" ? "not_completed"
+      : fact.lookFailed === true ? "look_failed" : null;
+    if (why !== null) await repositories.deviceActions.closeLoop(environmentId, observation.providerId, why);
+  } catch (error) {
+    if (!(error instanceof DeviceActionError)) throw error;
+  }
 }
 
 const enqueue = async (
@@ -666,7 +715,7 @@ function crewMember(mate: ChannelMate, actions: readonly DeviceActionSummary[] =
     name: mate.name,
     identitySummary: typeof mate.profile.identitySummary === "string" ? mate.profile.identitySummary : "",
     body: mate.body?.alias ?? null,
-    senses: capabilities.filter((capability) => capability.kind === "read" || capability.kind === "query")
+    senses: capabilities.filter((capability) => (capability.kind === "read" || capability.kind === "query"))
       .map((capability) => ({ what: capability.summary, working: capability.status === "available" })),
     actions: capabilities.filter((capability) => capability.kind === "physical_action")
       .map((capability) => ({ what: capability.summary, working: capability.status === "available", id: capability.name })),

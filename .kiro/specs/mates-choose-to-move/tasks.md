@@ -42,7 +42,7 @@ Tasks 1 to 4 can ship before the Safe Return Home and Bounded Movement changes l
     - Cover the cases in the design's "Database integration tests" with `POSTGRES_TEST_DATABASE_URL` set.
     - _Requirements: 5.1-5.3, 5.8, 6.1-6.5_
 
-- [ ] 3. Wire the loop through Channel work
+- [x] 3. Wire the loop through Channel work
   - Build the `movement` block in `mate_turn` from reported movement and return status and the open loop. Pass the new proposal fields to `deviceActions.propose`.
   - Pass the Director's `ask` to the woken Mate as its request.
   - Wake the Moving_Mate on `local.telemetry.look-again` with its own picture, with an always-fire trigger.

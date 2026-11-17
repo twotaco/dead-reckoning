@@ -158,6 +158,7 @@ export {
   type DeviceActionRepository,
   type DeviceActionResult,
   type DeviceActionSummary,
+  type OpenMovementLoop,
   type DeviceCommand,
 } from "./device-action-repository.js";
 export {

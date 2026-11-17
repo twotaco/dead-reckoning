@@ -2,6 +2,7 @@ import { ACTIVE_MEMORIES_MAX, noteModelUsage } from "@dead-reckoning/application
 import type {
   ChannelModel, Consolidation, ConsolidationInput, DirectorChoice, EstablishInput, Established, DirectorInput, MateTurn, MateTurnInput, Reflection, ReflectionInput, SummaryInput,
 } from "@dead-reckoning/application";
+import { ROOMBA_960_BOUNDED_MOVEMENT_POLICY, resolveMovementSettings } from "@dead-reckoning/domain";
 import { DeviceActionError } from "@dead-reckoning/postgres";
 import type {
   ChannelMate,
@@ -68,6 +69,10 @@ function harness(options: Readonly<{
   persistSaves?: boolean;
   /** The clock, in milliseconds, when a test needs it to move. */
   now?: () => number;
+  /** A different cast, for a Moving_Mate. */
+  crew?: ChannelMate[];
+  /** More of a repository than the defaults give, by name, for movement. */
+  extra?: Record<string, Record<string, unknown>>;
 }> = {}) {
   const addedFacts: Record<string, unknown>[] = [];
   const retiredFacts: unknown[][] = [];
@@ -96,7 +101,7 @@ function harness(options: Readonly<{
         posted.push(message);
         return { id: `msg-${posted.length}`, ...message };
       },
-      crew: async () => crew,
+      crew: async () => options.crew ?? crew,
       recent: async () => [
         { id: "l1", senderKind: "director", senderLabel: "Director", body: "Moulder: Look around.", createdAt: "2026-11-07T01:00:00.000Z" },
         { id: "l2", senderKind: "member", senderLabel: "Owner", body: "Anyone awake?", createdAt: options.recentAt ?? "2026-11-07T01:01:00.000Z" },
@@ -141,6 +146,10 @@ function harness(options: Readonly<{
       insertModelUsageRecord: async (_env: string, input: Record<string, unknown>) => { usage.push(input); },
     },
   } as unknown as TenantRepositories;
+  for (const [name, more] of Object.entries(options.extra ?? {})) {
+    const held = repositories as unknown as Record<string, Record<string, unknown> | undefined>;
+    held[name] = { ...(held[name] ?? {}), ...more };
+  }
   const runner: TenantTransactionRunner = { run: async (_context, operation) => operation(repositories) };
   const model = {
     speak: vi.fn<(input: MateTurnInput) => Promise<MateTurn>>(async () => ({ say: "Large. East rail.", addressMateIds: [], showImage: true, picture: "A large dark animal by the east rail.", propose: null })),
@@ -663,7 +672,7 @@ describe("the Channel's work", () => {
     await cottage.run("heartbeat", {});
     expect(cottage.model.heartbeat.mock.calls[0]![0].readings).toEqual([
       // Told in the World's own clock: 03:00 UTC is noon in Tokyo.
-      { source: "Humidity sensor", summary: "reading 86%", at: "Sat 7 Nov 12:00" },
+      { id: "obs-damp", source: "Humidity sensor", summary: "reading 86%", at: "Sat 7 Nov 12:00" },
     ]);
     expect([...cottage.posted, ...cottage.queued]).toEqual([]);
 
@@ -673,5 +682,158 @@ describe("the Channel's work", () => {
       kind: "mate_turn", payload: { mateId: "moulder", wake: "heartbeat", chain: 0, request: "Moulder, do your rounds of the sunroom." },
     })]);
     expect(cottage.posted.at(-1)).toMatchObject({ senderKind: "director", body: "Moulder, do your rounds of the sunroom." });
+  });
+
+  describe("movement", () => {
+    const settings = resolveMovementSettings(ROOMBA_960_BOUNDED_MOVEMENT_POLICY, {}, null);
+    if (!settings.accepted) throw new Error("defaults must resolve");
+    const mover: ChannelMate = {
+      ...crew[0]!,
+      body: {
+        ...roomba,
+        capabilities: [
+          ...roomba.capabilities,
+          { name: "local.action.bounded-movement-sequence", kind: "physical_action", summary: "Move in short bounded steps.", status: "available" as const },
+        ],
+      },
+    };
+    const cast = [mover, crew[1]!, crew[2]!];
+    const completed = {
+      id: "a1", finished: true,
+      response: { sequenceExecutionResult: { terminalReason: "complete", stepMeasurements: [
+        { position: 1, linearDistance: { value: 487, unit: "millimetres" }, turn: { value: 0.5, unit: "degrees" } },
+        { position: 2, linearDistance: { value: 3, unit: "millimetres" }, turn: { value: 46, unit: "degrees" } },
+      ] } },
+    };
+    const loop = { id: "loop-1", used: 1, budget: 10, approval: "loop_request" as const, sequences: [completed] };
+    const body = {
+      movementCapability: {
+        state: async () => ({ providerId: "p-roomba", modelSlug: "irobot-roomba-960", config: {
+          ownerRequestRevision: 1, appliedRevision: 1, enabledRequested: true, enabledApplied: true, readiness: "available",
+          validationResult: "passed", activeSettings: settings.settings, requestedSettings: settings.settings, reportedStatus: null,
+          driverRevision: "driver-v1", validationKey: "k", requestedAt: null, appliedAt: null, reportedAt: null,
+        } }),
+        proposalInputs: async () => ({
+          providerId: "p-roomba", modelSlug: "irobot-roomba-960", paused: false, enabledRequested: true, enabledApplied: true,
+          ownerRequestRevision: 1, appliedRevision: 1, activeSettings: settings.settings, registryRevision: ROOMBA_960_BOUNDED_MOVEMENT_POLICY.registryRevision,
+          driverRevision: "driver-v1", validationKey: "k", compatibleReturnCapabilityId: "ret", readiness: "available", passedValidationKey: "k",
+        }),
+      },
+      returnPolicy: { state: async () => ({ reportedStatus: { movement: { phase: "moving" } } }) },
+    };
+    const sequence = { steps: [{ kind: "turn", direction: "left", headingChange: { value: 47, unit: "degrees" }, speed: { value: 50, unit: "mm/s" } }] };
+
+    it("tells a Moving_Mate its limits, where its Body is, and its open loop with the measured result of each move", async () => {
+      const { run, model } = harness({ crew: cast, extra: { ...body, deviceActions: { openLoop: async () => loop } } });
+      await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+      await run("mate_turn", { mateId: "deep-focus", wake: "member", chain: 0 });
+      const movement = model.speak.mock.calls[0]![0].mate.movement!;
+      expect(movement.bodyState).toBe("waiting_away");
+      expect(movement.limits).toEqual(expect.arrayContaining(["Movement is ready.", expect.stringMatching(/^forward distance: up to \d+ /u)]));
+      expect(movement.loop).toEqual({ used: 1, budget: 10, moves: ["Move 1: finished every step; measured 490 millimetres and 46.5 degrees."] });
+      // Only a Body that can move is told about movement.
+      expect(model.speak.mock.calls[1]![0].mate.movement).toBeUndefined();
+    });
+
+    it("tells a Mate whether its Body is home or returning, and that it has no open loop", async () => {
+      for (const [status, expected] of [[{ movement: { phase: "return_in_progress" } }, "returning"], [{ movement: { phase: "returned" } }, "home"], [null, "unknown"]] as const) {
+        const { run, model } = harness({ crew: cast, extra: {
+          ...body, returnPolicy: { state: async () => ({ reportedStatus: status }) }, deviceActions: { openLoop: async () => null },
+        } });
+        await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+        expect(model.speak.mock.calls[0]![0].mate.movement).toMatchObject({ bodyState: expected, loop: null });
+      }
+    });
+
+    it("stores a move with the grounds it cited, labelled, and what it hoped to see", async () => {
+      const stored: Record<string, unknown>[] = [];
+      const { run, model } = harness({ crew: cast, extra: { ...body, deviceActions: { openLoop: async () => null, proposeBoundedMovement: async (record: Record<string, unknown>) => { stored.push(record); return "a2"; } } } });
+      model.speak.mockResolvedValueOnce({ say: "Turning to look.", addressMateIds: [], showImage: false, picture: null,
+        propose: { action: "local.action.bounded-movement-sequence", seconds: 30, sequence, grounds: ["l2"], intendedResult: "See what is nearby." } });
+      await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0, askedIn: "l2" });
+      expect(stored).toEqual([expect.objectContaining({
+        askedIn: "l2", grounds: [{ id: "l2", label: "Owner: Anyone awake?" }], intendedResult: "See what is nearby.",
+      })]);
+    });
+
+    it("ends the loop when the Mate says so, without moving", async () => {
+      const ended: unknown[][] = [];
+      const { run, model } = harness({ crew: cast, extra: { ...body, deviceActions: { openLoop: async () => loop, endLoop: async (...args: unknown[]) => { ended.push(args); return "a3"; } } } });
+      model.speak.mockResolvedValueOnce({ say: "There it is.", addressMateIds: [], showImage: false, picture: null,
+        propose: { action: "local.action.bounded-movement-sequence", seconds: 30, endLoop: true } });
+      await run("mate_turn", { mateId: "moulder", wake: "trigger", chain: 0 });
+      expect(ended).toEqual([[ENV, "moulder", "There it is.", "msg-1"]]);
+    });
+
+    it("closes the loop and says why when the budget is reached", async () => {
+      const closed: unknown[][] = [];
+      const { run, model, posted } = harness({ crew: cast, extra: { ...body, deviceActions: {
+        openLoop: async () => loop,
+        proposeBoundedMovement: async () => { throw new DeviceActionError("not_allowed", "Its movement loop has reached its limit of 10 moves."); },
+        closeLoop: async (...args: unknown[]) => { closed.push(args); },
+      } } });
+      model.speak.mockResolvedValueOnce({ say: "Once more.", addressMateIds: [], showImage: false, picture: null,
+        propose: { action: "local.action.bounded-movement-sequence", seconds: 30, sequence, grounds: ["l2"], intendedResult: "See it." } });
+      await run("mate_turn", { mateId: "moulder", wake: "trigger", chain: 0 });
+      expect(closed).toEqual([[ENV, "p-roomba", "budget"]]);
+      expect(posted.at(-1)).toMatchObject({ senderKind: "director", body: expect.stringContaining("reached its limit of 10 moves") });
+    });
+
+    it("treats a member's stop request to a Moving_Mate as stopping its loop, before it answers", async () => {
+      const stopped: unknown[][] = [];
+      const stopping = { deviceActions: { openLoop: async () => null, stopLoop: async (...args: unknown[]) => { stopped.push(args); return true; } } };
+      const { run } = harness({
+        crew: cast, extra: { ...body, ...stopping },
+        recent: [{ id: "m9", senderKind: "member", senderLabel: "Owner", body: "Moulder, stop there.", createdAt: "2026-11-07T01:02:00.000Z" }],
+      });
+      await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0, askedIn: "m9" });
+      expect(stopped).toEqual([[ENV, "p-roomba", "m9"]]);
+      // Any other message leaves it alone.
+      stopped.length = 0;
+      const other = harness({ crew: cast, extra: { ...body, ...stopping } });
+      await other.run("mate_turn", { mateId: "moulder", wake: "member", chain: 0, askedIn: "l2" });
+      expect(stopped).toEqual([]);
+    });
+
+    it("links a Look_Again to its sequence, wakes its own Mate whatever the owner's settings, and ends the loop when it did not complete", async () => {
+      const linked: unknown[][] = [];
+      const closed: unknown[][] = [];
+      const look = (fact: Record<string, unknown>): ChannelObservation => ({
+        id: "obs-look", providerId: "p-roomba", providerAlias: "Moulder's chassis", observationType: "local.telemetry.look-again",
+        fact: { capability: "local.telemetry.look-again", askedFor: "a1", summary: "Moved back 487 mm.", ...fact }, at: "2026-11-07T02:14:00.000Z", mediaIds: ["media-9"],
+      });
+      for (const [fact, closes] of [
+        [{ terminalReason: "completed" }, []],
+        [{ terminalReason: "guard_failure" }, [[ENV, "p-roomba", "not_completed"]]],
+        [{ terminalReason: "stale" }, [[ENV, "p-roomba", "stale"]]],
+        [{ terminalReason: "completed", lookFailed: true }, [[ENV, "p-roomba", "look_failed"]]],
+      ] as const) {
+        linked.length = 0;
+        closed.length = 0;
+        const { run, queued } = harness({ crew: cast, observations: [look(fact)], extra: {
+          channel: { routing: async () => ({
+            providerAlias: "Moulder's chassis", mateId: "moulder", triggerSettings: { "local.telemetry.look-again": { enabled: false } },
+            capabilities: mover.body!.capabilities,
+          }) },
+          deviceActions: { linkLookAgain: async (...args: unknown[]) => { linked.push(args); }, closeLoop: async (...args: unknown[]) => { closed.push(args); } },
+        } });
+        await run("observation", { observationId: "obs-look" });
+        expect(linked).toEqual([["a1", "obs-look"]]);
+        expect(closed).toEqual(closes);
+        expect(queued).toEqual([expect.objectContaining({ kind: "mate_turn", payload: { mateId: "moulder", observationId: "obs-look", wake: "trigger", chain: 0 } })]);
+      }
+    });
+
+    it("passes a Director's move or look ask to the woken Mate as its request, and tells the Director when a member asked", async () => {
+      const ask = { kind: "move" as const, grounds: ["l2"], question: "Where is the stool?" };
+      for (const payload of [{ afterMessageId: "l2", chain: 0, askedIn: "l2" }, { afterMessageId: "l2", chain: 0 }]) {
+        const { run, queued, posted, model } = harness({ crew: cast, extra: body });
+        model.next.mockResolvedValueOnce({ mateId: "moulder", request: "Look around.", ask });
+        await run("director_turn", payload);
+        expect(model.next.mock.calls[0]![0].memberAsked).toBe("askedIn" in payload);
+        expect(queued.at(-1)).toMatchObject({ kind: "mate_turn", payload: { mateId: "moulder", request: "Asked to move: Where is the stool? (because: Owner: Anyone awake?)" } });
+        expect(posted.at(-1)).toMatchObject({ senderKind: "director", body: expect.stringContaining("Asked to move: Where is the stool?") });
+      }
+    });
   });
 });

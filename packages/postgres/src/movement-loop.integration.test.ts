@@ -256,6 +256,22 @@ describeDatabase("PostgreSQL movement loops (Mates choose to move, group 2)", ()
     await reset();
   });
 
+  it("lets the character agent stop a loop only for a member's recent message who may approve", async () => {
+    await reset();
+    await setDirector({ scenario: "Rounds.", mode: "setup" });
+    const first = await propose();
+    await decide(first);
+    await run(first);
+    const waiting = await propose();
+    const stop = (askedIn: string | null) =>
+      runner.run(asAgent, (repositories) => repositories.deviceActions.stopLoop(seed.environment, ids.body, askedIn));
+    await expect(stop(null)).rejects.toMatchObject({ code: "not_allowed" });
+    await expect(stop(mateMessage)).rejects.toMatchObject({ code: "not_allowed" });
+    expect(await stop(await memberMessage())).toBe(true);
+    expect(await row(waiting)).toMatchObject({ finished: true, blocked_reason: "the loop was stopped", end_reason: "stopped" });
+    await reset();
+  });
+
   it("lets a Mate end its own loop with a zero-step action that needs nobody", async () => {
     await reset();
     await setDirector({ scenario: "Rounds.", mode: "setup" });

@@ -213,6 +213,8 @@ export type DirectorInput = Readonly<{
   actsOnItsOwn: boolean;
   /** How many turns the current exchange has had. */
   turnsSoFar?: number;
+  /** A member's message is what this choice answers; without it, a move or look is asked only in a Live World inside its hours. */
+  memberAsked?: boolean;
   /** Latest readings from Shared Tools, for the Heartbeat's review. */
   readings?: readonly Readonly<{ source: string; summary: string; at: string; id?: string }>[];
 }>;
@@ -409,6 +411,10 @@ function movementProposal(
 function directorAsk(raw: unknown, mateId: string, input: DirectorInput, rescued: RescueNote): NonNullable<DirectorChoice["ask"]> | null {
   if (!isRecord(raw) || (raw.kind !== "move" && raw.kind !== "look")) return null;
   const kind = raw.kind;
+  if (!input.actsOnItsOwn && input.memberAsked !== true) {
+    rescued(`a ${kind} ask was dropped: nobody asked and the World is not live inside its hours`);
+    return null;
+  }
   const mate = input.crew.find((member) => member.id === mateId);
   const capable = kind === "move"
     ? mate?.actions.some((action) => action.id === BOUNDED_MOVEMENT_CAPABILITY && action.working) === true

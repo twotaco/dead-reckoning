@@ -309,8 +309,9 @@ $$;
 
 -- A member who may approve actions asks a Mate to stop moving: the loop ends and its
 -- waiting continuation, if any, is declined. A sequence already running finishes under
--- Bounded Movement's own stop rules.
-CREATE FUNCTION app.stop_movement_loop(target_environment_id uuid, target_provider_id uuid)
+-- Bounded Movement's own stop rules. The character agent acts for the member's message
+-- (asked_in), which must be a recent one from a member who may approve, as for a proposal.
+CREATE FUNCTION app.stop_movement_loop(target_environment_id uuid, target_provider_id uuid, asked_in uuid DEFAULT NULL)
 RETURNS boolean
 LANGUAGE plpgsql
 VOLATILE
@@ -320,13 +321,23 @@ AS $$
 DECLARE
   body app.provider%ROWTYPE;
   ended uuid;
+  member_may boolean;
 BEGIN
   SELECT * INTO body FROM app.provider WHERE id = target_provider_id AND environment_id = target_environment_id;
+  IF FOUND AND app.current_principal_type() = 'background_agent' AND asked_in IS NOT NULL THEN
+    member_may := EXISTS (
+      SELECT 1 FROM app.channel_message AS m
+      JOIN app.membership AS ms ON ms.organization_id = m.organization_id AND ms.user_id = m.sender_user_id
+      WHERE m.id = asked_in AND m.organization_id = body.organization_id AND m.environment_id = body.environment_id
+        AND m.sender_kind = 'member' AND m.created_at >= now() - interval '15 minutes'
+        AND ms.status = 'active' AND ms.role IN ('administrator', 'operator'));
+  END IF;
   IF NOT FOUND OR NOT (
        app.principal_has_environment_scope(body.organization_id, body.environment_id)
        AND ((app.interactive_role_allows(body.organization_id, ARRAY['administrator', 'operator'])
              AND app.operation_is('action_approval'))
-            OR (app.current_principal_type() = 'background_agent' AND app.operation_is('character_write')))) THEN
+            OR (app.current_principal_type() = 'background_agent' AND app.operation_is('character_write')
+                AND coalesce(member_may, false)))) THEN
     RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'only a member who may approve actions stops a movement loop';
   END IF;
   UPDATE app.movement_loop SET ended_at = now(), end_reason = 'stopped'
@@ -371,18 +382,18 @@ $$;
 REVOKE ALL ON FUNCTION app.move_budget(jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION app.propose_device_action(uuid, uuid, text, jsonb, text, uuid, uuid, uuid, uuid, text, text, jsonb, text, boolean) FROM PUBLIC;
 REVOKE ALL ON FUNCTION app.end_movement_loop(uuid, uuid, text) FROM PUBLIC;
-REVOKE ALL ON FUNCTION app.stop_movement_loop(uuid, uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION app.stop_movement_loop(uuid, uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION app.record_look_again(uuid, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.move_budget(jsonb) TO dead_reckoning_runtime;
 GRANT EXECUTE ON FUNCTION app.propose_device_action(uuid, uuid, text, jsonb, text, uuid, uuid, uuid, uuid, text, text, jsonb, text, boolean) TO dead_reckoning_runtime;
 GRANT EXECUTE ON FUNCTION app.end_movement_loop(uuid, uuid, text) TO dead_reckoning_runtime;
-GRANT EXECUTE ON FUNCTION app.stop_movement_loop(uuid, uuid) TO dead_reckoning_runtime;
+GRANT EXECUTE ON FUNCTION app.stop_movement_loop(uuid, uuid, uuid) TO dead_reckoning_runtime;
 GRANT EXECUTE ON FUNCTION app.record_look_again(uuid, uuid) TO dead_reckoning_runtime;
 
 -- Down Migration
 
 DROP FUNCTION app.record_look_again(uuid, uuid);
-DROP FUNCTION app.stop_movement_loop(uuid, uuid);
+DROP FUNCTION app.stop_movement_loop(uuid, uuid, uuid);
 DROP FUNCTION app.end_movement_loop(uuid, uuid, text);
 
 CREATE OR REPLACE FUNCTION app.propose_device_action(target_environment_id uuid, proposing_mate_id uuid, capability_name text,
