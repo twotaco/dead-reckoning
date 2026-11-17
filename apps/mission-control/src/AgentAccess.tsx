@@ -42,7 +42,7 @@ export type ConnectionManifest = Readonly<{
   revokedAt: string | null;
   lastSuccessfulUseAt: string | null;
   lastSuccessfulUseLabel: string;
-  permissions: readonly Readonly<{ id: string; grant: "granted"; availability: "implemented" | "unavailable" }>[];
+  permissions: readonly Readonly<{ id: string; grant: "granted"; availability: "implemented" | "unavailable"; unavailableReason?: "not_built" | "owner_role" }>[];
   approvalsGranted: false;
 }>;
 
@@ -361,6 +361,8 @@ const EVENT_LABELS: Readonly<Record<string, string>> = {
   request_denied: "Request denied",
 };
 
+const UNAVAILABLE_LABELS = { not_built: "Not built yet", owner_role: "Your role can't do this" } as const;
+
 const STATE_LABELS = { active: "Active", revoked: "Revoked", expired: "Expired" } as const;
 
 export function ConnectionCard({ entry, base, onChanged, onRotated }: Readonly<{
@@ -411,7 +413,7 @@ export function ConnectionCard({ entry, base, onChanged, onRotated }: Readonly<{
         {manifest.permissions.map((permission) => (
           <li key={permission.id}>
             <code>{permission.id}</code>
-            <span>Granted · {permission.availability === "implemented" ? "Available" : "Not available yet"}</span>
+            <span>Granted · {permission.availability === "implemented" ? "Available" : permission.unavailableReason === undefined ? "Not available yet" : UNAVAILABLE_LABELS[permission.unavailableReason]}</span>
           </li>
         ))}
       </ul>

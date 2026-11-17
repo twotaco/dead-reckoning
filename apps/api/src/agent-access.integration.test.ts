@@ -184,7 +184,7 @@ describePostgres("maker-facing Agent access API", () => {
     expect(entry.connection.canManage).toBe(true);
     expect(entry.connection.manifest).toMatchObject({
       connectionId: created.body.connectionId, state: "active", lastSuccessfulUseAt: null, lastSuccessfulUseLabel: "Never used", approvalsGranted: false,
-      permissions: [{ id: "inspect_registry", grant: "granted", availability: "unavailable" }],
+      permissions: [{ id: "inspect_registry", grant: "granted", availability: "implemented" }],
     });
     expect(entry.connection.securityEvents.map((event: { eventKind: string }) => event.eventKind)).toEqual(["connection_created", "connection_activated"]);
     // Maker events carry no ids or idempotency keys.

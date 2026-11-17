@@ -19,6 +19,7 @@ function goodSource(overrides: Partial<ManifestSource> = {}): ManifestSource {
     revokedAt: null,
     lastSuccessfulUseAt: null,
     permissions: ["inspect_registry"],
+    ownerRole: "administrator",
     ...overrides,
   };
 }
@@ -26,9 +27,9 @@ function goodSource(overrides: Partial<ManifestSource> = {}): ManifestSource {
 /** Runs the callback with a fake repository, the way the real runner would after authorization. */
 function serviceReading(source: ManifestSource | null): AgentAccessService {
   const agentRunner = {
-    run: async (_request: unknown, callback: (repos: unknown) => Promise<unknown>) => ({
+    run: async (_request: unknown, callback: (repos: unknown, authorization: unknown) => Promise<unknown>) => ({
       outcome: "ok",
-      value: await callback({ agentConnections: { readOwnManifestSource: async () => source } }),
+      value: await callback({ agentConnections: { readOwnManifestSource: async () => source } }, { ownerRole: "administrator" }),
     }),
   } as unknown as AgentTenantTransactionRunner;
   return new AgentAccessService({

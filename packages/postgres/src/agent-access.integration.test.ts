@@ -109,8 +109,8 @@ describePostgres("current access projection", () => {
     });
     expect(view.manifest.generatedAt).toBe(clock.toISOString());
     expect(view.manifest.permissions).toEqual([
-      { id: "inspect_registry", grant: "granted", availability: "unavailable" },
-      { id: "request_device_check", grant: "granted", availability: "unavailable" },
+      { id: "inspect_registry", grant: "granted", availability: "implemented" },
+      { id: "request_device_check", grant: "granted", availability: "unavailable", unavailableReason: "not_built" },
     ]);
     expect(view.owner.userId).toBe(ids.admin);
     expect(view.revocationControlAvailable).toBe(true);
@@ -118,6 +118,26 @@ describePostgres("current access projection", () => {
       [1, "connection_created"],
       [2, "connection_activated"],
     ]);
+  });
+
+  it("shows owner_role in the maker view and in introspection after the owner is demoted", async () => {
+    const { id, token } = await connect(["inspect_registry", "draft_device_setup"]);
+    const reasons = (permissions: readonly { id: string; availability: string; unavailableReason?: string }[]) =>
+      permissions.map((p) => [p.id, p.availability, p.unavailableReason]);
+    const before = await access.viewConnection(adminViewer, target(id));
+    expect(before.status === "available" && reasons(before.view.manifest.permissions)).toEqual([
+      ["inspect_registry", "implemented", undefined], ["draft_device_setup", "implemented", undefined],
+    ]);
+    await pool.query("UPDATE app.membership SET role = 'operator' WHERE organization_id = $1 AND user_id = $2", [ids.organization, ids.admin]);
+    try {
+      const maker = await access.viewConnection({ ...adminViewer, organizationRole: "operator" }, target(id));
+      const seen = maker.status === "available" ? reasons(maker.view.manifest.permissions) : maker;
+      expect(seen).toEqual([["inspect_registry", "implemented", undefined], ["draft_device_setup", "unavailable", "owner_role"]]);
+      const mcp = await introspect(token);
+      expect(mcp.outcome === "ok" && reasons(mcp.value.permissions)).toEqual(seen);
+    } finally {
+      await pool.query("UPDATE app.membership SET role = 'administrator' WHERE organization_id = $1 AND user_id = $2", [ids.organization, ids.admin]);
+    }
   });
 
   it("lets the owner see their own connection and hides it from other non-administrators", async () => {
@@ -152,7 +172,7 @@ describePostgres("current access projection", () => {
     if (result.outcome !== "ok") return;
     expect(result.value.connectionId).toBe(mine.id);
     expect(result.value.permissions).toEqual([
-      { id: "inspect_world_setup", grant: "granted", availability: "unavailable" },
+      { id: "inspect_world_setup", grant: "granted", availability: "implemented" },
     ]);
     expect(result.value.world).toEqual({ id: ids.world, name: "Access World" });
     expect(result.value.approvalsGranted).toBe(false);

@@ -15,6 +15,7 @@ export type FieldSchema =
   | "number"
   | "boolean"
   | Readonly<{ nullable: FieldSchema }>
+  | Readonly<{ optional: FieldSchema }>
   | Readonly<{ array: FieldSchema; maxItems: number }>
   | Readonly<{ object: ObjectSchema }>;
 
@@ -60,6 +61,9 @@ function project(schema: FieldSchema, value: unknown, path: string, depth: numbe
     }
     return value;
   }
+  if ("optional" in schema) {
+    return project(schema.optional, value, path, depth + 1);
+  }
   if ("nullable" in schema) {
     return value === null ? null : project(schema.nullable, value, path, depth + 1);
   }
@@ -78,7 +82,10 @@ function project(schema: FieldSchema, value: unknown, path: string, depth: numbe
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(schema.object)) {
     const childPath = `${path}.${key}`;
-    out[key] = project(schema.object[key]!, read(value, key, childPath), childPath, depth + 1);
+    const child = schema.object[key]!;
+    // An optional field that is absent from the source is absent from the result.
+    if (typeof child === "object" && "optional" in child && !Object.hasOwn(value, key)) continue;
+    out[key] = project(child, read(value, key, childPath), childPath, depth + 1);
   }
   return Object.freeze(out);
 }

@@ -56,6 +56,7 @@ function source(overrides: Partial<ManifestSource> = {}): ManifestSource {
     revokedAt: null,
     lastSuccessfulUseAt: null,
     permissions: ["inspect_registry"],
+    ownerRole: "administrator",
     ...overrides,
   };
 }
@@ -97,13 +98,13 @@ describe("Access Manifest examples", () => {
     expect(after.status === "available" && after.value.lastSuccessfulUseLabel).not.toBe(NEVER_USED_LABEL);
   });
 
-  it("reports every grant as granted, the setup ones unavailable and the read ones available, and approves nothing", () => {
+  it("reports every grant as granted, four setup ones available, two not built and the read ones available, and approves nothing", () => {
     const result = buildMcpAccessManifest(source({ permissions: [...SETUP_PERMISSION_CATALOG] }), NOW);
     expect(result.status).toBe("available");
     if (result.status === "available") {
       expect(Object.fromEntries(result.value.permissions.map((p) => [p.id, p.availability]))).toEqual({
-        inspect_world_setup: "unavailable", inspect_registry: "unavailable", draft_device_model: "unavailable",
-        draft_device_setup: "unavailable", draft_mate_onboarding: "unavailable", request_device_check: "unavailable",
+        inspect_world_setup: "implemented", inspect_registry: "implemented", draft_device_model: "unavailable",
+        draft_device_setup: "implemented", draft_mate_onboarding: "implemented", request_device_check: "unavailable",
         read_channel: "implemented", read_diagnostics: "implemented", see_pictures: "implemented",
       });
       expect(result.value.permissions.every((p) => p.grant === "granted")).toBe(true);
@@ -487,7 +488,7 @@ describe("Setup Safe Projection", () => {
   });
 
   it("refuses to mark an operation Implemented without its own projector", () => {
-    const definition = OPERATION_REGISTRY.get("inspect_registry")!;
+    const definition = { ...OPERATION_REGISTRY.get("inspect_registry")!, availability: "unavailable" as const };
     expect(() => assertCanRegisterImplemented(definition)).not.toThrow();
     expect(() => assertCanRegisterImplemented({ ...definition, availability: "implemented" })).toThrow(/projector/u);
     const own = createSafeProjector("inspect_registry", { id: "string" });
@@ -604,12 +605,12 @@ describe("Security history", () => {
 });
 
 describe("Unavailable permissions in the registry", () => {
-  it("reports no setup permission as implemented, so the manifest lists only the read ones as callable", () => {
+  it("reports only the four built setup permissions as implemented, plus the read ones", () => {
     const result = buildMcpAccessManifest(
       source({ permissions: [...SETUP_PERMISSION_CATALOG] as SetupPermission[] }),
       NOW,
     );
     expect(result.status === "available" && result.value.permissions.filter((p) => p.availability === "implemented").map((p) => p.id))
-      .toEqual(["read_channel", "read_diagnostics", "see_pictures"]);
+      .toEqual(["inspect_world_setup", "inspect_registry", "draft_device_setup", "draft_mate_onboarding", "read_channel", "read_diagnostics", "see_pictures"]);
   });
 });

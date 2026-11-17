@@ -8,23 +8,26 @@ The accepted transport and authorization decisions stay as they are: stateless `
 
 ## Tasks
 
-- [ ] 1. Registry, roles and manifest reason
-  - [ ] 1.1 Turn on four operations and fix the roles
+- [x] 1. Registry, roles and manifest reason
+  - [x] 1.1 Turn on four operations and fix the roles
     - In `packages/domain/src/agent-connection/index.ts`, set `inspect_world_setup`, `inspect_registry`, `draft_device_setup` and `draft_mate_onboarding` to `implemented`. Keep the other two `unavailable`.
     - Set Minimum_Role to Observer for the two inspect operations and Administrator for the two draft operations.
     - Change `assertOperationRegistryInvariant` to demand exactly those four implemented, those two unavailable, and those roles.
     - _Requirements: 1.2, 1.3_
+    - Done: the four operations are `implemented` with the roles above, and `assertOperationRegistryInvariant` demands exactly that. Their `projectSafeResponse` still throws until group 3 gives each a projector.
 
-  - [ ] 1.2 Add the reason to the Access Manifest
+  - [x] 1.2 Add the reason to the Access Manifest
     - Add `unavailableReason` to `PermissionGrant`. In `manifest.ts`, derive it from the registry and the owner's role from the same snapshot, with `not_built` first.
     - Make the maker view and Connection Introspection read the role the same way.
     - Show the reason in `apps/mission-control/src/AgentAccess.tsx`.
     - Update the manifest tests that assert six unavailable setup items, and list each changed test and its requirement.
     - _Requirements: 1.1, 1.4, 1.5, 1.6_
+    - Done: `ManifestSource.ownerRole` is read in the same transaction. The maker view reads it from `app.membership` in `readManifestSource`; introspection uses the role the request was authorized with (`authorization.ownerRole`), because `app.agent_manifest_source()` returns no role and this group adds no migration. Only setup permissions are role-gated; read permissions keep their existing rule. Changed tests are listed in the PR.
 
-  - [ ] 1.3 Test the role rule
+  - [x] 1.3 Test the role rule
     - With fake runners: an Observer owner is allowed the inspect operations and denied the draft operations; an Operator owner is denied the draft operations; a demotion between two requests changes the second; the manifest shows `owner_role` after the demotion; a connection without the permission that names the tool is rejected.
     - _Requirements: 2.1, 2.2, 2.3, 2.4_
+    - Done: `packages/postgres/src/agent-setup-role.test.ts` (pure decision function, no database) and one database test in `agent-access.integration.test.ts`.
 
 - [ ] 2. Database
   - [ ] 2.1 Write the migration

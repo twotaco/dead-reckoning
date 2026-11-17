@@ -595,12 +595,14 @@ describePostgres("static-bearer boundary, end to end", () => {
     expect(tools.map((tool) => tool.name)).toEqual(["animates_access_manifest"]);
     expect(Object.keys(tools[0]!.inputSchema.properties ?? {})).toEqual([]);
 
-    // All six setup operations are granted and unavailable; no approval is granted.
+    // All six setup operations are granted; two are not built and none is an approval.
     const manifest = manifestOf(await mcp(c.token, manifestCall(3)));
     expect(manifest.permissions.map((permission: { id: string }) => permission.id).sort()).toEqual([...SIX_SETUP_PERMISSIONS].sort());
     for (const permission of manifest.permissions) {
       expect(permission.grant).toBe("granted");
-      expect(permission.availability).toBe("unavailable");
+      expect(permission.availability).toBe(
+        ["draft_device_model", "request_device_check"].includes(permission.id) ? "unavailable" : "implemented",
+      );
     }
     expect(manifest.approvalsGranted).toBe(false);
 

@@ -133,7 +133,7 @@ export type AgentOperationDefinition = Readonly<{
   equivalentWebOperation: string;
   minimumOwnerRole: "administrator" | "operator" | "observer";
   /**
-   * In this story all six setup operations are Unavailable.
+   * Four setup operations are Implemented; draft_device_model and request_device_check are not built.
    * Only Connection Introspection (not in this catalog) is callable.
    */
   availability: PermissionAvailability;
@@ -143,7 +143,7 @@ export type AgentOperationDefinition = Readonly<{
 /**
  * The immutable setup operation registry. Covers only the six setup permissions;
  * read permissions (read_channel, read_diagnostics, see_pictures) are absent.
- * Requirements: 3.4 — all six setup operations are Unavailable.
+ * Requirements: 3.4; Setup-focused Animates MCP tools 1.2, 1.3.
  */
 export const OPERATION_REGISTRY: ReadonlyMap<SetupPermission, AgentOperationDefinition> =
   new Map<SetupPermission, AgentOperationDefinition>([
@@ -154,8 +154,8 @@ export const OPERATION_REGISTRY: ReadonlyMap<SetupPermission, AgentOperationDefi
         requiredPermission: "inspect_world_setup",
         equivalentWebOperation: "tenant_read",
         minimumOwnerRole: "observer",
-        availability: "unavailable",
-        projectSafeResponse: () => { throw new Error("inspect_world_setup is not implemented in this story"); },
+        availability: "implemented",
+        projectSafeResponse: () => { throw new Error("inspect_world_setup has no safe projector until its tool is built"); },
       },
     ],
     [
@@ -165,8 +165,8 @@ export const OPERATION_REGISTRY: ReadonlyMap<SetupPermission, AgentOperationDefi
         requiredPermission: "inspect_registry",
         equivalentWebOperation: "tenant_read",
         minimumOwnerRole: "observer",
-        availability: "unavailable",
-        projectSafeResponse: () => { throw new Error("inspect_registry is not implemented in this story"); },
+        availability: "implemented",
+        projectSafeResponse: () => { throw new Error("inspect_registry has no safe projector until its tool is built"); },
       },
     ],
     [
@@ -187,8 +187,8 @@ export const OPERATION_REGISTRY: ReadonlyMap<SetupPermission, AgentOperationDefi
         requiredPermission: "draft_device_setup",
         equivalentWebOperation: "tenant_admin",
         minimumOwnerRole: "administrator",
-        availability: "unavailable",
-        projectSafeResponse: () => { throw new Error("draft_device_setup is not implemented in this story"); },
+        availability: "implemented",
+        projectSafeResponse: () => { throw new Error("draft_device_setup has no safe projector until its tool is built"); },
       },
     ],
     [
@@ -198,8 +198,8 @@ export const OPERATION_REGISTRY: ReadonlyMap<SetupPermission, AgentOperationDefi
         requiredPermission: "draft_mate_onboarding",
         equivalentWebOperation: "tenant_admin",
         minimumOwnerRole: "administrator",
-        availability: "unavailable",
-        projectSafeResponse: () => { throw new Error("draft_mate_onboarding is not implemented in this story"); },
+        availability: "implemented",
+        projectSafeResponse: () => { throw new Error("draft_mate_onboarding has no safe projector until its tool is built"); },
       },
     ],
     [
@@ -330,10 +330,18 @@ export type SecurityEvent = Readonly<{
 // Access Manifest DTOs
 // ---------------------------------------------------------------------------
 
+/**
+ * Why a granted permission is Unavailable: `not_built` when no tool implements the operation,
+ * `owner_role` when the owner's current role is below the operation's Minimum_Role.
+ */
+export type UnavailableReason = "not_built" | "owner_role";
+
 export type PermissionGrant = Readonly<{
   id: SetupPermission;
   grant: "granted";
   availability: PermissionAvailability;
+  /** Present only when availability is "unavailable". */
+  unavailableReason?: UnavailableReason;
 }>;
 
 /**
@@ -420,6 +428,18 @@ export function assertCatalogNoDrift(
   }
 }
 
+const SETUP_OPERATION_EXPECTATIONS: Readonly<Partial<Record<SetupPermission, Readonly<{
+  availability: PermissionAvailability;
+  minimumOwnerRole: "administrator" | "operator" | "observer";
+}>>>> = Object.freeze({
+  inspect_world_setup: { availability: "implemented", minimumOwnerRole: "observer" },
+  inspect_registry: { availability: "implemented", minimumOwnerRole: "observer" },
+  draft_device_setup: { availability: "implemented", minimumOwnerRole: "administrator" },
+  draft_mate_onboarding: { availability: "implemented", minimumOwnerRole: "administrator" },
+  draft_device_model: { availability: "unavailable", minimumOwnerRole: "administrator" },
+  request_device_check: { availability: "unavailable", minimumOwnerRole: "administrator" },
+});
+
 /**
  * Verifies OPERATION_REGISTRY covers exactly the six setup permissions, and
  * READ_OPERATION_REGISTRY has exactly the five read operations, all Unavailable.
@@ -456,11 +476,20 @@ export function assertOperationRegistryInvariant(): void {
     }
   }
 
-  // In this story every setup operation must be Unavailable.
+  // Exactly four setup operations are Implemented, with fixed least roles; the other two are not built.
   for (const [permission, def] of OPERATION_REGISTRY.entries()) {
-    if (def.availability !== "unavailable") {
+    const expected = SETUP_OPERATION_EXPECTATIONS[permission];
+    if (expected === undefined) {
+      throw new Error(`Operation registry invariant violated: no expectation for "${permission}".`);
+    }
+    if (def.availability !== expected.availability) {
       throw new Error(
-        `Operation registry invariant violated: "${permission}" is "${def.availability}" but must be "unavailable" in this story.`,
+        `Operation registry invariant violated: "${permission}" is "${def.availability}" but must be "${expected.availability}".`,
+      );
+    }
+    if (def.minimumOwnerRole !== expected.minimumOwnerRole) {
+      throw new Error(
+        `Operation registry invariant violated: "${permission}" minimum role is "${def.minimumOwnerRole}" but must be "${expected.minimumOwnerRole}".`,
       );
     }
   }

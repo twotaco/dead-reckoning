@@ -54,6 +54,6 @@ describe("a request that names no World", () => {
     expect(run(null, true, "connection_introspection")).toEqual({ kind: "unauthenticated" });
     expect(run({ ...snapshot, environmentStatus: "inactive" }, true, "connection_introspection")).toEqual({ kind: "denied", category: "scope_denied" });
     expect(run({ ...snapshot, ownerMembershipStatus: "removed" }, true, "connection_introspection")).toEqual({ kind: "denied", category: "owner_authority_denied" });
-    expect(run({ ...snapshot, permissions: ["inspect_registry"] }, true, "inspect_registry")).toEqual({ kind: "denied", category: "operation_unavailable" });
+    expect(run({ ...snapshot, ownerRole: "administrator", permissions: ["request_device_check"] }, true, "request_device_check")).toEqual({ kind: "denied", category: "operation_unavailable" });
   });
 });

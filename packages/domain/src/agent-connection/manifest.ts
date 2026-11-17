@@ -20,6 +20,7 @@ import {
   type MakerAgentConnectionView,
   type PermissionAvailability,
   type PermissionGrant,
+  type UnavailableReason,
   type SecurityEvent,
   type SetupPermission,
 } from "./index.js";
@@ -47,7 +48,14 @@ export type ManifestSource = Readonly<{
   lastSuccessfulUseAt: Date | null;
   /** Raw permission values as stored; unknown values make the manifest unavailable. */
   permissions: readonly unknown[];
+  /**
+   * The owner's current Organization Role, read from the same committed snapshot as the rest.
+   * Null when the owner has no active Membership; every setup tool is then Unavailable.
+   */
+  ownerRole: "administrator" | "operator" | "observer" | null;
 }>;
+
+const ROLE_RANK: Readonly<Record<string, number>> = Object.freeze({ observer: 1, operator: 2, administrator: 3 });
 
 export const NEVER_USED_LABEL = "Never used";
 
@@ -68,7 +76,9 @@ export const accessManifestProjector: SafeProjector<AccessManifest> =
     lastSuccessfulUseAt: { nullable: "string" },
     lastSuccessfulUseLabel: "string",
     permissions: {
-      array: { object: { id: "string", grant: "string", availability: "string" } },
+      array: {
+        object: { id: "string", grant: "string", availability: "string", unavailableReason: { optional: "string" } },
+      },
       maxItems: SETUP_PERMISSION_CATALOG.length,
     },
     approvalsGranted: "boolean",
@@ -105,9 +115,28 @@ function validDate(value: unknown): value is Date {
   return value instanceof Date && !Number.isNaN(value.getTime());
 }
 
+/** `not_built` first: the owner's role cannot help an operation nobody has built. */
+function grantFor(
+  id: SetupPermission,
+  availability: AvailabilityLookup,
+  ownerRole: ManifestSource["ownerRole"],
+): PermissionGrant {
+  const base = availability(id);
+  if (base !== "implemented") {
+    return Object.freeze({ id, grant: "granted" as const, availability: base, unavailableReason: "not_built" as UnavailableReason });
+  }
+  // Only the setup operations are role-gated here; read permissions keep their own rule.
+  const setup = OPERATION_REGISTRY.get(id);
+  if (setup !== undefined && (ownerRole === null || (ROLE_RANK[ownerRole] ?? 0) < ROLE_RANK[setup.minimumOwnerRole]!)) {
+    return Object.freeze({ id, grant: "granted" as const, availability: "unavailable" as const, unavailableReason: "owner_role" as UnavailableReason });
+  }
+  return Object.freeze({ id, grant: "granted" as const, availability: base });
+}
+
 function buildPermissions(
   raw: readonly unknown[],
   availability: AvailabilityLookup,
+  ownerRole: ManifestSource["ownerRole"],
 ): readonly PermissionGrant[] | null {
   const granted = new Set<SetupPermission>();
   for (const value of raw) {
@@ -118,8 +147,7 @@ function buildPermissions(
   }
   // Catalog order, so the output never depends on storage order.
   return Object.freeze(
-    SETUP_PERMISSION_CATALOG.filter((id) => granted.has(id)).map((id) =>
-      Object.freeze({ id, grant: "granted" as const, availability: availability(id) })),
+    SETUP_PERMISSION_CATALOG.filter((id) => granted.has(id)).map((id) => grantFor(id, availability, ownerRole)),
   );
 }
 
@@ -143,7 +171,7 @@ function buildManifestFrom(
   ) {
     return unavailable("invalid_source");
   }
-  const permissions = buildPermissions(source.permissions, availability);
+  const permissions = buildPermissions(source.permissions, availability, source.ownerRole);
   if (permissions === null) {
     return unavailable("unknown_permission");
   }
