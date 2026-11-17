@@ -273,6 +273,8 @@ const worker = queue && runner && process.env.ANIMATES_WORKER !== "off"
         const upkeep = await Promise.allSettled([
           pool!.query("SELECT app.record_gateway_offline_events($1)", [GATEWAY_ONLINE_MS]),
           pool!.query("SELECT app.soft_delete_expired_turn_input_records($1)", [turnInputRetentionDays()]),
+          // A World over its daily model-use limit gets one warning for the day; it changes no work.
+          pool!.query("SELECT app.raise_spend_alarms()"),
         ]);
         for (const step of upkeep) {
           if (step.status === "rejected") console.error(`[worker] upkeep failed: ${String(step.reason)}`);

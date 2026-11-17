@@ -23,6 +23,14 @@ export type MemberWorld = Readonly<{
   personal: boolean;
 }>;
 
+/** The warning that a world used more model than its owner meant to allow in a day. Counts tokens, not money. */
+export type SpendAlarm = Readonly<{
+  day: string;
+  limitTokens: number;
+  usedTokens: number;
+  byActor: readonly Readonly<{ actorKind: string; mateId: string | null; name: string; tokens: number }>[];
+}>;
+
 export type MemberWorldView = WorldView & Readonly<{
   world: Readonly<{
     id: string;
@@ -35,6 +43,10 @@ export type MemberWorldView = WorldView & Readonly<{
     heartbeatMinutes: number | null;
     /** Most sequences one movement loop may use, 1 to 20. */
     moveBudget?: number;
+    /** Owners only: model use per day, in tokens, above which they are warned. Left out when no alarm is set. */
+    dailySpendAlarmTokens?: number;
+    /** Owners only: present when the world's model use passed that limit today. */
+    spendAlarm?: SpendAlarm;
     mode?: "setup" | "live";
     hours?: Readonly<{ from: string; to: string }> | null;
     /** The world's time zone; its hours are in it. */
@@ -248,6 +260,7 @@ export function OwnedWorld({ session, navigate, environmentId }: Readonly<{
 
       {shown === "channel" && (
         <>
+          <SpendAlarmNotice world={view.world} />
           <section aria-label="Channel">
             <Channel entries={view.smallWorld.channel}
               speak={view.world.canSpeak ? <SpeakBox environmentId={environmentId} onSpoken={setView} /> : undefined}
@@ -584,6 +597,29 @@ export function SpeakBox({ environmentId, onSpoken }: Readonly<{ environmentId: 
   );
 }
 
+/** The warning above the channel: for members who may edit the world's setup, and for no one else. */
+export function SpendAlarmNotice({ world }: Readonly<{ world: MemberWorldView["world"] }>) {
+  return world.canEdit && world.spendAlarm !== undefined ? <SpendWarning alarm={world.spendAlarm} /> : null;
+}
+
+/** Shown to the owner when the world passed its daily model-use limit. The world keeps running. */
+export function SpendWarning({ alarm }: Readonly<{ alarm: SpendAlarm }>) {
+  const tokens = (value: number) => value.toLocaleString("en-US");
+  return (
+    <aside className="form-error spend-warning" role="alert" aria-label="Daily spend alarm">
+      <strong>This world has used {tokens(alarm.usedTokens)} tokens of model today, over your limit of {tokens(alarm.limitTokens)}.</strong>
+      {alarm.byActor.length > 0 && (
+        <ul>
+          {alarm.byActor.map((actor) => (
+            <li key={`${actor.actorKind}:${actor.mateId ?? "director"}`}>{actor.name}: {tokens(actor.tokens)}</li>
+          ))}
+        </ul>
+      )}
+      <span className="muted">Nothing was stopped. Change the limit under Settings.</span>
+    </aside>
+  );
+}
+
 const HEARTBEATS: readonly Readonly<{ label: string; minutes: number | null }>[] = [
   { label: "Off", minutes: null },
   { label: "Every 15 minutes", minutes: 15 },
@@ -601,11 +637,13 @@ function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldView; ch
   const [from, setFrom] = useState(view.world.hours?.from ?? "08:00");
   const [to, setTo] = useState(view.world.hours?.to ?? "18:00");
   const [budget, setBudget] = useState(String(view.world.moveBudget ?? 10));
+  const [alarm, setAlarm] = useState(view.world.dailySpendAlarmTokens === undefined ? "" : String(view.world.dailySpendAlarmTokens));
   const [state, save] = useSave(change);
-  const draft = { scenario, heartbeatMinutes: minutes, mode, hours: limited ? { from, to } : null, moveBudget: Number(budget) };
+  const draft = { scenario, heartbeatMinutes: minutes, mode, hours: limited ? { from, to } : null, moveBudget: Number(budget),
+    dailySpendAlarmTokens: alarm.trim() === "" ? null : Number(alarm) };
   const saved = { scenario: view.world.scenario, heartbeatMinutes: view.world.heartbeatMinutes,
     mode: view.world.mode ?? "setup", hours: view.world.hours ? { from: view.world.hours.from, to: view.world.hours.to } : null,
-    moveBudget: view.world.moveBudget ?? 10 };
+    moveBudget: view.world.moveBudget ?? 10, dailySpendAlarmTokens: view.world.dailySpendAlarmTokens ?? null };
   const zone = view.world.timeZone;
   const yours = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return (
@@ -667,6 +705,13 @@ function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldView; ch
         onChange={(event) => setBudget(event.target.value)} />
       <p className="muted">
         The most short moves a Mate may make in one search before it has to stop and come home, from 1 to 20.
+      </p>
+      <label htmlFor="director-spend-alarm">Daily spend alarm (tokens)</label>
+      <input id="director-spend-alarm" type="number" min={1000} max={1000000000} step={1} value={alarm}
+        placeholder="Off" onChange={(event) => setAlarm(event.target.value)} />
+      <p className="muted">
+        You get a warning here when this world's model use in a day passes this many tokens, input and output together, from 1,000
+        to 1,000,000,000. Leave it empty for no alarm. It only warns: nothing is stopped, and the Mates keep talking.
       </p>
       <SaveButton state={state} dirty={JSON.stringify(draft) !== JSON.stringify(saved)}>Save director</SaveButton>
     </form>

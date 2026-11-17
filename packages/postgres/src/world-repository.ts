@@ -50,9 +50,13 @@ export type WorkspaceSnapshot = Readonly<{
     heartbeatMinutes: number | null;
     /** Most sequences one Movement_Loop may use (1 to 20); 10 until the owner chooses. */
     moveBudget: number;
+    /** Tokens of model use per local day above which the owner is warned; absent when no alarm is set. */
+    dailySpendAlarmTokens?: number;
     mode: WorldMode;
     hours: OperatingHours;
   }>;
+  /** The spend alarm for the World's current local day; only a member who may edit its setup can read it. */
+  spendAlarm?: Readonly<{ day: string; limitTokens: number; usedTokens: number; byActor: readonly Readonly<{ actorKind: string; mateId: string | null; name: string; tokens: number }>[] }> | null;
   /** The World's Channel, oldest first. */
   channel: readonly ChannelMessageRecord[];
   mates: readonly Readonly<{
@@ -209,8 +213,14 @@ export class PgWorldRepository implements WorldRepository {
           AND NOT EXISTS (SELECT 1 FROM app.character_turn AS t WHERE t.observation_id = o.id)
         ORDER BY o.received_at DESC, o.id DESC LIMIT ${TIMELINE_LIMIT}
       `, scope);
+    // Under the member's own row-level security: only a member who may edit the World's setup gets a row.
+    const spendAlarm = await this.client.query<Row>(`
+        SELECT to_char(day, 'YYYY-MM-DD') AS day, limit_tokens, used_tokens, by_actor
+        FROM app.spend_alarm
+        WHERE organization_id = $1 AND environment_id = $2 AND day = $3::date
+      `, [org, environmentId, localDay(String(environmentRow.time_zone ?? "UTC"))]);
     const channel = await new PgChannelRepository(this.client, this.context).recent(environmentId, CHANNEL_LIMIT);
-    const director = (environmentRow.director ?? {}) as { scenario?: unknown; heartbeatMinutes?: unknown; moveBudget?: unknown; mode?: unknown; hours?: unknown };
+    const director = (environmentRow.director ?? {}) as { scenario?: unknown; heartbeatMinutes?: unknown; moveBudget?: unknown; dailySpendAlarmTokens?: unknown; mode?: unknown; hours?: unknown };
     const timeline: TimelineRecord[] = [
       ...turns.rows.map((row): TimelineRecord => ({
         kind: "turn",
@@ -246,8 +256,13 @@ export class PgWorldRepository implements WorldRepository {
         scenario: typeof director.scenario === "string" ? director.scenario : "",
         heartbeatMinutes: Number.isInteger(director.heartbeatMinutes) ? Number(director.heartbeatMinutes) : null,
         moveBudget: Number.isInteger(director.moveBudget) && Number(director.moveBudget) >= 1 && Number(director.moveBudget) <= 20 ? Number(director.moveBudget) : 10,
+        ...(Number.isInteger(director.dailySpendAlarmTokens) ? { dailySpendAlarmTokens: Number(director.dailySpendAlarmTokens) } : {}),
         mode: worldMode(director.mode),
         hours: operatingHours(director.hours),
+      },
+      spendAlarm: spendAlarm.rows[0] === undefined ? null : {
+        day: String(spendAlarm.rows[0].day), limitTokens: Number(spendAlarm.rows[0].limit_tokens), usedTokens: Number(spendAlarm.rows[0].used_tokens),
+        byActor: Array.isArray(spendAlarm.rows[0].by_actor) ? spendAlarm.rows[0].by_actor as never : [],
       },
       channel,
       mates: mates.rows.map((row) => {
@@ -346,6 +361,15 @@ function speaksList(value: unknown): readonly Readonly<{ protocol: string; versi
 
 function objectOf<T>(value: unknown): Readonly<Record<string, T>> {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, T> : {};
+}
+
+/** Today's date, as YYYY-MM-DD, in a World's own time zone (UTC when the zone cannot be read). */
+function localDay(timeZone: string, at = new Date()): string {
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
+  } catch {
+    return at.toISOString().slice(0, 10);
+  }
 }
 
 function isoTime(value: unknown): string {

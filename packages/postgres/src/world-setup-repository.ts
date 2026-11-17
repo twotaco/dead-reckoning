@@ -11,7 +11,13 @@ export type WorldMode = "setup" | "live";
 /** When heartbeats run and a live World acts on its own, in its time zone; null is all day. */
 export type OperatingHours = Readonly<{ from: string; to: string }> | null;
 /** moveBudget is the most sequences one Movement_Loop may use (1 to 20); left out, the World keeps what it has. */
-export type DirectorSettings = Readonly<{ scenario: string; heartbeatMinutes: number | null; mode: WorldMode; hours: OperatingHours; moveBudget?: number }>;
+/**
+ * dailySpendAlarmTokens is the model use, in tokens, per local day above which the owner is warned (1,000 to 1,000,000,000);
+ * left out, the World keeps what it has, and null turns the alarm off.
+ */
+export type DirectorSettings = Readonly<{
+  scenario: string; heartbeatMinutes: number | null; mode: WorldMode; hours: OperatingHours; moveBudget?: number; dailySpendAlarmTokens?: number | null;
+}>;
 const CLOCK = /^([01][0-9]|2[0-3]):[0-5][0-9]$/u;
 
 export type WorldSetupErrorCode = "invalid_input" | "not_found" | "conflict" | "not_authorized";
@@ -471,8 +477,13 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
     if (input.moveBudget !== undefined && (!Number.isInteger(input.moveBudget) || input.moveBudget < 1 || input.moveBudget > 20)) {
       throw new WorldSetupError("invalid_input", "A movement loop may use 1 to 20 moves.");
     }
+    const alarm = input.dailySpendAlarmTokens;
+    if (alarm !== undefined && alarm !== null && (!Number.isInteger(alarm) || alarm < 1_000 || alarm > 1_000_000_000)) {
+      throw new WorldSetupError("invalid_input", "The daily spend alarm is a whole number of tokens, from 1,000 to 1,000,000,000.");
+    }
     const director: Record<string, unknown> = { scenario, mode: input.mode };
     if (input.moveBudget !== undefined) director.moveBudget = input.moveBudget;
+    if (alarm !== undefined && alarm !== null) director.dailySpendAlarmTokens = alarm;
     if (minutes !== null) director.heartbeatMinutes = minutes;
     if (hours !== null) director.hours = { from: hours.from, to: hours.to };
     const result = await this.#query(`
@@ -480,10 +491,12 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
       SET director = $3::jsonb || CASE WHEN director ? 'lastHeartbeatAt'
         THEN jsonb_build_object('lastHeartbeatAt', director->'lastHeartbeatAt') ELSE '{}'::jsonb END
         || CASE WHEN director ? 'moveBudget' AND NOT ($3::jsonb ? 'moveBudget')
-        THEN jsonb_build_object('moveBudget', director->'moveBudget') ELSE '{}'::jsonb END,
+        THEN jsonb_build_object('moveBudget', director->'moveBudget') ELSE '{}'::jsonb END
+        || CASE WHEN $4::boolean AND director ? 'dailySpendAlarmTokens' AND NOT ($3::jsonb ? 'dailySpendAlarmTokens')
+        THEN jsonb_build_object('dailySpendAlarmTokens', director->'dailySpendAlarmTokens') ELSE '{}'::jsonb END,
         updated_at = now()
       WHERE organization_id = $1 AND id = $2
-    `, [this.context.organizationId, environmentId, JSON.stringify(director)]);
+    `, [this.context.organizationId, environmentId, JSON.stringify(director), alarm === undefined]);
     if (result.rowCount !== 1) throw new WorldSetupError("not_found", "World not found.");
   }
 

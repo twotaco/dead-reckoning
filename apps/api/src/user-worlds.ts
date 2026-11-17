@@ -160,6 +160,10 @@ export type MemberWorldView = WorldView & Readonly<{
     hours: OperatingHours;
     /** The World's own time zone (IANA); its operating hours are in it. */
     timeZone: string;
+    /** Administrators only: the daily model-use limit, in tokens, when one is set. */
+    dailySpendAlarmTokens?: number;
+    /** Administrators only: present when the World's model use passed that limit today. Counts tokens, never a price. */
+    spendAlarm?: Readonly<{ day: string; limitTokens: number; usedTokens: number; byActor: readonly Readonly<{ actorKind: string; mateId: string | null; name: string; tokens: number }>[] }>;
   }>;
 }>;
 
@@ -277,6 +281,10 @@ export class UserWorldsService {
         mode: snapshot.environment.mode,
         hours: snapshot.environment.hours,
         timeZone: snapshot.environment.timeZone,
+        // The alarm and its limit are for members who may edit the World's setup; the database shows no one else the alarm either.
+        ...(membership.role === "administrator" && snapshot.environment.dailySpendAlarmTokens !== undefined
+          ? { dailySpendAlarmTokens: snapshot.environment.dailySpendAlarmTokens } : {}),
+        ...(membership.role === "administrator" && snapshot.spendAlarm != null ? { spendAlarm: snapshot.spendAlarm } : {}),
       },
     };
   }

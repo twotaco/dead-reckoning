@@ -496,6 +496,10 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
         mode: request.body?.mode === "live" ? "live" : "setup",
         hours: hoursField(request.body?.hours),
         ...(typeof request.body?.moveBudget === "number" ? { moveBudget: request.body.moveBudget } : {}),
+        // A number sets the alarm, null turns it off, left out keeps it; anything else is refused by the setup.
+        ...(request.body?.dailySpendAlarmTokens === null ? { dailySpendAlarmTokens: null }
+          : request.body?.dailySpendAlarmTokens === undefined ? {}
+            : { dailySpendAlarmTokens: typeof request.body.dailySpendAlarmTokens === "number" ? request.body.dailySpendAlarmTokens : Number.NaN }),
       }))),
   );
 

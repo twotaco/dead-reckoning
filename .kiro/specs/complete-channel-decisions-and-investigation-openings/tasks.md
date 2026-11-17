@@ -88,14 +88,14 @@ Tasks 1 and 2 stand alone. Task 4 wires them through Channel work, task 5 ends c
 - [x] 6. Checkpoint: build, lint, and test
   - Run `npm run build`, `npm run lint` and `npm test` with `POSTGRES_TEST_DATABASE_URL` forwarded, and report the counts, including that the database tests ran.
 
-- [ ] 7. Add the daily spend alarm
-  - [ ] 7.1 Add migration B
+- [x] 7. Add the daily spend alarm
+  - [x] 7.1 Add migration B
     - Add one new migration with the next free number at build time: table `app.spend_alarm` with its unique key, forced row-level security, `SELECT` grant only, and the one administrator-only `SELECT` policy, and function `app.raise_spend_alarms()`. Never edit an existing migration. Include a `-- Down Migration` section that drops the function and the table. Update `packages/postgres/MIGRATIONS.md` in the same commit and apply it only to the test database.
     - _Requirements: 8.1, 8.2, 8.5_
-  - [ ] 7.2 Add the setting, the upkeep and the warning
+  - [x] 7.2 Add the setting, the upkeep and the warning
     - Accept `dailySpendAlarmTokens` in `PUT /api/worlds/:environmentId/director` and `setDirector`, validated as in Requirement 8.6. Call `app.raise_spend_alarms()` from the worker's `idleTask` in `apps/api/src/server.ts`, in the existing upkeep list. Add `spendAlarm` to the world snapshot in `apps/api/src/user-worlds.ts`, and the setting field and the warning to `apps/mission-control/src/MakerPages.tsx`.
     - _Requirements: 8.1-8.6_
-  - [ ] 7.3 Write property test and tests
+  - [x] 7.3 Write property test and tests
     - **Property 11: A spend alarm is raised at most once a day, only over the limit, and changes no work**
     - Add database tests for `raise_spend_alarms()` and tenant isolation of `spend_alarm`, and tests in `apps/api/src/user-worlds.test.ts` and a component test for the warning (shown to an administrator, hidden from others).
     - **Validates: Requirements 8.2-8.6**
