@@ -23,8 +23,8 @@ The accepted transport and authorization decisions stay as they are: stateless `
     - _Requirements: 1.1, 1.4, 1.5, 1.6_
 
   - [ ] 1.3 Test the role rule
-    - With fake runners: an Observer owner is allowed the inspect operations and denied the draft operations; an Operator owner is denied the draft operations; a demotion between two requests changes the second; the manifest shows `owner_role` after the demotion.
-    - _Requirements: 2.1, 2.2, 2.4_
+    - With fake runners: an Observer owner is allowed the inspect operations and denied the draft operations; an Operator owner is denied the draft operations; a demotion between two requests changes the second; the manifest shows `owner_role` after the demotion; a connection without the permission that names the tool is rejected.
+    - _Requirements: 2.1, 2.2, 2.3, 2.4_
 
 - [ ] 2. Database
   - [ ] 2.1 Write the migration
@@ -46,7 +46,8 @@ The accepted transport and authorization decisions stay as they are: stateless `
     - Create `apps/api/src/mcp/setup-tools.ts` with the four tool definitions, argument checks that name the wrong argument, and a `SETUP_TOOL_OPERATION` map.
     - Add an optional `setup` object to `mcp-dispatch.ts` beside `reads`, list the tools in `tools/list` only when it is present, and route `tools/call` through the same runner. Wire it where `reads` is wired.
     - Put the untrusted-text sentence in every description that returns World or registry text.
-    - _Requirements: 2.5, 2.6, 9.1, 9.2, 8.8_
+    - Cap each text value a tool accepts or returns at the web app's length for that field, and read no World or registry text to choose a tool, a Review Request or the values applied.
+    - _Requirements: 2.5, 2.6, 8.8, 9.1–9.4_
 
   - [ ] 3.2 Implement `inspect_world_setup`
     - Call `app.agent_inspect_world()` under the `inspect_world_setup` operation and return the shape in design.md.
@@ -74,11 +75,12 @@ The accepted transport and authorization decisions stay as they are: stateless `
   - [ ] 4.3 Implement `draft_mate_onboarding`
     - Validate, check the device is in the World and free, build the values, and call the same function.
     - Accept no field that names an existing Mate.
-    - _Requirements: 6.1–6.6, 7.1–7.5, 7.8_
+    - Make the response say that the new Mate can be renamed or detached later, and offer no removal.
+    - _Requirements: 6.1–6.7, 7.1–7.5, 7.8_
 
   - [ ] 4.4 Test the draft tools
-    - Exactly one Review Request per call and no change to the World. Supersede marks the earlier one and bumps the revision. A request that names another connection's, another operation's or a decided request is refused. The eleventh open request is refused. A secret-looking extra field is refused. No Mate memory or Body changes.
-    - _Requirements: 5.1–5.6, 6.1–6.6, 7.3–7.5_
+    - Exactly one Review Request per call and no change to the World. Supersede marks the earlier one and bumps the revision. A request that names another connection's, another operation's or a decided request is refused. The eleventh open request is refused. A secret-looking extra field is refused. No Mate memory or Body changes. The `draft_mate_onboarding` response says a new Mate can be renamed or detached later and offers no removal. A draft from a revoked or expired connection is rejected, and stores no Review Request.
+    - _Requirements: 5.1–5.6, 6.1–6.7, 7.3–7.5, 11.6_
 
 - [ ] 5. Review and apply
   - [ ] 5.1 Add the review service and routes
