@@ -134,6 +134,8 @@ BEGIN
   END IF;
   -- Requires an agent_client, the operation, one World and an active connection.
   SELECT * INTO s FROM app.agent_read_scope('draft_device_setup', 'draft_mate_onboarding');
+  -- Lock the connection before counting, so two calls at nine open cannot both pass.
+  PERFORM 1 FROM app.agent_connection AS c WHERE c.id = s.connection_id FOR UPDATE;
 
   IF replaces_id IS NOT NULL THEN
     SELECT * INTO v_previous FROM app.review_request AS r

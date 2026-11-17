@@ -233,6 +233,28 @@ describePostgres("Review Requests and the setup tools' read functions", () => {
     await expect(submit(ids.connection1b, ids.org1, ids.world1b)).resolves.toMatchObject({ revision: 1 });
   });
 
+  it("leaves at most ten open when two submissions arrive together at nine", async () => {
+    await pool.query("DELETE FROM app.review_request WHERE connection_id = $1", [ids.connection1b]);
+    for (let index = 0; index < 9; index += 1) await submit(ids.connection1b, ids.org1, ids.world1b);
+    // The first call holds its transaction open while the second one starts.
+    const first = await pool.connect();
+    let second: Promise<unknown>;
+    try {
+      await first.query("BEGIN");
+      await agent(ids.connection1b, ids.org1, ids.world1b, "draft_device_setup")(first);
+      await first.query("SELECT * FROM app.submit_review_request('draft_device_setup', '[]', '{}', '{}', $1, NULL)", [DIGEST]);
+      second = submit(ids.connection1b, ids.org1, ids.world1b).then(() => "stored", (error: { code?: string }) => error.code);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await first.query("COMMIT");
+    } finally {
+      first.release();
+    }
+    expect(await second).toBe("53400");
+    const open = await pool.query(
+      "SELECT count(*)::int AS n FROM app.review_request WHERE connection_id = $1 AND status = 'awaiting_decision'", [ids.connection1b]);
+    expect(open.rows[0].n).toBe(10);
+  });
+
   it("lets a stored proposal change only by being decided, once", async () => {
     const stored = await submit(ids.connection2, ids.org2, ids.world2);
     for (const column of ["proposed_values = '{\"alias\":\"Other\"}'::jsonb", "current_values = '{\"a\":1}'::jsonb", "digest = repeat('b', 64)",

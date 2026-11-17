@@ -93,6 +93,10 @@ The accepted transport and authorization decisions stay as they are: stateless `
     - Approve with `evaluateApproval`, apply through `addDevice` or `createMate` under `tenant_admin`, and set `approved`, the deciding user and time, plus the Security Event, in one transaction. Roll back and return the setup message on failure. Decline sets `declined`. Repeat decisions return 409.
     - Read the connection state in the approval transaction. If it is revoked or expired, apply nothing and return 409 with `connection revoked` or `connection expired`. Return `connectionState` with each listed request.
     - Allow only an authenticated Administrator. Never accept an Agent Client credential on these routes.
+    - Notes from the group 2 review (no code in group 2):
+      - Add an insert policy on `app.agent_security_event` for the `review_request_decided` event, written while the Administrator is under `tenant_admin`. The existing policy allows only `agent_connection_manage`.
+      - The review list needs the connection state (Requirement 11). Check that an Administrator can read `app.agent_connection` under the operation the review routes use. If not, add a small read function.
+      - At approval, recompute the digest from the stored values and compare it with the stored digest. The database only checks that a digest has 64 hex characters.
     - _Requirements: 8.2–8.7, 8.9, 8.10, 11.1–11.3, 11.5–11.7_
 
   - [ ] 5.2 Add the review panel
