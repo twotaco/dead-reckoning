@@ -1,5 +1,8 @@
 import {
+  continuityForSave,
   evaluateTrigger,
+  isRetired,
+  upgradeContinuity,
   proposeBoundedMovement,
   type CapabilityDeclaration,
   type ChannelLine,
@@ -44,9 +47,6 @@ export const WRAP_UP_DELAY_MS = 45_000;
 const WRAP_UP_MIN_LINES = 3;
 /** A Heartbeat lets a conversation this recent carry on rather than starting another. */
 const CONVERSATION_QUIET_MS = 120_000;
-/** Memories a Mate keeps; older ones fade. */
-const MEMORIES_KEPT = 30;
-
 /** Reads a private still so a Mate can look at what its own device captured. */
 export interface StillReader {
   read(objectKey: string): Promise<Uint8Array | null>;
@@ -575,9 +575,10 @@ async function wrapUpLater(repositories: TenantRepositories, job: ClaimedWork, d
 }
 
 /** What a Mate believes, wants, feels about the others, and remembers, from its stored continuity. */
-export function innerLife(continuity: Readonly<Record<string, unknown>>, crew: readonly ChannelMate[]): InnerLife {
+export function innerLife(stored: Readonly<Record<string, unknown>>, crew: readonly ChannelMate[]): InnerLife {
+  const continuity = upgradeContinuity(stored);
   const records = (key: string) => (Array.isArray(continuity[key]) ? continuity[key] as unknown[] : [])
-    .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null);
+    .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null && !isRetired(item));
   const names = new Map(crew.map((mate) => [mate.id, mate.name]));
   return {
     beliefs: records("beliefs").flatMap((belief) => typeof belief.summary === "string" && belief.disposition !== "rejected"
@@ -604,11 +605,12 @@ export function innerLife(continuity: Readonly<Record<string, unknown>>, crew: r
  * Beliefs cite the Observations the exchange was about.
  */
 export function grownContinuity(
-  continuity: Readonly<Record<string, unknown>>,
+  stored: Readonly<Record<string, unknown>>,
   reflection: Reflection,
   crew: readonly ChannelMate[],
   context: Readonly<{ organizationId: string; environmentId: string; cited: readonly string[]; at: string }>,
 ): Record<string, unknown> {
+  const continuity = upgradeContinuity(stored);
   const earlier = (key: string) => (Array.isArray(continuity[key]) ? continuity[key] as Record<string, unknown>[] : []);
   const idFor = (key: string, match: (item: Record<string, unknown>) => boolean) => {
     const found = earlier(key).find(match);
@@ -618,7 +620,7 @@ export function grownContinuity(
   const ids = new Map(crew.map((mate) => [mate.name, mate.id]));
   const day = context.at.slice(0, 10);
   const memories = earlier("memories");
-  return {
+  return continuityForSave({
     ...continuity,
     beliefs: reflection.beliefs.map((belief) => ({
       id: idFor("beliefs", (item) => item.summary === belief.summary),
@@ -644,8 +646,8 @@ export function grownContinuity(
       title: reflection.memory.slice(0, 80),
       recollection: [{ text: reflection.memory, label: "character_interpretation", citations }],
       createdAt: context.at,
-    }].slice(-MEMORIES_KEPT),
-  };
+    }],
+  }, new Date(context.at));
 }
 
 /** What the Mate was shown, in order: the running summary, observations, memories and messages, without Sensitive Configuration or binary data. */
