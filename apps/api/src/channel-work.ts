@@ -716,10 +716,18 @@ function crewMember(mate: ChannelMate, actions: readonly DeviceActionSummary[] =
     identitySummary: typeof mate.profile.identitySummary === "string" ? mate.profile.identitySummary : "",
     body: mate.body?.alias ?? null,
     senses: capabilities.filter((capability) => (capability.kind === "read" || capability.kind === "query"))
-      .map((capability) => ({ what: capability.summary, working: capability.status === "available" })),
+      .map((capability) => ({
+        what: capability.summary, working: capability.status === "available",
+        ...(/frame-observation$/u.test(capability.name) ? { takesPictures: true } : {}),
+        ...(isFacing(capability.facing) ? { facing: capability.facing } : {}),
+      })),
     actions: capabilities.filter((capability) => capability.kind === "physical_action")
       .map((capability) => ({ what: capability.summary, working: capability.status === "available", id: capability.name })),
   };
+}
+
+function isFacing(value: unknown): value is NonNullable<CrewMember["senses"][number]["facing"]> {
+  return typeof value === "string" && ["forward", "rear", "left", "right", "up", "down"].includes(value);
 }
 
 function observationSummary(observation: ChannelObservation): string {

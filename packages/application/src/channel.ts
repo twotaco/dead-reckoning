@@ -91,8 +91,10 @@ export type Ability = Readonly<{
   working: boolean;
   /** For its own actions: the id it proposes them by. */
   id?: string;
-  /** For a sense that takes pictures: which way it points relative to the Body's front. */
+  /** For a sense that takes pictures: which way it points relative to the Body's front, when its configuration says. */
   facing?: ImageSenseFacing;
+  /** A sense that takes pictures (an Image_Sense). */
+  takesPictures?: boolean;
 }>;
 
 export type CrewMember = Readonly<{
@@ -418,7 +420,7 @@ function directorAsk(raw: unknown, mateId: string, input: DirectorInput, rescued
   const mate = input.crew.find((member) => member.id === mateId);
   const capable = kind === "move"
     ? mate?.actions.some((action) => action.id === BOUNDED_MOVEMENT_CAPABILITY && action.working) === true
-    : mate?.senses.some((sense) => sense.facing !== undefined && sense.working) === true;
+    : mate?.senses.some((sense) => (sense.takesPictures === true || sense.facing !== undefined) && sense.working) === true;
   const given = new Set([...input.recent.map((line) => line.id), ...(input.readings ?? []).flatMap((reading) => (reading.id ? [reading.id] : []))]);
   const grounds = [...new Set((Array.isArray(raw.grounds) ? raw.grounds : []).filter((id): id is string => typeof id === "string" && given.has(id)))];
   const question = typeof raw.question === "string" ? raw.question.trim().slice(0, 300) : "";

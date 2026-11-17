@@ -45,6 +45,14 @@ describe("what a board sends", () => {
     expect(reading("Battery 100%.").signature).toBe(reading("Battery 82%.").signature);
   });
 
+  it("keeps a camera's facing from the board's configuration, only for a camera, without asking the owner again", () => {
+    const camera = (facing: unknown, via = "camera") => parseInventory({ parts: [{ via, model: "raspberry-pi-camera", description: "Camera ov5647", facing }] });
+    expect(camera("rear").parts[0]).toMatchObject({ facing: "rear" });
+    expect(camera("sideways").parts[0]).not.toHaveProperty("facing");
+    expect(camera("rear", "usb").parts[0]).not.toHaveProperty("facing");
+    expect(camera("rear").signature).toBe(camera("forward").signature);
+  });
+
   it("lets an Observation carry up to four of the board's stills", () => {
     const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`;
     const parsed = parseControllerObservation({ ...observation, mediaIds: [id(1), id(1), "nope", id(2), id(3), id(4), id(5)] });

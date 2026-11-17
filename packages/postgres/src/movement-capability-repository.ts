@@ -190,6 +190,10 @@ export class PgMovementCapabilityRepository implements MovementCapabilityReposit
       report.compatibleReturnCapabilityId, report.readiness, JSON.stringify(report.status),
       report.validation === null ? null : JSON.stringify(report.validation),
     ]);
+    // The Body is returning or back: Safe Return Home ended its session, so its Movement_Loop is over.
+    const execution = report.status.execution;
+    const returnState = typeof execution === "object" && execution !== null ? (execution as { returnState?: unknown }).returnState : null;
+    if (typeof returnState === "string") await this.#call("SELECT app.close_returned_movement_loop($1)", [returnState]);
   }
 
   async proposalInputs(environmentId: string, mateId: string): Promise<MovementProposalInputs | null> {

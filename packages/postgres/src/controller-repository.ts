@@ -17,6 +17,8 @@ export type InventoryPart = Readonly<{
   /** How it is reached: board, camera, usb, i2c, one-wire, serial, gpio, or wifi (on the same network as the board). */
   via: string;
   checks: readonly InventoryCheck[];
+  /** For a camera: which way it points relative to the Body's front, from the board's configuration. */
+  facing?: "forward" | "rear" | "left" | "right" | "up" | "down";
 }>;
 
 export type DeviceInventory = Readonly<{

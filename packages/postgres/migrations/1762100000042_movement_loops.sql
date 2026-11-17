@@ -46,7 +46,7 @@ CREATE TABLE app.movement_loop (
   approval text NOT NULL CHECK (approval IN ('loop_request', 'live_world', 'per_sequence')),
   CHECK ((ended_at IS NULL) = (end_reason IS NULL)),
   CHECK (end_reason IS NULL OR end_reason IN
-    ('ended_by_mate', 'budget', 'stopped', 'look_failed', 'not_completed', 'idle_timeout', 'stale')),
+    ('ended_by_mate', 'budget', 'stopped', 'look_failed', 'not_completed', 'idle_timeout', 'stale', 'returned')),
   CHECK (approval <> 'loop_request' OR loop_request_message_id IS NOT NULL),
   FOREIGN KEY (organization_id, environment_id) REFERENCES app.environment (organization_id, id) ON DELETE CASCADE,
   FOREIGN KEY (organization_id, mate_id) REFERENCES app.mate (organization_id, id) ON DELETE CASCADE,
@@ -400,6 +400,33 @@ BEGIN
 END;
 $$;
 
+-- A board's movement status says its Body is returning or back: Safe Return Home ended the
+-- session (Idle_Timeout, battery, restart, a failed look), so the Body's open loop is over.
+-- Only the board, for its own Body. Returns whether a loop was open.
+CREATE FUNCTION app.close_returned_movement_loop(return_state text)
+RETURNS boolean
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog, app
+AS $$
+DECLARE
+  device_id uuid := app.current_controller_provider();
+BEGIN
+  IF device_id IS NULL OR NOT app.operation_is('controller_report') THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'only a device''s board reports its movement';
+  END IF;
+  IF return_state IS NULL OR return_state NOT IN ('return_in_progress', 'returned', 'alerted') THEN
+    RETURN false;
+  END IF;
+  UPDATE app.movement_loop SET ended_at = now(), end_reason = 'returned'
+  WHERE provider_id = device_id AND ended_at IS NULL
+    -- A sequence still waiting or running keeps the loop; it ends with that sequence's own result.
+    AND NOT EXISTS (SELECT 1 FROM app.action_record AS a WHERE a.movement_loop_id = movement_loop.id AND a.finished_at IS NULL);
+  RETURN FOUND;
+END;
+$$;
+
 -- The Look_Again that followed a sequence, linked to its Action_Record once it arrives.
 CREATE FUNCTION app.record_look_again(target_action_id uuid, target_observation_id uuid)
 RETURNS void
@@ -436,6 +463,8 @@ BEGIN
 END;
 $$;
 
+REVOKE ALL ON FUNCTION app.close_returned_movement_loop(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app.close_returned_movement_loop(text) TO dead_reckoning_runtime;
 REVOKE ALL ON FUNCTION app.append_case_history(uuid, jsonb, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.append_case_history(uuid, jsonb, uuid) TO dead_reckoning_runtime;
 REVOKE ALL ON FUNCTION app.move_budget(jsonb) FROM PUBLIC;
@@ -453,6 +482,7 @@ GRANT EXECUTE ON FUNCTION app.record_look_again(uuid, uuid) TO dead_reckoning_ru
 
 DROP FUNCTION app.record_look_again(uuid, uuid);
 DROP FUNCTION app.append_case_history(uuid, jsonb, uuid);
+DROP FUNCTION app.close_returned_movement_loop(text);
 DROP FUNCTION app.stop_movement_loop(uuid, uuid, uuid);
 DROP FUNCTION app.end_movement_loop(uuid, uuid, text);
 

@@ -1,0 +1,182 @@
+"""
+Movement loops on the board (Mates Choose to Move, task 5).
+
+A Moving_Mate searches by looking, moving, and looking again. This module sits
+between a claimed movement action and Bounded Movement's executor:
+
+- a Continuation_Sequence runs only when Safe Return Home's session is still
+  waiting away from Home after exactly the sequence it continues; otherwise it
+  is reported stale and nothing moves (Requirements 5.4, 5.5);
+- every sequence is followed by exactly one Look_Again: a still from the
+  Body's camera, taken after the final Stop_Effect and before any return
+  propulsion, sent with the measured result after the action's result
+  (Requirements 4.1 to 4.3);
+- a failed look, a look that cannot be delivered, a used-up budget, or a
+  sequence that did not complete ends the loop, and Safe Return Home returns
+  the Body (Requirements 4.7, 5.6);
+- an ``end-movement-loop`` action ends the loop with no movement.
+
+Safe Return Home decides whether its session waits; this only says whether
+the loop continues. Standard library only, Python 3.7 compatible.
+"""
+from __future__ import annotations
+
+import copy
+from typing import Any, Callable, Dict, Optional, Tuple
+
+import return_home
+
+LOOK_AGAIN = "local.telemetry.look-again"
+END_LOOP_ACTION = "end-movement-loop"
+
+# Bounded Movement's terminal reasons, as the Look_Again names them.
+TERMINAL = {
+    "complete": "completed",
+    "guard_stop": "guard_failure",
+    "hard_limit": "hard_limit",
+    "failure": "execution_failure",
+}
+
+# execute(continues_action_id, loop, look_hook) -> the Sequence_Execution_Result
+Execute = Callable[[Optional[str], str, Callable[[Dict[str, Any]], bool]], Dict[str, Any]]
+# finish(sent, outcome, result) reports the action's result to Animates, with its factual summary.
+Finish = Callable[[str, str, Dict[str, Any]], None]
+# deliver(observation_type, fact, jpeg) -> True once Animates has the Observation.
+Deliver = Callable[[str, Dict[str, Any], Optional[bytes]], bool]
+
+
+def loop_of(command: Any) -> Dict[str, Any]:
+    """The loop details the cloud put on a movement command; empty for a movement outside a loop."""
+    loop = command.get("loop") if isinstance(command, dict) else None
+    return loop if isinstance(loop, dict) else {}
+
+
+def measured_totals(result: Dict[str, Any]) -> Tuple[float, float]:
+    """The sequence's measured distance and turn, summed over its steps, as magnitudes."""
+    distance = turn = 0.0
+    for step in result.get("stepMeasurements") or []:
+        try:
+            distance += abs(float(step["linearDistance"]["value"]))
+            turn += abs(float(step["turn"]["value"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return round(distance, 1), round(turn, 1)
+
+
+def look_again_fact(action_id: str, terminal: str, result: Dict[str, Any], facing: Optional[str],
+                    picture: bool, look_failed: bool) -> Dict[str, Any]:
+    """The Look_Again's facts: how the sequence ended and what was measured. What the picture shows is the Mate's to say."""
+    distance, turn = measured_totals(result)
+    ending = {
+        "completed": "finished every step",
+        "guard_failure": "a sensor check stopped it",
+        "hard_limit": "it reached the hard time limit",
+        "execution_failure": "it stopped after a failure",
+        "stale": "it did not run: the Body was no longer where the move was planned from",
+    }.get(terminal, terminal)
+    looked = "" if picture else (" The picture after it could not be taken." if look_failed else " No picture was taken.")
+    fact = {
+        "capability": LOOK_AGAIN,
+        "askedFor": action_id,
+        "terminalReason": terminal,
+        "measured": {"linearDistance": {"value": distance, "unit": "millimetres"},
+                     "turn": {"value": turn, "unit": "degrees"}},
+        "summary": ("Moved %s mm and turned %s degrees; %s.%s" % (distance, turn, ending, looked))[:300],
+    }
+    if facing is not None:
+        fact["facing"] = facing
+    if look_failed:
+        fact["lookFailed"] = True
+    return fact
+
+
+class MovementLoop(object):
+    """
+    Parameters
+    ----------
+    supervisor:
+        Safe Return Home's ReturnSupervisor for this Body.
+    take_still:
+        Takes one JPEG from the Body's camera, or returns None. None when the Body has no camera.
+    deliver:
+        Sends one Observation straight to Animates (never a droppable queue).
+    facing:
+        The camera's facing from the Body's configuration, if known.
+    """
+
+    def __init__(self, supervisor: Any, take_still: Optional[Callable[[], Optional[bytes]]], deliver: Deliver,
+                 facing: Optional[str] = None) -> None:
+        self._supervisor = supervisor
+        self._take_still = take_still
+        self._deliver = deliver
+        self._facing = facing
+
+    def run_sequence(self, action_id: str, command: Dict[str, Any], execute: Execute, finish: Finish) -> Dict[str, Any]:
+        """Stale check, the sequence through Bounded Movement, then its one Look_Again. Returns the factual result."""
+        loop = loop_of(command)
+        continues = loop.get("continuesActionId")
+        if isinstance(continues, str) and continues:
+            stale = self.stale_reason(continues)
+            if stale is not None:
+                result = {"terminalReason": "stale", "movementSessionId": None, "requestedEffects": [],
+                          "stepMeasurements": [], "failures": [stale]}
+                finish("not_sent", "failed", result)
+                # The Mate hears it as a Look_Again, so the loop ends in the Channel too. No picture: nothing moved.
+                self._deliver(LOOK_AGAIN, look_again_fact(action_id, "stale", result, self._facing, False, False), None)
+                return result
+        else:
+            continues = None
+        # The last sequence the budget allows ends the loop: there is no next one to wait for.
+        sequence, budget = loop.get("sequence"), loop.get("budget")
+        last = isinstance(sequence, int) and isinstance(budget, int) and sequence >= budget
+        intent = return_home.LOOP_END if (not loop or last) else return_home.LOOP_CONTINUE
+        looked = {}  # type: Dict[str, Any]
+
+        def look(result: Dict[str, Any]) -> bool:
+            # After the final Stop_Effect, before movement_ended: no return propulsion can come before it.
+            looked["result"] = copy.deepcopy(result)
+            if self._take_still is None:
+                looked["jpeg"] = None
+                return True
+            try:
+                looked["jpeg"] = self._take_still()
+            except Exception:  # noqa: BLE001 - a camera failure is a failed look
+                looked["jpeg"] = None
+            looked["failed"] = looked["jpeg"] is None
+            return not looked["failed"]
+
+        result = execute(continues, intent, look)
+        moved = any(effect.get("effect") == "propulsion" for effect in result.get("requestedEffects") or []
+                    if isinstance(effect, dict))
+        # A movement is never claimed successful: what it found is for the Look_Again and the Mate.
+        finish("sent" if moved else "not_sent", "inconclusive" if moved else "failed", result)
+        terminal = TERMINAL.get(str(result.get("terminalReason")), "execution_failure")
+        if str(result.get("terminalReason", "")).startswith("admission refused: " + return_home.STALE_CONTINUATION):
+            terminal = "stale"
+        if "result" not in looked:
+            # The executor ended without running the hook (nothing was admitted): look now, nothing is moving.
+            look(result)
+        fact = look_again_fact(action_id, terminal, result, self._facing, looked.get("jpeg") is not None,
+                               looked.get("failed") is True)
+        delivered = False
+        try:
+            delivered = self._deliver(LOOK_AGAIN, fact, looked.get("jpeg")) is True
+        except Exception:  # noqa: BLE001 - an undelivered look is reported by ending the loop
+            delivered = False
+        if not delivered:
+            return_home.end_waiting(self._supervisor, "look_again_undelivered")
+        return result
+
+    def stale_reason(self, continues: str) -> Optional[str]:
+        """Why a continuation must not move, or None when its session is waiting after exactly that sequence."""
+        waiting = return_home.waiting_session(self._supervisor)
+        if waiting is None:
+            return "%s: no Movement Session is waiting away from Home" % return_home.STALE_CONTINUATION
+        if waiting[1] != continues:
+            return "%s: the waiting Movement Session followed another sequence" % return_home.STALE_CONTINUATION
+        return None
+
+    def end_loop(self) -> bool:
+        """An end-movement-loop action: no movement, and Safe Return Home takes the Body home. False when nothing waited."""
+        return return_home.end_waiting(self._supervisor, "loop_ended")
+

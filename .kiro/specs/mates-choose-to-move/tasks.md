@@ -2,7 +2,7 @@
 
 ## Overview
 
-Tasks 1 to 4 can ship before the Safe Return Home and Bounded Movement changes listed in the requirements introduction. Until then, every Movement_Loop is one sequence long. Task 5 needs those changes and Bounded Movement's executor.
+Tasks 1 to 4 do not depend on the Safe Return Home and Bounded Movement changes listed in the requirements introduction. Task 5.0 builds those changes in this story (owner decision, 2026-11-17; Requirement 9), and the rest of task 5 builds on them.
 
 ## Tasks
 
@@ -52,18 +52,24 @@ Tasks 1 to 4 can ship before the Safe Return Home and Bounded Movement changes l
 - [x] 4. Checkpoint: build, lint, and test
   - Run `npm run build`, `npm run lint` and `npm test`, and report the counts, including whether the database tests ran.
 
-- [ ] 5. Run loops on the device
-  - [ ] 5.1 Add `packages/device-agent/movement_loop.py`
+- [x] 5. Run loops on the device
+  - [x] 5.0 Let a Movement_Session wait between the sequences of a loop
+    - In `ReturnSupervisor`, `movement_ended` takes `loop` ("continue" or "end"). Only a sequence that completed every step with its completion saved and "continue" waits away from Home; everything else returns as before. While waiting, no movement effect is allowed, and the Idle_Timeout, battery polling and restart recovery apply unchanged.
+    - `admit` with `continuesActionId` joins the waiting session for the same Body after a fresh battery check, creates no session, and numbers its Step_Completions on from the loop's earlier ones. Anything else is refused as stale.
+    - In `BoundedSequenceExecutor.execute`, pass the continuation, the loop intent and the Look_Again hook through, using only the six supervisor operations.
+    - Keep every existing Safe Return Home and Bounded Movement test unchanged.
+    - _Requirements: 9.1-9.7_
+  - [x] 5.1 Add `packages/device-agent/movement_loop.py`
     - Check for stale continuations before `ReturnSupervisor.admit`, pass continue or end to `movement_ended`, take one Look_Again after every sequence, and handle `endLoop` with no movement.
     - Keep production code standard-library-only and Python 3.7-compatible, with the file's existing deferred annotations.
     - _Requirements: 4.1-4.3, 4.7, 5.4-5.7_
-  - [ ]* 5.2 Write property test for stale continuations
+  - [x]* 5.2 Write property test for stale continuations
     - **Property 5: A stale continuation never moves**
     - **Validates: Requirements 5.4, 5.5**
-  - [ ]* 5.3 Write property test for Look_Agains
+  - [x]* 5.3 Write property test for Look_Agains
     - **Property 6: Every sequence in a loop is followed by exactly one Look_Again**
     - **Validates: Requirements 4.1, 4.2, 4.3, 4.7, 5.6**
-  - [ ] 5.4 Record the camera's facing in the Body configuration
+  - [x] 5.4 Record the camera's facing in the Body configuration
     - Report each camera's `facing` from the device's configuration in its inventory, and carry it to the Mate's `Ability`.
     - _Requirements: 1.4_
 
@@ -83,6 +89,7 @@ Tasks 1 to 4 can ship before the Safe Return Home and Bounded Movement changes l
 
 - [x] 9. Record the replaced requirements
   - Add the row for Dead Reckoning requirement 6.15 to the frozen spec's "Replaced requirements" table, naming this story and the date, beside the row for 6.16.
+  - Add rows for Safe Return Home requirements 2.3 and 3.1 and Bounded Movement from Mates requirements 5.1 and 5.4 to "Replaced requirements" tables in those specs, naming Requirement 9 of this story.
   - _Requirements: 6.1-6.5_
 
 - [ ] 10. Final checkpoint: supervised Roomba check
@@ -96,4 +103,4 @@ Tasks 1 to 4 can ship before the Safe Return Home and Bounded Movement changes l
 ## Notes
 
 - Tasks marked with `*` are optional and can be skipped for a faster first version.
-- Task 5 depends on the Safe Return Home and Bounded Movement changes listed in the requirements introduction. Tasks 1 to 4 do not.
+- Task 5 builds the Safe Return Home and Bounded Movement changes listed in the requirements introduction (5.0) before the loop itself. Tasks 1 to 4 do not need them.

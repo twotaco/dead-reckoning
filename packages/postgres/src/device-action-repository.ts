@@ -82,7 +82,7 @@ export type MovementLoopSummary = Readonly<{
   budget: number;
   startedAt: string;
   endedAt: string | null;
-  endReason: "ended_by_mate" | "budget" | "stopped" | "look_failed" | "not_completed" | "idle_timeout" | "stale" | null;
+  endReason: "ended_by_mate" | "budget" | "stopped" | "look_failed" | "not_completed" | "idle_timeout" | "stale" | "returned" | null;
   lastLook: Readonly<{ summary: string; at: string; mediaId: string | null }> | null;
 }>;
 

@@ -15,15 +15,17 @@ This story builds on two stories in Devices and Bodies and does not redefine the
 
 It also builds on the Channel, Director, Heartbeat, Investigation, and Case_History requirements in the frozen Dead Reckoning spec (Requirements 3, 5, and 6) and on the Scene Evals story in this epic.
 
-### Depends on a change to Safe Return Home and Bounded Movement
+Replaces Safe Return Home requirements 2.3 and 3.1 and Bounded Movement from Mates requirements 5.1 and 5.4. Requirement 9 below restates each of them in full.
 
-As written, Safe Return Home Requirement 3.1 and Bounded Movement Requirement 5.1 start return as soon as any sequence ends. A Movement_Loop needs the Body to wait where it stopped while its Mate looks, and then to move again from there. This story therefore needs three changes in those stories before it can be built:
+### A change to Safe Return Home and Bounded Movement
+
+As first written, Safe Return Home Requirement 3.1 and Bounded Movement Requirement 5.1 start return as soon as any sequence ends. A Movement_Loop needs the Body to wait where it stopped while its Mate looks, and then to move again from there. This story makes three changes in those stories, built here (task 5.0) and stated in Requirement 9:
 
 1. When a sequence ends with every step completed and its Mate's Movement_Loop still open, the Movement_Session waits away from Home under the Idle_Timeout instead of entering Return_In_Progress. Failure, a guard stop, the hard time limit, a low battery, and Idle_Timeout expiry still start return as they do now.
 2. A Continuation_Sequence for the same Body is admitted into the waiting Movement_Session after a fresh battery check, and it does not create a second session. Its Step_Completions append to the same ordered route, so return retraces the whole loop.
 3. `ReturnSupervisor.movement_ended` states whether the Movement_Loop continues or ends.
 
-These changes belong in those stories' own specs, not here. Requirement 5 below states only what this story needs from them.
+The owner decided on 2026-11-17 that these changes are built in this story, not in those stories' own specs. Their "Replaced requirements" tables point here.
 
 ## Glossary
 
@@ -145,6 +147,22 @@ This requirement replaces frozen Dead Reckoning Requirements 6.15 and 6.16.
 1. THE Scene_Eval SHALL include at least one Scene_Fixture with a Moving_Mate whose Movement_Loop is driven by seeded Look_Agains.
 2. THE Scene_Eval SHALL count move proposals whose Move_Grounds cite nothing the Mate was given, proposals refused for the Move_Budget, and Look_Agains the Moving_Mate ignored.
 3. THE Judge SHALL score whether each move followed from what the Mate had seen and the Active_Question.
+
+### Requirement 9: Wait Away From Home Between the Sequences of a Loop
+
+**User Story:** As an owner, I want my Body to wait where it stopped while its Mate looks, and to come home on every other ending exactly as before, so that a search can continue without ever stranding the Body.
+
+This requirement replaces Safe Return Home Requirements 2.3 and 3.1 and Bounded Movement from Mates Requirements 5.1 and 5.4, and restates each in full.
+
+#### Acceptance Criteria
+
+1. WHEN Agent_Initiated_Movement passes admission, THE Safe_Return_Home_System SHALL durably create and own exactly one Movement_Session for that movement before requesting the first Propulsive_Movement_Effect and designate that Movement_Session as the sole session referenced by every sibling capability, except that a Continuation_Sequence admitted under criterion 4 joins the waiting Movement_Session of its Movement_Loop and creates no session. (Replaces Safe Return Home 2.3.)
+2. WHEN Agent_Initiated_Movement completes, fails, or reaches the existing hard time limit, THE Local_Device_Agent SHALL durably transition the Movement_Session to Return_In_Progress, except that when a sequence completed every step, its last Step_Completion is durably saved, and its Movement_Loop continues, THE Local_Device_Agent SHALL durably save a waiting transition and keep the Movement_Session away from Home, waiting for the loop's next sequence. (Replaces Safe Return Home 3.1.)
+3. WHILE a Movement_Session waits away from Home, THE Local_Device_Agent SHALL permit no Propulsive_Movement_Effect until a Continuation_Sequence is admitted, and SHALL apply every Safe Return Home rule to it: Idle_Timeout expiry, a battery reading that is unavailable, invalid, or below the floor, and restart recovery each start return exactly as for a moving session.
+4. WHEN a Continuation_Sequence for the same Body names the sequence after which its Movement_Session waits, THE Safe_Return_Home_System SHALL admit it into that Movement_Session only after a fresh Battery_Reading passes, and its Step_Completions SHALL append to the same ordered route, so that return retraces every sequence of the loop. IF the fresh Battery_Reading fails, THEN THE Safe_Return_Home_System SHALL stop, durably save the causal reading, and start return.
+5. IF a Continuation_Sequence names another sequence, or no Movement_Session is waiting away from Home for the Body, THEN THE Safe_Return_Home_System SHALL refuse it as stale and request no Propulsive_Movement_Effect.
+6. WHEN an Ordered_Bounded_Sequence first becomes a Terminal_Sequence, THE Bounded_Movement_System SHALL call `ReturnSupervisor.movement_ended` exactly once for the existing Movement_Session, stating whether its Movement_Loop continues or ends. (Replaces Bounded Movement 5.1.)
+7. WHEN `ReturnSupervisor.movement_ended` processes a Terminal_Sequence, THE ReturnSupervisor SHALL durably save the final Movement_Session transition before return processing requests a Propulsive_Movement_Effect. Only a sequence that completed every step with its loop continuing waits; any other terminal reason, and any loop value other than continue, ends the loop and starts return. (Replaces Bounded Movement 5.4.)
 
 ## Initial Acceptance Proof
 

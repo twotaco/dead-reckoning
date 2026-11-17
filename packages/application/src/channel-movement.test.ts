@@ -18,7 +18,7 @@ const sequence = { steps: [{ kind: "turn", direction: "left", headingChange: { v
 const moulder: CrewMember = { id: "moulder", name: "Moulder", identitySummary: "Suspicious.", body: "Roomba", senses: [], actions: [move] };
 const deepFocus: CrewMember = {
   id: "deep-focus", name: "Deep Focus", identitySummary: "Terse.", body: "Deck cam",
-  senses: [{ what: "Pictures of the deck", working: true, facing: "forward" }], actions: [],
+  senses: [{ what: "Pictures of the deck", working: true, takesPictures: true }], actions: [],
 };
 const scullery: CrewMember = { id: "scullery", name: "Scullery", identitySummary: "Fussy.", body: null, senses: [], actions: [] };
 

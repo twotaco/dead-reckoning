@@ -377,6 +377,39 @@ describeDatabase("PostgreSQL movement loops (Mates choose to move, group 2)", ()
     await reset();
   });
 
+  it("ends the open loop when the board reports its Body returning or back, and only then", async () => {
+    await reset();
+    await live();
+    const report = (returnState: string) => pool.connect().then(async (client) => {
+      try {
+        await client.query("BEGIN");
+        await client.query("SET LOCAL ROLE dead_reckoning_runtime");
+        await client.query(`SELECT set_config('app.principal_id', $1, true), set_config('app.principal_type', 'environment_gateway', true),
+          set_config('app.organization_id', $2, true), set_config('app.environment_ids', $3, true), set_config('app.operation', 'controller_report', true)`,
+        [board, seed.organization, JSON.stringify([seed.environment])]);
+        const result = await client.query<{ closed: boolean }>("SELECT app.close_returned_movement_loop($1) AS closed", [returnState]);
+        await client.query("COMMIT");
+        return result.rows[0]!.closed;
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => undefined);
+        throw error;
+      } finally {
+        client.release();
+      }
+    });
+    const first = await propose();
+    // A sequence still waiting or running keeps its loop.
+    expect(await report("returned")).toBe(false);
+    await run(first);
+    expect(await report("moving")).toBe(false);
+    expect(await openLoops()).toHaveLength(1);
+    expect(await report("returned")).toBe(true);
+    expect(await row(first)).toMatchObject({ loop_ended: true, end_reason: "returned" });
+    // The next move starts a new loop, from Home.
+    expect(await row(await propose())).toMatchObject({ used: 1, continues_action_id: null });
+    await reset();
+  });
+
   it("Feature: mates-choose-to-move, Property 3: A loop never exceeds its budget or overlaps another", async () => {
     const operation = fc.constantFrom("propose", "complete", "stop", "end", "late");
     await fc.assert(fc.asyncProperty(fc.integer({ min: 1, max: 4 }), fc.array(operation, { minLength: 1, maxLength: 9 }), async (budget, operations) => {

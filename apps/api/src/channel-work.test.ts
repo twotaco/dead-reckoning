@@ -735,6 +735,14 @@ describe("the Channel's work", () => {
       expect(model.speak.mock.calls[1]![0].mate.movement).toBeUndefined();
     });
 
+    it("tells a Moving_Mate which way its camera faces, and marks senses that take pictures", async () => {
+      const withCamera: ChannelMate = { ...mover, body: { ...mover.body!, capabilities: [...mover.body!.capabilities,
+        { name: "pi.camera.frame-observation", kind: "read", summary: "A still from its camera.", status: "available" as const, facing: "rear" }] } };
+      const { run, model } = harness({ crew: [withCamera, crew[1]!, crew[2]!], extra: { ...body, deviceActions: { openLoop: async () => null } } });
+      await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+      expect(model.speak.mock.calls[0]![0].mate.senses).toContainEqual({ what: "A still from its camera.", working: true, takesPictures: true, facing: "rear" });
+    });
+
     it("tells a Mate whether its Body is home or returning, and that it has no open loop", async () => {
       for (const [status, expected] of [[{ movement: { phase: "return_in_progress" } }, "returning"], [{ movement: { phase: "returned" } }, "home"], [null, "unknown"]] as const) {
         const { run, model } = harness({ crew: cast, extra: {

@@ -61,6 +61,7 @@ const ENDINGS: Readonly<Record<string, string>> = {
   not_completed: "a move did not finish every step",
   idle_timeout: "it waited too long for the next move, so it went home",
   stale: "the next move was out of date, so it did not run",
+  returned: "Safe Return Home took its Body home",
 };
 
 /** A Body's open loop, or else its latest ended one, for the World page; null when it has never had one. */
