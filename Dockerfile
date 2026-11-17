@@ -24,7 +24,10 @@ RUN apt-get update \
 ENV NODE_ENV=production PORT=3000 \
     NODE_EXTRA_CA_CERTS=/app/infra/supabase/prod-ca-2021.crt
 WORKDIR /app
-COPY --chmod=444 infra/supabase/prod-ca-2021.crt infra/supabase/
+# Set the modes explicitly: CodeBuild's builder left the certificate unreadable to `node`
+# ("Ignoring extra certs ... Permission denied"), so every database connection failed.
+COPY infra/supabase/prod-ca-2021.crt infra/supabase/
+RUN chmod 755 /app/infra /app/infra/supabase && chmod 444 /app/infra/supabase/prod-ca-2021.crt
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules node_modules
 COPY --from=build /app/artifacts artifacts
