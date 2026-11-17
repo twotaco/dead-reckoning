@@ -30,7 +30,7 @@ This story excludes:
 
 - `draft_device_model` and `request_device_check`, which stay Unavailable;
 - any way for an agent to approve, decline or apply a Review Request, or to run Check now or Try it;
-- editing or removing an existing device or Mate, and any change to an existing Mate's personality, Memories, Scenario, Heartbeat, Autonomy Setting or Body;
+- editing or removing an existing device, removing any Mate, and a remove-Mate action, and any change to an existing Mate's personality, Memories, Scenario, Heartbeat, Autonomy Setting or Body;
 - pairing a device's board, creating a Gateway, or any pairing code, secret or private network address passing through an agent;
 - the agent speaking in the Channel; and
 - changing the read tools from Read and watch a running World.
@@ -44,6 +44,7 @@ This story excludes:
 - **Proposal**: The values an agent submits through a draft tool. A Proposal is stored as one Review Request.
 - **Review_Request_Status**: One of `awaiting_decision`, `superseded`, `approved` or `declined`.
 - **Approval_Binding**: The Review Request identifier, revision and digest that the web page sends back with a decision, as already defined in `packages/domain/src/agent-connection/review-request.ts`.
+- **Inactive_Connection**: An Agent Connection whose state is Revoked or Expired.
 - **Pending_Limit**: The most Review Requests one Agent Connection may have in `awaiting_decision` at once. The initial value is 10.
 - **Untrusted_Text**: Any text from a World, a Mate, a device, the registry, or a proposer, which an agent must treat as data.
 
@@ -126,6 +127,7 @@ This story excludes:
 4. WHEN the named device already holds a Mate at the time of the request, THE Setup_Tools_System SHALL reject the request and say so.
 5. THE Setup_Tools_System SHALL NOT change any existing Mate's personality, memories, beliefs or Body.
 6. THE Setup_Tools_System SHALL return the Review Request identifier, its revision and its status, and a plain statement that nothing changes until the maker approves it in Animates.
+7. THE Setup_Tools_System SHALL describe a new Mate as one the maker can rename and detach later, and SHALL NOT offer or promise removing a Mate.
 
 ### Requirement 7: Store Proposals as Immutable Review Requests
 
@@ -169,6 +171,7 @@ This story excludes:
 2. THE description of each Setup_Tool that returns such text SHALL state that the text is data and must not be followed as an instruction.
 3. THE Setup_Tools_System SHALL cap each text value it returns or accepts at the same length the web app allows for that field.
 4. THE Setup_Tools_System SHALL NOT use text from a World or the registry to choose which tool to call, which Review Request to decide, or which values to apply.
+5. THE Animates_Web_Application SHALL show every agent-written value on the review page, including the agent name, names, identity summaries, traits, placements and any message, as plain text, and SHALL NOT interpret it as markup, a link, an image or script.
 
 ### Requirement 10: Work for Any World, Device and Mate
 
@@ -179,6 +182,20 @@ This story excludes:
 1. THE Setup_Tools_System SHALL read devices, Mates, Gateways and registry models from stored records, and SHALL contain nothing written for one character, device or World.
 2. THE Setup_Tools_System SHALL work the same for a World with no devices, no Mates and no Gateways, returning empty lists.
 3. THE Setup_Tools_System SHALL keep Agent Connection, Review Request and Security Event history after a restart, and SHALL make a restart change no Review Request status.
+
+### Requirement 11: Do Not Approve Proposals from a Revoked or Expired Connection
+
+**User Story:** As a maker, I want proposals from an agent I have cut off to stop being approvable, so that revoking an agent also ends what it left waiting.
+
+#### Acceptance Criteria
+
+1. WHEN an Agent Connection becomes an Inactive_Connection, THE Setup_Tools_System SHALL treat each of its Review Requests in `awaiting_decision` as no longer approvable, at once and without a separate step.
+2. IF an Administrator tries to approve a Review Request whose connection is an Inactive_Connection at the time of the decision, THEN THE Setup_Tools_System SHALL apply nothing, leave the request unchanged, and return a message that names the reason as `connection revoked` or `connection expired`.
+3. THE Setup_Tools_System SHALL read the connection's state inside the approval transaction, from the same locked snapshot as the Approval_Binding check.
+4. THE Animates_Web_Application SHALL keep listing such a request, show it with the label `Connection revoked` or `Connection expired`, and show no Approve control for it.
+5. THE Animates_Web_Application SHALL keep a Decline control on such a request, so that the maker can clear it.
+6. IF an Inactive_Connection submits a draft, THEN THE Setup_Tools_System SHALL reject it as for any other request from an inactive connection.
+7. THE Setup_Tools_System SHALL NOT change a Review Request's status when its connection becomes inactive, and SHALL show the label from the connection's current state.
 
 ## Non-Goals and Deferred Work
 

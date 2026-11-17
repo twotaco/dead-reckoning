@@ -23,17 +23,19 @@ The maker decides each Review Request on a new panel in the World page. Approvin
 - No existing RLS policy is weakened or replaced. No existing migration is edited.
 - No MCP tool decides or applies a Review Request.
 
-## Open Questions
+## Decided Points
 
-| # | Question | Proposal in this design, for the owner to confirm |
-|---|---|---|
-| 1 | Do `draft_device_model` and `request_device_check` belong here? | No. The epic gives each its own story. They stay Unavailable. |
-| 2 | Is placement (such as "deck") household data the agent should see and send? | Yes for now. The web form shows it to every member and it is a short label, not an address. If the owner wants it kept private, drop it from the inspect field list and from the draft input, and the maker types it after approval. |
-| 3 | Is adding a Mate reversible? The web app has no remove-Mate action: `removeDevice` leaves its Mate without a Body, and `setMateBody(null)` frees the device. | Treat the Mate as renameable and detachable, not removable. The review page says so. A remove-Mate action is a separate decision. |
-| 4 | Is Observer the right role for `inspect_world_setup`? | Yes. `getWorld` serves every member with the same devices, Mates and Gateways. Task 2.1 checks that the field list shows an Observer nothing the web page hides from one, and raises the role if it does. |
-| 5 | How many open proposals may one connection hold? | 10 (Pending_Limit), a constant in code. |
-| 6 | Should an approved device be applied together with a Mate in one proposal? | No. The Mate draft names an existing device, so a maker approves the device first. One proposal changes one thing. |
-| 7 | What if applying an approved request fails (a name clash, a device that now holds a Mate)? | The request stays `awaiting_decision`, nothing changes, and the page shows the reason. The agent may submit a corrected revision. |
+Settled with the owner on 2026-11-17.
+
+1. **Scope.** `draft_device_model` and `request_device_check` stay out, as the epic says. They stay Unavailable with the reason `not_built`.
+2. **Placement.** A placement such as "deck" is fine to share with the agent. It is in the inspect field list and in the draft input.
+3. **Mates are reviewable and detachable, not removable.** A Mate added through this flow can be renamed and detached from its device (`updateMate`, `setMateBody(null)`). This story adds no remove-Mate action. The review page says "You can rename or detach this Mate later; it can't be removed." The epic wording is "reviewable and detachable", not "reversible".
+4. **Roles.** Observer for the two inspect tools. Task 2.1 checks the field list against what the web page shows an Observer, and the role is raised only if the list shows more.
+5. **Pending_Limit.** 10 open proposals per connection, a constant in code.
+6. **One proposal, one change.** A device and its Mate are two proposals. The Mate draft names a device that exists.
+7. **A failed apply.** The request stays `awaiting_decision`, nothing changes, and the page shows the reason. The agent may submit a corrected revision.
+
+No open questions remain.
 
 ## What exists already
 
@@ -178,9 +180,15 @@ If step 3 throws a `WorldSetupError`, the transaction rolls back and the route r
 
 Decline sets `declined` and appends the Security Event. A repeat decision on a decided row returns 409 and changes nothing.
 
+### Revoked and expired connections
+
+Approval joins `app.agent_connection` and locks that row with the Review Request in step 1. It reads the state the way the runner does, including `now >= expires_at` as Expired. If the connection is not Active, approval stops before step 3 and returns 409 with the reason `connection revoked` or `connection expired`. Nothing is written. Decline still works.
+
+The list route returns each row with `connectionState` (`active`, `revoked`, `expired`), computed at read time from the connection row, so a revocation shows at once and no Review Request row is rewritten. The page shows the label "Connection revoked" or "Connection expired" and hides Approve for those rows. The database does not rely on the page: the approval check above is the rule.
+
 ### Web page
 
-`apps/mission-control/src/AgentProposals.tsx`, shown by `OwnedWorld` to Administrators next to `AgentAccess`. Each card shows the agent name, what it proposes in words ("Add device: Tapo C520WS, called Deck cam, on Gateway Garage"), the current values and proposed values side by side, and Approve and Decline. Text from the agent is rendered as plain text. Read the host component props from source before use. A badge on the World page shows the open count.
+`apps/mission-control/src/AgentProposals.tsx`, shown by `OwnedWorld` to Administrators next to `AgentAccess`. Each card shows the agent name, what it proposes in words ("Add device: Tapo C520WS, called Deck cam, on Gateway Garage"), the current values and proposed values side by side, and Approve and Decline. Every agent-written value, including the agent name, names, identity summaries, traits, placements and messages, is rendered as plain text through React text nodes, with no `dangerouslySetInnerHTML`, markdown renderer, link or image. The card for a Mate says it can be renamed or detached later but not removed. A request whose connection is revoked or expired shows its label and no Approve button. Read the host component props from source before use. A badge on the World page shows the open count.
 
 ## Key Design Decisions
 
@@ -191,6 +199,8 @@ Decline sets `declined` and appends the Security Event. A repeat decision on a d
 | Role check | The runner's existing `minimumOwnerRole` comparison | Already evaluated at the linearization point for read tools. Only the registry values and the manifest reason are new. |
 | Manifest reason | `not_built` or `owner_role`, `not_built` first | The maker learns whether to wait for a story or to change a role. |
 | One proposal, one change | A device and its Mate are two proposals | Smaller to read, and the Mate can name a device that exists. |
+| Revoked connection | Approval re-reads the connection state in its own transaction | A revoked agent's leftovers cannot be approved, whatever the page shows. |
+| Agent text | Plain text only on the review page | Names and summaries are written by the agent, so they are treated as untrusted. |
 | Secrets | None pass through an agent | The maker pairs the board in the web app. |
 | Extracted validation | `validateNewDevice` and `validateNewMate` shared with the repository | Prevents the two paths from drifting. |
 
@@ -204,4 +214,6 @@ Fast tests use fake runners and repositories. Database tests need `POSTGRES_TEST
 - Isolation: no data from another World or Organization, in the inspect tools and in the draft tools.
 - Review Request: immutability trigger, Pending_Limit, supersede in one transaction, and rejection of another connection's request.
 - Approval: matching binding applies and records; a changed binding applies nothing; a failing apply leaves the request awaiting; an Agent Client credential cannot reach the decision routes.
+- Revoked and expired connections: approval is refused and writes nothing, the list shows the label, Decline still works.
+- Agent text: a name containing markup and a link renders as literal text on the page.
 - Unknown tool names and unknown argument fields are refused.
