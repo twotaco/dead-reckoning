@@ -24,21 +24,21 @@ Tasks 1 to 4 can ship before the Safe Return Home and Bounded Movement changes l
     - Add the Moving_Mate paragraph and the Director sentence to `BedrockChannelModel`'s instructions. Add the new optional fields to both output schemas with `additionalProperties: false`.
     - _Requirements: 2.3, 2.4, 3.2, 3.4, 4.5_
 
-- [ ] 2. Link sequences into loops in the database
-  - [ ] 2.1 Add the migration
+- [x] 2. Link sequences into loops in the database
+  - [x] 2.1 Add the migration
     - Add the `movement_loop` table, the action columns, the one-open-loop partial unique index, and the World's `move_budget` setting with its range check.
     - _Requirements: 5.1, 5.3, 7.1_
-  - [ ] 2.2 Extend `app.propose_device_action` and the repository
+  - [x] 2.2 Extend `app.propose_device_action` and the repository
     - Start or continue the Body's loop, refuse at the budget, and approve by Loop_Request, Live World, or per sequence.
     - Add `stopLoop` and `endLoop` to `DeviceActionRepository`.
     - _Requirements: 5.2, 5.3, 5.8, 6.1-6.5, 7.1_
-  - [ ]* 2.3 Write property test for loop limits
+  - [x]* 2.3 Write property test for loop limits
     - **Property 3: A loop never exceeds its budget or overlaps another**
     - **Validates: Requirements 5.1, 5.2, 5.3, 5.8**
-  - [ ]* 2.4 Write property test for loop approval
+  - [x]* 2.4 Write property test for loop approval
     - **Property 4: A Loop_Request approves exactly its own loop**
     - **Validates: Requirements 6.1, 6.2, 6.3, 6.4, 6.5**
-  - [ ]* 2.5 Write database integration tests
+  - [x]* 2.5 Write database integration tests
     - Cover the cases in the design's "Database integration tests" with `POSTGRES_TEST_DATABASE_URL` set.
     - _Requirements: 5.1-5.3, 5.8, 6.1-6.5_
 

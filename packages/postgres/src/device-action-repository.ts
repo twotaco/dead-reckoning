@@ -34,6 +34,10 @@ export type BoundedMovementProposalRecord = Readonly<{
   actionBoundsId: string;
   approvedCommandJson: string;
   approvedCommandSha256: string;
+  /** What the Mate cited as its reason: ids with short labels. */
+  grounds?: readonly Readonly<{ id: string; label: string }>[];
+  /** What the Mate hoped to see afterward. */
+  intendedResult?: string;
 }>;
 
 export type DeviceActionResult = Readonly<{
@@ -86,6 +90,17 @@ export interface DeviceActionRepository {
    * approval, autonomy, expiry and one-open-action rules are the ones every proposal has.
    */
   proposeBoundedMovement(record: BoundedMovementProposalRecord): Promise<string>;
+  /**
+   * A Mate ends its own open Movement_Loop instead of moving. Stored as a zero-step action
+   * the board runs by telling Safe Return Home the loop is over. Needs nobody's approval.
+   */
+  endLoop(environmentId: string, mateId: string, reason: string, channelMessageId: string): Promise<string>;
+  /** A member who may approve asks a Mate to stop: the loop ends and its waiting sequence is declined. Returns whether a loop was open. */
+  stopLoop(environmentId: string, providerId: string): Promise<boolean>;
+  /** Closes a Body's open loop for a reason the Channel work knows. */
+  closeLoop(environmentId: string, providerId: string, why: "ended_by_mate" | "budget" | "look_failed" | "not_completed" | "idle_timeout" | "stale"): Promise<void>;
+  /** Links the Look_Again Observation to the sequence it followed. */
+  linkLookAgain(actionId: string, observationId: string): Promise<void>;
   /** An owner or operator approves or declines a Mate's proposal. */
   decide(environmentId: string, actionId: string, approve: boolean): Promise<void>;
   /** Mates' proposals in the Channel, newest first, for showing under the messages that made them. */
@@ -160,11 +175,35 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
   async proposeBoundedMovement(record: BoundedMovementProposalRecord): Promise<string> {
     this.#assertScope(record.environmentId);
     const result = await this.#call<{ id: string }>(
-      "SELECT app.propose_device_action($1, $2, $3, '{}'::jsonb, $4, $5, $6, $7, $8, $9, $10) AS id",
+      "SELECT app.propose_device_action($1, $2, $3, '{}'::jsonb, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, false) AS id",
       [record.environmentId, record.mateId, BOUNDED_MOVEMENT_CAPABILITY, record.reason, record.channelMessageId,
         record.askedIn ?? null, record.proposalId, record.actionBoundsId, record.approvedCommandJson,
-        record.approvedCommandSha256]);
+        record.approvedCommandSha256, record.grounds === undefined ? null : JSON.stringify(record.grounds),
+        record.intendedResult ?? null]);
     return String(result.rows[0]!.id);
+  }
+
+  async endLoop(environmentId: string, mateId: string, reason: string, channelMessageId: string): Promise<string> {
+    this.#assertScope(environmentId);
+    const result = await this.#call<{ id: string }>(
+      "SELECT app.propose_device_action($1, $2, $3, '{}'::jsonb, $4, $5, NULL, NULL, NULL, NULL, NULL, NULL, NULL, true) AS id",
+      [environmentId, mateId, BOUNDED_MOVEMENT_CAPABILITY, reason, channelMessageId]);
+    return String(result.rows[0]!.id);
+  }
+
+  async stopLoop(environmentId: string, providerId: string): Promise<boolean> {
+    this.#assertScope(environmentId);
+    const result = await this.#call<{ stopped: boolean }>("SELECT app.stop_movement_loop($1, $2) AS stopped", [environmentId, providerId]);
+    return result.rows[0]!.stopped;
+  }
+
+  async closeLoop(environmentId: string, providerId: string, why: string): Promise<void> {
+    this.#assertScope(environmentId);
+    await this.#call("SELECT app.end_movement_loop($1, $2, $3)", [environmentId, providerId, why]);
+  }
+
+  async linkLookAgain(actionId: string, observationId: string): Promise<void> {
+    await this.#call("SELECT app.record_look_again($1, $2)", [actionId, observationId]);
   }
 
   async decide(environmentId: string, actionId: string, approve: boolean): Promise<void> {

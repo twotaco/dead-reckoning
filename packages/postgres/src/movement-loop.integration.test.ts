@@ -1,0 +1,410 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+
+import fc from "fast-check";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Pool } from "pg";
+
+import { proposeBoundedMovement } from "@dead-reckoning/application";
+import { ROOMBA_960_BOUNDED_MOVEMENT_POLICY as POLICY, resolveMovementSettings } from "@dead-reckoning/domain";
+
+import { DeviceActionError } from "./device-action-repository.js";
+import { PgTenantTransactionRunner, type VerifiedPrincipalContext } from "./transaction-runner.js";
+
+const databaseUrl = process.env.POSTGRES_TEST_DATABASE_URL;
+const describeDatabase = databaseUrl ? describe : describe.skip;
+
+const seed = Object.freeze({
+  organization: "70adca9e-1562-4f58-bc85-d810278f33c1",
+  environment: "f6f357b8-490c-437a-83ea-f0fb88a421de",
+  owner: "f3986a6d-7f37-4da6-aa4a-b0dc74d696dc",
+  agent: "d504c891-d4d7-43ba-b30e-8fd9540f134b",
+});
+const ids = Object.freeze({
+  body: "7f000000-0000-4000-8000-000000000001",
+  mate: "7f000000-0000-4000-8000-000000000002",
+  memo: "7f000000-0000-4000-8000-000000000003",
+});
+const MOVE = "local.action.bounded-movement-sequence";
+const KEY = "cd".repeat(32);
+const SEQUENCE = { steps: [{ kind: "straight", direction: "forward", distance: { value: 100, unit: "mm" }, speed: { value: 100, unit: "mm/s" } }] };
+const MARK = "loop-test:";
+
+const sha = (value: string) => createHash("sha256").update(value).digest();
+const asOwner = (operation: string, organizationRole: "administrator" | "operator" | "observer" = "administrator"): VerifiedPrincipalContext => ({
+  principalId: seed.owner, principalType: "interactive_user", organizationRole,
+  organizationId: seed.organization, environmentIds: [seed.environment], operation,
+});
+const asAgent: VerifiedPrincipalContext = {
+  principalId: seed.agent, principalType: "background_agent", organizationId: seed.organization,
+  environmentIds: [seed.environment], operation: "character_write",
+};
+const asBoard = (principalId: string, operation: string): VerifiedPrincipalContext => ({
+  principalId, principalType: "environment_gateway", organizationId: seed.organization,
+  environmentIds: [seed.environment], operation,
+});
+
+const resolved = resolveMovementSettings(POLICY, {}, null);
+if (!resolved.accepted) throw new Error("default settings must resolve");
+
+describeDatabase("PostgreSQL movement loops (Mates choose to move, group 2)", () => {
+  let pool: Pool;
+  let runner: PgTenantTransactionRunner;
+  let board = "";
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: databaseUrl, max: 3 });
+    runner = new PgTenantTransactionRunner(pool);
+    await cleanup(pool);
+    await pool.query(`
+      INSERT INTO app.provider (id, organization_id, environment_id, kind, display_alias, status)
+      VALUES ($1, $2, $3, 'installed_device', 'Loop test body', 'inactive')
+    `, [ids.body, seed.organization, seed.environment]);
+    await pool.query(`
+      INSERT INTO app.installed_device (provider_id, organization_id, environment_id, device_model_id)
+      VALUES ($1, $2, $3, (SELECT id FROM catalog.device_model WHERE slug = 'irobot-roomba-960'))
+    `, [ids.body, seed.organization, seed.environment]);
+    await pool.query(`
+      INSERT INTO app.mate (id, organization_id, environment_id, display_name, profile, continuity)
+      VALUES ($1, $2, $3, 'Loop test Mate', '{}'::jsonb, '{}'::jsonb)
+    `, [ids.mate, seed.organization, seed.environment]);
+    await pool.query("INSERT INTO app.embodiment (organization_id, environment_id, mate_id, provider_id) VALUES ($1, $2, $3, $4)",
+      [seed.organization, seed.environment, ids.mate, ids.body]);
+    board = await pairBoard();
+    const revision = await runner.run(asOwner("tenant_admin"), (repositories) => repositories.movementCapability.requestChange({
+      environmentId: seed.environment, providerId: ids.body, requestId: "loop-r1", enabled: true, selected: {}, resolved: resolved.settings,
+    }));
+    await runner.run(asBoard(board, "controller_report"), (repositories) => repositories.movementCapability.reportStatus({
+      appliedRevision: revision, registryRevision: POLICY.registryRevision, driverRevision: "driver-v1", validationKey: KEY,
+      compatibleReturnCapabilityId: "return-v1", readiness: "available", status: {},
+      validation: { semanticKey: KEY, result: "passed", checks: [], limitations: null, validatedAt: new Date().toISOString() },
+    }));
+    await pool.query("UPDATE app.provider_capability SET status = 'available' WHERE provider_id = $1 AND name = $2", [ids.body, MOVE]);
+  });
+
+  afterAll(async () => {
+    await cleanup(pool);
+    await pool.end();
+  });
+
+  async function pairBoard(): Promise<string> {
+    const code = randomBytes(18).toString("base64url");
+    await runner.run(asOwner("tenant_admin"), (repositories) =>
+      repositories.worldSetup.createPairing(seed.environment, ids.body, sha(code), new Date(Date.now() + 60_000)));
+    const token = randomBytes(32).toString("base64url");
+    await pool.query("SELECT * FROM app.pair_controller($1, $2, 'Raspberry Pi Zero W Rev 1.1')", [sha(code), sha(token)]);
+    const found = await pool.query<{ principal_id: string }>("SELECT principal_id FROM app.resolve_controller($1)", [sha(token)]);
+    return found.rows[0]!.principal_id;
+  }
+
+  const setDirector = (director: object) =>
+    pool.query("UPDATE app.environment SET director = $2::jsonb WHERE id = $1", [seed.environment, JSON.stringify(director)]);
+  const live = (extra: object = {}) => setDirector({ scenario: "Rounds.", mode: "live", ...extra });
+  const memberMessage = async (): Promise<string> => (await pool.query<{ id: string }>(`
+    INSERT INTO app.channel_message (organization_id, environment_id, sender_kind, sender_user_id, sender_label, body)
+    VALUES ($1, $2, 'member', $3, 'Owner', $4) RETURNING id
+  `, [seed.organization, seed.environment, seed.owner, `${MARK} ${randomUUID()}`])).rows[0]!.id;
+  let mateMessage = "";
+  const propose = async (askedIn: string | null = null) => {
+    if (mateMessage === "") {
+      mateMessage = (await runner.run(asAgent, (repositories) => repositories.channel.post({
+        environmentId: seed.environment, senderKind: "mate", senderMateId: ids.mate, senderLabel: "Loop test Mate",
+        addresseeMateIds: [], wakeReason: "heartbeat", body: `${MARK} a move`, observationIds: [], mediaIds: [],
+      }))).id;
+    }
+    const outcome = await runner.run(asAgent, (repositories) => proposeBoundedMovement({
+      proposalInputs: (environmentId, id) => repositories.movementCapability.proposalInputs(environmentId, id),
+      store: (record) => repositories.deviceActions.proposeBoundedMovement(record),
+    }, () => POLICY, {
+      environmentId: seed.environment, mateId: ids.mate, reason: "A short move.", channelMessageId: mateMessage, askedIn,
+      grounds: [{ id: mateMessage, label: "the request" }], intendedResult: "See the stool.", sequence: SEQUENCE, newId: randomUUID,
+    }));
+    if (!("stored" in outcome)) throw new Error(`not stored: ${JSON.stringify(outcome)}`);
+    return outcome.actionId;
+  };
+  const decide = (actionId: string) =>
+    runner.run(asOwner("action_approval"), (repositories) => repositories.deviceActions.decide(seed.environment, actionId, true));
+  /** The board claims the action and reports it finished. */
+  const run = async (actionId: string, outcome: "successful" | "failed" = "successful") => {
+    const claimed = await runner.run(asBoard(board, "action_claim"), (repositories) => repositories.deviceActions.claimNext());
+    expect(claimed?.actionId).toBe(actionId);
+    await runner.run(asBoard(board, "action_result"), (repositories) =>
+      repositories.deviceActions.finish(actionId, claimed!.claimId, {
+        // The board reports every movement it ran as inconclusive; its Sequence Execution Result says whether every step finished.
+        sent: "sent", outcome: "inconclusive",
+        response: { summary: outcome === "successful" ? "Ran 1 of 1 steps." : "Stopped early.", sequenceExecutionResult: { terminalReason: outcome === "successful" ? "complete" : "failure" } },
+      }));
+  };
+  const row = async (actionId: string) => (await pool.query(
+    `SELECT a.approval_status, a.command_status, a.blocked_reason, a.finished_at IS NOT NULL AS finished, a.command,
+            a.continues_action_id, a.move_grounds, a.move_intended_result, l.id AS loop_id, l.used, l.budget, l.approval AS loop_approval,
+            l.end_reason, l.ended_at IS NOT NULL AS loop_ended
+     FROM app.action_record a LEFT JOIN app.movement_loop l ON l.id = a.movement_loop_id WHERE a.id = $1`, [actionId])).rows[0];
+  const openLoops = async () => (await pool.query("SELECT * FROM app.movement_loop WHERE provider_id = $1 AND ended_at IS NULL", [ids.body])).rows;
+  const reset = async () => {
+    await pool.query("UPDATE app.action_record SET approval_status = CASE WHEN approval_status = 'pending' THEN 'expired' ELSE approval_status END, finished_at = coalesce(finished_at, now()) WHERE provider_id = $1", [ids.body]);
+    await pool.query("UPDATE app.movement_loop SET ended_at = coalesce(ended_at, now()), end_reason = coalesce(end_reason, 'stopped') WHERE provider_id = $1", [ids.body]);
+    await setDirector({});
+  };
+
+  it("links sequences into one loop and records the grounds and intended result", async () => {
+    await reset();
+    await live();
+    const first = await propose();
+    await run(first);
+    const second = await propose();
+    const a = await row(first);
+    const b = await row(second);
+    expect(a).toMatchObject({ used: 2, budget: 10, continues_action_id: null, move_intended_result: "See the stool." });
+    expect(a.move_grounds).toEqual([{ id: mateMessage, label: "the request" }]);
+    expect(b.loop_id).toBe(a.loop_id);
+    expect(b.continues_action_id).toBe(first);
+    expect(b.command).toMatchObject({ loop: { id: a.loop_id, sequence: 2, budget: 10, continuesActionId: first } });
+    // One open loop per Body, even for a writer that skips the function.
+    await expect(pool.query(`
+      INSERT INTO app.movement_loop (organization_id, environment_id, provider_id, mate_id, budget, approval)
+      VALUES ($1, $2, $3, $4, 10, 'per_sequence')
+    `, [seed.organization, seed.environment, ids.body, ids.mate])).rejects.toMatchObject({ code: "23505" });
+    await reset();
+  });
+
+  it("refuses a sequence past the World's Move_Budget, and keeps the budget in range", async () => {
+    await reset();
+    await live({ moveBudget: 2 });
+    await run(await propose());
+    await run(await propose());
+    await expect(propose()).rejects.toMatchObject({ code: "not_allowed", message: expect.stringContaining("limit of 2") });
+    expect((await openLoops())[0]).toMatchObject({ used: 2, budget: 2 });
+    await expect(setDirector({ moveBudget: 21 })).rejects.toMatchObject({ code: "23514" });
+    await expect(setDirector({ moveBudget: 0 })).rejects.toMatchObject({ code: "23514" });
+    await expect(setDirector({ moveBudget: 2.5 })).rejects.toMatchObject({ code: "23514" });
+    await reset();
+  });
+
+  it("lets a Loop_Request approve its own loop's continuations and nothing else", async () => {
+    await reset();
+    const request = await memberMessage();
+    const first = await propose(request);
+    expect(await row(first)).toMatchObject({ approval_status: "approved", loop_approval: "loop_request" });
+    await run(first);
+    const second = await propose();
+    expect(await row(second)).toMatchObject({ approval_status: "approved" });
+    await run(second);
+    // The loop ends; the same request does not start another, and an unasked one waits for a person.
+    await runner.run(asAgent, (repositories) => repositories.deviceActions.closeLoop(seed.environment, ids.body, "ended_by_mate"));
+    expect(await openLoops()).toHaveLength(0);
+    const unasked = await propose(request);
+    expect(await row(unasked)).toMatchObject({ approval_status: "pending", loop_approval: "per_sequence" });
+    await reset();
+  });
+
+  it("runs a continuation without a person in a Live World, inside its hours", async () => {
+    await reset();
+    await live();
+    const first = await propose();
+    expect(await row(first)).toMatchObject({ approval_status: "approved", loop_approval: "live_world" });
+    await run(first);
+    expect(await row(await propose())).toMatchObject({ approval_status: "approved" });
+    await reset();
+  });
+
+  it("waits for a person for each sequence otherwise, and refuses an unasked loop outside hours or while busy", async () => {
+    await reset();
+    await setDirector({ scenario: "Rounds.", mode: "setup" });
+    const first = await propose();
+    expect(await row(first)).toMatchObject({ approval_status: "pending", loop_approval: "per_sequence" });
+    await expect(propose()).rejects.toMatchObject({ code: "busy" });
+    await decide(first);
+    await run(first);
+    const second = await propose();
+    expect(await row(second)).toMatchObject({ approval_status: "pending" });
+    await reset();
+    await live({ hours: { from: "00:00", to: "00:01" } });
+    // Outside the hours a Live World asks too; the only open action is not replaced either.
+    const outside = await propose();
+    expect(await row(outside)).toMatchObject({ approval_status: "pending", loop_approval: "per_sequence" });
+    await reset();
+  });
+
+  it("starts a new loop when the last sequence did not complete or the Body has waited too long", async () => {
+    await reset();
+    await live();
+    const failed = await propose();
+    await run(failed, "failed");
+    const next = await propose();
+    expect(await row(failed)).toMatchObject({ loop_ended: true, end_reason: "not_completed" });
+    expect(await row(next)).toMatchObject({ used: 1, continues_action_id: null });
+    await run(next);
+    await pool.query("UPDATE app.action_record SET finished_at = now() - interval '200 seconds' WHERE id = $1", [next]);
+    const late = await propose();
+    expect(await row(next)).toMatchObject({ loop_ended: true, end_reason: "idle_timeout" });
+    expect(await row(late)).toMatchObject({ used: 1, continues_action_id: null });
+    await reset();
+  });
+
+  it("ends the loop and declines its waiting continuation when a member stops it", async () => {
+    await reset();
+    await setDirector({ scenario: "Rounds.", mode: "setup" });
+    const first = await propose();
+    await decide(first);
+    await run(first);
+    const waiting = await propose();
+    await expect(runner.run(asOwner("action_approval", "observer"), (repositories) =>
+      repositories.deviceActions.stopLoop(seed.environment, ids.body))).rejects.toThrow();
+    expect(await runner.run(asOwner("action_approval"), (repositories) => repositories.deviceActions.stopLoop(seed.environment, ids.body))).toBe(true);
+    expect(await row(waiting)).toMatchObject({ finished: true, approval_status: "rejected", blocked_reason: "the loop was stopped", loop_ended: true, end_reason: "stopped" });
+    expect(await runner.run(asOwner("action_approval"), (repositories) => repositories.deviceActions.stopLoop(seed.environment, ids.body))).toBe(false);
+    await reset();
+  });
+
+  it("lets a Mate end its own loop with a zero-step action that needs nobody", async () => {
+    await reset();
+    await setDirector({ scenario: "Rounds.", mode: "setup" });
+    await expect(runner.run(asAgent, (repositories) => repositories.deviceActions.endLoop(seed.environment, ids.mate, "Found it.", mateMessage)))
+      .rejects.toMatchObject({ code: "invalid_input" });
+    const first = await propose();
+    await decide(first);
+    await run(first);
+    const ending = await runner.run(asAgent, (repositories) => repositories.deviceActions.endLoop(seed.environment, ids.mate, "Found it.", mateMessage));
+    expect(await row(ending)).toMatchObject({ approval_status: "approved", command: { action: "end-movement-loop" }, loop_ended: true, end_reason: "ended_by_mate" });
+    await reset();
+  });
+
+  it("links a Look_Again to its sequence, and lets runtime roles read loops but never write them", async () => {
+    await reset();
+    await live();
+    const first = await propose();
+    await run(first);
+    const obs = await pool.query<{ id: string }>(`
+      INSERT INTO app.observation (organization_id, environment_id, provider_id, provider_kind, source_identity, source_time_status,
+                                   observation_type, fact, idempotency_key)
+      VALUES ($1, $2, $3, 'installed_device', 'Loop test body', 'unavailable', 'local.telemetry.look-again', '{}'::jsonb, $4) RETURNING id
+    `, [seed.organization, seed.environment, ids.body, `${MARK} ${randomUUID()}`]);
+    await runner.run(asAgent, (repositories) => repositories.deviceActions.linkLookAgain(first, obs.rows[0]!.id));
+    expect((await pool.query("SELECT look_again_observation_id FROM app.action_record WHERE id = $1", [first])).rows[0].look_again_observation_id).toBe(obs.rows[0]!.id);
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL ROLE dead_reckoning_runtime");
+      await client.query(`SELECT set_config('app.principal_id', $1, true), set_config('app.principal_type', 'background_agent', true),
+        set_config('app.organization_id', $2, true), set_config('app.environment_ids', $3, true), set_config('app.operation', 'character_write', true)`,
+      [seed.agent, seed.organization, JSON.stringify([seed.environment])]);
+      expect((await client.query("SELECT count(*)::int AS n FROM app.movement_loop")).rows[0].n).toBeGreaterThan(0);
+      await expect(client.query("UPDATE app.movement_loop SET used = 0")).rejects.toMatchObject({ code: "42501" });
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+      client.release();
+    }
+    await pool.query("UPDATE app.action_record SET look_again_observation_id = NULL WHERE provider_id = $1", [ids.body]);
+    await pool.query("DELETE FROM app.observation WHERE idempotency_key LIKE $1", [`${MARK}%`]);
+    await reset();
+  });
+
+  it("Feature: mates-choose-to-move, Property 3: A loop never exceeds its budget or overlaps another", async () => {
+    const operation = fc.constantFrom("propose", "complete", "stop", "end", "late");
+    await fc.assert(fc.asyncProperty(fc.integer({ min: 1, max: 4 }), fc.array(operation, { minLength: 1, maxLength: 9 }), async (budget, operations) => {
+      await reset();
+      await live({ moveBudget: budget });
+      let open: string | null = null;
+      for (const step of operations) {
+        if (step === "propose") {
+          open = await propose().catch((error: unknown) => {
+            if (error instanceof DeviceActionError) return open;
+            throw error;
+          });
+        } else if (step === "complete" && open !== null) {
+          const state = await row(open);
+          if (!state.finished) await run(open);
+          open = null;
+        } else if (step === "stop") {
+          await runner.run(asOwner("action_approval"), (repositories) => repositories.deviceActions.stopLoop(seed.environment, ids.body));
+          open = null;
+        } else if (step === "end" && open === null) {
+          await runner.run(asAgent, (repositories) => repositories.deviceActions.endLoop(seed.environment, ids.mate, "Done.", mateMessage)).catch((error: unknown) => {
+            if (!(error instanceof DeviceActionError)) throw error;
+          });
+        } else if (step === "late") {
+          await pool.query("UPDATE app.action_record SET finished_at = now() - interval '200 seconds' WHERE provider_id = $1 AND finished_at IS NOT NULL AND finished_at > now() - interval '100 seconds'", [ids.body]);
+        }
+        expect((await openLoops()).length).toBeLessThanOrEqual(1);
+        const openActions = await pool.query("SELECT count(*)::int AS n FROM app.action_record WHERE provider_id = $1 AND finished_at IS NULL AND approval_status IN ('pending', 'approved')", [ids.body]);
+        expect(openActions.rows[0].n).toBeLessThanOrEqual(1);
+        const over = await pool.query(`
+          SELECT l.id FROM app.movement_loop l
+          WHERE l.provider_id = $1 AND (l.used > l.budget
+            OR (SELECT count(*) FROM app.action_record a WHERE a.movement_loop_id = l.id AND a.command->>'action' = 'bounded-movement-sequence') > l.budget)
+        `, [ids.body]);
+        expect(over.rows).toEqual([]);
+      }
+    }), { numRuns: 100 });
+    await reset();
+  }, 300_000);
+
+  it("Feature: mates-choose-to-move, Property 4: A Loop_Request approves exactly its own loop", async () => {
+    type Step = Readonly<{ kind: "propose"; asked: boolean; live: boolean } | { kind: "complete" } | { kind: "close" }>;
+    const step = fc.oneof<Step[]>(
+      fc.record({ kind: fc.constant("propose" as const), asked: fc.boolean(), live: fc.boolean() }),
+      fc.constant<Step>({ kind: "complete" }),
+      fc.constant<Step>({ kind: "close" }),
+    );
+    await fc.assert(fc.asyncProperty(fc.array(step, { minLength: 1, maxLength: 9 }), async (steps) => {
+      await reset();
+      let open: string | null = null;
+      let loopApproval: "loop_request" | "live_world" | "per_sequence" | null = null;
+      for (const next of steps) {
+        if (next.kind === "propose") {
+          if (next.live) await live(); else await setDirector({ scenario: "Rounds.", mode: "setup" });
+          const asked = next.asked ? await memberMessage() : null;
+          let id: string;
+          try {
+            id = await propose(asked);
+          } catch (error) {
+            expect(error).toBeInstanceOf(DeviceActionError);
+            expect(open).not.toBeNull();
+            continue;
+          }
+          expect(open).toBeNull();
+          const covered = loopApproval === "loop_request";
+          const expected = covered || next.asked || next.live ? "approved" : "pending";
+          expect((await row(id)).approval_status).toBe(expected);
+          if (loopApproval === null) loopApproval = next.asked ? "loop_request" : next.live ? "live_world" : "per_sequence";
+          expect((await row(id)).loop_approval).toBe(loopApproval);
+          open = id;
+        } else if (next.kind === "complete" && open !== null) {
+          if ((await row(open)).approval_status === "pending") await decide(open);
+          await run(open);
+          open = null;
+        } else if (next.kind === "close") {
+          if (open === null) {
+            await runner.run(asAgent, (repositories) => repositories.deviceActions.closeLoop(seed.environment, ids.body, "ended_by_mate"));
+            loopApproval = null;
+          }
+        }
+      }
+    }), { numRuns: 100 });
+    await reset();
+  }, 300_000);
+});
+
+async function cleanup(pool: Pool): Promise<void> {
+  const devices = [[ids.body]];
+  await pool.query("UPDATE app.action_record SET look_again_observation_id = NULL WHERE provider_id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.observation WHERE idempotency_key LIKE $1", [`${MARK}%`]);
+  await pool.query("DELETE FROM app.action_record WHERE provider_id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.movement_loop WHERE provider_id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.movement_validation WHERE provider_id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.movement_capability_configuration WHERE provider_id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.channel_message WHERE sender_mate_id = $1 OR body LIKE $2", [ids.mate, `${MARK}%`]);
+  await pool.query("DELETE FROM app.embodiment WHERE mate_id = $1", [ids.mate]);
+  await pool.query("DELETE FROM app.mate WHERE id = $1", [ids.mate]);
+  const principals = await pool.query<{ service_principal_id: string }>(
+    "SELECT service_principal_id FROM app.controller WHERE provider_id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.controller WHERE provider_id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.controller_pairing WHERE provider_id = ANY($1)", devices);
+  const principalIds = [principals.rows.map((found) => found.service_principal_id)];
+  await pool.query("DELETE FROM app.service_principal_environment WHERE service_principal_id = ANY($1)", principalIds);
+  await pool.query("DELETE FROM app.service_principal WHERE id = ANY($1)", principalIds);
+  await pool.query("DELETE FROM app.provider_capability WHERE provider_id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.installed_device WHERE provider_id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.provider WHERE id = ANY($1)", devices);
+  await pool.query("UPDATE app.environment SET director = '{}'::jsonb WHERE id = $1", [seed.environment]);
+}

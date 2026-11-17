@@ -10,7 +10,8 @@ import type { VerifiedPrincipalContext } from "./transaction-runner.js";
 export type WorldMode = "setup" | "live";
 /** When heartbeats run and a live World acts on its own, in its time zone; null is all day. */
 export type OperatingHours = Readonly<{ from: string; to: string }> | null;
-export type DirectorSettings = Readonly<{ scenario: string; heartbeatMinutes: number | null; mode: WorldMode; hours: OperatingHours }>;
+/** moveBudget is the most sequences one Movement_Loop may use (1 to 20); left out, the World keeps what it has. */
+export type DirectorSettings = Readonly<{ scenario: string; heartbeatMinutes: number | null; mode: WorldMode; hours: OperatingHours; moveBudget?: number }>;
 const CLOCK = /^([01][0-9]|2[0-3]):[0-5][0-9]$/u;
 
 export type WorldSetupErrorCode = "invalid_input" | "not_found" | "conflict" | "not_authorized";
@@ -471,13 +472,19 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
     if (hours !== null && (!CLOCK.test(hours.from) || !CLOCK.test(hours.to) || hours.from === hours.to)) {
       throw new WorldSetupError("invalid_input", "Operating hours need a start and an end, like 08:00 to 18:00.");
     }
+    if (input.moveBudget !== undefined && (!Number.isInteger(input.moveBudget) || input.moveBudget < 1 || input.moveBudget > 20)) {
+      throw new WorldSetupError("invalid_input", "A movement loop may use 1 to 20 moves.");
+    }
     const director: Record<string, unknown> = { scenario, mode: input.mode };
+    if (input.moveBudget !== undefined) director.moveBudget = input.moveBudget;
     if (minutes !== null) director.heartbeatMinutes = minutes;
     if (hours !== null) director.hours = { from: hours.from, to: hours.to };
     const result = await this.#query(`
       UPDATE app.environment
       SET director = $3::jsonb || CASE WHEN director ? 'lastHeartbeatAt'
-        THEN jsonb_build_object('lastHeartbeatAt', director->'lastHeartbeatAt') ELSE '{}'::jsonb END,
+        THEN jsonb_build_object('lastHeartbeatAt', director->'lastHeartbeatAt') ELSE '{}'::jsonb END
+        || CASE WHEN director ? 'moveBudget' AND NOT ($3::jsonb ? 'moveBudget')
+        THEN jsonb_build_object('moveBudget', director->'moveBudget') ELSE '{}'::jsonb END,
         updated_at = now()
       WHERE organization_id = $1 AND id = $2
     `, [this.context.organizationId, environmentId, JSON.stringify(director)]);
