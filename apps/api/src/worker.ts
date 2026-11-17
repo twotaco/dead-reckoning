@@ -5,6 +5,7 @@ import type {
   PendingWorkKind,
   PendingWorkQueue,
   VerifiedPrincipalContext,
+  WorkOutcome,
 } from "@dead-reckoning/postgres";
 
 /**
@@ -16,7 +17,17 @@ export type WorkHandler = (
   as: (operation: string) => VerifiedPrincipalContext,
 ) => Promise<void>;
 
+/** Told once after each failed attempt of a job, with what the queue made of it ("pending" to retry, "failed" for good). */
+export type FailureHook = (
+  job: ClaimedWork,
+  as: (operation: string) => VerifiedPrincipalContext,
+  message: string,
+  outcome: WorkOutcome,
+) => Promise<void>;
+
 export type WorkerOptions = Readonly<{
+  /** Runs once after a failed attempt. A hook that fails is logged and never stops the worker. */
+  onFailure?: FailureHook;
   workerId?: string;
   /** How long to wait before looking again when there is nothing to do. */
   idleMs?: number;
@@ -37,6 +48,7 @@ export class PendingWorkWorker {
   readonly #idleMs: number;
   readonly #log: (message: string) => void;
   readonly #idleTask: (() => Promise<unknown>) | undefined;
+  readonly #onFailure: FailureHook | undefined;
   readonly #idleTaskMs: number;
   #idleTaskAt = 0;
   #timer: NodeJS.Timeout | undefined;
@@ -52,6 +64,7 @@ export class PendingWorkWorker {
     this.#idleMs = options.idleMs ?? 2_000;
     this.#log = options.log ?? (() => undefined);
     this.#idleTask = options.idleTask;
+    this.#onFailure = options.onFailure;
     this.#idleTaskMs = options.idleTaskMs ?? 60_000;
   }
 
@@ -107,6 +120,11 @@ export class PendingWorkWorker {
         retrySeconds: 30 * job.attempts,
       });
       this.#log(`${job.kind} ${job.id} attempt ${job.attempts} ${outcome === "failed" ? "failed for good" : "will retry"}: ${message}`);
+      try {
+        await this.#onFailure?.(job, as, message, outcome);
+      } catch (hookError) {
+        this.#log(`failure hook for ${job.kind} ${job.id} failed: ${hookError instanceof Error ? hookError.message : String(hookError)}`);
+      }
     }
     return true;
   }

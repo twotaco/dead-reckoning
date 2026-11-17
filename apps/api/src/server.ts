@@ -36,7 +36,7 @@ import { PgWorldDirectory, UserWorldsService } from "./user-worlds.js";
 import { episodeServicesFromEnvironment } from "./episodes.js";
 import { S3SkinImageStore } from "./skin-images.js";
 import { PendingWorkWorker } from "./worker.js";
-import { channelWorkHandlers } from "./channel-work.js";
+import { channelWorkFailureHook, channelWorkHandlers } from "./channel-work.js";
 import { ControllerService } from "./controllers.js";
 import { GatewayService } from "./gateways.js";
 import { AgentAccessManagement } from "./agent-access.js";
@@ -265,6 +265,8 @@ const worker = queue && runner && process.env.ANIMATES_WORKER !== "off"
       } : {}),
       log: (message) => console.log(`[worker] ${message}`),
     }), {
+      // A failed Channel job is written into the open case, and ends it Incomplete when it fails for good.
+      onFailure: channelWorkFailureHook({ runner, log: (message) => console.log(`[worker] ${message}`) }),
       idleTask: async () => {
         await queue.queueDueHeartbeats();
         // Each upkeep step runs even if another failed.

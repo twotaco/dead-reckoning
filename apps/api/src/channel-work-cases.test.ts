@@ -8,7 +8,7 @@ import type {
 import { describe, expect, it, vi } from "vitest";
 import fc from "fast-check";
 
-import { channelWorkHandlers } from "./channel-work.js";
+import { channelWorkFailureHook, channelWorkHandlers } from "./channel-work.js";
 
 /**
  * An in-memory World for the Channel work's case tests: the Channel, one Channel_Case with its Case_History, the
@@ -206,12 +206,14 @@ function caseWorld(options: WorldOptions = {}) {
         if (caseRow?.id !== input.investigationId) throw new Error("Investigation is unavailable");
         if (caseRow.version !== input.expectedVersion) throw new Error("version_conflict");
         const transition = input.transition;
+        const row = caseRow;
         caseRow.transitions.push(String(transition.kind === "continue" ? transition.nextStatus : transition.kind));
         caseRow.version += 1;
         if (transition.kind === "continue") caseRow.status = String(transition.nextStatus);
         else if (transition.kind === "wait_for_approval") caseRow.status = "waiting_for_approval";
         else if (transition.kind === "complete") finish(caseRow, "completed", String(transition.reason));
         else if (transition.kind === "mark_incomplete") finish(caseRow, "incomplete", String(transition.reason));
+        return view(row);
       },
     },
     deviceActions: {
@@ -252,7 +254,7 @@ function caseWorld(options: WorldOptions = {}) {
     id: "job", organizationId: "org", environmentId: ENV, kind, payload, attempts: 1, agentPrincipalId: "agent",
   }, as);
   return {
-    run, model, stills, messages, queued, turnInputs, usage, entriesKept, continuities, opened, logs, actions, closed, archive,
+    run, runner, model, stills, messages, queued, turnInputs, usage, entriesKept, continuities, opened, logs, actions, closed, archive,
     get caseRow() { return caseRow; },
     say: (mateId: string, turn: Partial<MateTurn> & { case?: MateTurn["case"] }, payload: Record<string, unknown> = {}) => {
       model.speak.mockResolvedValueOnce({ say: "Hm.", addressMateIds: [], showImage: false, picture: null, propose: null, ...turn } as MateTurn);
@@ -576,5 +578,194 @@ describe("sharing a picture", () => {
       const read = world.stills.read.mock.calls.map(([key]) => String(key));
       for (const key of read) expect(key).toMatch(/^still:media-\d$/u);
     }), { numRuns: 25 });
+  });
+});
+
+// ── Ending a case ───────────────────────────────────────────────────────────
+
+const caseLines = [
+  owner,
+  { ...deepLine, investigationId: "case-1" },
+  { ...scullLine, investigationId: "case-1", request: { case: { id: "case-1", role: "challenge" } } },
+];
+const concluded = { outcome: "concluded" as const, reason: "Two frames show a deer.", answeredBy: ["obs-second"] };
+const unresolved = { outcome: "unresolved" as const, reason: "We looked and could not tell.", stillUnknown: ["What it was."] };
+const closing = (world: ReturnType<typeof caseWorld>, close: MateTurn["case"] extends infer C ? NonNullable<C>["close"] : never, mate = "moulder") =>
+  world.say(mate, { say: "That is as far as it goes.", case: { close } });
+
+describe("ending a case", () => {
+  it("asks each participating Mate once, records the outcome, positions and decisions, and ends it Completed as Concluded", async () => {
+    const world = caseWorld({ lines: caseLines, openCase: { entries: [challengeEntry] } });
+    await closing(world, concluded);
+    // Deep Focus and Scullery have lines in the case, and so does Moulder, who just closed it.
+    expect(world.model.reflect.mock.calls.map(([input]) => input.mate.name).sort()).toEqual(["Deep Focus", "Moulder", "Scullery"]);
+    expect(world.continuities.map((saved) => saved[1]).sort()).toEqual(["deep-focus", "moulder", "scullery"]);
+    expect(world.archive).toHaveLength(1);
+    const ended = world.archive[0]!;
+    expect(ended).toMatchObject({ status: "completed", transitions: ["concluding", "memory_decisions", "complete"] });
+    expect(ended.outcome).toMatchObject({ outcome: "concluded", reason: "Two frames show a deer.", stillUnknown: [] });
+    expect(ended.outcome!.memoryDecisions).toHaveLength(3);
+    expect(ended.outcome!.memoryDecisions).toContainEqual(expect.objectContaining({ name: "Scullery", kept: false, reason: "Nothing new for me." }));
+    expect(ended.outcome!.positions).toContainEqual(expect.objectContaining({ name: "Scullery", lastLine: "That is a shadow.", holdsOpenChallenge: true }));
+    expect(ended.entries.at(-1)).toMatchObject({ kind: "closed", outcome: "concluded", answeredBy: ["obs-second"], by: "Moulder" });
+    expect(world.closed[0]).toMatchObject({ outcome: "concluded", reason: "Two frames show a deer." });
+    expect(world.messages.at(-1)).toMatchObject({
+      senderKind: "director", investigationId: "case-1", body: "Case concluded: Two frames show a deer.",
+      request: { case: { id: "case-1", role: "ended", event: "ended", outcome: "concluded" } },
+    });
+  });
+
+  it("ends Unresolved with what is still unknown and no forced agreement, still Completed", async () => {
+    const world = caseWorld({ lines: caseLines, openCase: { entries: [challengeEntry] } });
+    await closing(world, unresolved);
+    const ended = world.archive[0]!;
+    expect(ended.status).toBe("completed");
+    expect(ended.outcome).toMatchObject({ outcome: "unresolved", stillUnknown: ["What it was."] });
+    expect(world.closed[0]).toMatchObject({ outcome: "unresolved", stillUnknown: ["What it was."] });
+    expect(world.messages.at(-1)!.body).toBe("Case unresolved: We looked and could not tell.");
+  });
+
+  it("keeps nothing for a Mate whose reflection fails, says why, and still ends the case", async () => {
+    const world = caseWorld({ lines: caseLines, openCase: {}, failReflectionFor: ["Scullery"] });
+    await closing(world, concluded);
+    expect(world.archive[0]!.status).toBe("completed");
+    expect(world.archive[0]!.outcome!.memoryDecisions).toContainEqual(expect.objectContaining({ name: "Scullery", kept: false, failed: true, reason: expect.stringContaining("the reflection timed out") }));
+    expect(world.continuities.map((saved) => saved[1])).not.toContain("scullery");
+  });
+
+  it("saves what a Mate decides to keep through the same merge a wrap-up uses", async () => {
+    const world = caseWorld({
+      lines: caseLines, openCase: {},
+      reflect: async (input) => ({
+        beliefs: [], goals: [], feelings: [],
+        decision: input.mate.name === "Deep Focus"
+          ? { reason: "It was seen again.", sameAs: null, people: [], keep: { account: "A deer was at the east rail.", take: "I logged it.", importance: 4, about: ["Deck cam"], sources: [{ kind: "told_by_mate", ids: ["m3"] }] } }
+          : { reason: "Nothing new for me.", sameAs: null, keep: null, people: [] },
+      }),
+    });
+    await closing(world, concluded);
+    const saved = world.continuities.find((entry) => entry[1] === "deep-focus")![2] as { memories?: unknown[] };
+    expect(saved.memories).toHaveLength(1);
+    expect(world.archive[0]!.outcome!.memoryDecisions).toContainEqual(expect.objectContaining({ name: "Deep Focus", kept: true, account: "A deer was at the east rail.", importance: 4 }));
+  });
+
+  it("lets the Director end the case, and asks for no reflection when nobody spoke in it", async () => {
+    const world = caseWorld({ lines: [owner], openCase: {} });
+    world.model.next.mockResolvedValueOnce({ mateId: null, request: null, case: { close: unresolved } });
+    await world.run("director_turn", { afterMessageId: "m1", chain: 1 });
+    expect(world.model.reflect).not.toHaveBeenCalled();
+    expect(world.archive[0]).toMatchObject({ status: "completed", outcome: { outcome: "unresolved", memoryDecisions: [] } });
+  });
+
+  it("ends Incomplete with no Memory_Decisions", async () => {
+    const world = caseWorld({ lines: caseLines, openCase: {} });
+    const hook = channelWorkFailureHook({ runner: world.runner, now: world.now });
+    await hook({ id: "j", organizationId: "org", environmentId: ENV, kind: "mate_turn", payload: {}, attempts: 3, agentPrincipalId: "agent" }, as, "the model timed out", "failed");
+    expect(world.model.reflect).not.toHaveBeenCalled();
+    expect(world.archive[0]).toMatchObject({ status: "incomplete", completionReason: "mate_turn failed after 3 attempts: the model timed out" });
+    expect(world.archive[0]!.outcome).toMatchObject({ outcome: "incomplete", memoryDecisions: [] });
+    expect(world.closed[0]).toMatchObject({ outcome: "incomplete" });
+    expect(world.messages.at(-1)).toMatchObject({ senderKind: "director", body: expect.stringContaining("Case incomplete: mate_turn failed after 3 attempts") });
+  });
+
+  it("will not end a case whose action is about to run, and says so", async () => {
+    const world = caseWorld({ lines: caseLines, openCase: { status: "command_ready" } });
+    await closing(world, concluded);
+    expect(world.caseRow).not.toBeNull();
+    expect(world.messages.at(-1)).toMatchObject({ senderKind: "director", body: expect.stringContaining("can end once the action") });
+  });
+});
+
+describe("Property 9: a job that fails past the Retry_Bound ends the open case Incomplete, and no sooner", () => {
+  it("writes each failed attempt into the retry state and ends the case only when the job fails for good", async () => {
+    await fc.assert(fc.asyncProperty(fc.integer({ min: 1, max: 6 }), async (attempts) => {
+      const world = caseWorld({ lines: caseLines, openCase: {} });
+      const hook = channelWorkFailureHook({ runner: world.runner, now: world.now });
+      for (let attempt = 1; attempt <= attempts; attempt += 1) {
+        const outcome = attempt >= 3 ? "failed" : "pending";
+        if (world.caseRow === null) break;
+        await hook({ id: "j", organizationId: "org", environmentId: ENV, kind: "director_turn", payload: {}, attempts: attempt, agentPrincipalId: "agent" }, as, `error ${attempt}`, outcome);
+        if (attempt < 3) {
+          expect(world.caseRow).not.toBeNull();
+          expect(world.caseRow!.retry).toMatchObject({ step: "director_turn", attempts: attempt, lastError: `error ${attempt}` });
+        }
+      }
+      if (attempts < 3) expect(world.archive).toHaveLength(0);
+      else expect(world.archive[0]).toMatchObject({ status: "incomplete" });
+    }), { numRuns: 12 });
+  });
+
+  it("ignores jobs that are not the Channel's, and Worlds with no open case", async () => {
+    const world = caseWorld({ lines: caseLines, openCase: {} });
+    const hook = channelWorkFailureHook({ runner: world.runner, now: world.now });
+    await hook({ id: "j", organizationId: "org", environmentId: ENV, kind: "observation", payload: {}, attempts: 3, agentPrincipalId: "agent" }, as, "x", "failed");
+    expect(world.caseRow).not.toBeNull();
+    const none = caseWorld({ lines: [owner] });
+    await channelWorkFailureHook({ runner: none.runner })({ id: "j", organizationId: "org", environmentId: ENV, kind: "mate_turn", payload: {}, attempts: 3, agentPrincipalId: "agent" }, as, "x", "failed");
+    expect(none.messages).toHaveLength(1);
+  });
+});
+
+describe("settling cases on the Heartbeat", () => {
+  const HOURS = 3_600_000;
+
+  it("ends a case with no new link for the idle limit Unresolved, not Incomplete, naming what would settle each challenge", async () => {
+    const world = caseWorld({ lines: [owner, deepLine], openCase: { entries: [challengeEntry], startedAt: new Date(TIME0 - 2 * HOURS).toISOString() } });
+    world.wait(25 * HOURS);
+    await world.run("heartbeat", {});
+    expect(world.archive).toHaveLength(1);
+    expect(world.archive[0]).toMatchObject({ status: "completed" });
+    expect(world.archive[0]!.outcome).toMatchObject({ outcome: "unresolved", reason: expect.stringContaining("went quiet") });
+    expect(world.archive[0]!.outcome!.stillUnknown).toEqual(["What is at the east rail?", expect.stringContaining("A second frame.")]);
+  });
+
+  it("leaves a case alone that was linked to inside the idle limit", async () => {
+    const world = caseWorld({ lines: [owner, { ...deepLine, investigationId: "case-1" }], openCase: {} });
+    world.wait(2 * HOURS);
+    await world.run("heartbeat", {});
+    expect(world.caseRow).not.toBeNull();
+  });
+
+  const waiting = (action: Record<string, unknown>, later: Record<string, unknown>[] = []) => caseWorld({
+    lines: [owner, deepLine],
+    openCase: { status: "waiting_for_approval", entries: [{ kind: "decision", decision: "act", by: "Moulder", actionId: "action-9", reason: "Go and look." }, ...later] },
+    actions: [{ id: "action-9", providerId: "p-roomba", capability: "local.action.bounded-start-stop", approvalStatus: "pending", commandStatus: "not_claimed", outcome: null, finishedAt: null, blockedReason: null, createdAt: "2026-11-17T03:00:00.000Z", ...action }],
+  });
+
+  it("ends a waiting case whose action was rejected: Incomplete with the reason when nobody decided, Concluded or Unresolved when they did", async () => {
+    const plain = waiting({ approvalStatus: "rejected" });
+    plain.wait(40 * 60_000);
+    await plain.run("heartbeat", {});
+    expect(plain.archive[0]).toMatchObject({ status: "incomplete", completionReason: "The action was rejected, so it did not run." });
+    const nothing = waiting({ approvalStatus: "expired" }, [{ kind: "decision", decision: "no_change", by: "Scullery", reason: "It was a deer." }]);
+    nothing.wait(40 * 60_000);
+    await nothing.run("heartbeat", {});
+    expect(nothing.archive[0]!.outcome).toMatchObject({ outcome: "concluded", reason: "The action was expired, so it did not run. It was a deer." });
+    const watching = waiting({ approvalStatus: "rejected" }, [{ kind: "decision", decision: "watch", by: "Scullery", reason: "Wait." }]);
+    watching.wait(40 * 60_000);
+    await watching.run("heartbeat", {});
+    expect(watching.archive[0]!.outcome).toMatchObject({ outcome: "unresolved", stillUnknown: ["What is at the east rail?"] });
+  });
+
+  it("keeps a case open for the post-action look when its action ran, and does nothing while it still waits", async () => {
+    const still = waiting({});
+    still.wait(40 * 60_000);
+    await still.run("heartbeat", {});
+    expect(still.caseRow).toMatchObject({ status: "waiting_for_approval", transitions: [] });
+    const ran = waiting({ approvalStatus: "approved", commandStatus: "sent", outcome: "successful", finishedAt: "2026-11-17T03:10:00.000Z" });
+    ran.wait(40 * 60_000);
+    await ran.run("heartbeat", {});
+    expect(ran.caseRow).toMatchObject({ status: "observing", transitions: ["command_ready", "observing"] });
+    expect(ran.caseRow!.entries.at(-1)).toMatchObject({ kind: "action_result", actionId: "action-9", outcome: "successful" });
+  });
+
+  it("gives the Director the open case in its review, and an uneventful heartbeat still posts nothing", async () => {
+    const world = caseWorld({ lines: [owner, { ...deepLine, investigationId: "case-1" }], openCase: { entries: [challengeEntry] } });
+    world.wait(10 * 60_000);
+    const before = world.messages.length;
+    await world.run("heartbeat", {});
+    expect(world.model.heartbeat.mock.calls[0]![0].case?.openChallenges).toHaveLength(1);
+    expect(world.messages).toHaveLength(before);
+    expect(world.queued.filter((job) => job.kind === "mate_turn")).toEqual([]);
   });
 });

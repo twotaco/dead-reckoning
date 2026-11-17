@@ -47,13 +47,14 @@ import type {
   InvestigationRepository,
   PendingWorkKind,
   TenantRepositories,
+  WorkOutcome,
   TenantTransactionRunner,
   VerifiedPrincipalContext,
 } from "@dead-reckoning/postgres";
 import { BOUNDED_MOVEMENT_CAPABILITY } from "@dead-reckoning/domain";
 import { DeviceActionError, MovementCapabilityError } from "@dead-reckoning/postgres";
 
-import { caseState, endedView, repeatedChallenges, repeatedNote, type CaseState } from "./channel-cases.js";
+import { caseState, endedView, endedWords, participants, repeatedChallenges, repeatedNote, wentQuiet, type CaseState } from "./channel-cases.js";
 import { movementPolicyFor } from "./movement-capability.js";
 import { LOOK_AGAIN, askPointer, asksToStop, groundLabels, movementFor } from "./movement-loop-view.js";
 import type { WorkHandler } from "./worker.js";
@@ -160,6 +161,267 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       if (saved) return true;
     }
     log(`${first.mate.name}'s memories weren't consolidated: its profile kept changing`);
+    return false;
+  }
+
+  /**
+   * One Mate reflects once on an exchange of Channel lines: it is consolidated first when its memories are full, asked
+   * for its reflection, and its inner life and its Memory_Decision are saved. The wrap-up and the end of a case both use
+   * it, so a Memory_Decision follows the same rules either way. Returns the reflection, which holds the Memory_Decision.
+   */
+  async function reflectMate(
+    job: ClaimedWork,
+    as: (operation: string) => VerifiedPrincipalContext,
+    listed: ChannelMate,
+    exchangeOf: Readonly<{
+      crew: readonly ChannelMate[];
+      world: { name: string; description: string; now: string };
+      scenario: string;
+      situation: string;
+      said: readonly ChannelMessageRecord[];
+      readings: readonly ChannelObservation[];
+      lines: readonly ChannelLine[];
+      clock: (iso: string) => string;
+      throughSequence: number;
+      beliefCitations: readonly string[];
+      from: string;
+      to: string;
+    }>,
+  ): Promise<Reflection> {
+    const { world, scenario, situation, said, readings, lines, clock, throughSequence, beliefCitations } = exchangeOf;
+    const gathered = { crew: exchangeOf.crew };
+    const exchangeFrom = exchangeOf.from;
+    const exchangeTo = exchangeOf.to;
+    // A Mate at its limit of memories is consolidated before this save, so the new one has room.
+    let mate = listed;
+    if (activeMemoryCount(upgradeContinuity(listed.continuity)) >= ACTIVE_MEMORIES_MAX) {
+      try {
+        if (await consolidateMate(job, as, listed.id)) {
+          mate = (await runner.run(as("character_write"), (repositories) => repositories.channel.crew(job.environmentId)))
+            .find((member) => member.id === listed.id) ?? listed;
+        }
+      } catch (error) {
+        log(`${listed.name}'s memories weren't consolidated: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    const profile = mate.profile;
+    const exchange: ExchangeRecords = {
+      observations: readings.map((reading) => ({ id: reading.id, own: mate.body !== null && reading.providerId === mate.body.providerId })),
+      lines: said.map((line) => ({
+        id: line.id, speakerKind: line.senderKind, own: line.senderMateId === mate.id,
+        ...(line.senderKind === "member" && line.senderUserId !== undefined ? { memberUserId: line.senderUserId, speaker: line.senderLabel } : {}),
+      })),
+    };
+    const members = [...new Map(exchange.lines.flatMap((line) => (line.memberUserId === undefined
+      ? [] : [[line.memberUserId, { memberUserId: line.memberUserId, name: line.speaker ?? "" }] as const]))).values()];
+    // What it is reminded of by this Exchange: the same recall a turn uses, so it can say a memory repeats one it holds.
+    const aboutExchange = recallTurnFor(now(), {
+      tags: [mate.body?.alias, ...readings.map((reading) => reading.providerAlias), ...said.filter((line) => line.senderKind !== "card").map((line) => line.senderLabel)],
+      texts: [...said.map((line) => line.body), ...readings.map((reading) => observationSummary(reading))],
+      memberIds: [...new Set(said.flatMap((line) => (line.senderUserId === undefined ? [] : [line.senderUserId])))],
+    });
+    const recalledForExchange = recall(mate.continuity, aboutExchange);
+    const held = recalledForExchange.memories.map((memory) => ({ id: memory.id, account: memory.text }));
+    const reflection = await metered(as, job.environmentId, mate.id, () => model.reflect({
+      world, scenario, situation,
+      mate: {
+        name: mate.name,
+        identitySummary: typeof profile.identitySummary === "string" ? profile.identitySummary : "",
+        body: mate.body?.alias ?? null,
+        traits: strings(profile.personalityTraits),
+        ...(typeof profile.voice === "string" ? { voice: profile.voice } : {}),
+        ...(typeof profile.lens === "string" ? { lens: profile.lens } : {}),
+        ...innerLife(mate.continuity, gathered.crew, recalledForExchange),
+        // By id, so the reflection updates a belief in place instead of adding a copy of it.
+        beliefs: recalledForExchange.beliefs.map(({ id, summary, disposition }) => ({
+          id, summary, disposition: disposition as InnerLife["beliefs"][number]["disposition"],
+        })),
+      },
+      others: gathered.crew.filter((other) => other.id !== mate.id).map((other) => other.name),
+      lines,
+      exchange: {
+        ...exchange,
+        members,
+        readings: readings.map((reading, index) => ({
+          id: reading.id, at: clock(reading.at), summary: observationSummary(reading), own: exchange.observations[index]!.own,
+        })),
+      },
+      held,
+    }));
+    const continuity = grownContinuity(mate.continuity, reflection, gathered.crew, {
+      organizationId: job.organizationId, environmentId: job.environmentId, cited: beliefCitations, at: new Date().toISOString(),
+      exchange, exchangeThrough: throughSequence, from: exchangeFrom, to: exchangeTo,
+    });
+    const kept = await runner.run(as("character_write"), (repositories) =>
+      repositories.channel.saveContinuity(job.environmentId, mate.id, continuity, mate.version));
+    if (!kept) log(`${mate.name}'s reflection wasn't saved: its profile changed meanwhile`);
+    // Enough new memories since Consolidation last looked: one job per Mate, collapsed while one waits.
+    else if (consolidationDue(continuity, now())) {
+      await runner.run(as("character_write"), (repositories) => enqueue(repositories, job, "consolidate", { mateId: mate.id }, `consolidate:${mate.id}`));
+    }
+    return reflection;
+  }
+
+  /** What one participating Mate decided to keep of a case, as the Case_History records it. */
+  type RecordedDecision = Readonly<{
+    mateId: string; name: string; reason: string; kept: boolean;
+    account?: string; take?: string; importance?: number; failed?: true;
+  }>;
+
+  /** Moves an open case to Completed through its end steps, in one transaction. */
+  async function advanceToEnd(as: (operation: string) => VerifiedPrincipalContext, caseId: string, reason: string): Promise<void> {
+    await runner.run(as("investigation_advance"), async (repositories) => {
+      const stamp = new Date(now()).toISOString();
+      let record = await repositories.investigations.findById(caseId);
+      if (record === null) throw new Error("The case is gone.");
+      const steps = [
+        { kind: "continue", nextStatus: "concluding", pendingStep: { kind: "finalize_case_history", effectId: `case:${caseId}:end:1` } },
+        { kind: "continue", nextStatus: "memory_decisions", pendingStep: { kind: "decide_memory", effectId: `case:${caseId}:end:2` } },
+        { kind: "complete", reason },
+      ] as const;
+      for (const transition of steps) {
+        record = await repositories.investigations.advance({ investigationId: caseId, expectedVersion: record.version, transition, now: stamp });
+      }
+    });
+  }
+
+  /**
+   * Ends the open Channel_Case. Concluded and Unresolved ask each participating Mate for one Memory_Decision through its
+   * reflection, write the outcome, each Mate's position and the decisions into the Case_History, and end it Completed;
+   * Incomplete asks for none, because the step that failed is the model call they need. The Director says so in the
+   * Channel. Returns whether the case ended; a refusal is logged and said, and the case stays open.
+   */
+  async function endChannelCase(
+    job: ClaimedWork,
+    as: (operation: string) => VerifiedPrincipalContext,
+    caseId: string,
+    ending: Readonly<{
+      outcome: "concluded" | "unresolved" | "incomplete";
+      reason: string;
+      answeredBy?: readonly string[];
+      stillUnknown?: readonly string[];
+      by: string | null;
+    }>,
+  ): Promise<boolean> {
+    const reason = ending.reason.trim().slice(0, 900);
+    try {
+      if (ending.outcome === "incomplete") {
+        await endIncomplete(runner, as, caseId, reason, now());
+      } else {
+        const gathered = await runner.run(as("character_write"), async (repositories) => ({
+          open: await repositories.investigations.openChannelCase(job.environmentId),
+          crew: await repositories.channel.crew(job.environmentId),
+          direction: await repositories.channel.direction(job.environmentId),
+          summary: await repositories.channel.summary(job.environmentId),
+          recent: await repositories.channel.recent(job.environmentId, 200),
+        }));
+        const open = gathered.open;
+        if (open === null || open.investigationId !== caseId) return false;
+        if (open.status === "command_ready") {
+          await directorLine(job, as, "That case can end once the action that is about to run has reported.", { caseId });
+          return false;
+        }
+        const state = caseState(open);
+        const clock = worldClock(gathered.direction?.timeZone ?? "UTC");
+        const world = { name: gathered.direction?.name ?? "", description: gathered.direction?.description ?? "", now: clock(new Date(now()).toISOString()) };
+        const scenario = gathered.direction?.scenario ?? "";
+        const situation = gathered.summary?.summary ?? "";
+        const members = participants(state, gathered.crew);
+        // The case's own lines, and the members' lines that settled a challenge: all a memory from it may rest on.
+        const settling = new Set(state.entries.filter((entry) => entry.kind === "settled")
+          .flatMap((entry) => (Array.isArray(entry.grounds) ? entry.grounds.map(String) : [])));
+        const said = gathered.recent.filter((message) => message.senderKind !== "director"
+          && (message.investigationId === caseId || state.linkedIds.has(message.id) || (message.senderKind === "member" && settling.has(message.id))));
+        const cited = [...new Set(said.flatMap((message) => message.observationIds))];
+        const readings = (await runner.run(as("character_write"), (repositories) =>
+          Promise.all(cited.map((id) => repositories.channel.observation(job.environmentId, id)))))
+          .filter((reading): reading is ChannelObservation => reading !== null);
+        const lines = said.map((message) => ({ ...toLine(message), at: clock(message.createdAt) }));
+        const decisions: RecordedDecision[] = [];
+        for (const { mate } of members) {
+          if (said.length === 0) {
+            decisions.push({ mateId: mate.id, name: mate.name, reason: "Nothing was said in the case, so there was nothing to keep.", kept: false });
+            continue;
+          }
+          try {
+            const reflection = await reflectMate(job, as, mate, {
+              crew: gathered.crew, world, scenario, situation, said, readings, lines, clock,
+              throughSequence: said.at(-1)!.sequence, beliefCitations: cited.slice(0, 5), from: said[0]!.createdAt, to: said.at(-1)!.createdAt,
+            });
+            const keep = reflection.decision.keep;
+            decisions.push({
+              mateId: mate.id, name: mate.name, reason: reflection.decision.reason, kept: keep !== null,
+              ...(keep === null ? {} : { account: keep.account, take: keep.take, importance: keep.importance }),
+            });
+          } catch (error) {
+            // A failed reflection keeps nothing, says why, and does not stop the case from ending.
+            const why = error instanceof Error ? error.message : String(error);
+            log(`${mate.name}'s reflection on the case failed: ${why}`);
+            decisions.push({ mateId: mate.id, name: mate.name, reason: `The reflection failed: ${why}`.slice(0, 300), kept: false, failed: true });
+          }
+        }
+        const challenges = state.view.openChallenges;
+        const positions = members.map(({ mate, lastLine }) => ({
+          mateId: mate.id, name: mate.name, lastLine,
+          holdsOpenChallenge: challenges.some((challenge) => challenge.byMateId === mate.id),
+          disputedBy: challenges.filter((challenge) => challenge.againstMateId === mate.id).map((challenge) => challenge.by),
+        }));
+        await keepEntry(job, as, caseId, {
+          kind: "closed", outcome: ending.outcome, reason, by: ending.by, at: new Date(now()).toISOString(),
+          ...(ending.answeredBy === undefined ? {} : { answeredBy: ending.answeredBy }),
+        }, "the end of the case", null, null);
+        await runner.run(as("character_write"), (repositories) => repositories.investigations.setCaseOutcome(caseId, {
+          outcome: ending.outcome, reason, stillUnknown: ending.outcome === "unresolved" ? [...(ending.stillUnknown ?? [])] : [],
+          positions, memoryDecisions: decisions,
+        }));
+        await advanceToEnd(as, caseId, reason);
+      }
+      await directorLine(job, as, endedWords(ending.outcome, reason), {
+        caseId, request: { case: { id: caseId, role: "ended", event: "ended", outcome: ending.outcome, reason } },
+      }).catch((error: unknown) => log(`the end of the case wasn't announced: ${error instanceof Error ? error.message : String(error)}`));
+      return true;
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      log(`the case in ${job.environmentId} couldn't end: ${why}`);
+      await directorLine(job, as, `The case couldn't end yet. ${why}`.slice(0, 600), { caseId }).catch(() => undefined);
+      return false;
+    }
+  }
+
+  /**
+   * On a Heartbeat: a case waiting for approval ends when its action was rejected or lapsed (Concluded without the
+   * action if someone decided nothing changes, Unresolved if they decided to keep watching, otherwise Incomplete with
+   * the blocking reason), and goes on to its post-action look when the action ran. Returns whether the case ended.
+   */
+  async function settleWaitingCase(job: ClaimedWork, as: (operation: string) => VerifiedPrincipalContext, state: CaseState): Promise<boolean> {
+    const caseId = state.record.investigationId;
+    const acted = state.entries.filter((entry) => entry.kind === "decision" && typeof entry.actionId === "string");
+    const proposed = acted.at(-1);
+    if (proposed === undefined) return false;
+    const actions = await runner.run(as("character_write"), (repositories) => repositories.deviceActions.proposals(job.environmentId));
+    const action = actions.find((candidate) => candidate.id === proposed.actionId);
+    if (action === undefined) return false;
+    if (action.approvalStatus === "rejected" || action.approvalStatus === "expired") {
+      const after = state.entries.slice(state.entries.indexOf(proposed) + 1).filter((entry) => entry.kind === "decision");
+      const last = after.at(-1);
+      const without = `The action was ${action.approvalStatus}, so it did not run.`;
+      if (last?.decision === "no_change") return endChannelCase(job, as, caseId, { outcome: "concluded", reason: `${without} ${String(last.reason ?? "")}`.trim(), answeredBy: [], by: null });
+      if (last?.decision === "watch") return endChannelCase(job, as, caseId, { outcome: "unresolved", reason: `${without} ${String(last.reason ?? "")}`.trim(), stillUnknown: [state.record.question], by: null });
+      return endChannelCase(job, as, caseId, { outcome: "incomplete", reason: `${without}${action.blockedReason === null ? "" : ` ${action.blockedReason}`}`, by: null });
+    }
+    if (action.outcome !== null && action.finishedAt !== null) {
+      // It ran: the case stays open for the post-action Observation, at the observing step.
+      await keepEntry(job, as, caseId, { kind: "action_result", actionId: action.id, outcome: action.outcome, at: new Date(now()).toISOString() }, "the action's result", null, null);
+      await runner.run(as("investigation_advance"), async (repositories) => {
+        let record = await repositories.investigations.findById(caseId);
+        if (record === null || record.status !== "waiting_for_approval") return;
+        const stamp = new Date(now()).toISOString();
+        record = await repositories.investigations.advance({ investigationId: caseId, expectedVersion: record.version, now: stamp,
+          transition: { kind: "continue", nextStatus: "command_ready", pendingStep: { kind: "prepare_command", effectId: `case:${caseId}:ran:1` } } });
+        await repositories.investigations.advance({ investigationId: caseId, expectedVersion: record.version, now: stamp,
+          transition: { kind: "continue", nextStatus: "observing", pendingStep: { kind: "collect_post_action_observation", effectId: `case:${caseId}:ran:2` } } });
+      });
+    }
     return false;
   }
 
@@ -288,6 +550,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
     job: ClaimedWork,
     as: (operation: string) => VerifiedPrincipalContext,
     choice: NonNullable<DirectorChoice["case"]>,
+    scene: Scene | undefined,
   ): Promise<void> {
     if (choice.open !== undefined) {
       const opened = await openChannelCase(job, as, choice.open, { mateIds: [], by: { kind: "director" }, initiating: null });
@@ -296,6 +559,13 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           caseId: opened.id, request: { case: { id: opened.id, role: "opened", event: "opened", question: choice.open.question } },
         }).catch((error: unknown) => log(`the case's opening wasn't announced: ${error instanceof Error ? error.message : String(error)}`));
       }
+    }
+    if (choice.close !== undefined && scene?.caseState != null) {
+      await endChannelCase(job, as, scene.caseState.record.investigationId, {
+        outcome: choice.close.outcome, reason: choice.close.reason, by: "Director",
+        ...(choice.close.answeredBy === undefined ? {} : { answeredBy: choice.close.answeredBy }),
+        ...(choice.close.stillUnknown === undefined ? {} : { stillUnknown: choice.close.stillUnknown }),
+      });
     }
   }
 
@@ -586,6 +856,15 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           await waitForApproval(job, as, caseId, actionId);
         }
       }
+
+      // It says the case has run its course: the case ends, and each participating Mate decides what to keep.
+      if (block?.close !== undefined && caseId !== null && proposedIn !== null) {
+        await endChannelCase(job, as, caseId, {
+          outcome: block.close.outcome, reason: block.close.reason, by: mate.name,
+          ...(block.close.answeredBy === undefined ? {} : { answeredBy: block.close.answeredBy }),
+          ...(block.close.stillUnknown === undefined ? {} : { stillUnknown: block.close.stillUnknown }),
+        });
+      }
     },
 
     // After a message: who, if anyone, speaks next.
@@ -684,73 +963,10 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const exchangeFrom = said[0]!.createdAt;
       const exchangeTo = said.at(-1)!.createdAt;
       for (const listed of gathered.crew.filter((member) => speakers.has(member.id))) {
-        // A Mate at its limit of memories is consolidated before this save, so the new one has room.
-        let mate = listed;
-        if (activeMemoryCount(upgradeContinuity(listed.continuity)) >= ACTIVE_MEMORIES_MAX) {
-          try {
-            if (await consolidateMate(job, as, listed.id)) {
-              mate = (await runner.run(as("character_write"), (repositories) => repositories.channel.crew(job.environmentId)))
-                .find((member) => member.id === listed.id) ?? listed;
-            }
-          } catch (error) {
-            log(`${listed.name}'s memories weren't consolidated: ${error instanceof Error ? error.message : String(error)}`);
-          }
-        }
-        const profile = mate.profile;
-        const exchange: ExchangeRecords = {
-          observations: readings.map((reading) => ({ id: reading.id, own: mate.body !== null && reading.providerId === mate.body.providerId })),
-          lines: said.map((line) => ({
-            id: line.id, speakerKind: line.senderKind, own: line.senderMateId === mate.id,
-            ...(line.senderKind === "member" && line.senderUserId !== undefined ? { memberUserId: line.senderUserId, speaker: line.senderLabel } : {}),
-          })),
-        };
-        const members = [...new Map(exchange.lines.flatMap((line) => (line.memberUserId === undefined
-          ? [] : [[line.memberUserId, { memberUserId: line.memberUserId, name: line.speaker ?? "" }] as const]))).values()];
-        // What it is reminded of by this Exchange: the same recall a turn uses, so it can say a memory repeats one it holds.
-        const aboutExchange = recallTurnFor(now(), {
-          tags: [mate.body?.alias, ...readings.map((reading) => reading.providerAlias), ...said.filter((line) => line.senderKind !== "card").map((line) => line.senderLabel)],
-          texts: [...said.map((line) => line.body), ...readings.map((reading) => observationSummary(reading))],
-          memberIds: [...new Set(said.flatMap((line) => (line.senderUserId === undefined ? [] : [line.senderUserId])))],
+        await reflectMate(job, as, listed, {
+          crew: gathered.crew, world, scenario, situation, said, readings, lines, clock, throughSequence, beliefCitations,
+          from: exchangeFrom, to: exchangeTo,
         });
-        const recalledForExchange = recall(mate.continuity, aboutExchange);
-        const held = recalledForExchange.memories.map((memory) => ({ id: memory.id, account: memory.text }));
-        const reflection = await metered(as, job.environmentId, mate.id, () => model.reflect({
-          world, scenario, situation,
-          mate: {
-            name: mate.name,
-            identitySummary: typeof profile.identitySummary === "string" ? profile.identitySummary : "",
-            body: mate.body?.alias ?? null,
-            traits: strings(profile.personalityTraits),
-            ...(typeof profile.voice === "string" ? { voice: profile.voice } : {}),
-            ...(typeof profile.lens === "string" ? { lens: profile.lens } : {}),
-            ...innerLife(mate.continuity, gathered.crew, recalledForExchange),
-            // By id, so the reflection updates a belief in place instead of adding a copy of it.
-            beliefs: recalledForExchange.beliefs.map(({ id, summary, disposition }) => ({
-              id, summary, disposition: disposition as InnerLife["beliefs"][number]["disposition"],
-            })),
-          },
-          others: gathered.crew.filter((other) => other.id !== mate.id).map((other) => other.name),
-          lines,
-          exchange: {
-            ...exchange,
-            members,
-            readings: readings.map((reading, index) => ({
-              id: reading.id, at: clock(reading.at), summary: observationSummary(reading), own: exchange.observations[index]!.own,
-            })),
-          },
-          held,
-        }));
-        const continuity = grownContinuity(mate.continuity, reflection, gathered.crew, {
-          organizationId: job.organizationId, environmentId: job.environmentId, cited: beliefCitations, at: new Date().toISOString(),
-          exchange, exchangeThrough: throughSequence, from: exchangeFrom, to: exchangeTo,
-        });
-        const kept = await runner.run(as("character_write"), (repositories) =>
-          repositories.channel.saveContinuity(job.environmentId, mate.id, continuity, mate.version));
-        if (!kept) log(`${mate.name}'s reflection wasn't saved: its profile changed meanwhile`);
-        // Enough new memories since Consolidation last looked: one job per Mate, collapsed while one waits.
-        else if (consolidationDue(continuity, now())) {
-          await runner.run(as("character_write"), (repositories) => enqueue(repositories, job, "consolidate", { mateId: mate.id }, `consolidate:${mate.id}`));
-        }
       }
       // More waiting than one wrap-up takes: carry on with the rest.
       if (gathered.lines.length === 120) await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job, 0));
@@ -769,6 +985,22 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         await runner.run(as("character_write"), async (repositories) => {
           for (const member of overdue) await enqueue(repositories, job, "consolidate", { mateId: member.id }, `consolidate:${member.id}`);
         });
+      }
+      // A case that went quiet, or whose action was settled while it waited, is settled here, whatever the Scenario.
+      const open = scene.caseState;
+      if (open !== null) {
+        const ended = open.record.status === "waiting_for_approval"
+          ? await settleWaitingCase(job, as, open).catch((error: unknown) => {
+            log(`a waiting case wasn't settled: ${error instanceof Error ? error.message : String(error)}`);
+            return false;
+          })
+          : false;
+        if (!ended && open.record.status !== "waiting_for_approval" && wentQuiet(open, now())) {
+          await endChannelCase(job, as, open.record.investigationId, {
+            outcome: "unresolved", by: null, reason: "It went quiet: nothing new was linked to it for 24 hours.",
+            stillUnknown: [open.record.question, ...open.view.openChallenges.map((challenge) => `${challenge.by} challenged ${challenge.against}; to settle it: ${challenge.settledBy}`)],
+          });
+        }
       }
       if (scene.scenario === "" || scene.crew.length === 0) return;
       // A conversation is going on: let it carry on instead of starting another beside it.
@@ -815,7 +1047,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
   ): Promise<void> {
     // The Director may open or end the World's case, whether or not it wakes anyone.
     if (choice.case !== undefined) {
-      await applyDirectorCase(job, as, choice.case).catch((error: unknown) =>
+      await applyDirectorCase(job, as, choice.case, scene).catch((error: unknown) =>
         log(`the Director's case choice wasn't applied: ${error instanceof Error ? error.message : String(error)}`));
     }
     if (choice.mateId === null || chain >= RUNAWAY_FUSE) {
@@ -854,6 +1086,64 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       }, `turn:${choice.mateId}:${job.id}`);
     });
   }
+}
+
+/** How the worker tells the Channel work a job failed, so an open case can record it and end honestly. */
+export type CaseFailureHook = (
+  job: ClaimedWork, as: (operation: string) => VerifiedPrincipalContext, message: string, outcome: WorkOutcome,
+) => Promise<void>;
+
+/** Ends the open Channel_Case Incomplete: its outcome and reason first, then its end status. It asks for no Memory_Decisions. */
+async function endIncomplete(
+  runner: TenantTransactionRunner,
+  as: (operation: string) => VerifiedPrincipalContext,
+  caseId: string,
+  reason: string,
+  nowMs: number,
+): Promise<void> {
+  const bounded = reason.trim().slice(0, 900) || "A step failed.";
+  await runner.run(as("character_write"), (repositories) => repositories.investigations.setCaseOutcome(caseId, {
+    outcome: "incomplete", reason: bounded, stillUnknown: [], positions: [], memoryDecisions: [],
+  }));
+  await runner.run(as("investigation_advance"), async (repositories) => {
+    const record = await repositories.investigations.findById(caseId);
+    if (record === null || record.endedAt !== null) return;
+    await repositories.investigations.advance({
+      investigationId: caseId, expectedVersion: record.version, now: new Date(nowMs).toISOString(),
+      transition: { kind: "mark_incomplete", reason: bounded },
+    });
+  });
+}
+
+const CASE_JOB_KINDS: ReadonlySet<string> = new Set(["mate_turn", "director_turn", "wrap_up", "heartbeat"]);
+
+/**
+ * The hook for the worker: each failed attempt of a Channel job in a World with an open Channel_Case is written into the
+ * case's retry state, and a job that fails for good ends the case Incomplete with the failed step and reason. Messages,
+ * entries and Action_Records the case had stay as they are, and nothing here starts a physical action.
+ */
+export function channelWorkFailureHook(
+  dependencies: Readonly<{ runner: TenantTransactionRunner; now?: () => number; log?: (message: string) => void }>,
+): CaseFailureHook {
+  const { runner } = dependencies;
+  const now = dependencies.now ?? Date.now;
+  const log = dependencies.log ?? (() => undefined);
+  return async (job, as, message, outcome) => {
+    if (!CASE_JOB_KINDS.has(job.kind)) return;
+    const open = await runner.run(as("investigation_advance"), (repositories) => repositories.investigations.openChannelCase(job.environmentId));
+    if (open === null) return;
+    await runner.run(as("investigation_advance"), (repositories) => repositories.investigations.recordRetry(open.investigationId, {
+      step: job.kind, attempts: job.attempts, lastError: message, at: new Date(now()).toISOString(),
+    }));
+    if (outcome !== "failed") return;
+    const reason = `${job.kind} failed after ${job.attempts} attempts: ${message}`;
+    await endIncomplete(runner, as, open.investigationId, reason, now());
+    await runner.run(as("character_write"), (repositories) => repositories.channel.post({
+      environmentId: job.environmentId, senderKind: "director", senderLabel: "Director", wakeReason: "none",
+      body: endedWords("incomplete", reason), investigationId: open.investigationId,
+      request: { case: { id: open.investigationId, role: "ended", event: "ended", outcome: "incomplete", reason: reason.slice(0, 900) } },
+    })).catch((error: unknown) => log(`the end of the case wasn't announced: ${error instanceof Error ? error.message : String(error)}`));
+  };
 }
 
 /** Speaking in the Channel as a member: everyone hears it; named Mates answer, otherwise the Director decides. */

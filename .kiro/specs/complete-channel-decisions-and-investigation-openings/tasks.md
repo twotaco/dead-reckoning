@@ -67,20 +67,20 @@ Tasks 1 and 2 stand alone. Task 4 wires them through Channel work, task 5 ends c
     - Cover the cases in the design's "Unit and example tests" for `channel-work.test.ts`. Do not change an existing test.
     - _Requirements: 1.1-1.11, 2.1-2.5, 3.1-3.10, 4.1-4.4_
 
-- [ ] 5. End cases honestly
-  - [ ] 5.1 End a case with one Memory_Decision per participant
+- [x] 5. End cases honestly
+  - [x] 5.1 End a case with one Memory_Decision per participant
     - Move the wrap-up's per-Mate reflection into `reflectMate` with no change to what the wrap-up does, and add `endChannelCase`: reflect once per participant for Concluded and Unresolved, validate and merge with the existing `validateDecision`, `checkSources` and `mergeDecision`, write `positions`, `memoryDecisions` and `stillUnknown` with `setCaseOutcome`, then advance to the end status. Record a failed reflection as keeping nothing, with the reason.
     - Do not edit `packages/application/src/memory.ts`.
     - _Requirements: 5.2-5.5, 5.7, 5.8_
-  - [ ] 5.2 Add the worker's failure hook
+  - [x] 5.2 Add the worker's failure hook
     - Add `onFailure` to `WorkerOptions` in `apps/api/src/worker.ts`, called once after a failed attempt and tolerant of its own failure. Pass the hook from `channelWorkHandlers` through `apps/api/src/server.ts`.
     - For `mate_turn`, `director_turn`, `wrap_up` and `heartbeat` jobs in a World with an open Channel_Case, write `recordRetry` on each failure, and end the case Incomplete with the failed step and reason, and no Memory_Decisions, when the job fails for good.
     - _Requirements: 5.4, 7.1-7.7_
-  - [ ] 5.3 Write property test and worker tests
+  - [x] 5.3 Write property test and worker tests
     - **Property 9: A job that fails past the Retry_Bound ends the open case Incomplete, and no sooner**
     - Add tests that the hook runs once per failed attempt and that a throwing hook does not stop the worker. Do not change an existing worker test.
     - **Validates: Requirements 7.1, 7.2, 7.5, 7.6**
-  - [ ] 5.4 Settle cases on the Heartbeat
+  - [x] 5.4 Settle cases on the Heartbeat
     - On each Heartbeat, end a case with no Case_Link for the Case_Idle_Limit Unresolved, and settle a `waiting_for_approval` case from its Action_Record. Give the Director the open case in its review.
     - Move a case with a proposal that needs approval to `waiting_for_approval` when the proposal is stored.
     - _Requirements: 5.6, 5.9, 6.1-6.4_
