@@ -40,7 +40,7 @@ No open questions remain.
 ## What exists already
 
 - `packages/domain/src/agent-connection/index.ts`: the permission catalog, `OPERATION_REGISTRY` (six setup operations, all `unavailable`, with `minimumOwnerRole`), `READ_OPERATION_REGISTRY`, and `assertOperationRegistryInvariant`.
-- `packages/domain/src/agent-connection/review-request.ts`: `ReviewRequestRecord`, `ApprovalBinding`, `canonicalJson`, `evaluateApproval`, `planResubmission`, the `AgentReviewRequestPort` interface, and `validateMateOnboardingDraft`. Nothing calls them yet.
+- `packages/domain/src/agent-connection/review-request.ts`: `ReviewRequestRecord`, `ApprovalBinding`, `canonicalJson`, `evaluateApproval`, `planResubmission`, the `AgentReviewRequestPort` interface, and `validateMateOnboardingDraft`. Nothing called them when this was written; `validateMateOnboardingDraft` was later deleted, and `validateNewMate` holds the Mate limits.
 - `packages/domain/src/agent-connection/manifest.ts`: builds the Access Manifest from a snapshot and an availability lookup.
 - `packages/postgres/src/agent-tenant-transaction-runner.ts`: already compares the owner's role with `minimumOwnerRole` for every operation (lines near 243 to 267). The role rule needs no new check there.
 - `apps/api/src/mcp/mcp-dispatch.ts` and `read-tools.ts`: the dispatcher, with an optional `reads` object and `READ_TOOLS`. The setup tools follow the same shape.
@@ -50,7 +50,7 @@ No open questions remain.
 
 ## Database Changes
 
-One new migration, the next free number at build time (`1762100000042_agent_setup_tools.sql` on main now), with a `-- Down Migration` section. `packages/postgres/MIGRATIONS.md` is updated in the same commit.
+The first migration takes the next free number at build time (`1762100000043_agent_setup_tools.sql`; 042 was taken by Movement_Loops), with a `-- Down Migration` section. Two later groups each added one more, for what their tools needed: `1762100000044_agent_draft_lookup.sql` and `1762100000045_agent_review_decisions.sql`. `packages/postgres/MIGRATIONS.md` is updated in the same commit as each.
 
 ### New table: `app.review_request`
 
@@ -160,7 +160,7 @@ It validates by calling a shared pure function, `validateNewDevice`, that this s
 
 ### `draft_mate_onboarding`
 
-Arguments: `name`, `identitySummary`, `traits` (array), `deviceId` (optional), `replacesReviewRequestId` (optional). It runs `validateNewMate`, extracted the same way from `createMate`. If `deviceId` is given, the function checks inside the transaction that the device is in the World and that no Mate holds it. `validateMateOnboardingDraft` in the domain package currently expects `displayName` and `profile`, which do not match the web app's Mate fields. This story replaces its body with the real shape and its tests with ones that match, since nothing else calls it.
+Arguments: `name`, `identitySummary`, `traits` (array), `deviceId` (optional), `replacesReviewRequestId` (optional). It runs `validateNewMate`, extracted the same way from `createMate`. If `deviceId` is given, the function checks inside the transaction that the device is in the World and that no Mate holds it. `validateMateOnboardingDraft` in the domain package expected fields that do not match the web app's Mate fields and nothing called it, so it is deleted rather than kept as a second copy of the limits.
 
 ## Reviewing and applying
 

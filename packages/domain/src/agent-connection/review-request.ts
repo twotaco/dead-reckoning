@@ -183,54 +183,6 @@ function onlyKeys(record: Record<string, unknown>, allowed: readonly string[]): 
 // eslint-disable-next-line no-control-regex
 const controlCharacters = /[\u0000-\u001f\u007f-\u009f]/u;
 
-export type NewMateDraft = Readonly<{
-  name: string;
-  identitySummary: string;
-  traits: readonly string[];
-  deviceId: string | null;
-}>;
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
-
-/**
- * A Mate onboarding draft is one new Mate with the fields the web app's add-Mate
- * form has: a name (1 to 40 characters), who they are (1 to 300), up to six
- * traits (1 to 30 each) and optionally the device they would be in. It has no
- * field that could name an existing Mate or touch continuity, Memories,
- * beliefs, goals or relationships, so unknown fields are refused.
- * shortcut: the limits repeat the web app's (validateNewMate in the postgres
- * package); change them in both places.
- */
-export function validateMateOnboardingDraft(draft: unknown): DraftResult<NewMateDraft> {
-  if (!isRecord(draft) || !onlyKeys(draft, ["name", "identitySummary", "traits", "deviceId"])) {
-    return rejected("draft_shape");
-  }
-  const short = (value: unknown, max: number): string | null => {
-    const text = typeof value === "string" ? value.trim() : "";
-    return text.length >= 1 && text.length <= max && !controlCharacters.test(text) ? text : null;
-  };
-  const name = short(draft.name, 40);
-  if (name === null) return rejected("mate_name");
-  const identitySummary = short(draft.identitySummary, 300);
-  if (identitySummary === null) return rejected("mate_identity_summary");
-  const rawTraits: unknown = draft.traits === undefined ? [] : draft.traits;
-  if (!Array.isArray(rawTraits) || rawTraits.length > 6) return rejected("mate_traits");
-  const traits = rawTraits.map((trait) => short(trait, 30));
-  if (traits.some((trait) => trait === null)) return rejected("mate_traits");
-  if (draft.deviceId !== undefined && (typeof draft.deviceId !== "string" || !UUID.test(draft.deviceId))) {
-    return rejected("mate_device");
-  }
-  return Object.freeze({
-    ok: true,
-    value: Object.freeze({
-      name,
-      identitySummary,
-      traits: Object.freeze(traits as string[]),
-      deviceId: typeof draft.deviceId === "string" ? draft.deviceId.toLowerCase() : null,
-    }),
-  });
-}
-
 export type DeviceCheckRequestDraft = Readonly<{ installedDeviceId: string; capabilityId: string }>;
 
 function identifier(value: unknown): value is string {

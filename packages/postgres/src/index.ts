@@ -206,6 +206,16 @@ export {
 } from "./agent-connection-service.js";
 
 export type {
+  ListedReviewRequest,
+  LockedReviewRequest,
+  ReviewConnectionState,
+  ReviewOutcome,
+  ReviewRequestRepository,
+  ReviewRequestStatus,
+  StoredReviewRequest,
+} from "./review-request-repository.js";
+
+export type {
   AgentConnectionMetadata,
   AgentConnectionRepository,
 } from "./agent-connection-repository.js";

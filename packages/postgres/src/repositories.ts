@@ -32,6 +32,7 @@ import { PgDeviceActionRepository, type DeviceActionRepository } from "./device-
 import { PgMovementCapabilityRepository, type MovementCapabilityRepository } from "./movement-capability-repository.js";
 import { PgReturnPolicyRepository, type ReturnPolicyRepository } from "./return-policy-repository.js";
 import { PgAgentConnectionRepository, type AgentConnectionRepository } from "./agent-connection-repository.js";
+import { PgReviewRequestRepository, type ReviewRequestRepository } from "./review-request-repository.js";
 import { PgEventInfrastructureRepository, type EventInfrastructureRepository } from "./event-infrastructure.js";
 import { PgAgentReadRepository, type AgentReadRepository } from "./agent-read-repository.js";
 
@@ -304,6 +305,8 @@ export type TenantRepositories = Readonly<{
   movementCapability: MovementCapabilityRepository;
   returnPolicy: ReturnPolicyRepository;
   agentConnections: AgentConnectionRepository;
+  /** An Administrator's view of Agent Connections' Review Requests, and deciding them. */
+  reviewRequests: ReviewRequestRepository;
   events: EventInfrastructureRepository;
   /** The Animates MCP read tools; only an authorized Agent Client can use them. */
   agentReads: AgentReadRepository;
@@ -2059,6 +2062,7 @@ export function createTenantRepositories(
     movementCapability: new PgMovementCapabilityRepository(client, context),
     returnPolicy: new PgReturnPolicyRepository(client, context),
     agentConnections: new PgAgentConnectionRepository(client, context),
+    reviewRequests: new PgReviewRequestRepository(client, context),
     events: new PgEventInfrastructureRepository(client, context),
     agentReads: new PgAgentReadRepository(client),
   });

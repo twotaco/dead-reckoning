@@ -75,7 +75,7 @@ The accepted transport and authorization decisions stay as they are: stateless `
     - Extract `validateNewDevice` and `validateNewMate` from `PgWorldSetupRepository.addDevice` and `createMate` without changing their rules, and call them from both. The existing setup tests must pass unchanged.
     - Replace the body of `validateMateOnboardingDraft` in the domain package with the real Mate fields, and replace its tests.
     - _Requirements: 5.1, 6.1_
-    - Done: `validateNewDevice` and `validateNewMate` are exported from `packages/postgres/src/world-setup-repository.ts` and called by `addDevice`, `createMate` and the draft tools; the rules are unchanged. `validateMateOnboardingDraft` now checks the web form's fields (name, identitySummary, traits, optional deviceId) and its test is replaced.
+    - Done: `validateNewDevice` and `validateNewMate` are exported from `packages/postgres/src/world-setup-repository.ts` and called by `addDevice`, `createMate` and the draft tools; the rules are unchanged. `validateMateOnboardingDraft` was first rewritten to check the web form's fields, then deleted in group 5 so the limits live only in `validateNewMate`.
 
   - [x] 4.2 Implement `draft_device_setup`
     - Validate, resolve model, parts and Gateway in the authorizing transaction, build the values, call `app.submit_review_request`, and return the identifier, revision, status and message.
@@ -95,8 +95,8 @@ The accepted transport and authorization decisions stay as they are: stateless `
     - _Requirements: 5.1–5.6, 6.1–6.7, 7.3–7.5, 11.6_
     - Done: `apps/api/src/mcp/draft-tools.integration.test.ts` (database), the draft tests in `setup-tools.test.ts`, and `packages/postgres/src/world-setup-validation.test.ts`.
 
-- [ ] 5. Review and apply
-  - [ ] 5.1 Add the review service and routes
+- [x] 5. Review and apply
+  - [x] 5.1 Add the review service and routes
     - Create `apps/api/src/agent-review.ts` and register `GET /api/worlds/:environmentId/review-requests` and `POST .../review-requests/:id/decision` in `app.ts`.
     - Approve with `evaluateApproval`, apply through `addDevice` or `createMate` under `tenant_admin`, and set `approved`, the deciding user and time, plus the Security Event, in one transaction. Roll back and return the setup message on failure. Decline sets `declined`. Repeat decisions return 409.
     - Read the connection state in the approval transaction. If it is revoked or expired, apply nothing and return 409 with `connection revoked` or `connection expired`. Return `connectionState` with each listed request.
@@ -106,21 +106,26 @@ The accepted transport and authorization decisions stay as they are: stateless `
       - The review list needs the connection state (Requirement 11). Check that an Administrator can read `app.agent_connection` under the operation the review routes use. If not, add a small read function.
       - At approval, recompute the digest from the stored values and compare it with the stored digest. The database only checks that a digest has 64 hex characters.
     - _Requirements: 8.2–8.7, 8.9, 8.10, 11.1–11.3, 11.5–11.7_
+    - Done: `apps/api/src/agent-review.ts` (`AgentReviewManagement`) and the two routes in `app.ts`, wired in `server.ts`. Migration 045 adds the `review_request_decided` insert policy (only for `tenant_admin`) and `app.review_request_connection_lock`, which locks the connection `FOR UPDATE` (before the request, as `submit_review_request` does) so a revocation waits for the decision and two decisions cannot share an event sequence. An Administrator already reads `app.agent_connection` under any operation, so the list needs no read function. Approval recomputes the digest with `reviewRequestDigest` and compares it with the stored one and the one the page sent. `validateMateOnboardingDraft` is deleted, so the limits live only in `validateNewMate`.
 
-  - [ ] 5.2 Add the review panel
+  - [x] 5.2 Add the review panel
     - Create `apps/mission-control/src/AgentProposals.tsx` and show it to Administrators in `OwnedWorld` beside `AgentAccess`, with the open count. Read the host component props from source first.
     - Show agent name, a plain sentence, current and proposed values, Approve and Decline, and the failure or "request changed" message. Render every agent-written value (agent name, names, summaries, traits, placements, messages) as plain text: React text nodes only, no `dangerouslySetInnerHTML`, markdown, link or image. Show "Connection revoked" or "Connection expired" and hide Approve for such requests, keeping Decline. Say that a Mate can be renamed or detached later but not removed.
     - _Requirements: 8.1, 8.2, 8.5, 8.6, 9.1, 9.5, 11.4, 11.5_
+    - Done: `AgentProposals.tsx`, shown above `AgentAccess` on the Agent access tab, with the open count in its heading.
 
-  - [ ] 5.3 Test review and apply
+  - [x] 5.3 Test review and apply
     - A matching binding applies and records. A changed digest or revision applies nothing. A failing apply leaves the request awaiting and the World unchanged. A repeat decision is refused. An Observer and an Operator cannot list or decide. An Agent Client credential on the routes is rejected. After approving a device, a Mate draft naming it passes. A revoked or expired connection's request cannot be approved and nothing is written; it can be declined; the list shows its state. A page test renders an agent name and summary containing markup and a link, and finds them as literal text.
     - _Requirements: 8.3–8.9, 9.5, 10.3, 11.1–11.7_
+    - Done: `apps/api/src/agent-review.integration.test.ts` (database) and `apps/mission-control/src/AgentProposals.test.tsx`.
 
-- [ ] 6. Check and close out
-  - [ ] 6.1 Run the project checks
+- [x] 6. Check and close out
+  - [x] 6.1 Run the project checks
     - Load `~/dead-reckoning-test.env` and forward `POSTGRES_TEST_DATABASE_URL` in the test command. Run `npm run build`, `npm run lint` and `npm test`. Report the full test count and confirm the database tests ran, not skipped.
     - _Requirements: all_
+    - Done: on a freshly recreated test database, migrations 1 to 45 applied from scratch, the Down sections of 045, 044 and 043 ran in that order, and the Up sections ran again. `npm run build` and `npm run lint` were clean; `npm test` ran 119 files, 1108 tests passed, none skipped, with the database tests running.
 
-  - [ ] 6.2 Update the records
+  - [x] 6.2 Update the records
     - Set this story's line in `docs/epics/animates-mcp.md` to done, and list every changed existing test with its requirement in the PR.
     - _Requirements: Replaced requirements_
+    - Done: the epic line is done, the agent-world-permissions row for 4.8 is correct, `design.md` names all three migrations, and the PR lists the changed tests.

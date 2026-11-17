@@ -8,6 +8,7 @@ import {
 import { useBackdrop, type WorldTheme } from "./skin.js";
 import { EpisodeReview } from "./Episodes.js";
 import { AgentAccess } from "./AgentAccess.js";
+import { AgentProposals } from "./AgentProposals.js";
 import {
   EMPTY_GATEWAY_DRAFT, GatewayMapping, GatewayReach, GatewaysPanel, gatewayBody, reachedByGateway, ReachedThrough, useGateways,
   type GatewayDraft, type GatewaySummary,
@@ -283,7 +284,12 @@ export function OwnedWorld({ session, navigate, environmentId }: Readonly<{
           <EpisodeReview environmentId={environmentId} canReview={view.world.role !== "observer"} />
         </section>
       )}
-      {shown === "access" && view.world.canEdit && <AgentAccess environmentId={environmentId} />}
+      {shown === "access" && view.world.canEdit && (
+        <>
+          <AgentProposals environmentId={environmentId} />
+          <AgentAccess environmentId={environmentId} />
+        </>
+      )}
       {shown === "settings" && view.world.canEdit && (
         <>
           <WorldSettings view={view} change={change} />

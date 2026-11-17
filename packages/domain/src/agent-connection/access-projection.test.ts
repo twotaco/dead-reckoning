@@ -22,7 +22,6 @@ import {
   restoreConnectionState,
   restoreFromHistory,
   validateDeviceCheckRequest,
-  validateMateOnboardingDraft,
   validateSecurityHistory,
   type ApprovalBinding,
   type ConnectionState,
@@ -316,30 +315,7 @@ describe("Review Request contract", () => {
     }
   });
 
-  it("accepts exactly one new Mate with the web form's fields, and one device with one capability", () => {
-    const good = { name: "  Pip ", identitySummary: "A porch light.", traits: ["dry", "patient"], deviceId: "65000000-0000-4000-8000-000000000021" };
-    const parsed = validateMateOnboardingDraft(good);
-    expect(parsed.ok && parsed.value).toEqual({ name: "Pip", identitySummary: "A porch light.", traits: ["dry", "patient"], deviceId: good.deviceId });
-    const bare = validateMateOnboardingDraft({ name: "Pip", identitySummary: "A porch light." });
-    expect(bare.ok && bare.value).toMatchObject({ traits: [], deviceId: null });
-    for (const bad of [
-      null,
-      [],
-      { name: "Pip" },
-      { ...good, mateId: "existing" },
-      { ...good, continuity: {} },
-      { ...good, memories: [] },
-      { ...good, name: "" },
-      { ...good, name: "x".repeat(41) },
-      { ...good, identitySummary: "x".repeat(301) },
-      { ...good, traits: ["a", "b", "c", "d", "e", "f", "g"] },
-      { ...good, traits: ["x".repeat(31)] },
-      { ...good, traits: "dry" },
-      { ...good, deviceId: "not-a-uuid" },
-      { newMates: [{ displayName: "Pip", profile: {} }] },
-    ]) {
-      expect(validateMateOnboardingDraft(bad).ok).toBe(false);
-    }
+  it("accepts one device with one capability for a check request", () => {
     expect(validateDeviceCheckRequest({ installedDeviceId: "d1", capabilityId: "c1" }).ok).toBe(true);
     for (const bad of [
       null,
