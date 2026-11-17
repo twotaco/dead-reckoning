@@ -11,6 +11,8 @@ export type ChannelMessageRecord = Readonly<{
   sequence: number;
   senderKind: ChannelSenderKind;
   senderMateId: string | null;
+  /** The member who sent it, when a member did. */
+  senderUserId?: string;
   senderLabel: string;
   addresseeMateIds: readonly string[];
   wakeReason: ChannelWakeReason;
@@ -373,6 +375,7 @@ function toMessage(row: Row): ChannelMessageRecord {
     sequence: Number(row.sequence),
     senderKind: row.sender_kind as ChannelSenderKind,
     senderMateId: row.sender_mate_id === null ? null : String(row.sender_mate_id),
+    ...(row.sender_user_id === null || row.sender_user_id === undefined ? {} : { senderUserId: String(row.sender_user_id) }),
     senderLabel: String(row.sender_label),
     addresseeMateIds: uuidArray(row.addressee_mate_ids),
     wakeReason: row.wake_reason as ChannelWakeReason,

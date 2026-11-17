@@ -27,6 +27,7 @@ describe("memory in the wrap-up", () => {
 
   it("never shows a retired memory to the Mate", () => {
     const life = innerLife({ memories: [stored(1), stored(2, { retired: { at: "2026-11-16T00:00:00.000Z", reason: "merged" } })] }, []);
-    expect(life.memories).toEqual(["memory 1"]);
+    // Each memory shows where it came from (Requirement 2.6); an upgraded one reads as concluded.
+    expect(life.memories).toEqual(["[concluded] memory 1"]);
   });
 });

@@ -8,6 +8,9 @@ import {
   isRetired,
   upgradeContinuity,
   proposeBoundedMovement,
+  recall,
+  withKinds,
+  type RecallTurn,
   type CapabilityDeclaration,
   type ChannelLine,
   type ChannelModel,
@@ -160,7 +163,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         situation: scene.situation,
         mate: {
           ...crewMember(mate),
-          ...innerLife(mate.continuity, scene.crew),
+          ...innerLife(mate.continuity, scene.crew, sceneRecallTurn(now(), scene, mate, sensed), true),
           traits: strings(profile.personalityTraits),
           recurringConcerns: strings(profile.recurringConcerns),
           establishedFacts: strings(profile.establishedFacts),
@@ -212,7 +215,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         await repositories.events.insertTurnInputRecord(job.environmentId, {
           channelEntryId: message.id,
           mateId: mate.id,
-          inputsJson: turnInputsJson(scene, mate, sensed),
+          inputsJson: turnInputsJson(scene, mate, sensed, now()),
           timing: spoke === undefined ? null : {
             model: spoke.modelId, inputTokens: spoke.inputTokens, outputTokens: spoke.outputTokens, elapsedMs: spoke.elapsedMs,
           },
@@ -337,9 +340,13 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           observations: readings.map((reading) => ({ id: reading.id, own: mate.body !== null && reading.providerId === mate.body.providerId })),
           lines: said.map((line) => ({ id: line.id, speakerKind: line.senderKind, own: line.senderMateId === mate.id })),
         };
-        const held = (upgradeContinuity(mate.continuity).memories as Record<string, unknown>[])
-          .filter((memory) => !isRetired(memory)).slice(-HELD_MEMORIES)
-          .map((memory) => ({ id: String(memory.id), account: accountOf(memory) }));
+        // What it is reminded of by this Exchange: the same recall a turn uses, so it can say a memory repeats one it holds.
+        const aboutExchange = recallTurnFor(now(), {
+          tags: [mate.body?.alias, ...readings.map((reading) => reading.providerAlias), ...said.filter((line) => line.senderKind !== "card").map((line) => line.senderLabel)],
+          texts: [...said.map((line) => line.body), ...readings.map((reading) => observationSummary(reading))],
+          memberIds: [...new Set(said.flatMap((line) => (line.senderUserId === undefined ? [] : [line.senderUserId])))],
+        });
+        const held = recall(mate.continuity, aboutExchange).memories.map((memory) => ({ id: memory.id, account: memory.text }));
         const reflection = await metered(as, job.environmentId, mate.id, () => model.reflect({
           world, scenario, situation,
           mate: {
@@ -349,7 +356,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             traits: strings(profile.personalityTraits),
             ...(typeof profile.voice === "string" ? { voice: profile.voice } : {}),
             ...(typeof profile.lens === "string" ? { lens: profile.lens } : {}),
-            ...innerLife(mate.continuity, gathered.crew),
+            ...innerLife(mate.continuity, gathered.crew, aboutExchange),
           },
           others: gathered.crew.filter((other) => other.id !== mate.id).map((other) => other.name),
           lines,
@@ -510,6 +517,11 @@ async function loadScene(repositories: TenantRepositories, environmentId: string
     refusals: recent.filter((message) => message.senderKind === "director" && isRefusal(message.request?.refused))
       .map((message) => ({ mateIds: message.addresseeMateIds, at: message.createdAt, ...(message.request!.refused as Refusal) })),
     told: recent.map((message) => ({ ...toLine(message), at: clock(message.createdAt) })),
+    /** Who spoke in the latest lines: names for recall tags, and the members, by id. */
+    speakers: {
+      names: [...new Set(recent.filter((message) => message.senderKind === "mate" || message.senderKind === "member").map((message) => message.senderLabel))],
+      memberIds: [...new Set(recent.flatMap((message) => (message.senderUserId === undefined ? [] : [message.senderUserId])))],
+    },
     observation,
     stillKey,
   };
@@ -592,16 +604,6 @@ function refusedAction(
   return since || open ? {} : { myRefusal: `${refused.what}: ${refused.reason}` };
 }
 
-/** Memories shown to a reflection so it can say one repeats them. */
-const HELD_MEMORIES = 12;
-
-/** The Account of a stored memory: its first recollection. */
-function accountOf(memory: Record<string, unknown>): string {
-  const first = Array.isArray(memory.recollection) ? memory.recollection[0] : undefined;
-  return typeof first === "object" && first !== null && typeof (first as Record<string, unknown>).text === "string"
-    ? String((first as Record<string, unknown>).text) : String(memory.title ?? "");
-}
-
 /** Folds the World's lines in later, once the exchange has had a moment to finish. */
 async function wrapUpLater(repositories: TenantRepositories, job: ClaimedWork, delayMs = WRAP_UP_DELAY_MS): Promise<void> {
   await repositories.pendingWork.enqueue({
@@ -610,29 +612,62 @@ async function wrapUpLater(repositories: TenantRepositories, job: ClaimedWork, d
   });
 }
 
-/** What a Mate believes, wants, feels about the others, and remembers, from its stored continuity. */
-export function innerLife(stored: Readonly<Record<string, unknown>>, crew: readonly ChannelMate[]): InnerLife {
+/**
+ * What a Mate believes, wants, feels about the others, and remembers, from its stored continuity. Its memories are the
+ * ones that fit the turn, each marked with where it came from; beliefs are marked too when they are for a turn.
+ */
+export function innerLife(
+  stored: Readonly<Record<string, unknown>>,
+  crew: readonly ChannelMate[],
+  turn: RecallTurn = { now: new Date().toISOString(), tags: [], words: [], memberIds: [] },
+  forTurn = false,
+): InnerLife {
   const continuity = upgradeContinuity(stored);
   const records = (key: string) => (Array.isArray(continuity[key]) ? continuity[key] as unknown[] : [])
     .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null && !isRetired(item));
   const names = new Map(crew.map((mate) => [mate.id, mate.name]));
+  const recalled = recall(continuity, turn);
   return {
-    beliefs: records("beliefs").flatMap((belief) => typeof belief.summary === "string" && belief.disposition !== "rejected"
-      ? [{ summary: belief.summary, disposition: String(belief.disposition ?? "unresolved") as InnerLife["beliefs"][number]["disposition"] }]
-      : []),
+    beliefs: recalled.beliefs.map((belief) => ({
+      summary: forTurn ? withKinds(belief.summary, belief.kinds) : belief.summary,
+      disposition: belief.disposition as InnerLife["beliefs"][number]["disposition"],
+    })),
     goals: records("goals").flatMap((goal) => (typeof goal.summary === "string" && goal.status === "active" ? [goal.summary] : [])),
     feelings: records("relationships").flatMap((relationship) => {
       const about = names.get(String(relationship.otherMateId));
       return about !== undefined && typeof relationship.summary === "string" ? [{ about, summary: relationship.summary }] : [];
     }),
-    memories: records("memories").flatMap((memory) => {
-      const recollection = Array.isArray(memory.recollection)
-        ? memory.recollection.map((part) => (typeof part === "object" && part !== null ? String((part as Record<string, unknown>).text ?? "") : String(part))).join(" ")
-        : typeof memory.recollection === "string" ? memory.recollection : "";
-      const line = recollection.trim() || (typeof memory.title === "string" ? memory.title : "");
-      return line ? [line] : [];
-    }).slice(-12),
+    memories: recalled.memories.flatMap((memory) => (memory.text === "" ? [] : [withKinds(memory.text, memory.kinds)])),
+    ...(recalled.people.length === 0 ? {} : { people: recalled.people.map(({ name, learned }) => ({ name, learned })) }),
   };
+}
+
+/** What a turn is about, so recall can choose what fits: the devices, Mates, and members in it and the words said. */
+function recallTurnFor(now: number, parts: Readonly<{ tags: readonly (string | null | undefined)[]; texts: readonly string[]; memberIds: readonly string[] }>): RecallTurn {
+  return {
+    now: new Date(now).toISOString(),
+    tags: parts.tags.filter((tag): tag is string => typeof tag === "string" && tag !== ""),
+    words: parts.texts,
+    memberIds: parts.memberIds,
+  };
+}
+
+/** What a Mate's turn is about: its own device and what it sensed or was last told, who is talking, and what was said. */
+function sceneRecallTurn(
+  now: number,
+  scene: Readonly<{ told: readonly ChannelLine[]; speakers: Readonly<{ names: readonly string[]; memberIds: readonly string[] }> }>,
+  mate: ChannelMate,
+  sensed: ChannelObservation | null,
+): RecallTurn {
+  return recallTurnFor(now, {
+    tags: [mate.body?.alias, sensed?.providerAlias, ...(mate.body?.latest ?? []).map((report) => report.providerAlias), ...scene.speakers.names],
+    texts: [
+      ...scene.told.filter((line) => line.kind !== "director").map((line) => line.text),
+      ...(sensed === null ? [] : [observationSummary(sensed)]),
+      ...(mate.body?.latest ?? []).map((report) => observationSummary(report)),
+    ],
+    memberIds: scene.speakers.memberIds,
+  });
 }
 
 /**
@@ -711,6 +746,7 @@ function turnInputsJson(
   scene: ReturnType<typeof loadScene> extends Promise<infer T> ? T : never,
   mate: ChannelMate,
   sensed: ChannelObservation | null,
+  now: number,
 ): unknown[] {
   const items: unknown[] = [];
   // The running summary comes first: it is where a detail from earlier turns reaches this one.
@@ -721,10 +757,10 @@ function turnInputsJson(
   for (const report of mate.body?.latest ?? []) {
     items.push({ kind: "observation", label: report.providerAlias, text: observationSummary(report) });
   }
-  const life = innerLife(mate.continuity, scene.crew);
-  for (const memory of life.memories) {
-    items.push({ kind: "memory", text: memory });
-  }
+  const recalled = recall(mate.continuity, sceneRecallTurn(now, scene, mate, sensed));
+  for (const memory of recalled.memories) items.push({ kind: "memory", text: withKinds(memory.text, memory.kinds) });
+  for (const belief of recalled.beliefs) items.push({ kind: "belief", text: withKinds(belief.summary, belief.kinds) });
+  for (const person of recalled.people) items.push({ kind: "person", label: person.name, text: person.learned.join(" ") });
   for (const line of scene.told.filter((l) => l.kind !== "director")) {
     items.push({ kind: "message", label: line.speaker, text: line.text });
   }

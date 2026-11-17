@@ -29,10 +29,11 @@ Task 1 records the baseline before anything changes. Tasks 2 to 7 build on each 
   - Done 2026-11-17 by Claude: `checkSources`, `labelAccount` and `mergeDecision` are in `memory.ts`; `validateDecision` and the new reflection schema and instructions are in `channel.ts`; the wrap-up in `channel-work.ts` checks each Mate's Sources against the Exchange's own Observations and lines. Beliefs stay at the top of the reflection, each with optional Sources, and Beliefs that Consolidation formed are kept when a reflection omits them. The `held` memories shown to a reflection are the latest 12 active ones until task 4 replaces them with the Recall_Set. People are task 5's.
   - _Requirements: 1.1-1.8, 2.1-2.5, 8.1_
 
-- [ ] 4. Recall by relevance, Importance, and recency
+- [x] 4. Recall by relevance, Importance, and recency
   - Add `recall`; use it for the Mate turn's memories in place of the last 12, show Source kinds, add active Beliefs and Person_Records within their limits.
   - Add `belief`, `person`, and `fact` kinds to Turn Input Records.
   - Unit and property tests: deterministic, within budgets, retired never shown.
+  - Done 2026-11-17 by Claude: `recall`, `withKinds` and the budgets are in `memory.ts`. `innerLife` now takes the turn, and the turn, the reflection's `held` memories and the Turn Input Record all use the same recall. Memory tags are names (devices, Mates, members), because that is what a model can write; the member ids come from `senderUserId`, which `ChannelMessageRecord` now carries. Memory and Belief texts on a turn read `[seen, concluded] …`. `fact` Turn Input Records come with task 6.
   - _Requirements: 2.6, 3.1-3.4, 3.6, 4.5_
 
 - [ ] 5. Remember members

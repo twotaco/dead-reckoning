@@ -167,6 +167,28 @@ describe("the Channel's work", () => {
     ]);
   });
 
+  it("keeps each memory, belief, and Person_Record a Mate was given, by kind", async () => {
+    const { run, turnInputs } = harness({ recent: [{
+      id: "l9", sequence: 9, senderKind: "member", senderMateId: null, senderUserId: "u1", senderLabel: "Owner", body: "Back at the cottage.",
+      addresseeMateIds: [], observationIds: [], createdAt: "2026-11-07T02:00:00.000Z",
+    }] });
+    const original = crew[1]!;
+    crew[1] = { ...original, continuity: {
+      beliefs: [{ id: "b1", summary: "The owner visits.", disposition: "supported" }],
+      memories: [{ id: "m1", title: "t", recollection: [{ text: "The owner came.", label: "fact", citations: [] }] }],
+      people: [{ memberUserId: "u1", name: "Owner", learned: [{ text: "Lives here.", sources: [], at: "x" }] }],
+    } };
+    try {
+      await run("mate_turn", { mateId: "deep-focus", wake: "member", chain: 0 });
+    } finally {
+      crew[1] = original;
+    }
+    const inputs = turnInputs[0]!.inputsJson as { kind: string; text: string }[];
+    expect(inputs.filter((item) => item.kind === "memory" || item.kind === "belief" || item.kind === "person").map((item) => item.kind))
+      .toEqual(["memory", "belief", "person"]);
+    expect(inputs.find((item) => item.kind === "person")).toMatchObject({ label: "Owner", text: "Lives here." });
+  });
+
   it("records a failed call's usage for its own Mate, and never carries it into the next job", async () => {
     const { run, model, usage } = harness();
     model.speak.mockImplementationOnce(async () => {
@@ -376,10 +398,11 @@ describe("the Channel's work", () => {
     const input = model.speak.mock.calls[0]![0];
     expect(input).toMatchObject({ scenario: "Dead Reckoning.", situation: "Moulder suspects the deck." });
     expect(input.mate).toMatchObject({
-      beliefs: [{ summary: "Large things use the east rail.", disposition: "supported" }],
+      // Each belief and memory says where it came from (Requirement 2.6); these predate Sources, so they read as concluded.
+      beliefs: [{ summary: "[concluded] Large things use the east rail.", disposition: "supported" }],
       goals: ["Keep the log clean"],
       feelings: [{ about: "Moulder", summary: "Asks too much." }],
-      memories: ["02:14, east rail. Moulder made it a case."],
+      memories: ["[concluded] 02:14, east rail. Moulder made it a case."],
     });
   });
 

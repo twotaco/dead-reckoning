@@ -290,3 +290,108 @@ export function mergeDecision(
     kept,
   };
 }
+
+// ── Recall (task 4) ─────────────────────────────────────────────────────────
+
+/** The most Memories a Recall_Set holds. */
+export const RECALL_BUDGET = 12;
+/** The most active Beliefs a Recall_Set holds, newest first when there are more. */
+export const BELIEFS_RECALLED = 12;
+/** The most Person_Records a Recall_Set holds, and the entries of each. */
+export const PEOPLE_RECALLED = 3;
+export const PERSON_ENTRIES_RECALLED = 4;
+/** Recency halves every this many hours. */
+const RECENCY_HALF_LIFE_HOURS = 48;
+/** shortcut: only words of this length or more count toward relevance, which skips most filler words; use a stop list if recall matches too loosely. */
+const MIN_WORD = 5;
+
+/** What a turn is about, for choosing what to recall. Tags and words are compared in lower case. */
+export type RecallTurn = Readonly<{
+  /** The time of the turn (ISO). */
+  now: string;
+  /** Device aliases, Mate names, and member names in the turn's events and messages, and the Mate's own device. */
+  tags: readonly string[];
+  /** The texts of the turn's messages and readings; recall splits them into words. */
+  words: readonly string[];
+  /** Members who spoke in the turn's messages. */
+  memberIds: readonly string[];
+}>;
+
+export type RecalledMemory = Readonly<{ id: string; text: string; kinds: readonly Source["kind"][] }>;
+export type RecalledBelief = Readonly<{ id: string; summary: string; disposition: string; kinds: readonly Source["kind"][] }>;
+export type RecalledPerson = Readonly<{ memberUserId: string; name: string; learned: readonly string[] }>;
+
+/** What a Mate is given on a turn from its own continuity. */
+export type RecallSet = Readonly<{
+  /** Oldest first. */
+  memories: readonly RecalledMemory[];
+  beliefs: readonly RecalledBelief[];
+  people: readonly RecalledPerson[];
+}>;
+
+const wordsOf = (text: string): string[] =>
+  text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= MIN_WORD);
+
+const textOf = (memory: Record_): string =>
+  list(memory.recollection).map((part) => (isRecord(part) ? String(part.text ?? "") : String(part))).join(" ").trim()
+  || (typeof memory.title === "string" ? memory.title : "");
+
+const kindsOf = (sources: unknown): Source["kind"][] => {
+  const kinds = list(sources).flatMap((source) => (isRecord(source) && SOURCE_KINDS.some((kind) => kind === source.kind) ? [source.kind as Source["kind"]] : []));
+  return SOURCE_KINDS.filter((kind) => kinds.includes(kind));
+};
+
+/**
+ * Chooses what a Mate is given on a turn: the Memories that fit it best by relevance (shared tags, shared words),
+ * Importance, and recency together, up to the budget; the active Beliefs; and the Person_Records of members who
+ * spoke. Retired entries are never chosen. The same continuity and turn always give the same set.
+ */
+export function recall(continuity: Readonly<Record<string, unknown>>, turn: RecallTurn, budget: number = RECALL_BUDGET): RecallSet {
+  const upgraded = upgradeContinuity(continuity);
+  const tags = new Set(turn.tags.map((tag) => tag.toLowerCase()));
+  const words = new Set(turn.words.flatMap(wordsOf));
+  const now = Date.parse(turn.now);
+  const scored = (list(upgraded.memories) as Record_[]).filter((memory) => !isRetired(memory)).map((memory) => {
+    const about = list(memory.about).map((tag) => String(tag).toLowerCase());
+    const shared = about.filter((tag) => tags.has(tag)).length;
+    const account = list(memory.recollection)[0];
+    const wordMatch = wordsOf(isRecord(account) ? String(account.text ?? "") : "").some((word) => words.has(word));
+    const relevance = Math.min(1, shared / Math.max(1, about.length) + (wordMatch ? 0.25 : 0));
+    const hours = Math.max(0, (now - Date.parse(String(memory.to))) / 3_600_000);
+    const recency = Number.isFinite(hours) ? 0.5 ** (hours / RECENCY_HALF_LIFE_HOURS) : 0;
+    const importance = Number(memory.importance ?? UPGRADED_IMPORTANCE);
+    return { memory, to: String(memory.to ?? ""), id: String(memory.id ?? ""), score: 0.5 * relevance + 0.3 * (importance / 5) + 0.2 * recency };
+  });
+  const byOrder = (a: { to: string; id: string }, b: { to: string; id: string }) => (a.to < b.to ? -1 : a.to > b.to ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const chosen = [...scored]
+    .sort((a, b) => b.score - a.score || byOrder(b, a))
+    .slice(0, Math.max(0, budget))
+    .sort(byOrder);
+  const beliefs = (list(upgraded.beliefs) as Record_[])
+    .filter((belief) => !isRetired(belief) && belief.disposition !== "rejected" && typeof belief.summary === "string")
+    .slice(-BELIEFS_RECALLED);
+  const present = new Set(turn.memberIds);
+  const people = (list(upgraded.people) as Record_[])
+    .filter((person) => typeof person.memberUserId === "string" && present.has(person.memberUserId))
+    .slice(0, PEOPLE_RECALLED);
+  return {
+    memories: chosen.map(({ memory }) => ({ id: String(memory.id), text: textOf(memory), kinds: kindsOf(memory.sources) })),
+    beliefs: beliefs.map((belief) => ({
+      id: String(belief.id), summary: String(belief.summary), disposition: String(belief.disposition ?? "unresolved"), kinds: kindsOf(belief.sources),
+    })),
+    people: people.map((person) => ({
+      memberUserId: String(person.memberUserId),
+      name: String(person.name ?? ""),
+      learned: list(person.learned).slice(-PERSON_ENTRIES_RECALLED).flatMap((entry) => (isRecord(entry) && typeof entry.text === "string" ? [entry.text] : [])),
+    })),
+  };
+}
+
+const KIND_WORDS: Record<Source["kind"], string> = {
+  sensed: "seen", told_by_mate: "told by another character", told_by_member: "told by a member", concluded: "concluded",
+};
+
+/** The Source kinds of a memory or belief as the Mate reads them, for example `[seen, concluded] …`. */
+export function withKinds(text: string, kinds: readonly Source["kind"][]): string {
+  return kinds.length === 0 ? text : `[${kinds.map((kind) => KIND_WORDS[kind]).join(", ")}] ${text}`;
+}

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import fc from "fast-check";
 
 import {
-  checkSources, continuityForSave, isRetired, labelAccount, mergeDecision, upgradeContinuity, type CheckedDecision, type ExchangeRecords,
+  checkSources, continuityForSave, isRetired, labelAccount, mergeDecision, recall, upgradeContinuity, withKinds, type CheckedDecision, type ExchangeRecords, type RecallTurn,
 } from "./memory.js";
 
 const NOW = new Date("2026-11-17T00:00:00.000Z");
@@ -189,6 +189,63 @@ describe("memory decisions (properties)", () => {
       const keep = keepOne ? { account: "x", take: "", importance: 3 as const, about: [], sources: [] } : null;
       const result = mergeDecision({ memories }, { reason: "r", sameAs, keep }, context).continuity.memories as { id: string }[];
       for (const memory of memories) expect(result.some((item) => item.id === memory.id)).toBe(true);
+    }));
+  });
+});
+
+
+describe("recall", () => {
+  const mem = (id: string, extra: Record<string, unknown> = {}) => ({
+    id, title: id, createdAt: "2026-11-01T00:00:00.000Z",
+    recollection: [{ text: `about ${id} things`, label: "fact", citations: [] }],
+    sources: [{ kind: "sensed", observationId: "o" }], importance: 2, about: [], from: "2026-11-01T00:00:00.000Z", to: "2026-11-01T00:00:00.000Z", ...extra,
+  });
+  const turn: RecallTurn = { now: "2026-11-17T00:00:00.000Z", tags: ["Deck cam"], words: ["the shelf was visited"], memberIds: ["u1"] };
+
+  it("picks a relevant old memory over newer irrelevant ones, within the budget, oldest first", () => {
+    const memories = [
+      mem("old-relevant", { about: ["deck cam"], to: "2026-10-01T00:00:00.000Z", importance: 4 }),
+      ...Array.from({ length: 20 }, (_, i) => mem(`new${String(i).padStart(2, "0")}`, { to: `2026-11-16T${String(i).padStart(2, "0")}:00:00.000Z`, importance: 2 })),
+    ];
+    const set = recall({ memories, beliefs: [] }, turn, 5);
+    expect(set.memories).toHaveLength(5);
+    expect(set.memories.map((m) => m.id)).toContain("old-relevant");
+    expect(set.memories[0]?.id).toBe("old-relevant");
+  });
+
+  it("never shows a retired memory or belief, and shows Beliefs and only the People who spoke", () => {
+    const set = recall({
+      memories: [mem("gone", { retired: { at: "2026-11-16T00:00:00.000Z", reason: "merged" }, importance: 5 }), mem("kept")],
+      beliefs: [{ id: "b1", summary: "s1", disposition: "supported" }, { id: "b2", summary: "s2", disposition: "supported", retired: { at: "x", reason: "merged" } }],
+      people: [
+        { memberUserId: "u1", name: "Owner", learned: [1, 2, 3, 4, 5, 6].map((n) => ({ text: `t${n}`, sources: [], at: "x" })) },
+        { memberUserId: "u2", name: "Guest", learned: [] },
+      ],
+    }, turn);
+    expect(set.memories.map((m) => m.id)).toEqual(["kept"]);
+    expect(set.beliefs.map((b) => b.id)).toEqual(["b1"]);
+    expect(set.people).toEqual([{ memberUserId: "u1", name: "Owner", learned: ["t3", "t4", "t5", "t6"] }]);
+  });
+
+  it("marks where a memory came from", () => {
+    expect(withKinds("x", ["sensed", "told_by_member"])).toBe("[seen, told by a member] x");
+    expect(withKinds("x", [])).toBe("x");
+  });
+
+  it("is deterministic, within budget, and never returns a retired memory (property)", () => {
+    const entry = fc.record({
+      id: fc.constantFrom("a", "b", "c", "d", "e", "f"), importance: fc.integer({ min: 1, max: 5 }),
+      about: fc.array(fc.constantFrom("deck cam", "shelf", "x"), { maxLength: 2 }), day: fc.integer({ min: 1, max: 16 }), retired: fc.boolean(),
+    });
+    fc.assert(fc.property(fc.array(entry, { maxLength: 8 }), fc.integer({ min: 0, max: 8 }), (entries, budget) => {
+      const memories = entries.map((e, i) => mem(`${e.id}${i}`, {
+        importance: e.importance, about: e.about, to: `2026-11-${String(e.day).padStart(2, "0")}T00:00:00.000Z`,
+        ...(e.retired ? { retired: { at: "2026-11-16T00:00:00.000Z", reason: "merged" } } : {}),
+      }));
+      const first = recall({ memories }, turn, budget);
+      expect(recall({ memories: [...memories].reverse() }, turn, budget)).toEqual(first);
+      expect(first.memories.length).toBeLessThanOrEqual(budget);
+      for (const m of first.memories) expect(memories.find((x) => x.id === m.id)?.retired).toBeUndefined();
     }));
   });
 });
