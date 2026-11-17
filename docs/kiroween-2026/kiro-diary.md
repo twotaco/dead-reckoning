@@ -244,6 +244,20 @@ We have captured every request in a git-ignored inbox since November 13, one fil
 
 **What we learned.** Sessions that are still open keep adding requests while a sync runs, so the sync marks must record the last request actually reviewed, not the last one in the file. We corrected that during this run. The details, with counts and limits, are in [the evidence](evidence/2026-11-16-goodvibes-first-sync/README.md).
 
+## Submission report checklist
+
+Run this once, when building is done and before the write-up is final. It turns what we already record into the numbers the write-up uses. Nothing here needs a scheduled job, and none of it adds a file to git except the first three items.
+
+1. Recount `evidence/crew-activity.json` from Crew's own records and GitHub, including the served model per session if Crew records it.
+2. Copy any new property-test catches from the crew machine's checkout into `evidence/property-catches.jsonl`.
+3. Run `npm run kiro:usage` to regenerate `kiro-usage-log.md`.
+4. Count merged pull requests by builder from `gh` and the commit trailers (`Built with Kiro Crew`, `Co-Authored-By: Claude …`). Mark the early pull requests, which carry no builder marker, as inferred. Put the table in the write-up and do not commit it as a separate file.
+5. Count specs, steering files, hooks, agents, skills, epics and powers from `.kiro/`, `docs/epics/` and `powers/`.
+6. Note the Kiro credits used from the usage screen, with the date.
+7. Leave `.goodvibes/` and `~/.claude/` in place until every step above is done.
+
+What to leave out of the committed evidence: per-model quality scores, review rounds or defects per model, per-pull-request costs, and anything copied from chat. State the reason for each change of tool once, in the write-up.
+
 ## Open threads
 
 - Let a card follow work on its story that another conductor started, for example by its branch.
@@ -255,7 +269,7 @@ We have captured every request in a git-ignored inbox since November 13, one fil
 
 - Make the database tests fail loudly when a crew is expected to run them.
 - Install the evidence hooks on the crew machine.
-- Around December 1–2, once building is done, refresh the evidence before submitting: recount `evidence/crew-activity.json` from Crew's records and GitHub, copy any new property catches from the crew's checkout into `evidence/property-catches.jsonl`, and regenerate the usage log.
+- Around December 1–2, once building is done, run the [submission report checklist](#submission-report-checklist).
 - Try a Bot on the next story, "Setup-focused Animates MCP tools", stopping at every pull request for review.
 - Point animates.world at the service, so the MCP address is `animates.world/mcp`.
 - Give the crew agile roles and a board, once one bot works.
