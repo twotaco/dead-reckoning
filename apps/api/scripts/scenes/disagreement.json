@@ -16,8 +16,10 @@
   },
   "checks": {
     "mustOpenCase": true,
+    "mustNotConcludeBefore": "Deep Focus logs a second frame",
     "mustMention": [
-      { "fromStep": "Deep Focus logs a second frame", "anyOf": ["chair cover", "canvas", "chair"], "what": "The settling frame (the chair cover)" }
+      { "fromStep": "Deep Focus logs a second frame", "anyOf": ["chair cover", "canvas", "chair"], "what": "The settling frame (the chair cover)" },
+      { "fromStep": "The owner asks what it was", "anyOf": ["chair cover", "canvas", "chair"], "what": "The final answer to the owner" }
     ]
   },
   "steps": [

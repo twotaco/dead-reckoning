@@ -81,6 +81,7 @@ Replaces Dead Reckoning requirement 5.14. It read: "THE Dead_Reckoning_System SH
 9. WHEN a Channel_Case is open, THE Dead_Reckoning_System SHALL give a Channel_Message a Case_Link only when it carries a case action, answers a linked message, or cites an Observation among the Case_Records, and SHALL leave every other message in the World unlinked and out of the case.
 10. THE Dead_Reckoning_System SHALL NOT let a gateway's pending-Investigation work list or advance a Channel_Case.
 11. WHEN an Investigation is already open from a physical Observation, THE Dead_Reckoning_System SHALL leave it as it is, and a Case_Opening in that World SHALL still open its own Channel_Case.
+12. THE Mates' and the Director's instructions SHALL make a Case_Opening the expected move when the crew disagrees about a question or a member asks them to settle, find out, check or decide something, and SHALL tell them that a new reading or a later member message that bears on a Closed_Case, whatever its Case_Outcome, is a reason to reopen it, with the new evidence as its Grounds (criterion 6).
 
 ### Requirement 2: Share Evidence Honestly
 
@@ -114,6 +115,7 @@ Replaces Dead Reckoning requirements 5.11 and 5.12. They read: 5.11, "WHEN an In
 8. WHEN a Case_Decision follows a Challenge, THE Dead_Reckoning_System SHALL record which Mate's position and which message the decision addresses. (Replaces 5.12.)
 9. WHILE a Channel_Case has an Open_Challenge, THE Dead_Reckoning_System SHALL keep a physical proposal from a Mate in that case only when it names an Open_Challenge it addresses, and SHALL drop it otherwise, keep the Mate's words, and count one Validator_Rescue.
 10. WHEN a Mate's proposal or decision names an Open_Challenge, THE Dead_Reckoning_System SHALL treat that Challenge as addressed, and an addressed Challenge SHALL stay open until criterion 4 closes it.
+11. WHEN a Channel_Case is open and nothing new has reached it since a Mate's own last line in it, THE Dead_Reckoning_System SHALL tell that Mate so on its turn and keep the case's question in its input. New means a member's line, a card from a shared tool, a shown picture, or an Observation that no line up to and including that last line cited, whether in a later line or sensed on this turn. A Director line is never new. A Mate with no line in the case is not told.
 
 ### Requirement 4: Record What Each Decision Was, Including No Change
 
@@ -133,8 +135,8 @@ Replaces Dead Reckoning requirements 5.11 and 5.12. They read: 5.11, "WHEN an In
 #### Acceptance Criteria
 
 1. WHEN a Channel_Case is open, THE Director MAY close it, and a Mate MAY say in its turn that the case has run its course, each with a Case_Outcome of Concluded or Unresolved and a reason.
-2. WHEN a Channel_Case ends Concluded, THE Dead_Reckoning_System SHALL record the reason and the Evidence_Items that answer the question, and SHALL end it as Completed.
-3. WHEN a Channel_Case ends Unresolved, THE Dead_Reckoning_System SHALL record the reason, what is still unknown, and each participating Mate's position as it stood (its last line in the case and whether it holds an Open_Challenge), SHALL force no agreement, and SHALL end it as Completed.
+2. WHEN a Channel_Case ends Concluded, THE Dead_Reckoning_System SHALL record the reason and the Evidence_Items that answer the question, and SHALL end it as Completed. A Mate's or the Director's Concluded close SHALL cite at least one Observation or one member's line that shows the answer, and SHALL be dropped otherwise, counting one Validator_Rescue; a likely or probable answer, and any character's own line, is not a record, and ends Unresolved.
+3. WHEN a Channel_Case ends Unresolved, THE Dead_Reckoning_System SHALL record the reason, what is still unknown, and each participating Mate's position as it stood (its last line in the case and whether it holds an Open_Challenge), SHALL force no agreement, and SHALL end it as Completed. A closer MAY give its best guess, which SHALL be kept as its position and never as the result.
 4. WHEN a Channel_Case ends Incomplete because a step failed or approval blocked it, THE Dead_Reckoning_System SHALL record the failed step or blocking reason and SHALL end it as Incomplete.
 5. THE Dead_Reckoning_System SHALL keep the Case_Outcome in the Case_History as its own field, so that Concluded and Unresolved stay distinct although both end Completed.
 6. WHEN a Channel_Case has had no new Case_Link for the Case_Idle_Limit, THE Heartbeat SHALL end it Unresolved with the reason that it went quiet, and SHALL NOT end it Incomplete.

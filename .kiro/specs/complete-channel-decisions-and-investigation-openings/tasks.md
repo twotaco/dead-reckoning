@@ -124,6 +124,16 @@ Tasks 1 and 2 stand alone. Task 4 wires them through Channel work, task 5 ends c
 - [x] 10. Final checkpoint: build, lint, and test
   - Run `npm run build`, `npm run lint` and `npm test` with `POSTGRES_TEST_DATABASE_URL` forwarded, and report the counts, including that the database tests ran. Do not run `npm run scene:eval` or anything else that calls Bedrock.
 
+- [x] 11. Fix round 2: conclude only on a record, reopen on new evidence, say when nothing is new
+  - [x] 11.1 Require a record for Concluded, add `bestGuess` for Unresolved, and say both in the Mate and Director instructions and the close schema.
+    - _Requirements: 5.2, 5.3_
+  - [x] 11.2 Tell Mates and the Director to reopen a Closed_Case when new evidence bears on it.
+    - _Requirements: 1.12_
+  - [x] 11.3 Add `nothingNewSince` and give a Mate `case.nothingNew` on its turn.
+    - _Requirements: 3.11_
+  - [x] 11.4 Add scene checks: no Concluded close before the settling frame, and the final answer mentions it. Write the tests.
+    - _Requirements: 9.2_
+
 ## Notes
 
 - Every task, including the test tasks, is required. The story ships with its tests.

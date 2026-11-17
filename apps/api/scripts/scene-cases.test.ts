@@ -54,6 +54,7 @@ describe("the scene's own checks", () => {
   const checks: SceneChecks = {
     mustOpenCase: true,
     mustMention: [{ fromStep: "Second frame", anyOf: ["chair cover", "canvas"], what: "The settling frame" }],
+    mustNotConcludeBefore: "Second frame",
   };
   const steps = (lines: string[][]) => ["First report", "Ask", "Second frame", "Answer"].map((title, index) => ({ title, mateLines: lines[index] ?? [] }));
 
@@ -77,5 +78,13 @@ describe("the scene's own checks", () => {
     expect(sceneFailures({ mustMention: [{ fromStep: "Nowhere", anyOf: ["x"], what: "x" }] }, { casesOpened: 0, steps: steps([]) })[0]).toContain("does not exist");
     expect(sceneFailures(undefined, { casesOpened: 0, steps: steps([]) })).toEqual([]);
     expect(sceneFailures({}, { casesOpened: 0, steps: steps([]) })).toEqual([]);
+  });
+
+  it("fails when a case ended Concluded before the settling frame, and not for Unresolved or a later Concluded", () => {
+    const played = (endings: { outcome: string; step: string }[]) => ({ casesOpened: 1, steps: steps([[], [], ["the chair cover"], []]), endings });
+    expect(sceneFailures(checks, played([{ outcome: "concluded", step: "Ask" }]))).toEqual([expect.stringContaining('ended Concluded in "Ask", before "Second frame"')]);
+    expect(sceneFailures(checks, played([{ outcome: "unresolved", step: "Ask" }]))).toEqual([]);
+    expect(sceneFailures(checks, played([{ outcome: "concluded", step: "Second frame" }, { outcome: "concluded", step: "Answer" }]))).toEqual([]);
+    expect(sceneFailures({ mustNotConcludeBefore: "Nowhere" }, played([]))[0]).toContain("does not exist");
   });
 });

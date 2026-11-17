@@ -1,7 +1,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
-import { decisionsOf, linksToCase, matchesClosedCase, openChallengesOf, repeatsClaim, sameWords, type EndedCaseView, type OpenCaseView } from "./case.js";
+import { decisionsOf, linksToCase, matchesClosedCase, nothingNewSince, openChallengesOf, repeatsClaim, sameWords, type EndedCaseView, type OpenCaseView } from "./case.js";
 import {
   BedrockChannelModel,
   validateDirectorChoice,
@@ -342,5 +342,105 @@ describe("a picture another character showed is described or cited, never shown 
     const { result, heard } = run(speak({ say: "Deep Focus's frame shows a deer, I think.", showImage: false, picture: "A deer." }), sensedNothing());
     expect(result).toMatchObject({ showImage: false, picture: null, say: "Deep Focus's frame shows a deer, I think." });
     expect(heard).toEqual([]);
+  });
+});
+
+describe("Concluded only when a record shows the answer", () => {
+  const close = (block: Record<string, unknown>, given = input({ case: openCase() })) => run(speak({ case: { close: block } }), given);
+
+  it("drops a Concluded close that cites only characters' own lines, and counts one rescue", () => {
+    const { result, heard } = close({ outcome: "concluded", reason: "Most likely a small animal.", answeredBy: ["l-deep", "l-chal"] });
+    expect(result.case).toBeUndefined();
+    expect(heard).toEqual([expect.stringContaining("a likely answer must end unresolved")]);
+  });
+
+  it("keeps it when it cites an Observation a line cited, the Observation it sensed, or a member's line", () => {
+    for (const answeredBy of [["o-second"], ["l-member-later"], ["l-deep", "l-owner"]]) {
+      expect(close({ outcome: "concluded", reason: "It shows a deer.", answeredBy }).result.case?.close?.answeredBy, answeredBy.join()).toEqual(answeredBy.filter((id) => id !== "l-deep"));
+    }
+    const sensed = { id: "o-fresh", source: "Deck cam", at, summary: "Frame." };
+    expect(close({ outcome: "concluded", reason: "x", answeredBy: ["o-fresh", "l-chal"] }, input({ case: openCase(), sensed })).result.case?.close?.answeredBy).toEqual(["o-fresh"]);
+  });
+
+  it("Property: a Concluded close is kept exactly when it cites at least one record, and only records are kept", () => {
+    fc.assert(fc.property(fc.subarray(["l-deep", "l-chal", "l-owner", "l-member-later", "o-deer", "o-second", "nope"], { maxLength: 5 }), (ids) => {
+      const records = ids.filter((id) => ["l-owner", "l-member-later", "o-deer", "o-second"].includes(id));
+      const { result } = close({ outcome: "concluded", reason: "x", answeredBy: ids });
+      if (records.length === 0) expect(result.case?.close).toBeUndefined();
+      else expect(result.case?.close?.answeredBy).toEqual(records);
+    }));
+  });
+
+  it("keeps an Unresolved close's best guess as a guess, and the Director's close follows the same rule", () => {
+    expect(close({ outcome: "unresolved", reason: "Could not tell.", stillUnknown: ["What it was."], bestGuess: " A small animal, probably. " }).result.case?.close)
+      .toEqual({ outcome: "unresolved", reason: "Could not tell.", stillUnknown: ["What it was."], bestGuess: "A small animal, probably." });
+    const direction: DirectorInput = {
+      world: { name: "Cottage", description: "" }, scenario: "", situation: "", crew: [moulder], recent: lines, actsOnItsOwn: false,
+      readings: [{ source: "Bench", summary: "86%", at, id: "r1" }], case: openCase(),
+    };
+    expect(validateDirectorChoice({ mateId: "", request: "", case: { close: { outcome: "concluded", reason: "x", answeredBy: ["l-deep"] } } }, direction).case).toBeUndefined();
+    expect(validateDirectorChoice({ mateId: "", request: "", case: { close: { outcome: "concluded", reason: "x", answeredBy: ["r1", "l-deep"] } } }, direction).case?.close?.answeredBy).toEqual(["r1"]);
+    expect(validateDirectorChoice({ mateId: "", request: "", case: { close: { outcome: "concluded", reason: "x", answeredBy: ["o-second"] } } }, direction).case?.close?.answeredBy).toEqual(["o-second"]);
+  });
+
+  it("tells Mates and the Director that a likely answer is unresolved, and to reopen a closed question on new evidence, in the instructions and the close schema", async () => {
+    const requests: { system: { text: string }[]; outputConfig: { textFormat: { structure: { jsonSchema: { schema: string } } } } }[] = [];
+    const client = { send: async (command: { input: (typeof requests)[number] }) => { requests.push(command.input); return { output: { message: { content: [{ text: "{}" }] } } }; } };
+    const model = new BedrockChannelModel({ region: "us-east-1", mateModelId: "m", directorModelId: "d", client: client as never });
+    const empty = { world: { name: "", description: "" }, scenario: "", situation: "", crew: [], recent: [], actsOnItsOwn: true };
+    await model.speak(input());
+    await model.next(empty);
+    await model.heartbeat(empty);
+    const [mate, next, beat] = requests as [(typeof requests)[number], (typeof requests)[number], (typeof requests)[number]];
+    for (const request of [mate, next, beat]) {
+      expect(request.system[0]!.text).toContain("concluded ONLY when a record");
+      expect(request.system[0]!.text).toContain("case.open with reopens set to its id");
+    }
+    expect(mate.system[0]!.text).toContain("a likely, probable or most-likely answer, or anyone's guess, is not an answer");
+    expect(mate.system[0]!.text).toContain("do not say there is nothing to revise");
+    expect(mate.system[0]!.text).toContain("If case.nothingNew is true");
+    for (const request of [mate, next]) {
+      const text = request.outputConfig.textFormat.structure.jsonSchema.schema;
+      expect(text).toContain("a likely, probable or most-likely answer is not concluded");
+      expect(text).toContain("A character's own line is not a record");
+      expect(text).toContain("bestGuess");
+    }
+  });
+});
+
+describe("nothing new has reached the case since a Mate's own last line", () => {
+  const l = (id: string, kind: "mate" | "member" | "director" | "card", speaker: string, extra: { observationIds?: string[]; picture?: string } = {}) => ({ id, kind, speaker, ...extra });
+  const base = [l("a", "member", "Owner"), l("mine", "mate", "Moulder", { observationIds: ["o1"] })];
+
+  it("is true when only Mate lines that cite nothing new, and Director lines, follow", () => {
+    const after = [...base, l("b", "mate", "Scullery"), l("c", "director", "Director", { observationIds: ["o9"] }), l("d", "mate", "Deep Focus", { observationIds: ["o1"] })];
+    expect(nothingNewSince(after, "mine", null)).toBe(true);
+    expect(nothingNewSince(after, "mine", "o1")).toBe(true);
+  });
+
+  it("is false for a member line, a card, a shown picture, a new Observation in a line, or a new Observation sensed", () => {
+    expect(nothingNewSince([...base, l("m", "member", "Owner")], "mine", null)).toBe(false);
+    expect(nothingNewSince([...base, l("k", "card", "Bench")], "mine", null)).toBe(false);
+    expect(nothingNewSince([...base, l("p", "mate", "Deep Focus", { picture: "A deer." })], "mine", null)).toBe(false);
+    expect(nothingNewSince([...base, l("n", "mate", "Deep Focus", { observationIds: ["o2"] })], "mine", null)).toBe(false);
+    expect(nothingNewSince(base, "mine", "o2")).toBe(false);
+  });
+
+  it("is false when the Mate has no line in the case yet, or its last line is older than the lines it was given", () => {
+    expect(nothingNewSince(base, null, null)).toBe(false);
+    expect(nothingNewSince(base, "gone", null)).toBe(false);
+  });
+
+  it("Property: it is true exactly when no later line (Director lines never count) is a member, card or picture line or cites an Observation not cited up to its own line", () => {
+    const line = fc.record({
+      kind: fc.constantFrom("mate", "member", "director", "card" as const),
+      obs: fc.subarray(["o1", "o2", "o3"], { maxLength: 2 }),
+      picture: fc.boolean(),
+    });
+    fc.assert(fc.property(fc.array(line, { maxLength: 6 }), fc.subarray(["o1", "o2"], { maxLength: 1 }), (later, sensed) => {
+      const lines = [...base, ...later.map((item, index) => l(`x${index}`, item.kind as "mate", "S", { observationIds: item.obs, ...(item.picture ? { picture: "p" } : {}) }))];
+      const expected = !(sensed[0] === "o2") && later.every((item) => item.kind === "director" || (item.kind !== "member" && item.kind !== "card" && !item.picture && item.obs.every((id) => id === "o1")));
+      expect(nothingNewSince(lines, "mine", sensed[0] ?? null)).toBe(expected);
+    }));
   });
 });

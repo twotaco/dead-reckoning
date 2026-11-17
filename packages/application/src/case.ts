@@ -41,6 +41,8 @@ export type OpenCaseView = Readonly<{
   decisions: readonly string[];
   /** Present when this Mate's last line in the case repeated a Disputed_Claim with no new Grounds. */
   repeated?: Readonly<{ claim: string; settledBy: string }>;
+  /** True when nothing new has reached the case since this Mate's own last line in it: no Observation, member line or shown picture. */
+  nothingNew?: boolean;
 }>;
 
 /** A Closed_Case, as a turn is given it. */
@@ -142,4 +144,38 @@ export function decisionsOf(entries: readonly Entry[]): string[] {
     const what = entry.decision === "act" ? "acted" : entry.decision === "watch" ? "keep watching" : "nothing changes";
     return [`${str(entry.by) === "" ? "A Mate" : str(entry.by)}: ${what}${str(entry.reason) === "" ? "" : ` (${str(entry.reason)})`}`];
   });
+}
+
+/** The lines a turn sees, reduced to what decides whether something new has come. */
+export type NewnessLine = Readonly<{
+  id: string;
+  kind: "mate" | "member" | "director" | "card";
+  speaker: string;
+  observationIds?: readonly string[];
+  /** Set when a picture was shown with the line. */
+  picture?: string;
+}>;
+
+/**
+ * Whether nothing new has reached a case since a Mate's own last line in it. New is: a member's line, a card from a
+ * shared tool, a picture shown, or an Observation that no line up to and including its own last line cited, whether in
+ * a later line or sensed this turn. Director lines are never new. A Mate with no line of its own in the case, or whose
+ * last line is older than the lines it is given, has not been left behind by nothing: it is told nothing.
+ */
+export function nothingNewSince(
+  lines: readonly NewnessLine[],
+  ownLastLineId: string | null,
+  sensedId: string | null,
+): boolean {
+  if (ownLastLineId === null) return false;
+  const at = lines.findIndex((line) => line.id === ownLastLineId);
+  if (at < 0) return false;
+  const before = new Set(lines.slice(0, at + 1).flatMap((line) => line.observationIds ?? []));
+  if (sensedId !== null && !before.has(sensedId)) return false;
+  for (const line of lines.slice(at + 1)) {
+    if (line.kind === "director") continue;
+    if (line.kind === "member" || line.kind === "card" || line.picture !== undefined) return false;
+    if ((line.observationIds ?? []).some((id) => !before.has(id))) return false;
+  }
+  return true;
 }

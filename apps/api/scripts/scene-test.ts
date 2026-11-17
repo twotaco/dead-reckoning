@@ -504,6 +504,12 @@ function check(played: Played): Checks {
     failures: sceneFailures(played.scene.checks, {
       casesOpened: played.cases.length,
       steps: played.scene.steps.map((step, index) => ({ title: step.title, mateLines: stepLines(played, index).filter((line) => line.senderKind === "mate").map((line) => line.body) })),
+      endings: played.messages.flatMap((line, at) => {
+        const note = line.request?.case as { event?: string; outcome?: string } | undefined;
+        if (note?.event !== "ended" || note.outcome === undefined) return [];
+        const step = played.starts.filter((start) => start <= at).length - 1;
+        return [{ outcome: note.outcome, step: played.scene.steps[Math.max(0, step)]!.title }];
+      }),
     }),
     rescues: played.rescues.length, strayCitations: played.strayCitations.length,
     freshness: freshness(said.map((line) => ({ speaker: line.senderLabel, text: line.body }))) };

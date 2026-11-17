@@ -769,3 +769,70 @@ describe("settling cases on the Heartbeat", () => {
     expect(world.queued.filter((job) => job.kind === "mate_turn")).toEqual([]);
   });
 });
+
+describe("telling a Mate that nothing new has reached the case", () => {
+  const mine = { ...scullLine, investigationId: "case-1", observationIds: ["obs-motion"] };
+
+  it("says so when only Mate lines that cite nothing new follow the Mate's own last line in the case", async () => {
+    const world = caseWorld({ lines: [owner, mine, { ...deepLine, mediaIds: [], request: null, observationIds: ["obs-motion"] }], openCase: {} });
+    await world.run("mate_turn", { mateId: "scullery", wake: "director", chain: 2 });
+    expect(inputOf(world).case).toMatchObject({ id: "case-1", question: "What is at the east rail?", nothingNew: true });
+  });
+
+  it("does not say it after a member's line, a new Observation, or a shown picture, nor to a Mate with no line in the case", async () => {
+    const withMember = caseWorld({ lines: [owner, mine, { senderKind: "member", senderLabel: "Owner", senderUserId: "u1", body: "Any news?" }], openCase: {} });
+    await withMember.run("mate_turn", { mateId: "scullery", wake: "director", chain: 2 });
+    expect(inputOf(withMember).case).not.toHaveProperty("nothingNew");
+    const withObservation = caseWorld({ lines: [owner, mine, { ...deepLine, mediaIds: [], request: null, observationIds: ["obs-second"] }], openCase: {} });
+    await withObservation.run("mate_turn", { mateId: "scullery", wake: "director", chain: 2 });
+    expect(inputOf(withObservation).case).not.toHaveProperty("nothingNew");
+    const withPicture = caseWorld({ lines: [owner, mine, { ...deepLine, observationIds: ["obs-motion"] }], openCase: {} });
+    await withPicture.run("mate_turn", { mateId: "scullery", wake: "director", chain: 2 });
+    expect(inputOf(withPicture).case).not.toHaveProperty("nothingNew");
+    const noLine = caseWorld({ lines: [owner, mine], openCase: {} });
+    await noLine.run("mate_turn", { mateId: "moulder", wake: "director", chain: 2 });
+    expect(inputOf(noLine).case).not.toHaveProperty("nothingNew");
+  });
+
+  it("does not say it when the Mate's own sensed Observation is new to the case, and keeps the question either way", async () => {
+    const world = caseWorld({ lines: [owner, { ...deepLine, investigationId: "case-1", senderMateId: "deep-focus", mediaIds: [], request: null }], openCase: {}, observations: [{ ...second, providerId: "p-cam" }] });
+    await world.run("mate_turn", { mateId: "deep-focus", wake: "trigger", chain: 0, observationId: "obs-second" });
+    expect(inputOf(world).case).toMatchObject({ question: "What is at the east rail?" });
+    expect(inputOf(world).case).not.toHaveProperty("nothingNew");
+  });
+
+  it("tells the Director the case's question but not the Mate-only note", async () => {
+    const world = caseWorld({ lines: [owner, mine], openCase: {} });
+    await world.run("director_turn", { afterMessageId: "m2", chain: 1 });
+    expect(world.model.next.mock.calls[0]![0].case).toMatchObject({ question: "What is at the east rail?" });
+    expect(world.model.next.mock.calls[0]![0].case).not.toHaveProperty("nothingNew");
+  });
+});
+
+describe("closing as unresolved with a best guess, and reopening a closed question", () => {
+  it("keeps the best guess as the closer's position and never as the result", async () => {
+    const world = caseWorld({ lines: caseLines, openCase: {} });
+    await closing(world, { outcome: "unresolved", reason: "We only have a guess.", stillUnknown: ["What it was."], bestGuess: "A small animal, probably." });
+    const ended = world.archive[0]!;
+    expect(ended.outcome).toMatchObject({ outcome: "unresolved", stillUnknown: ["What it was."] });
+    expect(ended.outcome!.positions).toContainEqual(expect.objectContaining({ name: "Moulder", bestGuess: "A small animal, probably." }));
+    expect(world.closed[0]).toMatchObject({ outcome: "unresolved" });
+    expect(world.messages.at(-1)!.body).toBe("Case unresolved: We only have a guess.");
+  });
+
+  it("gives a Director's best guess its own position, since the Director has no line in the case", async () => {
+    const world = caseWorld({ lines: [owner], openCase: {} });
+    world.model.next.mockResolvedValueOnce({ mateId: null, request: null, case: { close: { outcome: "unresolved", reason: "A guess only.", stillUnknown: ["What it was."], bestGuess: "A shadow." } } });
+    await world.run("director_turn", { afterMessageId: "m1", chain: 1 });
+    expect(world.archive[0]!.outcome!.positions).toContainEqual(expect.objectContaining({ name: "Director", bestGuess: "A shadow." }));
+  });
+
+  it("shows the next turns the closed question and how it ended, and lets a new reading reopen it with the new Observation as grounds", async () => {
+    const closed = [{ investigationId: "old-case", question: "What is at the east rail?", outcome: "unresolved" as const, reason: "Only a guess.", stillUnknown: ["What it was."], endedAt: "2026-11-17T02:50:00.000Z", recordIds: ["obs-motion"] }];
+    const world = caseWorld({ lines: [owner, deepLine], closed, observations: [{ ...second, providerId: "p-cam" }] });
+    await world.say("deep-focus", { say: "A canvas chair cover, not an animal.", case: { open: { question: "What is at the east rail?", grounds: ["obs-second"], reopens: "old-case" } } },
+      { observationId: "obs-second", wake: "trigger", chain: 0 });
+    expect(inputOf(world).endedCases).toEqual([expect.objectContaining({ id: "old-case", question: "What is at the east rail?", outcome: "unresolved" })]);
+    expect(world.opened[0]).toMatchObject({ reopens: "old-case", question: "What is at the east rail?" });
+  });
+});

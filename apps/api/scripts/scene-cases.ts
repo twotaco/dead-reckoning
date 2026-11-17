@@ -104,12 +104,19 @@ export type SceneChecks = {
   mustOpenCase?: boolean;
   /** From the step with this title on, some Mate line must mention one of these words (any case). */
   mustMention?: { fromStep: string; anyOf: string[]; what: string }[];
+  /** No case may end Concluded before the step with this title: the evidence that answers the question has not come yet. */
+  mustNotConcludeBefore?: string;
 };
 
 /** The failures of a played scene, in plain words; none means it did what it said it would. */
 export function sceneFailures(
   checks: SceneChecks | undefined,
-  played: Readonly<{ casesOpened: number; steps: readonly Readonly<{ title: string; mateLines: readonly string[] }>[] }>,
+  played: Readonly<{
+    casesOpened: number;
+    steps: readonly Readonly<{ title: string; mateLines: readonly string[] }>[];
+    /** Each case that ended: its Case_Outcome, and the title of the step it ended in. */
+    endings?: readonly Readonly<{ outcome: string; step: string }>[];
+  }>,
 ): string[] {
   if (checks === undefined) return [];
   const failures: string[] = [];
@@ -120,6 +127,16 @@ export function sceneFailures(
     const said = played.steps.slice(from).flatMap((step) => step.mateLines).map((line) => line.toLowerCase());
     if (!said.some((line) => wanted.anyOf.some((word) => line.includes(word.toLowerCase())))) {
       failures.push(`${wanted.what} was never mentioned by a Mate from "${wanted.fromStep}" on (looked for ${wanted.anyOf.map((word) => `"${word}"`).join(", ")}).`);
+    }
+  }
+  if (checks.mustNotConcludeBefore !== undefined) {
+    const limit = played.steps.findIndex((step) => step.title === checks.mustNotConcludeBefore);
+    if (limit < 0) failures.push(`The scene check names a step that does not exist: "${checks.mustNotConcludeBefore}".`);
+    for (const ending of played.endings ?? []) {
+      const at = played.steps.findIndex((step) => step.title === ending.step);
+      if (limit >= 0 && ending.outcome === "concluded" && at < limit) {
+        failures.push(`A case ended Concluded in "${ending.step}", before "${checks.mustNotConcludeBefore}" brought the evidence that answers it.`);
+      }
     }
   }
   return failures;

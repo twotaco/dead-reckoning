@@ -117,7 +117,9 @@ case?: Readonly<{
 - **Withdraw**: names an Open_Challenge whose challenger is this Mate.
 - **Decide**: needs a reason. A `watch` or `no_change` with `addresses` keeps it only when it names an Open_Challenge. Every id it cites must be given (Requirement 4.3).
 - **Proposal and Open_Challenges**: when `input.case.openChallenges` is not empty, a proposal is kept only with `addresses` naming one of them. Otherwise the proposal is dropped, `say` stays, and one Validator_Rescue is counted. The movement proposal's own checks run first and are unchanged.
-- **Close**: needs a reason and an open case. `concluded` needs at least one given `answeredBy` id. `unresolved` needs at least one `stillUnknown` string.
+- **Close**: needs a reason and an open case. `concluded` needs at least one `answeredBy` id that is a record: an Observation a given line cites (or the one the Mate sensed, or a reading the Director was given) or a member's line. A character's own line is not a record, so "most likely" ends `unresolved`. `unresolved` needs at least one `stillUnknown` string and may carry a `bestGuess`, which `endChannelCase` keeps as the closer's entry in `positions` (the Director gets its own entry).
+- **Nothing new** (`nothingNewSince` in `case.ts`, used by `mate_turn`): `case.nothingNew` is set on a Mate's input when nothing new has reached the case since its own last linked line, by the rule in Requirement 3.11. The question stays in the input; the instruction tells the Mate to add something new, gather evidence, or stay silent. The Director's input does not carry it.
+- **Reopening**: the instructions tell a Mate and the Director to reopen a Closed_Case, concluded or not, with `case.open` and `reopens`, when a new reading or later member line bears on it. The Closed_Cases (question, outcome, reason, still unknown) are given on every turn; the new evidence is the Grounds id outside the old case's records that Requirement 1.6 asks for.
 - **Picture label**: `pictureLabel` is `"speculation"` only when the Mate said so, and `"interpretation"` otherwise. It is kept only with `showImage`.
 
 ### Instructions and schemas

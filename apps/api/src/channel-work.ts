@@ -12,6 +12,7 @@ import {
   continuityForSave,
   evaluateTrigger,
   linksToCase,
+  nothingNewSince,
   mergeDecision,
   type CheckedDecision,
   type ExchangeRecords,
@@ -300,6 +301,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       reason: string;
       answeredBy?: readonly string[];
       stillUnknown?: readonly string[];
+      bestGuess?: string;
       by: string | null;
     }>,
   ): Promise<boolean> {
@@ -361,11 +363,17 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           }
         }
         const challenges = state.view.openChallenges;
+        // A best guess is kept as the closer's position, never as the result.
+        const guess = ending.outcome === "unresolved" && ending.bestGuess !== undefined ? ending.bestGuess : null;
         const positions = members.map(({ mate, lastLine }) => ({
           mateId: mate.id, name: mate.name, lastLine,
+          ...(guess !== null && ending.by === mate.name ? { bestGuess: guess } : {}),
           holdsOpenChallenge: challenges.some((challenge) => challenge.byMateId === mate.id),
           disputedBy: challenges.filter((challenge) => challenge.againstMateId === mate.id).map((challenge) => challenge.by),
         }));
+        if (guess !== null && !members.some(({ mate }) => mate.name === ending.by)) {
+          positions.push({ mateId: null as never, name: ending.by ?? "Director", lastLine: null, bestGuess: guess, holdsOpenChallenge: false, disputedBy: [] });
+        }
         await keepEntry(job, as, caseId, {
           kind: "closed", outcome: ending.outcome, reason, by: ending.by, at: new Date(now()).toISOString(),
           ...(ending.answeredBy === undefined ? {} : { answeredBy: ending.answeredBy }),
@@ -565,6 +573,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         outcome: choice.close.outcome, reason: choice.close.reason, by: "Director",
         ...(choice.close.answeredBy === undefined ? {} : { answeredBy: choice.close.answeredBy }),
         ...(choice.close.stillUnknown === undefined ? {} : { stillUnknown: choice.close.stillUnknown }),
+        ...(choice.close.bestGuess === undefined ? {} : { bestGuess: choice.close.bestGuess }),
       });
     }
   }
@@ -644,6 +653,9 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const recalled = recall(mate.continuity, sceneRecallTurn(now(), scene, mate, sensed));
       const shown = await shownPicture(scene);
       const repeated = scene.caseState === null ? undefined : repeatedNote(scene.caseState, mate, scene.lines);
+      // Decided here, in code: nothing new has reached the case since this Mate's own last line in it.
+      const ownLast = scene.caseState?.record.linked.filter((message) => message.senderMateId === mate.id).at(-1)?.id ?? null;
+      const nothingNew = scene.caseState !== null && nothingNewSince(scene.lines, ownLast, sensed?.id ?? null);
       const speaking: ModelCallUsage[] = [];
       const turn = await metered(as, job.environmentId, mate.id, () => model.speak({
         world: scene.world,
@@ -677,7 +689,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             ...(image === null ? {} : { image }),
           },
         }),
-        ...(scene.caseState === null ? {} : { case: { ...scene.caseState.view, ...(repeated === undefined ? {} : { repeated }) } }),
+        ...(scene.caseState === null ? {} : { case: { ...scene.caseState.view, ...(repeated === undefined ? {} : { repeated }), ...(nothingNew ? { nothingNew: true } : {}) } }),
         ...(scene.ended.length === 0 ? {} : { endedCases: scene.ended }),
         ...(shown === undefined ? {} : { shown }),
       }), speaking);
@@ -863,6 +875,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           outcome: block.close.outcome, reason: block.close.reason, by: mate.name,
           ...(block.close.answeredBy === undefined ? {} : { answeredBy: block.close.answeredBy }),
           ...(block.close.stillUnknown === undefined ? {} : { stillUnknown: block.close.stillUnknown }),
+          ...(block.close.bestGuess === undefined ? {} : { bestGuess: block.close.bestGuess }),
         });
       }
     },

@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 type Step = { title: string; at: string; say?: string; heartbeat?: boolean; quiet?: boolean; sense?: { device: string; capability: string; summary?: string; image?: string } };
 type Scene = {
   world: string; kind: string; bodies: Record<string, { name: string; kind: string; status: string; summary?: string; trigger?: unknown }[]>; steps: Step[];
-  checks?: { mustOpenCase?: boolean; mustMention?: { fromStep: string; anyOf: string[] }[] };
+  checks?: { mustOpenCase?: boolean; mustNotConcludeBefore?: string; mustMention?: { fromStep: string; anyOf: string[] }[] };
 };
 
 describe("the disagreement scene (Complete Channel decisions, Requirement 9.1)", () => {
@@ -54,7 +54,9 @@ describe("the disagreement scene (Complete Channel decisions, Requirement 9.1)",
 
   it("fails the run when no case opens or the settling frame is never mentioned", () => {
     expect(scene.checks?.mustOpenCase).toBe(true);
-    expect(scene.checks?.mustMention).toEqual([expect.objectContaining({ fromStep: "Deep Focus logs a second frame", anyOf: expect.arrayContaining(["chair cover"]) })]);
+    expect(scene.checks?.mustMention).toContainEqual(expect.objectContaining({ fromStep: "Deep Focus logs a second frame", anyOf: expect.arrayContaining(["chair cover"]) }));
     expect(scene.steps.map((step) => step.title)).toContain(scene.checks!.mustMention![0]!.fromStep);
+    expect(scene.checks?.mustNotConcludeBefore).toBe("Deep Focus logs a second frame");
+    expect(scene.checks?.mustMention).toContainEqual(expect.objectContaining({ fromStep: "The owner asks what it was", anyOf: expect.arrayContaining(["chair cover"]) }));
   });
 });
