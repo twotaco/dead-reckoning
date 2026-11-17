@@ -49,7 +49,7 @@ Tasks 1 to 4 can ship before the Safe Return Home and Bounded Movement changes l
   - Treat a member's stop request to a Moving_Mate as `stopLoop`.
   - _Requirements: 1.1-1.4, 3.4, 3.6, 4.4-4.6, 5.8_
 
-- [ ] 4. Checkpoint: build, lint, and test
+- [x] 4. Checkpoint: build, lint, and test
   - Run `npm run build`, `npm run lint` and `npm test`, and report the counts, including whether the database tests ran.
 
 - [ ] 5. Run loops on the device
