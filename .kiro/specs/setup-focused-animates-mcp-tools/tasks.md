@@ -75,7 +75,7 @@ The accepted transport and authorization decisions stay as they are: stateless `
     - Extract `validateNewDevice` and `validateNewMate` from `PgWorldSetupRepository.addDevice` and `createMate` without changing their rules, and call them from both. The existing setup tests must pass unchanged.
     - Replace the body of `validateMateOnboardingDraft` in the domain package with the real Mate fields, and replace its tests.
     - _Requirements: 5.1, 6.1_
-    - Done: `validateNewDevice` and `validateNewMate` are exported from `packages/postgres/src/world-setup-repository.ts` and called by `addDevice`, `createMate` and the draft tools; the rules are unchanged. `validateMateOnboardingDraft` now checks the web form's fields (name, identitySummary, traits, optional deviceId) and its test is replaced.
+    - Done: `validateNewDevice` and `validateNewMate` are exported from `packages/postgres/src/world-setup-repository.ts` and called by `addDevice`, `createMate` and the draft tools; the rules are unchanged. `validateMateOnboardingDraft` was first rewritten to check the web form's fields, then deleted in group 5 so the limits live only in `validateNewMate`.
 
   - [x] 4.2 Implement `draft_device_setup`
     - Validate, resolve model, parts and Gateway in the authorizing transaction, build the values, call `app.submit_review_request`, and return the identifier, revision, status and message.
@@ -119,11 +119,13 @@ The accepted transport and authorization decisions stay as they are: stateless `
     - _Requirements: 8.3–8.9, 9.5, 10.3, 11.1–11.7_
     - Done: `apps/api/src/agent-review.integration.test.ts` (database) and `apps/mission-control/src/AgentProposals.test.tsx`.
 
-- [ ] 6. Check and close out
-  - [ ] 6.1 Run the project checks
+- [x] 6. Check and close out
+  - [x] 6.1 Run the project checks
     - Load `~/dead-reckoning-test.env` and forward `POSTGRES_TEST_DATABASE_URL` in the test command. Run `npm run build`, `npm run lint` and `npm test`. Report the full test count and confirm the database tests ran, not skipped.
     - _Requirements: all_
+    - Done: on a freshly recreated test database, migrations 1 to 45 applied from scratch, the Down sections of 045, 044 and 043 ran in that order, and the Up sections ran again. `npm run build` and `npm run lint` were clean; `npm test` ran 119 files, 1108 tests passed, none skipped, with the database tests running.
 
-  - [ ] 6.2 Update the records
+  - [x] 6.2 Update the records
     - Set this story's line in `docs/epics/animates-mcp.md` to done, and list every changed existing test with its requirement in the PR.
     - _Requirements: Replaced requirements_
+    - Done: the epic line is done, the agent-world-permissions row for 4.8 is correct, `design.md` names all three migrations, and the PR lists the changed tests.
