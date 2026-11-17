@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds the container, pushes it to ECR, and creates or updates the
 # animates-web ECS Express Mode service. Run infra/aws/bootstrap.sh first.
+# Prefer infra/aws/cloud-deploy.sh, which runs this inside AWS and uploads nothing.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -9,7 +10,8 @@ ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
 REGISTRY="$ACCOUNT.dkr.ecr.$REGION.amazonaws.com"
 SERVICE="animates-web"
 CLUSTER="animates"
-TAG="$(git rev-parse --short HEAD)$(git diff --quiet HEAD -- . ':!.kiro' || echo "-dirty-$(date +%s)")"
+# CodeBuild (cloud-deploy.sh) names the commit it built in IMAGE_TAG.
+TAG="${IMAGE_TAG:-$(git rev-parse --short HEAD)$(git diff --quiet HEAD -- . ':!.kiro' || echo "-dirty-$(date +%s)")}"
 IMAGE="$REGISTRY/animates-web:$TAG"
 BEDROCK_MODEL_ID="${BEDROCK_MODEL_ID:-global.moonshotai.kimi-k3}"
 # The Mates' voices in the Channel and their reflections; it must take images, since Mates see their
