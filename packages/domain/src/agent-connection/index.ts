@@ -298,7 +298,8 @@ export type LifecycleEventKind =
   | "credential_rotated"
   | "connection_revoked"
   | "connection_expired"
-  | "request_denied";
+  | "request_denied"
+  | "review_request_decided";
 
 export const LIFECYCLE_EVENT_KINDS: readonly LifecycleEventKind[] = [
   "connection_created",
@@ -307,6 +308,7 @@ export const LIFECYCLE_EVENT_KINDS: readonly LifecycleEventKind[] = [
   "connection_revoked",
   "connection_expired",
   "request_denied",
+  "review_request_decided",
 ] as const;
 
 export type ActorKind = "interactive_user" | "agent_client" | "system";

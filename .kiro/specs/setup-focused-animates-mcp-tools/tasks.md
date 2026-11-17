@@ -29,8 +29,8 @@ The accepted transport and authorization decisions stay as they are: stateless `
     - _Requirements: 2.1, 2.2, 2.3, 2.4_
     - Done: `packages/postgres/src/agent-setup-role.test.ts` (pure decision function, no database) and one database test in `agent-access.integration.test.ts`.
 
-- [ ] 2. Database
-  - [ ] 2.1 Write the migration
+- [x] 2. Database
+  - [x] 2.1 Write the migration
     - Add the next free migration number (check `packages/postgres/migrations`; 042 on main now), with a `-- Down Migration` section.
     - Create `app.review_request` with the columns in design.md, a trigger that blocks changes to every column except `status`, `decided_by_user_id` and `decided_at`, and enabled and forced RLS with Administrator select and update policies only.
     - Create `app.submit_review_request(...)` as described in design.md. Grant EXECUTE to `dead_reckoning_runtime`. Grant an Agent Client no table access.
@@ -38,11 +38,13 @@ The accepted transport and authorization decisions stay as they are: stateless `
     - Extend the Security Event kind constraint with `review_request_decided`, and restore the old list in the Down section. Add the value to `LIFECYCLE_EVENT_KINDS`.
     - Update `packages/postgres/MIGRATIONS.md` in the same commit.
     - _Requirements: 3.1–3.6, 4.1–4.4, 7.1, 7.5–7.8, 8.10_
+    - Done: `1762100000043_agent_setup_tools.sql` (042 was taken by Movement_Loops). The field lists show an Observer nothing more than `getWorld` does, so the Minimum_Role stays Observer. `agent_inspect_world` returns each Gateway's `lastSeenAt`; the API turns it into `online`. The Pending_Limit of 10 is enforced in `app.submit_review_request`. The Down section deletes `review_request_decided` events before it restores the old kind list.
 
-  - [ ] 2.2 Test the database
+  - [x] 2.2 Test the database
     - Immutability trigger, Pending_Limit, supersede in one transaction, another connection's request refused, no direct Agent Client access to the table, forced RLS across two Organizations and two Worlds.
     - Apply the migration to the test database only. Verify it on a freshly recreated test database if the owner can recreate it, and say so if not.
     - _Requirements: 7.1, 7.3–7.7, 3.6_
+    - Done: `packages/postgres/src/agent-review-request.integration.test.ts`. The only existing test changed is `migrations.test.ts` (one table added to the list, the RLS table count 42 to 43), because this story adds `app.review_request`.
 
 - [ ] 3. Inspect tools
   - [ ] 3.1 Add the setup tools module
@@ -91,6 +93,10 @@ The accepted transport and authorization decisions stay as they are: stateless `
     - Approve with `evaluateApproval`, apply through `addDevice` or `createMate` under `tenant_admin`, and set `approved`, the deciding user and time, plus the Security Event, in one transaction. Roll back and return the setup message on failure. Decline sets `declined`. Repeat decisions return 409.
     - Read the connection state in the approval transaction. If it is revoked or expired, apply nothing and return 409 with `connection revoked` or `connection expired`. Return `connectionState` with each listed request.
     - Allow only an authenticated Administrator. Never accept an Agent Client credential on these routes.
+    - Notes from the group 2 review (no code in group 2):
+      - Add an insert policy on `app.agent_security_event` for the `review_request_decided` event, written while the Administrator is under `tenant_admin`. The existing policy allows only `agent_connection_manage`.
+      - The review list needs the connection state (Requirement 11). Check that an Administrator can read `app.agent_connection` under the operation the review routes use. If not, add a small read function.
+      - At approval, recompute the digest from the stored values and compare it with the stored digest. The database only checks that a digest has 64 hex characters.
     - _Requirements: 8.2–8.7, 8.9, 8.10, 11.1–11.3, 11.5–11.7_
 
   - [ ] 5.2 Add the review panel
