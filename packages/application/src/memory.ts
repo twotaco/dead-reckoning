@@ -56,7 +56,7 @@ export type PersonRecord = Readonly<{
   learned: readonly Readonly<{ text: string; sources: readonly Source[]; at: string }>[];
 }>;
 
-/** Active Memories a Mate holds at most. Past it, the least important and oldest are retired on save. */
+/** Active Memories a Mate holds at most. Consolidation keeps a Mate under it. */
 export const ACTIVE_MEMORIES_MAX = 200;
 /** Retired Memories and Beliefs are dropped on save once older than this. */
 export const RETIRED_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
@@ -118,30 +118,13 @@ export const isRetired = (entry: unknown): boolean => isRecord(entry) && isRecor
 const retiredBefore = (entry: unknown, cutoff: number): boolean =>
   isRecord(entry) && isRecord(entry.retired) && Date.parse(String(entry.retired.at)) < cutoff;
 
-/**
- * Continuity ready to save: upgraded, with retired entries older than 30 days dropped, and with
- * the least important, oldest active Memories retired when more than 200 are active.
- */
+/** Continuity ready to save: upgraded, with retired entries older than 30 days dropped. */
 export function continuityForSave(continuity: Readonly<Record<string, unknown>>, now: Date): Record<string, unknown> {
   const upgraded = upgradeContinuity(continuity);
   const cutoff = now.getTime() - RETIRED_KEPT_MS;
-  const memories = (upgraded.memories as unknown[]).filter((memory) => !retiredBefore(memory, cutoff));
-  const beliefs = (upgraded.beliefs as unknown[]).filter((belief) => !retiredBefore(belief, cutoff));
-  const active = memories.flatMap((memory, index) => (isRecord(memory) && !isRetired(memory) ? [{ memory, index }] : []));
-  const excess = active.length - ACTIVE_MEMORIES_MAX;
-  if (excess > 0) {
-    const importance = (memory: Record_) => (typeof memory.importance === "number" ? memory.importance : UPGRADED_IMPORTANCE);
-    const when = (memory: Record_) => String(memory.to ?? memory.createdAt ?? "");
-    const drop = new Set(
-      [...active]
-        .sort((a, b) => importance(a.memory) - importance(b.memory)
-          || when(a.memory).localeCompare(when(b.memory))
-          || a.index - b.index)
-        .slice(0, excess)
-        .map((item) => item.index),
-    );
-    const retired: Retirement = { at: now.toISOString(), reason: "consolidated" };
-    return { ...upgraded, memories: memories.map((memory, index) => (drop.has(index) ? { ...(memory as Record_), retired } : memory)), beliefs };
-  }
-  return { ...upgraded, memories, beliefs };
+  return {
+    ...upgraded,
+    memories: (upgraded.memories as unknown[]).filter((memory) => !retiredBefore(memory, cutoff)),
+    beliefs: (upgraded.beliefs as unknown[]).filter((belief) => !retiredBefore(belief, cutoff)),
+  };
 }

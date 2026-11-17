@@ -2,7 +2,7 @@
 
 ## Overview
 
-Task 1 records the baseline before anything changes. Tasks 2 to 7 each leave the World working and can ship on their own. Task 8 measures the result. Run `npm run build`, `npm run lint` and `npm test` after each task, with `POSTGRES_TEST_DATABASE_URL` set for tasks that touch the database.
+Task 1 records the baseline before anything changes. Tasks 2 to 7 build on each other and ship together as one release, so no task builds a stand-in for a later one; each leaves the build and tests passing. Task 8 measures the result. Run `npm run build`, `npm run lint` and `npm test` after each task, with `POSTGRES_TEST_DATABASE_URL` set for tasks that touch the database.
 
 ## Tasks
 
@@ -16,9 +16,9 @@ Task 1 records the baseline before anything changes. Tasks 2 to 7 each leave the
 
 - [x] 2. New memory shapes and the upgrade of existing memories
   - Add `packages/application/src/memory.ts` with `GroundedMemory`, `GroundedBelief`, `MemoryDecisionRecord`, `PersonRecord`, and `Source`, extending the domain types in `character-schemas.ts`, and `upgradeContinuity`.
-  - Use `upgradeContinuity` wherever continuity is read; remove `MEMORIES_KEPT`; cap active Memories at 200 and drop retired entries older than 30 days on save.
-  - Unit tests for the upgrade of old memories and the caps.
-  - Done 2026-11-17 by Claude: `memory.ts` also holds `continuityForSave` (the caps); over 200 active, the least important and oldest are retired as `consolidated`, not deleted.
+  - Use `upgradeContinuity` wherever continuity is read; remove `MEMORIES_KEPT`; drop retired entries older than 30 days on save.
+  - Unit tests for the upgrade of old memories and the 30-day drop.
+  - Done 2026-11-17 by Claude: `memory.ts` also holds `continuityForSave`. The 200 active-Memory cap is task 7's.
   - _Requirements: 3.5, 8.2, 8.3_
 
 - [ ] 3. Memory_Decision with Accounts, Takes, and checked Sources
@@ -47,6 +47,8 @@ Task 1 records the baseline before anything changes. Tasks 2 to 7 each leave the
 
 - [ ] 7. Consolidation
   - Add the `consolidate` Channel work kind, deduplicated per Mate, queued from the wrap-up at 8 unconsolidated Memories and from the daily Heartbeat.
+  - Keep each Mate at most 200 active Memories (`ACTIVE_MEMORIES_MAX`): past it, Consolidation runs before the next save.
+  - Mission Control lists only active Memories.
   - `model.consolidate` with instructions, schema, and validator; `applyConsolidation`; versioned save with one retry.
   - Unit and property tests per the design; an integration test of a wrap-up and a consolidate job racing on the same Mate.
   - _Requirements: 4.1-4.6, 8.3_

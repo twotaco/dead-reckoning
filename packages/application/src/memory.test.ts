@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ACTIVE_MEMORIES_MAX, continuityForSave, isRetired, upgradeContinuity } from "./memory.js";
+import { continuityForSave, isRetired, upgradeContinuity } from "./memory.js";
 
 const NOW = new Date("2026-11-17T00:00:00.000Z");
 const day = 24 * 60 * 60 * 1000;
@@ -62,25 +62,5 @@ describe("continuityForSave", () => {
     }, NOW);
     expect((saved.memories as { id: string }[]).map((m) => m.id)).toEqual(["recent", "active"]);
     expect(saved.beliefs).toEqual([]);
-  });
-
-  it("retires the least important, then oldest, memories past 200 active, and drops none", () => {
-    const memories = Array.from({ length: ACTIVE_MEMORIES_MAX + 2 }, (_, i) =>
-      old(`m${i}`, new Date(Date.UTC(2026, 10, 1) + i * 1000).toISOString(), { importance: i === 1 ? 1 : 3 }));
-    const saved = continuityForSave({ memories, beliefs: [] }, NOW).memories as { id: string; retired?: unknown }[];
-    expect(saved).toHaveLength(ACTIVE_MEMORIES_MAX + 2);
-    expect(saved.filter((m) => m.retired !== undefined).map((m) => m.id)).toEqual(["m0", "m1"]);
-    expect(saved.filter((m) => m.retired === undefined)).toHaveLength(ACTIVE_MEMORIES_MAX);
-    expect(saved.find((m) => m.id === "m1")?.retired).toEqual({ at: NOW.toISOString(), reason: "consolidated" });
-  });
-
-  it("does not count retired memories toward the cap", () => {
-    const retired = { at: NOW.toISOString(), reason: "merged" };
-    const memories = [
-      ...Array.from({ length: ACTIVE_MEMORIES_MAX }, (_, i) => old(`a${i}`)),
-      ...Array.from({ length: 5 }, (_, i) => old(`r${i}`, undefined, { retired })),
-    ];
-    const saved = continuityForSave({ memories, beliefs: [] }, NOW).memories as { retired?: unknown }[];
-    expect(saved.filter((m) => m.retired === undefined)).toHaveLength(ACTIVE_MEMORIES_MAX);
   });
 });
