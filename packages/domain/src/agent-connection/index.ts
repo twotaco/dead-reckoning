@@ -20,6 +20,13 @@
  * - Fail-closed parsing: unknown values are denied, never accepted as a fallback.
  */
 
+import {
+  draftDeviceSetupProjector,
+  draftMateOnboardingProjector,
+  inspectRegistryProjector,
+  inspectWorldSetupProjector,
+} from "./setup-projectors.js";
+
 // ---------------------------------------------------------------------------
 // Principal discriminant
 // ---------------------------------------------------------------------------
@@ -155,7 +162,7 @@ export const OPERATION_REGISTRY: ReadonlyMap<SetupPermission, AgentOperationDefi
         equivalentWebOperation: "tenant_read",
         minimumOwnerRole: "observer",
         availability: "implemented",
-        projectSafeResponse: () => { throw new Error("inspect_world_setup has no safe projector until its tool is built"); },
+        projectSafeResponse: inspectWorldSetupProjector,
       },
     ],
     [
@@ -166,7 +173,7 @@ export const OPERATION_REGISTRY: ReadonlyMap<SetupPermission, AgentOperationDefi
         equivalentWebOperation: "tenant_read",
         minimumOwnerRole: "observer",
         availability: "implemented",
-        projectSafeResponse: () => { throw new Error("inspect_registry has no safe projector until its tool is built"); },
+        projectSafeResponse: inspectRegistryProjector,
       },
     ],
     [
@@ -188,7 +195,7 @@ export const OPERATION_REGISTRY: ReadonlyMap<SetupPermission, AgentOperationDefi
         equivalentWebOperation: "tenant_admin",
         minimumOwnerRole: "administrator",
         availability: "implemented",
-        projectSafeResponse: () => { throw new Error("draft_device_setup has no safe projector until its tool is built"); },
+        projectSafeResponse: draftDeviceSetupProjector,
       },
     ],
     [
@@ -199,7 +206,7 @@ export const OPERATION_REGISTRY: ReadonlyMap<SetupPermission, AgentOperationDefi
         equivalentWebOperation: "tenant_admin",
         minimumOwnerRole: "administrator",
         availability: "implemented",
-        projectSafeResponse: () => { throw new Error("draft_mate_onboarding has no safe projector until its tool is built"); },
+        projectSafeResponse: draftMateOnboardingProjector,
       },
     ],
     [

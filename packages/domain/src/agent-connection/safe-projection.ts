@@ -9,11 +9,12 @@
  * A source that does not match the declared shape is rejected whole.
  */
 
-/** One declared field: a primitive kind, a nested object, or an array of one element schema. */
+/** One declared field: a primitive kind, a string with a length limit, a nested object, or an array of one element schema. */
 export type FieldSchema =
   | "string"
   | "number"
   | "boolean"
+  | Readonly<{ text: number }>
   | Readonly<{ nullable: FieldSchema }>
   | Readonly<{ optional: FieldSchema }>
   | Readonly<{ array: FieldSchema; maxItems: number }>
@@ -60,6 +61,15 @@ function project(schema: FieldSchema, value: unknown, path: string, depth: numbe
       throw new ProjectionRejectedError(path);
     }
     return value;
+  }
+  if ("text" in schema) {
+    // A string no longer than the web app allows for that field. Stored text can be longer (a Mate
+    // loaded from a file, say), so a longer one is cut to the limit and ends with "..."; only a
+    // value that is not a string is rejected.
+    if (typeof value !== "string") {
+      throw new ProjectionRejectedError(path);
+    }
+    return value.length > schema.text ? `${value.slice(0, Math.max(0, schema.text - 3))}...` : value;
   }
   if ("optional" in schema) {
     return project(schema.optional, value, path, depth + 1);

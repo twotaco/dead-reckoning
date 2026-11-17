@@ -488,7 +488,9 @@ describe("Setup Safe Projection", () => {
   });
 
   it("refuses to mark an operation Implemented without its own projector", () => {
-    const definition = { ...OPERATION_REGISTRY.get("inspect_registry")!, availability: "unavailable" as const };
+    // inspect_registry now has its own projector, so give the copy a stub to stand for an operation without one.
+    const stub = () => { throw new Error("no projector yet"); };
+    const definition = { ...OPERATION_REGISTRY.get("inspect_registry")!, availability: "unavailable" as const, projectSafeResponse: stub };
     expect(() => assertCanRegisterImplemented(definition)).not.toThrow();
     expect(() => assertCanRegisterImplemented({ ...definition, availability: "implemented" })).toThrow(/projector/u);
     const own = createSafeProjector("inspect_registry", { id: "string" });

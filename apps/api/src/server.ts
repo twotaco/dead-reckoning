@@ -28,6 +28,7 @@ import {
 import { createApi } from "./app.js";
 import { GATEWAY_ONLINE_MS, PgWorldService, publicViewerFromEnvironment, type WorldService } from "./animates-world.js";
 import { ReadTools } from "./mcp/read-tools.js";
+import { SetupTools } from "./mcp/setup-tools.js";
 import { LocalMissionControlService } from "./mission-control.js";
 import { characterAgentFromEnvironment, PgMissionControlRepository } from "./mission-control-store.js";
 import { SignedTokenVerifier } from "./auth.js";
@@ -177,7 +178,8 @@ const agentServices = pool && runner && process.env.ANIMATES_PUBLIC_ORIGIN && pr
           },
         } : {}),
       });
-      return { access, connections, reads };
+      const setup = new SetupTools({ runner: agentRunner, gatewayOnlineMs: GATEWAY_ONLINE_MS });
+      return { access, connections, reads, setup };
     })()
   : undefined;
 const mcpAccess = agentServices?.access;
@@ -203,6 +205,7 @@ const api = createApi({
     mcp: {
       access: mcpAccess,
       ...(agentServices?.reads ? { reads: agentServices.reads } : {}),
+      ...(agentServices?.setup ? { setup: agentServices.setup } : {}),
       publicOrigin: process.env.ANIMATES_PUBLIC_ORIGIN,
       // Only behind the load balancer that sets X-Forwarded-Proto.
       trustForwardedProto: process.env.ANIMATES_TRUST_FORWARDED_PROTO === "1",

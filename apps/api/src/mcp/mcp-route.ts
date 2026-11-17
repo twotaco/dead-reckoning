@@ -33,6 +33,8 @@ export type McpRouteOptions = Readonly<{
   access: McpAgentAccess;
   /** The read tools; absent means only the Access Manifest tool exists. */
   reads?: McpDispatchOptions["reads"];
+  /** The setup tools; absent means none is listed or callable. */
+  setup?: McpDispatchOptions["setup"];
   /** https://animates.world: Host must equal its host. */
   publicOrigin: string;
   /** Exact Origin values accepted when an Origin header is present. Defaults to the public origin. */
@@ -99,6 +101,7 @@ export function registerMcpRoute(api: FastifyInstance, options: McpRouteOptions)
     now: () => performance.now(),
     access: options.access,
     ...(options.reads === undefined ? {} : { reads: options.reads }),
+    ...(options.setup === undefined ? {} : { setup: options.setup }),
     ...(options.observer === undefined ? {} : { observer: options.observer }),
   });
 
