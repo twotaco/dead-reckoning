@@ -196,4 +196,33 @@ describePostgres("the inspect tools, end to end", () => {
     const text = JSON.stringify(result.value);
     for (const leaked of [CANARY, "Deck cam", "Setup World", ids.organization, ids.world]) expect(text).not.toContain(leaked);
   });
+  it("returns data longer than the web app's limits, cut to the limit with an ellipsis, instead of failing", async () => {
+    // Mates loaded from a workspace file never went through the web form's limits.
+    const longMate = "65000000-0000-4000-8000-000000000033";
+    const trait = "often wrong, occasionally brilliant";
+    expect(trait.length).toBeGreaterThan(30);
+    await pool.query(`INSERT INTO app.mate (id, organization_id, environment_id, display_name, profile, continuity)
+      VALUES ($1, $2, $3, 'Moulder', $4::jsonb, '{}'::jsonb)`, [longMate, ids.organization, ids.world,
+      JSON.stringify({ identitySummary: "A retired Roomba.", personalityTraits: [trait] })]);
+    const summary = "s".repeat(200);
+    await pool.query(`INSERT INTO catalog.device_model (manufacturer, model, name, adapter_kind, slug, origin, capability_definitions)
+      VALUES ('LongText Co', 'LT-1', 'LongText Co LT-1', 'none', 'long-text-test', 'proposed', $1::jsonb)`,
+    [JSON.stringify([{ name: "long.reading", kind: "read", summary }])]);
+    try {
+      const world = await inspectWorld(await connect(["inspect_world_setup"]));
+      if (world.outcome !== "ok") throw new Error(`expected ok, got ${world.outcome}`);
+      const mate = (world.value.mates as { name: string; traits: string[] }[]).find((item) => item.name === "Moulder");
+      expect(mate!.traits).toEqual([`${trait.slice(0, 27)}...`]);
+      expect(mate!.traits[0]).toHaveLength(30);
+
+      const registry = await inspectRegistry(await connect(["inspect_registry"]), "LongText", 5);
+      if (registry.outcome !== "ok") throw new Error(`expected ok, got ${registry.outcome}`);
+      const [model] = registry.value.models as { capabilities: { summary: string }[] }[];
+      expect(model!.capabilities[0]!.summary).toBe(`${summary.slice(0, 157)}...`);
+      expect(model!.capabilities[0]!.summary).toHaveLength(160);
+    } finally {
+      await pool.query("DELETE FROM catalog.device_model WHERE slug = 'long-text-test'");
+      await pool.query("DELETE FROM app.mate WHERE id = $1", [longMate]);
+    }
+  });
 });

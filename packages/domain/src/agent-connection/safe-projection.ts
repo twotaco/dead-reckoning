@@ -63,11 +63,13 @@ function project(schema: FieldSchema, value: unknown, path: string, depth: numbe
     return value;
   }
   if ("text" in schema) {
-    // A string no longer than the web app allows for that field; a longer one is rejected whole.
-    if (typeof value !== "string" || value.length > schema.text) {
+    // A string no longer than the web app allows for that field. Stored text can be longer (a Mate
+    // loaded from a file, say), so a longer one is cut to the limit and ends with "..."; only a
+    // value that is not a string is rejected.
+    if (typeof value !== "string") {
       throw new ProjectionRejectedError(path);
     }
-    return value;
+    return value.length > schema.text ? `${value.slice(0, Math.max(0, schema.text - 3))}...` : value;
   }
   if ("optional" in schema) {
     return project(schema.optional, value, path, depth + 1);

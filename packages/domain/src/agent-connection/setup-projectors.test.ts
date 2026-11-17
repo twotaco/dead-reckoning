@@ -42,11 +42,17 @@ describe("setup operation projectors", () => {
     expect(Object.keys(projected).sort()).toEqual(["devices", "gateways", "mates", "world"]);
   });
 
-  it("rejects a text longer than the web app allows, instead of passing it on", () => {
+  it("cuts a text longer than the web app allows to the limit, ends it with an ellipsis, and still rejects a wrong type", () => {
     const model = {
       slug: "s", manufacturer: "m", model: "x", category: null, connection: null, origin: "curated", proven: false, capabilities: [],
     };
     expect(() => inspectRegistryProjector({ models: [model], more: false })).not.toThrow();
-    expect(() => inspectRegistryProjector({ models: [{ ...model, manufacturer: "m".repeat(61) }], more: false })).toThrow(ProjectionRejectedError);
+    const long = inspectRegistryProjector({ models: [{ ...model, manufacturer: "m".repeat(61) }], more: false });
+    expect(long.models[0]!.manufacturer).toBe(`${"m".repeat(57)}...`);
+    expect(long.models[0]!.manufacturer).toHaveLength(60);
+    const exact = inspectRegistryProjector({ models: [{ ...model, manufacturer: "m".repeat(60) }], more: false });
+    expect(exact.models[0]!.manufacturer).toBe("m".repeat(60));
+    expect(() => inspectRegistryProjector({ models: [{ ...model, manufacturer: 7 }], more: false })).toThrow(ProjectionRejectedError);
+    expect(() => inspectRegistryProjector({ models: [{ ...model, slug: undefined }], more: false })).toThrow(ProjectionRejectedError);
   });
 });
