@@ -106,7 +106,7 @@ decision: {
   keep: { account; take; importance; about; sources: { kind; id? }[] } | null;
   sameAs: string | null;        // id of a held Memory this repeats (Requirement 1.6)
   people: { memberUserId; learned; sources }[];
-  beliefs: …as today, each with sources…
+  beliefs: …only those it adds or updates, each with sources; one that updates a held belief names its id…
 }
 ```
 
@@ -116,7 +116,9 @@ The instructions change in three ways:
 - keep nothing when nothing new happened for this Mate; and
 - name `sameAs` when the Memory repeats one the Mate already holds.
 
-`validateReflection` clamps lengths and Importance as today.
+`validateReflection` clamps lengths and Importance as today. The reflection is given its active beliefs by id. A belief it returns with a held id is updated in place; one without an id is new; one it does not list stays as it is. The schema descriptions state the validators' limits (reason 300, account 500, take two sentences and 300, learned 200, six beliefs) so the model writes within them.
+
+Wherever the model names a record (held memories and beliefs, lines, readings, members, facts), it is shown a short id (`m1`, `b1`, `l1`, `r1`, `p1`, `f1`) and its answer is mapped back to the real id before any validator runs (`short-ids.ts`). An id it makes up stays unknown and is dropped by the validator.
 
 `checkSources(decision, exchange, mate)` is the pure function behind Requirement 2.2–2.5:
 
@@ -162,7 +164,8 @@ The job loads the Mate's active Memories and Beliefs and calls `model.consolidat
 ```ts
 {
   beliefs: { id?: string; summary; disposition; formedFrom: string[] }[];   // new or strengthened
-  merge: { keep: string; retire: string[] }[];                              // same thing said twice
+  mergeBeliefs: { keep: string; retire: string[] }[];                      // duplicate beliefs: retired as merged, never contradicted
+  merge: { keep: string; retire: string[] }[];                              // same thing said twice, even when worded differently
   lower: { id: string; importance }[];                                      // folded into a Belief
   contradicted: { beliefId: string; byMemoryIds: string[]; take: string }[];// was wrong
 }

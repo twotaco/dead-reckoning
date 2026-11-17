@@ -460,6 +460,10 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             ...(typeof profile.voice === "string" ? { voice: profile.voice } : {}),
             ...(typeof profile.lens === "string" ? { lens: profile.lens } : {}),
             ...innerLife(mate.continuity, gathered.crew, recalledForExchange),
+            // By id, so the reflection updates a belief in place instead of adding a copy of it.
+            beliefs: recalledForExchange.beliefs.map(({ id, summary, disposition }) => ({
+              id, summary, disposition: disposition as InnerLife["beliefs"][number]["disposition"],
+            })),
           },
           others: gathered.crew.filter((other) => other.id !== mate.id).map((other) => other.name),
           lines,
@@ -828,25 +832,28 @@ export function grownContinuity(
     organizationId: context.organizationId, environmentId: context.environmentId, at: context.at,
     from: context.from, to: context.to, exchangeThrough: context.exchangeThrough, newId: randomUUID,
   }).continuity;
-  const beliefs = reflection.beliefs.map((belief) => {
-    const found = earlier("beliefs").find((item) => item.summary === belief.summary && !isRetired(item));
-    return {
-      id: typeof found?.id === "string" ? found.id : randomUUID(),
+  // A belief it lists by id is updated in place (so is one with exactly the same words); any other is new.
+  // Beliefs it does not list stay as they are: Consolidation and later reflections revise them.
+  const listed = new Map<string, Record<string, unknown>>();
+  for (const belief of reflection.beliefs) {
+    const active = earlier("beliefs").filter((item) => !isRetired(item));
+    const found = active.find((item) => belief.id !== undefined && item.id === belief.id) ?? active.find((item) => item.summary === belief.summary);
+    const id = typeof found?.id === "string" ? found.id : randomUUID();
+    const earlierOf = (key: string) => (Array.isArray(found?.[key]) ? found[key] as unknown[] : []);
+    const unique = (items: unknown[]) => [...new Map(items.map((item) => [JSON.stringify(item), item])).values()];
+    listed.set(id, {
+      id,
       summary: belief.summary,
       disposition: belief.disposition,
       reason: `As it stood after the Channel on ${day}.`,
-      citations,
-      sources: [...new Map([...(Array.isArray(found?.sources) ? found.sources : []), ...checkSources(belief.sources ?? [], context.exchange).sources]
-        .map((source) => [JSON.stringify(source), source])).values()],
-      formedFrom: Array.isArray(found?.formedFrom) ? found.formedFrom : [],
-    };
-  });
-  const kept = new Set(beliefs.map((belief) => belief.id));
+      citations: unique([...earlierOf("citations"), ...citations]),
+      sources: unique([...earlierOf("sources"), ...checkSources(belief.sources ?? [], context.exchange).sources]),
+      formedFrom: earlierOf("formedFrom"),
+    });
+  }
   return continuityForSave({
     ...merged,
-    // Retired beliefs stay as they are, and so do beliefs Consolidation formed: it owns their revision.
-    beliefs: [...earlier("beliefs").filter((belief) => isRetired(belief)
-      || (Array.isArray(belief.formedFrom) && belief.formedFrom.length > 0 && !kept.has(String(belief.id)))), ...beliefs],
+    beliefs: [...earlier("beliefs").filter((belief) => !listed.has(String(belief.id))), ...listed.values()],
     goals: reflection.goals.map((summary) => ({
       id: idFor("goals", (item) => item.summary === summary), summary, status: "active", reason: `Set in the Channel on ${day}.`, citations: [],
     })),

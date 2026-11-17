@@ -13,6 +13,7 @@ import {
   type Consolidation, type ConsolidationBelief, type ConsolidationMemory,
   type ExchangeRecords, type Importance, type PersonClaim, type SourceClaim,
 } from "./memory.js";
+import { shortConsolidation, shortEstablish, shortReflection } from "./short-ids.js";
 
 /**
  * The Channel: one shared conversation per World. A Mate senses only through
@@ -220,7 +221,10 @@ export type ReflectionInput = Readonly<{
     traits: readonly string[];
     voice?: string;
     lens?: string;
-  }> & InnerLife;
+  }> & Omit<InnerLife, "beliefs"> & Readonly<{
+    /** Its active beliefs, by id, so a reflection can update one in place. */
+    beliefs: readonly Readonly<{ id: string; summary: string; disposition: BeliefDisposition }>[];
+  }>;
   /** The others it might feel something about. */
   others: readonly string[];
   /** The exchange just past, oldest first. */
@@ -283,7 +287,8 @@ export type MemoryDecision = Readonly<{
 
 /** A Mate's inner life after an exchange, and its Memory_Decision. A belief may say what it rests on. */
 export type Reflection = Readonly<{
-  beliefs: readonly Readonly<{ summary: string; disposition: BeliefDisposition; sources?: readonly SourceClaim[] }>[];
+  /** Beliefs it adds, or updates when `id` names a held one. Beliefs it does not list stay as they are. */
+  beliefs: readonly Readonly<{ id?: string; summary: string; disposition: BeliefDisposition; sources?: readonly SourceClaim[] }>[];
   goals: readonly string[];
   feelings: InnerLife["feelings"];
   decision: MemoryDecision;
@@ -376,13 +381,17 @@ export function validateReflection(raw: unknown, input: ReflectionInput, rescued
   if (!isRecord(raw)) rescued("the reflection was not an object");
   const value = isRecord(raw) ? raw : {};
   const text = (item: unknown, max: number) => (typeof item === "string" && item.trim() ? item.trim().slice(0, max) : null);
+  const heldBeliefs = new Set(input.mate.beliefs.map((belief) => belief.id));
   const allBeliefs = (Array.isArray(value.beliefs) ? value.beliefs : []).flatMap((item) => {
     const belief = isRecord(item) ? item : {};
     const summary = text(belief.summary, 300);
+    const named = typeof belief.id === "string" ? belief.id.trim() : "";
+    if (summary !== null && named !== "" && !heldBeliefs.has(named)) rescued("a belief named an id it does not hold, so it was added as new");
+    const id = heldBeliefs.has(named) ? named : undefined;
     const known = BELIEF_DISPOSITIONS.find((disposition) => disposition === belief.disposition);
     if (summary !== null && known === undefined) rescued(`belief disposition ${JSON.stringify(belief.disposition)} became unresolved`);
     const sources = claims(belief.sources, rescued);
-    return summary === null ? [] : [{ summary, disposition: known ?? "unresolved", ...(sources.length > 0 ? { sources } : {}) }];
+    return summary === null ? [] : [{ ...(id === undefined ? {} : { id }), summary, disposition: known ?? "unresolved", ...(sources.length > 0 ? { sources } : {}) }];
   });
   if (allBeliefs.length > 6) rescued(`${allBeliefs.length - 6} beliefs over the limit of 6 dropped`);
   const allGoals = (Array.isArray(value.goals) ? value.goals : []).flatMap((item) => {
@@ -404,7 +413,7 @@ export function validateReflection(raw: unknown, input: ReflectionInput, rescued
 }
 
 /** The most Beliefs, merges, and contradictions one Consolidation may return. */
-export const CONSOLIDATION_LIMITS = { beliefs: 8, merge: 20, lower: 40, contradicted: 6 } as const;
+export const CONSOLIDATION_LIMITS = { beliefs: 8, mergeBeliefs: 8, merge: 20, lower: 40, contradicted: 6 } as const;
 
 /** Keeps a Consolidation to ids the Mate holds and sane lengths. `applyConsolidation` checks the ids again against what it holds now. */
 export function validateConsolidation(raw: unknown, input: ConsolidationInput, rescued: RescueNote = unheard): Consolidation {
@@ -434,6 +443,13 @@ export function validateConsolidation(raw: unknown, input: ConsolidationInput, r
     if (named !== null && !beliefIds.has(named)) rescued("strengthened a belief it does not hold, so it became a new one");
     return [{ id: named !== null && beliefIds.has(named) ? named : null, summary, disposition: disposition ?? "unresolved", formedFrom }];
   });
+  const mergeBeliefs = array(value.mergeBeliefs, CONSOLIDATION_LIMITS.mergeBeliefs, "belief merges").flatMap((item) => {
+    const entry = isRecord(item) ? item : {};
+    const keep = typeof entry.keep === "string" && beliefIds.has(entry.keep) ? entry.keep : null;
+    const retire = idList(entry.retire, beliefIds, "belief").filter((id) => id !== keep);
+    if (keep === null) { rescued("a belief merge kept a belief it does not hold"); return []; }
+    return retire.length === 0 ? [] : [{ keep, retire }];
+  });
   const merge = array(value.merge, CONSOLIDATION_LIMITS.merge, "merges").flatMap((item) => {
     const entry = isRecord(item) ? item : {};
     const keep = typeof entry.keep === "string" && memoryIds.has(entry.keep) ? entry.keep : null;
@@ -454,7 +470,7 @@ export function validateConsolidation(raw: unknown, input: ConsolidationInput, r
     if (beliefId === null || byMemoryIds.length === 0 || take === "") { rescued("a contradiction was missing its belief, evidence, or take"); return []; }
     return [{ beliefId, byMemoryIds, take: take.slice(0, 300) }];
   });
-  return { beliefs, merge, lower, contradicted };
+  return { beliefs, mergeBeliefs, merge, lower, contradicted };
 }
 
 /** The most facts one exchange may add. */
@@ -546,10 +562,10 @@ const MATE_TURN_SCHEMA = {
   additionalProperties: false,
   required: ["say", "addressMateIds", "showImage", "picture", "propose"],
   properties: {
-    say: { type: "string", description: "What you say in the channel, in your own voice. Empty string to stay silent." },
+    say: { type: "string", description: "What you say in the channel, in your own voice, at most 1200 characters (aim for one to three short sentences). Empty string to stay silent." },
     addressMateIds: { type: "array", items: { type: "string" }, description: "Ids of crew you speak to directly, if any." },
     showImage: { type: "boolean", description: "True to show the channel the picture you just sensed." },
-    picture: { type: "string", description: "Only when showImage is true: what the picture plainly shows, in a sentence or two, for the others' records. Nobody sees it in the channel. Empty string otherwise." },
+    picture: { type: "string", description: "Only when showImage is true: what the picture plainly shows, in a sentence or two and at most 400 characters, for the others' records. Nobody sees it in the channel. Empty string otherwise." },
     propose: {
       type: "object",
       additionalProperties: false,
@@ -569,7 +585,7 @@ const DIRECTOR_SCHEMA = {
   required: ["mateId", "request"],
   properties: {
     mateId: { type: "string", description: "Id of the Mate who should speak or act next, or an empty string for nobody." },
-    request: { type: "string", description: "Usually empty. At most a few words pointing that Mate at something real; never lines for it to say." },
+    request: { type: "string", description: "Usually empty. At most a few words, and never over 300 characters, pointing that Mate at something real; never lines for it to say." },
   },
 };
 
@@ -577,12 +593,12 @@ const SUMMARY_SCHEMA = {
   type: "object",
   additionalProperties: false,
   required: ["summary"],
-  properties: { summary: { type: "string", description: "The updated running summary." } },
+  properties: { summary: { type: "string", description: "The updated running summary, under 250 words and never over 4000 characters." } },
 };
 
 const SOURCE_CLAIMS_SCHEMA = {
   type: "array",
-  description: "What it rests on: each entry a kind and the ids of the readings or lines it comes from.",
+  description: "What it rests on: each entry a kind and the ids of the readings or lines it comes from, at most 20 ids per entry.",
   items: {
     type: "object",
     additionalProperties: false,
@@ -601,19 +617,20 @@ const REFLECTION_SCHEMA = {
   properties: {
     beliefs: {
       type: "array",
-      description: "Everything the character believes now, at most six, kept from before unless the exchange changed them.",
+      description: "Only the beliefs this exchange adds or changes, at most six. Beliefs you do not list stay as they are. To reword a held belief or add newer detail to it, give its id and the new text; never add a second belief about the same thing.",
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["summary", "disposition", "sources"],
+        required: ["id", "summary", "disposition", "sources"],
         properties: {
-          summary: { type: "string", description: "The belief, in the character's own terms." },
+          id: { type: "string", description: "The id of the held belief this updates, or an empty string for a new belief." },
+          summary: { type: "string", description: "The belief, in the character's own terms, at most 300 characters." },
           disposition: { type: "string", enum: [...BELIEF_DISPOSITIONS] },
           sources: SOURCE_CLAIMS_SCHEMA,
         },
       },
     },
-    goals: { type: "array", items: { type: "string" }, description: "What it wants to find out or do, at most three." },
+    goals: { type: "array", items: { type: "string" }, description: "What it wants to find out or do: at most three goals, each at most 200 characters." },
     feelings: {
       type: "array",
       description: "How it feels about each other character it has dealt with.",
@@ -621,7 +638,7 @@ const REFLECTION_SCHEMA = {
         type: "object",
         additionalProperties: false,
         required: ["about", "summary"],
-        properties: { about: { type: "string", description: "The other character's name." }, summary: { type: "string" } },
+        properties: { about: { type: "string", description: "The other character's name." }, summary: { type: "string", description: "At most 300 characters." } },
       },
     },
     decision: {
@@ -632,19 +649,19 @@ const REFLECTION_SCHEMA = {
       properties: {
         people: {
           type: "array",
-          description: "What it learned about members who spoke in this exchange; empty if nothing.",
+          description: "What it learned about members who spoke in this exchange, at most five; empty if nothing.",
           items: {
             type: "object",
             additionalProperties: false,
             required: ["memberUserId", "learned", "sources"],
             properties: {
               memberUserId: { type: "string", description: "The member's id, from exchange.members." },
-              learned: { type: "string", description: "What it learned about them, in a sentence, from what they said or did here." },
+              learned: { type: "string", description: "What it learned about them, in a sentence, from what they said or did here: at most 200 characters." },
               sources: SOURCE_CLAIMS_SCHEMA,
             },
           },
         },
-        reason: { type: "string", description: "Why it keeps this or nothing, in its own voice. Always given." },
+        reason: { type: "string", description: "Why it keeps this or nothing, in its own voice, at most 300 characters. Always given." },
         sameAs: { type: "string", description: "The id of a held memory this one repeats, or an empty string." },
         keep: {
           type: "object",
@@ -652,10 +669,10 @@ const REFLECTION_SCHEMA = {
           required: ["account", "take", "importance", "about", "sources"],
           description: "The memory to keep. An empty account keeps nothing.",
           properties: {
-            account: { type: "string", description: "What happened, in plain words, with no catchphrases, feelings, or repeated complaints. Empty to keep nothing." },
-            take: { type: "string", description: "What it made of it, in its own voice, at most two sentences." },
+            account: { type: "string", description: "What happened, in plain words, with no catchphrases, feelings, or repeated complaints, at most 500 characters. Empty to keep nothing." },
+            take: { type: "string", description: "What it made of it, in its own voice: at most two sentences and at most 300 characters." },
             importance: { type: "number", description: "1 to 5." },
-            about: { type: "array", items: { type: "string" }, description: "Names of the devices, characters, members, and places it concerns." },
+            about: { type: "array", items: { type: "string" }, description: "Names of the devices, characters, members, and places it concerns: at most eight, each at most 60 characters." },
             sources: SOURCE_CLAIMS_SCHEMA,
           },
         },
@@ -667,26 +684,36 @@ const REFLECTION_SCHEMA = {
 const CONSOLIDATE_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["beliefs", "merge", "lower", "contradicted"],
+  required: ["beliefs", "mergeBeliefs", "merge", "lower", "contradicted"],
   properties: {
     beliefs: {
       type: "array",
-      description: "Beliefs that several memories add up to: new ones, or held ones they strengthen.",
+      description: "Beliefs that several memories add up to: new ones, or held ones they strengthen. At most eight.",
       items: {
         type: "object",
         additionalProperties: false,
         required: ["id", "summary", "disposition", "formedFrom"],
         properties: {
           id: { type: "string", description: "The id of a held belief this strengthens, or an empty string for a new one." },
-          summary: { type: "string", description: "What usually happens or what it now understands, in the character's own terms." },
+          summary: { type: "string", description: "What usually happens or what it now understands, in the character's own terms, at most 300 characters." },
           disposition: { type: "string", enum: [...BELIEF_DISPOSITIONS] },
           formedFrom: { type: "array", items: { type: "string" }, description: "Ids of the memories it rests on." },
         },
       },
     },
+    mergeBeliefs: {
+      type: "array",
+      description: "Held beliefs that say the same thing, even when worded differently or with different detail: the one to keep (give its id) and the ones to retire into it. At most eight. This is how duplicate beliefs go; never mark a duplicate as contradicted.",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["keep", "retire"],
+        properties: { keep: { type: "string" }, retire: { type: "array", items: { type: "string" } } },
+      },
+    },
     merge: {
       type: "array",
-      description: "Memories that say the same thing: the one to keep and the ones to retire.",
+      description: "Memories that describe the same events or repeat the same complaint, even when worded differently: the one to keep and the ones to retire. At most twenty.",
       items: {
         type: "object",
         additionalProperties: false,
@@ -696,7 +723,7 @@ const CONSOLIDATE_SCHEMA = {
     },
     lower: {
       type: "array",
-      description: "Memories now folded into a belief, with a lower importance from 1 to 5.",
+      description: "Memories now folded into a belief, with a lower importance from 1 to 5. At most forty.",
       items: {
         type: "object",
         additionalProperties: false,
@@ -706,7 +733,7 @@ const CONSOLIDATE_SCHEMA = {
     },
     contradicted: {
       type: "array",
-      description: "Held beliefs that later memories contradict.",
+      description: "Held beliefs that later memories show to be wrong, at most six. Not for beliefs that merely repeat another belief.",
       items: {
         type: "object",
         additionalProperties: false,
@@ -714,20 +741,21 @@ const CONSOLIDATE_SCHEMA = {
         properties: {
           beliefId: { type: "string" },
           byMemoryIds: { type: "array", items: { type: "string" }, description: "Ids of the memories that contradict it." },
-          take: { type: "string", description: "What the character makes of having been wrong, in its own voice, at most two sentences." },
+          take: { type: "string", description: "What the character makes of having been wrong, in its own voice: at most two sentences and at most 300 characters." },
         },
       },
     },
   },
 };
 
-export const CONSOLIDATE_SYSTEM = `You tidy the memory of one character in a World of devices with characters. You are given its active memories (each with an id, what happened, what it made of it, an importance from 1 to 5, when it covers, and where it came from), the ones not yet looked at (unconsolidated), and its beliefs.
-Do four things, only where the memories really support them.
+export const CONSOLIDATE_SYSTEM = `You tidy the memory of one character in a World of devices with characters. You are given its active memories (each with an id, what happened, what it made of it, an importance from 1 to 5, when it covers, and where it came from), the ones not yet looked at (unconsolidated), and its beliefs (each with an id).
+Do five things, only where the memories and beliefs really support them.
 1. Beliefs: when several memories describe the same pattern, such as the same visit again or the same reading at the same hour, form one belief about what usually happens, or strengthen a held belief by naming its id. List the memory ids it rests on in formedFrom. Write it in the character's own terms. A belief resting only on memories marked concluded is only a suspicion: use disposition unresolved or suspected.
-2. Merge: when memories say the same thing, keep the best one and retire the rest.
-3. Lower: when a memory is now folded into a belief, give it a lower importance.
-4. Contradicted: when later memories show a held belief was wrong, name the belief, the memories that contradict it, and, in the character's own voice and at most two sentences, what it makes of having been wrong.
-Use only ids you were given. Never invent events, readings, or visitors, and never change what the character is like: personality is not yours to change. Most memories stay as they are; return empty lists for what does not apply.`;
+2. Merge memories: memories that describe the same events, or repeat the same complaint, are the same memory even when they are worded differently. Keep the best one and retire all the others, so only one stays. Do not leave near-copies standing. Forming a belief from them or lowering their importance does not replace merging them.
+3. Merge beliefs: beliefs that say the same thing, even when worded differently or with different detail, are one belief. Keep the fullest one (give its id) and retire the others into it with mergeBeliefs. Duplicate beliefs are merged, never contradicted.
+4. Lower: when a memory is now folded into a belief and was not merged, give it a lower importance.
+5. Contradicted: only when later memories show a held belief was wrong, name the belief, the memories that contradict it, and, in the character's own voice and at most two sentences, what it makes of having been wrong. A belief that merely repeats or rewords another is not contradicted.
+Use only ids you were given. Never invent events, readings, or visitors, and never change what the character is like: personality is not yours to change. Memories and beliefs that say something of their own stay as they are; return empty lists for what does not apply.`;
 
 const ESTABLISH_SCHEMA = {
   type: "object",
@@ -742,7 +770,7 @@ const ESTABLISH_SCHEMA = {
         additionalProperties: false,
         required: ["statement", "sources"],
         properties: {
-          statement: { type: "string", description: "The fact, as one plain sentence." },
+          statement: { type: "string", description: "The fact, as one plain sentence of at most 300 characters." },
           sources: SOURCE_CLAIMS_SCHEMA,
         },
       },
@@ -756,7 +784,7 @@ const ESTABLISH_SCHEMA = {
         required: ["id", "reason", "sources"],
         properties: {
           id: { type: "string", description: "The id of the held fact." },
-          reason: { type: "string", description: "What contradicts it." },
+          reason: { type: "string", description: "What contradicts it, at most 300 characters." },
           sources: SOURCE_CLAIMS_SCHEMA,
         },
       },
@@ -796,7 +824,7 @@ Cover, in plain sentences: what is going on now; what is known, each with who sa
 Never add anything that isn't in the previous summary or the new lines. Drop what no longer matters. Stay under 250 words.`;
 
 export const REFLECTION_SYSTEM = `You are the inner life of one character in a World of devices with characters. An exchange in the channel just ended. Update what this character believes, wants, and feels about the others, and decide whether it keeps a memory of this.
-You reflect for mate.name only. Lines it spoke are its own; everyone else's lines are theirs, never its. It has only its own device (mate.body), or none: a character without a device senses nothing itself and only knows what it was told. Think as the character, through its identity, traits, voice, and lens, not as a neutral observer. Keep everything from before unless the exchange changed it. Change a belief only because of something actually said or sensed in the lines: a suspicion can firm up, be disputed, or be dropped; something seen again becomes familiar rather than new. Feelings shift only a little at a time, and only from what passed between them. Goals are what it now wants to find out or do.
+You reflect for mate.name only. Lines it spoke are its own; everyone else's lines are theirs, never its. It has only its own device (mate.body), or none: a character without a device senses nothing itself and only knows what it was told. Think as the character, through its identity, traits, voice, and lens, not as a neutral observer. Keep everything from before unless the exchange changed it. Beliefs: mate.beliefs are the ones it holds now, each with an id. List a belief only when this exchange adds one or changes one; beliefs you do not list stay as they are. When what you would write is about something it already believes, even reworded or with newer detail, give that belief's id and write the updated text: never add a second belief about the same thing. Change a belief only because of something actually said or sensed in the lines: a suspicion can firm up, be disputed, or be marked rejected; something seen again becomes familiar rather than new. Feelings shift only a little at a time, and only from what passed between them. Goals are what it now wants to find out or do.
 Memory (decision): always give a reason, in the character's own voice, for keeping a memory or for keeping nothing. Keep a memory only if something new happened for this character; if nothing did, leave keep.account empty. When you keep one, write the account plainly: what happened, from the lines and readings, with no catchphrases, feelings, or complaints the character has voiced before. Put what it made of it in take: at most two sentences, in its own voice. Give importance from 1 to 5, weighing how new it is, how much it bears on the character's beliefs, goals, and relationships, how much it matters emotionally or to the story, and how likely it is to be useful later. Name in about the devices, characters, members, and places it concerns. If it says the same thing as a memory in held, give that memory's id in sameAs.
 People: for each member in exchange.members who spoke, note in people anything the character really learned about them from this exchange: who they are to it, what they did, how they spoke to it. Cite the member's own lines as told_by_member. If a member says that something a device saw was them, say so in people and cite their line; never decide a person a device saw was a member unless a member said so. Add nothing for a member who did not speak.
 Sources: every memory and belief says what it rests on, by the ids in exchange. Use kind sensed only for readings marked own (this character's own device sensed them), told_by_mate for lines another character spoke, told_by_member for lines a member spoke, and concluded for ids it reasoned from; a conclusion is never sensed. Cite only ids that are in exchange. Never invent events, readings, or visitors. Personality grows slowly, and only from what really happened.`;
@@ -892,21 +920,24 @@ export class BedrockChannelModel implements ChannelModel {
   }
 
   async reflect(input: ReflectionInput): Promise<Reflection> {
+    const { shown, real } = shortReflection(input);
     const raw = await this.#call(this.#config.mateModelId, REFLECTION_SYSTEM,
-      [{ text: JSON.stringify({ task: "reflect_on_the_exchange", ...input }) }], "reflection", REFLECTION_SCHEMA, 1_500);
-    return validateReflection(raw, input, noteRescue("reflection", this.#config.mateModelId));
+      [{ text: JSON.stringify({ task: "reflect_on_the_exchange", ...(shown as object) }) }], "reflection", REFLECTION_SCHEMA, 1_500);
+    return validateReflection(real(raw), input, noteRescue("reflection", this.#config.mateModelId));
   }
 
   async establish(input: EstablishInput): Promise<Established> {
+    const { shown, real } = shortEstablish(input);
     const raw = await this.#call(this.#config.directorModelId, ESTABLISH_SYSTEM,
-      [{ text: JSON.stringify({ task: "establish_facts", ...input }) }], "world_facts", ESTABLISH_SCHEMA, 1_000);
-    return validateEstablished(raw, input, noteRescue("establish", this.#config.directorModelId));
+      [{ text: JSON.stringify({ task: "establish_facts", ...(shown as object) }) }], "world_facts", ESTABLISH_SCHEMA, 1_000);
+    return validateEstablished(real(raw), input, noteRescue("establish", this.#config.directorModelId));
   }
 
   async consolidate(input: ConsolidationInput): Promise<Consolidation> {
+    const { shown, real } = shortConsolidation(input);
     const raw = await this.#call(this.#config.mateModelId, CONSOLIDATE_SYSTEM,
-      [{ text: JSON.stringify({ task: "consolidate_memories", ...input }) }], "consolidation", CONSOLIDATE_SCHEMA, 3_000);
-    return validateConsolidation(raw, input, noteRescue("consolidate", this.#config.mateModelId));
+      [{ text: JSON.stringify({ task: "consolidate_memories", ...(shown as object) }) }], "consolidation", CONSOLIDATE_SCHEMA, 3_000);
+    return validateConsolidation(real(raw), input, noteRescue("consolidate", this.#config.mateModelId));
   }
 
   async #call(modelId: string, system: string, content: ContentBlock[], name: string, schema: object, maxTokens = 1_000): Promise<unknown> {
