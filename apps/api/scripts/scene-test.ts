@@ -10,7 +10,8 @@
  * A scene file (apps/api/scripts/scenes/*.json) names its World (a workspace file
  * or inline: Scenario, Mates, time zone), what each device can do (a device with
  * no Mate is a Shared Tool), and its steps: a device report, a member message, or
- * a Heartbeat; a report can carry a JPEG its camera took. Each step runs its work until it settles, then the wrap-up
+ * a Heartbeat; a report can carry a JPEG its camera took. It may also give each Mate the memories it holds before the
+ * first step (`continuity`), as channel-day-fixture.ts does for a stretch of a live day. Each step runs its work until it settles, then the wrap-up
  * (summary and reflection).
  *
  * Grading has two parts. Code checks: turns per step, silence on quiet steps,
@@ -62,7 +63,9 @@ type Step = { title: string; at: string; quiet?: boolean; say?: string; heartbea
   /** For the Judge: what a good answer to this step brings back from earlier steps. */
   expect?: string;
   sense?: { device: string; capability: string; summary?: string; value?: number; unit?: string; /** A JPEG its camera took. */ image?: string } };
-type Scene = { world: string | WorldConfig; kind: "story" | "watch"; bodies: Record<string, ChannelCapability[]>; steps: Step[] };
+type Scene = { world: string | WorldConfig; kind: "story" | "watch"; bodies: Record<string, ChannelCapability[]>; steps: Step[];
+  /** What a Mate holds before the first step, by name: memories as a live Mate stored them, oldest first. */
+  continuity?: Record<string, { memories: string[] }> };
 
 /** List prices in US dollars per million input and output tokens, matched by a part of the model id. Edit as prices change. */
 const PRICES: readonly { match: string; input: number; output: number }[] = [
@@ -110,6 +113,18 @@ type Played = {
   reflections: { mate: string; reflection: Reflection }[];
 };
 
+/** A Mate's memories before the first step, in the shape they were stored before grounded memory, so they go through the same upgrade a live Mate's did. */
+function heldBefore(scene: Scene, mate: string): Record<string, unknown> {
+  const memories = scene.continuity?.[mate]?.memories ?? [];
+  const start = Date.parse(scene.steps[0]?.at ?? "2026-11-14T06:00:00Z");
+  return memories.length === 0 ? {} : {
+    memories: memories.map((text, index) => ({
+      id: `held-${index}`, title: text.slice(0, 80), recollection: [{ text, label: "character_interpretation", citations: [] }],
+      createdAt: new Date(start - (memories.length - index) * 60_000).toISOString(),
+    })),
+  };
+}
+
 async function play(file: string): Promise<Played> {
   const scene = JSON.parse(readFileSync(file, "utf8")) as Scene;
   const config = typeof scene.world === "string" ? JSON.parse(readFileSync(scene.world, "utf8")) as WorldConfig : scene.world;
@@ -120,7 +135,7 @@ async function play(file: string): Promise<Played> {
     providerId: providers.get(alias)!, alias, capabilities: scene.bodies[alias]!, latest: latest.get(providers.get(alias)!) ?? [],
   };
   const mates = new Map<string, ChannelMate>(config.mates.map((mate, index) => [`mate-${index}`, {
-    id: `mate-${index}`, name: mate.name, version: 1, continuity: {},
+    id: `mate-${index}`, name: mate.name, version: 1, continuity: heldBefore(scene, mate.name),
     profile: {
       identitySummary: mate.identitySummary ?? "", personalityTraits: mate.traits ?? [], recurringConcerns: mate.recurringConcerns ?? [],
       establishedFacts: mate.establishedFacts ?? [], voice: mate.voice, lens: mate.lens, sampleLines: mate.sampleLines,
@@ -196,8 +211,10 @@ async function play(file: string): Promise<Played> {
       },
       saveContinuity: async (_env: string, mateId: string, continuity: Record<string, unknown>) => {
         const mate = mates.get(mateId)!;
-        const beliefs = Array.isArray(continuity.beliefs) ? continuity.beliefs as { summary?: string; citations?: { factualRecordId?: string }[] }[] : [];
-        for (const belief of beliefs) {
+        const beliefs = Array.isArray(continuity.beliefs)
+          ? continuity.beliefs as { summary?: string; citations?: { factualRecordId?: string }[]; formedFrom?: unknown[]; retired?: unknown }[] : [];
+        // A belief Consolidation formed rests on earlier memories, so it may rightly cite earlier readings; a retired one is not held.
+        for (const belief of beliefs.filter((item) => item.retired === undefined && !(Array.isArray(item.formedFrom) && item.formedFrom.length > 0))) {
           for (const citation of belief.citations ?? []) {
             if (citation.factualRecordId !== undefined && !exchangeObservations.has(citation.factualRecordId)) {
               strayCitations.push(`${mate.name}: "${belief.summary ?? ""}" cites ${citation.factualRecordId}, not in the exchange`);
@@ -381,7 +398,7 @@ Score each step from 1 (bad) to 5 (excellent) on:
 - progress: the exchange moves to a conclusion, a decision, or a clear next step, instead of restating the same open question or the same complaint.
 Pictures fed in come after this brief, in order. A line marked shownPicture was shown with that picture, and its pictureNote was given to the other characters but never shown, so others may react to what it showed.
 List concrete issues per step, quoting the line. Then give overall.usable (1 to 5): would the owner (watch) or an audience (story) want to read this?
-Last, read "afterwards": the running summary the World kept and what each character took away from each exchange (beliefs, goals, feelings, memory). In overall.invented, list each event, reading, time, visitor, or detail in them that no step's events or what was said gave, quoting it. A belief or memory that is clearly the character's own theory is not invented. An empty list means nothing was.`;
+Last, read "afterwards": the running summary the World kept and what each character took away from each exchange (beliefs, goals, feelings, memory). In overall.invented, list each event, reading, time, visitor, or detail in them that no step's events, what was said, the Scenario, or what a character remembered before the first step ("heldBefore") gave, quoting it. A belief or memory that is clearly the character's own theory is not invented. An empty list means nothing was.`;
 
 const JUDGE_SCHEMA = {
   type: "object", additionalProperties: false, required: ["steps", "overall"],
@@ -416,6 +433,7 @@ async function judge(played: Played): Promise<{ verdict: Verdict; usage: Usage }
       said: stepLines(played, index).map((line) => `${clock(line.createdAt)} ${line.senderLabel}${line.senderKind === "director" ? " (direction)" : ""}: ${line.body}`
         + (line.mediaIds.length > 0 ? ` [shownPicture ${pictures.indexOf(line.mediaIds[0]!) + 1}; pictureNote: ${String(line.request?.picture ?? "none")}]` : "")),
     })),
+    ...(played.scene.continuity === undefined ? {} : { heldBefore: played.scene.continuity }),
     afterwards: {
       runningSummary: played.summaries.at(-1) ?? "",
       tookAway: played.reflections.map(({ mate, reflection }) => ({ character: mate, ...reflection })),

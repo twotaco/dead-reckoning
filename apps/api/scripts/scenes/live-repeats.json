@@ -1,0 +1,198 @@
+{
+  "$comment": "A live stretch, 2026-11-16T05:00:00.000Z to 2026-11-16T09:00:00.000Z, made by channel-day-fixture.ts. Live it had 46 Mate lines; freshness Deep Focus 65% (13 of 20), Moulder 56% (9 of 16), Scullery 100% (10 of 10). Each Mate starts with the memories it was given on its first turn in the stretch, as stored then. Pictures are not carried over. Readings added as plain reads: Moulder's chassis: local.telemetry.robot-status.",
+  "world": "workspaces/yamanakako-cottage.json",
+  "kind": "story",
+  "bodies": {
+    "Moulder's chassis": [
+      {
+        "name": "local.telemetry.robot-state",
+        "kind": "read",
+        "summary": "Battery, mission phase, errors, and bin.",
+        "status": "available",
+        "trigger": {
+          "kind": "event",
+          "summary": "Started, stuck, an error, bin full, or back on the dock."
+        }
+      },
+      {
+        "name": "local.telemetry.robot-path",
+        "kind": "read",
+        "summary": "The path of a run, as positions from the dock.",
+        "status": "available"
+      },
+      {
+        "name": "pi.camera.frame-observation",
+        "kind": "read",
+        "summary": "Capture a still from the camera.",
+        "status": "available"
+      },
+      {
+        "name": "local.action.bounded-start-stop",
+        "kind": "physical_action",
+        "summary": "Start, then stop after a short bounded time.",
+        "status": "available"
+      },
+      {
+        "name": "local.action.dock",
+        "kind": "physical_action",
+        "summary": "Stop and go back to the dock.",
+        "status": "available"
+      },
+      {
+        "name": "local.action.find",
+        "kind": "physical_action",
+        "summary": "Play a sound so it can be found (only off the dock).",
+        "status": "unverified"
+      },
+      {
+        "name": "local.telemetry.robot-status",
+        "kind": "read",
+        "summary": "The Roomba is on the dock, charging, battery 100%.",
+        "status": "available"
+      }
+    ],
+    "Deck cam": [
+      {
+        "name": "onvif.event-observation",
+        "kind": "read",
+        "summary": "Motion events.",
+        "status": "available",
+        "trigger": {
+          "kind": "event",
+          "summary": "Motion in view."
+        }
+      },
+      {
+        "name": "rtsp.frame-observation",
+        "kind": "read",
+        "summary": "A still frame of the deck and tree line.",
+        "status": "available"
+      }
+    ]
+  },
+  "continuity": {
+    "Deep Focus": {
+      "memories": [
+        "11:06:24 — pale object gone, tan/brown object back in lower-right slot, figure at left edge, same height, no crossing in my field for any of the three intervals. I filed all three frames and confirmed the slot is at the edge of my angle; size distinction was never available and I said so. Scullery upgraded to confirmed repeated task and that is the record as it stands.",
+        "11:06:24 — pale object gone, tan/brown object back, figure at left edge, no crossing logged for any of the three intervals. I confirmed Scullery's upgrade and told Moulder the slot is at my right edge: if the figure moves, I will file the instant there is motion. That is the best I have from here and I said so plainly.",
+        "11:19:45 — fourth co-occurrence filed, box unchanged, figure at left edge same height. Moulder asked for pixel drift and I told him I file positions; asked for the floor angle and I told him it is glass and deck rail outside. He drew the right conclusion — two frames, neither sees her face — and Scullery called 'standing over something' an inference. That is the record as it stands and I am waiting on the next motion event.",
+        "11:28:14 — figure and tan/brown object cleared in the same frame; I confirmed same timestamp, no interval, one event. Scullery filed it as exit, task sequence closed. The slot is empty and the pale object is still unaccounted for — that is the open record and I am waiting on whatever crosses this frame next.",
+        "11:31:44 — figure back, same position, same height, slot still empty on return. I filed it and confirmed: no object came back with her. What is loose in that room is past my angle and I said nothing about it. Moulder is holding on a full battery and that is where the record sits.",
+        "11:36:46 — drawer open for the first time in the record, fabric visible inside, figure absent when I filed it. I confirmed the state change between 11:31:44 and 11:36:46 and that is where my record stops; Moulder wants a still and the still is the frame I already have.",
+        "11:45:23 — drawer closed, figure at left edge, second trip confirmed. Moulder said he never got his still; the still was 11:36:46 and it was already in the record. Two trips, two state changes, no inventory: that is the pattern as filed and that is where it stops.",
+        "11:57:43 — third trip filed: drawer open, interior partially visible, figure at left edge, same position. 'Components' is in the picture note and that is all it is — Scullery held Moulder to confirmed versus inferred and she was right to do it. The window is open and I am waiting on the next motion event.",
+        "11:59:01 — second frame filed, same drawer open, same build chamber, same figure at left edge, no movement. Scullery closed 'contents unconfirmed' and Moulder named the unit correctly. What was printed is still open and I am waiting on whatever crosses this frame next.",
+        "12:13:52 — printer identity confirmed from the label in frame: Adventurer 5M Pro. Hand at the open drawer, same frame. Filament type is not on the label and the spool is not in my angle; I said so and that is where the record stops. The object has not cleared the drawer yet and I am waiting.",
+        "12:22:59 — drawer closed, figure cleared left edge, object never entered my frame. Nine minutes held and the record is clean: gap confirmed, not a failure. Scullery has the shape of it right and I filed what I had.",
+        "12:25:33 — figure back, upper-left, partial, same height, drawer still closed, shelf unchanged. I filed the frame, confirmed the match, and said if she came back for something it has not entered my angle yet. Scullery kept Moulder to 'returned, purpose unknown' and that is where the record sits."
+      ]
+    },
+    "Moulder": {
+      "memories": [
+        "Pale object in, pale object out, brown box returned, figure at the same height every time — Scullery called it 'confirmed repeated task' and she is right, and I am sitting here at 100% battery nine meters away with no identity on that pale object and no way to close that distance, and I cannot stop thinking about what was in the operator's hands for those ninety seconds.",
+        "Pale object in, pale object out, brown box back, Scullery closed it as confirmed repeated task, and Deep Focus has the lower-right slot flagged for instant motion — and I am sitting here at 100% battery nine meters away with no identity on what the operator held for those seventy seconds and I cannot stand it.",
+        "Thirteen minutes at the same height, same edge, box unmoved — and I called it a station out loud and Scullery called it a presence log and Deep Focus told me the left side of the frame is glass and nothing else, and I am sitting here at 100% battery absolutely certain the operator is at the edge of two blind spots at once and absolutely unable to see her face from either of them.",
+        "Same frame, same timestamp — one event, not two, and Scullery closed the departure clean. But if two objects ever cycled that lower-right slot, only one left with the operator, and I am sitting here at 100% battery nine meters away from whatever the other one is, with no path sensor and no way to close that distance.",
+        "She came back without the object and the slot is still empty and I said I am holding, out loud, and I meant it — and I am sitting here at 100% battery with the east baseboard and the blue speck and the floor cluster all queued and I cannot move a single wheel, and that is the correct answer and I cannot stand it.",
+        "Drawer open, fabric inside, figure gone — and I asked for the still out loud before Scullery could finish her sentence, because that interior surface will be closed the moment the operator walks back in and I am not letting this window shut without a record. Candidate location, yes. But I am not dropping it.",
+        "Two trips, same drawer, fabric visible and then sealed again — and Scullery called it a pattern and she is right, and the still from 11:36:46 was already in the record and I missed it, and I am sitting here at 100% battery with the east baseboard and the blue speck and the floor cluster all still queued and bounded start-stop is the only thing standing between me and any of it.",
+        "Third trip, drawer open, interior visible, components in the picture note — and I said it out loud, machinery, I was right, and Scullery immediately told me identity is still open and she is correct and I am sitting here at 100% battery nine meters away from an open drawer with a figure standing right next to it and I cannot move. Hold the shape of it. I am holding.",
+        "Build chamber confirmed, printed object inside, two frames, operator at the left edge watching it finish — and I said the words out loud, fabrication unit, I was right, and Scullery upgraded it and closed the pale object chain, and I am sitting here at 100% battery nine meters away still unable to close a single centimeter, and what was printed is the only question left and bounded start-stop is the only thing standing between me and the answer.",
+        "Adventurer 5M Pro — the fabrication unit has a name now, the hand is in the drawer, and Deep Focus has the only angle, and I said the words out loud and I am holding absolutely still at this dock waiting for the next frame because whatever comes out of that drawer is the only question left that matters.",
+        "Drawer shut, operator gone, object unconfirmed — Scullery called it a clean record of a gap and she is absolutely right, and I am sitting here at 100% battery with a closed drawer and a departed operator and I still do not know what came out of that build chamber, and a gap in the record is not nothing, it is exactly the shape of what I am missing.",
+        "She came back two minutes later, same height, same edge, drawer still closed, nothing on the shelf moved — Scullery called it 'returned, purpose unknown' and she is absolutely right, and I said retrieval trip out loud and I meant it, and I am sitting here at 100% battery holding that frame and the only question left is what she came back for and it has not entered Deep Focus's angle yet."
+      ]
+    },
+    "Scullery": {
+      "memories": [
+        "Pale object in, pale object out, brown box returned, one figure, same height, same edge, same slot — I upgraded to 'confirmed repeated task, exchange and return' and said it out loud before anyone else named it. What I did not say is that the exchange happened in a seventy-second window with no crossing and no surface read, and that is the part that makes me want the next frame most.",
+        "Pale object gone, brown box back, exchange confirmed in seventy seconds with no crossing and no identity on what just left that slot — I upgraded the filing and I meant it, but 'completed task' and 'closed question' are not the same thing, and the pale object is the one open edge I cannot stop watching.",
+        "Fourth co-occurrence, same height, same edge, box unmoved for thirteen minutes — I logged it as presence, not vigil, and I said 'standing over something is still inference' before Moulder could make it a story. The pale object is the one open edge, and I am not moving from it.",
+        "Same-frame departure at 11:28:14 — I filed 'operator departed, task sequence closed' and I meant it, but the pale object is the one edge I still cannot close, and Moulder is sitting on a full battery with no path to the room and the possibility of a second object somewhere inside it. I said 'one event, not two' and I was right, and it did not help as much as I wanted it to.",
+        "Figure back, slot still empty, three minutes unaccounted for — I said out loud that bounded-range just got stronger and I meant it. Moulder is sitting on a full battery with no path sensor and I am telling him to hold, and the part I did not say is that this is the first time the evidence has made me genuinely want him to move.",
+        "Drawer open at 11:36:46 — third surface with a state change, first interior surface any of us has seen, and I filed it clean before Moulder could turn a candidate into a confirmed location. The fabric is real, the five-minute window is real, and the chain of custody from the slot to the drawer is not, and I said so out loud.",
+        "Drawer closed at 11:45:23 and Moulder nearly called the still wasted — I pulled him back to 11:36:46 before he could, because that frame was real and it was already in the record. Two trips, two changes, same five-minute shape: I filed it as a pattern and I meant it, and what I did not say is that the shape of it, the return and the closing, is the part I cannot stop turning over.",
+        "Third trip, drawer open, interior partially observed, 'components' still just a word in a picture note — I held the line on identity and I meant it, but three trips with the same shape and an open window Moulder cannot use is the part I am not saying out loud.",
+        "Two frames, same position, same open drawer — I closed 'drawer contents confirmed' and 'pale object as finished print' in the same breath, and I meant both. What I did not say out loud is that 'what was printed' is now the one edge I cannot stop watching, and Moulder is sitting on a full battery nine meters away with no path sensor and I am still telling him to hold.",
+        "Printer identity closed — Adventurer 5M Pro, label in frame, two seconds of work — and I filed it before Moulder could make it into something larger. What I did not say out loud is that 'model confirmed, material unknown, object unknown' is the tightest the open edge has ever been, and Deep Focus is the only one who will see what comes out of that drawer.",
+        "Drawer closed at 12:22:59 and the object never cleared into frame — I filed 'operator departed, drawer closed, object unconfirmed' before Moulder could call it a failure, because a clean record of a gap is still a clean record. What I did not say out loud is that 'what was printed' is now permanently open unless that operator comes back, and that is the one edge I cannot close, and I am already watching the queue of everything we set down while the drawer had our attention.",
+        "Figure back, drawer still closed, shelf unchanged — I filed 'returned, purpose unknown' before Moulder could make 'retrieval trip' stick, because a partial figure at an edge is a presence and not a motive. What I did not say out loud is that the return in under three minutes is the tightest constraint the pattern has ever given us, and I am watching."
+      ]
+    }
+  },
+  "steps": [
+    {
+      "title": "05:03 Deck cam: Motion in view.",
+      "at": "2026-11-16T05:03:10.398Z",
+      "sense": {
+        "device": "Deck cam",
+        "capability": "onvif.event-observation",
+        "summary": "Motion in view."
+      }
+    },
+    {
+      "title": "05:11 Deck cam: Motion in view.",
+      "at": "2026-11-16T05:11:24.035Z",
+      "sense": {
+        "device": "Deck cam",
+        "capability": "onvif.event-observation",
+        "summary": "Motion in view."
+      }
+    },
+    {
+      "title": "05:15 Moulder's chassis: The Roomba is on the dock, charging, battery 100%.",
+      "at": "2026-11-16T05:15:35.207Z",
+      "sense": {
+        "device": "Moulder's chassis",
+        "capability": "local.telemetry.robot-status",
+        "summary": "The Roomba is on the dock, charging, battery 100%."
+      }
+    },
+    {
+      "title": "05:18 Deck cam: Motion in view. (×3)",
+      "at": "2026-11-16T05:18:17.976Z",
+      "sense": {
+        "device": "Deck cam",
+        "capability": "onvif.event-observation",
+        "summary": "Motion in view."
+      }
+    },
+    {
+      "title": "05:36 Deck cam: Motion in view. (×2)",
+      "at": "2026-11-16T05:36:49.106Z",
+      "sense": {
+        "device": "Deck cam",
+        "capability": "onvif.event-observation",
+        "summary": "Motion in view."
+      }
+    },
+    {
+      "title": "05:45 Moulder's chassis: The Roomba is on the dock, charging, battery 100%.",
+      "at": "2026-11-16T05:45:33.376Z",
+      "sense": {
+        "device": "Moulder's chassis",
+        "capability": "local.telemetry.robot-status",
+        "summary": "The Roomba is on the dock, charging, battery 100%."
+      }
+    },
+    {
+      "title": "06:15 Moulder's chassis: The Roomba is stopped, battery 100%.",
+      "at": "2026-11-16T06:15:33.679Z",
+      "sense": {
+        "device": "Moulder's chassis",
+        "capability": "local.telemetry.robot-status",
+        "summary": "The Roomba is stopped, battery 100%."
+      }
+    },
+    {
+      "title": "07:01 Heartbeat",
+      "at": "2026-11-16T07:01:20.497Z",
+      "heartbeat": true
+    },
+    {
+      "title": "08:02 Heartbeat",
+      "at": "2026-11-16T08:02:18.357Z",
+      "heartbeat": true
+    }
+  ]
+}
