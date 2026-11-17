@@ -6,21 +6,21 @@ Tasks 1 to 4 can ship before the Safe Return Home and Bounded Movement changes l
 
 ## Tasks
 
-- [ ] 1. Give the Channel movement awareness and grounded proposals
-  - [ ] 1.1 Extend the Channel types and validators
+- [x] 1. Give the Channel movement awareness and grounded proposals
+  - [x] 1.1 Extend the Channel types and validators
     - Add `facing` to `Ability`, the `movement` block to `MateTurnInput.mate`, and `sequence`, `grounds`, `intendedResult` and `endLoop` to `MateTurn.propose` in `packages/application/src/channel.ts`.
     - In `validateMateTurn`, keep a movement proposal only with given grounds and an intended result, never edit `sequence`, keep `endLoop` only with an open loop, and count each drop as one Validator_Rescue.
     - _Requirements: 1.1-1.5, 2.1-2.5_
-  - [ ]* 1.2 Write property test for grounded proposals
+  - [x]* 1.2 Write property test for grounded proposals
     - **Property 1: A move proposal survives only with grounds the Mate was given**
     - **Validates: Requirements 2.1, 2.2, 2.3, 2.5**
-  - [ ] 1.3 Add the Director's move and look asks
+  - [x] 1.3 Add the Director's move and look asks
     - Add `ask` to `DirectorChoice`. In `validateDirectorChoice`, keep it only for a capable Mate with given grounds and a question, and count each drop as one Validator_Rescue.
     - _Requirements: 3.1-3.3, 3.5_
-  - [ ]* 1.4 Write property test for Director asks
+  - [x]* 1.4 Write property test for Director asks
     - **Property 2: A Director ask survives only for a capable Mate with grounds and a question**
     - **Validates: Requirements 3.1, 3.2, 3.3, 3.5**
-  - [ ] 1.5 Update the instructions and output schemas
+  - [x] 1.5 Update the instructions and output schemas
     - Add the Moving_Mate paragraph and the Director sentence to `BedrockChannelModel`'s instructions. Add the new optional fields to both output schemas with `additionalProperties: false`.
     - _Requirements: 2.3, 2.4, 3.2, 3.4, 4.5_
 
