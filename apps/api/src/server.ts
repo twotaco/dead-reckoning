@@ -40,6 +40,7 @@ import { channelWorkHandlers } from "./channel-work.js";
 import { ControllerService } from "./controllers.js";
 import { GatewayService } from "./gateways.js";
 import { AgentAccessManagement } from "./agent-access.js";
+import { AgentReviewManagement } from "./agent-review.js";
 import { servesWebApp } from "./web-fallback.js";
 
 const host = process.env.HOST ?? "0.0.0.0";
@@ -187,6 +188,9 @@ const mcpAccess = agentServices?.access;
 const agentAccess = agentServices && users
   ? new AgentAccessManagement((token, environmentId) => users.membershipOf(token, environmentId), agentServices.connections, agentServices.access)
   : undefined;
+const agentReview = agentServices && users && runner
+  ? new AgentReviewManagement((token, environmentId) => users.membershipOf(token, environmentId), runner)
+  : undefined;
 
 // One service for boards and Gateways, so a picture or an Observation is handled the same either way.
 const boardService = pool && runner
@@ -215,6 +219,7 @@ const api = createApi({
   ...(pool && boardService ? { gateways: new GatewayService(pool, boardService) } : {}),
   ...(gatewayProgram ? { gatewayProgram } : {}),
   ...(agentAccess ? { agentAccess } : {}),
+  ...(agentReview ? { agentReview } : {}),
   ...(deviceAgent ? { deviceAgent } : {}),
   ...(process.env.ANIMATES_PUBLIC_ORIGIN ? { publicOrigin: process.env.ANIMATES_PUBLIC_ORIGIN } : {}),
   ...(world ? { world } : {}),
