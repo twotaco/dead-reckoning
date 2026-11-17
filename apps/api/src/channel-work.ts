@@ -1,4 +1,5 @@
 import {
+  checkPeople,
   checkSources,
   continuityForSave,
   evaluateTrigger,
@@ -338,8 +339,13 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         const profile = mate.profile;
         const exchange: ExchangeRecords = {
           observations: readings.map((reading) => ({ id: reading.id, own: mate.body !== null && reading.providerId === mate.body.providerId })),
-          lines: said.map((line) => ({ id: line.id, speakerKind: line.senderKind, own: line.senderMateId === mate.id })),
+          lines: said.map((line) => ({
+            id: line.id, speakerKind: line.senderKind, own: line.senderMateId === mate.id,
+            ...(line.senderKind === "member" && line.senderUserId !== undefined ? { memberUserId: line.senderUserId, speaker: line.senderLabel } : {}),
+          })),
         };
+        const members = [...new Map(exchange.lines.flatMap((line) => (line.memberUserId === undefined
+          ? [] : [[line.memberUserId, { memberUserId: line.memberUserId, name: line.speaker ?? "" }] as const]))).values()];
         // What it is reminded of by this Exchange: the same recall a turn uses, so it can say a memory repeats one it holds.
         const aboutExchange = recallTurnFor(now(), {
           tags: [mate.body?.alias, ...readings.map((reading) => reading.providerAlias), ...said.filter((line) => line.senderKind !== "card").map((line) => line.senderLabel)],
@@ -362,6 +368,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           lines,
           exchange: {
             ...exchange,
+            members,
             readings: readings.map((reading, index) => ({
               id: reading.id, at: clock(reading.at), summary: observationSummary(reading), own: exchange.observations[index]!.own,
             })),
@@ -704,6 +711,8 @@ export function grownContinuity(
       account: keep.account, take: keep.take, importance: keep.importance, about: keep.about,
       sources: checkSources(keep.sources, context.exchange).sources,
     },
+    // Only members who spoke in the Exchange, and only from their own lines (Requirement 5).
+    people: checkPeople(reflection.decision.people, context.exchange).people,
   };
   const merged = mergeDecision(continuity, decision, {
     organizationId: context.organizationId, environmentId: context.environmentId, at: context.at,

@@ -8,7 +8,7 @@ import {
 } from "@aws-sdk/client-bedrock-runtime";
 import { BOUNDED_MOVEMENT_CAPABILITY } from "@dead-reckoning/domain";
 
-import { SOURCE_KINDS, type ExchangeRecords, type Importance, type SourceClaim } from "./memory.js";
+import { SOURCE_KINDS, type ExchangeRecords, type Importance, type PersonClaim, type SourceClaim } from "./memory.js";
 
 /**
  * The Channel: one shared conversation per World. A Mate senses only through
@@ -223,7 +223,11 @@ export type ReflectionInput = Readonly<{
    * What the Exchange holds that a memory may cite: the lines (with who spoke) and the Observations its lines cited,
    * each Observation marked `own` when it came from this Mate's own Body. `readings` say what each Observation showed.
    */
-  exchange: ExchangeRecords & Readonly<{ readings: readonly Readonly<{ id: string; at: string; summary: string; own: boolean }>[] }>;
+  exchange: ExchangeRecords & Readonly<{
+    readings: readonly Readonly<{ id: string; at: string; summary: string; own: boolean }>[];
+    /** The members who spoke in the Exchange, by the id a Person_Record is kept under. */
+    members: readonly Readonly<{ memberUserId: string; name: string }>[];
+  }>;
   /** Memories it already holds that this Exchange might repeat, by id. */
   held: readonly Readonly<{ id: string; account: string }>[];
 }>;
@@ -241,6 +245,8 @@ export type MemoryDecision = Readonly<{
     about: readonly string[];
     sources: readonly SourceClaim[];
   }> | null;
+  /** What it learned about members who spoke in the Exchange. */
+  people: readonly PersonClaim[];
 }>;
 
 /** A Mate's inner life after an exchange, and its Memory_Decision. A belief may say what it rests on. */
@@ -388,9 +394,21 @@ export function validateDecision(raw: unknown, input: ReflectionInput, rescued: 
   const named = typeof value.sameAs === "string" ? value.sameAs.trim() : "";
   if (named !== "" && !heldIds.has(named)) rescued("sameAs named a memory it does not hold");
   const sameAs = heldIds.has(named) ? named : null;
+  const spoke = new Set(input.exchange.members.map((member) => member.memberUserId));
+  const people = (Array.isArray(value.people) ? value.people : []).flatMap((item): PersonClaim[] => {
+    const entry = isRecord(item) ? item : {};
+    const learned = typeof entry.learned === "string" ? entry.learned.trim() : "";
+    if (typeof entry.memberUserId !== "string" || !spoke.has(entry.memberUserId)) {
+      rescued("something learned about someone who did not speak in the Exchange dropped");
+      return [];
+    }
+    if (learned === "") return [];
+    if (learned.length > 200) rescued("what it learned about a member clamped to 200 characters");
+    return [{ memberUserId: entry.memberUserId, learned: learned.slice(0, 200), sources: claims(entry.sources, rescued) }];
+  }).slice(0, 5);
   const keepRaw = isRecord(value.keep) ? value.keep : {};
   const said = typeof keepRaw.account === "string" ? keepRaw.account.trim() : "";
-  if (said === "") return { reason, sameAs: null, keep: null };
+  if (said === "") return { reason, sameAs: null, keep: null, people };
   if (said.length > 500) rescued("account clamped to 500 characters");
   const toldTake = typeof keepRaw.take === "string" ? keepRaw.take.trim() : "";
   const take = twoSentences(toldTake).slice(0, 300);
@@ -401,7 +419,7 @@ export function validateDecision(raw: unknown, input: ReflectionInput, rescued: 
   if (given !== null && importance !== given) rescued(`importance ${given} became ${importance}`);
   const about = [...new Set((Array.isArray(keepRaw.about) ? keepRaw.about : [])
     .filter((tag): tag is string => typeof tag === "string" && tag.trim() !== "").map((tag) => tag.trim().slice(0, 60)))].slice(0, 8);
-  return { reason, sameAs, keep: { account: said.slice(0, 500), take, importance, about, sources: claims(keepRaw.sources, rescued) } };
+  return { reason, sameAs, keep: { account: said.slice(0, 500), take, importance, about, sources: claims(keepRaw.sources, rescued) }, people };
 }
 
 // ── Bedrock ─────────────────────────────────────────────────────────────────
@@ -492,9 +510,23 @@ const REFLECTION_SCHEMA = {
     decision: {
       type: "object",
       additionalProperties: false,
-      required: ["reason", "sameAs", "keep"],
+      required: ["reason", "sameAs", "keep", "people"],
       description: "Whether it keeps a memory of this exchange, and why.",
       properties: {
+        people: {
+          type: "array",
+          description: "What it learned about members who spoke in this exchange; empty if nothing.",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["memberUserId", "learned", "sources"],
+            properties: {
+              memberUserId: { type: "string", description: "The member's id, from exchange.members." },
+              learned: { type: "string", description: "What it learned about them, in a sentence, from what they said or did here." },
+              sources: SOURCE_CLAIMS_SCHEMA,
+            },
+          },
+        },
         reason: { type: "string", description: "Why it keeps this or nothing, in its own voice. Always given." },
         sameAs: { type: "string", description: "The id of a held memory this one repeats, or an empty string." },
         keep: {
@@ -545,6 +577,7 @@ Never add anything that isn't in the previous summary or the new lines. Drop wha
 export const REFLECTION_SYSTEM = `You are the inner life of one character in a World of devices with characters. An exchange in the channel just ended. Update what this character believes, wants, and feels about the others, and decide whether it keeps a memory of this.
 You reflect for mate.name only. Lines it spoke are its own; everyone else's lines are theirs, never its. It has only its own device (mate.body), or none: a character without a device senses nothing itself and only knows what it was told. Think as the character, through its identity, traits, voice, and lens, not as a neutral observer. Keep everything from before unless the exchange changed it. Change a belief only because of something actually said or sensed in the lines: a suspicion can firm up, be disputed, or be dropped; something seen again becomes familiar rather than new. Feelings shift only a little at a time, and only from what passed between them. Goals are what it now wants to find out or do.
 Memory (decision): always give a reason, in the character's own voice, for keeping a memory or for keeping nothing. Keep a memory only if something new happened for this character; if nothing did, leave keep.account empty. When you keep one, write the account plainly: what happened, from the lines and readings, with no catchphrases, feelings, or complaints the character has voiced before. Put what it made of it in take: at most two sentences, in its own voice. Give importance from 1 to 5, weighing how new it is, how much it bears on the character's beliefs, goals, and relationships, how much it matters emotionally or to the story, and how likely it is to be useful later. Name in about the devices, characters, members, and places it concerns. If it says the same thing as a memory in held, give that memory's id in sameAs.
+People: for each member in exchange.members who spoke, note in people anything the character really learned about them from this exchange: who they are to it, what they did, how they spoke to it. Cite the member's own lines as told_by_member. If a member says that something a device saw was them, say so in people and cite their line; never decide a person a device saw was a member unless a member said so. Add nothing for a member who did not speak.
 Sources: every memory and belief says what it rests on, by the ids in exchange. Use kind sensed only for readings marked own (this character's own device sensed them), told_by_mate for lines another character spoke, told_by_member for lines a member spoke, and concluded for ids it reasoned from; a conclusion is never sensed. Cite only ids that are in exchange. Never invent events, readings, or visitors. Personality grows slowly, and only from what really happened.`;
 
 /** One model call's cost and time, whether it succeeded or not. Tokens are null when the call failed or the model didn't say. */

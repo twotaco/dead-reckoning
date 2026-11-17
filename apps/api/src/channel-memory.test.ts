@@ -13,7 +13,7 @@ const stored = (i: number, extra: Record<string, unknown> = {}) => ({
 });
 const reflection = {
   beliefs: [], goals: [], feelings: [],
-  decision: { reason: "New to it.", sameAs: null, keep: { account: "a new thing", take: "", importance: 3 as const, about: [], sources: [{ kind: "sensed" as const, ids: ["obs-1"] }] } },
+  decision: { reason: "New to it.", sameAs: null, people: [], keep: { account: "a new thing", take: "", importance: 3 as const, about: [], sources: [{ kind: "sensed" as const, ids: ["obs-1"] }] } },
 };
 
 describe("memory in the wrap-up", () => {
@@ -29,5 +29,27 @@ describe("memory in the wrap-up", () => {
     const life = innerLife({ memories: [stored(1), stored(2, { retired: { at: "2026-11-16T00:00:00.000Z", reason: "merged" } })] }, []);
     // Each memory shows where it came from (Requirement 2.6); an upgraded one reads as concluded.
     expect(life.memories).toEqual(["[concluded] memory 1"]);
+  });
+});
+
+describe("members in the wrap-up", () => {
+  it("keeps a Person_Record only for a member who spoke, from that member's own line", () => {
+    const talk = {
+      ...context,
+      exchange: {
+        observations: [{ id: "obs-1", own: true }],
+        lines: [{ id: "l-owner", speakerKind: "member" as const, own: false, memberUserId: "u1", speaker: "Owner" }],
+      },
+    };
+    const reflected = {
+      beliefs: [], goals: [], feelings: [],
+      decision: { reason: "r", sameAs: null, keep: null, people: [
+        { memberUserId: "u1", learned: "It was them at the shelf.", sources: [{ kind: "told_by_member" as const, ids: ["l-owner"] }, { kind: "sensed" as const, ids: ["obs-1"] }] },
+        { memberUserId: "u9", learned: "Never spoke.", sources: [{ kind: "told_by_member" as const, ids: ["l-owner"] }] },
+      ] },
+    };
+    const grown = grownContinuity({}, reflected, [], talk);
+    expect(grown.people).toEqual([expect.objectContaining({ memberUserId: "u1", name: "Owner" })]);
+    expect((grown.people as { learned: { sources: unknown[] }[] }[])[0]?.learned[0]?.sources).toHaveLength(2);
   });
 });

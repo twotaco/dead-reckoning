@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import fc from "fast-check";
 
 import {
-  checkSources, continuityForSave, isRetired, labelAccount, mergeDecision, recall, upgradeContinuity, withKinds, type CheckedDecision, type ExchangeRecords, type RecallTurn,
+  checkPeople, checkSources, continuityForSave, isRetired, labelAccount, mergeDecision, recall, upgradeContinuity, withKinds, type CheckedDecision, type ExchangeRecords, type RecallTurn,
 } from "./memory.js";
 
 const NOW = new Date("2026-11-17T00:00:00.000Z");
@@ -247,5 +247,62 @@ describe("recall", () => {
       expect(first.memories.length).toBeLessThanOrEqual(budget);
       for (const m of first.memories) expect(memories.find((x) => x.id === m.id)?.retired).toBeUndefined();
     }));
+  });
+});
+
+describe("remembering members", () => {
+  const talk: ExchangeRecords = {
+    observations: [{ id: "own-obs", own: true }],
+    lines: [
+      { id: "owner-line", speakerKind: "member", own: false, memberUserId: "u1", speaker: "Owner" },
+      { id: "guest-line", speakerKind: "member", own: false, memberUserId: "u2", speaker: "Guest" },
+      { id: "mate-line", speakerKind: "mate", own: false },
+    ],
+  };
+  const context = { organizationId: "o", environmentId: "e", at: "2026-11-17T01:00:00.000Z", from: "x", to: "y", exchangeThrough: 1, newId: () => "id" };
+
+  it("5.1 adds what a Mate learned from a member's own line, with the told_by_member Source", () => {
+    const { people } = checkPeople([{ memberUserId: "u1", learned: "Owns the cottage.", sources: [{ kind: "told_by_member", ids: ["owner-line"] }] }], talk);
+    expect(people).toEqual([{ memberUserId: "u1", name: "Owner", text: "Owns the cottage.", sources: [{ kind: "told_by_member", messageId: "owner-line" }] }]);
+    const merged = mergeDecision({ memories: [] }, { reason: "r", sameAs: null, keep: null, people }, context).continuity.people;
+    expect(merged).toEqual([{ memberUserId: "u1", name: "Owner", learned: [{ text: "Owns the cottage.", sources: people[0]?.sources, at: context.at }] }]);
+  });
+
+  it("5.2 lets a Mate connect a member to what its device saw when the member said it was them", () => {
+    const { people } = checkPeople([{ memberUserId: "u1", learned: "The figure at the shelf was them.", sources: [
+      { kind: "sensed", ids: ["own-obs"] }, { kind: "told_by_member", ids: ["owner-line"] },
+    ] }], talk);
+    expect(people[0]?.sources).toEqual([{ kind: "sensed", observationId: "own-obs" }, { kind: "told_by_member", messageId: "owner-line" }]);
+  });
+
+  it("5.3 never connects a person a device saw to a member without that member's own line", () => {
+    const claims = [
+      { memberUserId: "u1", learned: "That was them.", sources: [{ kind: "sensed" as const, ids: ["own-obs"] }] },
+      { memberUserId: "u1", learned: "That was them.", sources: [{ kind: "concluded" as const, ids: ["own-obs"] }] },
+      { memberUserId: "u1", learned: "That was them.", sources: [{ kind: "told_by_member" as const, ids: ["guest-line"] }] },
+      { memberUserId: "u1", learned: "That was them.", sources: [{ kind: "told_by_mate" as const, ids: ["mate-line"] }] },
+    ];
+    const result = checkPeople(claims, talk);
+    expect(result.people).toEqual([]);
+    expect(result.changes).toBe(4);
+  });
+
+  it("5.4 makes no Person_Record for a member who did not speak, or with nothing learned", () => {
+    expect(checkPeople([{ memberUserId: "u3", learned: "Exists.", sources: [{ kind: "told_by_member", ids: ["owner-line"] }] }], talk).people).toEqual([]);
+    expect(checkPeople([{ memberUserId: "u1", learned: "  ", sources: [{ kind: "told_by_member", ids: ["owner-line"] }] }], talk).people).toEqual([]);
+    expect(mergeDecision({ memories: [] }, { reason: "r", sameAs: null, keep: null, people: [] }, context).continuity.people).toBeUndefined();
+  });
+
+  it("keeps the newest 12 entries and does not repeat one", () => {
+    let continuity: Record<string, unknown> = { memories: [] };
+    for (let n = 0; n < 15; n += 1) {
+      const people = [{ memberUserId: "u1", name: "Owner", text: `fact ${n}`, sources: [] }];
+      continuity = mergeDecision(continuity, { reason: "r", sameAs: null, keep: null, people }, context).continuity;
+    }
+    continuity = mergeDecision(continuity, { reason: "r", sameAs: null, keep: null, people: [{ memberUserId: "u1", name: "Owner", text: "fact 14", sources: [] }] }, context).continuity;
+    const [owner] = continuity.people as { learned: { text: string }[] }[];
+    expect(owner?.learned).toHaveLength(12);
+    expect(owner?.learned.at(-1)?.text).toBe("fact 14");
+    expect(owner?.learned[0]?.text).toBe("fact 3");
   });
 });

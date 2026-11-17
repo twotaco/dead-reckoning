@@ -141,7 +141,11 @@ export type ExchangeRecords = Readonly<{
   /** Observations the Exchange's lines cited; `own` when they came from this Mate's own Body. */
   observations: readonly Readonly<{ id: string; own: boolean }>[];
   /** The lines of the Exchange; `own` when this Mate said it. */
-  lines: readonly Readonly<{ id: string; speakerKind: "mate" | "member" | "director" | "card"; own: boolean }>[];
+  lines: readonly Readonly<{
+    id: string; speakerKind: "mate" | "member" | "director" | "card"; own: boolean;
+    /** For a member's line: who spoke, and the name they go by in the Channel. */
+    memberUserId?: string; speaker?: string;
+  }>[];
 }>;
 
 /** Sources that cite only what the Exchange holds, and how many cited records were dropped or invented. */
@@ -210,8 +214,51 @@ export type CheckedKeep = Readonly<{
   account: string; take: string; importance: Importance; about: readonly string[]; sources: readonly Source[];
 }>;
 
+/** What a Mate learned about one member, after its Sources were checked. */
+export type CheckedPerson = Readonly<{ memberUserId: string; name: string; text: string; sources: readonly Source[] }>;
+
 /** A Memory_Decision after its Sources were checked. */
-export type CheckedDecision = Readonly<{ reason: string; sameAs: string | null; keep: CheckedKeep | null }>;
+export type CheckedDecision = Readonly<{ reason: string; sameAs: string | null; keep: CheckedKeep | null; people?: readonly CheckedPerson[] }>;
+
+/** What a model says a Mate learned about a member, before its Sources are checked. */
+export type PersonClaim = Readonly<{ memberUserId: string; learned: string; sources: readonly SourceClaim[] }>;
+
+/** The most entries a Person_Record keeps, newest last. */
+export const PERSON_ENTRIES_KEPT = 12;
+
+/**
+ * Keeps what a Mate learned about a member only when that member spoke in the Exchange and the entry rests on at
+ * least one of that member's own lines (a told_by_member Source). A person a device saw is never connected to a member
+ * any other way. Entries that fail are dropped, and counted in changes.
+ */
+export function checkPeople(claims: readonly PersonClaim[], exchange: ExchangeRecords): Readonly<{ people: readonly CheckedPerson[]; changes: number }> {
+  const people: CheckedPerson[] = [];
+  let changes = 0;
+  for (const claim of claims) {
+    const spoke = exchange.lines.filter((line) => line.speakerKind === "member" && line.memberUserId === claim.memberUserId);
+    const { sources } = checkSources(claim.sources, exchange);
+    const own = sources.filter((source) => source.kind === "told_by_member" && spoke.some((line) => line.id === source.messageId));
+    if (spoke.length === 0 || own.length === 0 || claim.learned.trim() === "") { changes += 1; continue; }
+    people.push({ memberUserId: claim.memberUserId, name: spoke[0]?.speaker ?? "", text: claim.learned.trim(), sources });
+  }
+  return { people, changes };
+}
+
+/** Adds what was learned to each member's record, making a record only for a member that was checked; newest entries last. */
+function mergePeople(held: readonly unknown[], learned: readonly CheckedPerson[], at: string): unknown[] {
+  const records = held.map((item) => (isRecord(item) ? { ...item } : item)) as Record_[];
+  for (const entry of learned) {
+    let record = records.find((item) => isRecord(item) && item.memberUserId === entry.memberUserId);
+    if (record === undefined) {
+      record = { memberUserId: entry.memberUserId, name: entry.name, learned: [] };
+      records.push(record);
+    }
+    const known = list(record.learned).filter((item) => !(isRecord(item) && item.text === entry.text));
+    record.name = entry.name || record.name;
+    record.learned = [...known, { text: entry.text, sources: entry.sources, at }].slice(-PERSON_ENTRIES_KEPT);
+  }
+  return records;
+}
 
 export type MergeContext = Readonly<{
   organizationId: string;
@@ -285,8 +332,12 @@ export function mergeDecision(
     }
   }
   const record: MemoryDecisionRecord = { id: context.newId(), exchangeThrough: context.exchangeThrough, kept, reason: decision.reason, at: context.at };
+  const people = decision.people === undefined || decision.people.length === 0 ? list(upgraded.people) : mergePeople(list(upgraded.people), decision.people, context.at);
   return {
-    continuity: { ...upgraded, memories: next, decisions: [...list(upgraded.decisions), record].slice(-DECISIONS_KEPT) },
+    continuity: {
+      ...upgraded, memories: next, decisions: [...list(upgraded.decisions), record].slice(-DECISIONS_KEPT),
+      ...(people.length === 0 ? {} : { people }),
+    },
     kept,
   };
 }

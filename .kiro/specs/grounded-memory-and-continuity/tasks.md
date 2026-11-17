@@ -36,9 +36,10 @@ Task 1 records the baseline before anything changes. Tasks 2 to 7 build on each 
   - Done 2026-11-17 by Claude: `recall`, `withKinds` and the budgets are in `memory.ts`. `innerLife` now takes the turn, and the turn, the reflection's `held` memories and the Turn Input Record all use the same recall. Memory tags are names (devices, Mates, members), because that is what a model can write; the member ids come from `senderUserId`, which `ChannelMessageRecord` now carries. Memory and Belief texts on a turn read `[seen, concluded] …`. `fact` Turn Input Records come with task 6.
   - _Requirements: 2.6, 3.1-3.4, 3.6, 4.5_
 
-- [ ] 5. Remember members
+- [x] 5. Remember members
   - Pass members' messages with `sender_user_id` into reflection; merge `people` into Person_Records only for members who spoke in the Exchange; connect a device sighting to a member only through a told_by_member Source.
   - Unit tests for each rule in Requirement 5.
+  - Done 2026-11-17 by Claude: the reflection is given the members who spoke and their lines' ids, and returns `people`; `checkPeople` and the Person_Record merge are in `memory.ts`. An entry is kept only when that member spoke in the Exchange and it cites one of that member's own lines, so a person a device saw is never tied to a member without one. A Person_Record keeps its newest 12 entries.
   - _Requirements: 5.1-5.4_
 
 - [ ] 6. World_Facts

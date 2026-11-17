@@ -132,6 +132,7 @@ function harness(options: Readonly<{
       feelings: [{ about: "Scullery", summary: "Her questions are tiresome but fair." }],
       decision: {
         reason: "It was the first time anything used the rail at night.",
+        people: [],
         sameAs: null,
         keep: {
           account: "Deep Focus logged something large on the east rail at 02:14.", take: "I am not imagining it.", importance: 4, about: ["Deck cam"],

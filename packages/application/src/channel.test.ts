@@ -174,7 +174,7 @@ describe("growing a Mate's inner life", () => {
     mate: { name: "Moulder", identitySummary: "Suspicious.", traits: [], beliefs: [], goals: [], feelings: [], memories: [] },
     others: ["Scullery", "Deep Focus"],
     lines: [],
-    exchange: { observations: [], lines: [], readings: [] },
+    exchange: { observations: [], lines: [], readings: [], members: [{ memberUserId: "u1", name: "Owner" }] },
     held: [{ id: "held-1", account: "Something large crossed the deck." }],
   };
 
@@ -194,7 +194,7 @@ describe("growing a Mate's inner life", () => {
     expect(reflection.beliefs).toHaveLength(6);
     expect(reflection.goals).toEqual(["a", "b", "c"]);
     expect(reflection.feelings).toEqual([{ about: "Scullery", summary: "Fair, if tiresome." }]);
-    expect(reflection.decision).toEqual({ reason: "Nothing new.", sameAs: null, keep: null });
+    expect(reflection.decision).toEqual({ reason: "Nothing new.", sameAs: null, keep: null, people: [] });
     expect(validateReflection({ beliefs: [{ summary: "Odd", disposition: "certain" }] }, input).beliefs)
       .toEqual([{ summary: "Odd", disposition: "unresolved" }]);
   });
@@ -246,5 +246,23 @@ describe("memory instructions", () => {
     for (const name of ["Moulder", "Scullery", "Deep Focus", "Roomba", "Braava", "Tapo", "Dead Reckoning", "Yamanakako", "Cottage"]) {
       expect(REFLECTION_SYSTEM.toLowerCase()).not.toContain(name.toLowerCase());
     }
+  });
+});
+
+describe("what a reflection says about members", () => {
+  it("drops what it learned about someone who did not speak in the Exchange", () => {
+    const input: ReflectionInput = {
+      world: { name: "Cottage", description: "" }, scenario: "", situation: "",
+      mate: { name: "Moulder", identitySummary: "", traits: [], beliefs: [], goals: [], feelings: [], memories: [] },
+      others: [], lines: [], held: [],
+      exchange: { observations: [], lines: [], readings: [], members: [{ memberUserId: "u1", name: "Owner" }] },
+    };
+    const heard: string[] = [];
+    const decision = validateReflection({ decision: { reason: "r", sameAs: "", keep: { account: "" }, people: [
+      { memberUserId: "u1", learned: "Lives here.", sources: [{ kind: "told_by_member", ids: ["l1"] }] },
+      { memberUserId: "u2", learned: "Invented.", sources: [] },
+    ] } }, input, (what) => heard.push(what)).decision;
+    expect(decision.people).toEqual([{ memberUserId: "u1", learned: "Lives here.", sources: [{ kind: "told_by_member", ids: ["l1"] }] }]);
+    expect(heard).toEqual(["something learned about someone who did not speak in the Exchange dropped"]);
   });
 });
