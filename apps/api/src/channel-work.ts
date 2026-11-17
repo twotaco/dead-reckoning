@@ -1,4 +1,5 @@
 import {
+  checkFactSources,
   checkPeople,
   checkSources,
   continuityForSave,
@@ -162,6 +163,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         world: scene.world,
         scenario: scene.scenario,
         situation: scene.situation,
+        facts: scene.facts,
         mate: {
           ...crewMember(mate),
           ...innerLife(mate.continuity, scene.crew, sceneRecallTurn(now(), scene, mate, sensed), true),
@@ -330,6 +332,33 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const saved = await runner.run(as("character_write"), (repositories) =>
         repositories.channel.saveSummary(job.environmentId, { summary: situation, throughSequence }));
       if (!saved) return; // Another wrap-up got there first.
+
+      // What the Exchange settled about the World itself. A failure here must not cost the Mates their reflections.
+      const citedReadings: ExchangeRecords = {
+        observations: readings.map((reading) => ({ id: reading.id, own: true })),
+        lines: said.map((line) => ({ id: line.id, speakerKind: line.senderKind, own: false })),
+      };
+      if (readings.length > 0 || said.some((line) => line.senderKind === "member")) {
+        try {
+          const held = await runner.run(as("character_write"), (repositories) => repositories.channel.worldFacts(job.environmentId));
+          const established = await metered(as, job.environmentId, null, () => model.establish({
+            world, scenario, lines,
+            exchange: { ...citedReadings, readings: readings.map((reading) => ({ id: reading.id, at: clock(reading.at), summary: observationSummary(reading) })) },
+            facts: held.map((fact) => ({ id: fact.id, statement: fact.statement })),
+          }));
+          const add = established.add.flatMap((fact) => {
+            const sources = checkFactSources(fact.sources, citedReadings);
+            return sources.length === 0 ? [] : [{ statement: fact.statement, sources }];
+          });
+          const retire = established.retire.filter((fact) => checkFactSources(fact.sources, citedReadings).length > 0);
+          await runner.run(as("character_write"), async (repositories) => {
+            for (const fact of retire) await repositories.channel.retireWorldFact(job.environmentId, fact.id, fact.reason);
+            for (const fact of add) await repositories.channel.addWorldFact(job.environmentId, fact);
+          });
+        } catch (error) {
+          log(`the World's facts weren't updated: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
 
       const speakers = new Set(said.flatMap((line) => (line.senderMateId === null ? [] : [line.senderMateId])));
       const beliefCitations = cited.slice(0, 5);
@@ -508,6 +537,7 @@ async function loadScene(repositories: TenantRepositories, environmentId: string
   const crew = await repositories.channel.crew(environmentId);
   const recent = await repositories.channel.recent(environmentId, RECENT_LINES);
   const summary = await repositories.channel.summary(environmentId);
+  const facts = await repositories.channel.worldFacts(environmentId);
   const observation = observationId === null ? null : await repositories.channel.observation(environmentId, observationId);
   const stillKey = observation === null ? null : await repositories.channel.stillKey(environmentId, observation.mediaIds);
   const clock = worldClock(direction?.timeZone ?? "UTC");
@@ -516,6 +546,7 @@ async function loadScene(repositories: TenantRepositories, environmentId: string
     clock,
     scenario: direction?.scenario ?? "",
     situation: summary?.summary ?? "",
+    facts: facts.map((fact) => fact.statement),
     actsOnItsOwn: direction?.actsOnItsOwn ?? false,
     crew,
     /** Times in the World's own clock, for the models; `at` stays exact for the code's own checks. */
@@ -760,6 +791,8 @@ function turnInputsJson(
   const items: unknown[] = [];
   // The running summary comes first: it is where a detail from earlier turns reaches this one.
   if (scene.situation.trim() !== "") items.push({ kind: "summary", text: scene.situation });
+  // What the whole cast has established comes right after it (Requirement 6.3).
+  for (const fact of scene.facts) items.push({ kind: "fact", text: fact });
   if (sensed !== null) {
     items.push({ kind: "observation", label: sensed.providerAlias, text: observationSummary(sensed) });
   }

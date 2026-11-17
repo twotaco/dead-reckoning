@@ -136,6 +136,7 @@ async function play(file: string): Promise<Played> {
   const messages: ChannelMessageRecord[] = [];
   const observations = new Map<string, ChannelObservation>();
   let summary: { summary: string; throughSequence: number } | null = null;
+  const worldFacts: { id: string; statement: string; sources: unknown[]; establishedAt: string }[] = [];
   const usage: Usage[] = [];
   const strayCitations: string[] = [];
   const reflections: { mate: string; reflection: Reflection }[] = [];
@@ -175,6 +176,16 @@ async function play(file: string): Promise<Played> {
       // A scene's picture is its file path.
       stillKey: async (_env: string, mediaIds: readonly string[]) => mediaIds[0] ?? null,
       summary: async () => summary,
+      worldFacts: async () => [...worldFacts],
+      addWorldFact: async (_env: string, fact: { statement: string; sources: unknown[] }) => {
+        worldFacts.push({ id: `fact-${worldFacts.length + 1}`, ...fact, establishedAt: now() });
+        return [];
+      },
+      retireWorldFact: async (_env: string, id: string) => {
+        const at = worldFacts.findIndex((fact) => fact.id === id);
+        if (at >= 0) worldFacts.splice(at, 1);
+        return at >= 0;
+      },
       saveSummary: async (_env: string, next: { summary: string; throughSequence: number }) => {
         const from = summary?.throughSequence ?? 0;
         exchangeObservations = new Set(messages.filter((line) => line.sequence > from && line.sequence <= next.throughSequence)
@@ -240,6 +251,7 @@ async function play(file: string): Promise<Played> {
   // The same model, noting each Director choice and each Mate that chose silence, for the report.
   const model: ChannelModel = {
     summarize: (input) => bedrock.summarize(input),
+    establish: (input) => bedrock.establish(input),
     reflect: async (input) => {
       const reflection = await bedrock.reflect(input);
       reflections.push({ mate: input.mate.name, reflection });

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import fc from "fast-check";
 
 import {
-  checkPeople, checkSources, continuityForSave, isRetired, labelAccount, mergeDecision, recall, upgradeContinuity, withKinds, type CheckedDecision, type ExchangeRecords, type RecallTurn,
+  checkFactSources, checkPeople, checkSources, continuityForSave, isRetired, labelAccount, mergeDecision, recall, upgradeContinuity, withKinds, type CheckedDecision, type ExchangeRecords, type RecallTurn,
 } from "./memory.js";
 
 const NOW = new Date("2026-11-17T00:00:00.000Z");
@@ -304,5 +304,26 @@ describe("remembering members", () => {
     expect(owner?.learned).toHaveLength(12);
     expect(owner?.learned.at(-1)?.text).toBe("fact 14");
     expect(owner?.learned[0]?.text).toBe("fact 3");
+  });
+});
+
+describe("checkFactSources", () => {
+  const cited: ExchangeRecords = {
+    observations: [{ id: "cited-obs", own: true }],
+    lines: [
+      { id: "member-line", speakerKind: "member", own: false, memberUserId: "u1" },
+      { id: "mate-line", speakerKind: "mate", own: false },
+    ],
+  };
+
+  it("keeps a sensed Source only for a reading a Channel message cited, and a member's own line", () => {
+    expect(checkFactSources([{ kind: "sensed", ids: ["cited-obs", "never-cited"] }, { kind: "told_by_member", ids: ["member-line"] }], cited))
+      .toEqual([{ kind: "sensed", observationId: "cited-obs" }, { kind: "told_by_member", messageId: "member-line" }]);
+  });
+
+  it("drops what a Mate said and what was only concluded, so an inference never becomes a fact", () => {
+    expect(checkFactSources([{ kind: "told_by_mate", ids: ["mate-line"] }, { kind: "concluded", ids: ["cited-obs", "member-line"] }], cited)).toEqual([]);
+    expect(checkFactSources([], cited)).toEqual([]);
+    expect(checkFactSources([{ kind: "sensed", ids: ["never-cited"] }], cited)).toEqual([]);
   });
 });

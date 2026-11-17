@@ -97,6 +97,12 @@ export type WorldDirection = Readonly<{
 /** The World's running summary of its Channel, and the last message folded into it. */
 export type WorldSummary = Readonly<{ summary: string; throughSequence: number }>;
 
+/** A fact the World's cast established from evidence, with the records it rests on. */
+export type WorldFact = Readonly<{ id: string; statement: string; sources: readonly unknown[]; establishedAt: string }>;
+
+/** Active World facts a World holds at most. */
+export const WORLD_FACTS_MAX = 40;
+
 export interface ChannelRepository {
   post(message: NewChannelMessage): Promise<ChannelMessageRecord>;
   recent(environmentId: string, limit?: number): Promise<readonly ChannelMessageRecord[]>;
@@ -112,6 +118,12 @@ export interface ChannelRepository {
   summary(environmentId: string): Promise<WorldSummary | null>;
   /** Saves a newer summary; false if a newer one was saved meanwhile. */
   saveSummary(environmentId: string, summary: WorldSummary): Promise<boolean>;
+  /** The World's active facts, oldest first. */
+  worldFacts(environmentId: string): Promise<readonly WorldFact[]>;
+  /** Adds a fact; with 40 active, retires the oldest with the fewest Sources first. Returns the ids it retired to make room. */
+  addWorldFact(environmentId: string, fact: Readonly<{ statement: string; sources: readonly unknown[] }>): Promise<readonly string[]>;
+  /** Retires an active fact with its reason; false if it was not active. */
+  retireWorldFact(environmentId: string, factId: string, reason: string): Promise<boolean>;
   /** Messages after a point in the Channel, oldest first. */
   since(environmentId: string, sequence: number, limit?: number): Promise<readonly ChannelMessageRecord[]>;
   /** Saves what a Mate has come to believe; false if it changed meanwhile. */
@@ -166,6 +178,52 @@ export class PgChannelRepository implements ChannelRepository {
     `, [this.context.organizationId, environmentId]);
     const row = result.rows[0];
     return row === undefined ? null : { summary: String(row.summary), throughSequence: Number(row.through_sequence) };
+  }
+
+  async worldFacts(environmentId: string): Promise<readonly WorldFact[]> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT id, statement, sources, established_at FROM app.world_fact
+      WHERE organization_id = $1 AND environment_id = $2 AND retired_at IS NULL
+      ORDER BY established_at, id
+    `, [this.context.organizationId, environmentId]);
+    return result.rows.map((row) => ({
+      id: String(row.id), statement: String(row.statement), sources: Array.isArray(row.sources) ? row.sources : [],
+      establishedAt: isoTime(row.established_at),
+    }));
+  }
+
+  async addWorldFact(environmentId: string, fact: Readonly<{ statement: string; sources: readonly unknown[] }>): Promise<readonly string[]> {
+    this.#assertScope(environmentId);
+    // One add at a time per World, so the cap holds.
+    await this.client.query("SELECT pg_advisory_xact_lock(hashtextextended('world_fact:' || $1::text, 0))", [environmentId]);
+    const active = await this.client.query<Row>(`
+      SELECT id FROM app.world_fact
+      WHERE organization_id = $1 AND environment_id = $2 AND retired_at IS NULL
+      ORDER BY jsonb_array_length(sources), established_at, id
+    `, [this.context.organizationId, environmentId]);
+    // The oldest with the fewest Sources: fewest first, then oldest.
+    const room = Math.max(0, active.rows.length - (WORLD_FACTS_MAX - 1));
+    const made = active.rows.slice(0, room).map((row) => String(row.id));
+    if (made.length > 0) {
+      await this.client.query(`
+        UPDATE app.world_fact SET retired_at = now(), retired_reason = 'Made room for a newer fact.'
+        WHERE organization_id = $1 AND environment_id = $2 AND id = ANY($3::uuid[]) AND retired_at IS NULL
+      `, [this.context.organizationId, environmentId, made]);
+    }
+    await this.client.query(`
+      INSERT INTO app.world_fact (organization_id, environment_id, statement, sources) VALUES ($1, $2, $3, $4::jsonb)
+    `, [this.context.organizationId, environmentId, fact.statement, JSON.stringify(fact.sources)]);
+    return made;
+  }
+
+  async retireWorldFact(environmentId: string, factId: string, reason: string): Promise<boolean> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query(`
+      UPDATE app.world_fact SET retired_at = now(), retired_reason = $4
+      WHERE organization_id = $1 AND environment_id = $2 AND id = $3 AND retired_at IS NULL
+    `, [this.context.organizationId, environmentId, factId, reason.slice(0, 300)]);
+    return result.rowCount === 1;
   }
 
   async saveSummary(environmentId: string, summary: WorldSummary): Promise<boolean> {

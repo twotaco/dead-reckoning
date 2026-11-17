@@ -115,6 +115,8 @@ export type MateTurnInput = Readonly<{
   scenario: string;
   /** The running summary of the Channel so far, shared by everyone; empty before the first. */
   situation: string;
+  /** What the cast has established about the World from evidence, shared by everyone, one sentence each. */
+  facts: readonly string[];
   mate: CrewMember & InnerLife & Readonly<{
     traits: readonly string[];
     recurringConcerns: readonly string[];
@@ -232,6 +234,23 @@ export type ReflectionInput = Readonly<{
   held: readonly Readonly<{ id: string; account: string }>[];
 }>;
 
+export type EstablishInput = Readonly<{
+  world: Readonly<{ name: string; description: string; now?: string }>;
+  scenario: string;
+  /** The exchange just past, oldest first. */
+  lines: readonly ChannelLine[];
+  /** What the Exchange holds that a fact may cite: its lines (and who spoke) and the readings its lines cited. */
+  exchange: ExchangeRecords & Readonly<{ readings: readonly Readonly<{ id: string; at: string; summary: string }>[] }>;
+  /** The facts the World already holds, by id. */
+  facts: readonly Readonly<{ id: string; statement: string }>[];
+}>;
+
+/** What an exchange established for the whole World, and any held fact it contradicted. */
+export type Established = Readonly<{
+  add: readonly Readonly<{ statement: string; sources: readonly SourceClaim[] }>[];
+  retire: readonly Readonly<{ id: string; reason: string; sources: readonly SourceClaim[] }>[];
+}>;
+
 /** What a Mate decided to keep of an Exchange; keep is null when nothing new happened for it. */
 export type MemoryDecision = Readonly<{
   /** Why, in its own voice. Always present. */
@@ -268,6 +287,8 @@ export interface ChannelModel {
   summarize(input: SummaryInput): Promise<string>;
   /** What an exchange meant to one Mate: its beliefs, goals, feelings, and maybe a memory. */
   reflect(input: ReflectionInput): Promise<Reflection>;
+  /** What an exchange established about the World itself, from evidence. */
+  establish(input: EstablishInput): Promise<Established>;
 }
 
 /** Hears what a validator dropped or clamped from a model's output, as a short description. */
@@ -365,6 +386,33 @@ export function validateReflection(raw: unknown, input: ReflectionInput, rescued
   const feelings = named.filter((feeling, index, all) => all.findIndex((other) => other.about === feeling.about) === index);
   if (feelings.length < named.length) rescued(`${named.length - feelings.length} repeated feelings about the same Mate dropped`);
   return { beliefs: allBeliefs.slice(0, 6), goals: allGoals.slice(0, 3), feelings, decision: validateDecision(value.decision, input, rescued) };
+}
+
+/** The most facts one exchange may add. */
+export const FACTS_ADDED_MAX = 3;
+
+/** Keeps what an exchange established small and about facts the World holds. Sources are checked later, against the Exchange. */
+export function validateEstablished(raw: unknown, input: EstablishInput, rescued: RescueNote = unheard): Established {
+  const value = isRecord(raw) ? raw : {};
+  if (!isRecord(raw)) rescued("the established facts were not an object");
+  const added = (Array.isArray(value.add) ? value.add : []).flatMap((item) => {
+    const entry = isRecord(item) ? item : {};
+    const statement = typeof entry.statement === "string" ? entry.statement.trim() : "";
+    if (statement === "") return [];
+    if (statement.length > 300) rescued("fact clamped to 300 characters");
+    return [{ statement: statement.slice(0, 300), sources: claims(entry.sources, rescued) }];
+  });
+  if (added.length > FACTS_ADDED_MAX) rescued(`${added.length - FACTS_ADDED_MAX} facts over the limit of ${FACTS_ADDED_MAX} dropped`);
+  const held = new Set(input.facts.map((fact) => fact.id));
+  const retire = (Array.isArray(value.retire) ? value.retire : []).flatMap((item) => {
+    const entry = isRecord(item) ? item : {};
+    const id = typeof entry.id === "string" ? entry.id : "";
+    const reason = typeof entry.reason === "string" ? entry.reason.trim().slice(0, 300) : "";
+    if (!held.has(id)) { rescued("retired a fact it does not hold"); return []; }
+    if (reason === "") { rescued("retired a fact without a reason"); return []; }
+    return [{ id, reason, sources: claims(entry.sources, rescued) }];
+  });
+  return { add: added.slice(0, FACTS_ADDED_MAX), retire };
 }
 
 /** Source claims in a model's output: known kinds with string ids; anything else is dropped. */
@@ -547,8 +595,47 @@ const REFLECTION_SCHEMA = {
   },
 };
 
+const ESTABLISH_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["add", "retire"],
+  properties: {
+    add: {
+      type: "array",
+      description: "Facts this exchange established about the World itself, at most three; usually none.",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["statement", "sources"],
+        properties: {
+          statement: { type: "string", description: "The fact, as one plain sentence." },
+          sources: SOURCE_CLAIMS_SCHEMA,
+        },
+      },
+    },
+    retire: {
+      type: "array",
+      description: "Held facts this exchange contradicted; usually none.",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "reason", "sources"],
+        properties: {
+          id: { type: "string", description: "The id of the held fact." },
+          reason: { type: "string", description: "What contradicts it." },
+          sources: SOURCE_CLAIMS_SCHEMA,
+        },
+      },
+    },
+  },
+};
+
+export const ESTABLISH_SYSTEM = `You keep a World's shared record of established facts: what its cast has settled, from evidence, about its home, its devices, and its routines. Every character in the World is given these facts.
+You are given an exchange from the channel (lines, each with its id and who spoke, and readings, each with its id), and the facts already held (facts). Add a fact only when the exchange settles something about the home, a device, or a routine, and it rests on a reading that a line in the exchange cited (kind sensed) or on a line a member spoke (kind told_by_member). Give those ids as the fact's sources. Write each fact as one plain sentence that says what it rests on, such as a reading's time or a member's word.
+Never add a guess, a theory, a character's opinion, what only a character said, or something concluded by reasoning. Characters may still disagree about what a fact means; the fact is only what was sensed or told. Never add a fact that is already held. Retire a held fact only when this exchange contradicts it, name it by id, say what contradicts it, and cite the reading or member line. Most exchanges add and retire nothing; then return empty lists. Never invent events, readings, or visitors.`;
+
 const MATE_SYSTEM = `You are one character in a World of devices with characters: the one named in mate.name, and only that one. You are your own device (mate.body), or nothing physical if it has none: you sense and act only through it. The other characters in crew and in the channel are separate beings with their own devices; never speak as one of them, never take their lines as yours, and never describe yourself doing what only another device can do (a camera doesn't drive, a character without a device does nothing physical).
-What you know is exactly this: situation (a summary of everything said in the channel so far, which everyone shares), recent (the latest lines), your device's abilities (each marked working or not working yet) and its latest reports, what you sensed just now if anything, and your own inner life: your beliefs, goals, feelings about the others, memories, and what you know of the members who are speaking. Each memory and belief is marked with where it came from: seen means your own device sensed it; told means another character or a member said it; concluded means you worked it out. Only what is marked seen is something you saw. Nothing else. Your latest reports and what you just sensed are every record you have: you have no archive, recordings, earlier frames, or history beyond them, whatever your background facts say about your past. Your own past is only your memories: never invent earlier runs, seasons, visits, or records you don't remember. Your senses report when your device reports; you can't ask them for a new reading or picture during the conversation, and only your actions list is things you can ask to do. Your senses are only your working abilities: never claim a measurement, sight, sound, frame, time, or reading your device didn't give you, and never describe what another device sensed unless its character said it or showed it (a line's picture note). Times are given in the World's own clock (world.now is the time there now); use them as given. If you have no device yet, you know only what others said. You cannot look or check again during this turn; if you'd need to, say so.
+What you know is exactly this: situation (a summary of everything said in the channel so far, which everyone shares), facts (what the whole cast has established from evidence about the home, its devices, and its routines; take them as settled, though you may still disagree about what they mean), recent (the latest lines), your device's abilities (each marked working or not working yet) and its latest reports, what you sensed just now if anything, and your own inner life: your beliefs, goals, feelings about the others, memories, and what you know of the members who are speaking. Each memory and belief is marked with where it came from: seen means your own device sensed it; told means another character or a member said it; concluded means you worked it out. Only what is marked seen is something you saw. Nothing else. Your latest reports and what you just sensed are every record you have: you have no archive, recordings, earlier frames, or history beyond them, whatever your background facts say about your past. Your own past is only your memories: never invent earlier runs, seasons, visits, or records you don't remember. Your senses report when your device reports; you can't ask them for a new reading or picture during the conversation, and only your actions list is things you can ask to do. Your senses are only your working abilities: never claim a measurement, sight, sound, frame, time, or reading your device didn't give you, and never describe what another device sensed unless its character said it or showed it (a line's picture note). Times are given in the World's own clock (world.now is the time there now); use them as given. If you have no device yet, you know only what others said. You cannot look or check again during this turn; if you'd need to, say so.
 Why you speak: only to add something new: what you sensed, what it means, an answer to what was asked of you, a disagreement, or a decision. Don't relay readings like a log: digest them. Say what they mean given the whole situation, the World's Scenario, and who you are. If you have nothing new, stay silent (empty say); never say that you have nothing to add. Silence is fine; let conversations end. If the latest line is a member's question or a shared instrument's card and you were woken for it, answer that, not something else.
 What kind of World this is comes from its Scenario. In a story, you are a character in it. In a World for watching a place, be useful above all: what happened, what it likely means, and whether anyone should do something, still in your own voice.
 How you speak: you are this character, not a narrator. Talk in your voice and make sense of things through your lens; your theories come from what your kind of device knows, so they can be wrong in ways that make sense to you. Build on your inner life: what you've seen before isn't new to you, what you were wrong about you remember, and how you feel about the others colors how you answer them. Your sampleLines show how you sound; never reuse them word for word. Your voice is yours alone: never pick up another character's phrases or way of talking. Talk so that someone who just walked in can follow: call things what they are, or say what your name for them means, and don't lean on shorthand from earlier. Each turn is one or two short spoken sentences, three at most, and does one thing. Use the concrete details you were given (a time, a place, a reading), never vague mood. A picture shown in the channel, everyone sees for themselves: never list or describe what's in it. Pick the one thing in it that matters to you, or nothing, and react to it in your voice. When you show yours, put a plain description in picture: the others get it as their record of what it showed, and nobody sees it. A line in recent with picture was shown with that picture; react to it if you like, but don't retell it. Disagree when your character would. Never repeat what was already said. Underplay the joke: you don't know you're funny.
@@ -605,7 +692,7 @@ export function noteModelUsage(usage: ModelCallUsage): void {
 }
 
 /** A validator's change to one model call's output: which call, which model, and what it changed. */
-export type ValidatorRescue = Readonly<{ call: "mate_turn" | "director_next" | "heartbeat" | "summary" | "reflection"; modelId: string; what: string }>;
+export type ValidatorRescue = Readonly<{ call: "mate_turn" | "director_next" | "heartbeat" | "summary" | "reflection" | "establish"; modelId: string; what: string }>;
 
 const rescueScope = new AsyncLocalStorage<ValidatorRescue[]>();
 
@@ -674,6 +761,12 @@ export class BedrockChannelModel implements ChannelModel {
     const raw = await this.#call(this.#config.mateModelId, REFLECTION_SYSTEM,
       [{ text: JSON.stringify({ task: "reflect_on_the_exchange", ...input }) }], "reflection", REFLECTION_SCHEMA, 1_500);
     return validateReflection(raw, input, noteRescue("reflection", this.#config.mateModelId));
+  }
+
+  async establish(input: EstablishInput): Promise<Established> {
+    const raw = await this.#call(this.#config.directorModelId, ESTABLISH_SYSTEM,
+      [{ text: JSON.stringify({ task: "establish_facts", ...input }) }], "world_facts", ESTABLISH_SCHEMA, 1_000);
+    return validateEstablished(raw, input, noteRescue("establish", this.#config.directorModelId));
   }
 
   async #call(modelId: string, system: string, content: ContentBlock[], name: string, schema: object, maxTokens = 1_000): Promise<unknown> {

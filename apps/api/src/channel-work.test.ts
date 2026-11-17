@@ -1,6 +1,6 @@
 import { noteModelUsage } from "@dead-reckoning/application";
 import type {
-  ChannelModel, DirectorChoice, DirectorInput, MateTurn, MateTurnInput, Reflection, ReflectionInput, SummaryInput,
+  ChannelModel, DirectorChoice, EstablishInput, Established, DirectorInput, MateTurn, MateTurnInput, Reflection, ReflectionInput, SummaryInput,
 } from "@dead-reckoning/application";
 import { DeviceActionError } from "@dead-reckoning/postgres";
 import type {
@@ -60,7 +60,11 @@ function harness(options: Readonly<{
   actions?: Record<string, unknown>[];
   /** Extra recent lines, after the two every scene has. */
   recent?: Record<string, unknown>[];
+  /** Facts the World already holds. */
+  facts?: { id: string; statement: string; sources: unknown[]; establishedAt: string }[];
 }> = {}) {
+  const addedFacts: Record<string, unknown>[] = [];
+  const retiredFacts: unknown[][] = [];
   const posted: Record<string, unknown>[] = [];
   const summaries: unknown[] = [];
   const continuities: unknown[][] = [];
@@ -93,6 +97,9 @@ function harness(options: Readonly<{
         ...(options.recent ?? []),
       ],
       summary: async () => options.summary ?? null,
+      worldFacts: async () => options.facts ?? [],
+      addWorldFact: async (_env: string, fact: Record<string, unknown>) => { addedFacts.push(fact); return []; },
+      retireWorldFact: async (...args: unknown[]) => { retiredFacts.push(args); return true; },
       saveSummary: async (_env: string, summary: unknown) => { summaries.push(summary); return true; },
       since: async () => options.since ?? [],
       saveContinuity: async (...args: unknown[]) => { continuities.push(args); return true; },
@@ -125,6 +132,7 @@ function harness(options: Readonly<{
     speak: vi.fn<(input: MateTurnInput) => Promise<MateTurn>>(async () => ({ say: "Large. East rail.", addressMateIds: [], showImage: true, picture: "A large dark animal by the east rail.", propose: null })),
     next: vi.fn<(input: DirectorInput) => Promise<DirectorChoice>>(async () => ({ mateId: null, request: null })),
     heartbeat: vi.fn<(input: DirectorInput) => Promise<DirectorChoice>>(async () => ({ mateId: null, request: null })),
+    establish: vi.fn<(input: EstablishInput) => Promise<Established>>(async () => ({ add: [], retire: [] })),
     summarize: vi.fn<(input: SummaryInput) => Promise<string>>(async () => "Moulder suspects the deck; Scullery wants the frame."),
     reflect: vi.fn<(input: ReflectionInput) => Promise<Reflection>>(async () => ({
       beliefs: [{ summary: "Something uses the east rail at night.", disposition: "suspected" }],
@@ -146,7 +154,7 @@ function harness(options: Readonly<{
   const run = (kind: ClaimedWork["kind"], payload: Record<string, unknown>) => handlers[kind]!({
     id: "job", organizationId: "org", environmentId: ENV, kind, payload, attempts: 1, agentPrincipalId: "agent",
   }, as);
-  return { run, posted, queued, proposed, model, stills, summaries, continuities, turnInputs, usage };
+  return { run, posted, queued, proposed, model, stills, summaries, continuities, turnInputs, usage, addedFacts, retiredFacts };
 }
 
 describe("the Channel's work", () => {
@@ -465,6 +473,51 @@ describe("the Channel's work", () => {
     // The decision is kept with its reason.
     expect(grown.decisions).toEqual([expect.objectContaining({ exchangeThrough: 7, reason: "It was the first time anything used the rail at night." })]);
     expect(["deep-focus", "moulder"]).toContain(mateId);
+  });
+
+  it("adds a fact the Exchange settled with a checked Source, and drops a guess, in the wrap-up after the summary", async () => {
+    const line = (sequence: number, senderKind: string, senderMateId: string | null, body: string, observationIds: string[] = []) => ({
+      id: `m${sequence}`, sequence, senderKind, senderMateId, senderLabel: senderMateId ?? "Owner", body, observationIds,
+      createdAt: "2026-11-07T02:20:00.000Z",
+    });
+    const { run, model, addedFacts, retiredFacts } = harness({
+      facts: [{ id: "old-fact", statement: "The deck light is off.", sources: [], establishedAt: "2026-11-06T00:00:00.000Z" }],
+      since: [line(4, "member", null, "I left the deck light on."), line(6, "mate", "deep-focus", "02:14. Motion.", ["obs-motion"]), line(7, "mate", "moulder", "A visitor.")],
+    });
+    model.establish.mockResolvedValueOnce({
+      add: [
+        { statement: "Motion was seen at the east rail at 02:14.", sources: [{ kind: "sensed", ids: ["obs-motion", "obs-never-cited"] }] },
+        { statement: "A deer lives by the rail.", sources: [{ kind: "told_by_mate", ids: ["m7"] }, { kind: "concluded", ids: ["m6"] }] },
+      ],
+      retire: [{ id: "old-fact", reason: "The owner says it is on.", sources: [{ kind: "told_by_member", ids: ["m4"] }] }],
+    });
+    await run("wrap_up", {});
+    expect(model.establish.mock.calls[0]![0].facts).toEqual([{ id: "old-fact", statement: "The deck light is off." }]);
+    expect(addedFacts).toEqual([{ statement: "Motion was seen at the east rail at 02:14.", sources: [{ kind: "sensed", observationId: "obs-motion" }] }]);
+    expect(retiredFacts).toEqual([[ENV, "old-fact", "The owner says it is on."]]);
+    // After the summary, before the Mates reflect.
+    expect(model.summarize.mock.invocationCallOrder[0]!).toBeLessThan(model.establish.mock.invocationCallOrder[0]!);
+    expect(model.establish.mock.invocationCallOrder[0]!).toBeLessThan(model.reflect.mock.invocationCallOrder[0]!);
+  });
+
+  it("does not ask what an Exchange established when it holds no reading and no member's line", async () => {
+    const { run, model } = harness({ since: [1, 2, 3].map((n) => ({
+      id: `m${n}`, sequence: n, senderKind: "mate", senderMateId: "moulder", senderLabel: "Moulder", body: "Hm.", observationIds: [], createdAt: "2026-11-07T02:20:00.000Z",
+    })) });
+    await run("wrap_up", {});
+    expect(model.establish).not.toHaveBeenCalled();
+    expect(model.reflect).toHaveBeenCalled();
+  });
+
+  it("gives every Mate turn the World's facts, right after the summary", async () => {
+    const { run, model, turnInputs } = harness({
+      summary: { summary: "Quiet.", throughSequence: 4 },
+      facts: [{ id: "f1", statement: "The shelf is by the east window.", sources: [], establishedAt: "2026-11-06T00:00:00.000Z" }],
+    });
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(model.speak.mock.calls[0]![0].facts).toEqual(["The shelf is by the east window."]);
+    const inputs = turnInputs[0]!.inputsJson as { kind: string; text: string }[];
+    expect(inputs.slice(0, 2)).toEqual([{ kind: "summary", text: "Quiet." }, { kind: "fact", text: "The shelf is by the east window." }]);
   });
 
   it("waits for more before folding in an exchange that barely happened", async () => {

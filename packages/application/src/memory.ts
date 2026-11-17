@@ -214,6 +214,17 @@ export type CheckedKeep = Readonly<{
   account: string; take: string; importance: Importance; about: readonly string[]; sources: readonly Source[];
 }>;
 
+/**
+ * The Sources a World_Fact may rest on. A sensed Source needs an Observation that a Channel message in the Exchange
+ * cited, so the fact never gives a Mate a reading that did not reach the Channel; a told_by_member Source needs a
+ * member's line in the Exchange. Anything else (a Mate's word, a conclusion) is dropped. The exchange passed in has
+ * only cited Observations, marked own. No Sources left means the fact is not kept.
+ */
+export function checkFactSources(claims: readonly SourceClaim[], exchange: ExchangeRecords): readonly Source[] {
+  return checkSources(claims.filter((claim) => claim.kind === "sensed" || claim.kind === "told_by_member"), exchange)
+    .sources.filter((source) => source.kind === "sensed" || source.kind === "told_by_member");
+}
+
 /** What a Mate learned about one member, after its Sources were checked. */
 export type CheckedPerson = Readonly<{ memberUserId: string; name: string; text: string; sources: readonly Source[] }>;
 

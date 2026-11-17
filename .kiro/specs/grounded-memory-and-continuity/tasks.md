@@ -42,10 +42,11 @@ Task 1 records the baseline before anything changes. Tasks 2 to 7 build on each 
   - Done 2026-11-17 by Claude: the reflection is given the members who spoke and their lines' ids, and returns `people`; `checkPeople` and the Person_Record merge are in `memory.ts`. An entry is kept only when that member spoke in the Exchange and it cites one of that member's own lines, so a person a device saw is never tied to a member without one. A Person_Record keeps its newest 12 entries.
   - _Requirements: 5.1-5.4_
 
-- [ ] 6. World_Facts
+- [x] 6. World_Facts
   - Migration `1762100000040_world_fact.sql` with row security and grants matching `app.world_summary`, and a real down migration; update `MIGRATIONS.md`.
   - Repository methods to list active, add, and retire; `model.establish` with instructions, schema, and validator; `checkFactSources`; call it in the wrap-up after `summarize`; give active World_Facts to every Mate turn after the summary.
   - Integration tests: row security across Worlds, the cap of 40, retire with reason, down migration.
+  - Done 2026-11-17 by Claude: migration `1762100000040_world_fact.sql` (a trigger lets the only update be retiring a fact once), the `worldFacts`, `addWorldFact` and `retireWorldFact` repository methods, `model.establish` with its instructions, schema and validator, `checkFactSources` in `memory.ts`, the call in the wrap-up after the summary, and the facts on every Mate turn and Turn Input Record (kind `fact`). The cap of 40 is kept in `addWorldFact`, under a per-World lock. The establish step is skipped when the Exchange holds no reading and no member line, and a failure of it is logged without costing the Mates their reflections.
   - _Requirements: 6.1-6.6_
 
 - [ ] 7. Consolidation

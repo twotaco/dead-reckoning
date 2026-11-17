@@ -10,10 +10,12 @@ import {
   mentionedMates,
   validateDirectorChoice,
   validateMateTurn,
+  validateEstablished,
   validateReflection,
   validateSummary,
   type DirectorInput,
   type MateTurnInput,
+  type EstablishInput,
   type ReflectionInput,
   type ValidatorRescue,
 } from "./channel.js";
@@ -264,5 +266,34 @@ describe("what a reflection says about members", () => {
     ] } }, input, (what) => heard.push(what)).decision;
     expect(decision.people).toEqual([{ memberUserId: "u1", learned: "Lives here.", sources: [{ kind: "told_by_member", ids: ["l1"] }] }]);
     expect(heard).toEqual(["something learned about someone who did not speak in the Exchange dropped"]);
+  });
+});
+
+describe("what an exchange establishes for the World", () => {
+  const input: EstablishInput = {
+    world: { name: "Cottage", description: "" }, scenario: "", lines: [],
+    exchange: { observations: [], lines: [], readings: [] },
+    facts: [{ id: "f1", statement: "The shelf is by the window." }],
+  };
+
+  it("keeps at most three additions and retirements only of held facts, with a reason", () => {
+    const heard: string[] = [];
+    const sources = [{ kind: "sensed", ids: ["o1"] }];
+    const result = validateEstablished({
+      add: [1, 2, 3, 4].map((n) => ({ statement: `Fact ${n}`, sources })).concat([{ statement: "  ", sources }]),
+      retire: [{ id: "f1", reason: "Moved.", sources }, { id: "nope", reason: "x", sources }, { id: "f1", reason: " ", sources }],
+    }, input, (what) => heard.push(what));
+    expect(result.add.map((fact) => fact.statement)).toEqual(["Fact 1", "Fact 2", "Fact 3"]);
+    expect(result.retire).toEqual([{ id: "f1", reason: "Moved.", sources }]);
+    expect(heard).toEqual(["1 facts over the limit of 3 dropped", "retired a fact it does not hold", "retired a fact without a reason"]);
+    expect(validateEstablished("nonsense", input)).toEqual({ add: [], retire: [] });
+  });
+
+  it("is told not to add guesses, and names no Mate, World, or device", async () => {
+    const { ESTABLISH_SYSTEM } = await import("./channel.js");
+    expect(ESTABLISH_SYSTEM).toContain("Never add a guess");
+    for (const name of ["Moulder", "Scullery", "Deep Focus", "Roomba", "Braava", "Tapo", "Dead Reckoning", "Yamanakako", "Cottage"]) {
+      expect(ESTABLISH_SYSTEM.toLowerCase()).not.toContain(name.toLowerCase());
+    }
   });
 });
