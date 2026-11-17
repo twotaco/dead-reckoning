@@ -85,7 +85,7 @@ Tasks 1 and 2 stand alone. Task 4 wires them through Channel work, task 5 ends c
     - Move a case with a proposal that needs approval to `waiting_for_approval` when the proposal is stored.
     - _Requirements: 5.6, 5.9, 6.1-6.4_
 
-- [ ] 6. Checkpoint: build, lint, and test
+- [x] 6. Checkpoint: build, lint, and test
   - Run `npm run build`, `npm run lint` and `npm test` with `POSTGRES_TEST_DATABASE_URL` forwarded, and report the counts, including that the database tests ran.
 
 - [ ] 7. Add the daily spend alarm
