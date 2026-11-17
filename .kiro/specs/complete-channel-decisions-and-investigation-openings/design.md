@@ -48,7 +48,7 @@ Mate turn / Director choice ──▶ validators (grounds, challenge + settling 
 | A case opening needs a question and given Grounds | `validateMateTurn`, `validateDirectorChoice` |
 | A closed question stays closed unless new evidence is cited | Same validators, with `endedCases` in the input, and `matchesClosedCase` |
 | A challenge names another Mate's line, cites given Grounds, states Settling_Evidence | `validateMateTurn` |
-| A challenge is settled only by an Observation posted after it | `validateMateTurn` (the `settle` block) |
+| A challenge is settled only by an Observation or a member message posted after it, with the kind recorded | `validateMateTurn` (the `settle` block) |
 | A physical proposal addresses an open Challenge | `validateMateTurn` |
 | A repeated claim is detected | `repeatsClaim` in `loadScene`, written to the next turn's input |
 | A message gets a Case_Link only for the three reasons | `linksToCase`, used by `mate_turn` and `direct` |
@@ -91,7 +91,7 @@ shown?: Readonly<{ messageId: string; by: string; label: "interpretation" | "spe
 case?: Readonly<{
   open?: { question: string; grounds: readonly string[]; reopens?: string };
   challenge?: { messageId: string; grounds: readonly string[]; settledBy: string };
-  settle?: { messageId: string; grounds: readonly string[]; finding: "challenger_right" | "claim_right" | "neither" };
+  settle?: { messageId: string; grounds: readonly string[]; evidenceKind: "observation" | "member_message" | "both"; finding: "challenger_right" | "claim_right" | "neither" };
   withdraw?: { messageId: string };
   decide?: { kind: "watch" | "no_change"; reason: string; addresses?: string };
   close?: { outcome: "concluded" | "unresolved"; reason: string; answeredBy?: readonly string[]; stillUnknown?: readonly string[] };
@@ -113,7 +113,7 @@ case?: Readonly<{
 
 - **Opening** (`validateMateTurn`, `validateDirectorChoice`): kept only with a trimmed question of at most 300 characters and at least one Grounds id in the set the author was given (the Mate's sensed Observation and the recent line ids, as `givenIds` does for movement; the Director's recent lines and readings, as `directorAsk` does). When `matchesClosedCase` is true, it is kept only if one Grounds id is not among that Closed_Case's `recordIds`. A drop is one Validator_Rescue, and the drop carries the Closed_Case's id so Channel work can say what that case found.
 - **Challenge**: `messageId` must be a recent line from another Mate, with at least one given Grounds id and a non-empty `settledBy` (at most 300 characters). A case must be open, or the same turn opens one.
-- **Settle**: names an Open_Challenge, cites at least one Observation id that appears in the `observationIds` of a line posted after that Challenge's message (or is the Mate's own `sensed.id`), and a finding.
+- **Settle**: names an Open_Challenge, a finding, and cites at least one id of either kind: an Observation id that appears in the `observationIds` of a line posted after that Challenge's message (or is the Mate's own `sensed.id`), or the id of a line from a member (`kind: "member"`) posted after that Challenge's message. The Mate says which of the two it relies on; the validator checks that every cited id is of that kind and is later than the Challenge, and sets `evidenceKind` to `observation`, `member_message`, or `both` when the ids are of both kinds. Whether a member's line really answers the claim is the Mate's judgement, as the finding is; the validator only checks that the line is a member's and is later.
 - **Withdraw**: names an Open_Challenge whose challenger is this Mate.
 - **Decide**: needs a reason. A `watch` or `no_change` with `addresses` keeps it only when it names an Open_Challenge. Every id it cites must be given (Requirement 4.3).
 - **Proposal and Open_Challenges**: when `input.case.openChallenges` is not empty, a proposal is kept only with `addresses` naming one of them. Otherwise the proposal is dropped, `say` stays, and one Validator_Rescue is counted. The movement proposal's own checks run first and are unchanged.
@@ -122,11 +122,11 @@ case?: Readonly<{
 
 ### Instructions and schemas
 
-`MATE_SYSTEM`, `DIRECTOR_NEXT_SYSTEM` and `DIRECTOR_HEARTBEAT_SYSTEM` gain a paragraph each, in the same plain style: open a case only for something that needs looking into or acting on, and not for a question already closed; challenge by naming the line and saying what would settle it; settle a challenge by citing a new Observation; do not repeat a claim that is already disputed; address an open challenge before proposing; end a case as concluded when the evidence answers, or as unresolved when you looked and could not tell; and call a description of a picture what it is. `MATE_TURN_SCHEMA` and `DIRECTOR_SCHEMA` gain the new optional fields with `additionalProperties: false`, using only objects, strings, arrays of strings, and enums, which keeps them inside the subset the production schema check (Complete character voice validation) uses.
+`MATE_SYSTEM`, `DIRECTOR_NEXT_SYSTEM` and `DIRECTOR_HEARTBEAT_SYSTEM` gain a paragraph each, in the same plain style: open a case only for something that needs looking into or acting on, and not for a question already closed; challenge by naming the line and saying what would settle it; settle a challenge by citing a new Observation or a member's later message that answers it; do not repeat a claim that is already disputed; address an open challenge before proposing; end a case as concluded when the evidence answers, or as unresolved when you looked and could not tell; and call a description of a picture what it is. `MATE_TURN_SCHEMA` and `DIRECTOR_SCHEMA` gain the new optional fields with `additionalProperties: false`, using only objects, strings, arrays of strings, and enums, which keeps them inside the subset the production schema check (Complete character voice validation) uses.
 
 ### Database (`packages/postgres`)
 
-Three new additive migrations, each with the next free number at build time (the latest today is `1762100000043_agent_setup_tools.sql`). Existing migrations are never edited. Each has its entry in `packages/postgres/MIGRATIONS.md` in the same commit as the migration, and each is applied only to the test database. No row-level security policy is weakened or replaced. Files are written with the file-editing tool, not a shell heredoc.
+Three new additive migrations, each with the next free number at build time (the latest today is `1762100000044_agent_draft_lookup.sql`). Existing migrations are never edited. Each has its entry in `packages/postgres/MIGRATIONS.md` in the same commit as the migration, and each is applied only to the test database. No row-level security policy is weakened or replaced. Files are written with the file-editing tool, not a shell heredoc.
 
 **Migration A: cases (task 2.1).**
 
@@ -161,7 +161,7 @@ closedChannelCases(environmentId: string, since: string, limit: number): Promise
 
 ```json
 { "kind": "challenge", "messageId": "…", "mateId": "…", "againstMessageId": "…", "againstMateId": "…", "grounds": ["…"], "settledBy": "a second picture after the light is on", "at": "…" }
-{ "kind": "settled", "challengeMessageId": "…", "messageId": "…", "grounds": ["…"], "finding": "claim_right", "at": "…" }
+{ "kind": "settled", "challengeMessageId": "…", "messageId": "…", "grounds": ["…"], "evidenceKind": "observation|member_message|both", "finding": "claim_right", "at": "…" }
 { "kind": "decision", "decision": "act|watch|no_change", "messageId": "…", "mateId": "…", "reason": "…", "actionId": "…|null", "addresses": { "messageId": "…", "mateId": "…" } }
 ```
 
@@ -233,7 +233,7 @@ A kept `case.challenge` names a recent line from a Mate other than the challenge
 
 ### Property 4: A challenge ends only by settling evidence, withdrawal by its challenger, or the case ending
 
-For any sequence of turns, a Challenge is open until a kept `settle` cites an Observation posted after it, a kept `withdraw` by its own challenger, or its case ends, and no other turn changes it.
+For any sequence of turns, a Challenge is open until a kept `settle` cites an Observation or a member's message posted after it (and records `evidenceKind` to match the ids it cites), a kept `withdraw` by its own challenger, or its case ends, and no other turn changes it. A `settle` that cites only an earlier id, only a Mate's own line, or nothing leaves it open.
 
 **Validates: Requirements 3.4, 3.5, 3.6**
 
@@ -286,7 +286,7 @@ For any series of model-use records over a local day and any limit, exactly one 
 | Case opening without a question or given Grounds | Dropped, one Validator_Rescue. The Mate's words stay. |
 | Case opening that matches a Closed_Case with no new Grounds | Dropped, one Validator_Rescue, and the opener is told that case's outcome and reason. |
 | Challenge without Settling_Evidence, or against a line that is not another Mate's | Dropped, one Validator_Rescue. |
-| Settle that cites no Observation posted after the Challenge | Dropped, one Validator_Rescue. The Challenge stays open. |
+| Settle that cites no Observation and no member message posted after the Challenge | Dropped, one Validator_Rescue. The Challenge stays open. |
 | Proposal that does not address an open Challenge | Dropped, one Validator_Rescue. The Mate's words stay. |
 | Second Channel_Case in a World | The opening joins the open one. |
 | `openFromChannel` or `appendCaseEntry` refused | Logged, and the Director says in the Channel why the case did not open or the entry was not kept. The Mate's message stays. |
@@ -307,7 +307,7 @@ One test per property 1 to 6 and 8 to 10, in the style of the existing validator
 ### Unit and example tests
 
 - `validateMateTurn` and `validateDirectorChoice` with and without each new field, checking that turns without a case block compare equal to what they were.
-- `channel-work.test.ts`: a case opened by a Mate, by the Director, a joined opening, a reopening attempt with and without new evidence, a challenge settled by a later Observation, withdrawn by its challenger, a repeated claim noted on the next turn, a proposal that does and does not address a challenge, a shown picture reaching a second Mate and an unshown one not, a response entry, an unrelated message left out of the case, Concluded and Unresolved endings with one reflection per participant, a quiet case ended Unresolved by the Heartbeat, and a rejected action settling a waiting case.
+- `channel-work.test.ts`: a case opened by a Mate, by the Director, a joined opening, a reopening attempt with and without new evidence, a challenge settled by a later Observation, by a later member message ("that was me"), and left open by a Mate's own later line, withdrawn by its challenger, a repeated claim noted on the next turn, a proposal that does and does not address a challenge, a shown picture reaching a second Mate and an unshown one not, a response entry, an unrelated message left out of the case, Concluded and Unresolved endings with one reflection per participant, a quiet case ended Unresolved by the Heartbeat, and a rejected action settling a waiting case.
 - `worker.test.ts`: the hook is called after a failed attempt, once; a throwing hook does not stop the worker.
 - `apps/api/src/user-worlds.test.ts`: the warning appears for an administrator and not for another member; the setting is refused out of range.
 
