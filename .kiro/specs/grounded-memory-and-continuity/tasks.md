@@ -21,11 +21,12 @@ Task 1 records the baseline before anything changes. Tasks 2 to 7 build on each 
   - Done 2026-11-17 by Claude: `memory.ts` also holds `continuityForSave`. The 200 active-Memory cap is task 7's.
   - _Requirements: 3.5, 8.2, 8.3_
 
-- [ ] 3. Memory_Decision with Accounts, Takes, and checked Sources
+- [x] 3. Memory_Decision with Accounts, Takes, and checked Sources
   - Extend `ReflectionInput` with the Exchange's line and Observation ids, speaker kinds, and the Mate's Body Observations; replace `memory` with `decision` in the reflection schema, instructions, and `validateReflection`.
   - Persist a Memory_Decision with its reason on every reflection, including when nothing is kept.
   - Add `checkSources`, `labelAccount`, and `mergeDecision`; use them in the wrap-up in place of `grownContinuity`'s memory handling.
   - Unit and property tests per the design; instructions checked for names.
+  - Done 2026-11-17 by Claude: `checkSources`, `labelAccount` and `mergeDecision` are in `memory.ts`; `validateDecision` and the new reflection schema and instructions are in `channel.ts`; the wrap-up in `channel-work.ts` checks each Mate's Sources against the Exchange's own Observations and lines. Beliefs stay at the top of the reflection, each with optional Sources, and Beliefs that Consolidation formed are kept when a reflection omits them. The `held` memories shown to a reflection are the latest 12 active ones until task 4 replaces them with the Recall_Set. People are task 5's.
   - _Requirements: 1.1-1.8, 2.1-2.5, 8.1_
 
 - [ ] 4. Recall by relevance, Importance, and recency

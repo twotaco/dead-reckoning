@@ -76,8 +76,8 @@ function citedIds(citations: unknown): string[] {
 }
 
 /** One concluded Source built from what an older record cited. */
-function concludedFrom(observationIds: readonly string[]): Source {
-  return { kind: "concluded", from: { observationIds: [...observationIds], messageIds: [] } };
+function concludedFrom(observationIds: readonly string[], messageIds: readonly string[] = []): Source {
+  return { kind: "concluded", from: { observationIds: [...observationIds], messageIds: [...messageIds] } };
 }
 
 /** A memory kept before grounded memory: keeps its recollection, labels and citations; gains the rest. */
@@ -126,5 +126,167 @@ export function continuityForSave(continuity: Readonly<Record<string, unknown>>,
     ...upgraded,
     memories: (upgraded.memories as unknown[]).filter((memory) => !retiredBefore(memory, cutoff)),
     beliefs: (upgraded.beliefs as unknown[]).filter((belief) => !retiredBefore(belief, cutoff)),
+  };
+}
+
+// ── Memory_Decision (task 3) ────────────────────────────────────────────────
+
+export const SOURCE_KINDS = ["sensed", "told_by_mate", "told_by_member", "concluded"] as const;
+
+/** What a model says a memory rests on: a kind and the ids of the records it cites. Checked before anything is stored. */
+export type SourceClaim = Readonly<{ kind: Source["kind"]; ids: readonly string[] }>;
+
+/** The records of the Exchange a reflection may cite, from the point of view of the Mate reflecting. */
+export type ExchangeRecords = Readonly<{
+  /** Observations the Exchange's lines cited; `own` when they came from this Mate's own Body. */
+  observations: readonly Readonly<{ id: string; own: boolean }>[];
+  /** The lines of the Exchange; `own` when this Mate said it. */
+  lines: readonly Readonly<{ id: string; speakerKind: "mate" | "member" | "director" | "card"; own: boolean }>[];
+}>;
+
+/** Sources that cite only what the Exchange holds, and how many cited records were dropped or invented. */
+export type SourceCheck = Readonly<{ sources: readonly Source[]; changes: number }>;
+
+/** shortcut: the fallback cites at most 5 Observations and the last 10 lines, to keep a Source small; widen if a decision needs more. */
+function exchangeConcluded(exchange: ExchangeRecords): Source {
+  return concludedFrom(exchange.observations.slice(0, 5).map((item) => item.id), exchange.lines.slice(-10).map((item) => item.id));
+}
+
+/**
+ * Keeps only Sources the Exchange supports: sensed needs an Observation from this Mate's Body, told_by_mate a line from
+ * another Mate, told_by_member a line from a member, and concluded only ids the Exchange holds. A concluded claim is never
+ * turned into another kind. With nothing valid left, one concluded Source cites the Exchange.
+ */
+export function checkSources(claims: readonly SourceClaim[], exchange: ExchangeRecords): SourceCheck {
+  const observations = new Map(exchange.observations.map((item) => [item.id, item]));
+  const lines = new Map(exchange.lines.map((item) => [item.id, item]));
+  const sources: Source[] = [];
+  let changes = 0;
+  const seen = new Set<string>();
+  const add = (source: Source) => {
+    const key = JSON.stringify(source);
+    if (!seen.has(key)) { seen.add(key); sources.push(source); }
+  };
+  for (const claim of claims) {
+    const ids = [...new Set(claim.ids)];
+    if (claim.kind === "concluded") {
+      const observationIds = ids.filter((id) => observations.has(id));
+      const messageIds = ids.filter((id) => lines.has(id));
+      changes += ids.length - observationIds.length - messageIds.length;
+      if (observationIds.length + messageIds.length > 0) add(concludedFrom(observationIds, messageIds));
+      continue;
+    }
+    for (const id of ids) {
+      const line = lines.get(id);
+      if (claim.kind === "sensed" && observations.get(id)?.own === true) add({ kind: "sensed", observationId: id });
+      else if (claim.kind === "told_by_mate" && line?.speakerKind === "mate" && !line.own) add({ kind: "told_by_mate", messageId: id });
+      else if (claim.kind === "told_by_member" && line?.speakerKind === "member") add({ kind: "told_by_member", messageId: id });
+      else changes += 1;
+    }
+  }
+  if (sources.length === 0) {
+    changes += 1;
+    add(exchangeConcluded(exchange));
+  }
+  return { sources, changes };
+}
+
+export type AccountLabel = "fact" | "character_interpretation" | "speculation";
+
+/**
+ * How an Account is labeled: fact only where every Source is sensed, character_interpretation where any rests on what
+ * another character or a member said, otherwise speculation. Its citations are the Observations the Sources name.
+ */
+export function labelAccount(sources: readonly Source[]): Readonly<{ label: AccountLabel; citations: readonly Readonly<{ kind: "factual_record"; factualRecordId: string }>[] }> {
+  const label: AccountLabel = sources.every((source) => source.kind === "sensed") ? "fact"
+    : sources.some((source) => source.kind === "told_by_mate" || source.kind === "told_by_member") ? "character_interpretation"
+      : "speculation";
+  const ids = [...new Set(sources.flatMap((source) =>
+    source.kind === "sensed" ? [source.observationId] : source.kind === "concluded" ? source.from.observationIds : []))];
+  return { label, citations: ids.map((factualRecordId) => ({ kind: "factual_record" as const, factualRecordId })) };
+}
+
+export type CheckedKeep = Readonly<{
+  account: string; take: string; importance: Importance; about: readonly string[]; sources: readonly Source[];
+}>;
+
+/** A Memory_Decision after its Sources were checked. */
+export type CheckedDecision = Readonly<{ reason: string; sameAs: string | null; keep: CheckedKeep | null }>;
+
+export type MergeContext = Readonly<{
+  organizationId: string;
+  environmentId: string;
+  /** When the decision is made. */
+  at: string;
+  /** The time the Exchange covers. */
+  from: string;
+  to: string;
+  /** The Channel sequence the Exchange ended at. */
+  exchangeThrough: number;
+  newId: () => string;
+}>;
+
+export const DECISIONS_KEPT = 100;
+
+const earliest = (a: unknown, b: string) => (typeof a === "string" && a < b ? a : b);
+const latest = (a: unknown, b: string) => (typeof a === "string" && a > b ? a : b);
+
+function uniqueBy<T>(items: readonly T[], key: (item: T) => string): T[] {
+  const seen = new Set<string>();
+  return items.filter((item) => (seen.has(key(item)) ? false : (seen.add(key(item)), true)));
+}
+
+/**
+ * Applies a decision to a Mate's continuity. With sameAs naming an active Memory, that Memory's time span widens,
+ * its Importance rises to the higher of the two, and it gains the new Sources and tags; otherwise a new Memory is
+ * added. It never removes a Memory. The decision is recorded with its reason, including when nothing is kept.
+ */
+export function mergeDecision(
+  continuity: Readonly<Record<string, unknown>>,
+  decision: CheckedDecision,
+  context: MergeContext,
+): Readonly<{ continuity: Record<string, unknown>; kept: string | null }> {
+  const upgraded = upgradeContinuity(continuity);
+  const memories = list(upgraded.memories) as Record_[];
+  let kept: string | null = null;
+  let next = memories;
+  const keep = decision.keep;
+  if (keep !== null) {
+    const held = decision.sameAs === null ? undefined : memories.find((memory) => memory.id === decision.sameAs && !isRetired(memory));
+    if (held !== undefined) {
+      kept = String(held.id);
+      next = memories.map((memory) => memory !== held ? memory : {
+        ...memory,
+        from: earliest(memory.from, context.from),
+        to: latest(memory.to, context.to),
+        importance: Math.max(Number(memory.importance ?? UPGRADED_IMPORTANCE), keep.importance),
+        sources: uniqueBy([...list(memory.sources), ...keep.sources], (source) => JSON.stringify(source)),
+        about: [...new Set([...list(memory.about).map(String), ...keep.about])],
+      });
+    } else {
+      const { label, citations } = labelAccount(keep.sources);
+      kept = context.newId();
+      next = [...memories, {
+        id: kept,
+        organizationId: context.organizationId,
+        environmentId: context.environmentId,
+        title: keep.account.slice(0, 80),
+        recollection: [
+          { text: keep.account, label, citations },
+          ...(keep.take === "" ? [] : [{ text: keep.take, label: "character_interpretation", citations }]),
+        ],
+        createdAt: context.at,
+        sources: keep.sources,
+        importance: keep.importance,
+        about: keep.about,
+        from: context.from,
+        to: context.to,
+      }];
+    }
+  }
+  const record: MemoryDecisionRecord = { id: context.newId(), exchangeThrough: context.exchangeThrough, kept, reason: decision.reason, at: context.at };
+  return {
+    continuity: { ...upgraded, memories: next, decisions: [...list(upgraded.decisions), record].slice(-DECISIONS_KEPT) },
+    kept,
   };
 }

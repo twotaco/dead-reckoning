@@ -8,6 +8,8 @@ import {
 } from "@aws-sdk/client-bedrock-runtime";
 import { BOUNDED_MOVEMENT_CAPABILITY } from "@dead-reckoning/domain";
 
+import { SOURCE_KINDS, type ExchangeRecords, type Importance, type SourceClaim } from "./memory.js";
+
 /**
  * The Channel: one shared conversation per World. A Mate senses only through
  * its own device and learns everything else here. Everyone works from the
@@ -215,14 +217,36 @@ export type ReflectionInput = Readonly<{
   others: readonly string[];
   /** The exchange just past, oldest first. */
   lines: readonly ChannelLine[];
+  /**
+   * What the Exchange holds that a memory may cite: the lines (with who spoke) and the Observations its lines cited,
+   * each Observation marked `own` when it came from this Mate's own Body. `readings` say what each Observation showed.
+   */
+  exchange: ExchangeRecords & Readonly<{ readings: readonly Readonly<{ id: string; at: string; summary: string; own: boolean }>[] }>;
+  /** Memories it already holds that this Exchange might repeat, by id. */
+  held: readonly Readonly<{ id: string; account: string }>[];
 }>;
 
-/** A Mate's inner life after an exchange; memory is null when nothing was worth keeping. */
+/** What a Mate decided to keep of an Exchange; keep is null when nothing new happened for it. */
+export type MemoryDecision = Readonly<{
+  /** Why, in its own voice. Always present. */
+  reason: string;
+  /** The id of a held Memory this one repeats, if any. */
+  sameAs: string | null;
+  keep: Readonly<{
+    account: string;
+    take: string;
+    importance: Importance;
+    about: readonly string[];
+    sources: readonly SourceClaim[];
+  }> | null;
+}>;
+
+/** A Mate's inner life after an exchange, and its Memory_Decision. A belief may say what it rests on. */
 export type Reflection = Readonly<{
-  beliefs: InnerLife["beliefs"];
+  beliefs: readonly Readonly<{ summary: string; disposition: BeliefDisposition; sources?: readonly SourceClaim[] }>[];
   goals: readonly string[];
   feelings: InnerLife["feelings"];
-  memory: string | null;
+  decision: MemoryDecision;
 }>;
 
 export interface ChannelModel {
@@ -313,7 +337,8 @@ export function validateReflection(raw: unknown, input: ReflectionInput, rescued
     const summary = text(belief.summary, 300);
     const known = BELIEF_DISPOSITIONS.find((disposition) => disposition === belief.disposition);
     if (summary !== null && known === undefined) rescued(`belief disposition ${JSON.stringify(belief.disposition)} became unresolved`);
-    return summary === null ? [] : [{ summary, disposition: known ?? "unresolved" }];
+    const sources = claims(belief.sources, rescued);
+    return summary === null ? [] : [{ summary, disposition: known ?? "unresolved", ...(sources.length > 0 ? { sources } : {}) }];
   });
   if (allBeliefs.length > 6) rescued(`${allBeliefs.length - 6} beliefs over the limit of 6 dropped`);
   const allGoals = (Array.isArray(value.goals) ? value.goals : []).flatMap((item) => {
@@ -331,8 +356,50 @@ export function validateReflection(raw: unknown, input: ReflectionInput, rescued
   });
   const feelings = named.filter((feeling, index, all) => all.findIndex((other) => other.about === feeling.about) === index);
   if (feelings.length < named.length) rescued(`${named.length - feelings.length} repeated feelings about the same Mate dropped`);
-  if (typeof value.memory === "string" && value.memory.trim().length > 500) rescued("memory clamped to 500 characters");
-  return { beliefs: allBeliefs.slice(0, 6), goals: allGoals.slice(0, 3), feelings, memory: text(value.memory, 500) };
+  return { beliefs: allBeliefs.slice(0, 6), goals: allGoals.slice(0, 3), feelings, decision: validateDecision(value.decision, input, rescued) };
+}
+
+/** Source claims in a model's output: known kinds with string ids; anything else is dropped. */
+function claims(raw: unknown, rescued: RescueNote): SourceClaim[] {
+  return (Array.isArray(raw) ? raw : []).flatMap((item) => {
+    const claim = isRecord(item) ? item : {};
+    const kind = SOURCE_KINDS.find((known) => known === claim.kind);
+    if (kind === undefined) { rescued(`a source of kind ${JSON.stringify(claim.kind)} dropped`); return []; }
+    return [{ kind, ids: (Array.isArray(claim.ids) ? claim.ids : []).filter((id): id is string => typeof id === "string").slice(0, 20) }];
+  });
+}
+
+/** The first two sentences of a text. */
+function twoSentences(value: string): string {
+  return (value.match(/[^.!?]+(?:[.!?]+|$)/gu) ?? [value]).slice(0, 2).join("").trim();
+}
+
+/** Keeps a Memory_Decision well-formed: a reason always, and a Memory only with an Account. */
+export function validateDecision(raw: unknown, input: ReflectionInput, rescued: RescueNote = unheard): MemoryDecision {
+  const value = isRecord(raw) ? raw : {};
+  if (!isRecord(raw)) rescued("the memory decision was missing");
+  const reasoned = typeof value.reason === "string" ? value.reason.trim() : "";
+  if (reasoned === "") rescued("the decision gave no reason");
+  if (reasoned.length > 300) rescued("reason clamped to 300 characters");
+  const reason = reasoned === "" ? "No reason was given." : reasoned.slice(0, 300);
+  const heldIds = new Set(input.held.map((memory) => memory.id));
+  const named = typeof value.sameAs === "string" ? value.sameAs.trim() : "";
+  if (named !== "" && !heldIds.has(named)) rescued("sameAs named a memory it does not hold");
+  const sameAs = heldIds.has(named) ? named : null;
+  const keepRaw = isRecord(value.keep) ? value.keep : {};
+  const said = typeof keepRaw.account === "string" ? keepRaw.account.trim() : "";
+  if (said === "") return { reason, sameAs: null, keep: null };
+  if (said.length > 500) rescued("account clamped to 500 characters");
+  const toldTake = typeof keepRaw.take === "string" ? keepRaw.take.trim() : "";
+  const take = twoSentences(toldTake).slice(0, 300);
+  if (take !== toldTake) rescued("take shortened to two sentences of at most 300 characters");
+  const given = typeof keepRaw.importance === "number" && Number.isFinite(keepRaw.importance) ? keepRaw.importance : null;
+  if (given === null) rescued("importance was missing, so it became 3");
+  const importance = Math.min(5, Math.max(1, Math.round(given ?? 3))) as Importance;
+  if (given !== null && importance !== given) rescued(`importance ${given} became ${importance}`);
+  const about = [...new Set((Array.isArray(keepRaw.about) ? keepRaw.about : [])
+    .filter((tag): tag is string => typeof tag === "string" && tag.trim() !== "").map((tag) => tag.trim().slice(0, 60)))].slice(0, 8);
+  return { reason, sameAs, keep: { account: said.slice(0, 500), take, importance, about, sources: claims(keepRaw.sources, rescued) } };
 }
 
 // ── Bedrock ─────────────────────────────────────────────────────────────────
@@ -376,10 +443,24 @@ const SUMMARY_SCHEMA = {
   properties: { summary: { type: "string", description: "The updated running summary." } },
 };
 
+const SOURCE_CLAIMS_SCHEMA = {
+  type: "array",
+  description: "What it rests on: each entry a kind and the ids of the readings or lines it comes from.",
+  items: {
+    type: "object",
+    additionalProperties: false,
+    required: ["kind", "ids"],
+    properties: {
+      kind: { type: "string", enum: [...SOURCE_KINDS] },
+      ids: { type: "array", items: { type: "string" } },
+    },
+  },
+};
+
 const REFLECTION_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["beliefs", "goals", "feelings", "memory"],
+  required: ["beliefs", "goals", "feelings", "decision"],
   properties: {
     beliefs: {
       type: "array",
@@ -387,10 +468,11 @@ const REFLECTION_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["summary", "disposition"],
+        required: ["summary", "disposition", "sources"],
         properties: {
           summary: { type: "string", description: "The belief, in the character's own terms." },
           disposition: { type: "string", enum: [...BELIEF_DISPOSITIONS] },
+          sources: SOURCE_CLAIMS_SCHEMA,
         },
       },
     },
@@ -405,7 +487,29 @@ const REFLECTION_SCHEMA = {
         properties: { about: { type: "string", description: "The other character's name." }, summary: { type: "string" } },
       },
     },
-    memory: { type: "string", description: "One or two sentences in its own voice if this exchange mattered to it; otherwise an empty string." },
+    decision: {
+      type: "object",
+      additionalProperties: false,
+      required: ["reason", "sameAs", "keep"],
+      description: "Whether it keeps a memory of this exchange, and why.",
+      properties: {
+        reason: { type: "string", description: "Why it keeps this or nothing, in its own voice. Always given." },
+        sameAs: { type: "string", description: "The id of a held memory this one repeats, or an empty string." },
+        keep: {
+          type: "object",
+          additionalProperties: false,
+          required: ["account", "take", "importance", "about", "sources"],
+          description: "The memory to keep. An empty account keeps nothing.",
+          properties: {
+            account: { type: "string", description: "What happened, in plain words, with no catchphrases, feelings, or repeated complaints. Empty to keep nothing." },
+            take: { type: "string", description: "What it made of it, in its own voice, at most two sentences." },
+            importance: { type: "number", description: "1 to 5." },
+            about: { type: "array", items: { type: "string" }, description: "Names of the devices, characters, members, and places it concerns." },
+            sources: SOURCE_CLAIMS_SCHEMA,
+          },
+        },
+      },
+    },
   },
 };
 
@@ -436,9 +540,10 @@ const SUMMARY_SYSTEM = `You keep the running summary of a World's channel, which
 Cover, in plain sentences: what is going on now; what is known, each with who said or sensed it and roughly when (in the times given), keeping device readings and pictures apart from what characters say or think they mean, and marking anything a character claimed without a reading behind it as only its claim; open questions; and where each character stands (its current theory, what it wants, how it gets on with the others). Keep the World's Scenario in mind for what matters. Call things what they are; when a character has its own name for something, give what it is too ("the chair Moulder calls the eight-legger"), so anyone can follow.
 Never add anything that isn't in the previous summary or the new lines. Drop what no longer matters. Stay under 250 words.`;
 
-const REFLECTION_SYSTEM = `You are the inner life of one character in a World of devices with characters. An exchange in the channel just ended. Update what this character believes, wants, and feels about the others, and decide whether it keeps a memory of this.
+export const REFLECTION_SYSTEM = `You are the inner life of one character in a World of devices with characters. An exchange in the channel just ended. Update what this character believes, wants, and feels about the others, and decide whether it keeps a memory of this.
 You reflect for mate.name only. Lines it spoke are its own; everyone else's lines are theirs, never its. It has only its own device (mate.body), or none: a character without a device senses nothing itself and only knows what it was told. Think as the character, through its identity, traits, voice, and lens, not as a neutral observer. Keep everything from before unless the exchange changed it. Change a belief only because of something actually said or sensed in the lines: a suspicion can firm up, be disputed, or be dropped; something seen again becomes familiar rather than new. Feelings shift only a little at a time, and only from what passed between them. Goals are what it now wants to find out or do.
-Keep a memory only if the exchange mattered to the character: one or two sentences in its own voice about what happened and what it made of it. Otherwise leave memory empty. Never invent events, readings, or visitors. Personality grows slowly, and only from what really happened.`;
+Memory (decision): always give a reason, in the character's own voice, for keeping a memory or for keeping nothing. Keep a memory only if something new happened for this character; if nothing did, leave keep.account empty. When you keep one, write the account plainly: what happened, from the lines and readings, with no catchphrases, feelings, or complaints the character has voiced before. Put what it made of it in take: at most two sentences, in its own voice. Give importance from 1 to 5, weighing how new it is, how much it bears on the character's beliefs, goals, and relationships, how much it matters emotionally or to the story, and how likely it is to be useful later. Name in about the devices, characters, members, and places it concerns. If it says the same thing as a memory in held, give that memory's id in sameAs.
+Sources: every memory and belief says what it rests on, by the ids in exchange. Use kind sensed only for readings marked own (this character's own device sensed them), told_by_mate for lines another character spoke, told_by_member for lines a member spoke, and concluded for ids it reasoned from; a conclusion is never sensed. Cite only ids that are in exchange. Never invent events, readings, or visitors. Personality grows slowly, and only from what really happened.`;
 
 /** One model call's cost and time, whether it succeeded or not. Tokens are null when the call failed or the model didn't say. */
 export type ModelCallUsage = Readonly<{

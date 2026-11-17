@@ -174,6 +174,8 @@ describe("growing a Mate's inner life", () => {
     mate: { name: "Moulder", identitySummary: "Suspicious.", traits: [], beliefs: [], goals: [], feelings: [], memories: [] },
     others: ["Scullery", "Deep Focus"],
     lines: [],
+    exchange: { observations: [], lines: [], readings: [] },
+    held: [{ id: "held-1", account: "Something large crossed the deck." }],
   };
 
   it("keeps a reflection small, well-formed, and about Mates who exist", () => {
@@ -187,12 +189,12 @@ describe("growing a Mate's inner life", () => {
         { about: "Scullery", summary: "A second feeling about her." },
         { about: "The owner", summary: "Not a Mate." },
       ],
-      memory: "  ",
+      decision: { reason: "Nothing new.", sameAs: "", keep: { account: "  ", take: "", importance: 3, about: [], sources: [] } },
     }, input);
     expect(reflection.beliefs).toHaveLength(6);
     expect(reflection.goals).toEqual(["a", "b", "c"]);
     expect(reflection.feelings).toEqual([{ about: "Scullery", summary: "Fair, if tiresome." }]);
-    expect(reflection.memory).toBeNull();
+    expect(reflection.decision).toEqual({ reason: "Nothing new.", sameAs: null, keep: null });
     expect(validateReflection({ beliefs: [{ summary: "Odd", disposition: "certain" }] }, input).beliefs)
       .toEqual([{ summary: "Odd", disposition: "unresolved" }]);
   });
@@ -204,16 +206,16 @@ describe("growing a Mate's inner life", () => {
       beliefs: [{ summary: "Odd", disposition: "certain" }, ...Array.from({ length: 6 }, (_, index) => ({ summary: `B${index}`, disposition: "supported" }))],
       goals: ["a", "b", "c", "d"],
       feelings: [{ about: "scullery", summary: "Fair." }, { about: "Scullery", summary: "Again." }, { about: "The owner", summary: "Not a Mate." }],
-      memory: "x".repeat(600),
+      decision: { reason: "It mattered.", sameAs: "", keep: { account: "x".repeat(600), take: "Odd. Very odd. Quite odd.", importance: 7, about: ["deck"], sources: [] } },
     };
     expect(validateReflection(raw, input, note)).toEqual(validateReflection(raw, input));
     expect(heard).toEqual([
       'belief disposition "certain" became unresolved', "1 beliefs over the limit of 6 dropped", "1 goals over the limit of 3 dropped",
       'a feeling about "The owner", who is not another Mate, dropped', "1 repeated feelings about the same Mate dropped",
-      "memory clamped to 500 characters",
+      "account clamped to 500 characters", "take shortened to two sentences of at most 300 characters", "importance 7 became 5",
     ]);
     heard.length = 0;
-    expect(validateReflection({ beliefs: [{ summary: "Fine", disposition: "supported" }], goals: [], feelings: [], memory: "Kept." }, input, note).memory)
+    expect(validateReflection({ beliefs: [{ summary: "Fine", disposition: "supported" }], goals: [], feelings: [], decision: { reason: "Kept.", sameAs: "held-1", keep: { account: "Kept.", take: "", importance: 3, about: [], sources: [] } } }, input, note).decision.keep?.account)
       .toBe("Kept.");
     expect(heard).toEqual([]);
     expect(() => validateSummary("y".repeat(5_000), note)).not.toThrow();
@@ -235,5 +237,14 @@ describe("growing a Mate's inner life", () => {
   it("refuses an empty summary", () => {
     expect(validateSummary({ summary: "  Quiet.  " })).toBe("Quiet.");
     expect(() => validateSummary({ summary: "" })).toThrow();
+  });
+});
+
+describe("memory instructions", () => {
+  it("name no Mate, World, or device", async () => {
+    const { REFLECTION_SYSTEM } = await import("./channel.js");
+    for (const name of ["Moulder", "Scullery", "Deep Focus", "Roomba", "Braava", "Tapo", "Dead Reckoning", "Yamanakako", "Cottage"]) {
+      expect(REFLECTION_SYSTEM.toLowerCase()).not.toContain(name.toLowerCase());
+    }
   });
 });

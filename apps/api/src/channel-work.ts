@@ -1,6 +1,10 @@
 import {
+  checkSources,
   continuityForSave,
   evaluateTrigger,
+  mergeDecision,
+  type CheckedDecision,
+  type ExchangeRecords,
   isRetired,
   upgradeContinuity,
   proposeBoundedMovement,
@@ -305,6 +309,11 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         };
       });
       const said = gathered.lines.filter((line) => line.senderKind !== "director");
+      // The Observations the Exchange's lines cited: the only readings a memory from it may rest on.
+      const cited = [...new Set(said.flatMap((line) => line.observationIds))];
+      const readings = (await runner.run(as("character_write"), async (repositories) =>
+        Promise.all(cited.map((id) => repositories.channel.observation(job.environmentId, id)))))
+        .filter((reading): reading is ChannelObservation => reading !== null);
       if (said.length < WRAP_UP_MIN_LINES) return;
       const clock = worldClock(gathered.direction?.timeZone ?? "UTC");
       const world = { name: gathered.direction?.name ?? "", description: gathered.direction?.description ?? "", now: clock(new Date(now()).toISOString()) };
@@ -319,9 +328,18 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       if (!saved) return; // Another wrap-up got there first.
 
       const speakers = new Set(said.flatMap((line) => (line.senderMateId === null ? [] : [line.senderMateId])));
-      const cited = [...new Set(said.flatMap((line) => line.observationIds))].slice(0, 5);
+      const beliefCitations = cited.slice(0, 5);
+      const exchangeFrom = said[0]!.createdAt;
+      const exchangeTo = said.at(-1)!.createdAt;
       for (const mate of gathered.crew.filter((member) => speakers.has(member.id))) {
         const profile = mate.profile;
+        const exchange: ExchangeRecords = {
+          observations: readings.map((reading) => ({ id: reading.id, own: mate.body !== null && reading.providerId === mate.body.providerId })),
+          lines: said.map((line) => ({ id: line.id, speakerKind: line.senderKind, own: line.senderMateId === mate.id })),
+        };
+        const held = (upgradeContinuity(mate.continuity).memories as Record<string, unknown>[])
+          .filter((memory) => !isRetired(memory)).slice(-HELD_MEMORIES)
+          .map((memory) => ({ id: String(memory.id), account: accountOf(memory) }));
         const reflection = await metered(as, job.environmentId, mate.id, () => model.reflect({
           world, scenario, situation,
           mate: {
@@ -335,9 +353,17 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           },
           others: gathered.crew.filter((other) => other.id !== mate.id).map((other) => other.name),
           lines,
+          exchange: {
+            ...exchange,
+            readings: readings.map((reading, index) => ({
+              id: reading.id, at: clock(reading.at), summary: observationSummary(reading), own: exchange.observations[index]!.own,
+            })),
+          },
+          held,
         }));
         const continuity = grownContinuity(mate.continuity, reflection, gathered.crew, {
-          organizationId: job.organizationId, environmentId: job.environmentId, cited, at: new Date().toISOString(),
+          organizationId: job.organizationId, environmentId: job.environmentId, cited: beliefCitations, at: new Date().toISOString(),
+          exchange, exchangeThrough: throughSequence, from: exchangeFrom, to: exchangeTo,
         });
         const kept = await runner.run(as("character_write"), (repositories) =>
           repositories.channel.saveContinuity(job.environmentId, mate.id, continuity, mate.version));
@@ -566,6 +592,16 @@ function refusedAction(
   return since || open ? {} : { myRefusal: `${refused.what}: ${refused.reason}` };
 }
 
+/** Memories shown to a reflection so it can say one repeats them. */
+const HELD_MEMORIES = 12;
+
+/** The Account of a stored memory: its first recollection. */
+function accountOf(memory: Record<string, unknown>): string {
+  const first = Array.isArray(memory.recollection) ? memory.recollection[0] : undefined;
+  return typeof first === "object" && first !== null && typeof (first as Record<string, unknown>).text === "string"
+    ? String((first as Record<string, unknown>).text) : String(memory.title ?? "");
+}
+
 /** Folds the World's lines in later, once the exchange has had a moment to finish. */
 async function wrapUpLater(repositories: TenantRepositories, job: ClaimedWork, delayMs = WRAP_UP_DELAY_MS): Promise<void> {
   await repositories.pendingWork.enqueue({
@@ -608,7 +644,13 @@ export function grownContinuity(
   stored: Readonly<Record<string, unknown>>,
   reflection: Reflection,
   crew: readonly ChannelMate[],
-  context: Readonly<{ organizationId: string; environmentId: string; cited: readonly string[]; at: string }>,
+  context: Readonly<{
+    organizationId: string; environmentId: string; cited: readonly string[]; at: string;
+    /** What the Exchange holds, for this Mate, so every Source is checked against it. */
+    exchange: ExchangeRecords;
+    /** The Channel sequence the Exchange ended at, and the time it covers. */
+    exchangeThrough: number; from: string; to: string;
+  }>,
 ): Record<string, unknown> {
   const continuity = upgradeContinuity(stored);
   const earlier = (key: string) => (Array.isArray(continuity[key]) ? continuity[key] as Record<string, unknown>[] : []);
@@ -619,16 +661,38 @@ export function grownContinuity(
   const citations = context.cited.map((factualRecordId) => ({ kind: "factual_record", factualRecordId }));
   const ids = new Map(crew.map((mate) => [mate.name, mate.id]));
   const day = context.at.slice(0, 10);
-  const memories = earlier("memories");
-  return continuityForSave({
-    ...continuity,
-    beliefs: reflection.beliefs.map((belief) => ({
-      id: idFor("beliefs", (item) => item.summary === belief.summary),
+  const keep = reflection.decision.keep;
+  const decision: CheckedDecision = {
+    reason: reflection.decision.reason,
+    sameAs: reflection.decision.sameAs,
+    keep: keep === null ? null : {
+      account: keep.account, take: keep.take, importance: keep.importance, about: keep.about,
+      sources: checkSources(keep.sources, context.exchange).sources,
+    },
+  };
+  const merged = mergeDecision(continuity, decision, {
+    organizationId: context.organizationId, environmentId: context.environmentId, at: context.at,
+    from: context.from, to: context.to, exchangeThrough: context.exchangeThrough, newId: randomUUID,
+  }).continuity;
+  const beliefs = reflection.beliefs.map((belief) => {
+    const found = earlier("beliefs").find((item) => item.summary === belief.summary && !isRetired(item));
+    return {
+      id: typeof found?.id === "string" ? found.id : randomUUID(),
       summary: belief.summary,
       disposition: belief.disposition,
       reason: `As it stood after the Channel on ${day}.`,
       citations,
-    })),
+      sources: [...new Map([...(Array.isArray(found?.sources) ? found.sources : []), ...checkSources(belief.sources ?? [], context.exchange).sources]
+        .map((source) => [JSON.stringify(source), source])).values()],
+      formedFrom: Array.isArray(found?.formedFrom) ? found.formedFrom : [],
+    };
+  });
+  const kept = new Set(beliefs.map((belief) => belief.id));
+  return continuityForSave({
+    ...merged,
+    // Retired beliefs stay as they are, and so do beliefs Consolidation formed: it owns their revision.
+    beliefs: [...earlier("beliefs").filter((belief) => isRetired(belief)
+      || (Array.isArray(belief.formedFrom) && belief.formedFrom.length > 0 && !kept.has(String(belief.id)))), ...beliefs],
     goals: reflection.goals.map((summary) => ({
       id: idFor("goals", (item) => item.summary === summary), summary, status: "active", reason: `Set in the Channel on ${day}.`, citations: [],
     })),
@@ -639,14 +703,6 @@ export function grownContinuity(
         otherMateId, summary: feeling.summary, reason: `As it stood after the Channel on ${day}.`, citations: [],
       }];
     }),
-    memories: reflection.memory === null ? memories : [...memories, {
-      id: randomUUID(),
-      organizationId: context.organizationId,
-      environmentId: context.environmentId,
-      title: reflection.memory.slice(0, 80),
-      recollection: [{ text: reflection.memory, label: "character_interpretation", citations }],
-      createdAt: context.at,
-    }],
   }, new Date(context.at));
 }
 

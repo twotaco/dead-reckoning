@@ -130,7 +130,14 @@ function harness(options: Readonly<{
       beliefs: [{ summary: "Something uses the east rail at night.", disposition: "suspected" }],
       goals: ["See the 02:14 frame"],
       feelings: [{ about: "Scullery", summary: "Her questions are tiresome but fair." }],
-      memory: "Deep Focus logged something large on the east rail. I am not imagining it.",
+      decision: {
+        reason: "It was the first time anything used the rail at night.",
+        sameAs: null,
+        keep: {
+          account: "Deep Focus logged something large on the east rail at 02:14.", take: "I am not imagining it.", importance: 4, about: ["Deck cam"],
+          sources: [{ kind: "sensed", ids: ["obs-motion"] }, { kind: "told_by_mate", ids: ["m6", "m7"] }],
+        },
+      },
     })),
   } satisfies ChannelModel;
   const stills = { read: vi.fn(async () => new Uint8Array([0xff, 0xd8])) };
@@ -428,8 +435,11 @@ describe("the Channel's work", () => {
     })]);
     expect(grown.relationships).toEqual([expect.objectContaining({ otherMateId: "scullery", summary: "Her questions are tiresome but fair." })]);
     expect(grown.memories).toEqual([expect.objectContaining({
-      recollection: [expect.objectContaining({ text: "Deep Focus logged something large on the east rail. I am not imagining it." })],
+      recollection: [expect.objectContaining({ text: "Deep Focus logged something large on the east rail at 02:14." }), expect.objectContaining({ text: "I am not imagining it." })],
+      importance: 4,
     })]);
+    // The decision is kept with its reason.
+    expect(grown.decisions).toEqual([expect.objectContaining({ exchangeThrough: 7, reason: "It was the first time anything used the rail at night." })]);
     expect(["deep-focus", "moulder"]).toContain(mateId);
   });
 
