@@ -28,6 +28,7 @@ import {
 import type { WorldService } from "./animates-world.js";
 import { UserWorldsError, type UserWorldsService } from "./user-worlds.js";
 import { AgentAccessError, type AgentAccessManagement } from "./agent-access.js";
+import type { AgentReviewManagement } from "./agent-review.js";
 import { ControllerError, MAX_STILL_BYTES, type ControllerService } from "./controllers.js";
 import type { GatewayService } from "./gateways.js";
 import { episodeDate } from "./episodes.js";
@@ -110,6 +111,8 @@ export type CreateApiOptions = Readonly<{
   mcp?: McpRouteOptions;
   /** Maker-facing Agent access management; needs `users` for the signed-in session. */
   agentAccess?: AgentAccessManagement;
+  /** Deciding what an agent proposed; Administrators only, through the signed-in session. */
+  agentReview?: AgentReviewManagement;
 }>;
 
 export function createApi(options: CreateApiOptions = {}): FastifyInstance {
@@ -198,7 +201,7 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
   if (options.mcp !== undefined) registerMcpRoute(api, options.mcp);
   if (options.users !== undefined) registerUserWorldRoutes(api, options.users, options.publicOrigin);
   if (options.users !== undefined && options.agentAccess !== undefined) {
-    registerAgentAccessRoutes(api, options.agentAccess, options.publicOrigin);
+    registerAgentAccessRoutes(api, options.agentAccess, options.publicOrigin, options.agentReview);
   }
   registerControllerRoutes(api, options);
   registerGatewayRoutes(api, options);
@@ -636,7 +639,12 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
  * and the only response that can hold a raw credential is the original
  * successful creation or rotation. No path, query or log line carries one.
  */
-function registerAgentAccessRoutes(api: FastifyInstance, agentAccess: AgentAccessManagement, publicOrigin: string | undefined): void {
+function registerAgentAccessRoutes(
+  api: FastifyInstance,
+  agentAccess: AgentAccessManagement,
+  publicOrigin: string | undefined,
+  agentReview: AgentReviewManagement | undefined,
+): void {
   const send = async (reply: FastifyReply, work: () => Promise<unknown>) => {
     reply.header("cache-control", "no-store");
     try {
@@ -675,6 +683,15 @@ function registerAgentAccessRoutes(api: FastifyInstance, agentAccess: AgentAcces
       bearerToken(request), request.params.environmentId, request.params.connectionId, request.body ?? {}, endpointOf(request))));
   api.post<{ Params: ConnectionParams }>(`${base}/:connectionId/revoke`, (request, reply) =>
     send(reply, () => agentAccess.revoke(bearerToken(request), request.params.environmentId, request.params.connectionId)));
+
+  if (agentReview === undefined) return;
+  // What agents proposed, for an Administrator to approve or decline. No agent credential reaches these.
+  api.get<{ Params: WorldParams }>("/api/worlds/:environmentId/review-requests", (request, reply) =>
+    send(reply, () => agentReview.list(bearerToken(request), request.params.environmentId)));
+  api.post<{ Params: WorldParams & { reviewRequestId: string }; Body: Record<string, unknown> }>(
+    "/api/worlds/:environmentId/review-requests/:reviewRequestId/decision",
+    (request, reply) => send(reply, () => agentReview.decide(
+      bearerToken(request), request.params.environmentId, request.params.reviewRequestId, request.body ?? {})));
 }
 
 function registerControllerRoutes(api: FastifyInstance, options: CreateApiOptions): void {

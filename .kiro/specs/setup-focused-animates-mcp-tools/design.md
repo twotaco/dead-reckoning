@@ -160,7 +160,7 @@ It validates by calling a shared pure function, `validateNewDevice`, that this s
 
 ### `draft_mate_onboarding`
 
-Arguments: `name`, `identitySummary`, `traits` (array), `deviceId` (optional), `replacesReviewRequestId` (optional). It runs `validateNewMate`, extracted the same way from `createMate`. If `deviceId` is given, the function checks inside the transaction that the device is in the World and that no Mate holds it. `validateMateOnboardingDraft` in the domain package currently expects `displayName` and `profile`, which do not match the web app's Mate fields. This story replaces its body with the real shape and its tests with ones that match, since nothing else calls it.
+Arguments: `name`, `identitySummary`, `traits` (array), `deviceId` (optional), `replacesReviewRequestId` (optional). It runs `validateNewMate`, extracted the same way from `createMate`. If `deviceId` is given, the function checks inside the transaction that the device is in the World and that no Mate holds it. `validateMateOnboardingDraft` in the domain package expected fields that do not match the web app's Mate fields and nothing called it, so it is deleted rather than kept as a second copy of the limits.
 
 ## Reviewing and applying
 
