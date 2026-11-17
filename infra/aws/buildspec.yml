@@ -1,0 +1,11 @@
+# The animates-deploy CodeBuild project (infra/aws/codebuild-setup.sh): runs
+# deploy.sh inside AWS on the code cloud-deploy.sh uploaded. IMAGE_TAG names its commit.
+version: 0.2
+phases:
+  install:
+    commands:
+      # deploy.sh pushes plain gzip layers with buildx options the default driver lacks.
+      - docker buildx create --use --name animates >/dev/null
+  build:
+    commands:
+      - bash infra/aws/deploy.sh
