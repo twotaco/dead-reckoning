@@ -72,7 +72,7 @@ Tasks 1 to 4 can ship before the Safe Return Home and Bounded Movement changes l
   - Add component tests for open, ended, and stopped loops.
   - _Requirements: 5.1, 7.3, 7.4_
 
-- [ ] 7. Add loop records to the Case_History
+- [x] 7. Add loop records to the Case_History
   - When an Investigation is open at loop start, add each sequence's proposal, result, and Look_Again to its Case_History.
   - _Requirements: 7.2_
 

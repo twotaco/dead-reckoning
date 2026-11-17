@@ -41,6 +41,8 @@ CREATE TABLE app.movement_loop (
   used integer NOT NULL DEFAULT 1 CHECK (used >= 0 AND used <= budget),
   -- The member's message that asked for the loop, when one did.
   loop_request_message_id uuid,
+  -- The Investigation that was open in the World when the loop started, if any; its Case_History gets each sequence.
+  investigation_id uuid REFERENCES app.investigation (id) ON DELETE SET NULL,
   approval text NOT NULL CHECK (approval IN ('loop_request', 'live_world', 'per_sequence')),
   CHECK ((ended_at IS NULL) = (end_reason IS NULL)),
   CHECK (end_reason IS NULL OR end_reason IN
@@ -80,6 +82,42 @@ COMMENT ON COLUMN app.action_record.move_intended_result IS
   'For a movement sequence: what the Mate hoped to see afterward, in its words.';
 
 CREATE INDEX action_record_movement_loop_idx ON app.action_record (movement_loop_id) WHERE movement_loop_id IS NOT NULL;
+
+-- Adds one entry to an open Investigation's Case_History: a decision, and the evidence it rests on.
+-- The Investigation and its checkpoint move to the next version together, as every checkpoint write
+-- does, so a step that read the old version is refused and starts again from this one.
+CREATE FUNCTION app.append_case_history(target_investigation_id uuid, entry jsonb, evidence_id uuid)
+RETURNS void
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog, app
+AS $$
+DECLARE
+  stamp text := to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
+BEGIN
+  IF app.current_principal_type() IS DISTINCT FROM 'background_agent' OR NOT app.operation_is('character_write') THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'only the character agent adds to a Case_History';
+  END IF;
+  UPDATE app.investigation SET
+    case_history = jsonb_set(jsonb_set(jsonb_set(case_history,
+      '{decisions}', coalesce(case_history->'decisions', '[]'::jsonb) || jsonb_build_array(entry)),
+      '{evidenceItemIds}', coalesce(case_history->'evidenceItemIds', '[]'::jsonb)
+        || CASE WHEN evidence_id IS NULL THEN '[]'::jsonb ELSE jsonb_build_array(evidence_id) END),
+      '{updatedAt}', to_jsonb(stamp)),
+    version = version + 1, updated_at = now()
+  WHERE id = target_investigation_id AND ended_at IS NULL
+    AND app.principal_has_environment_scope(organization_id, environment_id);
+  IF FOUND THEN
+    UPDATE app.processing_checkpoint SET
+      version = version + 1,
+      pending_work = CASE WHEN jsonb_typeof(pending_work) = 'object' AND pending_work ? 'expectedVersion'
+                          THEN jsonb_set(pending_work, '{expectedVersion}', to_jsonb(version + 1)) ELSE pending_work END,
+      updated_at = now()
+    WHERE investigation_id = target_investigation_id;
+  END IF;
+END;
+$$;
 
 -- A Mate proposes an action for its own Body. The 14 argument form adds, for a
 -- movement sequence, its grounds and intended result, and a way to end the loop
@@ -232,9 +270,12 @@ BEGIN
   IF moving THEN
     IF lp.id IS NULL THEN
       INSERT INTO app.movement_loop (organization_id, environment_id, provider_id, mate_id, budget, used,
-                                     loop_request_message_id, approval)
+                                     loop_request_message_id, investigation_id, approval)
       VALUES (body.organization_id, body.environment_id, body.id, proposing_mate_id, world_budget, 1,
               CASE WHEN asker IS NOT NULL THEN asked_in END,
+              (SELECT i.id FROM app.investigation AS i
+               WHERE i.organization_id = body.organization_id AND i.environment_id = body.environment_id AND i.ended_at IS NULL
+               ORDER BY i.started_at DESC LIMIT 1),
               CASE WHEN asker IS NOT NULL THEN 'loop_request' WHEN live THEN 'live_world' ELSE 'per_sequence' END)
       RETURNING * INTO lp;
     ELSE
@@ -264,6 +305,13 @@ BEGIN
           bounds_id, approved_json, approved_sha,
           lp.id, CASE WHEN moving THEN previous.id END, grounds, left(nullif(btrim(intended), ''), 400))
   RETURNING id INTO action_id;
+  IF moving AND lp.investigation_id IS NOT NULL THEN
+    PERFORM app.append_case_history(lp.investigation_id, jsonb_build_object(
+      'kind', 'movement_proposal', 'actionId', action_id, 'mateId', proposing_mate_id, 'sequence', lp.used,
+      'purpose', left(coalesce(nullif(btrim(reason), ''), 'Proposed in the Channel'), 500),
+      'grounds', coalesce(grounds, '[]'::jsonb), 'intendedResult', left(nullif(btrim(intended), ''), 400),
+      'at', now()), NULL);
+  END IF;
   RETURN action_id;
 END;
 $$;
@@ -376,9 +424,20 @@ BEGIN
   END IF;
   UPDATE app.action_record SET look_again_observation_id = target_observation_id, updated_at = now(), version = version + 1
   WHERE id = linked.id AND look_again_observation_id IS NULL;
+  IF FOUND THEN
+    -- The sequence's result and its Look_Again go into the Case_History of the Investigation the loop began in.
+    PERFORM app.append_case_history(l.investigation_id, jsonb_build_object(
+      'kind', 'movement_result', 'actionId', linked.id,
+      'terminalReason', linked.device_response->'sequenceExecutionResult'->>'terminalReason',
+      'summary', linked.device_response->>'summary', 'lookAgainObservationId', target_observation_id, 'at', now()),
+      target_observation_id)
+    FROM app.movement_loop AS l WHERE l.id = linked.movement_loop_id AND l.investigation_id IS NOT NULL;
+  END IF;
 END;
 $$;
 
+REVOKE ALL ON FUNCTION app.append_case_history(uuid, jsonb, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app.append_case_history(uuid, jsonb, uuid) TO dead_reckoning_runtime;
 REVOKE ALL ON FUNCTION app.move_budget(jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION app.propose_device_action(uuid, uuid, text, jsonb, text, uuid, uuid, uuid, uuid, text, text, jsonb, text, boolean) FROM PUBLIC;
 REVOKE ALL ON FUNCTION app.end_movement_loop(uuid, uuid, text) FROM PUBLIC;
@@ -393,6 +452,7 @@ GRANT EXECUTE ON FUNCTION app.record_look_again(uuid, uuid) TO dead_reckoning_ru
 -- Down Migration
 
 DROP FUNCTION app.record_look_again(uuid, uuid);
+DROP FUNCTION app.append_case_history(uuid, jsonb, uuid);
 DROP FUNCTION app.stop_movement_loop(uuid, uuid, uuid);
 DROP FUNCTION app.end_movement_loop(uuid, uuid, text);
 

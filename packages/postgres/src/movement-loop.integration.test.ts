@@ -23,6 +23,7 @@ const ids = Object.freeze({
   body: "7f000000-0000-4000-8000-000000000001",
   mate: "7f000000-0000-4000-8000-000000000002",
   memo: "7f000000-0000-4000-8000-000000000003",
+  investigation: "7f000000-0000-4000-8000-000000000004",
 });
 const MOVE = "local.action.bounded-movement-sequence";
 const KEY = "cd".repeat(32);
@@ -315,6 +316,52 @@ describeDatabase("PostgreSQL movement loops (Mates choose to move, group 2)", ()
     await reset();
   });
 
+  it("adds each sequence's proposal, result and Look_Again to the Case_History of the Investigation open when the loop began", async () => {
+    await reset();
+    await live();
+    const look = async () => (await pool.query<{ id: string }>(`
+      INSERT INTO app.observation (organization_id, environment_id, provider_id, provider_kind, source_identity, source_time_status,
+                                   observation_type, fact, idempotency_key)
+      VALUES ($1, $2, $3, 'installed_device', 'Loop test body', 'unavailable', 'local.telemetry.look-again', '{}'::jsonb, $4) RETURNING id
+    `, [seed.organization, seed.environment, ids.body, `${MARK} ${randomUUID()}`])).rows[0]!.id;
+    const initiating = await look();
+    await pool.query(`
+      INSERT INTO app.investigation (id, organization_id, environment_id, question, initiating_observation_id, case_history)
+      VALUES ($1, $2, $3, 'Where is the stool?', $4, $5::jsonb)
+    `, [ids.investigation, seed.organization, seed.environment, initiating, JSON.stringify({
+      schemaVersion: 1, id: randomUUID(), investigationId: ids.investigation, status: "open", initiatingObservationId: initiating,
+      participantMateIds: [ids.mate], evidenceItemIds: [initiating], decisions: [], memoryDecisions: [], continuityEffects: [],
+      preservedStateReasons: [], unresolvedQuestions: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+    })]);
+    await pool.query(`
+      INSERT INTO app.processing_checkpoint (investigation_id, organization_id, environment_id, version, current_step, pending_work)
+      VALUES ($1, $2, $3, 1, 'gather_evidence', '{"kind":"gather_evidence","effectId":"e1","expectedVersion":1}'::jsonb)
+    `, [ids.investigation, seed.organization, seed.environment]);
+    const first = await propose();
+    await run(first);
+    const lookAgain = await look();
+    await runner.run(asAgent, (repositories) => repositories.deviceActions.linkLookAgain(first, lookAgain));
+    const stored = (await pool.query(`
+      SELECT i.case_history, i.version, c.version AS checkpoint_version, c.pending_work->>'expectedVersion' AS expected
+      FROM app.investigation i JOIN app.processing_checkpoint c ON c.investigation_id = i.id WHERE i.id = $1`, [ids.investigation])).rows[0];
+    expect(stored.case_history.decisions).toEqual([
+      expect.objectContaining({ kind: "movement_proposal", actionId: first, sequence: 1, intendedResult: "See the stool.", grounds: [{ id: mateMessage, label: "the request" }] }),
+      expect.objectContaining({ kind: "movement_result", actionId: first, terminalReason: "complete", lookAgainObservationId: lookAgain }),
+    ]);
+    expect(stored.case_history.evidenceItemIds).toEqual([initiating, lookAgain]);
+    // The Investigation and its checkpoint moved on together, so a step that read the old version is refused.
+    expect([stored.version, stored.checkpoint_version, stored.expected]).toEqual([3, 3, "3"]);
+    // A loop that began with no Investigation open adds to none.
+    await reset();
+    await pool.query("UPDATE app.investigation SET status = 'incomplete', ended_at = now() WHERE id = $1", [ids.investigation]);
+    await pool.query("UPDATE app.processing_checkpoint SET outcome_state = 'incomplete', current_step = 'incomplete', pending_work = '[]'::jsonb WHERE investigation_id = $1", [ids.investigation]);
+    await live();
+    await run(await propose());
+    expect((await pool.query("SELECT jsonb_array_length(case_history->'decisions') AS n FROM app.investigation WHERE id = $1", [ids.investigation])).rows[0].n).toBe(2);
+    await pool.query("UPDATE app.action_record SET look_again_observation_id = NULL WHERE provider_id = $1", [ids.body]);
+    await reset();
+  });
+
   it("saves the World's Move_Budget with its other settings, keeps it when they are saved without one, and refuses one out of range", async () => {
     await reset();
     const save = (moveBudget?: number) => runner.run(asOwner("tenant_admin"), (repositories) => repositories.worldSetup.setDirector(seed.environment, {
@@ -419,9 +466,11 @@ describeDatabase("PostgreSQL movement loops (Mates choose to move, group 2)", ()
 async function cleanup(pool: Pool): Promise<void> {
   const devices = [[ids.body]];
   await pool.query("UPDATE app.action_record SET look_again_observation_id = NULL WHERE provider_id = ANY($1)", devices);
-  await pool.query("DELETE FROM app.observation WHERE idempotency_key LIKE $1", [`${MARK}%`]);
   await pool.query("DELETE FROM app.action_record WHERE provider_id = ANY($1)", devices);
   await pool.query("DELETE FROM app.movement_loop WHERE provider_id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.processing_checkpoint WHERE investigation_id = $1", [ids.investigation]);
+  await pool.query("DELETE FROM app.investigation WHERE id = $1", [ids.investigation]);
+  await pool.query("DELETE FROM app.observation WHERE idempotency_key LIKE $1", [`${MARK}%`]);
   await pool.query("DELETE FROM app.movement_validation WHERE provider_id = ANY($1)", devices);
   await pool.query("DELETE FROM app.movement_capability_configuration WHERE provider_id = ANY($1)", devices);
   await pool.query("DELETE FROM app.channel_message WHERE sender_mate_id = $1 OR body LIKE $2", [ids.mate, `${MARK}%`]);
