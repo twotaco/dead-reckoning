@@ -9,11 +9,12 @@
  * A source that does not match the declared shape is rejected whole.
  */
 
-/** One declared field: a primitive kind, a nested object, or an array of one element schema. */
+/** One declared field: a primitive kind, a string with a length limit, a nested object, or an array of one element schema. */
 export type FieldSchema =
   | "string"
   | "number"
   | "boolean"
+  | Readonly<{ text: number }>
   | Readonly<{ nullable: FieldSchema }>
   | Readonly<{ optional: FieldSchema }>
   | Readonly<{ array: FieldSchema; maxItems: number }>
@@ -57,6 +58,13 @@ function project(schema: FieldSchema, value: unknown, path: string, depth: numbe
       throw new ProjectionRejectedError(path);
     }
     if (schema === "number" && !Number.isFinite(value as number)) {
+      throw new ProjectionRejectedError(path);
+    }
+    return value;
+  }
+  if ("text" in schema) {
+    // A string no longer than the web app allows for that field; a longer one is rejected whole.
+    if (typeof value !== "string" || value.length > schema.text) {
       throw new ProjectionRejectedError(path);
     }
     return value;

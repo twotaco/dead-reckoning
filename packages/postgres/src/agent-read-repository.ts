@@ -37,6 +37,10 @@ export interface AgentReadRepository {
   health(observationsPerDevice: number): Promise<Readonly<{ devices: readonly Record<string, unknown>[]; gateways: readonly Record<string, unknown>[] }>>;
   /** Model usage per UTC day, actor and model, between two days inclusive. */
   spend(fromDay: string, toDay: string): Promise<readonly SpendRow[]>;
+  /** The World's setup as the database function returns it: raw, for the API to project. */
+  inspectWorld(): Promise<Readonly<Record<string, unknown>>>;
+  /** Registry models matching a search text, at most max (1 to 50), as the database function returns them. */
+  inspectRegistry(search: string | null, max: number): Promise<Readonly<Record<string, unknown>>>;
 }
 
 const nullableNumber = (value: unknown): number | null => (value === null || value === undefined ? null : Number(value));
@@ -61,6 +65,17 @@ export class PgAgentReadRepository implements AgentReadRepository {
       "SELECT app.agent_read_health($1) AS health", [observationsPerDevice]);
     const health = result.rows[0]?.health;
     return { devices: health?.devices ?? [], gateways: health?.gateways ?? [] };
+  }
+
+  async inspectWorld(): Promise<Readonly<Record<string, unknown>>> {
+    const result = await this.client.query<{ setup: Record<string, unknown> }>("SELECT app.agent_inspect_world() AS setup");
+    return result.rows[0]?.setup ?? {};
+  }
+
+  async inspectRegistry(search: string | null, max: number): Promise<Readonly<Record<string, unknown>>> {
+    const result = await this.client.query<{ registry: Record<string, unknown> }>(
+      "SELECT app.agent_inspect_registry($1, $2) AS registry", [search, max]);
+    return result.rows[0]?.registry ?? {};
   }
 
   async spend(fromDay: string, toDay: string): Promise<readonly SpendRow[]> {

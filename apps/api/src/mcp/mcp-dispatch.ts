@@ -46,6 +46,13 @@ import {
   type ReadToolResult,
 } from "./read-tools.js";
 import {
+  OFFERED_SETUP_TOOLS,
+  checkSetupToolArguments,
+  isOfferedSetupToolName,
+  type SetupToolArguments,
+  type SetupToolRequest,
+} from "./setup-tools.js";
+import {
   MCP_MAX_JSON_DEPTH,
   MCP_MAX_METHOD_NAME_LENGTH,
   MCP_MAX_TOOL_NAME_LENGTH,
@@ -102,6 +109,8 @@ export type McpDispatchOptions = Readonly<{
   access: McpAgentAccess;
   /** The read tools; absent means only the Access Manifest tool exists. */
   reads?: Readonly<{ run(request: ReadToolRequest): Promise<ReadToolResult> }>;
+  /** The setup tools; absent means no setup tool is listed or callable. */
+  setup?: Readonly<{ run(request: SetupToolRequest): Promise<ReadToolResult> }>;
   observer?: McpLifecycleObserver;
 }>;
 
@@ -228,6 +237,8 @@ type ValidMessage = Readonly<{
   message: Record<string, unknown>;
   /** Set for a call to a read tool: its checked arguments. */
   read?: ReadToolArguments;
+  /** Set for a call to a setup tool: its checked arguments. */
+  setup?: SetupToolArguments;
 }>;
 
 const REQUEST_METHODS = new Set(["initialize", "ping", "tools/list", "tools/call"]);
@@ -238,7 +249,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
-function validateMessage(body: unknown, readsOffered: boolean): ValidMessage | McpDispatchOutput {
+function validateMessage(body: unknown, readsOffered: boolean, setupOffered: boolean): ValidMessage | McpDispatchOutput {
   if (body === INVALID_JSON_BODY) return rpcFailure(400, null, -32700, "Parse error");
   // A batch, a primitive or a client-sent response is not one JSON-RPC message we accept.
   if (!isPlainRecord(body) || body.jsonrpc !== "2.0" || typeof body.method !== "string") {
@@ -267,6 +278,7 @@ function validateMessage(body: unknown, readsOffered: boolean): ValidMessage | M
     return rpcFailure(200, id, -32602, "Invalid params");
   }
   let read: ReadToolArguments | undefined;
+  let setup: SetupToolArguments | undefined;
   if (method === "tools/call") {
     const params = body.params;
     if (!isPlainRecord(params) || typeof params.name !== "string" || params.name.length > MCP_MAX_TOOL_NAME_LENGTH) {
@@ -277,6 +289,11 @@ function validateMessage(body: unknown, readsOffered: boolean): ValidMessage | M
       const checked = checkReadToolArguments(params.name, params.arguments);
       if (!checked.ok) return rpcFailure(200, id, -32602, `Invalid params: ${checked.problem}`);
       read = checked.value;
+    } else if (setupOffered && isOfferedSetupToolName(params.name)) {
+      if (params.arguments !== undefined && !isPlainRecord(params.arguments)) return rpcFailure(200, id, -32602, "Invalid params");
+      const checked = checkSetupToolArguments(params.name, params.arguments);
+      if (!checked.ok) return rpcFailure(200, id, -32602, `Invalid params: ${checked.problem}`);
+      setup = checked.value;
     } else if (
       params.name !== ACCESS_MANIFEST_TOOL_NAME
       || (params.arguments !== undefined
@@ -291,6 +308,7 @@ function validateMessage(body: unknown, readsOffered: boolean): ValidMessage | M
     id,
     message: body,
     ...(read === undefined ? {} : { read }),
+    ...(setup === undefined ? {} : { setup }),
   });
 }
 
@@ -327,7 +345,7 @@ class RequestDispatch implements McpRequestDispatch {
       return fromFixed(UNAUTHENTICATED_RESPONSE);
     }
 
-    const validated = validateMessage(input.body, options.reads !== undefined);
+    const validated = validateMessage(input.body, options.reads !== undefined, options.setup !== undefined);
     if (!("kind" in validated)) return validated;
 
     // The version header is required on every message except initialize, which
@@ -339,14 +357,13 @@ class RequestDispatch implements McpRequestDispatch {
       return plainFailure(400, "unsupported_protocol_version");
     }
 
-    if (validated.read !== undefined && options.reads !== undefined) {
+    if ((validated.read !== undefined && options.reads !== undefined) || (validated.setup !== undefined && options.setup !== undefined)) {
+      const common = { credential, ...(this.signal === undefined ? {} : { signal: this.signal }) };
       let read: ReadToolResult;
       try {
-        read = await options.reads.run({
-          credential,
-          args: validated.read,
-          ...(this.signal === undefined ? {} : { signal: this.signal }),
-        });
+        read = validated.read !== undefined
+          ? await options.reads!.run({ ...common, args: validated.read })
+          : await options.setup!.run({ ...common, args: validated.setup! });
       } catch {
         return MCP_SERVICE_UNAVAILABLE;
       }
@@ -424,7 +441,11 @@ class RequestDispatch implements McpRequestDispatch {
           serverInfo: SERVER_INFO,
         }));
         server.setRequestHandler(ListToolsRequestSchema, () => ({
-          tools: this.options.reads === undefined ? [ACCESS_MANIFEST_TOOL] : [ACCESS_MANIFEST_TOOL, ...READ_TOOLS],
+          tools: [
+            ACCESS_MANIFEST_TOOL,
+            ...(this.options.reads === undefined ? [] : READ_TOOLS),
+            ...(this.options.setup === undefined ? [] : OFFERED_SETUP_TOOLS),
+          ],
         }));
         server.setRequestHandler(CallToolRequestSchema, () => toolResult);
 
