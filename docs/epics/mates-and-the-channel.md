@@ -21,7 +21,7 @@ The foundation already has persisted profiles and turns, a shared Channel, Direc
 
 ## Stories
 
-- Complete Channel decisions and investigation openings — planned. Let evidence-sharing, cited challenges, bounded retries, and the Director’s choices open and advance honest cases. [6.8, 17.4]
+- [Complete Channel decisions and investigation openings](../../.kiro/specs/complete-channel-decisions-and-investigation-openings/) — in progress. Let evidence-sharing, cited challenges, bounded retries, and the Director’s choices open and advance honest cases. [6.8, 17.4]
 - [Mates choose to move](../../.kiro/specs/mates-choose-to-move/) — in progress. Let a Mate propose a bounded move during an investigation, either on its own or after the Director asks it to act, so the crew can coordinate a look, move, and look-again loop with Deep Focus through the Channel. [new]
 - [Grounded memory and continuity](../../.kiro/specs/grounded-memory-and-continuity/) — planned. Finalize each case with one Memory Decision per participating Mate and only evidence-supported changes to memories, beliefs, goals, or relationships. [8.3] Decided, from comparing the Mates with how current assistants keep long-term memory:
   - **Chosen by importance, not age.** Today a Mate keeps its last 30 memories and the 31st pushes the oldest out for good. Instead, each memory gets an importance when it is kept, and each turn a Mate is given the memories that matter most for what is happening now (relevance, importance and recency together) within the same budget. Nothing important falls off just because it is old.
