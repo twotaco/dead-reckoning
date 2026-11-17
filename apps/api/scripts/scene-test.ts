@@ -107,7 +107,7 @@ type Played = {
   /** Every model call the Channel made, from the same records production keeps. */
   usage: Usage[];
   rescues: ValidatorRescue[];
-  /** Belief citations naming an Observation the exchange reflected on did not contain. */
+  /** Belief citations naming a reading that never happened. */
   strayCitations: string[];
   /** What each Mate took away from each exchange, for the Judge. */
   reflections: { mate: string; reflection: Reflection }[];
@@ -155,8 +155,6 @@ async function play(file: string): Promise<Played> {
   const usage: Usage[] = [];
   const strayCitations: string[] = [];
   const reflections: { mate: string; reflection: Reflection }[] = [];
-  /** The Observations cited by the lines of the exchange the latest wrap-up folded in. */
-  let exchangeObservations = new Set<string>();
   const summaries: string[] = [];
   const proposals: string[] = [];
   const refused: string[] = [];
@@ -202,9 +200,6 @@ async function play(file: string): Promise<Played> {
         return at >= 0;
       },
       saveSummary: async (_env: string, next: { summary: string; throughSequence: number }) => {
-        const from = summary?.throughSequence ?? 0;
-        exchangeObservations = new Set(messages.filter((line) => line.sequence > from && line.sequence <= next.throughSequence)
-          .flatMap((line) => line.observationIds));
         summary = next;
         summaries.push(next.summary);
         return true;
@@ -213,11 +208,12 @@ async function play(file: string): Promise<Played> {
         const mate = mates.get(mateId)!;
         const beliefs = Array.isArray(continuity.beliefs)
           ? continuity.beliefs as { summary?: string; citations?: { factualRecordId?: string }[]; formedFrom?: unknown[]; retired?: unknown }[] : [];
-        // A belief Consolidation formed rests on earlier memories, so it may rightly cite earlier readings; a retired one is not held.
-        for (const belief of beliefs.filter((item) => item.retired === undefined && !(Array.isArray(item.formedFrom) && item.formedFrom.length > 0))) {
+        // A belief keeps what it rested on across exchanges, so it may rightly cite earlier readings: only a reading that never
+        // happened is stray. A retired belief is not held.
+        for (const belief of beliefs.filter((item) => item.retired === undefined)) {
           for (const citation of belief.citations ?? []) {
-            if (citation.factualRecordId !== undefined && !exchangeObservations.has(citation.factualRecordId)) {
-              strayCitations.push(`${mate.name}: "${belief.summary ?? ""}" cites ${citation.factualRecordId}, not in the exchange`);
+            if (citation.factualRecordId !== undefined && !observations.has(citation.factualRecordId)) {
+              strayCitations.push(`${mate.name}: "${belief.summary ?? ""}" cites ${citation.factualRecordId}, a reading that never happened`);
             }
           }
         }
@@ -481,7 +477,7 @@ function report(name: string, played: Played, checks: Checks, verdict: Verdict |
     `| Proposals | ${checks.proposals} |`,
     `| Asked again while one was waiting | ${checks.askedAgain} |`,
     `| Validator rescues | ${checks.rescues} |`,
-    `| Belief citations outside the exchange | ${checks.strayCitations} |`,
+    `| Belief citations of readings that never happened | ${checks.strayCitations} |`,
     `| Judge: invented in summary or reflections | ${verdict === null ? "–" : verdict.overall.invented.length} |`,
     "",
     ...(verdict === null ? [] : ["**Judge:** " + verdict.overall.notes, ""]),
@@ -515,13 +511,23 @@ function report(name: string, played: Played, checks: Checks, verdict: Verdict |
     "## Inner life at the end",
     "",
     ...played.mates.flatMap((mate) => {
-      const inner = mate.continuity as Record<string, { summary?: string; disposition?: string; recollection?: { text: string }[] }[] | undefined>;
+      type Entry = { summary?: string; disposition?: string; recollection?: { text: string }[]; importance?: number; retired?: { reason?: string } };
+      const inner = mate.continuity as Record<string, Entry[] | undefined>;
+      const active = (entries: Entry[] | undefined) => (entries ?? []).filter((entry) => entry.retired === undefined);
+      const retired = (entries: Entry[] | undefined) => (entries ?? []).filter((entry) => entry.retired !== undefined);
+      const reasons = (entries: Entry[]) => [...new Set(entries.map((entry) => entry.retired?.reason ?? "?"))].join(", ");
+      const goneMemories = retired(inner.memories);
+      const goneBeliefs = retired(inner.beliefs);
       return [
         `### ${mate.name}`,
-        ...(inner.beliefs ?? []).map((belief) => `- Believes (${belief.disposition}): ${belief.summary}`),
+        `Holds ${active(inner.beliefs).length} beliefs and ${active(inner.memories).length} memories; retired ${goneBeliefs.length} beliefs`
+          + `${goneBeliefs.length > 0 ? ` (${reasons(goneBeliefs)})` : ""} and ${goneMemories.length} memories${goneMemories.length > 0 ? ` (${reasons(goneMemories)})` : ""}.`,
+        "",
+        ...active(inner.beliefs).map((belief) => `- Believes (${belief.disposition}): ${belief.summary}`),
         ...(inner.goals ?? []).map((goal) => `- Wants: ${goal.summary}`),
         ...(inner.relationships ?? []).map((feeling) => `- Feels: ${feeling.summary}`),
-        ...(inner.memories ?? []).map((memory) => `- Remembers: ${memory.recollection?.[0]?.text ?? ""}`),
+        ...active(inner.memories).map((memory) => `- Remembers${memory.importance === undefined ? "" : ` (importance ${memory.importance})`}: ${memory.recollection?.[0]?.text ?? ""}`),
+        ...goneMemories.map((memory) => `- Retired (${memory.retired?.reason ?? "?"}): ${memory.recollection?.[0]?.text ?? ""}`),
         "",
       ];
     }),
