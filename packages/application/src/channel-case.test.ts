@@ -274,3 +274,73 @@ describe("the instructions and schemas for cases", () => {
     expect(mateSchema.properties!.propose!.properties!.addresses).toBeDefined();
   });
 });
+
+describe("the instructions make opening a case the expected move", () => {
+  const prompts = async () => {
+    const requests: { system: { text: string }[]; outputConfig: { textFormat: { structure: { jsonSchema: { schema: string } } } } }[] = [];
+    const client = { send: async (command: { input: (typeof requests)[number] }) => { requests.push(command.input); return { output: { message: { content: [{ text: "{}" }] } } }; } };
+    const model = new BedrockChannelModel({ region: "us-east-1", mateModelId: "m", directorModelId: "d", client: client as never });
+    await model.speak(input());
+    const empty = { world: { name: "", description: "" }, scenario: "", situation: "", crew: [], recent: [], actsOnItsOwn: true };
+    await model.next(empty);
+    await model.heartbeat(empty);
+    return requests;
+  };
+
+  it("tells a Mate to open a case for a question the crew disagrees about or a member wants settled, with grounds, and not for chatter", async () => {
+    const [mate] = await prompts();
+    const text = mate!.system[0]!.text;
+    expect(text).toContain("opening a case is the expected move");
+    expect(text).toContain("settle it between you");
+    expect(text).toContain("the ids you were given");
+    expect(text).toContain("Do not open one for greetings");
+    expect(text).not.toContain("ordinary talk is not a case. ");
+  });
+
+  it("tells the Director to open the case itself when a member asks the crew to settle or find out something", async () => {
+    const [, next, heartbeat] = await prompts();
+    expect(next!.system[0]!.text).toContain("when a member asks the crew to settle, find out, check or decide something");
+    expect(next!.system[0]!.text).toContain("the expected move for such a question");
+    expect(next!.system[0]!.text).toContain("the ids you were given");
+    expect(heartbeat!.system[0]!.text).toContain("open one (case.open)");
+  });
+
+  it("describes the case fields as something to use, not something to avoid", async () => {
+    const [mate, next] = await prompts();
+    type Schema = { properties: Record<string, { description?: string; properties?: Record<string, { description?: string }> }> };
+    const mateSchema = JSON.parse(mate!.outputConfig.textFormat.structure.jsonSchema.schema) as Schema;
+    const directorSchema = JSON.parse(next!.outputConfig.textFormat.structure.jsonSchema.schema) as Schema;
+    expect(mateSchema.properties.case!.description).toContain("Use this to open a case");
+    expect(mateSchema.properties.case!.properties!.open!.description).toContain("question the crew disagrees about or wants settled");
+    expect(directorSchema.properties.case!.description).toContain("when a member asks the crew to settle or find out something");
+  });
+});
+
+describe("a picture another character showed is described or cited, never shown again", () => {
+  const sensedNothing = (more: Partial<MateTurnInput> = {}) => input({
+    shown: { messageId: "l-deep", by: "Deep Focus", label: "speculation", note: "A large dark animal.", image: new Uint8Array([1]) }, ...more,
+  });
+
+  it("tells a Mate it may describe or cite a shown picture, and may set showImage only for its own sensed picture", async () => {
+    const requests: { system: { text: string }[]; outputConfig: { textFormat: { structure: { jsonSchema: { schema: string } } } } }[] = [];
+    const client = { send: async (command: { input: (typeof requests)[number] }) => { requests.push(command.input); return { output: { message: { content: [{ text: "{}" }] } } }; } };
+    await new BedrockChannelModel({ region: "us-east-1", mateModelId: "m", directorModelId: "d", client: client as never }).speak(sensedNothing());
+    const text = requests[0]!.system[0]!.text;
+    expect(text).toContain("You may describe it or cite it in your words, and that is not showing it");
+    expect(text).toContain("set showImage true only for a picture your own device took and gave you this turn (sensed), never for one another character showed");
+    const schema = JSON.parse(requests[0]!.outputConfig.textFormat.structure.jsonSchema.schema) as { properties: Record<string, { description?: string }> };
+    expect(schema.properties.showImage!.description).toContain("Never true for a picture another character showed");
+  });
+
+  it("counts one rescue for showImage on a picture it did not sense, and shows nothing", () => {
+    const { result, heard } = run(speak({ say: "That deer again.", showImage: true, picture: "A deer." }), sensedNothing());
+    expect(result).toMatchObject({ showImage: false, picture: null });
+    expect(heard).toEqual(["showed a picture it had not sensed"]);
+  });
+
+  it("counts nothing for describing or citing a shown picture without showing it", () => {
+    const { result, heard } = run(speak({ say: "Deep Focus's frame shows a deer, I think.", showImage: false, picture: "A deer." }), sensedNothing());
+    expect(result).toMatchObject({ showImage: false, picture: null, say: "Deep Focus's frame shows a deer, I think." });
+    expect(heard).toEqual([]);
+  });
+});

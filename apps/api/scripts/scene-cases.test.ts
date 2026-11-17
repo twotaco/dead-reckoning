@@ -1,7 +1,7 @@
 import type { ChannelMessageRecord } from "@dead-reckoning/postgres";
 import { describe, expect, it } from "vitest";
 
-import { sceneCases } from "./scene-cases.js";
+import { sceneCases, sceneFailures, type SceneChecks } from "./scene-cases.js";
 
 const message = (id: string, caseId: string | null, role: string | null = null): ChannelMessageRecord => ({
   id, sequence: 1, senderKind: "mate", senderMateId: "m1", senderLabel: "Moulder", addresseeMateIds: [], wakeReason: "none", body: id,
@@ -47,5 +47,35 @@ describe("the scene runner's in-memory case", () => {
   it("refuses to write to a case that is not open", async () => {
     const world = sceneCases([], () => "2026-11-17T00:00:00.000Z");
     await expect(world.repository.appendCaseEntry("case-9", { kind: "x" }, null)).rejects.toThrow("No open Investigation");
+  });
+});
+
+describe("the scene's own checks", () => {
+  const checks: SceneChecks = {
+    mustOpenCase: true,
+    mustMention: [{ fromStep: "Second frame", anyOf: ["chair cover", "canvas"], what: "The settling frame" }],
+  };
+  const steps = (lines: string[][]) => ["First report", "Ask", "Second frame", "Answer"].map((title, index) => ({ title, mateLines: lines[index] ?? [] }));
+
+  it("passes when a case opened and a Mate mentions the frame at or after its step", () => {
+    expect(sceneFailures(checks, { casesOpened: 1, steps: steps([[], [], ["It was only the Chair Cover."], []]) })).toEqual([]);
+    expect(sceneFailures(checks, { casesOpened: 2, steps: steps([[], [], [], ["Canvas, lifting in the wind."]]) })).toEqual([]);
+  });
+
+  it("fails when no case opened", () => {
+    expect(sceneFailures(checks, { casesOpened: 0, steps: steps([[], [], ["the chair cover"], []]) }))
+      .toEqual(["No case opened, though the scene asks the crew to settle a question."]);
+  });
+
+  it("fails when the settling frame is never mentioned, and ignores a mention that came before it", () => {
+    const failures = sceneFailures(checks, { casesOpened: 1, steps: steps([["A chair cover? No, a shape."], [], [], ["Unidentified."]]) });
+    expect(failures).toEqual([expect.stringContaining("The settling frame was never mentioned by a Mate from \"Second frame\" on")]);
+  });
+
+  it("fails both at once, says when a check names a missing step, and passes a scene with no checks", () => {
+    expect(sceneFailures(checks, { casesOpened: 0, steps: steps([]) })).toHaveLength(2);
+    expect(sceneFailures({ mustMention: [{ fromStep: "Nowhere", anyOf: ["x"], what: "x" }] }, { casesOpened: 0, steps: steps([]) })[0]).toContain("does not exist");
+    expect(sceneFailures(undefined, { casesOpened: 0, steps: steps([]) })).toEqual([]);
+    expect(sceneFailures({}, { casesOpened: 0, steps: steps([]) })).toEqual([]);
   });
 });

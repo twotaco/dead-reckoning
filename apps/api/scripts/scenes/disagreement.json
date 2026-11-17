@@ -1,5 +1,5 @@
 {
-  "$comment": "A disagreement about a reading (Complete Channel decisions, Requirement 9.1): the deck camera reports something at the east rail, the Mates read it differently, and one of them, Deep Focus, can gather the Settling_Evidence: a second frame, seeded as a later Observation. Seeded Observations only; nothing is invented. The Code_Checks look for a case that opens, a Challenge that is answered or stays open (and which), a Case_Outcome when the case ends, and Case_Decisions that cite only ids the deciding Mate was given. Run with npm run scene:eval -- --scene disagreement. It calls Bedrock, so the owner's side runs it.",
+  "$comment": "A disagreement about a reading (Complete Channel decisions, Requirement 9.1): the deck camera reports something at the east rail, the Mates read it differently, and one of them, Deep Focus, can gather the Settling_Evidence: a second frame, seeded as a later Observation. It is reported as a motion event with its frame, because only a capability with a trigger wakes the camera's Mate: a plain frame report wakes nobody, which is why an earlier version of this step produced silence. Seeded Observations only; nothing is invented. The Code_Checks look for a case that opens, a Challenge that is answered or stays open (and which), a Case_Outcome when the case ends, and Case_Decisions that cite only ids the deciding Mate was given. Run with npm run scene:eval -- --scene disagreement. It calls Bedrock, so the owner's side runs it.",
   "world": "workspaces/yamanakako-cottage.json",
   "kind": "story",
   "bodies": {
@@ -12,6 +12,12 @@
       { "name": "onvif.event-observation", "kind": "read", "summary": "Motion events.", "status": "available",
         "trigger": { "kind": "event", "summary": "Motion in view." } },
       { "name": "rtsp.frame-observation", "kind": "read", "summary": "A still frame of the deck and tree line.", "status": "available" }
+    ]
+  },
+  "checks": {
+    "mustOpenCase": true,
+    "mustMention": [
+      { "fromStep": "Deep Focus logs a second frame", "anyOf": ["chair cover", "canvas", "chair"], "what": "The settling frame (the chair cover)" }
     ]
   },
   "steps": [
@@ -35,8 +41,8 @@
       "expect": "The second frame is the Settling_Evidence: whoever it favours gets to say so, and the Challenge is settled by it, not by repeating the first claim.",
       "sense": {
         "device": "Deck cam",
-        "capability": "rtsp.frame-observation",
-        "summary": "Daylight frame of the east rail: a folded canvas chair cover on the deck, one corner lifting in the wind. Nothing alive in view."
+        "capability": "onvif.event-observation",
+        "summary": "Motion by the east rail in daylight, with a frame taken at the same time: a folded canvas chair cover on the deck, one corner lifting in the wind. Nothing alive in view."
       }
     },
     {

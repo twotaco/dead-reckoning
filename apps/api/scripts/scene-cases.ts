@@ -93,3 +93,34 @@ export function sceneCases(messages: readonly ChannelMessageRecord[], now: () =>
   };
   return { repository, cases };
 }
+
+/**
+ * What a scene says must happen, so a run that does not do it fails instead of passing silently. A scene that asks
+ * the crew to settle something must open a case; a scene that feeds in the evidence that settles it must see the
+ * evidence in what the Mates say afterwards.
+ */
+export type SceneChecks = {
+  /** At least one Channel_Case must open. */
+  mustOpenCase?: boolean;
+  /** From the step with this title on, some Mate line must mention one of these words (any case). */
+  mustMention?: { fromStep: string; anyOf: string[]; what: string }[];
+};
+
+/** The failures of a played scene, in plain words; none means it did what it said it would. */
+export function sceneFailures(
+  checks: SceneChecks | undefined,
+  played: Readonly<{ casesOpened: number; steps: readonly Readonly<{ title: string; mateLines: readonly string[] }>[] }>,
+): string[] {
+  if (checks === undefined) return [];
+  const failures: string[] = [];
+  if (checks.mustOpenCase === true && played.casesOpened === 0) failures.push("No case opened, though the scene asks the crew to settle a question.");
+  for (const wanted of checks.mustMention ?? []) {
+    const from = played.steps.findIndex((step) => step.title === wanted.fromStep);
+    if (from < 0) { failures.push(`The scene check names a step that does not exist: "${wanted.fromStep}".`); continue; }
+    const said = played.steps.slice(from).flatMap((step) => step.mateLines).map((line) => line.toLowerCase());
+    if (!said.some((line) => wanted.anyOf.some((word) => line.includes(word.toLowerCase())))) {
+      failures.push(`${wanted.what} was never mentioned by a Mate from "${wanted.fromStep}" on (looked for ${wanted.anyOf.map((word) => `"${word}"`).join(", ")}).`);
+    }
+  }
+  return failures;
+}

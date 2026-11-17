@@ -42,7 +42,7 @@ import { DeviceActionError } from "@dead-reckoning/postgres";
 import { ROOMBA_960_BOUNDED_MOVEMENT_POLICY, resolveMovementSettings } from "@dead-reckoning/domain";
 
 import { channelWorkHandlers, postMemberMessage, worldClock } from "../src/channel-work.js";
-import { sceneCases, type SceneCase } from "./scene-cases.js";
+import { sceneCases, sceneFailures, type SceneCase, type SceneChecks } from "./scene-cases.js";
 
 const SCENES = "apps/api/scripts/scenes";
 const REGION = process.env.AWS_REGION ?? "us-east-1";
@@ -68,6 +68,8 @@ type Step = { title: string; at: string; quiet?: boolean; say?: string; heartbea
     /** More of the report's facts. A Look_Again names how its sequence ended and what the Body measured. */
     fact?: { terminalReason?: string; measured?: { distance: { value: number; unit: string }; turn: { value: number; unit: string } } } } };
 type Scene = { world: string | WorldConfig; kind: "story" | "watch"; bodies: Record<string, ChannelCapability[]>; steps: Step[];
+  /** What must happen for the scene to pass; a run that does not do it fails. */
+  checks?: SceneChecks;
   /** What a Mate holds before the first step, by name: memories as a live Mate stored them, oldest first. */
   continuity?: Record<string, { memories: string[] }> };
 
@@ -424,7 +426,9 @@ type Checks = { turns: number[]; tooLong: string[]; notQuiet: string[]; repeats:
   budgetRefusals: number;
   /** Look_Agains after which the Moving_Mate said nothing: it ignored what it was shown. */
   ignoredLooks: string[];
-  cases: CaseChecks };
+  cases: CaseChecks;
+  /** What the scene's own checks say failed: no case opened, evidence never mentioned. Any failure fails the run. */
+  failures: string[] };
 
 /** What the Channel_Cases of a scene did: opened, what became of each Challenge, how each ended, and whether each decision stayed within what its Mate was given. */
 type CaseChecks = {
@@ -497,6 +501,10 @@ function check(played: Played): Checks {
   return { turns, tooLong, notQuiet, repeats, unseenTimes, proposals: played.proposals.length, askedAgain: played.refused.length,
     groundlessMoves: played.rescues.filter((rescue) => rescue.call === "mate_turn" && rescue.what.includes("citing nothing it was given")).length,
     budgetRefusals: played.budgetRefused, ignoredLooks, cases: checkCases(played),
+    failures: sceneFailures(played.scene.checks, {
+      casesOpened: played.cases.length,
+      steps: played.scene.steps.map((step, index) => ({ title: step.title, mateLines: stepLines(played, index).filter((line) => line.senderKind === "mate").map((line) => line.body) })),
+    }),
     rescues: played.rescues.length, strayCitations: played.strayCitations.length,
     freshness: freshness(said.map((line) => ({ speaker: line.senderLabel, text: line.body }))) };
 }
@@ -606,6 +614,7 @@ function report(name: string, played: Played, checks: Checks, verdict: Verdict |
     `| Moves refused for the Move_Budget | ${checks.budgetRefusals} |`,
     `| Look_Agains the Moving_Mate ignored | ${checks.ignoredLooks.length === 0 ? "none" : checks.ignoredLooks.join("; ")} |`,
     `| Asked again while one was waiting | ${checks.askedAgain} |`,
+    `| Scene checks | ${checks.failures.length === 0 ? "pass" : `**FAIL**: ${checks.failures.join(" ")}`} |`,
     `| Cases opened | ${checks.cases.opened} |`,
     `| Challenges: answered or still open | ${checks.cases.challenges.length === 0 ? "none" : checks.cases.challenges.join("; ")} |`,
     `| Cases ended (Case_Outcome) | ${checks.cases.ended.length === 0 ? "none" : checks.cases.ended.join("; ")}${checks.cases.stillOpen > 0 ? `; ${checks.cases.stillOpen} still open` : ""} |`,
@@ -726,7 +735,9 @@ for (const file of sceneFiles) {
     const scores = results.flatMap((result) => result.checks.freshness.filter((item) => item.speaker === speaker).map((item) => item.score * 100));
     return `${speaker} ${(scores.reduce((sum, value) => sum + value, 0) / Math.max(1, scores.length)).toFixed(0)}%`;
   }).join(", ");
-  rows.push(`${name}${runs > 1 ? ` over ${runs} runs` : ""}: ${scores}; over-long steps ${total((checks) => checks.tooLong.length)}, `
+  const failed = results.flatMap((result) => result.checks.failures);
+  if (failed.length > 0) process.exitCode = 1;
+  rows.push(`${name}${runs > 1 ? ` over ${runs} runs` : ""}: ${failed.length === 0 ? "" : `FAIL (${[...new Set(failed)].join(" ")}) `}${scores}; over-long steps ${total((checks) => checks.tooLong.length)}, `
     + `quiet steps that spoke ${total((checks) => checks.notQuiet.length)}, repeats ${total((checks) => checks.repeats.length)}, `
     + `freshness ${fresh || "–"}, unseen times ${total((checks) => checks.unseenTimes.length)}, proposals ${total((checks) => checks.proposals)}, `
     + `asked again ${total((checks) => checks.askedAgain)}, cases opened ${total((checks) => checks.cases.opened)}, `
