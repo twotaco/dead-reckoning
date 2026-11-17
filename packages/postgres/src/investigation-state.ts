@@ -36,7 +36,8 @@ export type CaseHistoryState = Readonly<{
   id: string;
   investigationId: string;
   status: "open" | "completed" | "incomplete";
-  initiatingObservationId: string;
+  /** Null for a Channel_Case that did not start from a physical Observation. */
+  initiatingObservationId: string | null;
   participantMateIds: readonly string[];
   evidenceItemIds: readonly string[];
   decisions: readonly unknown[];
@@ -46,6 +47,11 @@ export type CaseHistoryState = Readonly<{
   unresolvedQuestions: readonly string[];
   createdAt: string;
   updatedAt: string;
+  /** How a Channel_Case ended, kept apart from the status because concluded and unresolved both end completed. */
+  outcome?: "concluded" | "unresolved" | "incomplete";
+  outcomeReason?: string;
+  /** Each participating Mate's position as the case ended. */
+  positions?: readonly unknown[];
   completion?: Readonly<{
     kind: "completed" | "incomplete";
     reason: string;
@@ -61,7 +67,8 @@ export type InvestigationCheckpointRecord = Readonly<{
   version: number;
   status: InvestigationStatus;
   question: string;
-  initiatingObservationId: string;
+  /** Null for a Channel_Case that did not start from a physical Observation. */
+  initiatingObservationId: string | null;
   payload: unknown;
   caseHistory: CaseHistoryState;
   pendingWork: PendingCheckpointWork | null;

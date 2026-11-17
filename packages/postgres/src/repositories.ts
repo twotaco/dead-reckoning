@@ -37,6 +37,8 @@ import { PgAgentReadRepository, type AgentReadRepository } from "./agent-read-re
 
 import { ObservationIngestError } from "./observation-ingest.js";
 import {
+  assertBoundedReason,
+  assertUuid,
   InvestigationCheckpointError,
   planInvestigationTransition,
   type CaseHistoryState,
@@ -201,8 +203,73 @@ export type PendingInvestigationRecord = Readonly<{
   checkpointVersion: number;
 }>;
 
+/** What opens a Channel_Case: a question, who is in it, and what it started from, if anything. */
+export type OpenFromChannelInput = Readonly<{
+  investigationId: string;
+  caseHistoryId: string;
+  environmentId: string;
+  question: string;
+  participantMateIds: readonly string[];
+  /** The Observation from the opening Mate's own Body that woke it, if any; kept only if no case started from it already. */
+  initiatingObservationId: string | null;
+  /** The id of the Closed_Case this one reopens, if any. */
+  reopens: string | null;
+  openedBy: Readonly<{ kind: "mate"; mateId: string } | { kind: "director" }>;
+  now: string;
+}>;
+
+/** A Channel_Message linked to a Channel_Case. */
+export type LinkedCaseMessage = Readonly<{
+  id: string;
+  senderKind: "mate" | "member" | "director" | "card";
+  senderMateId: string | null;
+  senderLabel: string;
+  body: string;
+  observationIds: readonly string[];
+  createdAt: string;
+  /** Its role in the case, from its structured detail. */
+  role: string | null;
+}>;
+
+/** The World's open Channel_Case with the messages linked to it, oldest first. */
+export type OpenChannelCase = InvestigationCheckpointRecord & Readonly<{ linked: readonly LinkedCaseMessage[] }>;
+
+/** A Channel_Case that has ended. */
+export type ClosedChannelCase = Readonly<{
+  investigationId: string;
+  question: string;
+  outcome: "concluded" | "unresolved" | "incomplete";
+  reason: string;
+  stillUnknown: readonly string[];
+  endedAt: string;
+  /** Observations it cited and messages linked to it. */
+  recordIds: readonly string[];
+}>;
+
+export type CaseOutcomeRecord = Readonly<{
+  outcome: "concluded" | "unresolved" | "incomplete";
+  reason: string;
+  stillUnknown: readonly string[];
+  positions: readonly unknown[];
+  memoryDecisions: readonly unknown[];
+}>;
+
+export type CaseRetry = Readonly<{ step: string; attempts: number; lastError: string; at: string }>;
+
 export interface InvestigationRepository {
   startFromObservation(input: StartInvestigationInput): Promise<StartInvestigationResult>;
+  /** Opens the World's Channel_Case, or returns the one already open (at most one is open per World). */
+  openFromChannel(input: OpenFromChannelInput): Promise<StartInvestigationResult>;
+  /** Adds one entry to an open Investigation's Case_History, and the Observation it rests on if one is given. */
+  appendCaseEntry(investigationId: string, entry: Readonly<Record<string, unknown>>, evidenceId: string | null): Promise<void>;
+  /** Records how an open Channel_Case ended, before it moves to its end status. */
+  setCaseOutcome(investigationId: string, outcome: CaseOutcomeRecord): Promise<void>;
+  /** Writes a failed attempt into the checkpoint's retry state. Changes nothing else, not even the version. */
+  recordRetry(investigationId: string, retry: CaseRetry): Promise<void>;
+  /** The World's open Channel_Case, or null. */
+  openChannelCase(environmentId: string): Promise<OpenChannelCase | null>;
+  /** Channel_Cases that ended at or after `since`, newest first. */
+  closedChannelCases(environmentId: string, since: string, limit: number): Promise<readonly ClosedChannelCase[]>;
   findById(investigationId: string): Promise<InvestigationCheckpointRecord | null>;
   listPending(): Promise<readonly PendingInvestigationRecord[]>;
   advance(input: AdvanceInvestigationInput): Promise<InvestigationCheckpointRecord>;
@@ -365,7 +432,7 @@ type InvestigationRow = QueryResultRow & {
   environment_id: string;
   status: InvestigationStatus;
   question: string;
-  initiating_observation_id: string;
+  initiating_observation_id: string | null;
   version: number;
   payload: unknown;
   case_history: unknown;
@@ -491,7 +558,7 @@ function mapCaseHistory(value: unknown): CaseHistoryState {
     || typeof history.id !== "string"
     || typeof history.investigationId !== "string"
     || (history.status !== "open" && history.status !== "completed" && history.status !== "incomplete")
-    || typeof history.initiatingObservationId !== "string"
+    || (history.initiatingObservationId !== null && typeof history.initiatingObservationId !== "string")
     || !Array.isArray(history.participantMateIds)
     || !Array.isArray(history.evidenceItemIds)
     || !Array.isArray(history.decisions)
@@ -565,6 +632,12 @@ function equivalentObservation(
     && canonicalJson(existing.fact) === canonicalJson(envelope.fact)
     && canonicalJson(existing.mediaIds) === canonicalJson(envelope.mediaIds)
     && existing.idempotencyKey === envelope.idempotencyKey;
+}
+
+function uuids(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map(String);
+  if (typeof value === "string" && value.startsWith("{")) return value.slice(1, -1).split(",").filter(Boolean);
+  return [];
 }
 
 function stringArray(value: unknown, field: string): readonly string[] {
@@ -1312,6 +1385,224 @@ class PgInvestigationRepository implements InvestigationRepository {
     return Object.freeze({ disposition: "existing" as const, investigation: existing });
   }
 
+  async openFromChannel(input: OpenFromChannelInput): Promise<StartInvestigationResult> {
+    this.assertAgent("investigation_advance", "Opening a case from the Channel requires an authorized Background Agent");
+    this.assertWorld(input.environmentId);
+    assertBoundedReason(input.question, "question");
+    const participants = [...new Set(input.participantMateIds)];
+    if (participants.length > 0) {
+      const found = await this.client.query<{ id: string }>(`
+        SELECT id FROM app.mate WHERE organization_id = $1 AND environment_id = $2 AND id = ANY($3::uuid[])
+      `, [this.context.organizationId, input.environmentId, participants]);
+      if (found.rows.length !== participants.length) {
+        throw new InvestigationCheckpointError("participants_not_found", "Every participant must be a Mate in this World");
+      }
+    }
+    // An Observation that already started a case cannot start a second one: this case cites it instead.
+    let initiating: string | null = null;
+    if (input.initiatingObservationId !== null) {
+      const taken = await this.client.query<{ taken: boolean; seen: boolean }>(`
+        SELECT EXISTS (SELECT 1 FROM app.investigation WHERE organization_id = $1 AND environment_id = $2 AND initiating_observation_id = $3) AS taken,
+               EXISTS (SELECT 1 FROM app.observation WHERE organization_id = $1 AND environment_id = $2 AND id = $3) AS seen
+      `, [this.context.organizationId, input.environmentId, input.initiatingObservationId]);
+      if (taken.rows[0]?.seen !== true) {
+        throw new InvestigationCheckpointError("observation_not_qualifying", "The initiating Observation is not in this World");
+      }
+      if (taken.rows[0]?.taken !== true) initiating = input.initiatingObservationId;
+    }
+    const cited = input.initiatingObservationId === null ? [] : [input.initiatingObservationId];
+    const participantMateIds = Object.freeze([...participants]);
+    const payload = Object.freeze({
+      schemaVersion: 1,
+      origin: "channel",
+      openedBy: input.openedBy,
+      participantMateIds,
+      evidenceItemIds: Object.freeze([...cited]),
+      interpretations: Object.freeze([]),
+      decisions: Object.freeze([]),
+      memoryDecisions: Object.freeze([]),
+      continuityEffects: Object.freeze([]),
+      preservedStateReasons: Object.freeze([]),
+      caseHistoryId: input.caseHistoryId,
+      ...(input.reopens === null ? {} : { reopens: input.reopens }),
+    });
+    const caseHistory: CaseHistoryState = Object.freeze({
+      schemaVersion: 1,
+      id: input.caseHistoryId,
+      investigationId: input.investigationId,
+      status: "open",
+      initiatingObservationId: initiating,
+      participantMateIds,
+      evidenceItemIds: Object.freeze([...cited]),
+      decisions: Object.freeze([]),
+      memoryDecisions: Object.freeze([]),
+      continuityEffects: Object.freeze([]),
+      preservedStateReasons: Object.freeze([]),
+      unresolvedQuestions: Object.freeze([]),
+      createdAt: input.now,
+      updatedAt: input.now,
+    });
+    // The case starts at the decision step and stays there: the gateway's interpretation steps are not for it.
+    const pendingWork: PendingCheckpointWork = Object.freeze({
+      kind: "make_decision",
+      effectId: `investigation:${input.investigationId}:make_decision`,
+      expectedVersion: 1,
+    });
+    const inserted = await this.client.query<{ id: string }>(`
+      INSERT INTO app.investigation (
+        id, organization_id, environment_id, status, question, initiating_observation_id,
+        version, payload, case_history, started_at, updated_at
+      ) VALUES ($1, $2, $3, 'deciding', $4, $5, 1, $6::jsonb, $7::jsonb, $8::timestamptz, $8::timestamptz)
+      ON CONFLICT (organization_id, environment_id) WHERE ended_at IS NULL AND payload->>'origin' = 'channel'
+      DO NOTHING
+      RETURNING id
+    `, [
+      input.investigationId, this.context.organizationId, input.environmentId, input.question.trim(),
+      initiating, JSON.stringify(payload), JSON.stringify(caseHistory), input.now,
+    ]);
+    if (inserted.rows[0] !== undefined) {
+      await this.client.query(`
+        INSERT INTO app.processing_checkpoint (
+          investigation_id, organization_id, environment_id, version, current_step, pending_work,
+          completed_effect_ids, retry_state, outcome_state, created_at, updated_at
+        ) VALUES ($1, $2, $3, 1, 'make_decision', $4::jsonb, '[]'::jsonb, '{}'::jsonb, NULL, $5::timestamptz, $5::timestamptz)
+      `, [input.investigationId, this.context.organizationId, input.environmentId, JSON.stringify(pendingWork), input.now]);
+      const created = await this.findById(input.investigationId);
+      if (created === null) {
+        throw new InvestigationCheckpointError("persistence_conflict", "Committed Channel_Case could not be reloaded");
+      }
+      return Object.freeze({ disposition: "created" as const, investigation: created });
+    }
+    const existing = await this.openChannelCase(input.environmentId);
+    if (existing === null) {
+      throw new InvestigationCheckpointError("persistence_conflict", "Concurrent Channel_Case creation could not be resolved");
+    }
+    return Object.freeze({ disposition: "existing" as const, investigation: existing });
+  }
+
+  async appendCaseEntry(investigationId: string, entry: Readonly<Record<string, unknown>>, evidenceId: string | null): Promise<void> {
+    this.assertAgent("character_write", "Adding to a Case_History requires the World's character agent");
+    assertUuid(investigationId, "investigationId");
+    if (evidenceId !== null) assertUuid(evidenceId, "evidenceId");
+    const open = await this.client.query<{ id: string }>(`
+      SELECT id FROM app.investigation
+      WHERE organization_id = $1 AND environment_id = ANY($2::uuid[]) AND id = $3 AND ended_at IS NULL
+    `, [this.context.organizationId, [...this.context.environmentIds], investigationId]);
+    if (open.rows[0] === undefined) {
+      throw new InvestigationCheckpointError("investigation_not_found", "No open Investigation in the authorized scope");
+    }
+    await this.client.query("SELECT app.append_case_history($1::uuid, $2::jsonb, $3::uuid)", [investigationId, JSON.stringify(entry), evidenceId]);
+  }
+
+  async setCaseOutcome(investigationId: string, outcome: CaseOutcomeRecord): Promise<void> {
+    this.assertAgent("character_write", "Recording how a case ended requires the World's character agent");
+    assertUuid(investigationId, "investigationId");
+    assertBoundedReason(outcome.reason, "reason");
+    const result = await this.client.query<{ done: boolean }>(
+      "SELECT app.set_case_outcome($1::uuid, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb) AS done",
+      [investigationId, outcome.outcome, outcome.reason, JSON.stringify(outcome.stillUnknown), JSON.stringify(outcome.positions),
+        JSON.stringify(outcome.memoryDecisions)],
+    );
+    if (result.rows[0]?.done !== true) {
+      throw new InvestigationCheckpointError("investigation_not_found", "No open Channel_Case in the authorized scope");
+    }
+  }
+
+  async recordRetry(investigationId: string, retry: CaseRetry): Promise<void> {
+    this.assertAgent("investigation_advance", "Recording a retry requires an authorized Background Agent");
+    assertUuid(investigationId, "investigationId");
+    // Not the version and not the time: a retry note must never make a concurrent advance fail.
+    await this.client.query(`
+      UPDATE app.processing_checkpoint SET retry_state = $4::jsonb
+      WHERE organization_id = $1 AND environment_id = ANY($2::uuid[]) AND investigation_id = $3
+        AND outcome_state IS DISTINCT FROM 'completed' AND outcome_state IS DISTINCT FROM 'incomplete'
+    `, [this.context.organizationId, [...this.context.environmentIds], investigationId,
+      JSON.stringify({ step: retry.step.slice(0, 80), attempts: retry.attempts, lastError: retry.lastError.slice(0, 500), at: retry.at })]);
+  }
+
+  async openChannelCase(environmentId: string): Promise<OpenChannelCase | null> {
+    this.assertWorld(environmentId);
+    const result = await this.client.query<InvestigationWithCheckpointRow>(`
+      SELECT ${investigationCheckpointColumns}
+      FROM app.investigation AS investigation
+      JOIN app.processing_checkpoint AS checkpoint
+        ON checkpoint.organization_id = investigation.organization_id
+       AND checkpoint.environment_id = investigation.environment_id
+       AND checkpoint.investigation_id = investigation.id
+      WHERE investigation.organization_id = $1 AND investigation.environment_id = $2
+        AND investigation.ended_at IS NULL AND investigation.payload->>'origin' = 'channel'
+    `, [this.context.organizationId, environmentId]);
+    const row = result.rows[0];
+    if (row === undefined) return null;
+    const linked = await this.client.query<QueryResultRow>(`
+      SELECT id, sender_kind, sender_mate_id, sender_label, body, observation_ids, created_at, request->'case'->>'role' AS role
+      FROM app.channel_message
+      WHERE organization_id = $1 AND environment_id = $2 AND investigation_id = $3
+      ORDER BY sequence LIMIT 300
+    `, [this.context.organizationId, environmentId, row.id]);
+    return Object.freeze({
+      ...mapInvestigation(row),
+      linked: Object.freeze(linked.rows.map((message): LinkedCaseMessage => Object.freeze({
+        id: String(message.id),
+        senderKind: message.sender_kind as LinkedCaseMessage["senderKind"],
+        senderMateId: message.sender_mate_id === null ? null : String(message.sender_mate_id),
+        senderLabel: String(message.sender_label),
+        body: String(message.body),
+        observationIds: Object.freeze(uuids(message.observation_ids)),
+        createdAt: isoTimestamp(message.created_at as Date | string),
+        role: typeof message.role === "string" ? message.role : null,
+      }))),
+    });
+  }
+
+  async closedChannelCases(environmentId: string, since: string, limit: number): Promise<readonly ClosedChannelCase[]> {
+    this.assertWorld(environmentId);
+    const cases = await this.client.query<QueryResultRow>(`
+      SELECT id, question, case_history, ended_at
+      FROM app.investigation
+      WHERE organization_id = $1 AND environment_id = $2 AND ended_at >= $3::timestamptz AND payload->>'origin' = 'channel'
+      ORDER BY ended_at DESC, id LIMIT $4
+    `, [this.context.organizationId, environmentId, since, Math.max(1, Math.min(limit, 50))]);
+    if (cases.rows.length === 0) return Object.freeze([]);
+    const messages = await this.client.query<QueryResultRow>(`
+      SELECT id, investigation_id, observation_ids FROM app.channel_message
+      WHERE organization_id = $1 AND environment_id = $2 AND investigation_id = ANY($3::uuid[])
+    `, [this.context.organizationId, environmentId, cases.rows.map((row) => row.id as string)]);
+    return Object.freeze(cases.rows.map((row): ClosedChannelCase => {
+      const history = row.case_history as Record<string, unknown>;
+      const completion = history.completion as Record<string, unknown> | undefined;
+      const outcome = history.outcome === "concluded" || history.outcome === "unresolved" || history.outcome === "incomplete"
+        ? history.outcome : history.status === "incomplete" ? "incomplete" : "unresolved";
+      const mine = messages.rows.filter((message) => message.investigation_id === row.id);
+      const strings = (value: unknown) => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
+      return Object.freeze({
+        investigationId: String(row.id),
+        question: String(row.question),
+        outcome,
+        reason: typeof history.outcomeReason === "string" ? history.outcomeReason : typeof completion?.reason === "string" ? completion.reason : "",
+        stillUnknown: Object.freeze(strings(history.unresolvedQuestions)),
+        endedAt: isoTimestamp(row.ended_at as Date | string),
+        recordIds: Object.freeze([...new Set([
+          ...strings(history.evidenceItemIds),
+          ...mine.map((message) => String(message.id)),
+          ...mine.flatMap((message) => uuids(message.observation_ids)),
+        ])]),
+      });
+    }));
+  }
+
+  private assertAgent(operation: string, message: string): void {
+    if (this.context.principalType !== "background_agent" || this.context.operation !== operation) {
+      throw new InvestigationCheckpointError("principal_not_authorized", message);
+    }
+  }
+
+  private assertWorld(environmentId: string): void {
+    if (!this.context.environmentIds.includes(environmentId)) {
+      throw new InvestigationCheckpointError("principal_not_authorized", "That World is outside the current principal scope");
+    }
+  }
+
   async findById(investigationId: string): Promise<InvestigationCheckpointRecord | null> {
     const result = await this.client.query<InvestigationWithCheckpointRow>(`
       SELECT ${investigationCheckpointColumns}
@@ -1356,6 +1647,8 @@ class PgInvestigationRepository implements InvestigationRepository {
         AND checkpoint.environment_id = $2
         AND checkpoint.outcome_state IS NULL
         AND jsonb_typeof(checkpoint.pending_work) = 'object'
+        -- A Channel_Case is the Channel's own work: no gateway lists or advances it.
+        AND investigation.payload->>'origin' IS DISTINCT FROM 'channel'
       ORDER BY checkpoint.updated_at, checkpoint.investigation_id
     `, [this.context.organizationId, this.context.environmentIds[0]]);
 

@@ -26,23 +26,23 @@ Tasks 1 and 2 stand alone. Task 4 wires them through Channel work, task 5 ends c
     - Add a paragraph each to `MATE_SYSTEM`, `DIRECTOR_NEXT_SYSTEM` and `DIRECTOR_HEARTBEAT_SYSTEM`, and the new optional fields to `MATE_TURN_SCHEMA` and `DIRECTOR_SCHEMA` with `additionalProperties: false`, using only objects, strings, arrays of strings and enums.
     - _Requirements: 1.1, 2.3, 3.2, 3.7, 3.9, 5.1_
 
-- [ ] 2. Let a case open from the Channel in the database
-  - [ ] 2.1 Add migration A
+- [x] 2. Let a case open from the Channel in the database
+  - [x] 2.1 Add migration A
     - Add one new migration with the next free number at build time (the latest today is `1762100000044`). Never edit an existing migration. Make `app.investigation.initiating_observation_id` nullable, add the partial unique index `investigation_one_open_channel_case`, and add `app.set_case_outcome`, granted to `dead_reckoning_runtime` and revoked from `PUBLIC`.
     - Add no policy or grant change on the existing tables, and do not weaken or replace any row-level security policy.
     - Include a `-- Down Migration` section that drops the function, clears the links to NULL-observation cases, deletes their checkpoints and investigations, drops the index, and restores `NOT NULL`. Write the file with the file-editing tool, not a shell heredoc.
     - Update `packages/postgres/MIGRATIONS.md` in the same commit. Apply the migration only to the test database.
     - _Requirements: 1.3, 1.4, 5.5_
-  - [ ] 2.2 Extend the repositories and types
+  - [x] 2.2 Extend the repositories and types
     - Make `initiatingObservationId` `string | null` in `CaseHistoryState` and `InvestigationCheckpointRecord`, accept `null` in `mapCaseHistory`, and add `outcome`, `outcomeReason` and `positions` to `CaseHistoryState`.
     - Add `openFromChannel`, `appendCaseEntry`, `setCaseOutcome`, `recordRetry`, `openChannelCase` and `closedChannelCases` to `InvestigationRepository`. Add `investigationId` to `NewChannelMessage` and `ChannelMessageRecord`.
     - Leave Channel_Cases out of `listPendingForGateway`.
     - _Requirements: 1.1, 1.3-1.5, 1.10, 3.3, 4.1, 5.2-5.5, 7.2-7.4_
-  - [ ] 2.3 Write property tests
+  - [x] 2.3 Write property tests
     - **Property 8: Each Case_Outcome ends in its status and stays distinct**
     - **Property 10: A World never has two open Channel_Cases**
     - **Validates: Requirements 1.3, 5.2-5.6**
-  - [ ] 2.4 Write database integration tests
+  - [x] 2.4 Write database integration tests
     - Cover the cases in the design's "Database integration tests" for migration A with `POSTGRES_TEST_DATABASE_URL` set, on a freshly recreated database and on the existing one. Ask the owner to drop and recreate the database; do not do it from the shell.
     - _Requirements: 1.3-1.10, 5.2-5.5, 7.2-7.4_
 

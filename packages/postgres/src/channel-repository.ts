@@ -21,6 +21,8 @@ export type ChannelMessageRecord = Readonly<{
   mediaIds: readonly string[];
   /** Structured detail the code reads back, such as a refused proposal; never shown to models as-is. */
   request?: Readonly<Record<string, unknown>> | null;
+  /** The Channel_Case the message is linked to, or null. */
+  investigationId: string | null;
   createdAt: string;
 }>;
 
@@ -36,6 +38,8 @@ export type NewChannelMessage = Readonly<{
   observationIds?: readonly string[];
   mediaIds?: readonly string[];
   request?: Readonly<Record<string, unknown>> | null;
+  /** Links the message to the open Channel_Case. */
+  investigationId?: string | null;
 }>;
 
 /** A capability as a Mate understands it: a sense or an action, with its registry summary and trigger. */
@@ -150,15 +154,15 @@ export class PgChannelRepository implements ChannelRepository {
     const result = await this.client.query<Row>(`
       INSERT INTO app.channel_message (
         organization_id, environment_id, sender_kind, sender_mate_id, sender_user_id, sender_label,
-        addressee_mate_ids, wake_reason, body, observation_ids, media_ids, request
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7::uuid[], $8, $9, $10::uuid[], $11::uuid[], $12::jsonb)
+        addressee_mate_ids, wake_reason, body, observation_ids, media_ids, request, investigation_id
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7::uuid[], $8, $9, $10::uuid[], $11::uuid[], $12::jsonb, $13)
       RETURNING *
     `, [
       this.context.organizationId, message.environmentId, message.senderKind,
       message.senderMateId ?? null, message.senderUserId ?? null, message.senderLabel.slice(0, 80),
       [...(message.addresseeMateIds ?? [])], message.wakeReason ?? "none", message.body.slice(0, 2_000),
       [...(message.observationIds ?? [])], [...(message.mediaIds ?? [])],
-      message.request ? JSON.stringify(message.request) : null,
+      message.request ? JSON.stringify(message.request) : null, message.investigationId ?? null,
     ]);
     return toMessage(result.rows[0]!);
   }
@@ -451,6 +455,7 @@ function toMessage(row: Row): ChannelMessageRecord {
     observationIds: uuidArray(row.observation_ids),
     mediaIds: uuidArray(row.media_ids),
     request: isRecord(row.request) ? row.request : null,
+    investigationId: row.investigation_id === null || row.investigation_id === undefined ? null : String(row.investigation_id),
     createdAt: isoTime(row.created_at),
   };
 }
