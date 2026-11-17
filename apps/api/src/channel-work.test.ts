@@ -66,6 +66,8 @@ function harness(options: Readonly<{
   saves?: boolean[];
   /** Saving a continuity changes the Mate the next read sees, as the database does. */
   persistSaves?: boolean;
+  /** The clock, in milliseconds, when a test needs it to move. */
+  now?: () => number;
 }> = {}) {
   const addedFacts: Record<string, unknown>[] = [];
   const retiredFacts: unknown[][] = [];
@@ -163,7 +165,7 @@ function harness(options: Readonly<{
     })),
   } satisfies ChannelModel;
   const stills = { read: vi.fn(async () => new Uint8Array([0xff, 0xd8])) };
-  const handlers = channelWorkHandlers({ runner, model, stills });
+  const handlers = channelWorkHandlers({ runner, model, stills, ...(options.now === undefined ? {} : { now: options.now }) });
   const run = (kind: ClaimedWork["kind"], payload: Record<string, unknown>) => handlers[kind]!({
     id: "job", organizationId: "org", environmentId: ENV, kind, payload, attempts: 1, agentPrincipalId: "agent",
   }, as);
@@ -209,6 +211,30 @@ describe("the Channel's work", () => {
     expect(inputs.filter((item) => item.kind === "memory" || item.kind === "belief" || item.kind === "person").map((item) => item.kind))
       .toEqual(["memory", "belief", "person"]);
     expect(inputs.find((item) => item.kind === "person")).toMatchObject({ label: "Owner", text: "Lives here." });
+  });
+
+  it("records exactly the memories and beliefs the Mate was given, even when the clock moves during the turn", async () => {
+    // Each read of the clock is a day later, so a second recall would weigh recency differently and choose differently.
+    let clock = Date.parse("2026-11-07T02:00:00.000Z");
+    const { run, model, turnInputs } = harness({ now: () => (clock += 24 * 3_600_000) });
+    const original = crew[1]!;
+    crew[1] = { ...original, continuity: {
+      beliefs: [{ id: "b1", summary: "The owner visits.", disposition: "supported" }],
+      memories: Array.from({ length: 20 }, (_, i) => ({
+        id: `m${i}`, title: `m${i}`, createdAt: `2026-11-0${1 + (i % 6)}T00:00:00.000Z`, importance: 1 + (i % 5), about: [], sources: [{ kind: "sensed", observationId: `o${i}` }],
+        recollection: [{ text: `Visit number ${i}`, label: "fact", citations: [] }], from: `2026-11-0${1 + (i % 6)}T00:00:00.000Z`, to: `2026-11-0${1 + (i % 6)}T${String(i).padStart(2, "0")}:00:00.000Z`,
+      })),
+    } };
+    try {
+      await run("mate_turn", { mateId: "deep-focus", wake: "member", chain: 0 });
+    } finally {
+      crew[1] = original;
+    }
+    const given = model.speak.mock.calls[0]![0].mate;
+    const recorded = (turnInputs[0]!.inputsJson as { kind: string; text: string }[]);
+    expect(given.memories).toHaveLength(12);
+    expect(recorded.filter((item) => item.kind === "memory").map((item) => item.text)).toEqual(given.memories);
+    expect(recorded.filter((item) => item.kind === "belief").map((item) => item.text)).toEqual(given.beliefs.map((belief) => belief.summary));
   });
 
   it("records a failed call's usage for its own Mate, and never carries it into the next job", async () => {

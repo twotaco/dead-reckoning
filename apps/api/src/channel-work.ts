@@ -17,6 +17,7 @@ import {
   proposeBoundedMovement,
   recall,
   withKinds,
+  type RecallSet,
   type RecallTurn,
   type CapabilityDeclaration,
   type ChannelLine,
@@ -210,6 +211,8 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         ? await dependencies.stills.read(scene.stillKey)
         : null;
       const profile = mate.profile;
+      // Recalled once: the prompt and the Turn Input Record both use this result.
+      const recalled = recall(mate.continuity, sceneRecallTurn(now(), scene, mate, sensed));
       const speaking: ModelCallUsage[] = [];
       const turn = await metered(as, job.environmentId, mate.id, () => model.speak({
         world: scene.world,
@@ -218,7 +221,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         facts: scene.facts,
         mate: {
           ...crewMember(mate),
-          ...innerLife(mate.continuity, scene.crew, sceneRecallTurn(now(), scene, mate, sensed), true),
+          ...innerLife(mate.continuity, scene.crew, recalled, true),
           traits: strings(profile.personalityTraits),
           recurringConcerns: strings(profile.recurringConcerns),
           establishedFacts: strings(profile.establishedFacts),
@@ -270,7 +273,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         await repositories.events.insertTurnInputRecord(job.environmentId, {
           channelEntryId: message.id,
           mateId: mate.id,
-          inputsJson: turnInputsJson(scene, mate, sensed, now()),
+          inputsJson: turnInputsJson(scene, mate, sensed, recalled),
           timing: spoke === undefined ? null : {
             model: spoke.modelId, inputTokens: spoke.inputTokens, outputTokens: spoke.outputTokens, elapsedMs: spoke.elapsedMs,
           },
@@ -445,7 +448,8 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           texts: [...said.map((line) => line.body), ...readings.map((reading) => observationSummary(reading))],
           memberIds: [...new Set(said.flatMap((line) => (line.senderUserId === undefined ? [] : [line.senderUserId])))],
         });
-        const held = recall(mate.continuity, aboutExchange).memories.map((memory) => ({ id: memory.id, account: memory.text }));
+        const recalledForExchange = recall(mate.continuity, aboutExchange);
+        const held = recalledForExchange.memories.map((memory) => ({ id: memory.id, account: memory.text }));
         const reflection = await metered(as, job.environmentId, mate.id, () => model.reflect({
           world, scenario, situation,
           mate: {
@@ -455,7 +459,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             traits: strings(profile.personalityTraits),
             ...(typeof profile.voice === "string" ? { voice: profile.voice } : {}),
             ...(typeof profile.lens === "string" ? { lens: profile.lens } : {}),
-            ...innerLife(mate.continuity, gathered.crew, aboutExchange),
+            ...innerLife(mate.continuity, gathered.crew, recalledForExchange),
           },
           others: gathered.crew.filter((other) => other.id !== mate.id).map((other) => other.name),
           lines,
@@ -732,14 +736,14 @@ async function wrapUpLater(repositories: TenantRepositories, job: ClaimedWork, d
 export function innerLife(
   stored: Readonly<Record<string, unknown>>,
   crew: readonly ChannelMate[],
-  turn: RecallTurn = { now: new Date().toISOString(), tags: [], words: [], memberIds: [] },
+  /** What was recalled for this turn. A caller that also records what the Mate was given passes the one result it used. */
+  recalled: RecallSet = recall(stored, { now: new Date().toISOString(), tags: [], words: [], memberIds: [] }),
   forTurn = false,
 ): InnerLife {
   const continuity = upgradeContinuity(stored);
   const records = (key: string) => (Array.isArray(continuity[key]) ? continuity[key] as unknown[] : [])
     .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null && !isRetired(item));
   const names = new Map(crew.map((mate) => [mate.id, mate.name]));
-  const recalled = recall(continuity, turn);
   return {
     beliefs: recalled.beliefs.map((belief) => ({
       summary: forTurn ? withKinds(belief.summary, belief.kinds) : belief.summary,
@@ -861,7 +865,8 @@ function turnInputsJson(
   scene: ReturnType<typeof loadScene> extends Promise<infer T> ? T : never,
   mate: ChannelMate,
   sensed: ChannelObservation | null,
-  now: number,
+  /** The recall the Mate's prompt was built from: what is recorded is exactly what it was given. */
+  recalled: RecallSet,
 ): unknown[] {
   const items: unknown[] = [];
   // The running summary comes first: it is where a detail from earlier turns reaches this one.
@@ -874,7 +879,6 @@ function turnInputsJson(
   for (const report of mate.body?.latest ?? []) {
     items.push({ kind: "observation", label: report.providerAlias, text: observationSummary(report) });
   }
-  const recalled = recall(mate.continuity, sceneRecallTurn(now, scene, mate, sensed));
   for (const memory of recalled.memories) items.push({ kind: "memory", text: withKinds(memory.text, memory.kinds) });
   for (const belief of recalled.beliefs) items.push({ kind: "belief", text: withKinds(belief.summary, belief.kinds) });
   for (const person of recalled.people) items.push({ kind: "person", label: person.name, text: person.learned.join(" ") });
