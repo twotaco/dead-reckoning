@@ -46,7 +46,7 @@ Tasks 1 and 2 stand alone. Task 4 wires them through Channel work, task 5 ends c
     - Cover the cases in the design's "Database integration tests" for migration A with `POSTGRES_TEST_DATABASE_URL` set, on a freshly recreated database and on the existing one. Ask the owner to drop and recreate the database; do not do it from the shell.
     - _Requirements: 1.3-1.10, 5.2-5.5, 7.2-7.4_
 
-- [ ] 3. Checkpoint: build, lint, and test
+- [x] 3. Checkpoint: build, lint, and test
   - Run `npm run build`, `npm run lint` and `npm test` with `POSTGRES_TEST_DATABASE_URL` forwarded in the command line, and report the counts, including that the database tests ran.
 
 - [ ] 4. Wire cases through Channel work
