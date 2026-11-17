@@ -249,7 +249,7 @@ describePostgres("current Effective Authorization", () => {
   });
 
   it("denies unknown, ungranted and unavailable operations without running the handler", async () => {
-    const { id, token } = await connect(["inspect_registry"]);
+    const { id, token } = await connect(["request_device_check"]);
     let handlerRuns = 0;
     const call = (runner: AgentTenantTransactionRunner, operation: string) =>
       runner.run({ credential: token, requestedWorldId: ids.world, operation }, async () => { handlerRuns += 1; return 1; });
@@ -257,7 +257,7 @@ describePostgres("current Effective Authorization", () => {
     expect(await call(agentRunner, "delete_everything")).toEqual({ outcome: "denied", category: "operation_unknown" });
     expect(await call(agentRunner, "*")).toEqual({ outcome: "denied", category: "operation_unknown" });
     expect(await call(agentRunner, "draft_device_model")).toEqual({ outcome: "denied", category: "permission_denied" });
-    expect(await call(agentRunner, "inspect_registry")).toEqual({ outcome: "denied", category: "operation_unavailable" });
+    expect(await call(agentRunner, "request_device_check")).toEqual({ outcome: "denied", category: "operation_unavailable" });
     expect(await call(setupRunner, "draft_device_model")).toEqual({ outcome: "denied", category: "permission_denied" });
     expect(handlerRuns).toBe(0);
     expect((await denialEvents(id)).map((e) => e.outcome_category)).toEqual([

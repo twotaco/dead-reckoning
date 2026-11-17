@@ -268,7 +268,7 @@ describePostgres("the read tools, end to end", () => {
     const result = await access.introspect({ credential: await connect(["see_pictures", "inspect_registry", "read_channel"]) });
     if (result.outcome !== "ok") throw new Error(`expected ok, got ${result.outcome}`);
     expect(result.value.permissions).toEqual([
-      { id: "inspect_registry", grant: "granted", availability: "unavailable" },
+      { id: "inspect_registry", grant: "granted", availability: "implemented" },
       { id: "read_channel", grant: "granted", availability: "implemented" },
       { id: "see_pictures", grant: "granted", availability: "implemented" },
     ]);

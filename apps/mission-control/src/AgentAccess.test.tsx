@@ -155,6 +155,19 @@ describe("connection card", () => {
     expect(html).toContain("Granted is not approved. Approvals granted: none.");
   });
 
+  it("says why a granted permission is unavailable", () => {
+    const withReasons = (reasons: Array<"not_built" | "owner_role">): ConnectionEntry => {
+      const base = entry();
+      if (base.status !== "available") throw new Error("fixture");
+      return { ...base, connection: { ...base.connection, manifest: { ...base.connection.manifest, permissions: reasons.map((unavailableReason, i) => (
+        { id: `p${i}`, grant: "granted" as const, availability: "unavailable" as const, unavailableReason }
+      )) } } };
+    };
+    const html = renderToStaticMarkup(<ConnectionCard entry={withReasons(["not_built", "owner_role"])} base="/x" onChanged={noop} onRotated={noop} />);
+    expect(html).toContain("Granted · Not built yet");
+    expect(html).toContain("Granted · Your role can&#x27;t do this");
+  });
+
   it("offers rotation and revocation only to someone who can manage an active connection", () => {
     expect(renderToStaticMarkup(<ConnectionCard entry={entry()} base="/x" onChanged={noop} onRotated={noop} />)).toContain("Rotate credential");
     for (const view of [entry({ canManage: false }), entry({ state: "revoked", canManage: false })]) {

@@ -106,10 +106,17 @@ describe("OPERATION_REGISTRY", () => {
     expect(OPERATION_REGISTRY.size).toBe(6);
   });
 
-  it("every registered setup operation has availability = 'unavailable'", () => {
+  it("four setup operations are implemented and two are not built, with fixed least roles", () => {
+    const notBuilt = ["draft_device_model", "request_device_check"];
+    const roles: Record<string, string> = {
+      inspect_world_setup: "observer", inspect_registry: "observer",
+      draft_device_setup: "administrator", draft_mate_onboarding: "administrator",
+      draft_device_model: "administrator", request_device_check: "administrator",
+    };
     for (const [permission, def] of OPERATION_REGISTRY.entries()) {
-      expect(def.availability).toBe("unavailable");
-      // Calling projectSafeResponse on an unavailable op must throw, not silently succeed.
+      expect(def.availability).toBe(notBuilt.includes(permission) ? "unavailable" : "implemented");
+      expect(def.minimumOwnerRole).toBe(roles[permission]);
+      // No safe projector exists until the tool is built, so calling it must throw, not silently succeed.
       expect(() => def.projectSafeResponse({})).toThrow();
       // Confirm the key matches the entry's requiredPermission.
       expect(def.requiredPermission).toBe(permission);

@@ -179,12 +179,13 @@ export class AgentAccessService {
   ): Promise<AgentRunResult<AccessManifest>> {
     return this.options.agentRunner.run(
       { ...request, operation: CONNECTION_INTROSPECTION_OPERATION },
-      async ({ agentConnections }) => {
+      async ({ agentConnections }, authorization) => {
         const source = await agentConnections.readOwnManifestSource();
         if (source === null) {
           throw new ManifestUnavailableError("invalid_source");
         }
-        const built = buildMcpAccessManifest(source, this.now());
+        // The role the request was authorized with, from the same locked snapshot.
+        const built = buildMcpAccessManifest({ ...source, ownerRole: authorization.ownerRole }, this.now());
         if (built.status !== "available") {
           throw new ManifestUnavailableError(built.reason);
         }

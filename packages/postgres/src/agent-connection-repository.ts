@@ -388,6 +388,9 @@ export class PgAgentConnectionRepository implements AgentConnectionRepository {
       `SELECT c.id, c.owner_user_id, c.name, c.state, c.created_at, c.expires_at,
               c.revoked_at, c.last_successful_use_at,
               e.id AS world_id, e.name AS world_name,
+              (SELECT m.role FROM app.membership m
+                WHERE m.organization_id = c.organization_id AND m.user_id = c.owner_user_id
+                  AND m.status = 'active') AS owner_role,
               COALESCE((SELECT array_agg(p.permission ORDER BY p.permission)
                           FROM app.agent_connection_permission p
                          WHERE p.connection_id = c.id), '{}') AS permissions,
@@ -466,5 +469,7 @@ function toManifestSource(row: Row): ManifestSource {
     revokedAt: (row.revoked_at as Date | null) ?? null,
     lastSuccessfulUseAt: (row.last_successful_use_at as Date | null) ?? null,
     permissions: Object.freeze([...(row.permissions as unknown[])]),
+    // The introspection function does not return a role; the caller supplies the one it authorized with.
+    ownerRole: (row.owner_role as ManifestSource["ownerRole"]) ?? null,
   });
 }
