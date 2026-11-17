@@ -9,57 +9,17 @@
  * The credential is read from --token-file (default ~/.animates-agent-token) and never printed.
  * The MCP address comes from --url, else ANIMATES_MCP_URL, else https://animates.world/mcp.
  */
-import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-
 import { freshness } from "@dead-reckoning/application";
 
-const args = new Map<string, string>();
-for (let index = 2; index < process.argv.length; index += 2) args.set(process.argv[index]!.replace(/^--/u, ""), process.argv[index + 1] ?? "");
-const url = args.get("url") ?? process.env.ANIMATES_MCP_URL ?? "https://animates.world/mcp";
-const token = readFileSync(args.get("token-file") ?? join(homedir(), ".animates-agent-token"), "utf8").trim();
+import { commandArgs, connectAnimatesMcp } from "./animates-mcp.js";
+
+const args = commandArgs();
 const until = args.has("until") ? Date.parse(args.get("until")!) : Date.now();
 const since = args.has("since") ? Date.parse(args.get("since")!) : until - Number(args.get("hours") ?? 24) * 3_600_000;
 if (Number.isNaN(since) || Number.isNaN(until)) throw new Error("--since and --until must be ISO times");
 
-type Event = { type: string; at: string; text?: string; wakeReason?: string; speaker?: { kind: string; name: string } };
-let protocolVersion = "";
-let id = 0;
-
-async function rpc(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const response = await fetch(url, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream",
-      ...(protocolVersion ? { "mcp-protocol-version": protocolVersion } : {}),
-    },
-    body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }),
-  });
-  const body = await response.text();
-  // The reply is JSON or a server-sent event stream whose last data line is the JSON.
-  const data = body.split("\n").filter((line) => line.startsWith("data: ")).at(-1)?.slice(6) ?? body;
-  const parsed = JSON.parse(data) as { result?: Record<string, unknown>; error?: { message?: string } };
-  if (parsed.result === undefined) throw new Error(`${method} failed (${response.status}): ${parsed.error?.message ?? "no result"}`);
-  return parsed.result;
-}
-
-const hello = await rpc("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "channel-freshness", version: "1" } });
-protocolVersion = String(hello.protocolVersion ?? "2025-11-25");
-
-// The cursor only moves forward, so read from the start and keep the window.
-const events: Event[] = [];
-let cursor: string | undefined;
-for (;;) {
-  const result = await rpc("tools/call", { name: "read_events_since", arguments: { limit: 500, ...(cursor ? { cursor } : {}) } });
-  if (result.isError === true) throw new Error("read_events_since was refused: does the connection hold read_channel?");
-  const content = result.structuredContent as { events: Event[]; cursor: string; more: boolean };
-  events.push(...content.events);
-  if (!content.more) break;
-  cursor = content.cursor;
-}
-
-const said = events.filter((event) => event.type === "channel_entry" && event.speaker?.kind === "mate"
+const mcp = await connectAnimatesMcp(args, "channel-freshness");
+const said = (await mcp.events()).filter((event) => event.type === "channel_entry" && event.speaker?.kind === "mate"
   && Date.parse(event.at) >= since && Date.parse(event.at) < until);
 const reasons = new Map<string, number>();
 for (const event of said) reasons.set(event.wakeReason ?? "unknown", (reasons.get(event.wakeReason ?? "unknown") ?? 0) + 1);
