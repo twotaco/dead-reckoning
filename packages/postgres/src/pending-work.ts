@@ -3,7 +3,7 @@ import type { QueryResultRow } from "pg";
 import type { RepositoryTransactionClient } from "./repositories.js";
 import type { VerifiedPrincipalContext } from "./transaction-runner.js";
 
-export type PendingWorkKind = "observation" | "mate_turn" | "director_turn" | "heartbeat" | "investigation_step" | "diary" | "wrap_up";
+export type PendingWorkKind = "observation" | "mate_turn" | "director_turn" | "heartbeat" | "investigation_step" | "diary" | "wrap_up" | "consolidate";
 
 export type EnqueueWorkInput = Readonly<{
   environmentId: string;

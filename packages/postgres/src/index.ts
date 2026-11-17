@@ -123,6 +123,8 @@ export {
   type ChannelCapability,
   type ChannelMate,
   type WorldSummary,
+  type WorldFact,
+  WORLD_FACTS_MAX,
   type ChannelMessageRecord,
   type ChannelObservation,
   type ChannelRepository,

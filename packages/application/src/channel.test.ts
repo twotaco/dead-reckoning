@@ -10,10 +10,14 @@ import {
   mentionedMates,
   validateDirectorChoice,
   validateMateTurn,
+  validateConsolidation,
+  validateEstablished,
   validateReflection,
   validateSummary,
   type DirectorInput,
   type MateTurnInput,
+  type ConsolidationInput,
+  type EstablishInput,
   type ReflectionInput,
   type ValidatorRescue,
 } from "./channel.js";
@@ -30,6 +34,7 @@ const turnInput: MateTurnInput = {
   world: { name: "Cottage", description: "" },
   scenario: "",
   situation: "",
+  facts: [],
   mate: { ...crew[0]!, traits: [], recurringConcerns: [], establishedFacts: [], beliefs: [], goals: [], feelings: [], memories: [], latestReports: [] },
   crew: [crew[1]!],
   recent: [],
@@ -174,6 +179,8 @@ describe("growing a Mate's inner life", () => {
     mate: { name: "Moulder", identitySummary: "Suspicious.", traits: [], beliefs: [], goals: [], feelings: [], memories: [] },
     others: ["Scullery", "Deep Focus"],
     lines: [],
+    exchange: { observations: [], lines: [], readings: [], members: [{ memberUserId: "u1", name: "Owner" }] },
+    held: [{ id: "held-1", account: "Something large crossed the deck." }],
   };
 
   it("keeps a reflection small, well-formed, and about Mates who exist", () => {
@@ -187,12 +194,12 @@ describe("growing a Mate's inner life", () => {
         { about: "Scullery", summary: "A second feeling about her." },
         { about: "The owner", summary: "Not a Mate." },
       ],
-      memory: "  ",
+      decision: { reason: "Nothing new.", sameAs: "", keep: { account: "  ", take: "", importance: 3, about: [], sources: [] } },
     }, input);
     expect(reflection.beliefs).toHaveLength(6);
     expect(reflection.goals).toEqual(["a", "b", "c"]);
     expect(reflection.feelings).toEqual([{ about: "Scullery", summary: "Fair, if tiresome." }]);
-    expect(reflection.memory).toBeNull();
+    expect(reflection.decision).toEqual({ reason: "Nothing new.", sameAs: null, keep: null, people: [] });
     expect(validateReflection({ beliefs: [{ summary: "Odd", disposition: "certain" }] }, input).beliefs)
       .toEqual([{ summary: "Odd", disposition: "unresolved" }]);
   });
@@ -204,16 +211,16 @@ describe("growing a Mate's inner life", () => {
       beliefs: [{ summary: "Odd", disposition: "certain" }, ...Array.from({ length: 6 }, (_, index) => ({ summary: `B${index}`, disposition: "supported" }))],
       goals: ["a", "b", "c", "d"],
       feelings: [{ about: "scullery", summary: "Fair." }, { about: "Scullery", summary: "Again." }, { about: "The owner", summary: "Not a Mate." }],
-      memory: "x".repeat(600),
+      decision: { reason: "It mattered.", sameAs: "", keep: { account: "x".repeat(600), take: "Odd. Very odd. Quite odd.", importance: 7, about: ["deck"], sources: [] } },
     };
     expect(validateReflection(raw, input, note)).toEqual(validateReflection(raw, input));
     expect(heard).toEqual([
       'belief disposition "certain" became unresolved', "1 beliefs over the limit of 6 dropped", "1 goals over the limit of 3 dropped",
       'a feeling about "The owner", who is not another Mate, dropped', "1 repeated feelings about the same Mate dropped",
-      "memory clamped to 500 characters",
+      "account clamped to 500 characters", "take shortened to two sentences of at most 300 characters", "importance 7 became 5",
     ]);
     heard.length = 0;
-    expect(validateReflection({ beliefs: [{ summary: "Fine", disposition: "supported" }], goals: [], feelings: [], memory: "Kept." }, input, note).memory)
+    expect(validateReflection({ beliefs: [{ summary: "Fine", disposition: "supported" }], goals: [], feelings: [], decision: { reason: "Kept.", sameAs: "held-1", keep: { account: "Kept.", take: "", importance: 3, about: [], sources: [] } } }, input, note).decision.keep?.account)
       .toBe("Kept.");
     expect(heard).toEqual([]);
     expect(() => validateSummary("y".repeat(5_000), note)).not.toThrow();
@@ -235,5 +242,102 @@ describe("growing a Mate's inner life", () => {
   it("refuses an empty summary", () => {
     expect(validateSummary({ summary: "  Quiet.  " })).toBe("Quiet.");
     expect(() => validateSummary({ summary: "" })).toThrow();
+  });
+});
+
+describe("memory instructions", () => {
+  it("name no Mate, World, or device", async () => {
+    const { REFLECTION_SYSTEM } = await import("./channel.js");
+    for (const name of ["Moulder", "Scullery", "Deep Focus", "Roomba", "Braava", "Tapo", "Dead Reckoning", "Yamanakako", "Cottage"]) {
+      expect(REFLECTION_SYSTEM.toLowerCase()).not.toContain(name.toLowerCase());
+    }
+  });
+});
+
+describe("what a reflection says about members", () => {
+  it("drops what it learned about someone who did not speak in the Exchange", () => {
+    const input: ReflectionInput = {
+      world: { name: "Cottage", description: "" }, scenario: "", situation: "",
+      mate: { name: "Moulder", identitySummary: "", traits: [], beliefs: [], goals: [], feelings: [], memories: [] },
+      others: [], lines: [], held: [],
+      exchange: { observations: [], lines: [], readings: [], members: [{ memberUserId: "u1", name: "Owner" }] },
+    };
+    const heard: string[] = [];
+    const decision = validateReflection({ decision: { reason: "r", sameAs: "", keep: { account: "" }, people: [
+      { memberUserId: "u1", learned: "Lives here.", sources: [{ kind: "told_by_member", ids: ["l1"] }] },
+      { memberUserId: "u2", learned: "Invented.", sources: [] },
+    ] } }, input, (what) => heard.push(what)).decision;
+    expect(decision.people).toEqual([{ memberUserId: "u1", learned: "Lives here.", sources: [{ kind: "told_by_member", ids: ["l1"] }] }]);
+    expect(heard).toEqual(["something learned about someone who did not speak in the Exchange dropped"]);
+  });
+});
+
+describe("what an exchange establishes for the World", () => {
+  const input: EstablishInput = {
+    world: { name: "Cottage", description: "" }, scenario: "", lines: [],
+    exchange: { observations: [], lines: [], readings: [] },
+    facts: [{ id: "f1", statement: "The shelf is by the window." }],
+  };
+
+  it("keeps at most three additions and retirements only of held facts, with a reason", () => {
+    const heard: string[] = [];
+    const sources = [{ kind: "sensed", ids: ["o1"] }];
+    const result = validateEstablished({
+      add: [1, 2, 3, 4].map((n) => ({ statement: `Fact ${n}`, sources })).concat([{ statement: "  ", sources }]),
+      retire: [{ id: "f1", reason: "Moved.", sources }, { id: "nope", reason: "x", sources }, { id: "f1", reason: " ", sources }],
+    }, input, (what) => heard.push(what));
+    expect(result.add.map((fact) => fact.statement)).toEqual(["Fact 1", "Fact 2", "Fact 3"]);
+    expect(result.retire).toEqual([{ id: "f1", reason: "Moved.", sources }]);
+    expect(heard).toEqual(["1 facts over the limit of 3 dropped", "retired a fact it does not hold", "retired a fact without a reason"]);
+    expect(validateEstablished("nonsense", input)).toEqual({ add: [], retire: [] });
+  });
+
+  it("is told not to add guesses, and names no Mate, World, or device", async () => {
+    const { ESTABLISH_SYSTEM } = await import("./channel.js");
+    expect(ESTABLISH_SYSTEM).toContain("Never add a guess");
+    for (const name of ["Moulder", "Scullery", "Deep Focus", "Roomba", "Braava", "Tapo", "Dead Reckoning", "Yamanakako", "Cottage"]) {
+      expect(ESTABLISH_SYSTEM.toLowerCase()).not.toContain(name.toLowerCase());
+    }
+  });
+});
+
+describe("what a Consolidation may say", () => {
+  const input: ConsolidationInput = {
+    world: { name: "Cottage", description: "" },
+    mate: { name: "Moulder", identitySummary: "", traits: [] },
+    memories: ["m1", "m2", "m3"].map((id) => ({ id, account: id, take: "", importance: 3, about: [], from: "x", to: "y", kinds: [], createdAt: "z" })),
+    unconsolidated: ["m1"],
+    beliefs: [{ id: "b1", summary: "S.", disposition: "supported", formedFrom: [] }],
+  };
+
+  it("keeps only ids the Mate holds, and says what it dropped", () => {
+    const heard: string[] = [];
+    const result = validateConsolidation({
+      beliefs: [
+        { id: "b1", summary: "Firmer.", disposition: "supported", formedFrom: ["m1", "m9"] },
+        { id: "b9", summary: "New.", disposition: "certain", formedFrom: ["m2"] },
+        { id: "", summary: "No evidence.", disposition: "supported", formedFrom: ["m9"] },
+      ],
+      merge: [{ keep: "m1", retire: ["m2", "m1", "m9"] }, { keep: "m9", retire: ["m2"] }],
+      lower: [{ id: "m1", importance: 9 }, { id: "m9", importance: 1 }],
+      contradicted: [{ beliefId: "b1", byMemoryIds: ["m3"], take: " Wrong. " }, { beliefId: "b9", byMemoryIds: ["m3"], take: "x" }],
+    }, input, (what) => heard.push(what));
+    expect(result.beliefs).toEqual([
+      { id: "b1", summary: "Firmer.", disposition: "supported", formedFrom: ["m1"] },
+      { id: null, summary: "New.", disposition: "unresolved", formedFrom: ["m2"] },
+    ]);
+    expect(result.merge).toEqual([{ keep: "m1", retire: ["m2"] }]);
+    expect(result.lower).toEqual([{ id: "m1", importance: 5 }]);
+    expect(result.contradicted).toEqual([{ beliefId: "b1", byMemoryIds: ["m3"], take: "Wrong." }]);
+    expect(heard.length).toBeGreaterThan(3);
+    expect(validateConsolidation("nonsense", input)).toEqual({ beliefs: [], merge: [], lower: [], contradicted: [] });
+  });
+
+  it("is told not to change the character, and names no Mate, World, or device", async () => {
+    const { CONSOLIDATE_SYSTEM } = await import("./channel.js");
+    expect(CONSOLIDATE_SYSTEM).toContain("personality is not yours to change");
+    for (const name of ["Moulder", "Scullery", "Deep Focus", "Roomba", "Braava", "Tapo", "Dead Reckoning", "Yamanakako", "Cottage"]) {
+      expect(CONSOLIDATE_SYSTEM.toLowerCase()).not.toContain(name.toLowerCase());
+    }
   });
 });
