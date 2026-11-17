@@ -117,7 +117,7 @@ Tasks 1 and 2 stand alone. Task 4 wires them through Channel work, task 5 ends c
     - Test that the MCP's events carry `caseId` and `caseNote`, and test the counting in `channel-cases.ts` on a fixed event list.
     - _Requirements: 9.3, 9.5_
 
-- [ ] 9. Record the replaced requirements
+- [x] 9. Record the replaced requirements
   - Done in the spec pull request: one row each for 3.13 (spending-alarm sentence), 5.9, 5.11, 5.12, 5.13, 5.14, 8.10, 18.10 and 18.11 in the frozen Dead Reckoning spec's "Replaced requirements" table, naming this story and the date. Make no other edit there.
   - _Requirements: 10.1-10.3_
 
