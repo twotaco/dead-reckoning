@@ -29,6 +29,7 @@
     "workspace:apply": "tsx packages/postgres/scripts/apply-workspace.ts",
     "scene:eval": "tsx apps/api/scripts/scene-test.ts",
     "channel:freshness": "tsx apps/api/scripts/channel-freshness.ts",
+    "channel:cases": "tsx apps/api/scripts/channel-cases.ts",
     "smoke:cloud": "tsx src/cloud-baseline/cli.ts",
     "probe:host": "npm run probe:host --workspace @dead-reckoning/hardware-probes",
     "test": "vitest --run",

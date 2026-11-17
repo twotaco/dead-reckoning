@@ -19,6 +19,9 @@ export type WorldEvent = Readonly<{
   text?: string;
   wakeReason?: string;
   speaker?: Readonly<{ kind: string; name: string; mateId: string | null }>;
+  /** The Channel_Case the message is linked to, and its role in it ({ id, role, event?, outcome?, reason?, repeatsChallenge? }). */
+  caseId?: string | null;
+  caseNote?: Readonly<{ id?: string; role?: string; event?: string; outcome?: string; reason?: string; question?: string; repeatsChallenge?: string }> | null;
   // observation
   device?: string;
   observationType?: string;

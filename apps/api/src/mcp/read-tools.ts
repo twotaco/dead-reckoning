@@ -301,6 +301,9 @@ function eventView(event: WorldEventRow): Record<string, unknown> {
         hasPicture: detail.hasPicture === true,
         pictureKeys: keysOf(detail),
         timing: detail.timing ?? null,
+        // The Channel_Case a message belongs to and the role it had in it, so a case can be counted from the events alone.
+        caseId: detail.caseId ?? null,
+        caseNote: detail.caseNote ?? null,
       };
     case "observation":
       return {

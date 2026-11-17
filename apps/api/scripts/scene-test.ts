@@ -42,6 +42,7 @@ import { DeviceActionError } from "@dead-reckoning/postgres";
 import { ROOMBA_960_BOUNDED_MOVEMENT_POLICY, resolveMovementSettings } from "@dead-reckoning/domain";
 
 import { channelWorkHandlers, postMemberMessage, worldClock } from "../src/channel-work.js";
+import { sceneCases, type SceneCase } from "./scene-cases.js";
 
 const SCENES = "apps/api/scripts/scenes";
 const REGION = process.env.AWS_REGION ?? "us-east-1";
@@ -116,6 +117,10 @@ type Played = {
   reflections: { mate: string; reflection: Reflection }[];
   /** Move proposals refused because the loop had used its Move_Budget. */
   budgetRefused: number;
+  /** Every Channel_Case the scene opened, ended or not, with its Case_History entries. */
+  cases: SceneCase[];
+  /** For each Mate message, the ids that Mate was given on the turn that made it: lines, readings, open challenges. */
+  given: Map<string, Set<string>>;
 };
 
 /** A Mate's memories before the first step, in the shape they were stored before grounded memory, so they go through the same upgrade a live Mate's did. */
@@ -179,12 +184,18 @@ async function play(file: string): Promise<Played> {
     return posted;
   };
 
+  const caseWorld = sceneCases(messages, now);
+  // What each Mate was given on its latest turn, kept with the message it made, so a Case_Decision can be checked against it.
+  const given = new Map<string, Set<string>>();
+  let lastGiven = new Set<string>();
   const record_card = (body: string) => record({ senderKind: "card", senderLabel: "Movement", body: `(${body})` });
   const repositories = {
     channel: {
       post: async (message: Record<string, unknown>) => {
         clock += 20_000;
-        return record(message);
+        const posted = record(message);
+        if (posted.senderKind === "mate") given.set(posted.id, lastGiven);
+        return posted;
       },
       recent: async (_env: string, limit = 12) => messages.slice(-limit),
       since: async (_env: string, sequence: number, limit = 120) => messages.filter((line) => line.sequence > sequence).slice(0, limit),
@@ -235,6 +246,7 @@ async function play(file: string): Promise<Played> {
       },
       holdConversation: async () => [...messages].reverse().find((line) => line.senderKind !== "director")?.id ?? null,
     },
+    investigations: caseWorld.repository,
     movementCapability: {
       state: async (_env: string, providerId: string) => ({ providerId, modelSlug: "irobot-roomba-960", config: {
         ownerRequestRevision: 1, appliedRevision: 1, enabledRequested: true, enabledApplied: true, readiness: "available", validationResult: "passed",
@@ -248,6 +260,7 @@ async function play(file: string): Promise<Played> {
     },
     returnPolicy: { state: async () => ({ reportedStatus: loopOpen ? { movement: { phase: "moving" } } : null }) },
     deviceActions: {
+      proposals: async () => [],
       openLoop: async () => (loopOpen ? { id: "loop-1", used: moves.length, budget, approval: "loop_request", sequences: moves.map((move) => ({
         id: move.id, finished: move.response !== null, response: move.response })) } : null),
       proposeBoundedMovement: async (record: { mateId: string; reason: string; approvedCommandJson: string; grounds?: { id: string; label: string }[];
@@ -333,6 +346,11 @@ async function play(file: string): Promise<Played> {
       return choice;
     },
     speak: async (input) => {
+      lastGiven = new Set([
+        ...input.recent.flatMap((line) => [line.id, ...(line.observationIds ?? [])]), ...(input.sensed === undefined ? [] : [input.sensed.id]),
+        ...(input.case === undefined ? [] : [input.case.id, ...input.case.openChallenges.flatMap((challenge) => [challenge.messageId, challenge.againstMessageId])]),
+        ...(input.endedCases ?? []).flatMap((ended) => [ended.id, ...ended.recordIds]),
+      ]);
       const turn = await bedrock.speak(input);
       if (turn.say === null) log.push(`${input.mate.name} chose silence (woken by ${input.wake}${input.myAction ? `; ${input.myAction}` : ""})`);
       return turn;
@@ -393,7 +411,7 @@ async function play(file: string): Promise<Played> {
     process.stdout.write(`  ${step.title}\n`);
   }
   return { config, scene, messages, starts, summaries, proposals, refused, mates: crew(), log, seconds: (Date.now() - started) / 1000,
-    usage, rescues: [], strayCitations, reflections, budgetRefused };
+    usage, rescues: [], strayCitations, reflections, budgetRefused, cases: caseWorld.cases, given };
 }
 
 // ── Code checks ─────────────────────────────────────────────────────────────
@@ -405,7 +423,45 @@ type Checks = { turns: number[]; tooLong: string[]; notQuiet: string[]; repeats:
   /** Moves refused because the loop had used its Move_Budget. */
   budgetRefusals: number;
   /** Look_Agains after which the Moving_Mate said nothing: it ignored what it was shown. */
-  ignoredLooks: string[] };
+  ignoredLooks: string[];
+  cases: CaseChecks };
+
+/** What the Channel_Cases of a scene did: opened, what became of each Challenge, how each ended, and whether each decision stayed within what its Mate was given. */
+type CaseChecks = {
+  opened: number;
+  /** One line for each Challenge: who challenged whom, and whether it was settled, withdrawn, or still open at the end. */
+  challenges: string[];
+  /** One line for each case that ended: its Case_Outcome and reason. */
+  ended: string[];
+  stillOpen: number;
+  /** Case_Decisions that cite an id the deciding Mate was not given on that turn. */
+  decisionsOutsideGiven: string[];
+};
+
+function checkCases(played: Played): CaseChecks {
+  const challenges: string[] = [];
+  const outside: string[] = [];
+  for (const item of played.cases) {
+    const settled = new Map(item.entries.filter((entry) => entry.kind === "settled").map((entry) => [String(entry.challengeMessageId), String(entry.evidenceKind)]));
+    const withdrawn = new Set(item.entries.filter((entry) => entry.kind === "withdrawn").map((entry) => String(entry.challengeMessageId)));
+    for (const entry of item.entries.filter((candidate) => candidate.kind === "challenge")) {
+      const id = String(entry.messageId);
+      const how = settled.has(id) ? `answered: settled by ${settled.get(id)}` : withdrawn.has(id) ? "answered: withdrawn" : "still open";
+      challenges.push(`${String(entry.by)} challenged ${String(entry.against)} (${how}); to settle it: ${String(entry.settledBy)}`);
+    }
+    for (const entry of item.entries.filter((candidate) => candidate.kind === "decision")) {
+      const allowed = played.given.get(String(entry.messageId)) ?? new Set<string>();
+      const addressed = entry.addresses as { challengeMessageId?: string; claimMessageId?: string } | null;
+      for (const id of [addressed?.challengeMessageId, addressed?.claimMessageId]) {
+        if (typeof id === "string" && !allowed.has(id)) outside.push(`${String(entry.by)} cited ${id}, which it was not given`);
+      }
+    }
+  }
+  return {
+    opened: played.cases.length, challenges, stillOpen: played.cases.filter((item) => item.endedAt === null).length, decisionsOutsideGiven: outside,
+    ended: played.cases.filter((item) => item.endedAt !== null).map((item) => `${item.outcome?.outcome ?? "incomplete"}: ${item.outcome?.reason ?? item.completionReason ?? ""}`),
+  };
+}
 
 const stepLines = (played: Played, index: number) =>
   played.messages.slice(played.starts[index], played.starts[index + 1] ?? played.messages.length);
@@ -440,7 +496,7 @@ function check(played: Played): Checks {
     && stepLines(played, index).every((line) => line.senderKind !== "mate") ? [step.title] : []));
   return { turns, tooLong, notQuiet, repeats, unseenTimes, proposals: played.proposals.length, askedAgain: played.refused.length,
     groundlessMoves: played.rescues.filter((rescue) => rescue.call === "mate_turn" && rescue.what.includes("citing nothing it was given")).length,
-    budgetRefusals: played.budgetRefused, ignoredLooks,
+    budgetRefusals: played.budgetRefused, ignoredLooks, cases: checkCases(played),
     rescues: played.rescues.length, strayCitations: played.strayCitations.length,
     freshness: freshness(said.map((line) => ({ speaker: line.senderLabel, text: line.body }))) };
 }
@@ -550,6 +606,10 @@ function report(name: string, played: Played, checks: Checks, verdict: Verdict |
     `| Moves refused for the Move_Budget | ${checks.budgetRefusals} |`,
     `| Look_Agains the Moving_Mate ignored | ${checks.ignoredLooks.length === 0 ? "none" : checks.ignoredLooks.join("; ")} |`,
     `| Asked again while one was waiting | ${checks.askedAgain} |`,
+    `| Cases opened | ${checks.cases.opened} |`,
+    `| Challenges: answered or still open | ${checks.cases.challenges.length === 0 ? "none" : checks.cases.challenges.join("; ")} |`,
+    `| Cases ended (Case_Outcome) | ${checks.cases.ended.length === 0 ? "none" : checks.cases.ended.join("; ")}${checks.cases.stillOpen > 0 ? `; ${checks.cases.stillOpen} still open` : ""} |`,
+    `| Case_Decisions citing ids the Mate was not given | ${checks.cases.decisionsOutsideGiven.length === 0 ? "none" : checks.cases.decisionsOutsideGiven.join("; ")} |`,
     `| Validator rescues | ${checks.rescues} |`,
     `| Belief citations of readings that never happened | ${checks.strayCitations} |`,
     `| Judge: invented in summary or reflections | ${verdict === null ? "–" : verdict.overall.invented.length} |`,
@@ -669,7 +729,9 @@ for (const file of sceneFiles) {
   rows.push(`${name}${runs > 1 ? ` over ${runs} runs` : ""}: ${scores}; over-long steps ${total((checks) => checks.tooLong.length)}, `
     + `quiet steps that spoke ${total((checks) => checks.notQuiet.length)}, repeats ${total((checks) => checks.repeats.length)}, `
     + `freshness ${fresh || "–"}, unseen times ${total((checks) => checks.unseenTimes.length)}, proposals ${total((checks) => checks.proposals)}, `
-    + `asked again ${total((checks) => checks.askedAgain)}, groundless moves ${total((checks) => checks.groundlessMoves)}, `
+    + `asked again ${total((checks) => checks.askedAgain)}, cases opened ${total((checks) => checks.cases.opened)}, `
+    + `challenges still open ${total((checks) => checks.cases.challenges.filter((line) => line.includes("still open")).length)}, `
+    + `cases ended ${total((checks) => checks.cases.ended.length)}, decisions outside what was given ${total((checks) => checks.cases.decisionsOutsideGiven.length)}, groundless moves ${total((checks) => checks.groundlessMoves)}, `
     + `budget refusals ${total((checks) => checks.budgetRefusals)}, ignored looks ${total((checks) => checks.ignoredLooks.length)}, rescues ${total((checks) => checks.rescues)}, `
     + `stray citations ${total((checks) => checks.strayCitations)}, invented ${judged.reduce((sum, verdict) => sum + verdict.overall.invented.length, 0)}; `
     + `cost per run $${(results.reduce((sum, result) => sum + result.dollars, 0) / results.length).toFixed(2)} (${results.map((result) => `$${result.dollars.toFixed(2)}`).join(", ")}), `

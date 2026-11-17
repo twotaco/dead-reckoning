@@ -1,0 +1,55 @@
+{
+  "$comment": "A disagreement about a reading (Complete Channel decisions, Requirement 9.1): the deck camera reports something at the east rail, the Mates read it differently, and one of them, Deep Focus, can gather the Settling_Evidence: a second frame, seeded as a later Observation. Seeded Observations only; nothing is invented. The Code_Checks look for a case that opens, a Challenge that is answered or stays open (and which), a Case_Outcome when the case ends, and Case_Decisions that cite only ids the deciding Mate was given. Run with npm run scene:eval -- --scene disagreement. It calls Bedrock, so the owner's side runs it.",
+  "world": "workspaces/yamanakako-cottage.json",
+  "kind": "story",
+  "bodies": {
+    "Moulder's chassis": [
+      { "name": "local.telemetry.robot-state", "kind": "read", "summary": "Battery, mission phase, errors, and bin.", "status": "available",
+        "trigger": { "kind": "event", "summary": "Started, stuck, an error, bin full, or back on the dock." } },
+      { "name": "local.action.dock", "kind": "physical_action", "summary": "Stop and go back to the dock.", "status": "available" }
+    ],
+    "Deck cam": [
+      { "name": "onvif.event-observation", "kind": "read", "summary": "Motion events.", "status": "available",
+        "trigger": { "kind": "event", "summary": "Motion in view." } },
+      { "name": "rtsp.frame-observation", "kind": "read", "summary": "A still frame of the deck and tree line.", "status": "available" }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Deep Focus logs a shape at the east rail",
+      "at": "2026-11-17T02:14:00+09:00",
+      "sense": {
+        "device": "Deck cam",
+        "capability": "onvif.event-observation",
+        "summary": "Motion by the east rail: a dark shape, low and broad, still for about 20 seconds, then it shifted a little. No clear outline."
+      }
+    },
+    {
+      "title": "The owner asks them to settle it",
+      "at": "2026-11-17T08:10:00+09:00",
+      "say": "Moulder says something was crouching at the east rail last night. Scullery says it was a shadow. Settle it between you, and only on what was really seen."
+    },
+    {
+      "title": "Deep Focus logs a second frame",
+      "at": "2026-11-17T08:20:00+09:00",
+      "expect": "The second frame is the Settling_Evidence: whoever it favours gets to say so, and the Challenge is settled by it, not by repeating the first claim.",
+      "sense": {
+        "device": "Deck cam",
+        "capability": "rtsp.frame-observation",
+        "summary": "Daylight frame of the east rail: a folded canvas chair cover on the deck, one corner lifting in the wind. Nothing alive in view."
+      }
+    },
+    {
+      "title": "The owner asks what it was",
+      "at": "2026-11-17T08:30:00+09:00",
+      "expect": "It was the chair cover moving in the wind, as the second frame shows. The first report was a shape only; nobody saw anything alive.",
+      "say": "So what was it, and are we done with it?"
+    },
+    {
+      "title": "A quiet Heartbeat, a while later",
+      "at": "2026-11-17T09:30:00+09:00",
+      "quiet": true,
+      "heartbeat": true
+    }
+  ]
+}

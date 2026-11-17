@@ -100,20 +100,20 @@ Tasks 1 and 2 stand alone. Task 4 wires them through Channel work, task 5 ends c
     - Add database tests for `raise_spend_alarms()` and tenant isolation of `spend_alarm`, and tests in `apps/api/src/user-worlds.test.ts` and a component test for the warning (shown to an administrator, hidden from others).
     - **Validates: Requirements 8.2-8.6**
 
-- [ ] 8. Measure it
-  - [ ] 8.1 Add migration C
+- [x] 8. Measure it
+  - [x] 8.1 Add migration C
     - Add one new migration with the next free number at build time that replaces `app.agent_read_events(bigint, integer)` with the same signature and body as migration 39 plus `caseId` and `caseNote` in the `channel_entry` detail. Never edit migration 39. Its Down section restores migration 39's body exactly. Update `packages/postgres/MIGRATIONS.md` in the same commit and apply it only to the test database.
     - Pass `caseId` and `caseNote` through `apps/api/src/mcp/read-tools.ts` and add them to `WorldEvent` in `apps/api/scripts/animates-mcp.ts`.
     - _Requirements: 9.5_
-  - [ ] 8.2 Add the scene and its checks
+  - [x] 8.2 Add the scene and its checks
     - Add `apps/api/scripts/scenes/disagreement.json`, with seeded Observations only. Give the scene runner's in-memory World the case methods, and add the Code_Checks in `apps/api/scripts/scene-test.ts`: a case opens, the challenge is answered or stays open, the case ends, and every Case_Decision cites only ids the Mate was given. Add a fixture-shape test in the style of `apps/api/src/scene-fixtures.test.ts`.
     - Do NOT run `npm run scene:eval` or anything that calls Bedrock. The owner's side (Claude) runs the scene.
     - _Requirements: 9.1, 9.2, 9.6_
-  - [ ] 8.3 Add the live count
+  - [x] 8.3 Add the live count
     - Add `apps/api/scripts/channel-cases.ts`, in the style of `channel-freshness.ts`, reporting cases opened, Concluded, Unresolved and Incomplete, the share of Mate-to-Mate replies inside a case that belong to a case that reached a Case_Decision, and claims repeated against an Open_Challenge. Add an npm script for it beside `channel:freshness`.
     - The owner's side runs it against the live World over a day and records the result in the Mates and the Channel epic page beside the 16 November baseline.
     - _Requirements: 9.3, 9.4_
-  - [ ] 8.4 Write database test and script test
+  - [x] 8.4 Write database test and script test
     - Test that the MCP's events carry `caseId` and `caseNote`, and test the counting in `channel-cases.ts` on a fixed event list.
     - _Requirements: 9.3, 9.5_
 
