@@ -1,6 +1,6 @@
-import { noteModelUsage } from "@dead-reckoning/application";
+import { ACTIVE_MEMORIES_MAX, noteModelUsage } from "@dead-reckoning/application";
 import type {
-  ChannelModel, DirectorChoice, EstablishInput, Established, DirectorInput, MateTurn, MateTurnInput, Reflection, ReflectionInput, SummaryInput,
+  ChannelModel, Consolidation, ConsolidationInput, DirectorChoice, EstablishInput, Established, DirectorInput, MateTurn, MateTurnInput, Reflection, ReflectionInput, SummaryInput,
 } from "@dead-reckoning/application";
 import { DeviceActionError } from "@dead-reckoning/postgres";
 import type {
@@ -62,6 +62,10 @@ function harness(options: Readonly<{
   recent?: Record<string, unknown>[];
   /** Facts the World already holds. */
   facts?: { id: string; statement: string; sources: unknown[]; establishedAt: string }[];
+  /** What saving a Mate's continuity answers, in turn; true once these run out. */
+  saves?: boolean[];
+  /** Saving a continuity changes the Mate the next read sees, as the database does. */
+  persistSaves?: boolean;
 }> = {}) {
   const addedFacts: Record<string, unknown>[] = [];
   const retiredFacts: unknown[][] = [];
@@ -102,7 +106,15 @@ function harness(options: Readonly<{
       retireWorldFact: async (...args: unknown[]) => { retiredFacts.push(args); return true; },
       saveSummary: async (_env: string, summary: unknown) => { summaries.push(summary); return true; },
       since: async () => options.since ?? [],
-      saveContinuity: async (...args: unknown[]) => { continuities.push(args); return true; },
+      saveContinuity: async (...args: unknown[]) => {
+        continuities.push(args);
+        const saved = options.saves?.shift() ?? true;
+        const at = crew.findIndex((mate) => mate.id === args[1]);
+        if (saved && options.persistSaves && at >= 0) {
+          crew[at] = { ...crew[at]!, continuity: args[2] as Record<string, unknown>, version: crew[at]!.version + 1 };
+        }
+        return saved;
+      },
       holdConversation: async () => options.newest ?? "l2",
       direction: async () => ({ name: "Cottage", description: "A cottage.", scenario: options.scenario ?? "", heartbeatMinutes: 30, timeZone: "Asia/Tokyo" }),
       stillKey: async (_env: string, mediaIds: readonly string[]) => (mediaIds.length > 0 ? "org/x/still.jpg" : null),
@@ -133,6 +145,7 @@ function harness(options: Readonly<{
     next: vi.fn<(input: DirectorInput) => Promise<DirectorChoice>>(async () => ({ mateId: null, request: null })),
     heartbeat: vi.fn<(input: DirectorInput) => Promise<DirectorChoice>>(async () => ({ mateId: null, request: null })),
     establish: vi.fn<(input: EstablishInput) => Promise<Established>>(async () => ({ add: [], retire: [] })),
+    consolidate: vi.fn<(input: ConsolidationInput) => Promise<Consolidation>>(async () => ({ beliefs: [], merge: [], lower: [], contradicted: [] })),
     summarize: vi.fn<(input: SummaryInput) => Promise<string>>(async () => "Moulder suspects the deck; Scullery wants the frame."),
     reflect: vi.fn<(input: ReflectionInput) => Promise<Reflection>>(async () => ({
       beliefs: [{ summary: "Something uses the east rail at night.", disposition: "suspected" }],
@@ -518,6 +531,88 @@ describe("the Channel's work", () => {
     expect(model.speak.mock.calls[0]![0].facts).toEqual(["The shelf is by the east window."]);
     const inputs = turnInputs[0]!.inputsJson as { kind: string; text: string }[];
     expect(inputs.slice(0, 2)).toEqual([{ kind: "summary", text: "Quiet." }, { kind: "fact", text: "The shelf is by the east window." }]);
+  });
+
+  describe("Consolidation", () => {
+    const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+    const stored = (id: string, createdAt: string, extra: Record<string, unknown> = {}) => ({
+      id, title: id, createdAt, recollection: [{ text: `Visit ${id}`, label: "fact", citations: [] }],
+      sources: [{ kind: "sensed", observationId: `obs-${id}` }], importance: 3, about: ["shelf"], from: createdAt, to: createdAt, ...extra,
+    });
+    /** Runs work with the first crew member's continuity replaced for its duration. */
+    const withContinuity = async (continuity: Record<string, unknown>, work: () => Promise<void>) => {
+      const original = crew[0]!;
+      crew[0] = { ...original, continuity };
+      try { await work(); } finally { crew[0] = original; }
+    };
+    const lines = [4, 5, 6].map((n) => ({
+      id: `m${n}`, sequence: n, senderKind: "mate", senderMateId: "moulder", senderLabel: "Moulder", body: "A figure at the shelf.", observationIds: [],
+      createdAt: "2026-11-07T02:20:00.000Z",
+    }));
+
+    it("shows the model the Mate's active Memories, applies its answer, and saves with the version it read", async () => {
+      const { run, model, continuities } = harness();
+      model.consolidate.mockResolvedValueOnce({ beliefs: [], merge: [{ keep: "a", retire: ["b"] }], lower: [], contradicted: [] });
+      await withContinuity({ memories: [stored("a", hoursAgo(5)), stored("b", hoursAgo(4))] }, () => run("consolidate", { mateId: "moulder" }));
+      expect(model.consolidate.mock.calls[0]![0]).toMatchObject({ mate: { name: "Moulder" }, unconsolidated: ["a", "b"], memories: [{ id: "a" }, { id: "b" }] });
+      const [, mateId, saved, version] = continuities[0] as [string, string, { memories: { id: string; retired?: { reason: string } }[] }, number];
+      expect(mateId).toBe("moulder");
+      expect(version).toBe(1);
+      expect(saved.memories.find((m) => m.id === "b")?.retired?.reason).toBe("merged");
+    });
+
+    it("reads again and applies the same answer once if the Mate changed meanwhile, then gives up", async () => {
+      const retry = harness({ saves: [false, true] });
+      retry.model.consolidate.mockResolvedValueOnce({ beliefs: [], merge: [{ keep: "a", retire: ["b"] }], lower: [], contradicted: [] });
+      await withContinuity({ memories: [stored("a", hoursAgo(5)), stored("b", hoursAgo(4))] }, () => retry.run("consolidate", { mateId: "moulder" }));
+      expect(retry.continuities).toHaveLength(2);
+      expect(retry.model.consolidate).toHaveBeenCalledTimes(1);
+
+      const giveUp = harness({ saves: [false, false] });
+      await withContinuity({ memories: [stored("a", hoursAgo(5))] }, () => giveUp.run("consolidate", { mateId: "moulder" }));
+      expect(giveUp.continuities).toHaveLength(2);
+      expect(giveUp.model.consolidate).toHaveBeenCalledTimes(1);
+    });
+
+    it("does nothing for a Mate with nothing new to look at", async () => {
+      const { run, model, continuities } = harness();
+      await withContinuity({ memories: [stored("a", hoursAgo(5))], consolidatedThrough: hoursAgo(1) }, () => run("consolidate", { mateId: "moulder" }));
+      expect(model.consolidate).not.toHaveBeenCalled();
+      expect(continuities).toEqual([]);
+    });
+
+    it("queues one Consolidation per Mate from a wrap-up that leaves 8 unseen Memories, and none below that", async () => {
+      const eight = Array.from({ length: 8 }, (_, i) => stored(`m${i}`, hoursAgo(3)));
+      const many = harness({ since: lines });
+      await withContinuity({ memories: eight }, () => many.run("wrap_up", {}));
+      expect(many.queued.filter((work) => work.kind === "consolidate")).toEqual([
+        expect.objectContaining({ payload: { mateId: "moulder" }, dedupeKey: "consolidate:moulder" }),
+      ]);
+      const few = harness({ since: lines });
+      await withContinuity({ memories: eight.slice(0, 2) }, () => few.run("wrap_up", {}));
+      expect(few.queued.filter((work) => work.kind === "consolidate")).toEqual([]);
+    });
+
+    it("consolidates a Mate at its limit before saving the new memory", async () => {
+      const full = Array.from({ length: ACTIVE_MEMORIES_MAX }, (_, i) => stored(`m${i}`, hoursAgo(30 + i)));
+      const { run, model, continuities } = harness({ since: lines, persistSaves: true });
+      await withContinuity({ memories: full, consolidatedThrough: hoursAgo(1) }, () => run("wrap_up", {}));
+      expect(model.consolidate).toHaveBeenCalledTimes(1);
+      expect(model.consolidate.mock.invocationCallOrder[0]!).toBeLessThan(model.reflect.mock.invocationCallOrder[0]!);
+      const moulderSaves = continuities.filter((args) => args[1] === "moulder").map((args) => args[2] as { memories: { retired?: unknown }[] });
+      // The first save is Consolidation's, which left a place free; the second adds the new memory.
+      expect(moulderSaves[0]!.memories.filter((m) => m.retired === undefined)).toHaveLength(ACTIVE_MEMORIES_MAX - 1);
+      expect(moulderSaves[1]!.memories.filter((m) => m.retired === undefined)).toHaveLength(ACTIVE_MEMORIES_MAX);
+    });
+
+    it("queues, on a Heartbeat, a Consolidation for a Mate with a Memory Consolidation has not seen for a day", async () => {
+      const { run, queued } = harness({ scenario: "Dead Reckoning." });
+      await withContinuity({ memories: [stored("old", hoursAgo(30))] }, () => run("heartbeat", {}));
+      expect(queued).toContainEqual(expect.objectContaining({ kind: "consolidate", payload: { mateId: "moulder" }, dedupeKey: "consolidate:moulder" }));
+      const quiet = harness({ scenario: "Dead Reckoning." });
+      await withContinuity({ memories: [stored("fresh", hoursAgo(2))] }, () => quiet.run("heartbeat", {}));
+      expect(quiet.queued.filter((work) => work.kind === "consolidate")).toEqual([]);
+    });
   });
 
   it("waits for more before folding in an exchange that barely happened", async () => {

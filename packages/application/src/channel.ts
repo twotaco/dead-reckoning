@@ -8,7 +8,11 @@ import {
 } from "@aws-sdk/client-bedrock-runtime";
 import { BOUNDED_MOVEMENT_CAPABILITY } from "@dead-reckoning/domain";
 
-import { SOURCE_KINDS, type ExchangeRecords, type Importance, type PersonClaim, type SourceClaim } from "./memory.js";
+import {
+  SOURCE_KINDS,
+  type Consolidation, type ConsolidationBelief, type ConsolidationMemory,
+  type ExchangeRecords, type Importance, type PersonClaim, type SourceClaim,
+} from "./memory.js";
 
 /**
  * The Channel: one shared conversation per World. A Mate senses only through
@@ -234,6 +238,15 @@ export type ReflectionInput = Readonly<{
   held: readonly Readonly<{ id: string; account: string }>[];
 }>;
 
+export type ConsolidationInput = Readonly<{
+  world: Readonly<{ name: string; description: string; now?: string }>;
+  mate: Readonly<{ name: string; identitySummary: string; traits: readonly string[]; voice?: string; lens?: string }>;
+  /** Its active Memories, oldest first, and the ids of those Consolidation has not yet seen. */
+  memories: readonly ConsolidationMemory[];
+  unconsolidated: readonly string[];
+  beliefs: readonly ConsolidationBelief[];
+}>;
+
 export type EstablishInput = Readonly<{
   world: Readonly<{ name: string; description: string; now?: string }>;
   scenario: string;
@@ -289,6 +302,8 @@ export interface ChannelModel {
   reflect(input: ReflectionInput): Promise<Reflection>;
   /** What an exchange established about the World itself, from evidence. */
   establish(input: EstablishInput): Promise<Established>;
+  /** What a Mate's repeated Memories amount to: Beliefs, merges, and Beliefs later evidence contradicts. */
+  consolidate(input: ConsolidationInput): Promise<Consolidation>;
 }
 
 /** Hears what a validator dropped or clamped from a model's output, as a short description. */
@@ -386,6 +401,60 @@ export function validateReflection(raw: unknown, input: ReflectionInput, rescued
   const feelings = named.filter((feeling, index, all) => all.findIndex((other) => other.about === feeling.about) === index);
   if (feelings.length < named.length) rescued(`${named.length - feelings.length} repeated feelings about the same Mate dropped`);
   return { beliefs: allBeliefs.slice(0, 6), goals: allGoals.slice(0, 3), feelings, decision: validateDecision(value.decision, input, rescued) };
+}
+
+/** The most Beliefs, merges, and contradictions one Consolidation may return. */
+export const CONSOLIDATION_LIMITS = { beliefs: 8, merge: 20, lower: 40, contradicted: 6 } as const;
+
+/** Keeps a Consolidation to ids the Mate holds and sane lengths. `applyConsolidation` checks the ids again against what it holds now. */
+export function validateConsolidation(raw: unknown, input: ConsolidationInput, rescued: RescueNote = unheard): Consolidation {
+  const value = isRecord(raw) ? raw : {};
+  if (!isRecord(raw)) rescued("the consolidation was not an object");
+  const memoryIds = new Set(input.memories.map((memory) => memory.id));
+  const beliefIds = new Set(input.beliefs.map((belief) => belief.id));
+  const idList = (items: unknown, known: ReadonlySet<string>, what: string): string[] => {
+    const given = (Array.isArray(items) ? items : []).filter((id): id is string => typeof id === "string");
+    const kept = [...new Set(given.filter((id) => known.has(id)))];
+    if (kept.length < new Set(given).size) rescued(`${new Set(given).size - kept.length} ${what} ids it does not hold dropped`);
+    return kept;
+  };
+  const array = (items: unknown, max: number, what: string): unknown[] => {
+    const given = Array.isArray(items) ? items : [];
+    if (given.length > max) rescued(`${given.length - max} ${what} over the limit of ${max} dropped`);
+    return given.slice(0, max);
+  };
+  const beliefs = array(value.beliefs, CONSOLIDATION_LIMITS.beliefs, "beliefs").flatMap((item) => {
+    const entry = isRecord(item) ? item : {};
+    const summary = typeof entry.summary === "string" ? entry.summary.trim().slice(0, 300) : "";
+    const formedFrom = idList(entry.formedFrom, memoryIds, "memory");
+    if (summary === "" || formedFrom.length === 0) return [];
+    const disposition = BELIEF_DISPOSITIONS.find((known) => known === entry.disposition);
+    if (disposition === undefined) rescued(`belief disposition ${JSON.stringify(entry.disposition)} became unresolved`);
+    const named = typeof entry.id === "string" && entry.id !== "" ? entry.id : null;
+    if (named !== null && !beliefIds.has(named)) rescued("strengthened a belief it does not hold, so it became a new one");
+    return [{ id: named !== null && beliefIds.has(named) ? named : null, summary, disposition: disposition ?? "unresolved", formedFrom }];
+  });
+  const merge = array(value.merge, CONSOLIDATION_LIMITS.merge, "merges").flatMap((item) => {
+    const entry = isRecord(item) ? item : {};
+    const keep = typeof entry.keep === "string" && memoryIds.has(entry.keep) ? entry.keep : null;
+    const retire = idList(entry.retire, memoryIds, "memory").filter((id) => id !== keep);
+    if (keep === null) { rescued("a merge kept a memory it does not hold"); return []; }
+    return retire.length === 0 ? [] : [{ keep, retire }];
+  });
+  const lower = array(value.lower, CONSOLIDATION_LIMITS.lower, "importance changes").flatMap((item) => {
+    const entry = isRecord(item) ? item : {};
+    if (typeof entry.id !== "string" || !memoryIds.has(entry.id) || typeof entry.importance !== "number" || !Number.isFinite(entry.importance)) return [];
+    return [{ id: entry.id, importance: Math.min(5, Math.max(1, Math.round(entry.importance))) }];
+  });
+  const contradicted = array(value.contradicted, CONSOLIDATION_LIMITS.contradicted, "contradictions").flatMap((item) => {
+    const entry = isRecord(item) ? item : {};
+    const beliefId = typeof entry.beliefId === "string" && beliefIds.has(entry.beliefId) ? entry.beliefId : null;
+    const byMemoryIds = idList(entry.byMemoryIds, memoryIds, "memory");
+    const take = typeof entry.take === "string" ? entry.take.trim() : "";
+    if (beliefId === null || byMemoryIds.length === 0 || take === "") { rescued("a contradiction was missing its belief, evidence, or take"); return []; }
+    return [{ beliefId, byMemoryIds, take: take.slice(0, 300) }];
+  });
+  return { beliefs, merge, lower, contradicted };
 }
 
 /** The most facts one exchange may add. */
@@ -595,6 +664,71 @@ const REFLECTION_SCHEMA = {
   },
 };
 
+const CONSOLIDATE_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["beliefs", "merge", "lower", "contradicted"],
+  properties: {
+    beliefs: {
+      type: "array",
+      description: "Beliefs that several memories add up to: new ones, or held ones they strengthen.",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "summary", "disposition", "formedFrom"],
+        properties: {
+          id: { type: "string", description: "The id of a held belief this strengthens, or an empty string for a new one." },
+          summary: { type: "string", description: "What usually happens or what it now understands, in the character's own terms." },
+          disposition: { type: "string", enum: [...BELIEF_DISPOSITIONS] },
+          formedFrom: { type: "array", items: { type: "string" }, description: "Ids of the memories it rests on." },
+        },
+      },
+    },
+    merge: {
+      type: "array",
+      description: "Memories that say the same thing: the one to keep and the ones to retire.",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["keep", "retire"],
+        properties: { keep: { type: "string" }, retire: { type: "array", items: { type: "string" } } },
+      },
+    },
+    lower: {
+      type: "array",
+      description: "Memories now folded into a belief, with a lower importance from 1 to 5.",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "importance"],
+        properties: { id: { type: "string" }, importance: { type: "number" } },
+      },
+    },
+    contradicted: {
+      type: "array",
+      description: "Held beliefs that later memories contradict.",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["beliefId", "byMemoryIds", "take"],
+        properties: {
+          beliefId: { type: "string" },
+          byMemoryIds: { type: "array", items: { type: "string" }, description: "Ids of the memories that contradict it." },
+          take: { type: "string", description: "What the character makes of having been wrong, in its own voice, at most two sentences." },
+        },
+      },
+    },
+  },
+};
+
+export const CONSOLIDATE_SYSTEM = `You tidy the memory of one character in a World of devices with characters. You are given its active memories (each with an id, what happened, what it made of it, an importance from 1 to 5, when it covers, and where it came from), the ones not yet looked at (unconsolidated), and its beliefs.
+Do four things, only where the memories really support them.
+1. Beliefs: when several memories describe the same pattern, such as the same visit again or the same reading at the same hour, form one belief about what usually happens, or strengthen a held belief by naming its id. List the memory ids it rests on in formedFrom. Write it in the character's own terms. A belief resting only on memories marked concluded is only a suspicion: use disposition unresolved or suspected.
+2. Merge: when memories say the same thing, keep the best one and retire the rest.
+3. Lower: when a memory is now folded into a belief, give it a lower importance.
+4. Contradicted: when later memories show a held belief was wrong, name the belief, the memories that contradict it, and, in the character's own voice and at most two sentences, what it makes of having been wrong.
+Use only ids you were given. Never invent events, readings, or visitors, and never change what the character is like: personality is not yours to change. Most memories stay as they are; return empty lists for what does not apply.`;
+
 const ESTABLISH_SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -692,7 +826,7 @@ export function noteModelUsage(usage: ModelCallUsage): void {
 }
 
 /** A validator's change to one model call's output: which call, which model, and what it changed. */
-export type ValidatorRescue = Readonly<{ call: "mate_turn" | "director_next" | "heartbeat" | "summary" | "reflection" | "establish"; modelId: string; what: string }>;
+export type ValidatorRescue = Readonly<{ call: "mate_turn" | "director_next" | "heartbeat" | "summary" | "reflection" | "establish" | "consolidate"; modelId: string; what: string }>;
 
 const rescueScope = new AsyncLocalStorage<ValidatorRescue[]>();
 
@@ -767,6 +901,12 @@ export class BedrockChannelModel implements ChannelModel {
     const raw = await this.#call(this.#config.directorModelId, ESTABLISH_SYSTEM,
       [{ text: JSON.stringify({ task: "establish_facts", ...input }) }], "world_facts", ESTABLISH_SCHEMA, 1_000);
     return validateEstablished(raw, input, noteRescue("establish", this.#config.directorModelId));
+  }
+
+  async consolidate(input: ConsolidationInput): Promise<Consolidation> {
+    const raw = await this.#call(this.#config.mateModelId, CONSOLIDATE_SYSTEM,
+      [{ text: JSON.stringify({ task: "consolidate_memories", ...input }) }], "consolidation", CONSOLIDATE_SCHEMA, 3_000);
+    return validateConsolidation(raw, input, noteRescue("consolidate", this.#config.mateModelId));
   }
 
   async #call(modelId: string, system: string, content: ContentBlock[], name: string, schema: object, maxTokens = 1_000): Promise<unknown> {

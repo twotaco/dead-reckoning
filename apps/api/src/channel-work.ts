@@ -1,6 +1,11 @@
 import {
+  ACTIVE_MEMORIES_MAX,
+  activeMemoryCount,
+  applyConsolidation,
   checkFactSources,
   checkPeople,
+  consolidationDue,
+  consolidationView,
   checkSources,
   continuityForSave,
   evaluateTrigger,
@@ -106,7 +111,54 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
     }
   }
 
+  /**
+   * Consolidates one Mate's memories. It reads the Mate, asks the model once, and saves what the model said with a
+   * version check. If the Mate changed meanwhile (a wrap-up saved), it reads again and applies the same answer to what
+   * is there now, once; then it gives up until the next trigger. Returns whether anything was saved.
+   */
+  async function consolidateMate(job: ClaimedWork, as: (operation: string) => VerifiedPrincipalContext, mateId: string): Promise<boolean> {
+    const read = () => runner.run(as("character_write"), async (repositories) => ({
+      mate: (await repositories.channel.crew(job.environmentId)).find((member) => member.id === mateId),
+      direction: await repositories.channel.direction(job.environmentId),
+    }));
+    const first = await read();
+    if (first.mate === undefined) return false;
+    const view = consolidationView(first.mate.continuity);
+    if (view.unconsolidated.length === 0 && view.memories.length < ACTIVE_MEMORIES_MAX) return false;
+    const profile = first.mate.profile;
+    const clock = worldClock(first.direction?.timeZone ?? "UTC");
+    const consolidation = await metered(as, job.environmentId, mateId, () => model.consolidate({
+      world: { name: first.direction?.name ?? "", description: first.direction?.description ?? "", now: clock(new Date(now()).toISOString()) },
+      mate: {
+        name: first.mate!.name,
+        identitySummary: typeof profile.identitySummary === "string" ? profile.identitySummary : "",
+        traits: strings(profile.personalityTraits),
+        ...(typeof profile.voice === "string" ? { voice: profile.voice } : {}),
+        ...(typeof profile.lens === "string" ? { lens: profile.lens } : {}),
+      },
+      memories: view.memories, unconsolidated: view.unconsolidated, beliefs: view.beliefs,
+    }));
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const mate = attempt === 0 ? first.mate : (await read()).mate;
+      if (mate === undefined) return false;
+      const at = new Date(now());
+      const applied = applyConsolidation(mate.continuity, consolidation, {
+        at: at.toISOString(), newId: randomUUID, organizationId: job.organizationId, environmentId: job.environmentId, seenThrough: view.seenThrough,
+      });
+      const saved = await runner.run(as("character_write"), (repositories) =>
+        repositories.channel.saveContinuity(job.environmentId, mateId, continuityForSave(applied.continuity, at), mate.version));
+      if (saved) return true;
+    }
+    log(`${first.mate.name}'s memories weren't consolidated: its profile kept changing`);
+    return false;
+  }
+
   return {
+    // Merges a Mate's repeated memories into beliefs and retires the ones that say the same thing.
+    consolidate: async (job, as) => {
+      await consolidateMate(job, as, text(job.payload.mateId));
+    },
+
     // A new Observation: does it wake anyone, and who?
     observation: async (job, as) => {
       const observationId = text(job.payload.observationId);
@@ -364,7 +416,19 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const beliefCitations = cited.slice(0, 5);
       const exchangeFrom = said[0]!.createdAt;
       const exchangeTo = said.at(-1)!.createdAt;
-      for (const mate of gathered.crew.filter((member) => speakers.has(member.id))) {
+      for (const listed of gathered.crew.filter((member) => speakers.has(member.id))) {
+        // A Mate at its limit of memories is consolidated before this save, so the new one has room.
+        let mate = listed;
+        if (activeMemoryCount(upgradeContinuity(listed.continuity)) >= ACTIVE_MEMORIES_MAX) {
+          try {
+            if (await consolidateMate(job, as, listed.id)) {
+              mate = (await runner.run(as("character_write"), (repositories) => repositories.channel.crew(job.environmentId)))
+                .find((member) => member.id === listed.id) ?? listed;
+            }
+          } catch (error) {
+            log(`${listed.name}'s memories weren't consolidated: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
         const profile = mate.profile;
         const exchange: ExchangeRecords = {
           observations: readings.map((reading) => ({ id: reading.id, own: mate.body !== null && reading.providerId === mate.body.providerId })),
@@ -411,6 +475,10 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         const kept = await runner.run(as("character_write"), (repositories) =>
           repositories.channel.saveContinuity(job.environmentId, mate.id, continuity, mate.version));
         if (!kept) log(`${mate.name}'s reflection wasn't saved: its profile changed meanwhile`);
+        // Enough new memories since Consolidation last looked: one job per Mate, collapsed while one waits.
+        else if (consolidationDue(continuity, now())) {
+          await runner.run(as("character_write"), (repositories) => enqueue(repositories, job, "consolidate", { mateId: mate.id }, `consolidate:${mate.id}`));
+        }
       }
       // More waiting than one wrap-up takes: carry on with the rest.
       if (gathered.lines.length === 120) await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job, 0));
@@ -423,6 +491,13 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         readings: await repositories.channel.sharedReadings(job.environmentId),
         actions: await repositories.deviceActions.latest(job.environmentId),
       }));
+      // Each day, a Mate with memories Consolidation has not seen for a day gets one.
+      const overdue = scene.crew.filter((member) => consolidationDue(upgradeContinuity(member.continuity), now(), false));
+      if (overdue.length > 0) {
+        await runner.run(as("character_write"), async (repositories) => {
+          for (const member of overdue) await enqueue(repositories, job, "consolidate", { mateId: member.id }, `consolidate:${member.id}`);
+        });
+      }
       if (scene.scenario === "" || scene.crew.length === 0) return;
       // A conversation is going on: let it carry on instead of starting another beside it.
       const spoken = scene.lines.filter((line) => line.kind !== "director").at(-1);

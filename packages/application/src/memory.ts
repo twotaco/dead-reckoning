@@ -457,3 +457,225 @@ const KIND_WORDS: Record<Source["kind"], string> = {
 export function withKinds(text: string, kinds: readonly Source["kind"][]): string {
   return kinds.length === 0 ? text : `[${kinds.map((kind) => KIND_WORDS[kind]).join(", ")}] ${text}`;
 }
+
+// ── Consolidation (task 7) ──────────────────────────────────────────────────
+
+/** Unconsolidated Memories that call for a Consolidation. */
+export const CONSOLIDATE_THRESHOLD = 8;
+/** A Memory this old that Consolidation has not seen calls for one, so each Mate is consolidated at least once a day. */
+export const CONSOLIDATE_DAILY_MS = 24 * 60 * 60 * 1000;
+
+/** What Consolidation is asked about one Memory. */
+export type ConsolidationMemory = Readonly<{
+  id: string; account: string; take: string; importance: number; about: readonly string[];
+  from: string; to: string; kinds: readonly Source["kind"][]; createdAt: string;
+}>;
+
+export type ConsolidationBelief = Readonly<{ id: string; summary: string; disposition: string; formedFrom: readonly string[] }>;
+
+/** What a model returns from Consolidation, checked by `applyConsolidation` against what the Mate holds. */
+export type Consolidation = Readonly<{
+  /** Beliefs formed or strengthened from several Memories. An id names a held Belief to strengthen. */
+  beliefs: readonly Readonly<{ id: string | null; summary: string; disposition: string; formedFrom: readonly string[] }>[];
+  /** Memories that say the same thing: keep one, retire the rest. */
+  merge: readonly Readonly<{ keep: string; retire: readonly string[] }>[];
+  /** Memories folded into a Belief, with a lower Importance. */
+  lower: readonly Readonly<{ id: string; importance: number }>[];
+  /** Beliefs later Memories contradict, with what the Mate makes of having been wrong. */
+  contradicted: readonly Readonly<{ beliefId: string; byMemoryIds: readonly string[]; take: string }>[];
+}>;
+
+const isActive = (entry: unknown): entry is Record_ => isRecord(entry) && !isRetired(entry);
+const createdAtOf = (memory: Record_): string => (typeof memory.createdAt === "string" ? memory.createdAt : "");
+
+/** The active Memories Consolidation has not yet seen: those kept after `consolidatedThrough`. */
+export function unconsolidatedMemories(continuity: Readonly<Record<string, unknown>>): Record<string, unknown>[] {
+  const through = typeof continuity.consolidatedThrough === "string" ? continuity.consolidatedThrough : "";
+  return (list(continuity.memories).filter(isActive) as Record_[]).filter((memory) => createdAtOf(memory) > through);
+}
+
+/** How many active Memories a Mate holds. */
+export const activeMemoryCount = (continuity: Readonly<Record<string, unknown>>): number => list(continuity.memories).filter(isActive).length;
+
+/** Whether a Mate is due a Consolidation: enough new Memories, or one that has waited a day. */
+export function consolidationDue(continuity: Readonly<Record<string, unknown>>, now: number, byThreshold = true): boolean {
+  const fresh = unconsolidatedMemories(continuity);
+  if (byThreshold && fresh.length >= CONSOLIDATE_THRESHOLD) return true;
+  return fresh.some((memory) => now - Date.parse(createdAtOf(memory)) >= CONSOLIDATE_DAILY_MS);
+}
+
+const factualCitations = (sources: readonly unknown[]) => [...new Set(sources.flatMap((source) =>
+  !isRecord(source) ? [] : source.kind === "sensed" && typeof source.observationId === "string" ? [source.observationId]
+    : source.kind === "concluded" && isRecord(source.from) ? list(source.from.observationIds).map(String) : []))]
+  .map((factualRecordId) => ({ kind: "factual_record" as const, factualRecordId }));
+
+/**
+ * Applies a Consolidation to a Mate's continuity. Every id is checked against what the Mate holds, and any it does not
+ * recognise is ignored. Beliefs take the Sources of the Memories they were formed from, and one formed only from
+ * concluded Memories stays unresolved. A merged or contradicted entry is retired with its reason and time, never deleted.
+ * The result keeps at most ACTIVE_MEMORIES_MAX active Memories, one place free for the next save, retiring the least
+ * important and oldest first. It never touches goals, relationships, or personality traits.
+ */
+export function applyConsolidation(
+  continuity: Readonly<Record<string, unknown>>,
+  consolidation: Consolidation,
+  context: Readonly<{
+    at: string; newId: () => string; organizationId: string; environmentId: string;
+    /** The newest `createdAt` among the Memories the model was shown; later ones were not seen and stay unconsolidated. */
+    seenThrough?: string;
+  }>,
+): Readonly<{ continuity: Record<string, unknown>; changes: number }> {
+  const upgraded = upgradeContinuity(continuity);
+  const seenThrough = context.seenThrough ?? (list(upgraded.memories).filter(isActive) as Record_[]).map(createdAtOf).sort().at(-1) ?? "";
+  const memories = new Map((list(upgraded.memories) as Record_[]).filter(isActive).map((memory) => [String(memory.id), { ...memory }]));
+  const all = list(upgraded.memories) as Record_[];
+  const replaced = (id: string, next: Record_) => memories.set(id, next);
+  const beliefs = (list(upgraded.beliefs) as Record_[]).map((belief) => ({ ...belief }));
+  const activeBelief = (id: string) => beliefs.find((belief) => belief.id === id && !isRetired(belief));
+  const day = context.at.slice(0, 10);
+  let changes = 0;
+  const retiredNow = new Map<string, Record_>();
+  const retire = (id: string, reason: "merged" | "consolidated" | "contradicted", into?: string) => {
+    const memory = memories.get(id);
+    if (memory === undefined) return false;
+    memories.delete(id);
+    retiredNow.set(id, { ...memory, retired: { at: context.at, reason, ...(into === undefined ? {} : { into }) } });
+    return true;
+  };
+
+  // Same thing said twice: keep one, widen it with what the others held, retire the rest.
+  for (const { keep, retire: gone } of consolidation.merge) {
+    const kept = memories.get(keep);
+    if (kept === undefined) { changes += 1 + gone.length; continue; }
+    for (const id of new Set(gone)) {
+      const old = memories.get(id);
+      const into = memories.get(keep)!;
+      if (old === undefined || id === keep) { changes += 1; continue; }
+      replaced(keep, {
+        ...into,
+        from: [into.from, old.from].filter((time): time is string => typeof time === "string").sort()[0] ?? into.from,
+        to: [into.to, old.to].filter((time): time is string => typeof time === "string").sort().at(-1) ?? into.to,
+        importance: Math.max(Number(into.importance ?? UPGRADED_IMPORTANCE), Number(old.importance ?? UPGRADED_IMPORTANCE)),
+        sources: uniqueBy([...list(into.sources), ...list(old.sources)], (source) => JSON.stringify(source)),
+        about: [...new Set([...list(into.about), ...list(old.about)].map(String))],
+      });
+      retire(id, "merged", keep);
+    }
+  }
+
+  // Beliefs formed or strengthened from several Memories.
+  const formed: Record_[] = [];
+  for (const proposed of consolidation.beliefs) {
+    const from = [...new Set(proposed.formedFrom)].filter((id) => memories.has(id) || retiredNow.has(id));
+    changes += new Set(proposed.formedFrom).size - from.length;
+    if (from.length === 0) { changes += 1; continue; }
+    const sources = uniqueBy(from.flatMap((id) => list((memories.get(id) ?? retiredNow.get(id))!.sources)), (source) => JSON.stringify(source));
+    const onlyConcluded = sources.every((source) => isRecord(source) && source.kind === "concluded");
+    const disposition = onlyConcluded ? "unresolved" : proposed.disposition;
+    const held = proposed.id === null ? undefined : activeBelief(proposed.id);
+    if (held !== undefined) {
+      Object.assign(held, {
+        summary: proposed.summary, disposition,
+        reason: `Strengthened by Consolidation on ${day}.`,
+        formedFrom: [...new Set([...list(held.formedFrom).map(String), ...from])],
+        sources: uniqueBy([...list(held.sources), ...sources], (source) => JSON.stringify(source)),
+        citations: factualCitations(uniqueBy([...list(held.sources), ...sources], (source) => JSON.stringify(source))),
+      });
+    } else {
+      if (proposed.id !== null) changes += 1;
+      formed.push({
+        id: context.newId(), summary: proposed.summary, disposition,
+        reason: `Formed from ${from.length} memories by Consolidation on ${day}.`,
+        citations: factualCitations(sources), sources, formedFrom: from,
+      });
+    }
+  }
+
+  // Memories folded into a Belief lose Importance, never gain it.
+  for (const { id, importance } of consolidation.lower) {
+    const memory = memories.get(id);
+    if (memory === undefined) { changes += 1; continue; }
+    replaced(id, { ...memory, importance: Math.min(Number(memory.importance ?? UPGRADED_IMPORTANCE), Math.max(1, Math.round(importance))) });
+  }
+
+  // A Belief later Memories contradict is retired, and the Mate remembers that it was wrong.
+  const wrong: Record_[] = [];
+  for (const { beliefId, byMemoryIds, take } of consolidation.contradicted) {
+    const belief = activeBelief(beliefId);
+    const by = [...new Set(byMemoryIds)].filter((id) => memories.has(id));
+    if (belief === undefined || by.length === 0) { changes += 1; continue; }
+    const evidence = uniqueBy(by.flatMap((id) => list(memories.get(id)!.sources)), (source) => JSON.stringify(source));
+    Object.assign(belief, {
+      retired: { at: context.at, reason: "contradicted" },
+      reason: `Contradicted by later evidence on ${day}.`,
+      citations: factualCitations(evidence),
+    });
+    const { label, citations } = labelAccount(evidence as Source[]);
+    wrong.push({
+      id: context.newId(), organizationId: context.organizationId, environmentId: context.environmentId,
+      title: `Was wrong: ${String(belief.summary).slice(0, 60)}`,
+      recollection: [
+        { text: `It had believed that ${String(belief.summary).replace(/[.!?\s]+$/u, "")}. Later evidence showed otherwise.`, label, citations },
+        { text: take, label: "character_interpretation", citations },
+      ],
+      createdAt: context.at, sources: evidence, importance: 4,
+      about: [...new Set(by.flatMap((id) => list(memories.get(id)!.about).map(String)))],
+      from: String(by.map((id) => String(memories.get(id)!.from ?? "")).sort()[0] ?? context.at), to: context.at,
+    });
+  }
+
+  // Never more than the cap, with one place free for the next save: the least important, then the oldest, go.
+  const room = ACTIVE_MEMORIES_MAX - 1;
+  const standing = [...memories.values(), ...wrong];
+  if (standing.length > room) {
+    const order = [...standing].sort((a, b) => Number(a.importance ?? UPGRADED_IMPORTANCE) - Number(b.importance ?? UPGRADED_IMPORTANCE)
+      || String(a.to) .localeCompare(String(b.to)) || String(a.id).localeCompare(String(b.id)));
+    for (const memory of order.slice(0, standing.length - room)) {
+      if (memories.has(String(memory.id))) retire(String(memory.id), "consolidated");
+      else wrong.splice(wrong.indexOf(memory), 1);
+    }
+  }
+
+  const result = all.map((memory) => {
+    const id = String(memory.id);
+    return retiredNow.get(id) ?? memories.get(id) ?? memory;
+  });
+  return {
+    continuity: {
+      ...upgraded,
+      memories: [...result, ...wrong],
+      beliefs: [...beliefs, ...formed],
+      consolidatedThrough: seenThrough || upgraded.consolidatedThrough,
+    },
+    changes,
+  };
+}
+
+/** What Consolidation reads of a Mate: its active Memories (oldest first), its active Beliefs, and which Memories it has not seen. */
+export function consolidationView(continuity: Readonly<Record<string, unknown>>): Readonly<{
+  memories: readonly ConsolidationMemory[];
+  beliefs: readonly ConsolidationBelief[];
+  unconsolidated: readonly string[];
+  /** The newest `createdAt` among the active Memories. */
+  seenThrough: string;
+}> {
+  const upgraded = upgradeContinuity(continuity);
+  const active = (list(upgraded.memories).filter(isActive) as Record_[]).sort((a, b) => createdAtOf(a).localeCompare(createdAtOf(b)));
+  const memories = active.map((memory): ConsolidationMemory => {
+    const parts = list(memory.recollection).map((part) => (isRecord(part) ? String(part.text ?? "") : ""));
+    return {
+      id: String(memory.id), account: parts[0] ?? String(memory.title ?? ""), take: parts[1] ?? "",
+      importance: Number(memory.importance ?? UPGRADED_IMPORTANCE), about: list(memory.about).map(String),
+      from: String(memory.from ?? ""), to: String(memory.to ?? ""), kinds: kindsOf(memory.sources), createdAt: createdAtOf(memory),
+    };
+  });
+  return {
+    memories,
+    beliefs: (list(upgraded.beliefs).filter(isActive) as Record_[]).filter((belief) => typeof belief.summary === "string").map((belief) => ({
+      id: String(belief.id), summary: String(belief.summary), disposition: String(belief.disposition ?? "unresolved"),
+      formedFrom: list(belief.formedFrom).map(String),
+    })),
+    unconsolidated: unconsolidatedMemories(upgraded).map((memory) => String(memory.id)),
+    seenThrough: memories.map((memory) => memory.createdAt).sort().at(-1) ?? "",
+  };
+}

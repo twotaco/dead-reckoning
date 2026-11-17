@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import fc from "fast-check";
 
 import {
-  checkFactSources, checkPeople, checkSources, continuityForSave, isRetired, labelAccount, mergeDecision, recall, upgradeContinuity, withKinds, type CheckedDecision, type ExchangeRecords, type RecallTurn,
+  ACTIVE_MEMORIES_MAX, applyConsolidation, checkFactSources, checkPeople, checkSources, continuityForSave, isRetired, consolidationDue, consolidationView, labelAccount, mergeDecision, recall, unconsolidatedMemories, upgradeContinuity, withKinds, type CheckedDecision, type ExchangeRecords, type RecallTurn,
 } from "./memory.js";
 
 const NOW = new Date("2026-11-17T00:00:00.000Z");
@@ -245,7 +245,7 @@ describe("recall", () => {
       const first = recall({ memories }, turn, budget);
       expect(recall({ memories: [...memories].reverse() }, turn, budget)).toEqual(first);
       expect(first.memories.length).toBeLessThanOrEqual(budget);
-      for (const m of first.memories) expect(memories.find((x) => x.id === m.id)?.retired).toBeUndefined();
+      for (const m of first.memories) expect((memories.find((x) => x.id === m.id) as { retired?: unknown } | undefined)?.retired).toBeUndefined();
     }));
   });
 });
@@ -325,5 +325,154 @@ describe("checkFactSources", () => {
     expect(checkFactSources([{ kind: "told_by_mate", ids: ["mate-line"] }, { kind: "concluded", ids: ["cited-obs", "member-line"] }], cited)).toEqual([]);
     expect(checkFactSources([], cited)).toEqual([]);
     expect(checkFactSources([{ kind: "sensed", ids: ["never-cited"] }], cited)).toEqual([]);
+  });
+});
+
+describe("applyConsolidation", () => {
+  const at = "2026-11-17T06:00:00.000Z";
+  const context = { at, newId: (() => { let n = 0; return () => `new-${++n}`; })(), organizationId: "o", environmentId: "e" };
+  const sensed = (id: string) => ({ kind: "sensed", observationId: id });
+  const concluded = { kind: "concluded", from: { observationIds: [], messageIds: [] } };
+  const memory = (id: string, extra: Record<string, unknown> = {}) => ({
+    id, title: id, createdAt: `2026-11-1${id.length}T00:00:00.000Z`,
+    recollection: [{ text: `Visit ${id}`, label: "fact", citations: [] }], sources: [sensed(`obs-${id}`)], importance: 3, about: ["shelf"],
+    from: "2026-11-10T00:00:00.000Z", to: "2026-11-10T01:00:00.000Z", ...extra,
+  });
+  const none = { beliefs: [], merge: [], lower: [], contradicted: [] };
+  const held = { memories: [memory("a"), memory("bb"), memory("ccc")], beliefs: [], goals: [{ id: "g" }], relationships: [{ id: "r" }], people: [{ memberUserId: "u1" }] };
+
+  it("forms one Belief from several Memories with their Sources, and lowers the Memories it folded", () => {
+    const { continuity } = applyConsolidation(held, {
+      ...none,
+      beliefs: [{ id: null, summary: "Someone visits the shelf most mornings.", disposition: "supported", formedFrom: ["a", "bb", "nowhere"] }],
+      lower: [{ id: "a", importance: 1 }, { id: "bb", importance: 5 }, { id: "ghost", importance: 1 }],
+    }, context);
+    expect(continuity.beliefs).toEqual([expect.objectContaining({
+      id: "new-1", disposition: "supported", formedFrom: ["a", "bb"], sources: [sensed("obs-a"), sensed("obs-bb")],
+      citations: [{ kind: "factual_record", factualRecordId: "obs-a" }, { kind: "factual_record", factualRecordId: "obs-bb" }],
+    })]);
+    const memories = continuity.memories as { id: string; importance: number }[];
+    // Lowered only; an Importance never rises.
+    expect(memories.map((m) => [m.id, m.importance])).toEqual([["a", 1], ["bb", 3], ["ccc", 3]]);
+  });
+
+  it("keeps a Belief formed only from concluded Memories unresolved", () => {
+    const only = { memories: [memory("a", { sources: [concluded] }), memory("bb", { sources: [concluded] })], beliefs: [] };
+    const { continuity } = applyConsolidation(only, { ...none, beliefs: [{ id: null, summary: "S.", disposition: "supported", formedFrom: ["a", "bb"] }] }, context);
+    expect((continuity.beliefs as { disposition: string }[])[0]?.disposition).toBe("unresolved");
+  });
+
+  it("strengthens a held Belief by id, adding its Memories and Sources", () => {
+    const belief = { id: "b1", summary: "Old.", disposition: "suspected", reason: "r", citations: [], sources: [sensed("obs-old")], formedFrom: ["old"] };
+    const { continuity } = applyConsolidation({ ...held, beliefs: [belief] }, {
+      ...none, beliefs: [{ id: "b1", summary: "Firmer.", disposition: "supported", formedFrom: ["a"] }],
+    }, context);
+    expect(continuity.beliefs).toEqual([expect.objectContaining({ id: "b1", summary: "Firmer.", formedFrom: ["old", "a"], sources: [sensed("obs-old"), sensed("obs-a")] })]);
+  });
+
+  it("merges Memories that say the same thing: one kept with the span and Sources of the rest, the rest retired with reason and time", () => {
+    const { continuity } = applyConsolidation(held, { ...none, merge: [{ keep: "a", retire: ["bb", "ccc", "ghost", "a"] }] }, context);
+    const memories = continuity.memories as Record<string, unknown>[];
+    expect(memories.find((m) => m.id === "a")).toMatchObject({ sources: [sensed("obs-a"), sensed("obs-bb"), sensed("obs-ccc")] });
+    expect(memories.find((m) => m.id === "bb")).toMatchObject({ retired: { at, reason: "merged", into: "a" } });
+    expect(memories.find((m) => m.id === "ccc")).toMatchObject({ retired: { at, reason: "merged", into: "a" } });
+    expect(memories).toHaveLength(3);
+  });
+
+  it("retires a contradicted Belief with its reason and the evidence, and remembers having been wrong", () => {
+    const belief = { id: "b1", summary: "The visitor comes every night.", disposition: "supported", reason: "r", citations: [], sources: [], formedFrom: [] };
+    const { continuity } = applyConsolidation({ ...held, beliefs: [belief] }, {
+      ...none, contradicted: [{ beliefId: "b1", byMemoryIds: ["bb", "ghost"], take: "I had that wrong." }],
+    }, context);
+    expect((continuity.beliefs as Record<string, unknown>[])[0]).toMatchObject({
+      retired: { at, reason: "contradicted" }, citations: [{ kind: "factual_record", factualRecordId: "obs-bb" }],
+    });
+    const wrong = (continuity.memories as { recollection: { text: string; label?: string }[]; sources: unknown[] }[]).at(-1)!;
+    expect(wrong.recollection[1]).toMatchObject({ text: "I had that wrong.", label: "character_interpretation" });
+    expect(wrong.recollection[0].text).toContain("The visitor comes every night");
+    expect(wrong.sources).toEqual([sensed("obs-bb")]);
+  });
+
+  it("ignores ids it does not hold and a contradiction with no evidence", () => {
+    const result = applyConsolidation(held, {
+      beliefs: [{ id: "nope", summary: "S.", disposition: "supported", formedFrom: ["ghost"] }],
+      merge: [{ keep: "ghost", retire: ["a"] }],
+      lower: [{ id: "ghost", importance: 1 }],
+      contradicted: [{ beliefId: "nope", byMemoryIds: ["a"], take: "x" }, { beliefId: "nope", byMemoryIds: [], take: "x" }],
+    }, context);
+    expect(result.continuity.memories).toEqual(upgradeContinuity(held).memories);
+    expect(result.continuity.beliefs).toEqual([]);
+    expect(result.changes).toBeGreaterThan(0);
+  });
+
+  it("never changes goals, relationships, people or personality, and records what it has seen", () => {
+    const { continuity } = applyConsolidation(held, none, context);
+    expect(continuity.goals).toEqual(held.goals);
+    expect(continuity.relationships).toEqual(held.relationships);
+    expect(continuity.people).toEqual(held.people);
+    expect(continuity.consolidatedThrough).toBe("2026-11-13T00:00:00.000Z");
+    expect(applyConsolidation(held, none, { ...context, seenThrough: "2026-11-11T00:00:00.000Z" }).continuity.consolidatedThrough).toBe("2026-11-11T00:00:00.000Z");
+  });
+
+  it("keeps at most 200 active Memories with a place free, retiring the least important and oldest first", () => {
+    const many = Array.from({ length: 205 }, (_, i) => memory(`m${String(i).padStart(3, "0")}`, {
+      importance: i < 3 ? 1 : 3, to: `2026-11-10T00:${String(i % 60).padStart(2, "0")}:00.000Z`, createdAt: "2026-11-10T00:00:00.000Z",
+    }));
+    const { continuity } = applyConsolidation({ memories: many, beliefs: [] }, none, context);
+    const memories = continuity.memories as { id: string; importance: number; retired?: { reason: string } }[];
+    expect(memories.filter((m) => m.retired === undefined)).toHaveLength(ACTIVE_MEMORIES_MAX - 1);
+    expect(memories.filter((m) => m.retired?.reason === "consolidated").map((m) => m.importance).slice(0, 3)).toEqual([1, 1, 1]);
+    expect(memories).toHaveLength(205);
+  });
+
+  it("never retires, lowers or forms from an id outside the active set (property)", () => {
+    const ids = fc.constantFrom("a", "bb", "ccc", "ghost", "gone");
+    const consolidation = fc.record({
+      beliefs: fc.array(fc.record({ id: fc.constantFrom(null, "b1", "ghost"), summary: fc.constant("S."), disposition: fc.constant("supported"), formedFrom: fc.array(ids, { maxLength: 3 }) }), { maxLength: 3 }),
+      merge: fc.array(fc.record({ keep: ids, retire: fc.array(ids, { maxLength: 3 }) }), { maxLength: 3 }),
+      lower: fc.array(fc.record({ id: ids, importance: fc.integer({ min: 0, max: 9 }) }), { maxLength: 3 }),
+      contradicted: fc.array(fc.record({ beliefId: fc.constantFrom("b1", "ghost"), byMemoryIds: fc.array(ids, { maxLength: 2 }), take: fc.constant("t") }), { maxLength: 2 }),
+    });
+    const before = {
+      memories: [...held.memories, memory("gone", { retired: { at: "2026-11-01T00:00:00.000Z", reason: "merged" } })],
+      beliefs: [{ id: "b1", summary: "B.", disposition: "supported", reason: "r", citations: [], sources: [], formedFrom: [] }],
+    };
+    fc.assert(fc.property(consolidation, (answer) => {
+      const { continuity } = applyConsolidation(before, answer, context);
+      const memories = continuity.memories as Record<string, unknown>[];
+      // The retired one stays exactly as it was, and no Memory is ever lost.
+      expect(memories.find((m) => m.id === "gone")).toEqual(upgradeContinuity(before).memories.find((m) => (m as { id: string }).id === "gone"));
+      for (const m of held.memories) expect(memories.some((x) => x.id === m.id)).toBe(true);
+      expect(memories.some((m) => m.id === "ghost")).toBe(false);
+      for (const belief of continuity.beliefs as { formedFrom: string[] }[]) {
+        for (const id of belief.formedFrom) expect(["a", "bb", "ccc"]).toContain(id);
+      }
+    }));
+  });
+});
+
+describe("when a Mate is due a Consolidation", () => {
+  const kept = (id: string, createdAt: string) => ({ id, createdAt, recollection: [], sources: [], importance: 2, about: [], from: createdAt, to: createdAt });
+  const now = Date.parse("2026-11-17T06:00:00.000Z");
+
+  it("is due at 8 Memories the last Consolidation did not see, or one that has waited a day", () => {
+    const fresh = Array.from({ length: 8 }, (_, i) => kept(`m${i}`, "2026-11-17T05:00:00.000Z"));
+    expect(consolidationDue({ memories: fresh.slice(0, 7) }, now)).toBe(false);
+    expect(consolidationDue({ memories: fresh }, now)).toBe(true);
+    expect(consolidationDue({ memories: fresh }, now, false)).toBe(false);
+    expect(consolidationDue({ memories: [kept("old", "2026-11-16T05:00:00.000Z")] }, now, false)).toBe(true);
+    // Memories Consolidation already saw, and retired ones, do not count.
+    expect(consolidationDue({ memories: [kept("old", "2026-11-16T05:00:00.000Z")], consolidatedThrough: "2026-11-16T05:00:00.000Z" }, now, false)).toBe(false);
+    expect(unconsolidatedMemories({ memories: [{ ...kept("r", "2026-11-16T05:00:00.000Z"), retired: { at: "x", reason: "merged" } }] })).toEqual([]);
+  });
+
+  it("shows Consolidation the active Memories oldest first, with the ones it has not seen", () => {
+    const view = consolidationView({
+      consolidatedThrough: "2026-11-16T00:00:00.000Z",
+      memories: [kept("new", "2026-11-17T01:00:00.000Z"), kept("old", "2026-11-15T01:00:00.000Z")],
+    });
+    expect(view.memories.map((m) => m.id)).toEqual(["old", "new"]);
+    expect(view.unconsolidated).toEqual(["new"]);
+    expect(view.seenThrough).toBe("2026-11-17T01:00:00.000Z");
   });
 });

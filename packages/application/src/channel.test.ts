@@ -10,11 +10,13 @@ import {
   mentionedMates,
   validateDirectorChoice,
   validateMateTurn,
+  validateConsolidation,
   validateEstablished,
   validateReflection,
   validateSummary,
   type DirectorInput,
   type MateTurnInput,
+  type ConsolidationInput,
   type EstablishInput,
   type ReflectionInput,
   type ValidatorRescue,
@@ -32,6 +34,7 @@ const turnInput: MateTurnInput = {
   world: { name: "Cottage", description: "" },
   scenario: "",
   situation: "",
+  facts: [],
   mate: { ...crew[0]!, traits: [], recurringConcerns: [], establishedFacts: [], beliefs: [], goals: [], feelings: [], memories: [], latestReports: [] },
   crew: [crew[1]!],
   recent: [],
@@ -294,6 +297,47 @@ describe("what an exchange establishes for the World", () => {
     expect(ESTABLISH_SYSTEM).toContain("Never add a guess");
     for (const name of ["Moulder", "Scullery", "Deep Focus", "Roomba", "Braava", "Tapo", "Dead Reckoning", "Yamanakako", "Cottage"]) {
       expect(ESTABLISH_SYSTEM.toLowerCase()).not.toContain(name.toLowerCase());
+    }
+  });
+});
+
+describe("what a Consolidation may say", () => {
+  const input: ConsolidationInput = {
+    world: { name: "Cottage", description: "" },
+    mate: { name: "Moulder", identitySummary: "", traits: [] },
+    memories: ["m1", "m2", "m3"].map((id) => ({ id, account: id, take: "", importance: 3, about: [], from: "x", to: "y", kinds: [], createdAt: "z" })),
+    unconsolidated: ["m1"],
+    beliefs: [{ id: "b1", summary: "S.", disposition: "supported", formedFrom: [] }],
+  };
+
+  it("keeps only ids the Mate holds, and says what it dropped", () => {
+    const heard: string[] = [];
+    const result = validateConsolidation({
+      beliefs: [
+        { id: "b1", summary: "Firmer.", disposition: "supported", formedFrom: ["m1", "m9"] },
+        { id: "b9", summary: "New.", disposition: "certain", formedFrom: ["m2"] },
+        { id: "", summary: "No evidence.", disposition: "supported", formedFrom: ["m9"] },
+      ],
+      merge: [{ keep: "m1", retire: ["m2", "m1", "m9"] }, { keep: "m9", retire: ["m2"] }],
+      lower: [{ id: "m1", importance: 9 }, { id: "m9", importance: 1 }],
+      contradicted: [{ beliefId: "b1", byMemoryIds: ["m3"], take: " Wrong. " }, { beliefId: "b9", byMemoryIds: ["m3"], take: "x" }],
+    }, input, (what) => heard.push(what));
+    expect(result.beliefs).toEqual([
+      { id: "b1", summary: "Firmer.", disposition: "supported", formedFrom: ["m1"] },
+      { id: null, summary: "New.", disposition: "unresolved", formedFrom: ["m2"] },
+    ]);
+    expect(result.merge).toEqual([{ keep: "m1", retire: ["m2"] }]);
+    expect(result.lower).toEqual([{ id: "m1", importance: 5 }]);
+    expect(result.contradicted).toEqual([{ beliefId: "b1", byMemoryIds: ["m3"], take: "Wrong." }]);
+    expect(heard.length).toBeGreaterThan(3);
+    expect(validateConsolidation("nonsense", input)).toEqual({ beliefs: [], merge: [], lower: [], contradicted: [] });
+  });
+
+  it("is told not to change the character, and names no Mate, World, or device", async () => {
+    const { CONSOLIDATE_SYSTEM } = await import("./channel.js");
+    expect(CONSOLIDATE_SYSTEM).toContain("personality is not yours to change");
+    for (const name of ["Moulder", "Scullery", "Deep Focus", "Roomba", "Braava", "Tapo", "Dead Reckoning", "Yamanakako", "Cottage"]) {
+      expect(CONSOLIDATE_SYSTEM.toLowerCase()).not.toContain(name.toLowerCase());
     }
   });
 });

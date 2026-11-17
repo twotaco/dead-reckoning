@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
   DeterministicCharacterModel,
   InMemoryObservationCharacterFlowRepository,
+  isRetired,
   ObservationCharacterFlow,
   type CharacterModel,
   type GroundedContinuityDecision,
@@ -558,7 +559,7 @@ function projectMissionControl(
   });
 }
 
-function projectMate(mate: Mate): MissionControlMate {
+export function projectMate(mate: Mate): MissionControlMate {
   const isMoulder = mate.profile.displayName === "Moulder";
   return {
     id: mate.id,
@@ -578,10 +579,11 @@ function projectMate(mate: Mate): MissionControlMate {
           reason: "Scullery is currently represented without a physical embodiment.",
         },
     continuity: {
-      beliefs: mate.continuity.beliefs.map(({ summary, disposition, reason }) => ({ summary, disposition, reason })),
+      // Retired beliefs and memories are kept on record but are not shown.
+      beliefs: mate.continuity.beliefs.filter((belief) => !isRetired(belief)).map(({ summary, disposition, reason }) => ({ summary, disposition, reason })),
       goals: mate.continuity.goals.map(({ summary, status, reason }) => ({ summary, status, reason })),
       relationships: mate.continuity.relationships.map(({ summary, reason }) => ({ summary, reason })),
-      memories: mate.continuity.memories.map(({ title, createdAt }) => ({ title, createdAt })),
+      memories: mate.continuity.memories.filter((memory) => !isRetired(memory)).map(({ title, createdAt }) => ({ title, createdAt })),
     },
   };
 }

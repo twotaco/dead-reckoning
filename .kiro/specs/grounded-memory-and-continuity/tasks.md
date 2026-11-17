@@ -49,12 +49,13 @@ Task 1 records the baseline before anything changes. Tasks 2 to 7 build on each 
   - Done 2026-11-17 by Claude: migration `1762100000040_world_fact.sql` (a trigger lets the only update be retiring a fact once), the `worldFacts`, `addWorldFact` and `retireWorldFact` repository methods, `model.establish` with its instructions, schema and validator, `checkFactSources` in `memory.ts`, the call in the wrap-up after the summary, and the facts on every Mate turn and Turn Input Record (kind `fact`). The cap of 40 is kept in `addWorldFact`, under a per-World lock. The establish step is skipped when the Exchange holds no reading and no member line, and a failure of it is logged without costing the Mates their reflections.
   - _Requirements: 6.1-6.6_
 
-- [ ] 7. Consolidation
+- [x] 7. Consolidation
   - Add the `consolidate` Channel work kind, deduplicated per Mate, queued from the wrap-up at 8 unconsolidated Memories and from the daily Heartbeat.
   - Keep each Mate at most 200 active Memories (`ACTIVE_MEMORIES_MAX`): past it, Consolidation runs before the next save.
   - Mission Control lists only active Memories.
   - `model.consolidate` with instructions, schema, and validator; `applyConsolidation`; versioned save with one retry.
   - Unit and property tests per the design; an integration test of a wrap-up and a consolidate job racing on the same Mate.
+  - Done 2026-11-17 by Claude: `applyConsolidation`, `consolidationView` and `consolidationDue` are in `memory.ts`; `model.consolidate` with `CONSOLIDATE_SYSTEM`, its schema and `validateConsolidation` are in `channel.ts`; the `consolidate` job, its queueing from the wrap-up (8 unseen Memories) and from the Heartbeat (a Memory unseen for a day), and the cap check before a save are in `channel-work.ts`. The `consolidate` kind needed migration `1762100000041_consolidate_work.sql`, because `app.pending_work` limits its kinds. A Mate keeps at most 200 active Memories with one place free, so Consolidation retires the least important, then the oldest, past 199. Mission Control hides retired Memories and Beliefs.
   - _Requirements: 4.1-4.6, 8.3_
 
 - [ ] 8. Measure the result
