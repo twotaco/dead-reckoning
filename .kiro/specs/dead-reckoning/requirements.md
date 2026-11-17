@@ -11,6 +11,7 @@ Requirements here that a later story has taken over. The story named in a row is
 | Requirement | Replaced by | Date |
 |---|---|---|
 | 6.16 | [Mates choose to move](../mates-choose-to-move/requirements.md), Requirement 6 | 2026-11-14 |
+| 6.15 | [Mates choose to move](../mates-choose-to-move/requirements.md), Requirement 6 | 2026-11-17 |
 | 4.9 | [Grounded memory and continuity](../grounded-memory-and-continuity/requirements.md), Requirement 1.4 | 2026-11-16 |
 
 ## Introduction

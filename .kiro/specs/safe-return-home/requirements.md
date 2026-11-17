@@ -8,6 +8,15 @@ The Safe Return Home System owns exactly one Movement Session for each admitted 
 
 Replaces nothing.
 
+### Replaced requirements
+
+Requirements here that a later story has taken over. The story named in a row is the only place that requirement is now edited.
+
+| Requirement | Replaced by | Date |
+|---|---|---|
+| 2.3 | [Mates choose to move](../mates-choose-to-move/requirements.md), Requirement 9.1 | 2026-11-17 |
+| 3.1 | [Mates choose to move](../mates-choose-to-move/requirements.md), Requirements 9.2 to 9.5 | 2026-11-17 |
+
 This story builds on the existing command-ledger, Safe Stop, hard-time-limit, authorization, and single-execution requirements. Those requirements remain unchanged. Delivery beyond the Animates Service is outside this story.
 
 ## Glossary

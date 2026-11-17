@@ -48,6 +48,8 @@ export type WorkspaceSnapshot = Readonly<{
     /** The Director's Scenario and Heartbeat interval in minutes. */
     scenario: string;
     heartbeatMinutes: number | null;
+    /** Most sequences one Movement_Loop may use (1 to 20); 10 until the owner chooses. */
+    moveBudget: number;
     mode: WorldMode;
     hours: OperatingHours;
   }>;
@@ -208,7 +210,7 @@ export class PgWorldRepository implements WorldRepository {
         ORDER BY o.received_at DESC, o.id DESC LIMIT ${TIMELINE_LIMIT}
       `, scope);
     const channel = await new PgChannelRepository(this.client, this.context).recent(environmentId, CHANNEL_LIMIT);
-    const director = (environmentRow.director ?? {}) as { scenario?: unknown; heartbeatMinutes?: unknown; mode?: unknown; hours?: unknown };
+    const director = (environmentRow.director ?? {}) as { scenario?: unknown; heartbeatMinutes?: unknown; moveBudget?: unknown; mode?: unknown; hours?: unknown };
     const timeline: TimelineRecord[] = [
       ...turns.rows.map((row): TimelineRecord => ({
         kind: "turn",
@@ -243,6 +245,7 @@ export class PgWorldRepository implements WorldRepository {
         themePrompt: nullableText(environmentRow.theme_prompt),
         scenario: typeof director.scenario === "string" ? director.scenario : "",
         heartbeatMinutes: Number.isInteger(director.heartbeatMinutes) ? Number(director.heartbeatMinutes) : null,
+        moveBudget: Number.isInteger(director.moveBudget) && Number(director.moveBudget) >= 1 && Number(director.moveBudget) <= 20 ? Number(director.moveBudget) : 10,
         mode: worldMode(director.mode),
         hours: operatingHours(director.hours),
       },

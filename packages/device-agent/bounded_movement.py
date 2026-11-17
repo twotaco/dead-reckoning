@@ -828,6 +828,8 @@ class BoundedSequenceExecutor(object):
         self._ended = None  # type: Optional[Dict[str, Any]]
         self._session = None  # type: Optional[str]
         self._propelled = False
+        self._loop = None  # type: Optional[str]
+        self._look_again = None  # type: Optional[Callable[[Dict[str, Any]], bool]]
         self.status = {"state": "verifying", "activeStep": None, "stopState": None,
                        "terminalReason": None, "movementSessionId": None}
         self._result = {
@@ -846,15 +848,30 @@ class BoundedSequenceExecutor(object):
 
     # -- public
 
-    def execute(self, action_id: str, verification: Verification, hard_deadline: float) -> Dict[str, Any]:
-        """Runs the steps in order; returns the factual Sequence Execution Result."""
+    def execute(self, action_id: str, verification: Verification, hard_deadline: float,
+                continues_action_id: Optional[str] = None, loop: Optional[str] = None,
+                look_again: Optional[Callable[[Dict[str, Any]], bool]] = None) -> Dict[str, Any]:
+        """
+        Runs the steps in order; returns the factual Sequence Execution Result.
+
+        In a Movement_Loop, ``continues_action_id`` names the loop's previous sequence, so Safe
+        Return Home admits this one into the session waiting after it, and ``loop`` ("continue" or
+        "end") is passed on to ``movement_ended``. Safe Return Home decides whether to wait.
+        ``look_again`` takes the Look_Again after the final Stop_Effect and before ``movement_ended``,
+        so no return propulsion comes first; a failed look ends the loop.
+        """
+        self._loop = loop
+        self._look_again = look_again
         self._result["approvedCommandSha256"] = verification.digest
         if not verification.ok:
             return self._finish_without_session("refused: " + "; ".join(verification.failures[:6]))
         movement_method = self._local.policy["compatibleReturn"]["movementMethod"]
         return_method = self._local.compatible_return["id"]
         try:
-            session = self._supervisor.admit({"actionId": action_id}, movement_method, return_method)
+            context = {"actionId": action_id}
+            if continues_action_id is not None:
+                context["continuesActionId"] = continues_action_id
+            session = self._supervisor.admit(context, movement_method, return_method)
         except AdmissionRefused as refused:
             return self._finish_without_session("admission refused: %s" % refused.reason)
         except Exception as error:  # noqa: BLE001 - no session committed, so nothing moved
@@ -863,6 +880,13 @@ class BoundedSequenceExecutor(object):
         self._result["movementSessionId"] = session
         self._result["startedAt"] = _iso(self._wall())
         self.status.update(state="admitted", movementSessionId=session)
+        if continues_action_id is not None:
+            # The waiting session is already moving: it took this sequence when it was admitted.
+            for step in verification.steps:
+                reason = self._run_step(step, hard_deadline)
+                if reason is not None:
+                    return self._end(reason)
+            return self._end(END_COMPLETE)
         try:
             entry = self._supervisor.append_state_transition(
                 session, {"phase": PHASE_MOVING, "reason": "bounded movement sequence"})
@@ -1066,8 +1090,17 @@ class BoundedSequenceExecutor(object):
                 self._terminal = reason
             final_reason = self._terminal
             self.status.update(state="ending", terminalReason=final_reason)
+            if self._look_again is not None:
+                self._result["terminalReason"] = final_reason
+                try:
+                    looked = self._look_again(copy.deepcopy(self._result)) is True
+                except Exception:  # noqa: BLE001 - a failed look ends the loop
+                    looked = False
+                if not looked:
+                    self._loop = "end"
             try:
-                returned = self._supervisor.movement_ended(self._session, final_reason)
+                returned = (self._supervisor.movement_ended(self._session, final_reason) if self._loop is None
+                            else self._supervisor.movement_ended(self._session, final_reason, loop=self._loop))
                 self._result["sessionTransitions"].append({"phase": returned.get("phase") if isinstance(returned, dict) else None,
                                                            "reason": final_reason})
                 self.status.update(state="ended")
@@ -1138,6 +1171,14 @@ def describe_result(result: Dict[str, Any], steps: int) -> str:
         END_FAILURE: "it stopped after a failure",
     }.get(reason, reason)
     return ("Ran %d of %d steps; %s. Safe Return Home now takes it home." % (done, steps, ending))
+
+
+def describe_loop_result(result: Dict[str, Any], steps: int, phase: Optional[str]) -> str:
+    """The same facts as describe_result, for a sequence in a Movement_Loop: it may wait for the next one."""
+    if result.get("movementSessionId") is None or phase != "moving":
+        return describe_result(result, steps)
+    done = len(result.get("durableStepCompletionIds") or [])
+    return "Ran %d of %d steps; all steps were stopped, measured and saved. It waits where it stopped for the next move." % (done, steps)
 
 
 # ---------------------------------------------------------------------------

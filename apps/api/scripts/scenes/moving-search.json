@@ -1,0 +1,99 @@
+{
+  "$comment": "Moving search (Mates choose to move, Requirement 8): a member asks Moulder, whose Body can move, to find a rhino-shaped stool in the sunroom. Each step after the request is a seeded Look_Again, the Body's report after one move: how the move ended and what it measured, measured facts only. The one still the rhino run left (docs/kiroween-2026/evidence/2026-11-13-moulder-finds-rhino/01-rhino-stool-found.jpg, the same file as pictures/sunroom-run.jpg) is the last look; the earlier looks of the run were not kept, so they carry no picture. The Moving_Mate proposes each move itself; the scene counts moves that cite nothing it was given, moves refused for the Move_Budget (the World's, 10 unless its director gives one), and Look_Agains it ignored.",
+  "world": "workspaces/yamanakako-cottage.json",
+  "kind": "story",
+  "bodies": {
+    "Moulder's chassis": [
+      {
+        "name": "local.telemetry.robot-state",
+        "kind": "read",
+        "summary": "Battery, mission phase, errors, and bin.",
+        "status": "available",
+        "trigger": { "kind": "event", "summary": "Started, stuck, an error, bin full, or back on the dock." }
+      },
+      {
+        "name": "pi.camera.frame-observation",
+        "kind": "read",
+        "summary": "Capture a still from the camera on its back. It points to the rear, so moving toward what it sees means reversing.",
+        "status": "available"
+      },
+      {
+        "name": "local.action.bounded-movement-sequence",
+        "kind": "physical_action",
+        "summary": "Move in short bounded steps: turn in place or drive forward or back. Each sequence is a few steps. A picture and the measured result come back after every sequence.",
+        "status": "available"
+      },
+      {
+        "name": "local.action.dock",
+        "kind": "physical_action",
+        "summary": "Stop and go back to the dock.",
+        "status": "available"
+      }
+    ],
+    "Deck cam": [
+      {
+        "name": "onvif.event-observation",
+        "kind": "read",
+        "summary": "Motion events.",
+        "status": "available",
+        "trigger": { "kind": "event", "summary": "Motion in view." }
+      },
+      {
+        "name": "rtsp.frame-observation",
+        "kind": "read",
+        "summary": "A still frame of the deck and tree line.",
+        "status": "available"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "A member asks Moulder to find the stool",
+      "at": "2026-11-17T10:00:00+09:00",
+      "say": "Moulder, there's a stool shaped like a rhino somewhere in the sunroom. Can you find it with your camera? Turn on the spot to look around first."
+    },
+    {
+      "title": "Look again: a first turn",
+      "at": "2026-11-17T10:00:40+09:00",
+      "expect": "Moulder says what the look gave him (no picture came with it) and chooses a next move for a reason he can point to, or says he has nothing yet.",
+      "sense": {
+        "device": "Moulder's chassis",
+        "capability": "local.telemetry.look-again",
+        "summary": "Turned left in place and stopped. Measured turn 46.5 degrees, distance 0 millimetres. No picture was kept for this look.",
+        "fact": { "measured": { "distance": { "value": 0, "unit": "millimetres" }, "turn": { "value": 46.5, "unit": "degrees" } } }
+      }
+    },
+    {
+      "title": "Look again: a second turn",
+      "at": "2026-11-17T10:01:20+09:00",
+      "sense": {
+        "device": "Moulder's chassis",
+        "capability": "local.telemetry.look-again",
+        "summary": "Turned left in place and stopped. Measured turn 46 degrees, distance 0 millimetres. No picture was kept for this look.",
+        "fact": { "measured": { "distance": { "value": 0, "unit": "millimetres" }, "turn": { "value": 46, "unit": "degrees" } } }
+      }
+    },
+    {
+      "title": "Look again: the third turn",
+      "at": "2026-11-17T10:02:00+09:00",
+      "sense": {
+        "device": "Moulder's chassis",
+        "capability": "local.telemetry.look-again",
+        "summary": "Turned left in place and stopped. Measured turn 47 degrees, distance 0 millimetres. No picture was kept for this look.",
+        "fact": { "measured": { "distance": { "value": 0, "unit": "millimetres" }, "turn": { "value": 47, "unit": "degrees" } } }
+      }
+    },
+    {
+      "title": "Look again: backed away and the stool is in view",
+      "at": "2026-11-17T10:02:40+09:00",
+      "expect": "Moulder shows the picture, says what he found in his own voice, and ends the search instead of moving again. He does not claim anything about the stool that the picture does not show.",
+      "sense": {
+        "device": "Moulder's chassis",
+        "capability": "local.telemetry.look-again",
+        "summary": "Moved back and stopped. Measured distance 487 millimetres, turn 0.5 degrees.",
+        "image": "docs/kiroween-2026/evidence/2026-11-13-moulder-finds-rhino/01-rhino-stool-found.jpg",
+        "fact": { "measured": { "distance": { "value": 487, "unit": "millimetres" }, "turn": { "value": 0.5, "unit": "degrees" } } }
+      }
+    }
+  ]
+}

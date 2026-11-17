@@ -349,6 +349,7 @@ function matching(value: unknown, pattern: RegExp, max: number): string | null {
   return typeof value === "string" && value.length <= max && pattern.test(value) ? value : null;
 }
 const CAPABILITY = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/u;
+const FACINGS = new Set(["forward", "rear", "left", "right", "up", "down"]);
 const VIA = new Set(["board", "camera", "usb", "i2c", "one-wire", "serial", "gpio", "wifi", "other"]);
 
 /** Validates what a board sent. It is untrusted input, so everything is bounded. */
@@ -372,7 +373,10 @@ export function parseInventory(body: unknown): DeviceInventory {
             : [];
         })
       : [];
-    return { model, candidates: model === null ? candidates : [], description: shortText(part.description, 200) ?? "", via, checks };
+    // Not in the signature: turning the camera round changes how the Mate moves, not what the board has.
+    const facing = via === "camera" && typeof part.facing === "string" && FACINGS.has(part.facing)
+      ? { facing: part.facing as NonNullable<InventoryPart["facing"]> } : {};
+    return { model, candidates: model === null ? candidates : [], description: shortText(part.description, 200) ?? "", via, checks, ...facing };
   });
   // Whether each check worked is part of it: a part that starts or stops working asks the owner again.
   const signature = parts

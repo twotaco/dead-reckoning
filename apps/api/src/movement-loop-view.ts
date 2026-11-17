@@ -1,0 +1,138 @@
+import type { DirectorChoice, MateTurnInput } from "@dead-reckoning/application";
+import { BOUNDED_MOVEMENT_CAPABILITY } from "@dead-reckoning/domain";
+import type { ChannelMate, TenantRepositories } from "@dead-reckoning/postgres";
+
+import { movementCapabilityView, type MovementLoopView } from "./movement-capability.js";
+import { memberStillPath } from "./skin-images.js";
+import type { ReportedReturnStatus } from "./return-policy.js";
+
+/** The Observation a Body takes after each movement sequence in a loop. */
+export const LOOK_AGAIN = "local.telemetry.look-again";
+
+export type MovementBlock = NonNullable<MateTurnInput["mate"]["movement"]>;
+
+/**
+ * What a Moving_Mate is told about its Body's movement: readiness and limits, where the Body is, and its open
+ * loop with each finished sequence's measured result. Undefined when the Body has no bounded movement capability.
+ */
+export async function movementFor(repositories: TenantRepositories, environmentId: string, mate: ChannelMate): Promise<MovementBlock | undefined> {
+  const body = mate.body;
+  if (body === null || !body.capabilities.some((capability) => capability.name === BOUNDED_MOVEMENT_CAPABILITY && capability.kind === "physical_action")) {
+    return undefined;
+  }
+  const state = await repositories.movementCapability.state(environmentId, body.providerId);
+  const view = state === null ? null : movementCapabilityView(state);
+  const loop = await repositories.deviceActions.openLoop(environmentId, body.providerId);
+  const returned = await repositories.returnPolicy.state(environmentId, body.providerId);
+  const bodyState = bodyStateOf(returned?.reportedStatus ?? null, loop !== null && loop.sequences.every((sequence) => sequence.finished));
+  return {
+    limits: view === null ? [] : [
+      view.readiness === "available" ? "Movement is ready." : `Movement is not ready (${view.readiness}).`,
+      ...view.readinessFailures,
+      ...view.settings.map((setting) => `${words(setting.name)}: up to ${setting.activeValue} ${setting.unit}`),
+    ],
+    bodyState,
+    loop: loop === null ? null : {
+      used: loop.used,
+      budget: loop.budget,
+      moves: loop.sequences.filter((sequence) => sequence.finished).map((sequence, index) => moveWords(index + 1, sequence.response)),
+    },
+  };
+}
+
+/**
+ * Where a Body is, from the board's last report.
+ * Shortcut: "waiting away" is read from the board's last report plus an open loop with nothing running;
+ * Safe Return Home's own waiting state is not reported to the cloud yet. Upgrade when it is.
+ */
+export function bodyStateOf(reported: Readonly<Record<string, unknown>> | null, idle: boolean): MovementBlock["bodyState"] {
+  const phase = (reported as ReportedReturnStatus | null)?.movement?.phase;
+  if (phase === undefined) return reported === null ? "unknown" : "home";
+  if (phase === "return_in_progress") return "returning";
+  if (phase === "returned" || phase === "alerted") return "home";
+  return idle ? "waiting_away" : "unknown";
+}
+
+const ENDINGS: Readonly<Record<string, string>> = {
+  ended_by_mate: "its Mate ended the loop",
+  budget: "it used all its moves",
+  stopped: "a member stopped it",
+  look_failed: "the look after a move failed",
+  not_completed: "a move did not finish every step",
+  idle_timeout: "it waited too long for the next move, so it went home",
+  stale: "the next move was out of date, so it did not run",
+  returned: "Safe Return Home took its Body home",
+};
+
+/** A Body's open loop, or else its latest ended one, for the World page; null when it has never had one. */
+export async function loopFor(repositories: TenantRepositories, environmentId: string, providerId: string): Promise<MovementLoopView | null> {
+  const loop = await repositories.deviceActions.latestLoop(environmentId, providerId);
+  if (loop === null) return null;
+  const returned = await repositories.returnPolicy.state(environmentId, providerId);
+  const open = loop.endedAt === null;
+  return {
+    mate: loop.mateName, open, used: loop.used, budget: loop.budget,
+    bodyState: bodyStateOf(returned?.reportedStatus ?? null, open),
+    endedBecause: loop.endReason === null ? null : ENDINGS[loop.endReason] ?? loop.endReason,
+    endedAt: loop.endedAt,
+    latestLook: loop.lastLook === null ? null : {
+      summary: loop.lastLook.summary, at: loop.lastLook.at,
+      pictureUrl: loop.lastLook.mediaId === null ? null : memberStillPath(environmentId)(loop.lastLook.mediaId),
+    },
+  };
+}
+
+/** "forwardDistance" → "forward distance". */
+function words(name: string): string {
+  return name.replace(/([a-z])([A-Z])/gu, "$1 $2").toLowerCase();
+}
+
+/** One finished sequence, from what the board measured and reported; facts only. */
+export function moveWords(position: number, response: Readonly<Record<string, unknown>> | null): string {
+  const result = (response?.sequenceExecutionResult ?? {}) as { terminalReason?: unknown; stepMeasurements?: unknown };
+  const steps = Array.isArray(result.stepMeasurements) ? result.stepMeasurements as { linearDistance?: Quantity; turn?: Quantity }[] : [];
+  const distance = total(steps.map((step) => step.linearDistance));
+  const turn = total(steps.map((step) => step.turn));
+  const ended = result.terminalReason === "complete" ? "finished every step" : `ended early (${String(result.terminalReason ?? "unknown")})`;
+  const measured = steps.length === 0 ? "nothing measured" : `measured ${distance} and ${turn}`;
+  return `Move ${position}: ${ended}; ${measured}.`;
+}
+
+type Quantity = Readonly<{ value?: unknown; unit?: unknown }>;
+
+function total(quantities: readonly (Quantity | undefined)[]): string {
+  const given = quantities.filter((quantity): quantity is Quantity => quantity !== undefined && typeof quantity.value === "number");
+  const sum = Math.round(given.reduce((all, quantity) => all + (quantity.value as number), 0) * 10) / 10;
+  const unit = typeof given[0]?.unit === "string" ? given[0].unit : "";
+  return `${sum} ${unit}`.trim();
+}
+
+/** What a Mate was given, by id, in a few words, so a move's grounds stay readable in its record. */
+export function groundLabels(
+  lines: readonly Readonly<{ id: string; speaker: string; text: string }>[],
+  sensed: Readonly<{ id: string; summary: string }> | null,
+): Map<string, string> {
+  const labels = new Map<string, string>();
+  for (const line of lines) labels.set(line.id, `${line.speaker}: ${line.text}`.slice(0, 120));
+  if (sensed !== null) labels.set(sensed.id, `what its own device sensed: ${sensed.summary}`.slice(0, 120));
+  return labels;
+}
+
+/**
+ * The Director's move or look ask, in plain words for the Mate it wakes: what is asked, the question,
+ * and what prompted it. The Mate decides; it may decline.
+ */
+export function askPointer(choice: DirectorChoice, labels: ReadonlyMap<string, string>): string | null {
+  if (choice.ask == null) return null;
+  const because = choice.ask.grounds.flatMap((id) => (labels.has(id) ? [labels.get(id)!] : [])).join("; ");
+  return `${choice.ask.kind === "move" ? "Asked to move" : "Asked to look"}: ${choice.ask.question}${because === "" ? "" : ` (because: ${because})`}`.slice(0, 600);
+}
+
+/**
+ * Whether a member's message asks a Mate to stop moving.
+ * Shortcut: a keyword match. A turn that quotes "stop" without meaning it ends the loop too;
+ * upgrade to the Director or the Mate reading the intent when that proves a problem.
+ */
+export function asksToStop(text: string): boolean {
+  return /\b(stop|halt|freeze|abort|cancel|enough|come back|come home|go home|go back|return home)\b/iu.test(text);
+}

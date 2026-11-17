@@ -34,6 +34,10 @@ export type BoundedMovementProposalRecord = Readonly<{
   actionBoundsId: string;
   approvedCommandJson: string;
   approvedCommandSha256: string;
+  /** What the Mate cited as its reason: ids with short labels. */
+  grounds?: readonly Readonly<{ id: string; label: string }>[];
+  /** What the Mate hoped to see afterward. */
+  intendedResult?: string;
 }>;
 
 export type DeviceActionResult = Readonly<{
@@ -61,6 +65,27 @@ export type DeviceActionSummary = Readonly<{
   purpose: string;
 }>;
 
+/** One Body's open Movement_Loop, as the Channel work reads it. */
+export type OpenMovementLoop = Readonly<{
+  id: string;
+  used: number;
+  budget: number;
+  approval: "loop_request" | "live_world" | "per_sequence";
+  /** Its movement sequences, oldest first, with what the board reported for each once it finished. */
+  sequences: readonly Readonly<{ id: string; finished: boolean; response: Readonly<Record<string, unknown>> | null }>[];
+}>;
+
+/** A Body's latest Movement_Loop and the Look_Again that followed its last sequence, for showing. */
+export type MovementLoopSummary = Readonly<{
+  mateName: string;
+  used: number;
+  budget: number;
+  startedAt: string;
+  endedAt: string | null;
+  endReason: "ended_by_mate" | "budget" | "stopped" | "look_failed" | "not_completed" | "idle_timeout" | "stale" | "returned" | null;
+  lastLook: Readonly<{ summary: string; at: string; mediaId: string | null }> | null;
+}>;
+
 export class DeviceActionError extends Error {
   constructor(readonly code: "not_allowed" | "invalid_input" | "busy" | "not_found", message: string) {
     super(message);
@@ -86,6 +111,21 @@ export interface DeviceActionRepository {
    * approval, autonomy, expiry and one-open-action rules are the ones every proposal has.
    */
   proposeBoundedMovement(record: BoundedMovementProposalRecord): Promise<string>;
+  /**
+   * A Mate ends its own open Movement_Loop instead of moving. Stored as a zero-step action
+   * the board runs by telling Safe Return Home the loop is over. Needs nobody's approval.
+   */
+  endLoop(environmentId: string, mateId: string, reason: string, channelMessageId: string): Promise<string>;
+  /** A member who may approve asks a Mate to stop: the loop ends and its waiting sequence is declined. Returns whether a loop was open. */
+  stopLoop(environmentId: string, providerId: string, askedIn?: string | null): Promise<boolean>;
+  /** A Body's open loop with each of its sequences and what the board reported for them, or null. */
+  openLoop(environmentId: string, providerId: string): Promise<OpenMovementLoop | null>;
+  /** A Body's open loop, or else its latest ended one, for the World page. */
+  latestLoop(environmentId: string, providerId: string): Promise<MovementLoopSummary | null>;
+  /** Closes a Body's open loop for a reason the Channel work knows. */
+  closeLoop(environmentId: string, providerId: string, why: "ended_by_mate" | "budget" | "look_failed" | "not_completed" | "idle_timeout" | "stale"): Promise<void>;
+  /** Links the Look_Again Observation to the sequence it followed. */
+  linkLookAgain(actionId: string, observationId: string): Promise<void>;
   /** An owner or operator approves or declines a Mate's proposal. */
   decide(environmentId: string, actionId: string, approve: boolean): Promise<void>;
   /** Mates' proposals in the Channel, newest first, for showing under the messages that made them. */
@@ -160,11 +200,92 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
   async proposeBoundedMovement(record: BoundedMovementProposalRecord): Promise<string> {
     this.#assertScope(record.environmentId);
     const result = await this.#call<{ id: string }>(
-      "SELECT app.propose_device_action($1, $2, $3, '{}'::jsonb, $4, $5, $6, $7, $8, $9, $10) AS id",
+      "SELECT app.propose_device_action($1, $2, $3, '{}'::jsonb, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, false) AS id",
       [record.environmentId, record.mateId, BOUNDED_MOVEMENT_CAPABILITY, record.reason, record.channelMessageId,
         record.askedIn ?? null, record.proposalId, record.actionBoundsId, record.approvedCommandJson,
-        record.approvedCommandSha256]);
+        record.approvedCommandSha256, record.grounds === undefined ? null : JSON.stringify(record.grounds),
+        record.intendedResult ?? null]);
     return String(result.rows[0]!.id);
+  }
+
+  async endLoop(environmentId: string, mateId: string, reason: string, channelMessageId: string): Promise<string> {
+    this.#assertScope(environmentId);
+    const result = await this.#call<{ id: string }>(
+      "SELECT app.propose_device_action($1, $2, $3, '{}'::jsonb, $4, $5, NULL, NULL, NULL, NULL, NULL, NULL, NULL, true) AS id",
+      [environmentId, mateId, BOUNDED_MOVEMENT_CAPABILITY, reason, channelMessageId]);
+    return String(result.rows[0]!.id);
+  }
+
+  async stopLoop(environmentId: string, providerId: string, askedIn: string | null = null): Promise<boolean> {
+    this.#assertScope(environmentId);
+    const result = await this.#call<{ stopped: boolean }>("SELECT app.stop_movement_loop($1, $2, $3) AS stopped", [environmentId, providerId, askedIn]);
+    return result.rows[0]!.stopped;
+  }
+
+  async openLoop(environmentId: string, providerId: string): Promise<OpenMovementLoop | null> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT l.id, l.used, l.budget, l.approval,
+        coalesce((SELECT jsonb_agg(jsonb_build_object('id', a.id, 'finished', a.finished_at IS NOT NULL, 'response', a.device_response)
+                                   ORDER BY a.created_at)
+                  FROM app.action_record AS a
+                  WHERE a.movement_loop_id = l.id AND coalesce(a.command->>'action', '') = 'bounded-movement-sequence'), '[]'::jsonb) AS sequences
+      FROM app.movement_loop AS l
+      WHERE l.organization_id = $1 AND l.environment_id = $2 AND l.provider_id = $3 AND l.ended_at IS NULL
+    `, [this.context.organizationId, environmentId, providerId]);
+    const row = result.rows[0];
+    if (row === undefined) return null;
+    return {
+      id: String(row.id), used: Number(row.used), budget: Number(row.budget),
+      approval: row.approval as OpenMovementLoop["approval"],
+      sequences: (row.sequences as { id: string; finished: boolean; response: Record<string, unknown> | null }[]).map((sequence) => ({
+        id: String(sequence.id), finished: sequence.finished === true, response: sequence.response ?? null,
+      })),
+    };
+  }
+
+  async closeLoop(environmentId: string, providerId: string, why: string): Promise<void> {
+    this.#assertScope(environmentId);
+    await this.#call("SELECT app.end_movement_loop($1, $2, $3)", [environmentId, providerId, why]);
+  }
+
+  async latestLoop(environmentId: string, providerId: string): Promise<MovementLoopSummary | null> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT m.display_name AS mate_name, l.used, l.budget, l.started_at, l.ended_at, l.end_reason,
+             o.fact AS look_fact, o.received_at AS look_at, o.media_ids AS look_media
+      FROM app.movement_loop AS l
+      JOIN app.mate AS m ON m.organization_id = l.organization_id AND m.id = l.mate_id
+      LEFT JOIN LATERAL (
+        SELECT obs.fact, obs.received_at, obs.media_ids
+        FROM app.action_record AS a
+        JOIN app.observation AS obs ON obs.id = a.look_again_observation_id
+        WHERE a.movement_loop_id = l.id
+        ORDER BY a.created_at DESC
+        LIMIT 1
+      ) AS o ON true
+      WHERE l.organization_id = $1 AND l.environment_id = $2 AND l.provider_id = $3
+      ORDER BY (l.ended_at IS NULL) DESC, l.started_at DESC
+      LIMIT 1
+    `, [this.context.organizationId, environmentId, providerId]);
+    const row = result.rows[0];
+    if (row === undefined) return null;
+    const fact = row.look_fact !== null && typeof row.look_fact === "object" ? row.look_fact as Record<string, unknown> : null;
+    const media = Array.isArray(row.look_media) && typeof row.look_media[0] === "string" ? row.look_media[0] as string : null;
+    return {
+      mateName: String(row.mate_name), used: Number(row.used), budget: Number(row.budget),
+      startedAt: new Date(row.started_at as string).toISOString(),
+      endedAt: row.ended_at === null ? null : new Date(row.ended_at as string).toISOString(),
+      endReason: (row.end_reason ?? null) as MovementLoopSummary["endReason"],
+      lastLook: fact === null ? null : {
+        summary: typeof fact.summary === "string" ? fact.summary : "Looked again.",
+        at: new Date(row.look_at as string).toISOString(), mediaId: media,
+      },
+    };
+  }
+
+  async linkLookAgain(actionId: string, observationId: string): Promise<void> {
+    await this.#call("SELECT app.record_look_again($1, $2)", [actionId, observationId]);
   }
 
   async decide(environmentId: string, actionId: string, approve: boolean): Promise<void> {

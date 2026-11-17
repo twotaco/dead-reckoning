@@ -1265,6 +1265,13 @@ def store_path_from_config(config_path: str) -> str:
 
 PHASE_ADMITTED = "admitted"
 PHASE_MOVING = "moving"
+
+# Mates Choose to Move: what movement_ended is told about the Movement_Loop.
+LOOP_CONTINUE = "continue"
+LOOP_END = "end"
+# The terminal reason Bounded Movement gives when every step completed (bounded_movement.END_COMPLETE).
+LOOP_COMPLETE_REASON = "complete"
+STALE_CONTINUATION = "stale continuation"
 PHASE_RETURN_IN_PROGRESS = "return_in_progress"
 PHASE_RETURNED = "returned"
 PHASE_ALERTED = "alerted"
@@ -1379,11 +1386,21 @@ class ReturnSupervisor(object):
         movement_method: str,
         return_method: str,
     ) -> str:
-        """Admit movement and return the sole committed Movement Session ID."""
+        """
+        Admit movement and return the sole committed Movement Session ID.
+
+        An ``actionContext`` with ``continuesActionId`` is a Continuation_Sequence:
+        it is admitted only into this Body's session that is waiting away from
+        Home after exactly that action, after a fresh battery check, and never
+        creates a session. Anything else is refused as stale and nothing moves.
+        """
         action_id = _require_text(action_context, "actionId")
+        continues = action_context.get("continuesActionId")
         with self._lock:
             state = self._state()
             active = state.get("activeSession")
+            if continues is not None:
+                return self._admit_continuation(action_id, continues, movement_method, return_method)
             if active is not None and active.get("phase") not in TERMINAL_PHASES:
                 if active.get("actionId") == action_id and _session_shape_ok(active):
                     return active["sessionId"]
@@ -1451,6 +1468,46 @@ class ReturnSupervisor(object):
             self._reset_return_memory()
             self._last_activity = self._monotonic()
             return session["sessionId"]
+
+    def _admit_continuation(self, action_id: str, continues: Any, movement_method: str, return_method: str) -> str:
+        """The waiting session takes its loop's next sequence, or the continuation is stale."""
+        active = self._state().get("activeSession")
+        if (isinstance(active, dict) and _session_shape_ok(active) and active.get("actionId") == action_id
+                and active.get("loopWaiting") is not True and active["phase"] == PHASE_MOVING):
+            return active["sessionId"]  # an identical retry of an admitted continuation
+        if not isinstance(continues, str) or not continues:
+            raise AdmissionRefused(STALE_CONTINUATION + ": it names no previous sequence")
+        if self._propulsion_blocked_reason is not None:
+            raise AdmissionRefused("%s: %s" % (STALE_CONTINUATION, self._propulsion_blocked_reason))
+        if not isinstance(active, dict) or not _session_shape_ok(active) or active["phase"] in TERMINAL_PHASES:
+            raise AdmissionRefused(STALE_CONTINUATION + ": no Movement Session is waiting away from Home")
+        if active["phase"] != PHASE_MOVING or active.get("loopWaiting") is not True:
+            raise AdmissionRefused(STALE_CONTINUATION + ": the Movement Session is %s, not waiting" % active["phase"])
+        if active.get("bodyId") != self._body_id or active.get("actionId") != continues:
+            raise AdmissionRefused(STALE_CONTINUATION + ": the waiting Movement Session followed another sequence")
+        if active["movementMethod"] != movement_method or active["returnMethod"] != return_method:
+            raise AdmissionRefused(STALE_CONTINUATION + ": it uses other movement or return methods")
+        self._check_readiness(movement_method, return_method)
+        reading, elapsed = self._read_battery()
+        problem = self._battery_problem(reading, elapsed)
+        if problem is not None:
+            # Waiting away from Home with a battery problem: stop, save the cause, and go home.
+            self._stop_then_record_battery(active, reading, elapsed, problem)
+            self._advance_return()
+            raise AdmissionRefused(problem)
+        entry = {"phase": PHASE_MOVING, "reason": "loop_continued", "occurredAt": self._now_iso()}
+
+        def take(s: Dict[str, Any]) -> None:
+            s["actionId"] = action_id
+            s["loopWaiting"] = False
+            # This sequence's steps number on from the loop's earlier ones, so return retraces them all.
+            s["loopStepOffset"] = len(s["stepCompletions"])
+            s["transitions"].append(entry)
+
+        self._commit_session(active, take)
+        self._awaiting_completion = False
+        self._last_activity = self._monotonic()
+        return active["sessionId"]
 
     # ------------------------------------------------------------------
     # 2. authorize_effect
@@ -1582,12 +1639,34 @@ class ReturnSupervisor(object):
         self,
         movement_session_id: str,
         reason: str,
+        loop: str = LOOP_END,
     ) -> Dict[str, Any]:
-        """Durably enter return for the shared session and begin return processing."""
+        """
+        Durably enter return for the shared session and begin return processing.
+
+        With ``loop="continue"`` (Mates Choose to Move), a sequence that completed
+        every step leaves the session waiting away from Home for its loop's next
+        sequence instead, still under the Idle_Timeout, battery floor and every
+        other rule here. Any other reason, or any other loop value, ends the loop
+        and returns, exactly as before.
+        """
         if not isinstance(reason, str) or not reason:
             raise ValueError("movement_ended needs a reason")
         with self._lock:
             session = self._require_session(movement_session_id)
+            if (loop == LOOP_CONTINUE and reason == LOOP_COMPLETE_REASON and session["phase"] == PHASE_MOVING
+                    and not self._awaiting_completion and self._propulsion_blocked_reason is None):
+                if session.get("loopWaiting") is not True:
+                    entry = {"phase": PHASE_MOVING, "reason": "loop_waiting", "occurredAt": self._now_iso()}
+
+                    def wait(s: Dict[str, Any]) -> None:
+                        s["loopWaiting"] = True
+                        s["transitions"].append(entry)
+
+                    self._commit_session(session, wait)
+                # The Idle_Timeout counts from here: the Mate must look and choose in time.
+                self._last_activity = self._monotonic()
+                return dict(_return_state(self._active_session() or session), loopWaiting=True)
             if session["phase"] in (PHASE_ADMITTED, PHASE_MOVING):
                 self._commit_session(session, lambda s: self._enter_return(s, reason))
                 session = self._active_session()
@@ -1688,6 +1767,8 @@ class ReturnSupervisor(object):
         if effect["purpose"] == PURPOSE_MOVEMENT:
             if phase == PHASE_RETURN_IN_PROGRESS:
                 return "only return movement is allowed while returning"
+            if session.get("loopWaiting") is True:
+                return "the session is waiting for its loop's next sequence to be admitted"
             if self._awaiting_completion:
                 return "the previous step's completion has not been saved"
         elif phase != PHASE_RETURN_IN_PROGRESS:
@@ -1840,6 +1921,8 @@ class ReturnSupervisor(object):
         now = self._wall_clock()
         deadline_seconds = _setting_seconds(self._snapshot, policy.timing["returnDeadlineValue"])
         session["phase"] = PHASE_RETURN_IN_PROGRESS
+        if session.get("loopWaiting") is True:
+            session["loopWaiting"] = False  # a returning session never takes another sequence
         session["returnReason"] = reason
         session["firstReturnAt"] = _iso(now)
         session["absoluteReturnDeadline"] = _iso(now + deadline_seconds)
@@ -2280,6 +2363,10 @@ class ReturnSupervisor(object):
             raise ValueError("this Movement Session no longer accepts Step Completions")
         entry = _checked_completion(completion)
         existing = session["stepCompletions"]
+        # In a Movement_Loop each sequence numbers its own steps from 1; the route numbers on across the loop.
+        offset = session.get("loopStepOffset")
+        if isinstance(offset, int) and not isinstance(offset, bool) and offset > 0:
+            entry["sequence"] += offset
         index = entry["sequence"] - 1
         if index < len(existing):
             if _same_completion(existing[index], entry):
@@ -2780,6 +2867,27 @@ def session_phase(supervisor: ReturnSupervisor, movement_session_id: str) -> Opt
         if session is None or session["sessionId"] != movement_session_id:
             return None
         return session["phase"]
+
+
+def waiting_session(supervisor: ReturnSupervisor) -> Optional[Tuple[str, str]]:
+    """The Movement Session waiting away from Home for its loop's next sequence, as (session, last action), or None."""
+    with supervisor._lock:  # noqa: SLF001
+        if supervisor._propulsion_blocked_reason is not None:  # noqa: SLF001 - e.g. awaiting restart recovery
+            return None
+        session = supervisor._active_session()  # noqa: SLF001
+        if session is None or session["phase"] != PHASE_MOVING or session.get("loopWaiting") is not True:
+            return None
+        return session["sessionId"], session["actionId"]
+
+
+def end_waiting(supervisor: ReturnSupervisor, reason: str) -> bool:
+    """Ends a waiting Movement_Loop: Safe Return Home starts return. False when nothing was waiting."""
+    with supervisor._lock:  # noqa: SLF001
+        waiting = waiting_session(supervisor)
+        if waiting is None:
+            return False
+        supervisor.movement_ended(waiting[0], reason, loop=LOOP_END)
+        return True
 
 
 def controller_alert_sender(post: Callable[[str, Dict[str, Any]], Any]) -> Callable[[Dict[str, Any]], bool]:

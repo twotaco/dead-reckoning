@@ -46,6 +46,8 @@ export type ChannelCapability = Readonly<{
   /** Tested status on this exact device: only "available" works. */
   status: "available" | "unavailable" | "unverified";
   trigger?: unknown;
+  /** For a sense that takes pictures with a camera on the board: which way it points relative to the Body's front. */
+  facing?: string;
 }>;
 
 export type ChannelMate = Readonly<{
@@ -408,6 +410,13 @@ export class PgChannelRepository implements ChannelRepository {
       WHERE c.organization_id = $1 AND c.environment_id = $2 AND c.provider_id = $3 AND c.removed_at IS NULL
       ORDER BY c.name
     `, [this.context.organizationId, environmentId, providerId]);
+    // The board reports which way its camera faces; the Body's pictures point that way.
+    const inventory = await this.client.query<Row>(`
+      SELECT inventory FROM app.device_inventory WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3
+    `, [this.context.organizationId, environmentId, providerId]);
+    const parts = isRecord(inventory.rows[0]?.inventory) && Array.isArray(inventory.rows[0]!.inventory.parts) ? inventory.rows[0]!.inventory.parts : [];
+    const camera = parts.find((part): part is Record<string, unknown> => isRecord(part) && part.via === "camera" && typeof part.facing === "string");
+    const facing = typeof camera?.facing === "string" ? camera.facing : undefined;
     return result.rows.map((row) => {
       const definition = isRecord(row.definition) ? row.definition : {};
       return {
@@ -416,6 +425,7 @@ export class PgChannelRepository implements ChannelRepository {
         summary: typeof definition.summary === "string" ? definition.summary : String(row.name),
         status: row.status === "available" || row.status === "unavailable" ? row.status : "unverified" as const,
         ...(definition.trigger === undefined ? {} : { trigger: definition.trigger }),
+        ...(facing !== undefined && String(row.name).startsWith("pi.camera.") ? { facing } : {}),
       };
     });
   }

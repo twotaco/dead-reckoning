@@ -8,6 +8,15 @@ The feature validates each sequence against active registry ranges and owner-sel
 
 Replaces nothing.
 
+### Replaced requirements
+
+Requirements here that a later story has taken over. The story named in a row is the only place that requirement is now edited.
+
+| Requirement | Replaced by | Date |
+|---|---|---|
+| 5.1 | [Mates choose to move](../mates-choose-to-move/requirements.md), Requirement 9.6 | 2026-11-17 |
+| 5.4 | [Mates choose to move](../mates-choose-to-move/requirements.md), Requirement 9.7 | 2026-11-17 |
+
 This story builds on the existing proposal, approval, authorization, action-ledger, single-execution, hard-time-limit, Safe Stop, and factual outcome-classification behavior. Safe Return Home continues to own movement admission, battery policy, the sole Movement Session, return movement, Home contact, interrupted recovery, and missed-return alerts.
 
 ## Glossary
