@@ -95,6 +95,14 @@ export class PgReviewRequestRepository implements ReviewRequestRepository {
   }
 
   async lockForDecision(environmentId: string, reviewRequestId: string): Promise<LockedReviewRequest | null> {
+    // The connection first, then its request: the same order as app.submit_review_request,
+    // so a decision and an agent replacing the proposal cannot wait on each other.
+    const connection = await this.client.query<Row>(
+      "SELECT connection_name, state, lifecycle_version FROM app.review_request_connection_lock($1)",
+      [reviewRequestId],
+    );
+    const locked = connection.rows[0];
+    if (locked === undefined) return null;
     const found = await this.client.query<Row>(
       `SELECT ${columns}
          FROM app.review_request AS r
@@ -104,13 +112,6 @@ export class PgReviewRequestRepository implements ReviewRequestRepository {
     );
     const row = found.rows[0];
     if (row === undefined) return null;
-    // The request first, then its connection: every decision takes the two in that order.
-    const connection = await this.client.query<Row>(
-      "SELECT connection_name, state, lifecycle_version FROM app.review_request_connection_lock($1)",
-      [reviewRequestId],
-    );
-    const locked = connection.rows[0];
-    if (locked === undefined) return null;
     return Object.freeze({
       request: stored(row),
       agentName: locked.connection_name as string,
@@ -128,7 +129,8 @@ export class PgReviewRequestRepository implements ReviewRequestRepository {
       [request.id, this.context.organizationId, request.environmentId, outcome, this.context.principalId, at],
     );
     if (updated.rowCount !== 1) return false;
-    // The connection row is locked, so this sequence cannot be taken by another writer.
+    // The connection row is locked FOR UPDATE until this transaction ends, so no other decision
+    // can read the same MAX(sequence) and this number cannot collide.
     await this.client.query(
       `INSERT INTO app.agent_security_event
          (connection_id, organization_id, environment_id, sequence, event_time, event_kind,

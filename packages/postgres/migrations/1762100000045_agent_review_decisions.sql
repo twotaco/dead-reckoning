@@ -7,7 +7,7 @@
 -- tenant_admin operation. Two things that operation could not do yet:
 --   1. record the review_request_decided Security Event (the existing insert
 --      policy allows only agent_connection_manage), and
---   2. lock the proposing connection's row so that revoking it and approving
+--   2. lock the proposing connection's row (FOR UPDATE) so that revoking it and approving
 --      its proposal cannot both win. Only a manager of connections could lock
 --      that row, so a small function does it and returns the connection's state.
 -- No existing policy or function is changed. Reading the connection's state to
@@ -54,14 +54,15 @@ BEGIN
   THEN
     RETURN;
   END IF;
-  -- FOR SHARE: a revocation (FOR UPDATE) waits for this decision to finish.
+  -- FOR UPDATE, not FOR SHARE: two decisions on one connection must not both read the same
+  -- MAX(sequence) for its Security Events. A revocation waits for this decision to finish too.
   RETURN QUERY
     SELECT c.id, c.name,
            CASE WHEN c.state = 'active' AND c.expires_at <= pg_catalog.now() THEN 'expired' ELSE c.state END,
            c.lifecycle_version
       FROM app.agent_connection AS c
      WHERE c.id = r.connection_id AND c.organization_id = r.organization_id
-       FOR SHARE;
+       FOR UPDATE;
 END;
 $$;
 

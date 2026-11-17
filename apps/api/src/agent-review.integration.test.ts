@@ -271,6 +271,43 @@ describePostgres("deciding Review Requests", () => {
     expect(await counts()).toEqual(before);
   });
 
+  it("lets two approvals of different proposals from one connection run at once, with consecutive event sequences", async () => {
+    const { credential, connectionId } = await connect();
+    const first = await draftDevice(credential, "Cam one");
+    const second = await draftDevice(credential, "Cam two");
+    const found = (await list()).requests;
+    const body = (id: string) => {
+      const request = found.find((item) => item.id === id)!;
+      return { decision: "approve", revision: request.revision, digest: request.digest };
+    };
+    const responses = await Promise.all([decide(first, body(first)), decide(second, body(second))]);
+    expect(responses.map((response) => response.statusCode)).toEqual([200, 200]);
+    const sequences = (await pool.query<{ sequence: number }>(
+      "SELECT sequence FROM app.agent_security_event WHERE connection_id = $1 AND event_kind = 'review_request_decided' ORDER BY sequence", [connectionId])).rows.map((row) => row.sequence);
+    expect(sequences).toHaveLength(2);
+    expect(sequences[1]).toBe(sequences[0]! + 1);
+  });
+
+  it("ends an approval racing the agent replacing the same proposal with one winner and no database error", async () => {
+    const { credential } = await connect();
+    for (let round = 0; round < 6; round += 1) {
+      const id = await draftDevice(credential, `Race cam ${round}`);
+      const found = (await list()).requests.find((request) => request.id === id)!;
+      const [decision, replacement] = await Promise.all([
+        decide(id, { decision: "approve", revision: found.revision, digest: found.digest }),
+        tools.run({ credential, args: {
+          tool: "draft_device_setup", model: CAMERA_MODEL, alias: `Race cam ${round} v2`, parts: [], placement: null, gatewayId: null, replacesReviewRequestId: id,
+        } as SetupToolArguments }),
+      ]);
+      expect([200, 409]).toContain(decision.statusCode);
+      const replaced = replacement.outcome === "ok";
+      // Exactly one of them won.
+      expect(decision.statusCode === 200).toBe(!replaced);
+      expect((await status(id)).status).toBe(replaced ? "superseded" : "approved");
+      await pool.query("DELETE FROM app.review_request WHERE organization_id = $1", [ids.organization]);
+    }
+  });
+
   it("declines a request, records it, and refuses a second decision", async () => {
     const { credential } = await connect();
     const id = await draftDevice(credential);
