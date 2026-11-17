@@ -21,6 +21,7 @@ export const BOUNDED_INVOCATION_POLICY: BoundedInvocationPolicy = Object.freeze(
   usesResidentWorker: false,
 });
 export * from "./world-theme.js";
+export * from "./case.js";
 export * from "./channel.js";
 export * from "./freshness.js";
 export * from "./memory.js";

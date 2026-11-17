@@ -9,6 +9,10 @@ import {
 import { BOUNDED_MOVEMENT_CAPABILITY } from "@dead-reckoning/domain";
 
 import {
+  matchesClosedCase,
+  type CaseOutcomeKind, type EndedCaseView, type OpenCaseView, type SettleEvidenceKind, type SettleFinding, type ShownPicture,
+} from "./case.js";
+import {
   SOURCE_KINDS,
   type Consolidation, type ConsolidationBelief, type ConsolidationMemory,
   type ExchangeRecords, type Importance, type PersonClaim, type SourceClaim,
@@ -81,6 +85,10 @@ export type ChannelLine = Readonly<{
   id: string; speaker: string; kind: "mate" | "member" | "director" | "card"; text: string; at: string;
   /** What the picture shown with this line plainly shows. Everyone in the Channel saw the picture; this note is never shown. */
   picture?: string;
+  /** With `picture`: whether it is the Mate's interpretation or its speculation. */
+  pictureLabel?: "interpretation" | "speculation";
+  /** The Observations this line cites, so a turn can tell which were posted after a Challenge. */
+  observationIds?: readonly string[];
 }>;
 
 /** An ability of a Mate's device, and whether it actually works yet. */
@@ -175,6 +183,32 @@ export type MateTurnInput = Readonly<{
   myRefusal?: string;
   /** What this Mate's own device just sensed, if that is why it woke. */
   sensed?: Readonly<{ id: string; source: string; at: string; summary: string; image?: Uint8Array }>;
+  /** The open Channel_Case: its question, Open_Challenges and decisions so far. Absent when none is open. */
+  case?: OpenCaseView;
+  /** Cases that ended in the Closed_Window, newest first, up to five. */
+  endedCases?: readonly EndedCaseView[];
+  /** The newest picture a Mate showed in the Channel. */
+  shown?: ShownPicture;
+}>;
+
+/** What a Mate decides about the Channel_Case in a turn. Every part is optional and present only when used. */
+export type MateCaseBlock = Readonly<{
+  open?: Readonly<{ question: string; grounds: readonly string[]; reopens?: string }>;
+  challenge?: Readonly<{ messageId: string; grounds: readonly string[]; settledBy: string }>;
+  settle?: Readonly<{ messageId: string; grounds: readonly string[]; evidenceKind: SettleEvidenceKind; finding: SettleFinding }>;
+  withdraw?: Readonly<{ messageId: string }>;
+  decide?: Readonly<{ kind: "watch" | "no_change"; reason: string; addresses?: string }>;
+  close?: CaseClose;
+  /** An opening dropped because it asked a question a Closed_Case answered, with nothing new: that case's id. */
+  refusedOpening?: Readonly<{ caseId: string }>;
+}>;
+
+export type CaseOpening = Readonly<{ question: string; grounds: readonly string[]; reopens?: string }>;
+export type CaseClose = Readonly<{
+  outcome: Exclude<CaseOutcomeKind, "incomplete">;
+  reason: string;
+  answeredBy?: readonly string[];
+  stillUnknown?: readonly string[];
 }>;
 
 export type MateTurn = Readonly<{
@@ -198,7 +232,13 @@ export type MateTurn = Readonly<{
     intendedResult?: string;
     /** Only for bounded movement: true to end the open Movement_Loop instead of moving. */
     endLoop?: boolean;
+    /** While the Channel_Case has an Open_Challenge: the message id of the one this proposal addresses. */
+    addresses?: string;
   }> | null;
+  /** With a shown picture: whether its description is the Mate's interpretation (the default) or its speculation. */
+  pictureLabel?: "interpretation" | "speculation";
+  /** What it decides about the Channel_Case. */
+  case?: MateCaseBlock;
 }>;
 
 export type DirectorInput = Readonly<{
@@ -219,6 +259,12 @@ export type DirectorInput = Readonly<{
   memberAsked?: boolean;
   /** Latest readings from Shared Tools, for the Heartbeat's review. */
   readings?: readonly Readonly<{ source: string; summary: string; at: string; id?: string }>[];
+  /** The open Channel_Case, if any. */
+  case?: OpenCaseView;
+  /** Cases that ended in the Closed_Window, newest first, up to five. */
+  endedCases?: readonly EndedCaseView[];
+  /** The newest picture a Mate showed in the Channel. */
+  shown?: ShownPicture;
 }>;
 
 export type DirectorChoice = Readonly<{
@@ -228,6 +274,8 @@ export type DirectorChoice = Readonly<{
   request: string | null;
   /** A move or a look it asks a capable Mate for, with what prompted it and the question being answered. */
   ask?: Readonly<{ kind: "move" | "look"; grounds: readonly string[]; question: string }> | null;
+  /** Opens or closes the Channel_Case, only when it decided to. */
+  case?: Readonly<{ open?: CaseOpening; close?: CaseClose; refusedOpening?: Readonly<{ caseId: string }> }>;
 }>;
 
 export type SummaryInput = Readonly<{
@@ -371,18 +419,164 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput, rescued: Re
   if (allowed && Math.round(Math.min(120, Math.max(10, seconds))) !== Math.round(seconds)) rescued(`proposal seconds ${seconds} clamped to 10–120`);
   const moving = allowed && asked === BOUNDED_MOVEMENT_CAPABILITY;
   const movement = moving ? movementProposal(proposal, input, rescued) : null;
-  const propose = !allowed || (moving && movement === null)
+  const proposed = !allowed || (moving && movement === null)
     ? null
     : { action: asked, seconds: Math.round(Math.min(120, Math.max(10, seconds))), ...movement };
+  // While a Challenge is open, a physical proposal has to say which one it answers.
+  const openChallenges = input.case?.openChallenges ?? [];
+  const addresses = typeof proposal.addresses === "string" ? proposal.addresses : "";
+  const answered = openChallenges.some((challenge) => challenge.messageId === addresses);
+  if (proposed !== null && openChallenges.length > 0 && !answered) {
+    rescued("proposed an action without naming the open challenge it answers, so the proposal was dropped");
+  }
+  const propose = proposed === null || (openChallenges.length > 0 && !answered)
+    ? null
+    : { ...proposed, ...(openChallenges.length > 0 ? { addresses } : {}) };
   if (value.showImage === true && say !== null && input.sensed?.image === undefined) rescued("showed a picture it had not sensed");
   const showImage = say !== null && value.showImage === true && input.sensed?.image !== undefined;
+  const block = say === null ? null : mateCaseBlock(value.case, input, rescued);
+  if (say === null && isRecord(value.case) && Object.keys(value.case).length > 0) rescued("a case action without anything said was dropped");
   return {
     say,
     addressMateIds: say === null ? [] : addressMateIds,
     showImage,
     picture: showImage && typeof value.picture === "string" && value.picture.trim() ? value.picture.trim().slice(0, 400) : null,
     propose,
+    // Only a label the Mate gave; the Channel work reads a missing one as "interpretation".
+    ...(showImage && (value.pictureLabel === "speculation" || value.pictureLabel === "interpretation") ? { pictureLabel: value.pictureLabel } : {}),
+    ...(block === null ? {} : { case: block }),
   };
+}
+
+const CASE_QUESTION_MAX = 300;
+
+/** Ids a Mate may cite as Grounds in a case: its sensed Observation, the recent lines, and the Observations those lines cite. */
+function caseGivenIds(input: MateTurnInput): Set<string> {
+  return new Set([...givenIds(input), ...input.recent.flatMap((line) => line.observationIds ?? [])]);
+}
+
+const textOf = (value: unknown, max: number): string => (typeof value === "string" ? value.trim().slice(0, max) : "");
+const idsIn = (value: unknown, given: ReadonlySet<string>): string[] =>
+  [...new Set((Array.isArray(value) ? value : []).filter((id): id is string => typeof id === "string" && given.has(id)))];
+
+/** Keeps a Case_Opening only with a question and Grounds that were given; a Closed_Case's question needs a Grounds id outside its records. */
+function checkOpening(
+  raw: unknown, given: ReadonlySet<string>, ended: readonly EndedCaseView[], rescued: RescueNote,
+): Readonly<{ open: CaseOpening | null; refusedOpening: string | null }> {
+  if (!isRecord(raw)) return { open: null, refusedOpening: null };
+  const question = textOf(raw.question, CASE_QUESTION_MAX);
+  const grounds = idsIn(raw.grounds, given);
+  if (question === "" || grounds.length === 0) {
+    rescued("a case opening was dropped: it needs a question and grounds it was given");
+    return { open: null, refusedOpening: null };
+  }
+  const closed = matchesClosedCase(question, typeof raw.reopens === "string" ? raw.reopens : undefined, ended);
+  if (closed !== undefined && !grounds.some((id) => !closed.recordIds.includes(id))) {
+    rescued("a case opening was dropped: that question was already closed and nothing new was cited");
+    return { open: null, refusedOpening: closed.id };
+  }
+  return { open: { question, grounds, ...(closed === undefined ? {} : { reopens: closed.id }) }, refusedOpening: null };
+}
+
+/** Keeps a close only with a reason, and with what answers it (concluded) or what is still unknown (unresolved). */
+function checkClose(raw: unknown, given: ReadonlySet<string>, rescued: RescueNote): CaseClose | null {
+  if (!isRecord(raw)) return null;
+  const outcome = raw.outcome === "concluded" || raw.outcome === "unresolved" ? raw.outcome : null;
+  const reason = textOf(raw.reason, 300);
+  if (outcome === null || reason === "") { rescued("a case close was dropped: it needs an outcome and a reason"); return null; }
+  if (outcome === "concluded") {
+    const answeredBy = idsIn(raw.answeredBy, given);
+    if (answeredBy.length === 0) { rescued("a case close as concluded was dropped: it cites nothing it was given that answers the question"); return null; }
+    return { outcome, reason, answeredBy };
+  }
+  const stillUnknown = (Array.isArray(raw.stillUnknown) ? raw.stillUnknown : [])
+    .map((item) => textOf(item, CASE_QUESTION_MAX)).filter((item) => item !== "").slice(0, 5);
+  if (stillUnknown.length === 0) { rescued("a case close as unresolved was dropped: it says nothing about what is still unknown"); return null; }
+  return { outcome, reason, stillUnknown };
+}
+
+/** The ids of what a Mate may settle a Challenge with: Observations and members' lines posted after it. */
+function settlingIds(input: MateTurnInput, challengeMessageId: string): Readonly<{ observations: Set<string>; members: Set<string> }> {
+  const at = input.recent.findIndex((line) => line.id === challengeMessageId);
+  // A Challenge older than the lines the Mate was given is older than all of them.
+  const later = input.recent.slice(at + 1);
+  return {
+    observations: new Set([...later.flatMap((line) => line.observationIds ?? []), ...(input.sensed ? [input.sensed.id] : [])]),
+    members: new Set(later.filter((line) => line.kind === "member").map((line) => line.id)),
+  };
+}
+
+/** Keeps what a Mate decided about the Channel_Case: each part only when it meets its rule, and one rescue for each drop. */
+function mateCaseBlock(raw: unknown, input: MateTurnInput, rescued: RescueNote): MateCaseBlock | null {
+  if (!isRecord(raw)) return null;
+  const given = caseGivenIds(input);
+  const opening = raw.open === undefined ? { open: null, refusedOpening: null } : checkOpening(raw.open, given, input.endedCases ?? [], rescued);
+  const hasCase = input.case !== undefined || opening.open !== null;
+  const challenges = input.case?.openChallenges ?? [];
+  const block: { -readonly [K in keyof MateCaseBlock]: MateCaseBlock[K] } = {};
+  if (opening.open !== null) block.open = opening.open;
+  if (opening.refusedOpening !== null) block.refusedOpening = { caseId: opening.refusedOpening };
+
+  const challengeRaw = raw.challenge;
+  if (isRecord(challengeRaw)) {
+    const target = input.recent.find((line) => line.id === challengeRaw.messageId);
+    const grounds = idsIn(challengeRaw.grounds, given);
+    const settledBy = textOf(challengeRaw.settledBy, CASE_QUESTION_MAX);
+    if (!hasCase) rescued("a challenge was dropped: no case is open");
+    else if (target === undefined || target.kind !== "mate" || target.speaker === input.mate.name) rescued("a challenge was dropped: it must name another Mate's recent line");
+    else if (grounds.length === 0) rescued("a challenge was dropped: it cites nothing it was given");
+    else if (settledBy === "") rescued("a challenge was dropped: it does not say what would settle it");
+    else block.challenge = { messageId: target.id, grounds, settledBy };
+  }
+
+  const settleRaw = raw.settle;
+  if (isRecord(settleRaw)) {
+    const challenge = challenges.find((open) => open.messageId === settleRaw.messageId);
+    const finding = settleRaw.finding === "challenger_right" || settleRaw.finding === "claim_right" || settleRaw.finding === "neither" ? settleRaw.finding : null;
+    if (challenge === undefined) rescued("a settle was dropped: it names no open challenge");
+    else if (finding === null) rescued("a settle was dropped: it does not say what it found");
+    else {
+      const allowed = settlingIds(input, challenge.messageId);
+      const cited = [...new Set((Array.isArray(settleRaw.grounds) ? settleRaw.grounds : []).filter((id): id is string => typeof id === "string"))];
+      const observations = cited.filter((id) => allowed.observations.has(id));
+      const members = cited.filter((id) => allowed.members.has(id));
+      if (observations.length + members.length === 0) rescued("a settle was dropped: it cites no Observation or member message posted after the challenge");
+      else {
+        if (observations.length + members.length < cited.length) rescued("settle grounds that were not later evidence were dropped");
+        block.settle = {
+          messageId: challenge.messageId, grounds: [...observations, ...members], finding,
+          evidenceKind: observations.length > 0 && members.length > 0 ? "both" : observations.length > 0 ? "observation" : "member_message",
+        };
+      }
+    }
+  }
+
+  const withdrawRaw = raw.withdraw;
+  if (isRecord(withdrawRaw)) {
+    const challenge = challenges.find((open) => open.messageId === withdrawRaw.messageId);
+    if (challenge === undefined || challenge.byMateId !== input.mate.id) rescued("a withdrawal was dropped: only the challenger can withdraw its own open challenge");
+    else block.withdraw = { messageId: challenge.messageId };
+  }
+
+  const decideRaw = raw.decide;
+  if (isRecord(decideRaw)) {
+    const kind = decideRaw.kind === "watch" || decideRaw.kind === "no_change" ? decideRaw.kind : null;
+    const reason = textOf(decideRaw.reason, 300);
+    const addresses = typeof decideRaw.addresses === "string" && decideRaw.addresses !== "" ? decideRaw.addresses : null;
+    if (!hasCase) rescued("a decision was dropped: no case is open");
+    else if (kind === null || reason === "") rescued("a decision was dropped: it needs a kind and a reason");
+    else if (addresses !== null && !challenges.some((open) => open.messageId === addresses)) rescued("a decision was dropped: it names a challenge that is not open");
+    else block.decide = { kind, reason, ...(addresses === null ? {} : { addresses }) };
+  }
+
+  if (raw.close !== undefined) {
+    if (input.case === undefined) rescued("a case close was dropped: no case is open");
+    else {
+      const close = checkClose(raw.close, given, rescued);
+      if (close !== null) block.close = close;
+    }
+  }
+  return Object.keys(block).length === 0 ? null : block;
 }
 
 /** The ids of what a Mate was given this turn: its sensed Observation and the lines of the Channel. */
@@ -440,7 +634,31 @@ export function validateDirectorChoice(raw: unknown, input: DirectorInput, rescu
   if (mateId !== null && asked.length > 300) rescued("request clamped to 300 characters");
   const request = mateId !== null && asked.length > 0 ? asked.slice(0, 300) : null;
   const ask = mateId === null ? null : directorAsk(value.ask, mateId, input, rescued);
-  return ask === null ? { mateId, request } : { mateId, request, ask };
+  const decided = directorCase(value.case, input, rescued);
+  return { mateId, request, ...(ask === null ? {} : { ask }), ...(decided === null ? {} : { case: decided }) };
+}
+
+/** Keeps the Director's opening or close of the Channel_Case, by the same rules a Mate's has, from what the Director was given. */
+function directorCase(raw: unknown, input: DirectorInput, rescued: RescueNote): NonNullable<DirectorChoice["case"]> | null {
+  if (!isRecord(raw)) return null;
+  const given = new Set([
+    ...input.recent.flatMap((line) => [line.id, ...(line.observationIds ?? [])]),
+    ...(input.readings ?? []).flatMap((reading) => (reading.id ? [reading.id] : [])),
+  ]);
+  const block: { open?: CaseOpening; close?: CaseClose; refusedOpening?: { caseId: string } } = {};
+  if (raw.open !== undefined) {
+    const opening = checkOpening(raw.open, given, input.endedCases ?? [], rescued);
+    if (opening.open !== null) block.open = opening.open;
+    if (opening.refusedOpening !== null) block.refusedOpening = { caseId: opening.refusedOpening };
+  }
+  if (raw.close !== undefined) {
+    if (input.case === undefined) rescued("a case close was dropped: no case is open");
+    else {
+      const close = checkClose(raw.close, given, rescued);
+      if (close !== null) block.close = close;
+    }
+  }
+  return Object.keys(block).length === 0 ? null : block;
 }
 
 /** Keeps a summary to plain text of a sane length. */
@@ -639,11 +857,88 @@ const QUANTITY_SCHEMA = {
   properties: { value: { type: "number" }, unit: { type: "string" } },
 };
 
+const CASE_OPEN_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["question", "grounds"],
+  description: "Open a case only for something that needs looking into or acting on. Never for a question already closed unless you cite something new.",
+  properties: {
+    question: { type: "string", description: "What the case is to find out, in a sentence, at most 300 characters." },
+    grounds: { type: "array", items: { type: "string" }, description: "Ids of the lines, readings or Observations you were given that make it worth a case." },
+    reopens: { type: "string", description: "Only to reopen a closed case: its id. Omit otherwise." },
+  },
+};
+
+const CASE_CLOSE_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["outcome", "reason"],
+  description: "End the open case: concluded when the evidence answers its question, unresolved when you looked and could not tell.",
+  properties: {
+    outcome: { type: "string", enum: ["concluded", "unresolved"] },
+    reason: { type: "string", description: "Why it ends, at most 300 characters." },
+    answeredBy: { type: "array", items: { type: "string" }, description: "For concluded: ids you were given that answer the question." },
+    stillUnknown: { type: "array", items: { type: "string" }, description: "For unresolved: what is still unknown, one sentence each, at most five." },
+  },
+};
+
+const MATE_CASE_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  description: "What you decide about the open case, if anything. Omit when you decide nothing about a case.",
+  properties: {
+    open: CASE_OPEN_SCHEMA,
+    challenge: {
+      type: "object",
+      additionalProperties: false,
+      required: ["messageId", "grounds", "settledBy"],
+      description: "Disagree with another character's line in the open case.",
+      properties: {
+        messageId: { type: "string", description: "The id of the other character's line you dispute." },
+        grounds: { type: "array", items: { type: "string" }, description: "Ids you were given that your disagreement rests on." },
+        settledBy: { type: "string", description: "What evidence would settle it, in your words, at most 300 characters." },
+      },
+    },
+    settle: {
+      type: "object",
+      additionalProperties: false,
+      required: ["messageId", "grounds", "finding"],
+      description: "Settle an open challenge with evidence posted after it: a new Observation, or a member's later line that answers it.",
+      properties: {
+        messageId: { type: "string", description: "The id of the challenge's message, from case.openChallenges." },
+        grounds: { type: "array", items: { type: "string" }, description: "Ids of the later Observations or member lines that settle it." },
+        finding: { type: "string", enum: ["challenger_right", "claim_right", "neither"] },
+      },
+    },
+    withdraw: {
+      type: "object",
+      additionalProperties: false,
+      required: ["messageId"],
+      description: "Withdraw a challenge you made.",
+      properties: { messageId: { type: "string", description: "The id of your challenge's message." } },
+    },
+    decide: {
+      type: "object",
+      additionalProperties: false,
+      required: ["kind", "reason"],
+      description: "Decide to keep watching, or that nothing changes. An action you propose is recorded as a decision by itself.",
+      properties: {
+        kind: { type: "string", enum: ["watch", "no_change"] },
+        reason: { type: "string", description: "Why, at most 300 characters." },
+        addresses: { type: "string", description: "The id of the open challenge this answers, if any." },
+      },
+    },
+    close: CASE_CLOSE_SCHEMA,
+  },
+};
+
 const MATE_TURN_SCHEMA = {
   type: "object",
   additionalProperties: false,
   required: ["say", "addressMateIds", "showImage", "picture", "propose"],
   properties: {
+    pictureLabel: { type: "string", enum: ["interpretation", "speculation"], description: "Only when showImage is true: whether picture is your interpretation of what it shows or your speculation. Omit otherwise." },
+    case: MATE_CASE_SCHEMA,
     say: { type: "string", description: "What you say in the channel, in your own voice, at most 1200 characters (aim for one to three short sentences). Empty string to stay silent." },
     addressMateIds: { type: "array", items: { type: "string" }, description: "Ids of crew you speak to directly, if any." },
     showImage: { type: "boolean", description: "True to show the channel the picture you just sensed." },
@@ -683,6 +978,7 @@ const MATE_TURN_SCHEMA = {
         grounds: { type: "array", items: { type: "string" }, description: "Only for a move: ids of what you were given this turn (the sensed id or ids of recent lines) that make you move. Omit otherwise." },
         intendedResult: { type: "string", description: "Only for a move: what you hope or expect to see afterward, in a sentence. For a survey or search, the question you are answering and what you hope to see, without predicting. Omit otherwise." },
         endLoop: { type: "boolean", description: "Only while your movement loop is open: true to end it instead of moving. Omit otherwise." },
+        addresses: { type: "string", description: "Only while the case has an open challenge: the id of the challenge your proposal answers. Without it the proposal is dropped. Omit otherwise." },
       },
     },
   },
@@ -705,6 +1001,12 @@ const DIRECTOR_SCHEMA = {
         grounds: { type: "array", items: { type: "string" }, description: "Ids of the lines or readings you were given that prompted the ask." },
         question: { type: "string", description: "What the move or look is meant to find out, in a sentence." },
       },
+    },
+    case: {
+      type: "object",
+      additionalProperties: false,
+      description: "Open or end the case, only when you decide to. Omit otherwise.",
+      properties: { open: CASE_OPEN_SCHEMA, close: CASE_CLOSE_SCHEMA },
     },
   },
 };
@@ -923,7 +1225,8 @@ What kind of World this is comes from its Scenario. In a story, you are a charac
 How you speak: you are this character, not a narrator. Talk in your voice and make sense of things through your lens; your theories come from what your kind of device knows, so they can be wrong in ways that make sense to you. Build on your inner life: what you've seen before isn't new to you, what you were wrong about you remember, and how you feel about the others colors how you answer them. Your sampleLines show how you sound; never reuse them word for word. Your voice is yours alone: never pick up another character's phrases or way of talking. Talk so that someone who just walked in can follow: call things what they are, or say what your name for them means, and don't lean on shorthand from earlier. Each turn is one or two short spoken sentences, three at most, and does one thing. Use the concrete details you were given (a time, a place, a reading), never vague mood. A picture shown in the channel, everyone sees for themselves: never list or describe what's in it. Pick the one thing in it that matters to you, or nothing, and react to it in your voice. When you show yours, put a plain description in picture: the others get it as their record of what it showed, and nobody sees it. A line in recent with picture was shown with that picture; react to it if you like, but don't retell it. Disagree when your character would. Never repeat what was already said. Underplay the joke: you don't know you're funny.
 Actions: you may propose one of your own actions (propose.action is its id, propose.seconds how long, for one that runs for a while). It happens later: if actsOnItsOwn is true, a working action runs on its own; otherwise only once a person approves it (a person asking you to do it is their approval). Going back to your dock never needs approval: when a person asks you to stop or go home, propose it. You will hear from your own device what happened. An action does only what its description says, and you learn how it went only from your device's reports as they arrive (for a run: pictures when the camera takes them, and the path when it's back). You don't choose where pictures are taken, and you can't zoom, process, measure, or keep coordinates beyond what a report gives you. Until a report arrives, you have nothing new about it, so don't narrate it as it goes. When you propose, say plainly what you want to do and why. If myAction is present, one of your actions is already waiting for a person or running: don't propose again, and don't bring it up again unless someone asks; you'll hear how it went. If myRefusal is present, your last proposal didn't go ahead, and it says why: don't propose it again while that reason still holds, and never talk as if it is happening. Only a person can approve an action; no character can. Otherwise propose rarely: when a person asked, or when acting would really change what happens next; never the same thing twice in a row, and never an action that isn't in your own actions list.
 Moving: if mate.movement is present, your device can move in short bounded steps, and mate.movement says its limits, where it is, and how many moves you have used and have left. Move only for a reason you can point to: put the ids of what you were given this turn (the sensed id, or ids of recent lines) in propose.grounds, and say in propose.intendedResult what you hope to see afterward; for a search or a survey turn, name the question you are answering and what you hope to see, without predicting it. If a sense of yours has a facing, that is the way its picture points relative to your front, so moving toward what you see may mean turning or reversing. Look before you choose again: after each move you get a new picture from where you stopped. When you have found what you were looking for, or have nothing more to try, end the loop with propose.endLoop true, and say what you found. A Director's request to move is a pointer; you may decline.
-A request, if present, is a private pointer from the Director at something real; use it if you have something to say about it, in your own words, and never mention the Director. To learn what another device senses, or to get another device to act, ask its character; they may refuse, misread, or disagree.`;
+A request, if present, is a private pointer from the Director at something real; use it if you have something to say about it, in your own words, and never mention the Director. To learn what another device senses, or to get another device to act, ask its character; they may refuse, misread, or disagree.
+Cases: a case is a question the crew is looking into together. If case is present, it is open: it has its question, its open challenges, and what it has decided so far. Open one (case.open) only for something that really needs looking into or acting on, with a question and the ids you were given that make it worth it; ordinary talk is not a case. endedCases are questions already answered or given up on: never open one again unless you cite something new, and if you do, say so. To disagree with another character's line in an open case, challenge it (case.challenge): name the line, cite the ids your disagreement rests on, and say what evidence would settle it. A challenge stays open until a later Observation, or a member's later line that answers it, settles it (case.settle, citing those ids and saying who was right), or you withdraw your own. If a challenge is open and it disputes your claim, don't say it again without something new: say what would settle it, or go and get it. If case.repeated is present, you did that last time. While a challenge is open, an action you propose has to name the challenge it answers (propose.addresses). Say you will keep watching, or that nothing changes (case.decide), when that is what you decide. End a case (case.close) as concluded when the evidence answers its question, naming the ids that answer it, or as unresolved when you looked and could not tell, saying what is still unknown; never force an agreement. A picture shown in the channel carries a note of what its owner thinks it shows: that is their interpretation or speculation, not a record. Use shown (the newest picture shown) only as that; say whether your own note is your interpretation or your speculation (pictureLabel).`;
 
 const DIRECTOR_ROLE = `You are the Director of a World. You have no character and never speak in the channel yourself.
 What kind of World this is comes from its Scenario and description. Some are stories to move forward; some are places to watch and report on, like a house, a garden, or a workshop; some are something else. Follow it. In a story, let the characters' differences carry things toward something: a finding, a decision, an open question worth coming back to. In a World for watching a place, keep to what was sensed, what it means, and whether anyone needs to know or do anything; don't make drama.
@@ -935,11 +1238,13 @@ You may ask a character that can move to move, or one with a camera to look, by 
 const DIRECTOR_NEXT_SYSTEM = `${DIRECTOR_ROLE}
 Now: after the latest message, decide who, if anyone, speaks next. Leave request empty: the character speaks for itself.
 If the latest message is from a member (kind "member"), someone answers it unless it plainly needs no answer: choose whoever can answer best (the one it names, the one whose device it concerns, or whoever can sum things up from the situation). If it is a card from a shared instrument (kind "card"), choose the character best placed to say what the reading means and whether anyone should do something, unless it is plainly ordinary.
-Otherwise, someone should speak only if they have something new to add: a reading or picture only their device has, an answer to a question put to them, a real disagreement, or a decision. If the last speaker addressed someone, that one usually answers. Otherwise choose nobody. Don't choose the character who just spoke unless someone has since asked it something. turnsSoFar counts this exchange's turns; most end within three to six. Choose nobody when it is going in circles, people are only asking each other to say more, or nothing new is being added.`;
+Otherwise, someone should speak only if they have something new to add: a reading or picture only their device has, an answer to a question put to them, a real disagreement, or a decision. If the last speaker addressed someone, that one usually answers. Otherwise choose nobody. Don't choose the character who just spoke unless someone has since asked it something. turnsSoFar counts this exchange's turns; most end within three to six. Choose nobody when it is going in circles, people are only asking each other to say more, or nothing new is being added.
+Cases: you may open the World's case (case.open) when the crew needs to look into or act on something, with a question and the ids you were given that make it worth it, never for ordinary talk and never for a question in endedCases unless something new is cited. If case is present, it is open; with an open challenge in it, prefer whoever can gather what would settle it. End it (case.close) as concluded when the evidence answers the question, or as unresolved when they looked and could not tell, with the reason; never force an agreement.`;
 
 const DIRECTOR_HEARTBEAT_SYSTEM = `${DIRECTOR_ROLE}
 Now: this is a periodic check, with readings from the World's shared instruments. In a story World, a heartbeat is a chance to move the story with something real: a short run, a look, an open question from the situation picked back up. In a World for watching a place, it is a check: wake the character whose device has something new or out of the ordinary so it can report; otherwise stay quiet.
-Wake at most one character, and only for something real it can do or report with its own device, or a real open question. request says in a few plain words what you are waking it for, naming only something that is really in its abilities, its device's reports, the readings, or the situation; never a time, frame, or result you were not given. Choose nobody when nothing is new or open; never wake a character just to chat, and never ask about what an earlier request already asked unless something has changed.`;
+Wake at most one character, and only for something real it can do or report with its own device, or a real open question. request says in a few plain words what you are waking it for, naming only something that is really in its abilities, its device's reports, the readings, or the situation; never a time, frame, or result you were not given. Choose nobody when nothing is new or open; never wake a character just to chat, and never ask about what an earlier request already asked unless something has changed.
+Cases: if case is present, it is open; review its open challenges and what it has decided. Wake the character who can gather what would settle an open challenge, or end the case (case.close) as concluded when the evidence answers the question, or as unresolved when they looked and could not tell, with the reason. You may open one (case.open) with a question and the ids you were given, never for a question in endedCases unless something new is cited. An uneventful heartbeat posts nothing.`;
 
 const SUMMARY_SYSTEM = `You keep the running summary of a World's channel, which every character and the Director work from. Fold the new lines into the previous summary and return the whole updated summary.
 Cover, in plain sentences: what is going on now; what is known, each with who said or sensed it and roughly when (in the times given), keeping device readings and pictures apart from what characters say or think they mean, and marking anything a character claimed without a reading behind it as only its claim; open questions; and where each character stands (its current theory, what it wants, how it gets on with the others). Keep the World's Scenario in mind for what matters. Call things what they are; when a character has its own name for something, give what it is too ("the chair Moulder calls the eight-legger"), so anyone can follow.
@@ -1009,29 +1314,32 @@ export class BedrockChannelModel implements ChannelModel {
   }
 
   async speak(input: MateTurnInput): Promise<MateTurn> {
-    const { sensed, ...rest } = input;
+    const { sensed, shown, ...rest } = input;
     const content: ContentBlock[] = [{
       text: JSON.stringify({
         task: "take_your_turn",
         ...rest,
         ...(sensed === undefined ? {} : { sensed: { id: sensed.id, source: sensed.source, at: sensed.at, summary: sensed.summary } }),
+        ...(shown === undefined ? {} : { shown: shownNote(shown) }),
       }),
     }];
     if (sensed?.image !== undefined) content.push({ image: { format: "jpeg", source: { bytes: sensed.image } } });
+    // The picture another Mate showed comes after its own, and the text above says which is which.
+    if (shown !== undefined) content.push({ image: { format: "jpeg", source: { bytes: shown.image } } });
     const raw = await this.#call(this.#config.mateModelId, MATE_SYSTEM, content, "mate_turn", MATE_TURN_SCHEMA);
     return validateMateTurn(raw, input, noteRescue("mate_turn", this.#config.mateModelId));
   }
 
   async next(input: DirectorInput): Promise<DirectorChoice> {
     const raw = await this.#call(this.#config.directorModelId, DIRECTOR_NEXT_SYSTEM,
-      [{ text: JSON.stringify({ task: "who_speaks_next", ...input }) }], "director_choice", DIRECTOR_SCHEMA);
+      directorContent("who_speaks_next", input), "director_choice", DIRECTOR_SCHEMA);
     // Between turns the Director only picks who speaks; the character speaks for itself.
     return { ...validateDirectorChoice(raw, input, noteRescue("director_next", this.#config.directorModelId)), request: null };
   }
 
   async heartbeat(input: DirectorInput): Promise<DirectorChoice> {
     const raw = await this.#call(this.#config.directorModelId, DIRECTOR_HEARTBEAT_SYSTEM,
-      [{ text: JSON.stringify({ task: "heartbeat_review", ...input }) }], "director_choice", DIRECTOR_SCHEMA);
+      directorContent("heartbeat_review", input), "director_choice", DIRECTOR_SCHEMA);
     return validateDirectorChoice(raw, input, noteRescue("heartbeat", this.#config.directorModelId));
   }
 
@@ -1097,6 +1405,19 @@ export class BedrockChannelModel implements ChannelModel {
       throw new Error(`The ${name} answer was not valid JSON.`);
     }
   }
+}
+
+/** What a shown picture says about itself, without the picture bytes, which travel as an image block. */
+function shownNote(shown: ShownPicture): Record<string, string> {
+  return { messageId: shown.messageId, by: shown.by, label: shown.label, note: shown.note };
+}
+
+/** The Director's prompt: the input as text, and the newest shown picture, if any, as an image. */
+function directorContent(task: string, input: DirectorInput): ContentBlock[] {
+  const { shown, ...rest } = input;
+  const content: ContentBlock[] = [{ text: JSON.stringify({ task, ...rest, ...(shown === undefined ? {} : { shown: shownNote(shown) }) }) }];
+  if (shown !== undefined) content.push({ image: { format: "jpeg", source: { bytes: shown.image } } });
+  return content;
 }
 
 function escapeRegExp(text: string): string {

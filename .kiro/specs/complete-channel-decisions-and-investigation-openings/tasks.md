@@ -6,15 +6,15 @@ Tasks 1 and 2 stand alone. Task 4 wires them through Channel work, task 5 ends c
 
 ## Tasks
 
-- [ ] 1. Give the Channel case, challenge, and decision shapes
-  - [ ] 1.1 Add the pure helpers
+- [x] 1. Give the Channel case, challenge, and decision shapes
+  - [x] 1.1 Add the pure helpers
     - Add `packages/application/src/case.ts` with `sameWords`, `matchesClosedCase`, `repeatsClaim` and `linksToCase`, exported from `packages/application/src/index.ts`. Add optional `observationIds` to `ChannelLine`.
     - _Requirements: 1.6, 1.9, 3.7_
-  - [ ] 1.2 Extend the Channel types and validators
+  - [x] 1.2 Extend the Channel types and validators
     - In `packages/application/src/channel.ts`, add `case`, `endedCases` and `shown` to `MateTurnInput` and `DirectorInput`, `case`, `propose.addresses` and `pictureLabel` to `MateTurn`, and `case` to `DirectorChoice`, all optional and present in output only when used.
     - In `validateMateTurn` and `validateDirectorChoice`, keep an opening only with a question and given Grounds (and, for a matching Closed_Case, a Grounds id outside its records), a challenge only against another Mate's recent line with given Grounds and Settling_Evidence, a settle only with a later Observation or a later member message (recording which kind, as `evidenceKind`), a withdraw only by the challenger, a decision only with a reason and given ids, a close only with its outcome's required fields, and a proposal only when it addresses an open Challenge. Count each drop as one Validator_Rescue.
     - _Requirements: 1.2, 1.6, 1.7, 2.3, 2.4, 3.2, 3.5, 3.6, 3.9, 3.10, 4.2, 4.3, 5.1_
-  - [ ] 1.3 Write property tests
+  - [x] 1.3 Write property tests
     - **Property 1: A case opening survives only with a question and Grounds the opener was given**
     - **Property 2: A closed question stays closed without new evidence**
     - **Property 3: A challenge names another Mate's line, cites given Grounds, and says what would settle it**
@@ -22,7 +22,7 @@ Tasks 1 and 2 stand alone. Task 4 wires them through Channel work, task 5 ends c
     - **Property 5: A physical proposal in a case with an open challenge always addresses one**
     - **Property 6: A message is linked to a case only for a case action, an answer, or a cited record**
     - **Validates: Requirements 1.2, 1.6, 1.7, 1.9, 3.2, 3.4, 3.5, 3.6, 3.9, 3.10**
-  - [ ] 1.4 Update the instructions and output schemas
+  - [x] 1.4 Update the instructions and output schemas
     - Add a paragraph each to `MATE_SYSTEM`, `DIRECTOR_NEXT_SYSTEM` and `DIRECTOR_HEARTBEAT_SYSTEM`, and the new optional fields to `MATE_TURN_SCHEMA` and `DIRECTOR_SCHEMA` with `additionalProperties: false`, using only objects, strings, arrays of strings and enums.
     - _Requirements: 1.1, 2.3, 3.2, 3.7, 3.9, 5.1_
 
