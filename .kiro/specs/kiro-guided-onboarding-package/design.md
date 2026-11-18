@@ -35,7 +35,7 @@ maker: "add my Tapo camera"
 | Steering | `powers/animates-onboarding/steering/animates-onboarding.md` |
 | Skill | `powers/animates-onboarding/skills/add-device-and-mate/SKILL.md` |
 | Install page | `powers/animates-onboarding/README.md` |
-| Consistency tests | `src/animates-onboarding-power.test.ts` |
+| Consistency tests | `apps/api/src/mcp/animates-onboarding-power.test.ts` |
 
 Unlike `kiro-epics`, this power's skill is written in place. It is not copied from `.kiro/skills/`, so `build-power.mjs` and `src/kiro-power.test.ts` do not change.
 
@@ -89,7 +89,7 @@ Front matter `inclusion: always`, as the repository's own steering files use. Co
 
 ### Tests
 
-`src/animates-onboarding-power.test.ts` runs in the existing root Vitest project. It reads the files and checks:
+`apps/api/src/mcp/animates-onboarding-power.test.ts` sits beside the tools it checks, so it compiles after the workspace packages it depends on. (Dated 2026-11-18: it first sat in `src/`, where the root `tsc` build compiled it before those packages were built, which broke the build on a fresh checkout.) It reads the files and checks:
 
 | Check | Requirement |
 |---|---|

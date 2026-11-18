@@ -2,14 +2,14 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { ACCESS_MANIFEST_TOOL_NAME } from "../apps/api/src/mcp/mcp-dispatch.js";
-import { SETUP_TOOLS } from "../apps/api/src/mcp/setup-tools.js";
+import { ACCESS_MANIFEST_TOOL_NAME } from "./mcp-dispatch.js";
+import { SETUP_TOOLS } from "./setup-tools.js";
 
 // The animates-onboarding power is text and configuration. These checks keep it
 // consistent with the tools Animates offers. They cannot show that Kiro follows
 // the skill; that is the owner's live run.
 
-const POWER = join(import.meta.dirname, "..", "powers/animates-onboarding");
+const POWER = join(import.meta.dirname, "..", "..", "..", "..", "powers/animates-onboarding");
 const SKILL_NAME = "add-device-and-mate";
 const SETUP_NAMES: string[] = SETUP_TOOLS.map((tool) => tool.name);
 const OFFERED = new Set<string>([...SETUP_NAMES, ACCESS_MANIFEST_TOOL_NAME]);
