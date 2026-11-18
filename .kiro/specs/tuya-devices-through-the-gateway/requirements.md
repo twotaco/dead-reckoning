@@ -15,9 +15,9 @@ The three layers from Home Gateway stay as they are:
 Two things are new beyond a second driver:
 
 - **The Gateway runs approved actions for its own devices.** Today only a board claims and runs approved actions, and the Gateway is refused. Tuya commands need the Gateway to claim an approved action for a device assigned to it, run it, and report how it went, through the same approval, claim and result path a board uses.
-- **An owner can switch a physical capability off, and set it to Ask or Auto.** Today an action asks for approval unless the World is live and the capability is tested. Tuya controls, the lock above all, need a setting on the capability itself.
+- **An owner can keep a sensitive control switched off.** A remote unlock must not be possible until the owner turns it on. Approval of a control that is on is unchanged: it follows the rules that exist today.
 
-Replaces dead-reckoning requirements 6.11. It restates that requirement in Requirement 7.5, because a physical capability's Control_Setting now decides whether a tested action in a Live World runs without approval. It also edits Requirement 6.3 of [Mates choose to move](../mates-choose-to-move/requirements.md) in place, so that an unasked action runs without approval only when the capability's Control_Setting allows it. The frozen requirements also say that the cottage's gateway connects every cottage device, Tuya devices included, and this story is where that happens. It builds on, and does not redefine:
+Replaces nothing. The frozen requirements also say that the cottage's gateway connects every cottage device, Tuya devices included, and this story is where that happens. It builds on, and does not redefine:
 
 - **Home Gateway**: a Gateway belongs to a World, is never a device or a Mate, and keeps every Device_Login on its own computer.
 - **Devices, Mates, Shared Tools and the Channel**: a device without a Mate is a Shared Tool that every Mate can read. A trigger on a Mate's device wakes that Mate, and one on a Shared Tool appears in the Channel for the Director.
@@ -45,10 +45,8 @@ Out of scope, and kept for later: a Smart Life QR sign-in once Tuya grants Anima
 - **Reading_Age**: How long ago the device reported a Reading, shown as a plain phrase such as "12 minutes ago".
 - **Sleepy_Device**: A battery device that reports only when it wakes, so its latest Reading can be old.
 - **Control**: A physical action that sends one Command_Code with a fixed value to a Tuya device.
-- **Control_Setting**: The owner's choice for one physical capability: On or Off, and when On, Ask or Auto.
-- **Ask**: Each use of the capability waits for a member to approve it.
-- **Auto**: A use of the capability goes ahead without asking, while its status is Available.
-- **Sensitive_Control**: A Control whose registry entry says it starts Off, such as remotely unlocking a door.
+- **Control_Switch**: The owner's On or Off choice for one physical capability of a device. It decides only whether the capability can be used at all.
+- **Sensitive_Control**: A Control whose registry entry says its Control_Switch starts Off, such as remotely unlocking a door.
 - **Claim**: A Gateway taking the next approved action for one of its devices, once.
 
 ## Requirements
@@ -145,22 +143,19 @@ Out of scope, and kept for later: a Smart Life QR sign-in once Tuya grants Anima
 9. A paused device SHALL run no Control.
 10. A Gateway SHALL never Claim or run an action for a device through a board, and a board SHALL never be able to Claim for a Gateway_Device.
 
-### Requirement 7: Let the owner switch each physical capability Off, Ask or Auto
+### Requirement 7: Let the owner keep a sensitive control off
 
-**User Story:** As an owner, I want to decide for each control whether it exists at all, and whether a Mate can use it without asking, so that a lock never moves without my say.
+**User Story:** As an owner, I want a remote unlock to be impossible until I turn it on, so that a lock never moves without my say.
 
 #### Acceptance Criteria
 
-1. EACH physical capability of a device SHALL have a Control_Setting the owner can change on the Device_Card.
-2. WHEN a capability is Off, THE system SHALL refuse a proposal or a Try it for it with a message saying it is switched off, and SHALL offer no way to run it.
-3. A Sensitive_Control SHALL start Off. Any other Control SHALL start On, as Ask.
-4. WHEN the owner turns a Sensitive_Control On, THE Control_Setting SHALL start as Ask.
-5. WHEN a Mate in a Live World, inside its Operating_Hours, proposes a tested physical action, THE Dead_Reckoning_System SHALL allow the action without Human_Approval only within recorded Action_Bounds, and SHALL record it in an Action_Record, unless the capability's Control_Setting is Off, which refuses it, or Ask, which waits for a member who may approve to approve each use even when the World is live and the capability is Available. This restates frozen Dead Reckoning Requirement 6.11 with the Control_Setting added. A capability with no Control_Setting of its own keeps the rule as 6.11 states it.
-6. WHEN a capability is On and Auto, AND its status is Available, THE system SHALL let a Mate's proposal go ahead without asking, and the record SHALL say it ran on the owner's Auto setting.
-7. THE owner SHALL be able to set Auto only for a capability that is Available.
-8. WHEN a capability stops being Available, or the owner turns it Off, THE system SHALL stop using Auto for it and expire its waiting, unclaimed actions.
-9. A physical capability that has no Control_Setting of its own, such as the Roomba's today, SHALL keep the approval it has now.
-10. THE Device_Card SHALL show each physical capability with its Control_Setting and its status.
+1. EACH physical capability of a device SHALL have a Control_Switch the owner can change on the Device_Card.
+2. WHEN a capability's Control_Switch is Off, THE system SHALL refuse a proposal or a Try it for it with a message saying it is switched off, and SHALL offer no way to run it.
+3. A Sensitive_Control SHALL start Off. Any other capability SHALL start On.
+4. WHEN a capability's Control_Switch is On, THE approval of its use SHALL follow the existing rules unchanged: frozen Dead Reckoning Requirement 6.11 and Requirement 6.3 of Mates choose to move. This story adds no approval setting and changes neither.
+5. WHEN the owner turns a capability Off, THE system SHALL expire that device's waiting, unclaimed actions for it.
+6. A physical capability whose registry entry is not a Sensitive_Control, such as the Roomba's, SHALL behave as it does today.
+7. THE Device_Card SHALL show each physical capability with its Control_Switch and its status.
 
 ### Requirement 8: The three first devices
 
@@ -170,9 +165,9 @@ Out of scope, and kept for later: a Smart Life QR sign-in once Tuya grants Anima
 
 1. THE temperature and humidity sensor SHALL report its temperature and humidity as Readings, with their threshold triggers from the registry, and SHALL offer no Control.
 2. THE smoke or fire alarm SHALL report its alarm state as a Reading that wakes the Mate or the Channel when it changes to an alarm, and SHALL offer a test, a mute or a siren Control only where its model offers one.
-3. THE smoke or fire alarm's Controls SHALL start On, as Ask, and a siren Control SHALL be a Sensitive_Control.
+3. THE smoke or fire alarm's Controls SHALL start On, and a siren Control SHALL be a Sensitive_Control.
 4. THE door lock SHALL report no locked or unlocked state, because this model gives none, and its registry entry SHALL NOT offer a lock-state capability. It SHALL report these as Events, each with the device's own time: an unlock by fingerprint, password, temporary code, card or app, with the member's number; an alarm; a doorbell press; an unlock under duress; and a request at the door for a remote unlock with the seconds left to answer. It SHALL report its battery as a State from the battery level word, and SHALL NOT use the percentage code, which was seen to disagree with it.
-5. THE door lock's remote unlock without a password SHALL be a Control that names a Door_Lock_Operation, and a Sensitive_Control: Off until the owner turns it on, then Ask. THE entry SHALL offer no lock Control, because the model has no remote lock.
+5. THE door lock's remote unlock without a password SHALL be a Control that names a Door_Lock_Operation, and a Sensitive_Control: Off until the owner turns it on. THE entry SHALL offer no lock Control, because the model has no remote lock.
 6. WHERE a lock model has no remote unlock switched on, THE registry entry SHALL list its Events and battery only and say so, and SHALL still offer them as readings.
 7. THE system SHALL make no safety claim from a Tuya smoke or fire alarm Reading, and SHALL describe it as what the device reported, not as protection.
 
@@ -196,5 +191,5 @@ Out of scope, and kept for later: a Smart Life QR sign-in once Tuya grants Anima
 
 1. THE live check SHALL be run by the owner on their own devices and Tuya cloud project, and SHALL not be run by an automated build.
 2. THE live check SHALL record, for each device, which Status_Codes and Command_Codes its own Device_Capability_List listed, and SHALL correct the registry entry where it differs from what was shipped.
-3. THE live check SHALL confirm, for the sensor, a Reading with its real age, and for the alarm, its state. For the lock, it SHALL confirm that an unlock with the owner's temporary keypad code shows as an `unlock_temporary` Event, that a doorbell press shows as an Event, and, after the owner turns the Control on, that one Ask-approved remote unlock is confirmed by an `unlock_app` Event.
+3. THE live check SHALL confirm, for the sensor, a Reading with its real age, and for the alarm, its state. For the lock, it SHALL confirm that an unlock with the owner's temporary keypad code shows as an `unlock_temporary` Event, that a doorbell press shows as an Event, and, after the owner turns the Control on, that one approved remote unlock is confirmed by an `unlock_app` Event.
 4. THE live check SHALL confirm that no part of the Tuya login appears in the Gateway's log, the Device_Card or any request to Animates.

@@ -22,9 +22,9 @@ What is new:
 - Pattern features in the registry check, so one protocol can map any Status_Code or Command_Code.
 - A Tuya smoke or fire alarm model, and Control capabilities on the lock and alarm.
 - Gateway claim and result routes for action, and the database changes that let a Gateway use them.
-- A per-capability Control_Setting (`owner_enabled`, `approval_mode`) and where it is enforced.
+- A per-capability on and off flag (`owner_enabled`) and where it is enforced.
 - Reading age, shown on the Device_Card and in what a Mate is given.
-- A card section for the Tuya owner steps, and the Control_Setting on the Device_Card.
+- A card section for the Tuya owner steps, and the Control_Switch on the Device_Card.
 
 Nothing is written for one Tuya model in code. The driver deals in Status_Codes and Command_Codes. The registry says what they mean.
 
@@ -96,25 +96,22 @@ The sensor's and the lock's codes are verified from the owner's units. The alarm
 
 The sensor's thresholds in migration 13 stay (temperature below 2 or above 30, humidity below 20 or above 80). The lock's `tuya.reading.lock-state` event from migration 13 goes. The migration replaces that lock-state trigger with event triggers on the unlock capabilities, the lock alarm, the doorbell, the duress unlock and the unlock request, which wake the Mate or the Channel. It removes `tuya.reading.lock-state` from the model, and marks the capability removed on installed devices of that model, as migration 22 did for the Roomba's `find` and `dock`, so the existing "Front door" device follows the corrected entry. Its new capabilities are added as unverified. No safety text is added to the smoke alarm entry beyond its honest summary (Requirement 8.7).
 
-### The Control_Setting
+### The Control_Switch
 
-Two columns on the existing `app.provider_capability`, which already holds each capability's status per device:
+One column on the existing `app.provider_capability`, which already holds each capability's status per device:
 
 ```sql
-ALTER TABLE app.provider_capability
-  ADD COLUMN owner_enabled boolean NOT NULL DEFAULT true,
-  ADD COLUMN approval_mode text CHECK (approval_mode IN ('ask', 'auto'));   -- null: as today
+ALTER TABLE app.provider_capability ADD COLUMN owner_enabled boolean NOT NULL DEFAULT true;
 ```
 
-- `approval_mode` null means the capability keeps the approval it has now: a Mate's proposal waits for approval unless the World is live and the capability is Available. Every existing capability, the Roomba's included, stays null (Requirement 7.9). This is why the setting is not a default of `'ask'`: that would change the Roomba.
-- A Control with a `command` in its definition gets `approval_mode = 'ask'` when its capability row is created, and `owner_enabled = false` when its definition is `sensitive` (Requirement 7.3). `#setParts` in `packages/postgres/src/world-setup-repository.ts` is where capability rows are created from definitions, so the two values are set there. A capability that already exists keeps what the owner chose.
-- `app.set_capability_control(environment_id, provider_id, capability_name, enabled, mode)` is a new definer function in the style of `app.try_device_action`: it needs an administrator, scope to the World, and operation `action_approval`. It refuses `auto` unless the capability is Available (Requirement 7.7), and when a capability is turned Off or set to `ask` it expires that device's waiting, unclaimed actions for it (Requirement 7.8). Turning a sensitive capability On sets `ask` (Requirement 7.4).
-- A trigger on `app.provider_capability` returns `approval_mode` to `ask` when status leaves `available`, so Auto cannot outlive the test that earned it (Requirement 7.8).
+- It decides only whether the capability can be used. Approval is not touched: a proposal or Try it for an enabled capability follows today's rules, including frozen Dead Reckoning 6.11 and Mates choose to move 6.3, unchanged.
+- A capability whose definition is `sensitive` gets `owner_enabled = false` when its row is first created (Requirement 7.3). `#setParts` in `packages/postgres/src/world-setup-repository.ts` is where capability rows are created from definitions. A capability that already exists keeps what the owner chose.
+- `app.set_capability_switch(environment_id, provider_id, capability_name, enabled)` is a new definer function in the style of `app.try_device_action`: it needs an administrator, scope to the World, and operation `action_approval`. Turning a capability Off expires that device's waiting, unclaimed actions for it (Requirement 7.5).
 
 **Where it is enforced.** The proposal and Try it functions are the gate:
 
 - `app.bounded_command(capability_name, requested)` is the one place both functions already turn a capability name into a command. It is replaced by a `STABLE` version with the same two arguments and result. For the one name it knows today it returns what it returns now. For any other name it looks in `catalog.device_model` for a definition with that name and a `command`, and returns `{"action":"tuya-command","code":…,"value":…}`. It runs as definer with a fixed search path, since the runtime role does not read the catalog's definitions directly. Because registry names are unique to a command (Requirement 2.4), the lookup is unambiguous. No caller changes.
-- `app.propose_device_action`, in its latest form (migration 42's longest version), is replaced with the same body plus two changes: it refuses a capability whose `owner_enabled` is false, with "that is switched off", and its "runs on its own" decision becomes: `approval_mode = 'ask'` never auto-approves; `'auto'` auto-approves while the capability is Available, and the record says "the owner set it to Auto"; null decides as now. The shorter forms call the longest one and are untouched.
+- `app.propose_device_action`, in its latest form (migration 42's longest version), is replaced with the same body plus one change: it refuses a capability whose `owner_enabled` is false, with "that is switched off". Its approval decision is not touched. The shorter forms call the longest one and are untouched.
 - `app.try_device_action` (migration 22) is replaced with the same body plus the same `owner_enabled` refusal, and its "connect the device's board first" check accepts a device with a Gateway as well as a board (a non-removed `app.gateway` row for its `gateway_id`).
 
 The first task reads the latest version of each function, and the replacement is a copy with those changes and nothing else. `app.bounded_command`'s move from `IMMUTABLE` to `STABLE` is safe for its callers because they are plpgsql functions that call it once per statement.
@@ -138,7 +135,7 @@ New routes beside the existing Gateway ones. Each handler reuses the controller 
 |---|---|
 | `POST /api/gateway/devices/:deviceId/actions/claim` | Claims the next approved action for that one assigned device, or returns none. |
 | `POST /api/gateway/devices/:deviceId/actions/:actionId/result` | Reports how a claimed action went (sent, outcome, a short response with no login). |
-| `PUT /api/worlds/:environmentId/devices/:providerId/capabilities/:capability/control` (owner) | The Control_Setting: `enabled` and `mode`. Calls `app.set_capability_control`. |
+| `PUT /api/worlds/:environmentId/devices/:providerId/capabilities/:capability/switch` (owner) | The Control_Switch: `enabled`. Calls `app.set_capability_switch`. |
 
 Changes to existing code in `apps/api/src/gateways.ts`:
 
@@ -177,7 +174,7 @@ In the existing World page and Device_Card (`apps/mission-control/src/MakerPages
 
 - **Tuya steps** on the card of a device with a `tuya-cloud` way, naming the Tuya developer account, cloud project, linking the Smart Life account, and the free trial that must be renewed every few months (Requirement 1.9).
 - **Reading_Age** next to each Reading, using the existing `formatWhen` in `Platform.tsx`, and "old" when past `oldAfterMinutes` (Requirement 4.6, 4.7).
-- **Control_Setting** on each physical capability row: Off, Ask or Auto, with Auto disabled unless the capability is Available. Try it for a Tuya Control uses the same panel; `TRYABLE` in `MakerPages.tsx` gets Tuya Controls from the capability's own summary, not a list in code.
+- **Control_Switch** on each physical capability row: On or Off. Try it for a Tuya Control uses the same panel; `TRYABLE` in `MakerPages.tsx` gets Tuya Controls from the capability's own summary, not a list in code.
 - **Add a device model** form: the protocol choice offers `tuya-cloud`, and for a pattern feature lets the contributor type a Status_Code or a command label and pick a capability. It also lets them write a Control's code and value and mark it sensitive.
 - **Gateway needs updating** (Requirement 9.2) uses the existing card text and update command.
 
@@ -189,11 +186,10 @@ A Mate with a Control proposes it as it does any physical action, through `app.p
 
 ## Safety and honesty
 
-- **Approval is the existing path.** A Control is recorded, approved or declined, expires, is claimed once, and reports, exactly as a board's action. The only new gates are `owner_enabled` and `approval_mode`, both on the capability, and both checked where the action is created, not in the Gateway.
+- **Approval is the existing path.** A Control is recorded, approved or declined, expires, is claimed once, and reports, exactly as a board's action. The only new gate is `owner_enabled`, on the capability, checked where the action is created, not in the Gateway. Approval rules are unchanged.
 - **The Gateway is the last check, not the only one.** It sends only the command the registry maps to the claimed capability. An action carrying anything else is refused.
 - **A command is not an outcome.** Tuya accepting a command is recorded as sent. Success needs a new Reading showing the change. Otherwise the outcome is inconclusive, with the reason on the record.
-- **The rule that changes.** Frozen Dead Reckoning 6.11 let a Mate's tested action in a Live World run without approval. With a Control_Setting, Ask and Off now override that, and Auto allows it. This story restates 6.11 in Requirement 7.5 and adds it to the frozen spec's index of replaced requirements. Mates choose to move 6.3 (an unasked action runs when tested and Live) is edited in place to also require the Control_Setting to allow it. A capability with no setting, such as the Roomba's, behaves exactly as before.
-- **A lock starts Off.** Turning it on starts Ask. Nothing in this story makes a lock Auto by default, and the design makes no claim that a lock or smoke alarm protects the house.
+- **A lock starts Off.** Turning it on changes nothing about approval, which follows the existing rules. Nothing in this story adds an Auto setting, and the design makes no claim that a lock or smoke alarm protects the house.
 - **Tuya credentials never leave the computer.** They are not in the device list, the checks, the Observations, the logs or the card (Requirement 1.4).
 - **No invented readings.** A quiet sensor shows an old reading with its age, not a fresh one.
 
@@ -202,12 +198,12 @@ A Mate with a Control proposes it as it does any physical action, through `app.p
 - **Database** (`POSTGRES_TEST_DATABASE_URL`), in new files so existing tests stay unchanged:
   - A Gateway claims and finishes an action for an assigned device, and is refused for an unassigned one, another World's, a reassigned one, and a removed one.
   - A board cannot claim a Gateway device's action, and a Gateway cannot claim a board device's.
-  - `owner_enabled = false` refuses a proposal and Try it. `approval_mode = 'ask'` never auto-approves in a live World. `'auto'` approves only while Available. Null behaves exactly as before, which the existing Roomba tests already cover and must pass unchanged.
-  - `app.set_capability_control` needs an administrator, refuses `auto` when not Available, and expires waiting actions.
+  - `owner_enabled = false` refuses a proposal and Try it. Approval of an enabled capability behaves exactly as before, which the existing Roomba and approval tests already cover and must pass unchanged.
+  - `app.set_capability_switch` needs an administrator and, turning a capability Off, expires its waiting actions.
   - The registry check accepts the three Tuya models, accepts pattern features, and refuses each bad entry: unknown pattern, a read mapped to a command, a Control with no value, two commands for one capability name.
   - Existing controller, gateway-scope, tenant-isolation and transaction-runner tests pass unchanged.
-- **API:** the claim and result routes, the one-device scope, no login in the device list, pattern feature merging, a Control check not making the capability Available, and the Control_Setting route.
-- **Mission Control:** the Tuya steps, Reading_Age and old, the Control_Setting row with Auto disabled, the add-model form's pattern features and Control, and the Gateway-needs-updating card.
+- **API:** the claim and result routes, the one-device scope, no login in the device list, pattern feature merging, a Control check not making the capability Available, and the Control_Switch route.
+- **Mission Control:** the Tuya steps, Reading_Age and old, the Control_Switch row, the add-model form's pattern features and Control, and the Gateway-needs-updating card.
 - **Application:** age wording in what a Mate is given, and an old reading not triggering.
 - **Gateway program:** `packages/gateway/test_animates_gateway.py`, run by `npm run test:gateway`, with a fake clock and a fake Tuya cloud:
   - The signature against a known vector.
@@ -224,12 +220,11 @@ A Mate with a Control proposes it as it does any physical action, through `app.p
   - Reusing one Tuya project's login for a second device.
   - `tuya-codes` sending nothing to the device.
   - The camera driver's existing tests passing unchanged.
-- **Live check** (owner, task 7): the sensor's real age and the alarm's state. For the lock, an unlock with the owner's temporary keypad code shows as an `unlock_temporary` event, a doorbell press shows as an event, and, after the owner turns the Control on, one Ask-approved remote unlock is confirmed by an `unlock_app` event.
+- **Live check** (owner, task 7): the sensor's real age and the alarm's state. For the lock, an unlock with the owner's temporary keypad code shows as an `unlock_temporary` event, a doorbell press shows as an event, and, after the owner turns the Control on, one approved remote unlock is confirmed by an `unlock_app` event.
 
 ## Decisions the earlier documents left open
 
-- **Per-capability Ask or Auto did not exist.** The vision says each physical capability is Ask or Auto, but the code has only the World's live mode. This story adds the setting for capabilities that opt in, and leaves every existing capability as it is.
+- **Approval is not changed.** The owner decided to keep the existing approval rules. This story adds only an On or Off switch per capability, so a sensitive control can be kept off.
 - **A Control's command lives in its capability definition.** This keeps the Gateway and the gate on one source and keeps the way's feature map as strings. The cost is that a capability name means one command everywhere.
 - **Controls are not made Available by a check.** A listed command only passes the check. Available needs a tried, confirmed action, as for any physical capability.
 - **The lock is events plus one remote unlock.** The B509 has no lock state and no remote lock, so the entry offers events, battery and a sensitive remote unlock through a named Door_Lock_Operation. A model without remote unlock switched on stays events only.
-- **This story edits one frozen requirement and one story requirement.** Frozen 6.11 is replaced here (index row added); Mates choose to move 6.3 is edited in place.
