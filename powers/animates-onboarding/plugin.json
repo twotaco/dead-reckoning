@@ -1,0 +1,22 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "animates-onboarding",
+  "version": "0.1.0",
+  "description": "Add a device and its Mate to an Animates World by talking to Kiro: it looks at your World and the device registry, proposes the device and the Mate, and waits while you approve each one in Animates.",
+  "author": {
+    "name": "twotaco"
+  },
+  "keywords": [
+    "animates",
+    "add a device",
+    "add a mate",
+    "device setup",
+    "mate",
+    "world",
+    "registry",
+    "onboarding"
+  ],
+  "homepage": "https://github.com/twotaco/dead-reckoning/tree/main/powers/animates-onboarding",
+  "repository": "https://github.com/twotaco/dead-reckoning",
+  "license": "Apache-2.0"
+}

@@ -20,8 +20,8 @@ maker: "add my Tapo camera"
 
 - `apps/api/src/mcp/setup-tools.ts`: the four tools, with their names, argument limits and the untrusted-text sentence. `SETUP_TOOLS` exports the list. The draft tools store a Review Request and return `reviewRequestId`, `revision`, `status` and a message. They never apply anything.
 - `apps/api/src/mcp/mcp-dispatch.ts`: `animates_access_manifest` (`ACCESS_MANIFEST_TOOL_NAME`).
-- The draft refusals the skill must handle: model not in the registry, Gateway not found, device already has a Mate, ten open proposals, and a replaced proposal that is not the agent's own.
-- `apps/mission-control/src/AgentProposals.tsx`: the "Agent proposals" panel where the maker approves or declines. `apps/mission-control/src/AgentAccess.tsx`: the connection screen, the endpoint and the configuration the maker copies (`clientConfiguration`).
+- The draft refusals the skill must handle: model not in the registry, Gateway not found, device already has a Mate, ten open proposals, and a replaced proposal that is not the agent's own open proposal.
+- `apps/mission-control/src/AgentProposals.tsx`: the "Agent proposals" panel, in the Agent access tab of the World page, where the maker approves or declines. `apps/mission-control/src/AgentAccess.tsx`: the connection screen, the endpoint and the configuration the maker copies (`clientConfiguration`).
 - The "Add a device model" form (`ProposeModel` in `apps/mission-control/src/MakerPages.tsx`).
 - `docs/agent-access/kiro-static-header-smoke.md`: the Kiro build and header format already shown to work for a static bearer.
 - `powers/kiro-epics/`: the existing power. It uses the Agent Plugins layout (`plugin.json`, `skills/`), is built by `.kiro/scripts/build-power.mjs`, and is checked by `src/kiro-power.test.ts`.
@@ -47,7 +47,7 @@ Unlike `kiro-epics`, this power's skill is written in place. It is not copied fr
 4. **The credential stays out of the file.** `mcp.json` reads `${ANIMATES_AGENT_TOKEN}`, exactly as the connection screen and the smoke test show.
 5. **Registry miss is a hand-off.** Kiro says "add it in the web form" and stops. It does not pick a near model.
 6. **No claim about Check now.** The current device page shows Try it and no button called Check now, though the epic says one exists. The skill and README say only "verify the device on its page" until the owner's live run (group 3) records what the page offers: a button, an automatic status, or only Try it. They then use those exact words.
-7. **A corrected draft only for a mechanical problem.** A field over its length limit may be shortened and resubmitted, and Kiro says what it changed. Anything that changes what the maker asked for (model, alias, placement, Gateway, name, traits) goes back to the maker first.
+7. **A corrected draft only for a mechanical problem.** A field over its length limit may be shortened and resubmitted as a fresh draft with no `replacesReviewRequestId`, because a refused draft stores nothing, and Kiro says what it changed. `replacesReviewRequestId` is used only when the maker asks to change a proposal that was stored and is still waiting. Anything that changes what the maker asked for (model, alias, placement, Gateway, name, traits) goes back to the maker first.
 
 ## Plugin layout and the one unverified part
 
@@ -72,14 +72,14 @@ This is the configuration already shown in `docs/agent-access/kiro-static-header
 
 ### Skill `add-device-and-mate`
 
-Frontmatter: `name: add-device-and-mate`, and a `description` that says when to use it ("Add a device or a Mate to an Animates World through the connected Animates MCP tools") so Kiro loads it for the maker's request. Body, in order:
+Frontmatter: `name: add-device-and-mate`, and a `description` that says when to use it ("Add a device or a Mate to an Animates World through the connected Animates MCP tools") so Kiro loads it for the maker's request. Body, in order. First a branch: when the maker asks for a Mate for a device already in the World, Kiro calls `inspect_world_setup`, asks which device if several match, stops if the device already has a Mate, and otherwise goes to step 4 with the identifier read there (Requirement 6.6).
 
 1. **Check the connection.** `animates_access_manifest`. Name the World. Stop with a plain message when a needed tool is missing, unavailable or denied (Requirements 1.5, 2).
 2. **Look.** `inspect_world_setup`, then `inspect_registry`. Ask when several models match. If none: the registry-miss message and stop (Requirements 3, 5).
 3. **Propose the device.** `draft_device_setup`. Tell the maker where to approve. Wait for the maker to say it is approved. Confirm with `inspect_world_setup` (Requirement 4).
 4. **Propose the Mate.** Ask for name, who they are and traits. `draft_mate_onboarding` with the device identifier read in step 3. Say that a Mate can be renamed or detached but not removed. Wait. Confirm with `inspect_world_setup` (Requirement 6).
 5. **Hand over.** Verify on the device page, in the words recorded by the owner's run; board connection in Animates; stop (Requirement 7).
-6. **When a draft is refused.** A table from each refusal message to what Kiro tells the maker and does next. Only a mechanical fix (a field over its length limit) is resubmitted, with a note of what changed; any other correction is asked of the maker first (Requirement 4.5, 4.6).
+6. **When a draft is refused.** A table from each refusal message to what Kiro tells the maker and does next. Only a mechanical fix (a field over its length limit) is resubmitted as a fresh draft, with a note of what changed; any other correction is asked of the maker first (Requirement 4.5, 4.6).
 
 The skill names `draft_device_model` and `request_device_check` once, in a sentence saying Kiro does not use them.
 
