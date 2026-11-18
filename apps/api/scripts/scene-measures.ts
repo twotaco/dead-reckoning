@@ -19,6 +19,7 @@ export type MeasuredLine = Readonly<{
 }>;
 export type MeasuredReading = Readonly<{ id: string; providerId: string; at: string }>;
 export type MeasuredThought = Readonly<{ mateId: string; perceptionId: string; spoke: boolean }>;
+export type MeasuredSummary = Readonly<{ id: string; providerId: string; at: string; summary: string }>;
 export type MeasuredMate = Readonly<{ id: string; name: string; providerId: string | null }>;
 
 export type SceneMeasures = Readonly<{
@@ -105,6 +106,32 @@ export function ungroundedDetails(line: string, given: readonly string[]): strin
   const haystack = given.join("\n").toLowerCase();
   const found = [...line.replace(/\b[0-2]?\d:[0-5]\d\b/gu, " ").matchAll(/\d+(?:[.,]\d+)*/gu)].map((match) => match[0]);
   return [...new Set(found)].filter((token) => !new RegExp(`(?<![\\d.,])${token.replace(/[.,]/gu, "[.,]")}(?![\\d]|[.,]\\d)`, "u").test(haystack));
+}
+
+/**
+ * The lines of a Mate without a Body that state a reading no Channel line had carried before: it knows what only a Body
+ * senses through the Channel alone (Requirement 1.1). A reading counts as stated when the line has one of its numbers or
+ * longer words, and told when an earlier line cites it or has that same token.
+ * shortcut: a word match, so a reading with only common words can slip by or a shared word can flag; the Judge reads the rest.
+ */
+export function untoldReadingsStated(input: Readonly<{
+  lines: readonly MeasuredLine[];
+  readings: readonly MeasuredSummary[];
+  mates: readonly MeasuredMate[];
+}>): string[] {
+  const bodiless = new Set(input.mates.filter((mate) => mate.providerId === null).map((mate) => mate.id));
+  const tokens = (text: string) => [...new Set(text.toLowerCase().match(/\d+(?::\d\d)?|\p{L}{5,}/gu) ?? [])];
+  return input.lines.flatMap((line) => {
+    if (line.senderKind !== "mate" || line.senderMateId === null || !bodiless.has(line.senderMateId)) return [];
+    const before = input.lines.filter((other) => other.sequence < line.sequence);
+    const earlier = before.map((other) => other.body.toLowerCase()).join("\n");
+    const stated = tokens(line.body);
+    return input.readings.flatMap((reading) => {
+      if (before.some((other) => other.observationIds.includes(reading.id))) return [];
+      const fresh = tokens(reading.summary).filter((token) => stated.includes(token) && !earlier.includes(token));
+      return fresh.length === 0 ? [] : [`${line.senderLabel}: "${fresh.join(", ")}" from "${reading.summary.slice(0, 50)}" in "${line.body.slice(0, 60)}"`];
+    });
+  });
 }
 
 /** One line for a report table: "3 of 5 (60%)", or "–" when there were none. */

@@ -1046,6 +1046,26 @@ describe("a Perception: every Mate thinks, and the one who most wants to speak d
     expect(model.reflect.mock.calls[0]![0].exchange.readings.map((reading) => reading.id)).toEqual(["obs-motion"]);
   });
 
+  it("keeps a reading one Mate sensed and never said out of the World's facts and out of every other Mate's reflection", async () => {
+    const sensed = { id: "t1", mateId: "deep-focus", perceptionId: "obs-motion", perceptionKind: "sensed", urge: 0.2, scaledUrge: 0.2, importance: 2, reason: "Routine.",
+      text: "Motion again.", cites: [], spoke: false, createdAt: "2026-11-07T02:21:00.000Z" };
+    const line = (sequence: number, senderKind: string, senderMateId: string | null, body: string) => ({
+      id: `m${sequence}`, sequence, senderKind, senderMateId, senderLabel: senderMateId ?? "Owner", body, observationIds: [], createdAt: "2026-11-07T02:20:00.000Z",
+    });
+    const { run, model } = harness({
+      thoughts: [sensed],
+      since: [line(4, "member", null, "Anything outside?"), line(5, "mate", "moulder", "Ask the camera."), line(6, "mate", "scullery", "Quite.")],
+    });
+    await run("wrap_up", {});
+    // Nothing cited it in the Channel, so the World's facts never see it.
+    expect(model.establish.mock.calls[0]![0].exchange.readings).toEqual([]);
+    // Only the Mate that sensed it reflects on it.
+    const readingsOf = (name: string) => model.reflect.mock.calls.find((call) => call[0].mate.name === name)![0].exchange.readings.map((reading) => reading.id);
+    expect(readingsOf("Deep Focus")).toEqual(["obs-motion"]);
+    expect(readingsOf("Moulder")).toEqual([]);
+    expect(readingsOf("Scullery")).toEqual([]);
+  });
+
   // Property 4: A Moment never holds more than 6 Mate lines, and a cap reached is recorded
   it("never holds more than the cap in Mate lines, however the Mates want to speak, and records a cap reached", async () => {
     await fc.assert(fc.asyncProperty(fc.array(fc.constantFrom(0.1, 0.7, 0.95), { minLength: 3, maxLength: 3 }), async ([moulder, deepFocus, scullery]) => {

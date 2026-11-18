@@ -552,11 +552,14 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       // shortcut: past 120 new lines, Thoughts about the lines not folded in yet are reflected on now; split by Channel position if that matters.
       const thoughts = gathered.unreflected;
       if (last === undefined && thoughts.length === 0) return;
-      // The Observations the Exchange's lines cited, and the readings the Mates sensed: the only readings a memory from it may rest on.
-      const cited = [...new Set([...said.flatMap((line) => line.observationIds), ...thoughts.filter((thought) => thought.perceptionKind === "sensed").map((thought) => thought.perceptionId)])];
-      const readings = (await runner.run(as("character_write"), async (repositories) =>
-        Promise.all(cited.map((id) => repositories.channel.observation(job.environmentId, id)))))
+      // The Observations the Exchange's lines cited are shared. What a Mate sensed and never said stays its own: only its reflection sees it (Requirement 1.1).
+      const told = [...new Set(said.flatMap((line) => line.observationIds))];
+      const sensedIds = (mateId: string) => thoughts.filter((thought) => thought.mateId === mateId && thought.perceptionKind === "sensed").map((thought) => thought.perceptionId);
+      const everyId = [...new Set([...told, ...thoughts.filter((thought) => thought.perceptionKind === "sensed").map((thought) => thought.perceptionId)])];
+      const found = (await runner.run(as("character_write"), async (repositories) =>
+        Promise.all(everyId.map((id) => repositories.channel.observation(job.environmentId, id)))))
         .filter((reading): reading is ChannelObservation => reading !== null);
+      const readings = found.filter((reading) => told.includes(reading.id));
       if (said.length < WRAP_UP_MIN_LINES && thoughts.length === 0) return;
       const clock = worldClock(gathered.direction?.timeZone ?? "UTC");
       const world = { name: gathered.direction?.name ?? "", description: gathered.direction?.description ?? "", now: clock(new Date(now()).toISOString()) };
@@ -601,8 +604,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
 
       // Every Mate that spoke, and every Mate that thought about something, reflects.
       const speakers = new Set([...said.flatMap((line) => (line.senderMateId === null ? [] : [line.senderMateId])), ...thoughts.map((thought) => thought.mateId)]);
-      const beliefCitations = cited.slice(0, 5);
-      const exchangeFrom = said[0]?.createdAt ?? thoughts[0]!.createdAt;
+            const exchangeFrom = said[0]?.createdAt ?? thoughts[0]!.createdAt;
       const exchangeTo = said.at(-1)?.createdAt ?? thoughts.at(-1)!.createdAt;
       for (const listed of gathered.crew.filter((member) => speakers.has(member.id))) {
         // A Mate at its limit of memories is consolidated before this save, so the new one has room.
@@ -618,6 +620,9 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           }
         }
         const profile = mate.profile;
+        // The shared readings, and this Mate's own sensed ones that no line cited.
+        const mine = new Set(sensedIds(mate.id));
+        const readings = found.filter((reading) => told.includes(reading.id) || mine.has(reading.id));
         const exchange: ExchangeRecords = {
           observations: readings.map((reading) => ({ id: reading.id, own: mate.body !== null && reading.providerId === mate.body.providerId })),
           lines: said.map((line) => ({
@@ -663,7 +668,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           held,
         }));
         const continuity = grownContinuity(mate.continuity, reflection, gathered.crew, {
-          organizationId: job.organizationId, environmentId: job.environmentId, cited: beliefCitations, at: new Date().toISOString(),
+          organizationId: job.organizationId, environmentId: job.environmentId, cited: [...new Set([...told, ...mine])].slice(0, 5), at: new Date().toISOString(),
           exchange, exchangeThrough: throughSequence, from: exchangeFrom, to: exchangeTo,
         });
         const kept = await runner.run(as("character_write"), (repositories) =>

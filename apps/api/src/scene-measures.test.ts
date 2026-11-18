@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { measureScene, questionsAnswered, share, ungroundedDetails, type MeasuredLine, type MeasuredMate } from "../scripts/scene-measures.js";
+import { measureScene, questionsAnswered, share, ungroundedDetails, untoldReadingsStated, type MeasuredLine, type MeasuredMate } from "../scripts/scene-measures.js";
 
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 14, 6, minute)).toISOString();
 const line = (sequence: number, senderKind: string, senderMateId: string | null, body: string, minute: number, observationIds: string[] = []): MeasuredLine =>
@@ -64,5 +64,33 @@ describe("the check for details no Mate was given (Requirement 4.5)", () => {
     expect(ungroundedDetails("It was 41 degrees.", given)).toEqual(["41"]);
     expect(ungroundedDetails("It moved at 02:14 and again at 02:15.", given)).toEqual([]);
     expect(ungroundedDetails("Nothing to count here.", given)).toEqual([]);
+  });
+});
+
+describe("the check for readings a Mate without a Body states untold (Requirement 1.1)", () => {
+  const readings = [
+    { id: "r1", providerId: "p-cam", at: at(0), summary: "Crow on the deck at 11:20" },
+    { id: "r2", providerId: "p-cam", at: at(1), summary: "Rain began, 2 mm" },
+  ];
+  it("flags a reading a Mate without a Body states before any Channel line carried it", () => {
+    const flagged = untoldReadingsStated({ mates, readings, lines: [
+      line(1, "member", null, "Anything outside?", 1),
+      line(2, "mate", "floor", "A crow came at 11:20, and it rained.", 2),
+    ] });
+    expect(flagged).toHaveLength(1);
+    expect(flagged[0]).toContain("11:20");
+  });
+  it("lets it repeat what a Channel line carried, and ignores a Mate with a Body", () => {
+    expect(untoldReadingsStated({ mates, readings, lines: [
+      line(1, "mate", "deck", "Crow on the deck at 11:20.", 1),
+      line(2, "mate", "floor", "A crow at 11:20, noted.", 2),
+    ] })).toEqual([]);
+    expect(untoldReadingsStated({ mates, readings, lines: [line(1, "mate", "deck", "Rain began, 2 mm.", 1)] })).toEqual([]);
+  });
+  it("lets a reading cited by an earlier line count as told", () => {
+    expect(untoldReadingsStated({ mates, readings, lines: [
+      line(1, "mate", "deck", "Look.", 1, ["r1"]),
+      line(2, "mate", "floor", "Crow at 11:20.", 2),
+    ] })).toEqual([]);
   });
 });
