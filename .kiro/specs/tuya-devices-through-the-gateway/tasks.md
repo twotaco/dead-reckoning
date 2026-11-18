@@ -57,7 +57,7 @@ Before task 1, confirm the migration number: the next free number on `origin/mai
 - [ ] 3. The Gateway program
   - [ ] 3.1 `TuyaCloudDriver` in `packages/gateway/animates_gateway.py`, registered in `DRIVERS` as `("tuya-cloud", 1)`: signing, sign-in and renewal in memory, the capability list, reading with scale and unit, report time as source time, change and routine reporting, and checks with each failure message. `make_reporter` and `Outbox.enqueue` gain optional `value` and `source_time`, which the camera driver does not pass.
     - _Requirements: 1.6 to 1.8, 3.4, 4.1 to 4.5, 4.9, 4.10, 5.1, 5.2, 5.5_
-  - [ ] 3.2 Events and running actions: reading the Event_Log with a kept Read_Point; the claim loop, the check that the claimed command is exactly the registry's, the claim file, one send, one read-back (an `unlock_app` Event for remote unlock), and the result as successful, inconclusive or not sent. A restart reports an unreported claim as uncertain and never sends it again.
+  - [ ] 3.2 Events and running actions: reading the Event_Log with a kept Read_Point; the claim loop, the check that the claimed command is exactly the registry's, the claim file, one send, one read-back (for remote unlock, `remote_no_dp_key` then `unlock_app` within about 15 seconds, else inconclusive with "did not reach the lock, which may be asleep"), and the result as successful, inconclusive or not sent. A restart reports an unreported claim as uncertain and never sends it again.
     - _Requirements: 4.11 to 4.13, 6.3 to 6.9_
   - [ ] 3.3 `login` for the Tuya fields, with the secret hidden and one project's login offered again for the next device, and `tuya-codes` printing the device's capability list. `SECRETS` and `redact()` cover every Tuya value and token. Raise the program's version.
     - _Requirements: 1.2 to 1.5, 3.1 to 3.3, 9.3_
@@ -70,7 +70,7 @@ Before task 1, confirm the migration number: the next free number on `origin/mai
     - Query parameters sorted in the signed path.
     - Events read from the Event_Log since the Read_Point: each sent with its own time even when the value repeats, the Read_Point kept across a restart, nothing missed or sent twice, and the look-back bound.
     - The device list's local key, address and location absent from every request, log line and `tuya-codes` output.
-    - Remote unlock sent only as the fixed operation, successful only after an `unlock_app` Event dated after it.
+    - Remote unlock sent only as the fixed operation, successful only after `remote_no_dp_key` then `unlock_app` dated after it, inconclusive with "did not reach the lock, which may be asleep" after about 15 seconds, and Tuya's success answer never taken as the outcome.
     - Success only when the new reading shows the change, inconclusive otherwise, and a refused command as not sent.
     - The claim file preventing a second send after a restart.
     - Reusing one project's login for a second device.
@@ -82,11 +82,11 @@ Before task 1, confirm the migration number: the next free number on `origin/mai
 - [ ] 4. What the owner and the Mates see
   - [ ] 4.1 In `packages/application/src/channel.ts`, write each reading's age into the lines a Mate is given, mark an old Tuya reading as old, and make `evaluateTrigger` ignore a reading marked old.
     - _Requirements: 4.6, 4.7_
-  - [ ] 4.2 In Mission Control: the Tuya steps on the card, Reading_Age and "old", the Control_Switch row, and Try it for a Tuya Control from the capability's own summary.
+  - [ ] 4.2 In Mission Control: the Tuya steps on the card, the lock card's note that remote unlock works only while someone is at the lock, Reading_Age and "old", the Control_Switch row, and Try it for a Tuya Control from the capability's own summary.
     - _Requirements: 1.9, 4.6, 4.7, 7.7_
   - [ ] 4.3 In the "Add a device model" form: choose `tuya-cloud`, map pattern features, and write and mark a Control. The existing proposal path is the only way in.
     - _Requirements: 2.6, 2.8, 2.9_
-  - [ ] 4.4 Tests: age wording and an old reading not waking anyone; the Tuya steps; the Control_Switch row; the form's pattern features and Control; a Gateway that does not speak `tuya-cloud` showing the update command; every existing Mission Control and application test passing unchanged.
+  - [ ] 4.4 Tests: age wording and an old reading not waking anyone; the Tuya steps; the lock note; the Control_Switch row; the form's pattern features and Control; a Gateway that does not speak `tuya-cloud` showing the update command; every existing Mission Control and application test passing unchanged.
     - _Requirements: 1.9, 2.7, 4.6, 4.7, 7.7, 9.2_
   - [ ] 4.5 Run the checks. Name the tests that prove 4.4.
 
@@ -105,7 +105,7 @@ Before task 1, confirm the migration number: the next free number on `origin/mai
   - Record each device's real Status_Codes and Command_Codes, and correct the registry entries where they differ from what shipped (one small follow-up change, not a code change).
   - Sensor: confirm a Reading with its real age, and that a Sleepy_Device's old reading is called old.
   - Alarm: confirm its state, and a test or mute Control only where the model offers one, approved by the owner.
-  - Lock: unlock with the owner's temporary keypad code and confirm an `unlock_temporary` event with its time. Press the doorbell and confirm a doorbell event. Then turn the remote unlock on, and confirm one approved remote unlock confirmed by an `unlock_app` event, or an honest inconclusive. Confirm the route, which is not yet verified.
+  - Lock: unlock with the owner's temporary keypad code and confirm an `unlock_temporary` event with its time. Do not test the doorbell: this lock has no doorbell key. Then turn the remote unlock on, wake the keypad by hand just before, and confirm one approved remote unlock confirmed by `remote_no_dp_key` then `unlock_app`. Also try once with the keypad asleep and confirm the honest inconclusive "did not reach the lock, which may be asleep".
   - Confirm member numbers appear only as World data, not in the registry.
   - Confirm no part of the Tuya login appears in the Gateway's log, the Device_Card or any request to Animates.
   - _Requirements: 10.1 to 10.4_
