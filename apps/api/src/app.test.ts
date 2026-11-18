@@ -9,6 +9,7 @@ import {
   type GatewayObservationIngestBoundary,
   type InteractiveAuthenticationBoundary,
 } from "./app.js";
+import type { WorldService } from "./animates-world.js";
 import {
   LOCAL_MISSION_CONTROL_SCOPE,
   LocalMissionControlService,
@@ -57,13 +58,9 @@ describe("Fastify API", () => {
   });
 
   it("exposes seeded Mate continuity and an explicit unavailable Observation state", async () => {
-    const response = await apiWith().inject({
-      method: "GET",
-      url: "/api/mission-control",
-    });
+    const view = await new LocalMissionControlService().getView("local_fixture");
 
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
+    expect(view).toMatchObject({
       status: "unavailable",
       authentication: "local_fixture",
       message: expect.stringContaining("No Observation"),
@@ -116,13 +113,9 @@ describe("Fastify API", () => {
         }),
       },
     });
-    const response = await apiWith({ missionControl }).inject({
-      method: "GET",
-      url: "/api/mission-control",
-    });
+    const view = await missionControl.getView("local_fixture");
 
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
+    expect(view).toMatchObject({
       status: "unavailable",
       observationSources: {
         live: {
@@ -138,7 +131,7 @@ describe("Fastify API", () => {
         },
       },
     });
-    expect(response.body).not.toContain('"countsAsGenuinePhysicalObservation":true');
+    expect(JSON.stringify(view)).not.toContain('"countsAsGenuinePhysicalObservation":true');
   });
 
   it("does not route persisted gateway data as genuine while the selected live path is unavailable", async () => {
@@ -304,18 +297,11 @@ describe("Fastify API", () => {
 
     await firstApi.close();
 
-    const restartedApi = apiWith({
-      missionControl: new LocalMissionControlService(serviceOptions),
-    });
-    const restartedBrowserView = await restartedApi.inject({
-      method: "GET",
-      url: "/api/mission-control",
-    });
+    const restartedView = await new LocalMissionControlService(serviceOptions).getView("local_fixture");
 
-    expect(restartedBrowserView.statusCode).toBe(200);
-    expect(restartedBrowserView.json()).toEqual(firstBrowserView);
-    expect(restartedBrowserView.body).not.toContain("credential-canary");
-    expect(restartedBrowserView.body).not.toContain("private-address-canary");
+    expect(JSON.parse(JSON.stringify(restartedView))).toEqual(firstBrowserView);
+    expect(JSON.stringify(restartedView)).not.toContain("credential-canary");
+    expect(JSON.stringify(restartedView)).not.toContain("private-address-canary");
   });
 
   it("uses the approved interactive authentication boundary when configured", async () => {
@@ -323,12 +309,16 @@ describe("Fastify API", () => {
     const authentication: InteractiveAuthenticationBoundary = {
       authenticateInteractive: async (input) => { calls.push(input); },
     };
-    const api = apiWith({ authentication });
+    // A stub World that echoes the authentication the route resolved.
+    const world = {
+      getWorld: async (resolved: string) => ({ authentication: resolved }),
+    } as unknown as WorldService;
+    const api = apiWith({ authentication, world });
 
-    const denied = await api.inject({ method: "GET", url: "/api/mission-control" });
+    const denied = await api.inject({ method: "GET", url: "/api/world" });
     const allowed = await api.inject({
       method: "GET",
-      url: "/api/mission-control",
+      url: "/api/world",
       headers: { authorization: "Bearer verified-supabase-token" },
     });
 
@@ -364,8 +354,9 @@ describe("Fastify API", () => {
       submitObservation: async () => { throw new Error("model token was exposed here"); },
     };
     const failed = await apiWith({ missionControl: failedService }).inject({
-      method: "GET",
-      url: "/api/mission-control",
+      method: "POST",
+      url: "/api/observations",
+      payload: { summary: "A bright object appeared near the west wall." },
     });
     expect(failed.statusCode).toBe(503);
     expect(failed.json()).toEqual({
@@ -455,12 +446,8 @@ describe("Fastify API", () => {
     });
     expect(ingest).toHaveBeenNthCalledWith(1, context, request.payload);
 
-    const missionControlView = await api.inject({
-      method: "GET",
-      url: "/api/mission-control",
-    });
-    expect(missionControlView.statusCode).toBe(200);
-    expect(missionControlView.json()).toMatchObject({
+    const missionControlView = await missionControl.getView("authenticated");
+    expect(missionControlView).toMatchObject({
       status: "ready",
       observationSources: {
         live: {
