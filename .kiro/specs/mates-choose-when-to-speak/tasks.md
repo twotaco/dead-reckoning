@@ -169,7 +169,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - _Requirements: 2.6, 7.1, 7.2_
 
 - [ ] 8. Let a maker read Thoughts and Urges
-  - [ ] 8.1 Add Thoughts to the turn facts
+  - [x] 8.1 Add Thoughts to the turn facts
     - Extend `app.agent_read_turn_facts` and `turnFacts` in `packages/postgres/src/agent-read-repository.ts` (a new migration with the next free number, and a Down Migration that restores the function as it was) so the facts for a Channel entry include the Thought and Urge behind it, beside what the Mate said. Keep the tool's current fields.
     - _Requirements: 8.3_
   - [ ] 8.2 Write the tests
