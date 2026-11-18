@@ -110,16 +110,17 @@ Work goes from the database, to the API, to the routes, to the page. The whole s
     - The migration gives the live cottage World the slug its stored name makes. The owner reads that name, confirms it will give `dead-reckoning` (or picks another way, such as renaming it first), and says so. A slug can never be changed afterwards, so this is done before 5.2.
     - _Requirements: 4.6, 4.7, 4.8_
 
-  - [ ] 5.2 Apply the migration to production (needs the owner)
+  - [x] 5.2 Apply the migration to production (needs the owner)
     - The owner (or the owner's deploy step) applies `1762100000049_world_slug.sql` to the production database and confirms every World has a slug. Back up first, as for any migration. A worker does not touch production.
     - _Requirements: 4.8_
 
-  - [ ] 5.3 Look at the page in a browser (needs the owner)
+  - [x] 5.3 Look at the page in a browser (needs the owner)
     - With the app running, the owner opens `/world`, `/dead-reckoning`, `/my-worlds/<id>` and `/worlds/<id>` and confirms each ends at `/worlds/<slug>` and shows the same page. The owner checks `/worlds/<slug>` signed out (read-only), signed in as a Member (speak box, approvals, tabs), and signed in as a non-Member of a private World (the "World not found" message, no data), and creates a World with and without a typed address, including one that is taken.
     - _Requirements: 1, 2, 3, 4_
 
-  - [ ] 5.4 Decide what happens to the older Mission Control code (needs the owner)
+  - [x] 5.4 Decide what happens to the older Mission Control code (needs the owner)
     - The owner chooses between leaving `App.tsx` and `/api/mission-control` in place or deleting them in a follow-up story. Design, Decided Point 8 recommends leaving them for now.
+    - Done (2026-11-18): the owner decided: "Delete the page and /api/mission-control in a follow-up; keep /api/observations." The owner also reported 5.2 (migration applied to production) and 5.3 (browser check) done, with success.
     - _Requirements: 6.1, 6.2_
 
   - [ ] 5.5 Deploy (needs the owner)

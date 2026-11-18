@@ -37,7 +37,7 @@ This story excludes:
 - changing a World's slug after it is made, by anyone, in the web app, the API or an agent tool;
 - any change to who may see, speak in, approve in or edit a World, and any change to a row-level security policy;
 - showing continuity, beliefs, goals or cases on the page, which belong to the Mates and the Channel epic (story "Character continuity and case views");
-- deleting the older Mission Control page's code and the `/api/mission-control` route (see Non-Goals);
+- deleting the older Mission Control page's code and the `/api/mission-control` route, which the owner has decided to delete in a follow-up story (see Non-Goals);
 - a new endpoint or a new permission; and
 - the public World's data, such as removing home-test continuity, which belongs to "Prepare the cottage World for launch".
 
@@ -137,7 +137,7 @@ This story excludes:
 
 ## Non-Goals and Deferred Work
 
-- Deleting `apps/mission-control/src/App.tsx`, its test, and the `/api/mission-control` and `/api/observations` routes is left for a follow-up once the owner confirms nothing else uses them (Design, Decided Points 8).
+- Deleting `apps/mission-control/src/App.tsx`, its test, and the `/api/mission-control` route is left for a follow-up story, as the owner decided on 2026-11-18 (Design, Decided Point 8). The `/api/observations` route stays.
 - Changing a World's slug, or keeping old slugs as redirects, is not part of this story. The slug is fixed.
 - The continuity record, cases and prior-memory influence on the World page stay with "Character continuity and case views" in the Mates and the Channel epic.
 - The public World's home-test content stays with "Prepare the cottage World for launch".
