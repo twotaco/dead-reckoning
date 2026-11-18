@@ -29,7 +29,6 @@ import {
   type MateTurn,
   type ThoughtInput,
   type CrewMember,
-  type DirectorChoice,
   type InnerLife,
   type MateTurnInput,
   collectModelUsage,
@@ -58,11 +57,6 @@ import { LOOK_AGAIN, askPointer, asksToStop, groundLabels, movementFor } from ".
 import { deliver, deliverMessage, receiversOf } from "./perceptions.js";
 import type { WorkHandler } from "./worker.js";
 
-/**
- * A fuse: turns in one exchange before it's stopped, whatever the Director
- * says. An exchange that runs this long is almost certainly going in circles.
- */
-export const RUNAWAY_FUSE = 10;
 /** The latest lines everyone sees word for word, after the World's running summary. */
 const RECENT_LINES = 12;
 /** How long after an exchange ends it is folded into the summary and reflected on. */
@@ -466,35 +460,6 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       });
     },
 
-    // After a message: who, if anyone, speaks next.
-    director_turn: async (job, as) => {
-      const chain = Number(job.payload.chain ?? 0);
-      const scene = await runner.run(as("character_write"), async (repositories) => ({
-        ...await loadScene(repositories, job.environmentId, null, now()),
-        actions: await repositories.deviceActions.latest(job.environmentId),
-      }));
-      if (scene.crew.length === 0) return;
-      // One conversation at a time: if someone spoke since this message, the newer exchange carries on instead.
-      const after = text(job.payload.afterMessageId);
-      const newest = scene.lines.filter((line) => line.kind !== "director").at(-1);
-      if (after !== "" && newest !== undefined && newest.id !== after) return;
-      const addressed = Array.isArray(job.payload.addressed) ? job.payload.addressed.map(String) : [];
-      const choice = await metered(as, job.environmentId, null, () => model.next({
-        world: scene.world,
-        scenario: scene.scenario,
-        situation: scene.situation,
-        crew: scene.crew.map((member) => crewMember(member, scene.actions)),
-        recent: scene.told,
-        actsOnItsOwn: scene.actsOnItsOwn,
-        turnsSoFar: chain,
-        memberAsked: text(job.payload.askedIn) !== "",
-        ...(addressed.length > 0 ? { addressed } : {}),
-      }));
-      const answering = choice.mateId !== null && addressed.includes(choice.mateId);
-      await direct(job, as, choice, answering ? "mention" : "director", chain, scene.crew, groundLabels(scene.lines, null),
-        answering ? text(job.payload.addressedBy) : undefined, text(job.payload.askedIn) || undefined, after || undefined);
-    },
-
     // An exchange wound down: fold it into the World's summary, then let each Mate who spoke reflect.
     wrap_up: async (job, as) => {
       const gathered = await runner.run(as("character_write"), async (repositories) => {
@@ -687,53 +652,6 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       });
     },
   };
-
-  async function direct(
-    job: ClaimedWork,
-    as: (operation: string) => VerifiedPrincipalContext,
-    choice: DirectorChoice,
-    wake: "director" | "heartbeat" | "mention",
-    chain: number,
-    crew: readonly ChannelMate[],
-    labels: ReadonlyMap<string, string>,
-    addressedBy?: string,
-    askedIn?: string,
-    afterMessageId?: string,
-  ): Promise<void> {
-    if (choice.mateId === null || chain >= RUNAWAY_FUSE) {
-      if (chain >= RUNAWAY_FUSE) log(`fuse: stopped an exchange in ${job.environmentId} after ${chain} turns`);
-      // The exchange is over (a Heartbeat that wakes nobody had none).
-      if (wake !== "heartbeat") await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
-      return;
-    }
-    const mate = crew.find((member) => member.id === choice.mateId);
-    // A move or look the Director asks for is a pointer in plain words; the Mate decides.
-    const request = askPointer(choice, labels) ?? choice.request;
-    await runner.run(as("character_write"), async (repositories) => {
-      // One conversation at a time, decided under the World's conversation hold:
-      // if anyone spoke since this exchange's last message, the newer one carries on.
-      const newest = await repositories.channel.holdConversation(job.environmentId);
-      if (afterMessageId !== undefined && newest !== null && newest !== afterMessageId) return;
-      // Direction is visible, so the owner can see why a Mate spoke.
-      if (request !== null && mate !== undefined) {
-        await repositories.channel.post({
-          environmentId: job.environmentId,
-          senderKind: "director",
-          senderLabel: "Director",
-          addresseeMateIds: [mate.id],
-          wakeReason: wake,
-          // The model often names the Mate itself; don't name it twice.
-          body: request.toLowerCase().startsWith(mate.name.toLowerCase()) ? request : `${mate.name}: ${request}`,
-        });
-      }
-      await enqueue(repositories, job, "mate_turn", {
-        mateId: choice.mateId, wake, chain,
-        ...(request === null ? {} : { request }),
-        ...(addressedBy ? { addressedBy } : {}),
-        ...(askedIn ? { askedIn } : {}),
-      }, `turn:${choice.mateId}:${job.id}`);
-    });
-  }
 }
 
 /** Speaking in the Channel as a member: everyone hears it, and each Mate chooses whether to answer. It starts a new Moment. */

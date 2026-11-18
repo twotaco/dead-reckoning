@@ -13,7 +13,7 @@ import type {
 } from "@dead-reckoning/postgres";
 import { describe, expect, it, vi } from "vitest";
 
-import { channelWorkHandlers, RUNAWAY_FUSE } from "./channel-work.js";
+import { channelWorkHandlers } from "./channel-work.js";
 
 const ENV = "f6f357b8-490c-437a-83ea-f0fb88a421de";
 const as = (operation: string) => ({
@@ -192,25 +192,25 @@ function harness(options: Readonly<{
   } satisfies ChannelModel;
   const stills = { read: vi.fn(async () => new Uint8Array([0xff, 0xd8])) };
   const handlers = channelWorkHandlers({ runner, model, stills, ...(options.now === undefined ? {} : { now: options.now }) });
-  const run = (kind: ClaimedWork["kind"], payload: Record<string, unknown>) => handlers[kind]!({
-    id: "job", organizationId: "org", environmentId: ENV, kind, payload, attempts: 1, agentPrincipalId: "agent",
+  const run = (kind: ClaimedWork["kind"], payload: Record<string, unknown>, attempts = 1) => handlers[kind]!({
+    id: "job", organizationId: "org", environmentId: ENV, kind, payload, attempts, agentPrincipalId: "agent",
   }, as);
   return { run, thoughts, posted, queued, proposed, model, stills, summaries, continuities, turnInputs, usage, addedFacts, retiredFacts };
 }
 
 describe("the Channel's work", () => {
   it("records each model call's usage for the Mate or the Director that made it", async () => {
-    const { run, model, usage } = harness();
+    const { run, model, usage } = harness({ scenario: "Watch the house." });
     model.speak.mockImplementationOnce(async () => {
       noteModelUsage({ modelId: "mate-model", inputTokens: 1200, outputTokens: 40, elapsedMs: 900 });
       return { say: "02:14. Movement.", addressMateIds: [], showImage: false, picture: null, propose: null };
     });
-    model.next.mockImplementationOnce(async () => {
+    model.heartbeat.mockImplementationOnce(async () => {
       noteModelUsage({ modelId: "director-model", inputTokens: 800, outputTokens: 10, elapsedMs: 300 });
       return { mateId: null, request: null };
     });
     await run("mate_turn", { mateId: "deep-focus", observationId: "obs-motion", wake: "trigger", chain: 0 });
-    await run("director_turn", { afterMessageId: "", chain: 1 });
+    await run("heartbeat", {});
     expect(usage).toEqual([
       expect.objectContaining({ actorId: "deep-focus", actorKind: "mate", modelIdentifier: "mate-model", inputTokens: 1200, outputTokens: 40, elapsedMs: 900 }),
       expect.objectContaining({ actorId: null, actorKind: "director", modelIdentifier: "director-model", inputTokens: 800 }),
@@ -264,13 +264,13 @@ describe("the Channel's work", () => {
   });
 
   it("records a failed call's usage for its own Mate, and never carries it into the next job", async () => {
-    const { run, model, usage } = harness();
+    const { run, model, usage } = harness({ scenario: "Watch the house." });
     model.speak.mockImplementationOnce(async () => {
       noteModelUsage({ modelId: "mate-model", inputTokens: null, outputTokens: null, elapsedMs: 120_000 });
       throw new Error("timed out");
     });
     await expect(run("mate_turn", { mateId: "deep-focus", observationId: "obs-motion", wake: "trigger", chain: 0 })).rejects.toThrow("timed out");
-    await run("director_turn", { afterMessageId: "", chain: 1 });
+    await run("heartbeat", {});
     expect(usage).toEqual([expect.objectContaining({ actorId: "deep-focus", actorKind: "mate", inputTokens: null, elapsedMs: 120_000 })]);
   });
 
@@ -372,9 +372,9 @@ describe("the Channel's work", () => {
   it("tells the Director and the other Mates whose action is underway", async () => {
     const pending = [{ providerId: "p-roomba", capability: "local.action.bounded-start-stop", approvalStatus: "approved",
       commandStatus: "claimed", finishedAt: null, command: { action: "bounded-run", seconds: 30 } }];
-    const { run, model } = harness({ actions: pending });
-    await run("director_turn", { afterMessageId: "l2", chain: 1 });
-    const crew = model.next.mock.calls[0]![0].crew;
+    const { run, model } = harness({ actions: pending, scenario: "Watch the house." });
+    await run("heartbeat", {});
+    const crew = model.heartbeat.mock.calls[0]![0].crew;
     expect(crew.find((member) => member.id === "moulder")?.underway).toBe("a 30-second run: running now");
     expect(crew.find((member) => member.id === "deep-focus")?.underway).toBeUndefined();
     await run("mate_turn", { mateId: "deep-focus", wake: "member", chain: 0 });
@@ -414,54 +414,12 @@ describe("the Channel's work", () => {
     expect(model.speak.mock.calls[0]![0].sensed).toBeUndefined();
   });
 
-  it("lets the Director pace Mates talking to each other, usually handing the turn to the one named", async () => {
+  it("folds an exchange in later when a Mate has nothing to add, and chooses no next speaker", async () => {
     const { run, model, queued } = harness();
-    model.speak.mockResolvedValueOnce({ say: "Deep Focus, what is out there?", addressMateIds: ["deep-focus"], showImage: false, picture: null, propose: null });
-    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
-    expect(queued).toEqual([expect.objectContaining({ kind: "wrap_up" })]);
-
-    model.next.mockResolvedValueOnce({ mateId: "deep-focus", request: null });
-    await run("director_turn", { afterMessageId: "l2", chain: 1, addressed: ["deep-focus"], addressedBy: "Moulder" });
-    expect(model.next.mock.calls[0]![0].addressed).toEqual(["deep-focus"]);
-    expect(queued[1]).toMatchObject({ kind: "mate_turn", payload: { mateId: "deep-focus", wake: "mention", chain: 1, addressedBy: "Moulder" } });
-
-    // Nothing to add: the exchange winds down, and is folded in a little later.
     model.speak.mockResolvedValueOnce({ say: null, addressMateIds: [], showImage: false, picture: null, propose: null });
-    await run("mate_turn", { mateId: "deep-focus", wake: "mention", chain: 1 });
-    expect(queued).toHaveLength(3);
-    expect(queued[2]).toMatchObject({ kind: "wrap_up", dedupeKey: "wrap_up" });
-  });
-
-  it("stops a runaway exchange at the fuse", async () => {
-    const { run, model, queued, posted } = harness();
-    model.speak.mockResolvedValueOnce({ say: "Scullery?", addressMateIds: ["scullery"], showImage: false, picture: null, propose: null });
-    await run("mate_turn", { mateId: "moulder", wake: "mention", chain: RUNAWAY_FUSE - 1 });
-    expect(posted).toHaveLength(1);
-    expect(queued).toEqual([expect.objectContaining({ kind: "wrap_up" })]);
-  });
-
-  it("shows the Director's direction and wakes the Mate it chose", async () => {
-    const { run, model, posted, queued } = harness({ scenario: "Dead Reckoning." });
-    model.next.mockResolvedValueOnce({ mateId: "scullery", request: "Ask for the frame." });
-    await run("director_turn", { afterMessageId: "l2", chain: 2 });
-    expect(posted).toEqual([expect.objectContaining({
-      senderKind: "director", senderLabel: "Director", body: "Scullery: Ask for the frame.", addresseeMateIds: ["scullery"],
-    })]);
-    expect(queued).toEqual([expect.objectContaining({
-      kind: "mate_turn", payload: { mateId: "scullery", wake: "director", chain: 2, request: "Ask for the frame." },
-    })]);
-  });
-
-  it("keeps one conversation going at a time: an older exchange stops once someone spoke since", async () => {
-    const { run, model, posted, queued } = harness({ scenario: "Dead Reckoning." });
-    await run("director_turn", { afterMessageId: "l1-older", chain: 3 });
+    await run("mate_turn", { mateId: "deep-focus", wake: "mention" });
+    expect(queued).toEqual([expect.objectContaining({ kind: "wrap_up", dedupeKey: "wrap_up" })]);
     expect(model.next).not.toHaveBeenCalled();
-    expect(posted).toEqual([]);
-    expect(queued).toEqual([]);
-    // The newest exchange carries on, and the Director knows how long it has run.
-    model.next.mockResolvedValueOnce({ mateId: null, request: null });
-    await run("director_turn", { afterMessageId: "l2", chain: 3 });
-    expect(model.next.mock.calls[0]![0].turnsSoFar).toBe(3);
   });
 
   it("gives every turn the World's situation and the Mate's own inner life", async () => {
@@ -498,15 +456,6 @@ describe("the Channel's work", () => {
     expect(model.speak.mock.calls[0]![0].myAction).toBe("a 45-second run: waiting for a person to approve it");
     await run("mate_turn", { mateId: "deep-focus", wake: "member", chain: 0 });
     expect(model.speak.mock.calls[1]![0].myAction).toBeUndefined();
-  });
-
-  it("decides who speaks next under the World's conversation hold, so two exchanges can't both carry on", async () => {
-    const { run, model, posted, queued } = harness({ scenario: "Dead Reckoning.", newest: "someone-else" });
-    model.next.mockResolvedValueOnce({ mateId: "scullery", request: null });
-    await run("director_turn", { afterMessageId: "l2", chain: 1 });
-    // Someone spoke after the model was asked: this exchange stops there.
-    expect(posted).toEqual([]);
-    expect(queued).toEqual([]);
   });
 
   it("folds a finished exchange into the summary, then lets each Mate who spoke reflect", async () => {
@@ -861,16 +810,14 @@ describe("the Channel's work", () => {
       }
     });
 
-    it("passes a Director's move or look ask to the woken Mate as its request, and tells the Director when a member asked", async () => {
+    it("passes a Director's move or look ask to the Mate as its request: a pointer in the Direction line and in the Perception", async () => {
       const ask = { kind: "move" as const, grounds: ["l2"], question: "Where is the stool?" };
-      for (const payload of [{ afterMessageId: "l2", chain: 0, askedIn: "l2" }, { afterMessageId: "l2", chain: 0 }]) {
-        const { run, queued, posted, model } = harness({ crew: cast, extra: body });
-        model.next.mockResolvedValueOnce({ mateId: "moulder", request: "Look around.", ask });
-        await run("director_turn", payload);
-        expect(model.next.mock.calls[0]![0].memberAsked).toBe("askedIn" in payload);
-        expect(queued.at(-1)).toMatchObject({ kind: "mate_turn", payload: { mateId: "moulder", request: "Asked to move: Where is the stool? (because: Owner: Anyone awake?)" } });
-        expect(posted.at(-1)).toMatchObject({ senderKind: "director", body: expect.stringContaining("Asked to move: Where is the stool?") });
-      }
+      const { run, queued, posted, model } = harness({ crew: cast, extra: body, scenario: "Watch the house." });
+      model.heartbeat.mockResolvedValueOnce({ mateId: "moulder", request: "Look around.", ask });
+      await run("heartbeat", {});
+      const pointer = "Asked to move: Where is the stool? (because: Owner: Anyone awake?)";
+      expect(queued.at(-1)).toMatchObject({ kind: "perceive", payload: { heartbeat: true, receiverMateIds: ["moulder"], perception: { summary: pointer } } });
+      expect(posted.at(-1)).toMatchObject({ senderKind: "director", body: expect.stringContaining("Asked to move: Where is the stool?") });
     });
   });
 });
@@ -985,5 +932,53 @@ describe("a Perception: every Mate thinks, and the one who most wants to speak d
     willing.model.think.mockImplementation(urges({ Moulder: 0.8 }));
     await willing.run("perceive", heartbeat);
     expect(willing.model.speak.mock.calls[0]![0]).toMatchObject({ wake: "heartbeat", request: "Do your rounds." });
+  });
+
+  it("keeps the Thoughts that worked when one fails, thinks again only for the Mate that failed, and on the last attempt goes on without it", async () => {
+    const { run, model, thoughts, posted } = harness();
+    const by = urges({ Moulder: 0.7, "Deep Focus": 0.1, Scullery: 0.1 });
+    model.think.mockImplementation(async (input) => {
+      if (input.mate.name === "Scullery") throw new Error("timed out");
+      return by(input);
+    });
+    await expect(run("perceive", job(), 1)).rejects.toThrow("Scullery could not think");
+    expect(thoughts.map((thought) => thought.mateId).sort()).toEqual(["deep-focus", "moulder"]);
+    expect(model.speak).not.toHaveBeenCalled();
+
+    model.think.mockClear();
+    await expect(run("perceive", job(), 2)).rejects.toThrow("Scullery could not think");
+    expect(model.think.mock.calls.map((call) => call[0].mate.name)).toEqual(["Scullery"]);
+
+    // The last of the 3 attempts: Scullery is kept with no Thought, and the other Thoughts and the line stand.
+    await run("perceive", job(), 3);
+    expect(thoughts.map((thought) => thought.mateId).sort()).toEqual(["deep-focus", "moulder"]);
+    expect(posted).toEqual([expect.objectContaining({ senderMateId: "moulder" })]);
+    expect(thoughts.find((thought) => thought.mateId === "moulder")).toMatchObject({ spoke: true });
+  });
+
+  it("retries a failing line, and after the last attempt that Perception ends with no line", async () => {
+    const { run, model, posted, queued, thoughts } = harness();
+    model.think.mockImplementation(urges({ Moulder: 0.9 }));
+    model.speak.mockRejectedValue(new Error("timed out"));
+    await expect(run("perceive", job(), 1)).rejects.toThrow("timed out");
+    await expect(run("perceive", job(), 2)).rejects.toThrow("timed out");
+    await run("perceive", job(), 3);
+    expect(posted).toEqual([]);
+    expect(queued).toEqual([expect.objectContaining({ kind: "wrap_up" })]);
+    // The Thoughts are kept, so the retries did not think again.
+    expect(model.think).toHaveBeenCalledTimes(3);
+    expect(thoughts.every((thought) => thought.spoke === false)).toBe(true);
+  });
+
+  it("proposes no action twice when a job is retried after its line was posted", async () => {
+    const { run, model, posted, proposed } = harness();
+    model.think.mockImplementation(urges({ Moulder: 0.9 }));
+    model.speak.mockResolvedValue({ say: "Let me sweep the sunroom.", addressMateIds: [], showImage: false, picture: null,
+      propose: { action: "local.action.bounded-start-stop", seconds: 45 } });
+    await run("perceive", job(), 1);
+    await run("perceive", job(), 2);
+    expect(posted).toHaveLength(1);
+    expect(proposed).toHaveLength(1);
+    expect(model.speak).toHaveBeenCalledTimes(1);
   });
 });
