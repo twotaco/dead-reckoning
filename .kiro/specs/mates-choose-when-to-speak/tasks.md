@@ -73,7 +73,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - _Requirements: 2.6, 7.1_
 
 - [ ] 3. Deliver Perceptions and let each Mate choose
-  - [ ] 3.1 Add the `perceive` kind of pending work
+  - [x] 3.1 Add the `perceive` kind of pending work
     - Add `perceive` to `PendingWorkKind` in `packages/postgres/src/pending-work.ts` and to the kind check on `app.pending_work`, in a new migration with the next free number. The Down Migration restores the check as it was.
     - A `perceive` job carries one Perception (its kind, its id), the ids of the Mates who receive it, the Moment's id, and the number of Mate lines the Moment holds so far.
     - _Requirements: 1.1-1.3_
