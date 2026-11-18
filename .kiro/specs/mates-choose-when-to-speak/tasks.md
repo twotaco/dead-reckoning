@@ -30,7 +30,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - In `packages/application/src/channel.ts`, add `Perception`, `MateThought` (Urge from 0 to 1, importance from 1 to 5, a reason, a short private text, and the ids it rests on) and `validateThought` beside `validateMateTurn`. Export them from `packages/application/src/index.ts`.
     - `validateThought` clamps the Urge to 0 to 1 and the importance to 1 to 5, keeps only citations among the ids the Mate was given, and counts each dropped citation as one Validator_Rescue through `RescueNote`.
     - _Requirements: 1.4, 2.1, 4.1_
-  - [ ] 1.2 Write the property test for citations
+  - [x] 1.2 Write the property test for citations
     - **Property 1: A Thought keeps a citation only when it is among the ids the Mate was given**
     - **Validates: Requirements 4.1**
   - [ ] 1.3 Split choosing from saying in `ChannelModel`

@@ -1,4 +1,5 @@
 import type { ConverseCommand } from "@aws-sdk/client-bedrock-runtime";
+import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -14,7 +15,9 @@ import {
   validateEstablished,
   validateReflection,
   validateSummary,
+  validateThought,
   type DirectorInput,
+  type ThoughtInput,
   type MateTurnInput,
   type ConsolidationInput,
   type EstablishInput,
@@ -373,5 +376,36 @@ describe("what a Consolidation may say", () => {
     for (const name of ["Moulder", "Scullery", "Deep Focus", "Roomba", "Braava", "Tapo", "Dead Reckoning", "Yamanakako", "Cottage"]) {
       expect(CONSOLIDATE_SYSTEM.toLowerCase()).not.toContain(name.toLowerCase());
     }
+  });
+});
+
+const thoughtInput: ThoughtInput = {
+  world: { name: "Cottage", description: "" },
+  scenario: "",
+  situation: "",
+  facts: [],
+  mate: {
+    ...crew[0]!, traits: [], recurringConcerns: [], establishedFacts: [], beliefs: [], goals: [], feelings: [], latestReports: [],
+    memories: [{ id: "mem-1", account: "Something large used the east rail." }],
+  },
+  crew: [crew[1]!],
+  recent: [{ id: "line-1", speaker: "Deep Focus", kind: "mate", text: "02:14. Movement, east rail.", at: "2026-11-07T00:00:00.000Z" }],
+  perception: { id: "obs-1", kind: "sensed", at: "2026-11-07T00:00:00.000Z", source: "Moulder's chassis", summary: "Stuck." },
+  lastSaid: null,
+};
+
+describe("a Thought", () => {
+  const given = ["obs-1", "line-1", "mem-1"];
+
+  // Property 1: A Thought keeps a citation only when it is among the ids the Mate was given
+  it("keeps a citation only when it is among the ids the Mate was given, and counts each dropped one", () => {
+    fc.assert(fc.property(fc.array(fc.oneof(fc.constantFrom(...given), fc.string()), { maxLength: 12 }), (cites) => {
+      const heard: string[] = [];
+      const thought = validateThought({ urge: 0.5, importance: 3, reason: "r", text: "t", cites }, thoughtInput, (what) => heard.push(what));
+      expect(thought).not.toBeNull();
+      expect(thought!.cites.every((id) => given.includes(id))).toBe(true);
+      expect(new Set(thought!.cites)).toEqual(new Set(cites.filter((id) => given.includes(id))));
+      expect(heard).toHaveLength(cites.filter((id) => !given.includes(id)).length);
+    }));
   });
 });
