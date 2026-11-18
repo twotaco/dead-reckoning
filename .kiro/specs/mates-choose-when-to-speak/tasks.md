@@ -38,7 +38,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - Add `think` to `ValidatorRescue["call"]`.
     - `next`, `heartbeat`, `summarize`, `reflect`, `establish` and `consolidate` stay as they are, apart from task 3.7.
     - _Requirements: 2.3_
-  - [ ] 1.4 Add the Thought step and the say-only-what-you-were-given rules to `BedrockChannelModel`
+  - [x] 1.4 Add the Thought step and the say-only-what-you-were-given rules to `BedrockChannelModel`
     - Add a `THINK_SYSTEM` prompt beside `CONSOLIDATE_SYSTEM` and `REFLECTION_SYSTEM`, and an output schema with `additionalProperties: false`. The prompt describes abilities and honesty, and takes tone, purpose and what matters from the World's description and Scenario and the Mate's own profile.
     - The input carries what this Mate said most recently and the recent Channel, so the Mate can tell when it would repeat itself or someone else.
     - The prompt has the three-way rule: sensed (only its own Body's reports), told (what others said, as told by them), and nothing else may be stated as having happened.
