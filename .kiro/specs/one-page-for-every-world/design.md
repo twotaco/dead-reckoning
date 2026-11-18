@@ -35,7 +35,7 @@ The database gains one column, `app.environment.slug`, one migration, and a chan
 
 ### Migration `1762100000049_world_slug.sql`
 
-Number 049: main's next free number is 046, but the open Channel pull request holds 046 to 048. One new migration, no edit to an existing one, with a `-- Down Migration` section. `packages/postgres/MIGRATIONS.md` gains its entry in the same commit.
+Number 049: numbers 046 to 048 are unused. One new migration, no edit to an existing one, with a `-- Down Migration` section. `packages/postgres/MIGRATIONS.md` gains its entry in the same commit.
 
 - `app.reserved_world_slug(text)`: immutable, returns true for the Reserved_Words.
 - `app.make_world_slug(world_name text)`: lowercases the name, turns each run of characters outside a to z and 0 to 9 into one hyphen, trims hyphens, cuts to 36 characters, uses `world` (itself reserved, so the result is `world-2` or later) when nothing is left, and then returns the first free candidate from the base, `base-2`, `base-3`, and so on, skipping reserved words. It reads `app.environment` as its owner so it sees every World. It is `SECURITY DEFINER` with a fixed `search_path`, and no role other than the table owner and the trigger can run it.

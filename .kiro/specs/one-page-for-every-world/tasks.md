@@ -10,7 +10,7 @@ Work goes from the database, to the API, to the routes, to the page. The whole s
 
 - [x] 1. Database: a fixed slug for every World
   - [x] 1.1 Write the migration
-    - Add `packages/postgres/migrations/1762100000049_world_slug.sql` (the next free number on main is 046, but the open Channel pull request holds 046 to 048, so this takes 049). Do not edit any existing migration.
+    - Add `packages/postgres/migrations/1762100000049_world_slug.sql` (numbers 046 to 048 are unused). Do not edit any existing migration.
     - Add `app.reserved_world_slug(text)` and `app.make_world_slug(text)` as the Design describes (reserved list, hyphen rules, 36-character base, `world` fallback, first free `-2`, `-3`...).
     - Add `app.environment.slug` nullable, backfill every existing World in `created_at, id` order with the same rule, then `NOT NULL`, `UNIQUE`, and the CHECK (2 to 40 characters, `^[a-z0-9]+(-[a-z0-9]+)*$`, not UUID-shaped, not reserved).
     - Add the `BEFORE INSERT` trigger that fills an empty slug and the `BEFORE UPDATE` trigger that refuses a changed slug.
@@ -105,9 +105,10 @@ Work goes from the database, to the API, to the routes, to the page. The whole s
   - [x] 4.4 Run the checks
     - Run `npm run build`, `npm run lint` and `npm test` as the Overview says. Group 4 is done when all three pass; the tests that prove it are those in 4.3. Check that no code imports `SmallWorld` or `MissionControl` from `Platform.tsx`. Report the totals and list every existing test changed.
 
-- [ ] 5. Owner checks and production (needs the owner)
-  - [ ] 5.1 Check the cottage World's name before the migration reaches production (needs the owner)
+- [x] 5. Owner checks and production (needs the owner)
+  - [x] 5.1 Check the cottage World's name before the migration reaches production (needs the owner)
     - The migration gives the live cottage World the slug its stored name makes. The owner reads that name, confirms it will give `dead-reckoning` (or picks another way, such as renaming it first), and says so. A slug can never be changed afterwards, so this is done before 5.2.
+    - Done (2026-11-18): the owner renamed the cottage World to "Dead Reckoning" before the deploy, and its slug is /worlds/dead-reckoning.
     - _Requirements: 4.6, 4.7, 4.8_
 
   - [x] 5.2 Apply the migration to production (needs the owner)
@@ -123,5 +124,6 @@ Work goes from the database, to the API, to the routes, to the page. The whole s
     - Done (2026-11-18): the owner decided: "Delete the page and /api/mission-control in a follow-up; keep /api/observations." The owner also reported 5.2 (migration applied to production) and 5.3 (browser check) done, with success.
     - _Requirements: 6.1, 6.2_
 
-  - [ ] 5.5 Deploy (needs the owner)
+  - [x] 5.5 Deploy (needs the owner)
     - Merging does not deploy. The owner decides when to deploy the web service, after 5.2, as with other stories.
+    - Done (2026-11-18): the deploy is live and tested.
