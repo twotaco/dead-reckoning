@@ -8,14 +8,14 @@ The whole story can be built in one run, with a review after each top-level grou
 
 ## Tasks
 
-- [ ] 1. Remove the old page from the web app
-  - [ ] 1.1 Delete the page and its test
+- [x] 1. Remove the old page from the web app
+  - [x] 1.1 Delete the page and its test
     - Delete `apps/mission-control/src/App.tsx` and `apps/mission-control/src/App.test.tsx`.
     - Before deleting, run `grep -rn "from \"./App" apps/mission-control/src` and confirm only `App.test.tsx` imports it. If anything else does, stop and ask.
     - Do not touch `styles.css`, `main.tsx` or `Platform.tsx`.
     - _Requirements: 1.1, 1.2, 1.4_
 
-  - [ ] 1.2 Run the checks
+  - [x] 1.2 Run the checks
     - Run `npm run build`, `npm run lint` and `npm test`. Group 1 is done when all three pass. The tests that prove it are the web app's remaining tests (`Platform.test.tsx`, `AgentAccess.test.tsx`, `AgentProposals.test.tsx`, `BoundedMovement.test.tsx`, `Gateways.test.tsx`, `ReturnSafety.test.tsx`, `ReturnSafety.contract.test.tsx`), which pass unchanged. Report the test total before and after, and that the difference is the tests in the deleted `App.test.tsx`.
     - _Requirements: 1.3, 1.4_
 
