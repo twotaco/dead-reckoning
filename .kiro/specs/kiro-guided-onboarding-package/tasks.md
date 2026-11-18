@@ -49,5 +49,5 @@ Each group ends with `npm run build`, `npm run lint` and `npm test` passing. Run
     - _Requirements: 10.1_
 
   - [ ] 3.2 Record the run
-    - Owner, or the worker with the owner's notes: add the record to `powers/animates-onboarding/README.md` (Kiro build, result per step, surprises, no credential) and replace the "not yet run" line. Put the exact words for verifying a device, as recorded in 3.1, into the README and the skill. Drop the endpoint warning only if the default address now answers. Fix the skill where the run showed it was wrong, and mark the story done in the epic page.
+    - Owner, or the worker with the owner's notes: add the record to `powers/animates-onboarding/README.md` (Kiro build, result per step, surprises, no credential) and replace the "not yet run" line. Put the exact words for verifying a device, as recorded in 3.1, into the README and the skill. Drop the endpoint warning only if the default address now answers. (Dropped on 2026-11-18: `https://animates.world/mcp` answers since that day's deploy.) Fix the skill where the run showed it was wrong, and mark the story done in the epic page.
     - _Requirements: 10.2, 10.3_
