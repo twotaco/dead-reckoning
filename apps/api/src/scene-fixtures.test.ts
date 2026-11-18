@@ -32,3 +32,40 @@ describe("the moving-search scene (Mates choose to move, Requirement 8.1)", () =
     expect(times).toEqual([...times].sort((a, b) => a - b));
   });
 });
+
+describe("the two-World simulated day (Mates choose when to speak, Requirement 8.2)", () => {
+  type DayScene = Scene & { talkativeness?: Record<string, number> };
+  const calm = JSON.parse(readFileSync("apps/api/scripts/scenes/day-calm-home.json", "utf8")) as DayScene;
+  const story = JSON.parse(readFileSync("apps/api/scripts/scenes/day-story-cottage.json", "utf8")) as DayScene;
+
+  it("plays the same devices and the same day in both Worlds, and only the World differs", () => {
+    expect(calm.bodies).toEqual(story.bodies);
+    expect(calm.steps).toEqual(story.steps);
+    expect(calm.kind).not.toBe(story.kind);
+    expect(typeof story.world).toBe("string");
+    expect(existsSync(story.world as string)).toBe(true);
+    expect(typeof calm.world).toBe("object");
+  });
+
+  it("holds the day's readings, two member messages and quiet moments, in time order, on devices its bodies list", () => {
+    const readings = calm.steps.filter((step) => step.sense !== undefined);
+    expect(readings).toHaveLength(11);
+    expect(calm.steps.filter((step) => step.say !== undefined)).toHaveLength(2);
+    expect(calm.steps.filter((step) => (step as { heartbeat?: boolean }).heartbeat === true)).toHaveLength(4);
+    for (const step of readings) expect(Object.keys(calm.bodies), step.title).toContain(step.sense!.device);
+    const times = calm.steps.map((step) => Date.parse(step.at));
+    expect(times).toEqual([...times].sort((a, b) => a - b));
+  });
+
+  it("gives each Mate a Talkativeness from 0.5 to 1.5, for Mates the World has", () => {
+    for (const scene of [calm, story]) {
+      const world = typeof scene.world === "string" ? JSON.parse(readFileSync(scene.world, "utf8")) as { mates: { name: string }[] } : scene.world as unknown as { mates: { name: string }[] };
+      const names = world.mates.map((mate) => mate.name);
+      for (const [mate, value] of Object.entries(scene.talkativeness ?? {})) {
+        expect(names).toContain(mate);
+        expect(value).toBeGreaterThanOrEqual(0.5);
+        expect(value).toBeLessThanOrEqual(1.5);
+      }
+    }
+  });
+});

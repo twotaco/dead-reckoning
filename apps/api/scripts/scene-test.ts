@@ -170,6 +170,8 @@ async function play(file: string): Promise<Played> {
   const usage: Usage[] = [];
   const thoughts: MateThoughtRecord[] = [];
   const given = new Map<string, string[]>();
+  /** The newest Thought a wrap-up has reflected on. */
+  let thoughtsThrough: string | null = null;
   const strayCitations: string[] = [];
   const reflections: { mate: string; reflection: Reflection }[] = [];
   const summaries: string[] = [];
@@ -224,9 +226,16 @@ async function play(file: string): Promise<Played> {
         if (at >= 0) worldFacts.splice(at, 1);
         return at >= 0;
       },
-      saveSummary: async (_env: string, next: { summary: string; throughSequence: number }) => {
-        summary = next;
-        summaries.push(next.summary);
+      saveSummary: async (_env: string, next: { summary: string; throughSequence: number; thoughtsThroughId?: string | null }) => {
+        // As the database does: a summary is kept when it covers newer lines, or when it reflects on newer Thoughts.
+        const newer = next.throughSequence > (summary?.throughSequence ?? -1);
+        const reflects = next.thoughtsThroughId != null;
+        if (!newer && !reflects) return false;
+        if (newer) {
+          summary = next;
+          summaries.push(next.summary);
+        }
+        if (reflects) thoughtsThrough = next.thoughtsThroughId!;
         return true;
       },
       saveContinuity: async (_env: string, mateId: string, continuity: Record<string, unknown>) => {
@@ -253,6 +262,23 @@ async function play(file: string): Promise<Played> {
         thoughts.push({ ...thought, id: `thought-${thoughts.length + 1}`, afterSequence: messages.length, spoke: thought.channelMessageId !== null, createdAt: now() });
         return true;
       },
+      thoughtsFor: async (_env: string, mateId: string, sinceSequence: number) =>
+        thoughts.filter((thought) => thought.mateId === mateId && thought.afterSequence > sinceSequence),
+      unreflectedThoughts: async () => thoughts.slice(thoughtsThrough === null ? 0 : thoughts.findIndex((thought) => thought.id === thoughtsThrough) + 1),
+      lastSaidBy: async (_env: string, mateId: string) =>
+        [...messages].reverse().find((line) => line.senderKind === "mate" && line.senderMateId === mateId)?.body ?? null,
+      // A member's message: whom it names, and the same member's previous message.
+      memberMessageContext: async (_env: string, messageId: string) => {
+        const line = messages.find((candidate) => candidate.id === messageId && candidate.senderKind === "member");
+        if (line === undefined) return null;
+        const previous = [...messages].reverse().find((candidate) => candidate.senderKind === "member"
+          && candidate.senderUserId === line.senderUserId && candidate.sequence < line.sequence);
+        return { addresseeMateIds: line.addresseeMateIds, previous: previous === undefined ? null : { sequence: previous.sequence, at: previous.createdAt } };
+      },
+      // What one device reported after a time (exclusive) up to a time (inclusive): the newest `limit`, oldest first.
+      readingsBetween: async (_env: string, providerId: string, after: string | null, upTo: string, limit = 10) =>
+        [...observations.values()].filter((reading) => reading.providerId === providerId
+          && (after === null || Date.parse(reading.at) > Date.parse(after)) && Date.parse(reading.at) <= Date.parse(upTo)).slice(-limit),
       markThoughtSpoke: async (_env: string, mateId: string, perceptionId: string, messageId: string) => {
         const at = thoughts.findIndex((thought) => thought.mateId === mateId && thought.perceptionId === perceptionId && thought.channelMessageId === null);
         if (at < 0) return false;
@@ -340,9 +366,13 @@ async function play(file: string): Promise<Played> {
   const bedrock = new BedrockChannelModel({ region: REGION, mateModelId: mateModel, directorModelId: directorModel });
   const log: string[] = [];
   const nameOf = (id: string | null) => (id === null ? "nobody" : mates.get(id)?.name ?? id);
-  // The same model, noting each Director choice and each Mate that chose silence, for the report.
+  // The same model, noting each Thought for the report. Nothing chooses who speaks: the Mates do.
   const model: ChannelModel = {
-    think: (input) => bedrock.think(input),
+    think: async (input) => {
+      const thought = await bedrock.think(input);
+      if (thought !== null) log.push(`${input.mate.name} thought about ${input.perception.id} (urge ${thought.urge}): ${thought.reason}`);
+      return thought;
+    },
     summarize: (input) => bedrock.summarize(input),
     establish: (input) => bedrock.establish(input),
     consolidate: (input) => bedrock.consolidate(input),
@@ -351,21 +381,14 @@ async function play(file: string): Promise<Played> {
       reflections.push({ mate: input.mate.name, reflection });
       return reflection;
     },
-    next: async (input) => {
-      const choice = await bedrock.next(input);
-      log.push(`Director, after "${input.recent.at(-1)?.text.slice(0, 50) ?? ""}": ${nameOf(choice.mateId)}`);
-      return choice;
-    },
+    // The Director no longer chooses who speaks; the Channel never calls it.
+    next: (input) => bedrock.next(input),
     heartbeat: async (input) => {
       const choice = await bedrock.heartbeat(input);
       log.push(`Heartbeat: ${nameOf(choice.mateId)}${choice.request ? ` (${choice.request})` : ""}`);
       return choice;
     },
-    speak: async (input) => {
-      const turn = await bedrock.speak(input);
-      if (turn.say === null) log.push(`${input.mate.name} chose silence (woken by ${input.wake}${input.myAction ? `; ${input.myAction}` : ""})`);
-      return turn;
-    },
+    speak: (input) => bedrock.speak(input),
   };
   const stills = { read: async (path: string) => new Uint8Array(readFileSync(path)) };
   const handlers = channelWorkHandlers({ runner, model, stills, log: (line) => log.push(line), now: () => clock });
@@ -377,6 +400,11 @@ async function play(file: string): Promise<Played> {
       const work = index >= 0 ? queue.splice(index, 1)[0]! : queue.shift();
       if (work === undefined) return;
       if (work.kind === "wrap_up") clock += 60_000;
+      // A reading, a member's message and a Heartbeat reach the Mates as Perceptions, so these are never queued any more.
+      if (work.kind === "mate_turn" || work.kind === "director_turn") {
+        log.push(`${work.kind} was queued, which the Channel no longer does`);
+        continue;
+      }
       const job: ClaimedWork = { id: `job-${++jobs}`, organizationId: "org", environmentId: ENV, kind: work.kind, payload: work.payload,
         attempts: 1, agentPrincipalId: "agent" };
       try {
