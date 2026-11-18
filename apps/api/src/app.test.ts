@@ -57,6 +57,15 @@ describe("Fastify API", () => {
     expect(missing.json()).toEqual({ status: "error", database: "not_configured" });
   });
 
+  it("no longer serves the old Mission Control view", async () => {
+    const api = apiWith();
+    const removed = await api.inject({ method: "GET", url: "/api/mission-control" });
+    const unknown = await api.inject({ method: "GET", url: "/api/no-such-route" });
+
+    expect(removed.statusCode).toBe(404);
+    expect(removed.json()).toEqual({ ...unknown.json(), message: expect.any(String) });
+  });
+
   it("exposes seeded Mate continuity and an explicit unavailable Observation state", async () => {
     const view = await new LocalMissionControlService().getView("local_fixture");
 
