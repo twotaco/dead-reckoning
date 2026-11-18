@@ -120,6 +120,42 @@ describeDatabase("The Spend_Alarm check", () => {
     expect(await directorOf()).not.toHaveProperty("spendAlarmWarnedOn");
   });
 
+  it("does not count or reveal another organization's usage to its own administrator", async () => {
+    const otherOrg = "70adca9e-1562-4f58-bc85-d810278f3aa1";
+    const otherWorld = "f6f357b8-490c-437a-83ea-f0fb88a42aa2";
+    const otherAdmin = "f3986a6d-7f37-4da6-aa4a-b0dc74d69aa3";
+    const cleanup = async () => {
+      for (const table of ["model_usage_record", "membership", "environment"]) await pool.query(`DELETE FROM app.${table} WHERE organization_id = $1`, [otherOrg]);
+      await pool.query("DELETE FROM app.app_user WHERE id = $1", [otherAdmin]);
+      await pool.query("DELETE FROM app.organization WHERE id = $1", [otherOrg]);
+    };
+    await cleanup();
+    try {
+      await pool.query("INSERT INTO app.organization (id, name) VALUES ($1, 'Spend Other Org')", [otherOrg]);
+      await pool.query("INSERT INTO app.environment (id, organization_id, name, time_zone, director) VALUES ($1, $2, 'Spend Other World', $3, $4::jsonb)",
+        [otherWorld, otherOrg, ZONE, JSON.stringify({ ...base, spendAlarm: 10 })]);
+      await pool.query("INSERT INTO app.app_user (id, auth_subject) VALUES ($1, 'spend-test:other-admin')", [otherAdmin]);
+      await pool.query("INSERT INTO app.membership (organization_id, user_id, role, status) VALUES ($1, $2, 'administrator', 'active')", [otherOrg, otherAdmin]);
+      // This World has used far more than its alarm; the other World has used nothing.
+      await setAlarm(10);
+      await use(new Date(), 5_000, 5_000);
+      const other: VerifiedPrincipalContext = {
+        principalId: otherAdmin, principalType: "interactive_user", organizationRole: "administrator",
+        organizationId: otherOrg, environmentIds: [otherWorld], operation: "tenant_admin",
+      };
+      // Their own World: none of this World's usage is counted.
+      expect(await runner.run(other, (repositories) => repositories.worldSetup.claimSpendWarning(otherWorld))).toBeNull();
+      // This World: nothing is revealed and nothing is marked, whether it refuses or answers nothing.
+      const crossed = await runner.run(other, (repositories) => repositories.worldSetup.claimSpendWarning(seed.environment)).then(() => null, (error: unknown) => error);
+      if (crossed !== null) expect(crossed).toBeInstanceOf(WorldSetupError);
+      expect(await directorOf()).not.toHaveProperty("spendAlarmWarnedOn");
+      // The owner of this World still gets its own warning, untouched by the other World.
+      expect(await claim()).toEqual({ tokens: 10_000, alarm: 10 });
+    } finally {
+      await cleanup();
+    }
+  });
+
   it("stops nothing and delays nothing: waiting work and Thoughts are as they were", async () => {
     await setAlarm(10);
     await use(new Date(), 100, 100);
