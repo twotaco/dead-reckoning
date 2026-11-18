@@ -92,7 +92,7 @@ Tasks 1 to 4 do not depend on the Safe Return Home and Bounded Movement changes 
   - Add rows for Safe Return Home requirements 2.3 and 3.1 and Bounded Movement from Mates requirements 5.1 and 5.4 to "Replaced requirements" tables in those specs, naming Requirement 9 of this story.
   - _Requirements: 6.1-6.5_
 
-- [ ] 10. Final checkpoint: supervised Roomba check
+- [x] 10. Final checkpoint: supervised Roomba check
   - Run `npm run build`, `npm run lint` and `npm test`, and report the counts.
   - Repeat the rhino run through the Channel, as described in the design's "Supervised Roomba check".
 
