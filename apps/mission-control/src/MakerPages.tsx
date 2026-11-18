@@ -37,12 +37,18 @@ export type MemberWorldView = WorldView & Readonly<{
     heartbeatMinutes: number | null;
     /** Most sequences one movement loop may use, 1 to 20. */
     moveBudget?: number;
+    /** Input plus output tokens a day before the owner is warned; null when none is set. */
+    spendAlarm?: number | null;
+    /** Given on every load for the rest of the local day, to the owner, once today's tokens pass the alarm. */
+    spendWarning?: SpendWarningView | null;
     mode?: "setup" | "live";
     hours?: Readonly<{ from: string; to: string }> | null;
     /** The world's time zone; its hours are in it. */
     timeZone: string;
   }>;
 }>;
+
+export type SpendWarningView = Readonly<{ tokens: number; alarm: number }>;
 
 type Navigate = (to: Route) => (event: MouseEvent<HTMLAnchorElement>) => void;
 
@@ -213,6 +219,28 @@ type LoadedWorld =
 /** Whether a loaded World is the one the address names (by slug, or by id on an older link). */
 const isAddressOf = (loaded: LoadedWorld, address: string) => loaded.id === address || loaded.view.worldSlug === address;
 
+/** The Spend_Alarm warning: shown to the owner until they close it. The alarm stops nothing. */
+/** The warning belongs to members who may edit the World's setup; nobody else sees it. */
+export function spendWarningOf(view: MemberWorldView | undefined): SpendWarningView | undefined {
+  return view?.world.canEdit === true ? view.world.spendWarning ?? undefined : undefined;
+}
+
+/** The kept warning, only when it came from this World's address. */
+export const warningForAddress = (kept: { address: string; warning: SpendWarningView } | undefined, address: string) =>
+  kept?.address === address ? kept.warning : undefined;
+
+export function SpendWarning({ warning, onClose }: Readonly<{ warning: SpendWarningView; onClose: () => void }>) {
+  return (
+    <div className="notice" role="status">
+      <p>
+        Today the Mates and the Director have used {warning.tokens.toLocaleString("en-US")} tokens, past your alarm of {warning.alarm.toLocaleString("en-US")} a day.
+        Nothing was stopped. You can change the alarm under Settings.
+      </p>
+      <button type="button" className="small-button" onClick={onClose}>Close</button>
+    </div>
+  );
+}
+
 /** The World's page, for a member and for a visitor, at /worlds/<slug>. */
 export function WorldPage({ session, navigate, address, initialWorld }: Readonly<{
   session: SessionState;
@@ -230,6 +258,12 @@ export function WorldPage({ session, navigate, address, initialWorld }: Readonly
   const [missing, setMissing] = useState(false);
   const [preview, setPreview] = useState<WorldTheme | null>();
   const [tab, setTab] = useWorldTab();
+  // The warning comes with each load of the day; keep it until the owner closes it, past the page's refreshes.
+  // It is kept with the address it came from, so one World's warning never shows on another World's page.
+  const [kept, setKept] = useState<{ address: string; warning: SpendWarningView }>();
+  const incoming = spendWarningOf(loaded?.mode === "member" && isAddressOf(loaded, address) ? loaded.view : undefined);
+  useEffect(() => { if (incoming !== undefined) setKept({ address, warning: incoming }); }, [address, incoming?.tokens, incoming?.alarm]);
+  const warning = warningForAddress(kept, address);
 
   useEffect(() => {
     if (session.kind === "loading") return;
@@ -316,6 +350,7 @@ export function WorldPage({ session, navigate, address, initialWorld }: Readonly
         ))}
       </nav>
       {error !== undefined && <p className="form-error" role="alert">{error}</p>}
+      {member?.world.canEdit === true && warning !== undefined && <SpendWarning warning={warning} onClose={() => setKept(undefined)} />}
 
       {shown === "channel" && (
         <>
@@ -671,7 +706,7 @@ const HEARTBEATS: readonly Readonly<{ label: string; minutes: number | null }>[]
 ];
 
 /** The Director runs the World's Scenario: who speaks next, and what happens on each Heartbeat. */
-function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldView; change: Change }>) {
+export function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldView; change: Change }>) {
   const [scenario, setScenario] = useState(view.world.scenario);
   const [minutes, setMinutes] = useState<number | null>(view.world.heartbeatMinutes);
   const [mode, setMode] = useState<"setup" | "live">(view.world.mode ?? "setup");
@@ -679,11 +714,14 @@ function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldView; ch
   const [from, setFrom] = useState(view.world.hours?.from ?? "08:00");
   const [to, setTo] = useState(view.world.hours?.to ?? "18:00");
   const [budget, setBudget] = useState(String(view.world.moveBudget ?? 10));
+  // Empty means no alarm.
+  const [alarm, setAlarm] = useState(view.world.spendAlarm == null ? "" : String(view.world.spendAlarm));
   const [state, save] = useSave(change);
-  const draft = { scenario, heartbeatMinutes: minutes, mode, hours: limited ? { from, to } : null, moveBudget: Number(budget) };
+  const draft = { scenario, heartbeatMinutes: minutes, mode, hours: limited ? { from, to } : null, moveBudget: Number(budget),
+    spendAlarm: alarm.trim() === "" ? null : Number(alarm) };
   const saved = { scenario: view.world.scenario, heartbeatMinutes: view.world.heartbeatMinutes,
     mode: view.world.mode ?? "setup", hours: view.world.hours ? { from: view.world.hours.from, to: view.world.hours.to } : null,
-    moveBudget: view.world.moveBudget ?? 10 };
+    moveBudget: view.world.moveBudget ?? 10, spendAlarm: view.world.spendAlarm ?? null };
   const zone = view.world.timeZone;
   const yours = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return (
@@ -746,13 +784,23 @@ function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldView; ch
       <p className="muted">
         The most short moves a Mate may make in one search before it has to stop and come home, from 1 to 20.
       </p>
+      <label htmlFor="director-spend-alarm">Daily model-use alarm (tokens)</label>
+      <input id="director-spend-alarm" type="number" min={1} step={1} value={alarm} placeholder="No alarm"
+        onChange={(event) => setAlarm(event.target.value)} />
+      <p className="muted">
+        When the Mates and the Director use more than this many tokens (read and written) in one day of the world's time,
+        you are warned on the World page for the rest of that day. It stops nothing and slows nothing. Leave it empty for no alarm.
+      </p>
       <SaveButton state={state} dirty={JSON.stringify(draft) !== JSON.stringify(saved)}>Save director</SaveButton>
     </form>
   );
 }
 
-type MateDraft = { name: string; identitySummary: string; traits: string };
-const EMPTY_MATE: MateDraft = { name: "", identitySummary: "", traits: "" };
+/** How much a Mate speaks up: 0.5 quiet to 1.5 chatty, 1.0 in the middle (the same range the server accepts). */
+const TALKATIVENESS = { min: 0.5, max: 1.5, step: 0.1, middle: 1 } as const;
+
+type MateDraft = { name: string; identitySummary: string; traits: string; talkativeness: number };
+export const EMPTY_MATE: MateDraft = { name: "", identitySummary: "", traits: "", talkativeness: TALKATIVENESS.middle };
 
 type Mate = MemberWorldView["smallWorld"]["mates"][number];
 type Device = MemberWorldView["smallWorld"]["devices"][number];
@@ -763,6 +811,7 @@ function mateBody(draft: MateDraft) {
     name: draft.name,
     identitySummary: draft.identitySummary,
     traits: draft.traits.split(",").map((trait) => trait.trim()).filter(Boolean),
+    talkativeness: draft.talkativeness,
   };
 }
 
@@ -782,6 +831,11 @@ function MateFields({ id, value, onChange }: Readonly<{ id: string; value: MateD
       <label htmlFor={`${id}-traits`}>Traits, separated by commas</label>
       <input id={`${id}-traits`} value={value.traits} placeholder="meticulous, dramatic"
         onChange={(event) => onChange({ ...value, traits: event.target.value })} />
+      <label htmlFor={`${id}-talkativeness`}>Talkativeness: {value.talkativeness.toFixed(1)}</label>
+      <input id={`${id}-talkativeness`} type="range" min={TALKATIVENESS.min} max={TALKATIVENESS.max} step={TALKATIVENESS.step}
+        value={value.talkativeness} aria-valuetext={`${value.talkativeness.toFixed(1)}, from quiet to chatty`}
+        onChange={(event) => onChange({ ...value, talkativeness: Number(event.target.value) })} />
+      <p className="muted">From 0.5, quiet, to 1.5, chatty. It scales how much this Mate wants to speak; 1.0 is the middle.</p>
     </>
   );
 }
@@ -853,7 +907,7 @@ function DeviceFields({ id, registry, gateways, value, onChange }: Readonly<{
 }
 
 /** A new Mate, or an edit of one waiting for a device. */
-function MateForm({ id, initial, submitLabel, onSubmit, onCancel }: Readonly<{
+export function MateForm({ id, initial, submitLabel, onSubmit, onCancel }: Readonly<{
   id: string;
   initial: MateDraft;
   submitLabel: string;
@@ -1155,7 +1209,7 @@ export function FoundPanel({ device, found, change }: Readonly<{ device: Device;
 }
 
 const draftOfMate = (mate: Mate): MateDraft =>
-  ({ name: mate.name, identitySummary: mate.identitySummary, traits: mate.traits.join(", ") });
+  ({ name: mate.name, identitySummary: mate.identitySummary, traits: mate.traits.join(", "), talkativeness: mate.talkativeness ?? TALKATIVENESS.middle });
 
 /**
  * One device in setup: what it is, its Mate or that it is a shared tool, its

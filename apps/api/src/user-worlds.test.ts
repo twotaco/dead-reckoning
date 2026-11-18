@@ -37,9 +37,9 @@ function world(environmentId: string, role: MemberWorld["role"], name = "Garage"
   return { userId: USER, organizationId: ORG, environmentId, slug: name.toLowerCase().replace(/[^a-z0-9]+/gu, "-"), name, description: null, experience: null, role, personal: true };
 }
 
-function snapshot(name: string, theme: unknown = null): WorkspaceSnapshot {
+function snapshot(name: string, theme: unknown = null, spendAlarm?: number | null): WorkspaceSnapshot {
   return {
-    environment: { id: OWNED, slug: "garage", name, description: null, experience: null, timeZone: "UTC", theme, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null },
+    environment: { id: OWNED, slug: "garage", name, description: null, experience: null, timeZone: "UTC", theme, themePrompt: null, scenario: "", heartbeatMinutes: null, ...(spendAlarm === undefined ? {} : { spendAlarm }), mode: "setup", hours: null },
     channel: [],
     mates: [],
     devices: [],
@@ -50,7 +50,10 @@ function snapshot(name: string, theme: unknown = null): WorkspaceSnapshot {
   };
 }
 
-function setupHarness(worlds: MemberWorld[] = [world(OWNED, "administrator"), world(SHARED, "observer", "Friend's shed")]) {
+function setupHarness(
+  worlds: MemberWorld[] = [world(OWNED, "administrator"), world(SHARED, "observer", "Friend's shed")],
+  spend: { alarm?: number | null; warning?: { tokens: number; alarm: number } | null } = {},
+) {
   const contexts: VerifiedPrincipalContext[] = [];
   const draft = {
     id: "ep-1", localDate: "2026-11-06", dayNumber: 1, status: "draft", title: "Day one", summary: "It began.",
@@ -78,6 +81,7 @@ function setupHarness(worlds: MemberWorld[] = [world(OWNED, "administrator"), wo
     removeDevice: vi.fn(async () => undefined),
     setMateBody: vi.fn(async () => undefined),
     setDirector: vi.fn(async () => undefined),
+    spendWarning: vi.fn(async () => spend.warning ?? null),
     setTheme: vi.fn(async (_environmentId: string, theme: unknown) => { savedTheme = theme; }),
   };
   const posted: unknown[] = [];
@@ -91,7 +95,7 @@ function setupHarness(worlds: MemberWorld[] = [world(OWNED, "administrator"), wo
     run: async (context, operation) => {
       contexts.push(context);
       return operation({
-        world: { loadWorkspace: async () => snapshot("Garage", savedTheme) },
+        world: { loadWorkspace: async () => snapshot("Garage", savedTheme, spend.alarm) },
         worldSetup: setup,
         deviceActions: { latest: async () => [], proposals: async () => [] },
         episodes: episodeRepository,
@@ -195,6 +199,7 @@ describe("signed-in makers", () => {
     const owned = await api.inject({ method: "GET", url: `/api/worlds/${OWNED}`, headers: auth });
     expect(owned.json().world).toEqual({
       id: OWNED, role: "administrator", canEdit: true, canSpeak: true, canApprove: true, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null, timeZone: "UTC",
+      spendWarning: null,
     });
     expect(contexts[0]).toMatchObject({
       principalId: USER, principalType: "interactive_user", organizationRole: "administrator",
@@ -268,7 +273,7 @@ describe("signed-in makers", () => {
     await api.close();
   });
 
-  it("lets members speak in the Channel: named Mates answer, otherwise the Director decides", async () => {
+  it("lets members speak in the Channel: every Mate perceives the line and chooses whether to answer", async () => {
     const { api, posted, queued, contexts, setup } = setupHarness();
     const named = await api.inject({
       method: "POST", url: `/api/worlds/${OWNED}/channel`, headers: auth, payload: { text: "Moulder, is the door shut?" },
@@ -279,10 +284,12 @@ describe("signed-in makers", () => {
       environmentId: OWNED, senderKind: "member", senderUserId: USER, senderLabel: "Owner",
       addresseeMateIds: ["mate-moulder"], wakeReason: "member", body: "Moulder, is the door shut?",
     });
-    expect(queued[0]).toMatchObject({ kind: "mate_turn", payload: { mateId: "mate-moulder", wake: "member", chain: 0 } });
+    expect(queued[0]).toMatchObject({
+      kind: "perceive", payload: { receiverMateIds: ["mate-moulder"], mateLines: 0, perception: { kind: "told", from: "member", summary: "Moulder, is the door shut?" } },
+    });
 
     await api.inject({ method: "POST", url: `/api/worlds/${OWNED}/channel`, headers: auth, payload: { text: "Anyone there?" } });
-    expect(queued[1]).toMatchObject({ kind: "director_turn", payload: { chain: 0 } });
+    expect(queued[1]).toMatchObject({ kind: "perceive", payload: { perception: { summary: "Anyone there?" } } });
 
     const observer = await api.inject({ method: "POST", url: `/api/worlds/${SHARED}/channel`, headers: auth, payload: { text: "Hello" } });
     expect(observer.statusCode).toBe(403);
@@ -297,6 +304,55 @@ describe("signed-in makers", () => {
     expect(setup.setDirector).toHaveBeenCalledWith(OWNED, {
       scenario: "Keep the garage safe.", heartbeatMinutes: 30, mode: "live", hours: { from: "08:00", to: "18:00" },
     });
+    await api.close();
+  });
+
+  it("gives the Spend_Alarm warning only to the owner of a World that has an alarm", async () => {
+    const warning = { tokens: 250_000, alarm: 200_000 };
+    const get = async (spend: Parameters<typeof setupHarness>[1], id: string) => {
+      const harness = setupHarness(undefined, spend);
+      const view = (await harness.api.inject({ method: "GET", url: `/api/worlds/${id}`, headers: auth })).json();
+      await harness.api.close();
+      return { view, asked: harness.setup.spendWarning };
+    };
+    // The owner of a World with an alarm passed is warned, from the owner's own setup context.
+    const warned = await get({ alarm: 200_000, warning }, OWNED);
+    expect(warned.view.world.spendWarning).toEqual(warning);
+    expect(warned.asked).toHaveBeenCalledWith(OWNED);
+    // No alarm set: never asked, never warned, however much the repository would say.
+    const none = await get({ alarm: null, warning }, OWNED);
+    expect(none.view.world.spendWarning).toBeNull();
+    expect(none.asked).not.toHaveBeenCalled();
+    // Under the alarm today (the repository answers null): nothing to show.
+    expect((await get({ alarm: 200_000, warning: null }, OWNED)).view.world.spendWarning).toBeNull();
+    // A member who may not edit the setup is never asked and sees none.
+    const viewer = await get({ alarm: 200_000, warning }, SHARED);
+    expect(viewer.view.world.spendWarning).toBeNull();
+    expect(viewer.asked).not.toHaveBeenCalled();
+  });
+
+  it("carries the Spend_Alarm and Talkativeness from the routes to the setup, and refuses what is not a number", async () => {
+    const { api, setup } = setupHarness();
+    const director = (payload: Record<string, unknown>) => api.inject({
+      method: "PUT", url: `/api/worlds/${OWNED}/director`, headers: auth,
+      payload: { scenario: "Rounds.", heartbeatMinutes: null, mode: "setup", ...payload },
+    });
+    await director({ spendAlarm: 200_000 });
+    expect(setup.setDirector).toHaveBeenLastCalledWith(OWNED, expect.objectContaining({ spendAlarm: 200_000 }));
+    await director({ spendAlarm: null });
+    expect(setup.setDirector).toHaveBeenLastCalledWith(OWNED, expect.objectContaining({ spendAlarm: null }));
+    await director({});
+    expect(setup.setDirector.mock.lastCall![1]).not.toHaveProperty("spendAlarm");
+    await director({ spendAlarm: "lots" });
+    expect(Number.isNaN(setup.setDirector.mock.lastCall![1].spendAlarm)).toBe(true);
+
+    const mate = { name: "Moulder", identitySummary: "A Roomba.", traits: [] };
+    await api.inject({ method: "POST", url: `/api/worlds/${OWNED}/mates`, headers: auth, payload: { ...mate, talkativeness: 0.6 } });
+    expect(setup.createMate).toHaveBeenLastCalledWith(OWNED, expect.objectContaining({ talkativeness: 0.6 }));
+    await api.inject({ method: "PATCH", url: `/api/worlds/${OWNED}/mates/${"11111111-1111-4111-8111-111111111111"}`, headers: auth, payload: mate });
+    expect(setup.updateMate.mock.lastCall![2]).not.toHaveProperty("talkativeness");
+    await api.inject({ method: "PATCH", url: `/api/worlds/${OWNED}/mates/${"11111111-1111-4111-8111-111111111111"}`, headers: auth, payload: { ...mate, talkativeness: "chatty" } });
+    expect(Number.isNaN(setup.updateMate.mock.lastCall![2].talkativeness)).toBe(true);
     await api.close();
   });
 

@@ -105,6 +105,32 @@ export type WorldFact = Readonly<{ id: string; statement: string; sources: reado
 /** Active World facts a World holds at most. */
 export const WORLD_FACTS_MAX = 40;
 
+/** What a Mate thought about one Perception, as it is saved. */
+export type NewMateThought = Readonly<{
+  environmentId: string;
+  mateId: string;
+  perceptionId: string;
+  perceptionKind: "sensed" | "told" | "result";
+  momentId: string;
+  urge: number;
+  /** The Urge after the Mate's Talkativeness scaled it. */
+  scaledUrge: number;
+  importance: number;
+  reason: string;
+  text: string;
+  cites: readonly string[];
+  /** The line the Thought led to; null when the Mate stayed silent. */
+  channelMessageId: string | null;
+}>;
+
+export type MateThoughtRecord = Readonly<NewMateThought & {
+  id: string;
+  /** The newest Channel message when the Thought was saved. */
+  afterSequence: number;
+  spoke: boolean;
+  createdAt: string;
+}>;
+
 export interface ChannelRepository {
   post(message: NewChannelMessage): Promise<ChannelMessageRecord>;
   recent(environmentId: string, limit?: number): Promise<readonly ChannelMessageRecord[]>;
@@ -118,8 +144,11 @@ export interface ChannelRepository {
   stillKey(environmentId: string, mediaIds: readonly string[]): Promise<string | null>;
   /** The World's running summary, or null before the first one. */
   summary(environmentId: string): Promise<WorldSummary | null>;
-  /** Saves a newer summary; false if a newer one was saved meanwhile. */
-  saveSummary(environmentId: string, summary: WorldSummary): Promise<boolean>;
+  /**
+   * Saves a newer summary, or one that reflects on newer Thoughts (`thoughtsThroughId`: the newest Thought reflected on);
+   * false if neither is newer than what was saved meanwhile.
+   */
+  saveSummary(environmentId: string, summary: WorldSummary & Readonly<{ thoughtsThroughId?: string | null }>): Promise<boolean>;
   /** The World's active facts, oldest first. */
   worldFacts(environmentId: string): Promise<readonly WorldFact[]>;
   /** Adds a fact; with 40 active, retires the oldest with the fewest Sources first. Returns the ids it retired to make room. */
@@ -135,7 +164,35 @@ export interface ChannelRepository {
    * exchange goes on at a time, and returns the newest message that isn't direction.
    */
   holdConversation(environmentId: string): Promise<string | null>;
+  /** Saves a Thought; false when the Mate already has one for that Perception (a retried job). */
+  recordThought(thought: NewMateThought): Promise<boolean>;
+  /** Marks a saved Thought as spoken, with its line; false when it is not there or already marked. */
+  markThoughtSpoke(environmentId: string, mateId: string, perceptionId: string, messageId: string): Promise<boolean>;
+  /** Every Mate's Thought about one Perception, so a retried job knows who already thought and who spoke. */
+  thoughtsAbout(environmentId: string, perceptionId: string): Promise<readonly MateThoughtRecord[]>;
+  /** A Mate's Thoughts saved after a Channel message, oldest first. */
+  thoughtsFor(environmentId: string, mateId: string, sinceSequence: number): Promise<readonly MateThoughtRecord[]>;
+  /** The World's Thoughts no wrap-up has reflected on yet (newer than the summary's `thoughts_through`), oldest first. */
+  unreflectedThoughts(environmentId: string): Promise<readonly MateThoughtRecord[]>;
+  /** The last thing a Mate said in the Channel, or null if it has said nothing. */
+  lastSaidBy(environmentId: string, mateId: string): Promise<string | null>;
+  /**
+   * What a member's message names and where it stands: the Mates it names, and the same member's previous message
+   * in the Channel, or null when it is their first. Null as a whole when the message is not a member's.
+   */
+  memberMessageContext(environmentId: string, messageId: string): Promise<MemberMessageContext | null>;
+  /**
+   * What one device reported after a time (exclusive, or from the start when null) up to a time (inclusive): at most
+   * `limit` of the newest, oldest first.
+   */
+  readingsBetween(environmentId: string, providerId: string, after: string | null, upTo: string, limit?: number): Promise<readonly ChannelObservation[]>;
 }
+
+/** A member's message: the Mates it names, and the same member's previous message. */
+export type MemberMessageContext = Readonly<{
+  addresseeMateIds: readonly string[];
+  previous: Readonly<{ sequence: number; at: string }> | null;
+}>;
 
 type Row = QueryResultRow & Record<string, unknown>;
 
@@ -228,15 +285,18 @@ export class PgChannelRepository implements ChannelRepository {
     return result.rowCount === 1;
   }
 
-  async saveSummary(environmentId: string, summary: WorldSummary): Promise<boolean> {
+  async saveSummary(environmentId: string, summary: WorldSummary & Readonly<{ thoughtsThroughId?: string | null }>): Promise<boolean> {
     this.#assertScope(environmentId);
     const result = await this.client.query(`
-      INSERT INTO app.world_summary (organization_id, environment_id, summary, through_sequence)
-      VALUES ($1, $2, $3, $4)
+      INSERT INTO app.world_summary (organization_id, environment_id, summary, through_sequence, thoughts_through)
+      VALUES ($1, $2, $3, $4, (SELECT created_at FROM app.mate_thought WHERE organization_id = $1 AND environment_id = $2 AND id = $5))
       ON CONFLICT (organization_id, environment_id) DO UPDATE
-        SET summary = EXCLUDED.summary, through_sequence = EXCLUDED.through_sequence, updated_at = now()
+        SET summary = EXCLUDED.summary, through_sequence = GREATEST(app.world_summary.through_sequence, EXCLUDED.through_sequence),
+            thoughts_through = GREATEST(app.world_summary.thoughts_through, EXCLUDED.thoughts_through), updated_at = now()
         WHERE app.world_summary.through_sequence < EXCLUDED.through_sequence
-    `, [this.context.organizationId, environmentId, summary.summary.slice(0, 4_000), summary.throughSequence]);
+          OR (EXCLUDED.thoughts_through IS NOT NULL
+              AND (app.world_summary.thoughts_through IS NULL OR app.world_summary.thoughts_through < EXCLUDED.thoughts_through))
+    `, [this.context.organizationId, environmentId, summary.summary.slice(0, 4_000), summary.throughSequence, summary.thoughtsThroughId ?? null]);
     return result.rowCount === 1;
   }
 
@@ -269,6 +329,110 @@ export class PgChannelRepository implements ChannelRepository {
       ORDER BY sequence DESC LIMIT 1
     `, [this.context.organizationId, environmentId]);
     return result.rows[0] === undefined ? null : String(result.rows[0].id);
+  }
+
+  async recordThought(thought: NewMateThought): Promise<boolean> {
+    this.#assertScope(thought.environmentId);
+    const result = await this.client.query(`
+      INSERT INTO app.mate_thought (
+        organization_id, environment_id, mate_id, perception_id, perception_kind, moment_id, after_sequence,
+        urge, scaled_urge, importance, reason, thought, cited_ids, spoke, channel_message_id
+      ) VALUES (
+        $1, $2, $3, $4, $5, $6,
+        (SELECT coalesce(max(sequence), 0) FROM app.channel_message WHERE organization_id = $1 AND environment_id = $2),
+        $7, $8, $9, $10, $11, $12::text[], $13, $14
+      )
+      ON CONFLICT (mate_id, perception_id) DO NOTHING
+    `, [
+      this.context.organizationId, thought.environmentId, thought.mateId, thought.perceptionId, thought.perceptionKind, thought.momentId,
+      thought.urge, thought.scaledUrge, thought.importance, thought.reason, thought.text, [...thought.cites],
+      thought.channelMessageId !== null, thought.channelMessageId,
+    ]);
+    return result.rowCount === 1;
+  }
+
+  async markThoughtSpoke(environmentId: string, mateId: string, perceptionId: string, messageId: string): Promise<boolean> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query(`
+      UPDATE app.mate_thought SET spoke = true, channel_message_id = $5
+      WHERE organization_id = $1 AND environment_id = $2 AND mate_id = $3 AND perception_id = $4 AND channel_message_id IS NULL
+    `, [this.context.organizationId, environmentId, mateId, perceptionId, messageId]);
+    return result.rowCount === 1;
+  }
+
+  async thoughtsAbout(environmentId: string, perceptionId: string): Promise<readonly MateThoughtRecord[]> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT * FROM app.mate_thought
+      WHERE organization_id = $1 AND environment_id = $2 AND perception_id = $3
+      ORDER BY created_at, id
+    `, [this.context.organizationId, environmentId, perceptionId]);
+    return result.rows.map(toThought);
+  }
+
+  async thoughtsFor(environmentId: string, mateId: string, sinceSequence: number): Promise<readonly MateThoughtRecord[]> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT * FROM app.mate_thought
+      WHERE organization_id = $1 AND environment_id = $2 AND mate_id = $3 AND after_sequence > $4
+      ORDER BY created_at, id
+    `, [this.context.organizationId, environmentId, mateId, sinceSequence]);
+    return result.rows.map(toThought);
+  }
+
+  async unreflectedThoughts(environmentId: string): Promise<readonly MateThoughtRecord[]> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT t.* FROM app.mate_thought AS t
+      LEFT JOIN app.world_summary AS w ON w.organization_id = t.organization_id AND w.environment_id = t.environment_id
+      WHERE t.organization_id = $1 AND t.environment_id = $2 AND (w.thoughts_through IS NULL OR t.created_at > w.thoughts_through)
+      ORDER BY t.created_at, t.id
+    `, [this.context.organizationId, environmentId]);
+    return result.rows.map(toThought);
+  }
+
+  async lastSaidBy(environmentId: string, mateId: string): Promise<string | null> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT body FROM app.channel_message
+      WHERE organization_id = $1 AND environment_id = $2 AND sender_kind = 'mate' AND sender_mate_id = $3
+      ORDER BY sequence DESC LIMIT 1
+    `, [this.context.organizationId, environmentId, mateId]);
+    return result.rows[0] === undefined ? null : String(result.rows[0].body);
+  }
+
+  async memberMessageContext(environmentId: string, messageId: string): Promise<MemberMessageContext | null> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT m.addressee_mate_ids, p.sequence AS previous_sequence, p.created_at AS previous_at
+      FROM app.channel_message AS m
+      LEFT JOIN LATERAL (
+        SELECT q.sequence, q.created_at FROM app.channel_message AS q
+        WHERE q.organization_id = m.organization_id AND q.environment_id = m.environment_id
+          AND q.sender_kind = 'member' AND q.sender_user_id = m.sender_user_id AND q.sequence < m.sequence
+        ORDER BY q.sequence DESC LIMIT 1
+      ) AS p ON true
+      WHERE m.organization_id = $1 AND m.environment_id = $2 AND m.id = $3 AND m.sender_kind = 'member'
+    `, [this.context.organizationId, environmentId, messageId]);
+    const row = result.rows[0];
+    if (row === undefined) return null;
+    return {
+      addresseeMateIds: uuidArray(row.addressee_mate_ids),
+      previous: row.previous_sequence === null ? null : { sequence: Number(row.previous_sequence), at: isoTime(row.previous_at) },
+    };
+  }
+
+  async readingsBetween(environmentId: string, providerId: string, after: string | null, upTo: string, limit = 10): Promise<readonly ChannelObservation[]> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT o.id, o.provider_id, p.display_alias, o.observation_type, o.fact, o.received_at, o.media_ids
+      FROM app.observation AS o
+      JOIN app.provider AS p ON p.id = o.provider_id AND p.organization_id = o.organization_id AND p.environment_id = o.environment_id
+      WHERE o.organization_id = $1 AND o.environment_id = $2 AND o.provider_id = $3
+        AND ($4::timestamptz IS NULL OR o.received_at > $4::timestamptz) AND o.received_at <= $5::timestamptz
+      ORDER BY o.received_at DESC LIMIT $6
+    `, [this.context.organizationId, environmentId, providerId, after, upTo, Math.max(1, Math.min(limit, 50))]);
+    return result.rows.map(toObservation).reverse();
   }
 
   async crew(environmentId: string): Promise<readonly ChannelMate[]> {
@@ -451,6 +615,27 @@ function toMessage(row: Row): ChannelMessageRecord {
     observationIds: uuidArray(row.observation_ids),
     mediaIds: uuidArray(row.media_ids),
     request: isRecord(row.request) ? row.request : null,
+    createdAt: isoTime(row.created_at),
+  };
+}
+
+function toThought(row: Row): MateThoughtRecord {
+  return {
+    id: String(row.id),
+    environmentId: String(row.environment_id),
+    mateId: String(row.mate_id),
+    perceptionId: String(row.perception_id),
+    perceptionKind: row.perception_kind as MateThoughtRecord["perceptionKind"],
+    momentId: String(row.moment_id),
+    afterSequence: Number(row.after_sequence),
+    urge: Number(row.urge),
+    scaledUrge: Number(row.scaled_urge),
+    importance: Number(row.importance),
+    reason: String(row.reason),
+    text: String(row.thought),
+    cites: Array.isArray(row.cited_ids) ? row.cited_ids.map(String) : [],
+    spoke: row.spoke === true,
+    channelMessageId: row.channel_message_id === null ? null : String(row.channel_message_id),
     createdAt: isoTime(row.created_at),
   };
 }

@@ -3,7 +3,29 @@ import type { QueryResultRow } from "pg";
 import type { RepositoryTransactionClient } from "./repositories.js";
 import type { VerifiedPrincipalContext } from "./transaction-runner.js";
 
-export type PendingWorkKind = "observation" | "mate_turn" | "director_turn" | "heartbeat" | "investigation_step" | "diary" | "wrap_up" | "consolidate";
+export type PendingWorkKind = "observation" | "mate_turn" | "director_turn" | "heartbeat" | "investigation_step" | "diary" | "wrap_up" | "consolidate" | "perceive";
+
+/** What a `perceive` job carries: one Perception, who receives it, and where it stands in its Moment. */
+export type PerceivePayload = Readonly<{
+  perception: Readonly<{
+    id: string;
+    kind: "sensed" | "told" | "result";
+    /** Where it came from: a device's name for a reading or a result, or the speaker for a line. */
+    source: string;
+    /** What it says, as the Mates are told it. */
+    summary: string;
+    at: string;
+    /** Who posted a line; "reading" for a reading from a Body. */
+    from: "reading" | "member" | "mate" | "card" | "director";
+  }>;
+  /** The Mates who receive it. */
+  receiverMateIds: readonly string[];
+  momentId: string;
+  /** Mate lines this Moment holds so far. */
+  mateLines: number;
+  /** A Heartbeat's request, when the Perception is one: the Mate may ignore it. */
+  heartbeat?: boolean;
+}>;
 
 export type EnqueueWorkInput = Readonly<{
   environmentId: string;

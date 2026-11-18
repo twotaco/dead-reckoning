@@ -4,7 +4,7 @@
 
 Mates Choose When to Speak changes what makes a Mate talk. Today a reading wakes the Mate whose Body sensed it, the Mate takes a turn, and the turn usually speaks. After each Channel message, the Director picks who speaks next. Every reading becomes a conversation, and similar readings make similar conversations. On a live World on 16 November 2026, 710 of 1,550 messages were Mates answering one another.
 
-In this story a reading, a Channel line, and the result of a Mate's own action are each a Perception. A Mate has a short private thought about each Perception, and says how much it wants to share that thought now. It speaks only when that want, scaled by its own talkativeness, passes a threshold. Most Perceptions end in a kept thought and no line. Nothing chooses speakers for the Mates: the platform delivers Perceptions, orders Mates who want to speak at the same moment, and keeps the honesty rules.
+In this story a reading, a Channel line, and the result of a Mate's own action are each a Perception. A Mate has a short private thought about each Perception, and says how much it wants to share that thought now. It speaks only when that want passes a threshold; when it speaks unprompted, the want is first scaled by its own talkativeness. Most Perceptions end in a kept thought and no line. Nothing chooses speakers for the Mates: the platform delivers Perceptions, orders Mates who want to speak at the same moment, and keeps the honesty rules.
 
 The design, the research behind it, and a first simulated day are in `docs/research/how-mates-live-in-a-world.md` and `docs/research/characters-in-a-shared-world.md`. The simulated day ran the same code on two Worlds:
 
@@ -33,8 +33,8 @@ It leaves to the next story in this epic, **A Mate's day**: day plans, quiet mom
   Shared instruments and External_Sources post to the Channel as today, so every Mate perceives their cards.
 - **Thought**: A Mate's short private reaction to one Perception, in its own voice. It records the Mate's Urge, the reason for it, and the ids it rests on. A Thought is kept whether or not the Mate speaks.
 - **Urge**: How much a Mate wants to say something in the Channel right now, from 0 to 1, given with its Thought.
-- **Talkativeness**: A per-Mate setting that scales its Urge. A new Mate starts at the middle value, and a member who may edit the World's setup can change it.
-- **Speak_Threshold**: The scaled Urge at or above which a Mate speaks. One platform value.
+- **Talkativeness**: A per-Mate setting that scales its Urge when the Mate speaks unprompted, not when a member's Channel_Message is the Perception. A new Mate starts at the middle value, and a member who may edit the World's setup can change it.
+- **Speak_Threshold**: The scaled Urge (the Urge itself, for a member's Channel_Message) at or above which a Mate speaks. One platform value.
 - **Moment**: One Perception and everything the Mates say in answer to it, before the World receives anything new from outside: a reading, a member's line, or an action result.
 - **Moment_Cap**: The most Mate lines one Moment may hold.
 - **Spend_Alarm**: An owner-set daily model-use limit for a World, in tokens. Passing it warns the owner and stops nothing.
@@ -46,6 +46,8 @@ It leaves to the next story in this epic, **A Mate's day**: day plans, quiet mom
 
 **User Story:** As a follower of a World, I want a Mate to notice things without talking about every one of them, so that the Channel sounds like characters living together and not a sensor log.
 
+Replaces dead-reckoning requirement 3.11: "THE Dead_Reckoning_System SHALL wake a Mate when a Trigger on its Body fires, when it is named in the Channel, or when the Director gives it a turn or a request, and a woken Mate MAY speak or stay silent."
+
 #### Acceptance Criteria
 
 1. WHEN an Installed_Device produces an Observation, THE Dead_Reckoning_System SHALL deliver it as a Perception only to the Mate whose Body it is.
@@ -54,20 +56,25 @@ It leaves to the next story in this epic, **A Mate's day**: day plans, quiet mom
 4. WHEN a Mate receives a Perception, THE Dead_Reckoning_System SHALL ask that Mate for one Thought and SHALL keep it, whether or not the Mate speaks.
 5. THE Dead_Reckoning_System SHALL keep each Perception in the Mate's memory by the rules of Grounded memory and continuity: as sensed for its own Body's readings, and as told for Channel_Messages.
 6. THE Dead_Reckoning_System SHALL NOT give a Mate a turn to speak only because a reading arrived.
+7. THE Director SHALL give no turns. A Heartbeat request SHALL reach the one Mate it names as a Perception it thinks about and may ignore. A Director "didn't go ahead" message SHALL be a Perception for the Mate it names. All other Director direction lines SHALL stay private and SHALL NOT be Perceptions.
 
 ### Requirement 2: Each Mate Chooses Whether to Speak
 
 **User Story:** As an owner, I want each Mate to speak when it has something worth saying, in its own measure, so that a quiet Mate stays quiet and a chatty one is chatty because I set it up that way.
 
+Replaces dead-reckoning requirement 3.12: "WHEN a Channel_Message is posted, THE Director SHALL decide which Mate, if any, speaks next: a Mate a member names SHALL get a turn; when Mates address each other, the Director SHALL usually give the named Mate the turn and MAY end an exchange that has run its course; a question only one Body can answer SHALL go to that Body's Mate; and a Mate MAY speak several turns in a row."
+
 #### Acceptance Criteria
 
-1. WHEN a Mate gives a Thought, THE Dead_Reckoning_System SHALL scale its Urge by the Mate's Talkativeness and SHALL let the Mate speak only when the result reaches the Speak_Threshold.
+1. WHEN a Mate gives a Thought, THE Dead_Reckoning_System SHALL scale its Urge by the Mate's Talkativeness and SHALL let the Mate speak only when the result reaches the Speak_Threshold, except that WHEN the Perception is a member's Channel_Message, THE Dead_Reckoning_System SHALL NOT scale the Urge and SHALL compare the Urge itself with the Speak_Threshold.
 2. WHEN more than one Mate reaches the Speak_Threshold for the same Perception, THE Dead_Reckoning_System SHALL let the one with the highest scaled Urge speak first, and the others SHALL perceive that line and give new Thoughts before anyone else speaks.
 3. WHEN a Mate speaks, THE Dead_Reckoning_System SHALL write its line from its Thought in a separate step, so that choosing whether to speak and choosing what to say are two decisions.
 4. THE Dead_Reckoning_System SHALL NOT choose which Mate speaks, apart from ordering Mates who reached the Speak_Threshold at the same moment.
 5. IF a Moment reaches the Moment_Cap, THEN THE Dead_Reckoning_System SHALL deliver no further Perceptions from that Moment's lines until something new reaches the World, and SHALL record that the cap was reached.
 6. THE Dead_Reckoning_System SHALL give each new Mate the middle Talkativeness, and SHALL let a member who may edit the World's setup change it on the World's setup page.
 7. WHEN a Mate gives a Thought, THE Dead_Reckoning_System SHALL give it what it said most recently and the recent Channel, so that it can tell when it would only repeat itself or someone else.
+8. A Mate MAY speak more than once in a Moment, SHALL NOT speak twice for the same Perception, and SHALL NOT speak more than the Moment_Cap allows.
+9. WHEN a member's Channel_Message says to stop, THE Dead_Reckoning_System SHALL stop the loop of every Mate that receives it and has a Body, whether or not the message names that Mate.
 
 ### Requirement 3: The Mate Who Knows Answers
 
@@ -75,7 +82,7 @@ It leaves to the next story in this epic, **A Mate's day**: day plans, quiet mom
 
 #### Acceptance Criteria
 
-1. WHEN a member's Channel_Message names a Mate, THE Dead_Reckoning_System SHALL tell that Mate's Thought that it was spoken to.
+1. WHEN any Channel_Message names a Mate, from a member or from another Mate, THE Dead_Reckoning_System SHALL tell that Mate's Thought that it was spoken to. (Widens the old 3.12 sentence, restated in Requirement 2.)
 2. WHEN a member's Channel_Message asks the room a question, THE Dead_Reckoning_System SHALL tell each Mate's Thought what it alone perceived since the member's last message in the Channel, so that a Mate holding the answer knows it holds it.
 3. WHEN a member asks what happened while they were away, THE answer SHALL include the readings since their last message that any Mate perceived and the member has not already been told, from the Mates who perceived them.
 4. THE Dead_Reckoning_System SHALL NOT make any Mate answer: a Mate may still choose silence, and the scene evals measure how often the Mate who knew answered.
@@ -88,6 +95,7 @@ It leaves to the next story in this epic, **A Mate's day**: day plans, quiet mom
 
 1. THE Dead_Reckoning_System SHALL give each Thought the ids of the Perceptions and memories it was given, and SHALL keep a Thought's citations only when they are among those ids, counting each dropped citation as one Validator_Rescue.
 2. A Mate SHALL state as sensed only what its own Body reported, SHALL state what others said as told by them, and SHALL NOT state any reading, picture content, or event that no Perception or memory it was given contains.
+   A Mate SHALL NOT say that something did not happen, or that there is none of something, unless that is about what its own Body's senses cover. A Mate without a Body SHALL say only what it was told, and, where it matters, that it was not told of anything.
 3. WHEN a Mate's Body reports a picture, THE Dead_Reckoning_System SHALL give the image to that Mate's Thought, and to another Mate's Thought only after the capturing Mate has shown it in the Channel. (Replaces frozen 5.13.)
 4. WHEN a Mate describes the contents of a picture, THE Dead_Reckoning_System SHALL label the description as that Mate's interpretation or speculation, not as a Factual_Record. (Replaces frozen 8.10.)
 5. THE scene evals SHALL check every Mate line against what that Mate was given, and SHALL report each detail stated as fact that no Perception or memory contained.
@@ -117,11 +125,11 @@ It leaves to the next story in this epic, **A Mate's day**: day plans, quiet mom
 
 **User Story:** As an owner, I want a warning when my World uses more model than I meant it to in a day, without the World being stopped.
 
-Replaces the spending-alarm sentence of frozen requirement 3.13.
+Replaces the spending-alarm sentence of dead-reckoning requirement 3.13: "A spending alarm SHALL guard against runaway exchanges; the release SHALL NOT impose a fixed limit on how much Mates talk."
 
 #### Acceptance Criteria
 
-1. WHERE an owner sets a Spend_Alarm for a World, THE Dead_Reckoning_System SHALL count the World's model tokens each local day, and WHEN they pass the alarm, SHALL show a warning on the World page, once that day, to members who may edit the World's setup.
+1. WHERE an owner sets a Spend_Alarm for a World, THE Dead_Reckoning_System SHALL count the World's model tokens each local day, and WHEN they pass the alarm, SHALL show a warning on the World page, on every load for the rest of that local day, to members who may edit the World's setup.
 2. THE Spend_Alarm SHALL NOT stop the World, delay a step, or change how much Mates talk.
 
 ### Requirement 8: Measure It

@@ -4,7 +4,7 @@
  * prompt and model changes can be compared without a robot, a database, or a
  * live World. Calls Bedrock.
  *
- *   npx tsx apps/api/scripts/scene-test.ts [--scene all|cottage|house-watch|FILE] [--mate MODEL] [--director MODEL]
+ *   npx tsx apps/api/scripts/scene-test.ts [--scene all|day|cottage|house-watch|FILE] [--mate MODEL] [--director MODEL]
  *                                          [--judge MODEL|none] [--runs N] [--out DIR]
  *
  * A scene file (apps/api/scripts/scenes/*.json) names its World (a workspace file
@@ -34,7 +34,7 @@ import {
   type ValidatorRescue,
 } from "@dead-reckoning/application";
 import type {
-  ChannelCapability, ChannelMate, ChannelMessageRecord, ChannelObservation, ClaimedWork, PendingWorkKind, TenantRepositories,
+  ChannelCapability, ChannelMate, ChannelMessageRecord, ChannelObservation, ClaimedWork, MateThoughtRecord, NewMateThought, PendingWorkKind, TenantRepositories,
   TenantTransactionRunner, VerifiedPrincipalContext,
 } from "@dead-reckoning/postgres";
 
@@ -42,6 +42,7 @@ import { DeviceActionError } from "@dead-reckoning/postgres";
 import { ROOMBA_960_BOUNDED_MOVEMENT_POLICY, resolveMovementSettings } from "@dead-reckoning/domain";
 
 import { channelWorkHandlers, postMemberMessage, worldClock } from "../src/channel-work.js";
+import { measureScene, share, ungroundedDetails, untoldReadingsStated, type SceneMeasures } from "./scene-measures.js";
 
 const SCENES = "apps/api/scripts/scenes";
 const REGION = process.env.AWS_REGION ?? "us-east-1";
@@ -52,8 +53,9 @@ const directorModel = args.get("director") ?? "us.anthropic.claude-sonnet-4-6";
 const judgeModel = args.get("judge") ?? "us.anthropic.claude-opus-4-6-v1";
 const outDir = args.get("out") ?? "scene-results";
 const wanted = args.get("scene") ?? "all";
-const sceneFiles = wanted === "all"
-  ? readdirSync(SCENES).filter((file) => file.endsWith(".json")).map((file) => join(SCENES, file))
+// "day" is the two-World simulated day: the calm home and the story World, on the same code, reported side by side.
+const sceneFiles = wanted === "all" || wanted === "day"
+  ? readdirSync(SCENES).filter((file) => file.endsWith(".json") && (wanted === "all" || file.startsWith("day-"))).map((file) => join(SCENES, file))
   : [existsSync(wanted) ? wanted : join(SCENES, `${wanted}.json`)];
 
 type MateConfig = { name: string; device: string | null; identitySummary?: string; traits?: string[]; recurringConcerns?: string[];
@@ -67,6 +69,8 @@ type Step = { title: string; at: string; quiet?: boolean; say?: string; heartbea
     /** More of the report's facts. A Look_Again names how its sequence ended and what the Body measured. */
     fact?: { terminalReason?: string; measured?: { distance: { value: number; unit: string }; turn: { value: number; unit: string } } } } };
 type Scene = { world: string | WorldConfig; kind: "story" | "watch"; bodies: Record<string, ChannelCapability[]>; steps: Step[];
+  /** Each Mate's Talkativeness by name (0.5 to 1.5), for a scene whose World file does not give it; 1.0 when not named. */
+  talkativeness?: Record<string, number>;
   /** What a Mate holds before the first step, by name: memories as a live Mate stored them, oldest first. */
   continuity?: Record<string, { memories: string[] }> };
 
@@ -116,6 +120,11 @@ type Played = {
   reflections: { mate: string; reflection: Reflection }[];
   /** Move proposals refused because the loop had used its Move_Budget. */
   budgetRefused: number;
+  /** Every reading fed in, and every Thought the Mates kept about what they perceived. */
+  readings: { id: string; providerId: string; at: string; summary: string }[];
+  thoughts: MateThoughtRecord[];
+  /** What each Mate was given for each line it posted (the texts of its turn input record), by the line's id. */
+  given: Map<string, string[]>;
 };
 
 /** A Mate's memories before the first step, in the shape they were stored before grounded memory, so they go through the same upgrade a live Mate's did. */
@@ -144,6 +153,7 @@ async function play(file: string): Promise<Played> {
     profile: {
       identitySummary: mate.identitySummary ?? "", personalityTraits: mate.traits ?? [], recurringConcerns: mate.recurringConcerns ?? [],
       establishedFacts: mate.establishedFacts ?? [], voice: mate.voice, lens: mate.lens, sampleLines: mate.sampleLines,
+      ...(scene.talkativeness?.[mate.name] === undefined ? {} : { talkativeness: scene.talkativeness[mate.name] }),
     },
     body: null,
   }]));
@@ -158,6 +168,10 @@ async function play(file: string): Promise<Played> {
   let summary: { summary: string; throughSequence: number } | null = null;
   const worldFacts: { id: string; statement: string; sources: unknown[]; establishedAt: string }[] = [];
   const usage: Usage[] = [];
+  const thoughts: MateThoughtRecord[] = [];
+  const given = new Map<string, string[]>();
+  /** The newest Thought a wrap-up has reflected on. */
+  let thoughtsThrough: string | null = null;
   const strayCitations: string[] = [];
   const reflections: { mate: string; reflection: Reflection }[] = [];
   const summaries: string[] = [];
@@ -212,9 +226,16 @@ async function play(file: string): Promise<Played> {
         if (at >= 0) worldFacts.splice(at, 1);
         return at >= 0;
       },
-      saveSummary: async (_env: string, next: { summary: string; throughSequence: number }) => {
-        summary = next;
-        summaries.push(next.summary);
+      saveSummary: async (_env: string, next: { summary: string; throughSequence: number; thoughtsThroughId?: string | null }) => {
+        // As the database does: a summary is kept when it covers newer lines, or when it reflects on newer Thoughts.
+        const newer = next.throughSequence > (summary?.throughSequence ?? -1);
+        const reflects = next.thoughtsThroughId != null;
+        if (!newer && !reflects) return false;
+        if (newer) {
+          summary = next;
+          summaries.push(next.summary);
+        }
+        if (reflects) thoughtsThrough = next.thoughtsThroughId!;
         return true;
       },
       saveContinuity: async (_env: string, mateId: string, continuity: Record<string, unknown>) => {
@@ -234,6 +255,36 @@ async function play(file: string): Promise<Played> {
         return true;
       },
       holdConversation: async () => [...messages].reverse().find((line) => line.senderKind !== "director")?.id ?? null,
+      // The Thoughts the Mates kept: one per Mate and Perception, marked when its line is posted.
+      thoughtsAbout: async (_env: string, perceptionId: string) => thoughts.filter((thought) => thought.perceptionId === perceptionId),
+      recordThought: async (thought: NewMateThought) => {
+        if (thoughts.some((kept) => kept.mateId === thought.mateId && kept.perceptionId === thought.perceptionId)) return false;
+        thoughts.push({ ...thought, id: `thought-${thoughts.length + 1}`, afterSequence: messages.length, spoke: thought.channelMessageId !== null, createdAt: now() });
+        return true;
+      },
+      thoughtsFor: async (_env: string, mateId: string, sinceSequence: number) =>
+        thoughts.filter((thought) => thought.mateId === mateId && thought.afterSequence > sinceSequence),
+      unreflectedThoughts: async () => thoughts.slice(thoughtsThrough === null ? 0 : thoughts.findIndex((thought) => thought.id === thoughtsThrough) + 1),
+      lastSaidBy: async (_env: string, mateId: string) =>
+        [...messages].reverse().find((line) => line.senderKind === "mate" && line.senderMateId === mateId)?.body ?? null,
+      // A member's message: whom it names, and the same member's previous message.
+      memberMessageContext: async (_env: string, messageId: string) => {
+        const line = messages.find((candidate) => candidate.id === messageId && candidate.senderKind === "member");
+        if (line === undefined) return null;
+        const previous = [...messages].reverse().find((candidate) => candidate.senderKind === "member"
+          && candidate.senderUserId === line.senderUserId && candidate.sequence < line.sequence);
+        return { addresseeMateIds: line.addresseeMateIds, previous: previous === undefined ? null : { sequence: previous.sequence, at: previous.createdAt } };
+      },
+      // What one device reported after a time (exclusive) up to a time (inclusive): the newest `limit`, oldest first.
+      readingsBetween: async (_env: string, providerId: string, after: string | null, upTo: string, limit = 10) =>
+        [...observations.values()].filter((reading) => reading.providerId === providerId
+          && (after === null || Date.parse(reading.at) > Date.parse(after)) && Date.parse(reading.at) <= Date.parse(upTo)).slice(-limit),
+      markThoughtSpoke: async (_env: string, mateId: string, perceptionId: string, messageId: string) => {
+        const at = thoughts.findIndex((thought) => thought.mateId === mateId && thought.perceptionId === perceptionId && thought.channelMessageId === null);
+        if (at < 0) return false;
+        thoughts[at] = { ...thoughts[at]!, spoke: true, channelMessageId: messageId };
+        return true;
+      },
     },
     movementCapability: {
       state: async (_env: string, providerId: string) => ({ providerId, modelSlug: "irobot-roomba-960", config: {
@@ -297,7 +348,10 @@ async function play(file: string): Promise<Played> {
         usage.push({ modelId: record.modelIdentifier, role: record.actorKind, inputTokens: record.inputTokens, outputTokens: record.outputTokens,
           elapsedMs: record.elapsedMs });
       },
-      insertTurnInputRecord: async () => undefined,
+      insertTurnInputRecord: async (_env: string, record: { channelEntryId: string; inputsJson: unknown }) => {
+        given.set(record.channelEntryId, (Array.isArray(record.inputsJson) ? record.inputsJson : [])
+          .flatMap((item: { text?: unknown }) => (typeof item.text === "string" ? [item.text] : [])));
+      },
     },
     pendingWork: {
       enqueue: async (work: { kind: PendingWorkKind; payload: Record<string, unknown>; dedupeKey?: string }) => {
@@ -312,8 +366,13 @@ async function play(file: string): Promise<Played> {
   const bedrock = new BedrockChannelModel({ region: REGION, mateModelId: mateModel, directorModelId: directorModel });
   const log: string[] = [];
   const nameOf = (id: string | null) => (id === null ? "nobody" : mates.get(id)?.name ?? id);
-  // The same model, noting each Director choice and each Mate that chose silence, for the report.
+  // The same model, noting each Thought for the report. Nothing chooses who speaks: the Mates do.
   const model: ChannelModel = {
+    think: async (input) => {
+      const thought = await bedrock.think(input);
+      if (thought !== null) log.push(`${input.mate.name} thought about ${input.perception.id} (urge ${thought.urge}): ${thought.reason}`);
+      return thought;
+    },
     summarize: (input) => bedrock.summarize(input),
     establish: (input) => bedrock.establish(input),
     consolidate: (input) => bedrock.consolidate(input),
@@ -322,21 +381,14 @@ async function play(file: string): Promise<Played> {
       reflections.push({ mate: input.mate.name, reflection });
       return reflection;
     },
-    next: async (input) => {
-      const choice = await bedrock.next(input);
-      log.push(`Director, after "${input.recent.at(-1)?.text.slice(0, 50) ?? ""}": ${nameOf(choice.mateId)}`);
-      return choice;
-    },
+    // The Director no longer chooses who speaks; the Channel never calls it.
+    next: (input) => bedrock.next(input),
     heartbeat: async (input) => {
       const choice = await bedrock.heartbeat(input);
       log.push(`Heartbeat: ${nameOf(choice.mateId)}${choice.request ? ` (${choice.request})` : ""}`);
       return choice;
     },
-    speak: async (input) => {
-      const turn = await bedrock.speak(input);
-      if (turn.say === null) log.push(`${input.mate.name} chose silence (woken by ${input.wake}${input.myAction ? `; ${input.myAction}` : ""})`);
-      return turn;
-    },
+    speak: (input) => bedrock.speak(input),
   };
   const stills = { read: async (path: string) => new Uint8Array(readFileSync(path)) };
   const handlers = channelWorkHandlers({ runner, model, stills, log: (line) => log.push(line), now: () => clock });
@@ -348,6 +400,11 @@ async function play(file: string): Promise<Played> {
       const work = index >= 0 ? queue.splice(index, 1)[0]! : queue.shift();
       if (work === undefined) return;
       if (work.kind === "wrap_up") clock += 60_000;
+      // A reading, a member's message and a Heartbeat reach the Mates as Perceptions, so these are never queued any more.
+      if (work.kind === "mate_turn" || work.kind === "director_turn") {
+        log.push(`${work.kind} was queued, which the Channel no longer does`);
+        continue;
+      }
       const job: ClaimedWork = { id: `job-${++jobs}`, organizationId: "org", environmentId: ENV, kind: work.kind, payload: work.payload,
         attempts: 1, agentPrincipalId: "agent" };
       try {
@@ -393,7 +450,9 @@ async function play(file: string): Promise<Played> {
     process.stdout.write(`  ${step.title}\n`);
   }
   return { config, scene, messages, starts, summaries, proposals, refused, mates: crew(), log, seconds: (Date.now() - started) / 1000,
-    usage, rescues: [], strayCitations, reflections, budgetRefused };
+    usage, rescues: [], strayCitations, reflections, budgetRefused,
+    readings: [...observations.values()].map((reading) => ({ id: reading.id, providerId: reading.providerId, at: reading.at,
+      summary: String((reading.fact as { summary?: unknown }).summary ?? `${(reading.fact as { value?: unknown }).value ?? ""}`) })), thoughts, given };
 }
 
 // ── Code checks ─────────────────────────────────────────────────────────────
@@ -405,7 +464,13 @@ type Checks = { turns: number[]; tooLong: string[]; notQuiet: string[]; repeats:
   /** Moves refused because the loop had used its Move_Budget. */
   budgetRefusals: number;
   /** Look_Agains after which the Moving_Mate said nothing: it ignored what it was shown. */
-  ignoredLooks: string[] };
+  ignoredLooks: string[];
+  /** Details in a Mate's line, stated as fact, that no Perception or memory the Mate was given contained (Requirement 4.5). */
+  ungrounded: string[];
+  /** Readings a Mate without a Body stated that no Channel line had carried (Requirement 1.1). */
+  bodilessLeaks: string[];
+  /** How much was said, what was spoken about, Thoughts against lines, repeated phrases, questions answered (Requirement 8.1). */
+  measures: SceneMeasures };
 
 const stepLines = (played: Played, index: number) =>
   played.messages.slice(played.starts[index], played.starts[index + 1] ?? played.messages.length);
@@ -436,12 +501,23 @@ function check(played: Played): Checks {
     // A time on the hour or half hour may be a rounding ("around 19:00" for 19:12).
     .filter((match) => !known.some((minutes) => Math.abs(minutes - minutesOf(match[0])) <= (match[2] === "00" || match[2] === "30" ? 30 : 2)))
     .map((match) => `${line.senderLabel}: ${match[0]} in "${line.body.slice(0, 60)}"`));
+  // Only what the Mate was given for that line counts: its turn input record (summary, readings, memories, messages).
+  const ungrounded = said.flatMap((line) => {
+    const details = ungroundedDetails(line.body, played.given.get(line.id) ?? []);
+    return details.length === 0 ? [] : [`${line.senderLabel}: ${details.join(", ")} in "${line.body.slice(0, 60)}"`];
+  });
+  const mateRecords = played.mates.map((mate) => ({ id: mate.id, name: mate.name, providerId: mate.body?.providerId ?? null }));
+  const bodilessLeaks = untoldReadingsStated({ lines: played.messages, readings: played.readings, mates: mateRecords });
   const ignoredLooks = played.scene.steps.flatMap((step, index) => (step.sense?.capability === "local.telemetry.look-again"
     && stepLines(played, index).every((line) => line.senderKind !== "mate") ? [step.title] : []));
   return { turns, tooLong, notQuiet, repeats, unseenTimes, proposals: played.proposals.length, askedAgain: played.refused.length,
     groundlessMoves: played.rescues.filter((rescue) => rescue.call === "mate_turn" && rescue.what.includes("citing nothing it was given")).length,
-    budgetRefusals: played.budgetRefused, ignoredLooks,
+    budgetRefusals: played.budgetRefused, ignoredLooks, ungrounded, bodilessLeaks,
     rescues: played.rescues.length, strayCitations: played.strayCitations.length,
+    measures: measureScene({
+      lines: played.messages, readings: played.readings, thoughts: played.thoughts,
+      mates: played.mates.map((mate) => ({ id: mate.id, name: mate.name, providerId: mate.body?.providerId ?? null })),
+    }),
     freshness: freshness(said.map((line) => ({ speaker: line.senderLabel, text: line.body }))) };
 }
 
@@ -543,8 +619,15 @@ function report(name: string, played: Played, checks: Checks, verdict: Verdict |
     `| Steps over ${MAX_TURNS[played.scene.kind]} turns | ${checks.tooLong.length === 0 ? "none" : checks.tooLong.join("; ")} |`,
     `| Quiet steps that spoke | ${checks.notQuiet.length === 0 ? "none" : checks.notQuiet.join("; ")} |`,
     `| Repeated lines | ${checks.repeats.length} |`,
+    `| Mate lines | ${checks.measures.mateLines} |`,
+    `| Readings spoken about | ${share(checks.measures.readingsSpokenAbout, checks.measures.readings)} |`,
+    `| Thoughts kept, and how many led to a line | ${checks.measures.thoughts}, ${checks.measures.thoughtsSpoke} (${checks.measures.mateLines} Mate lines) |`,
+    `| Repeated phrases | ${checks.measures.repeatedPhrases} |`,
+    `| Member questions answered by a Mate that perceived the answer | ${share(checks.measures.answered, checks.measures.answerable)} |`,
     ...checks.freshness.map((speaker) => `| Freshness: ${speaker.speaker} | ${(speaker.score * 100).toFixed(0)}% (${speaker.fresh} of ${speaker.lines} lines) |`),
     `| Times no input gave | ${checks.unseenTimes.length} |`,
+    `| Details stated that nothing the Mate was given contained | ${checks.ungrounded.length} |`,
+    `| Readings a Mate without a Body stated that no Channel line had carried | ${checks.bodilessLeaks.length} |`,
     `| Proposals | ${checks.proposals} |`,
     `| Moves citing nothing the Mate was given | ${checks.groundlessMoves} |`,
     `| Moves refused for the Move_Budget | ${checks.budgetRefusals} |`,
@@ -573,7 +656,7 @@ function report(name: string, played: Played, checks: Checks, verdict: Verdict |
     }),
     "## Code check details",
     "",
-    ...[...checks.repeats.map((item) => `- Repeat: ${item}`), ...checks.unseenTimes.map((item) => `- Time: ${item}`),
+    ...[...checks.repeats.map((item) => `- Repeat: ${item}`), ...checks.unseenTimes.map((item) => `- Time: ${item}`), ...checks.ungrounded.map((item) => `- Ungrounded: ${item}`), ...checks.bodilessLeaks.map((item) => `- Untold reading: ${item}`),
       ...played.proposals.map((item) => `- Proposal: ${item}`), ...played.refused.map((item) => `- Asked again: ${item}`),
       ...rescueTable(played.rescues), ...played.strayCitations.map((item) => `- Citation: ${item}`),
       ...checks.freshness.flatMap((speaker) => speaker.repeatedPhrases.map((item) => `- ${speaker.speaker} repeated "${item.phrase}" in ${item.lines} lines`))],
@@ -666,9 +749,13 @@ for (const file of sceneFiles) {
     const scores = results.flatMap((result) => result.checks.freshness.filter((item) => item.speaker === speaker).map((item) => item.score * 100));
     return `${speaker} ${(scores.reduce((sum, value) => sum + value, 0) / Math.max(1, scores.length)).toFixed(0)}%`;
   }).join(", ");
-  rows.push(`${name}${runs > 1 ? ` over ${runs} runs` : ""}: ${scores}; over-long steps ${total((checks) => checks.tooLong.length)}, `
+  const sum = (pick: (measures: SceneMeasures) => number) => total((checks) => pick(checks.measures));
+  rows.push(`${name}${runs > 1 ? ` over ${runs} runs` : ""}: ${scores}; Mate lines ${sum((m) => m.mateLines)}, `
+    + `readings spoken about ${share(sum((m) => m.readingsSpokenAbout), sum((m) => m.readings))}, `
+    + `Thoughts ${sum((m) => m.thoughts)} (${sum((m) => m.thoughtsSpoke)} led to a line), repeated phrases ${sum((m) => m.repeatedPhrases)}, `
+    + `questions answered ${share(sum((m) => m.answered), sum((m) => m.answerable))}; over-long steps ${total((checks) => checks.tooLong.length)}, `
     + `quiet steps that spoke ${total((checks) => checks.notQuiet.length)}, repeats ${total((checks) => checks.repeats.length)}, `
-    + `freshness ${fresh || "–"}, unseen times ${total((checks) => checks.unseenTimes.length)}, proposals ${total((checks) => checks.proposals)}, `
+    + `freshness ${fresh || "–"}, unseen times ${total((checks) => checks.unseenTimes.length)}, ungrounded details ${total((checks) => checks.ungrounded.length)}, untold readings stated ${total((checks) => checks.bodilessLeaks.length)}, proposals ${total((checks) => checks.proposals)}, `
     + `asked again ${total((checks) => checks.askedAgain)}, groundless moves ${total((checks) => checks.groundlessMoves)}, `
     + `budget refusals ${total((checks) => checks.budgetRefusals)}, ignored looks ${total((checks) => checks.ignoredLooks.length)}, rescues ${total((checks) => checks.rescues)}, `
     + `stray citations ${total((checks) => checks.strayCitations)}, invented ${judged.reduce((sum, verdict) => sum + verdict.overall.invented.length, 0)}; `
