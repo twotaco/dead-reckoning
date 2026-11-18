@@ -2,7 +2,7 @@
 
 Add a device and its Mate to an Animates World by asking Kiro. Kiro looks at your World and the device registry, proposes the device, waits while you approve it in Animates, proposes a Mate for it, waits again, and then points you to the device page.
 
-Kiro only proposes. It cannot approve, decline, apply, remove or edit anything. You decide every proposal in the Agent proposals panel on the World page.
+Kiro only proposes. It cannot approve, decline, apply, remove or edit anything. You decide every proposal in the Agent proposals panel, in the Agent access tab of the World page.
 
 **Status:** this package has not yet been run in Kiro.
 

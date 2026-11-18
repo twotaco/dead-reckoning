@@ -15,8 +15,8 @@ Each group ends with `npm run build`, `npm run lint` and `npm test` passing. Run
     - _Requirements: 1.1, 1.2_
 
   - [x] 1.2 Write the skill
-    - Create `skills/add-device-and-mate/SKILL.md` with the six sections in the design, using only the tools in the design and no tool that does not exist.
-    - _Requirements: 1.5, 2.1–2.3, 3.1–3.4, 4.1–4.6, 5.1–5.3, 6.1–6.5, 7.1–7.4_
+    - Create `skills/add-device-and-mate/SKILL.md` with the six sections in the design, including the branch for a Mate for a device already in the World, using only the tools in the design and no tool that does not exist.
+    - _Requirements: 1.5, 2.1–2.3, 3.1–3.4, 4.1–4.6, 5.1–5.3, 6.1–6.6, 7.1–7.4_
 
   - [x] 1.3 Write the steering file and the install page
     - Create `steering/animates-onboarding.md` with the rules in Requirement 8.
@@ -41,7 +41,7 @@ Each group ends with `npm run build`, `npm run lint` and `npm test` passing. Run
 
 - [ ] 3. Live run in Kiro: needs the owner
   - [ ] 3.1 Install the power and run it once
-    - Owner: in the Kiro build recorded in `docs/agent-access/kiro-static-header-smoke.md`, install `powers/animates-onboarding/`, set `ANIMATES_AGENT_TOKEN` from an Agent Connection with the four setup permissions, and ask Kiro to add a device from the registry and a Mate for it. Approve each proposal in the Agent proposals panel.
+    - Owner: in the Kiro build recorded in `docs/agent-access/kiro-static-header-smoke.md`, install `powers/animates-onboarding/`, set `ANIMATES_AGENT_TOKEN` from an Agent Connection with the four setup permissions, and ask Kiro to add a device from the registry and a Mate for it. Approve each proposal in the Agent proposals panel, in the Agent access tab of the World page.
     - Use the endpoint shown in the Agent access tab in Animates, not the default in `mcp.json`, because `animates.world` does not point at the service yet.
     - Record exactly what the device page offers for verifying a new device: a button (and its label), an automatic status, or only Try it.
     - Also try one device whose model is not in the registry, and one connection missing a draft permission.

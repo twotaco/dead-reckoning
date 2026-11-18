@@ -81,10 +81,10 @@ This story excludes:
 #### Acceptance Criteria
 
 1. THE skill SHALL have Kiro call `draft_device_setup` with a model slug from the registry, the alias the Maker chose, and the placement and Gateway only when the Maker or `inspect_world_setup` supplied them.
-2. AFTER a successful draft, THE skill SHALL have Kiro tell the Maker that the proposal is waiting, that it is approved in the Agent proposals panel on the World page in Animates, and that Kiro will carry on when the Maker says it is approved.
+2. AFTER a successful draft, THE skill SHALL have Kiro tell the Maker that the proposal is waiting, that it is approved in the Agent proposals panel, in the Agent access tab of the World page in Animates, and that Kiro will carry on when the Maker says it is approved.
 3. THE skill SHALL NOT have Kiro approve, decline or apply a proposal, and SHALL say that Kiro cannot.
 4. WHEN the Maker says the device was approved, THE skill SHALL have Kiro call `inspect_world_setup` and confirm the device is listed before going on. WHEN it is not listed, Kiro SHALL say so and ask the Maker to check the panel. It SHALL NOT assume.
-5. WHEN a draft is refused, THE skill SHALL have Kiro tell the Maker the reason in plain words. WHERE the problem is mechanical, such as a field over its length limit, Kiro MAY submit one corrected draft that names the open proposal it replaces through `replacesReviewRequestId`, and SHALL tell the Maker what it changed. WHERE the correction would change what the Maker asked for (a different model, alias, placement, Gateway, name or trait), Kiro SHALL ask the Maker instead and SHALL NOT submit a draft until the Maker answers.
+5. WHEN a draft is refused, THE skill SHALL have Kiro tell the Maker the reason in plain words. WHERE the problem is mechanical, such as a field over its length limit, Kiro MAY submit one fresh corrected draft with no `replacesReviewRequestId`, because a refused draft stores nothing and so leaves nothing to replace, and SHALL tell the Maker what it changed. Kiro SHALL use `replacesReviewRequestId` only when the Maker asks to change a proposal that was stored and is still waiting. WHERE the correction would change what the Maker asked for (a different model, alias, placement, Gateway, name or trait), Kiro SHALL ask the Maker instead and SHALL NOT submit a draft until the Maker answers.
 6. WHEN a draft is refused because the connection already has ten open proposals, THE skill SHALL have Kiro tell the Maker to decide the open ones in Animates first, and stop.
 
 ### Requirement 5: Say What to Do When the Model Is Not in the Registry
@@ -108,6 +108,8 @@ This story excludes:
 3. THE skill SHALL tell Kiro that a Mate is tied to the device it was proposed for, that the Maker can rename or detach it later but not remove it, and that Kiro SHALL say this when it asks the Maker to approve.
 4. WHEN the Maker wants a device to stay a plain tool, THE skill SHALL have Kiro skip the Mate and say that the device is a shared tool every Mate in the World can read.
 5. AFTER the Maker says the Mate was approved, THE skill SHALL have Kiro call `inspect_world_setup` and confirm the Mate is listed in that device before going on.
+6. WHEN a Maker asks for a Mate for a device that is already in the World, THE skill SHALL have Kiro call `inspect_world_setup` first, ask which device when several could match, tell the Maker and stop when that device already has a Mate, and otherwise go to the Mate proposal using the identifier read from `inspect_world_setup`.
+
 
 ### Requirement 7: Point to Verifying the Device and Stop
 
