@@ -2,7 +2,7 @@
   "$comment": "One Animates World. Applied to the database by `npm run workspace:apply -- workspaces/yamanakako-cottage.json`. No secrets: addresses and credentials stay in the server-side secret store. Setup is two steps: register each device, then put a Mate in it or leave it as a Shared Tool.",
   "organizationId": "70adca9e-1562-4f58-bc85-d810278f33c1",
   "environmentId": "f6f357b8-490c-437a-83ea-f0fb88a421de",
-  "name": "Yamanakako cottage",
+  "name": "Dead Reckoning",
   "description": "An intermittently occupied cottage near Lake Yamanaka with a sunroom, big windows, a deck, and visiting wildlife. Development starts at home in Tokyo.",
   "experience": "dead_reckoning",
   "timeZone": "Asia/Tokyo",
