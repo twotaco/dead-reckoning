@@ -308,7 +308,11 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             : [];
           for (const [mateId, list] of readings) own.set(mateId, untoldReadings(list, after));
         }
-        return { ...loaded, receivers, movements, lastSaid, member, own };
+        // A picture another Mate showed in the Channel: its line carries the picture and says what it showed.
+        const said = perception.from === "mate" ? loaded.messages.find((message) => message.id === perception.id) : undefined;
+        const shownKey = said !== undefined && said.senderKind === "mate" && said.mediaIds.length > 0 && typeof said.request?.picture === "string"
+          ? await repositories.channel.stillKey(job.environmentId, said.mediaIds) : null;
+        return { ...loaded, receivers, movements, lastSaid, member, own, shownKey };
       });
       // Someone already spoke for this Perception (a retry): no one speaks twice from one Perception.
       if (scene.thoughts.some((thought) => thought.spoke)) return;
@@ -321,7 +325,9 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const thinking = await Promise.all(scene.receivers.filter((mate) => !had.has(mate.id)).map(async (mate) => {
         try {
           const sensed = sensedBy(scene, mate);
-          const image = sensed !== null && scene.stillKey !== null && dependencies.stills ? await dependencies.stills.read(scene.stillKey) : null;
+          // Its own Body's picture, or one another Mate has shown in the Channel; never one that has not been shown.
+          const shown = sensed !== null && scene.stillKey !== null ? scene.stillKey : scene.shownKey;
+          const image = shown !== null && dependencies.stills ? await dependencies.stills.read(shown) : null;
           const recalled = recall(mate.continuity, sceneRecallTurn(now(), scene, mate, sensed));
           const thought = await metered(as, job.environmentId, mate.id, () => model.think(thoughtInput(scene, mate, recalled, perception, image, {
             movement: scene.movements.get(mate.id), lastSaid: scene.lastSaid.get(mate.id) ?? null,
@@ -778,6 +784,8 @@ async function loadScene(repositories: TenantRepositories, environmentId: string
     },
     observation,
     stillKey,
+    /** The raw lines, for what a line carries beyond what the models are told. */
+    messages: recent,
   };
 }
 

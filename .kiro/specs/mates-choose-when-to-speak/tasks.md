@@ -141,7 +141,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - _Requirements: 3.1-3.4_
 
 - [ ] 6. Say only what you were given: pictures and labels
-  - [ ] 6.1 Give a picture to the right Thought
+  - [x] 6.1 Give a picture to the right Thought
     - A Mate's `think` input carries the image from its own Body's still (the `StillReader` in `apps/api/src/channel-work.ts` and the `sensed` block). Another Mate's input carries it only after the capturing Mate has shown it: its message has `mediaIds` and a `picture` request, which `mate_turn` already writes when `showImage` is true.
     - _Requirements: 4.3_
   - [ ] 6.2 Label a description of a picture as interpretation

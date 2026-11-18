@@ -1225,3 +1225,44 @@ describe("a member's line reaches every Mate, and the one who knows can answer",
     for (const [input] of model.think.mock.calls) expect(input).not.toHaveProperty("spokenTo");
   });
 });
+
+describe("a picture reaches only the Thoughts it was shown to", () => {
+  const said = (over: Record<string, unknown> = {}) => ({
+    id: "l3", sequence: 3, senderKind: "mate", senderMateId: "deep-focus", senderLabel: "Deep Focus", body: "There.", addresseeMateIds: [],
+    observationIds: ["obs-motion"], mediaIds: ["media-1"], request: { picture: "A large dark animal by the east rail." },
+    createdAt: "2026-11-07T01:02:00.000Z", ...over,
+  });
+  const told = { id: "l3", kind: "told" as const, source: "Deep Focus", summary: "There.", at: "2026-11-07T01:02:00.000Z", from: "mate" as const };
+  const quiet = async (): Promise<MateThought> => ({ urge: 0, importance: 2, reason: "Quiet.", text: "Noted.", cites: [] });
+  const job = { perception: told, receiverMateIds: ["moulder", "scullery"], momentId: "moment-1", mateLines: 1 };
+
+  it("gives the image to every other Mate's Thought once the capturing Mate has shown it in the Channel", async () => {
+    const { run, model, stills } = harness({ recent: [said()] });
+    model.think.mockImplementation(quiet);
+    await run("perceive", job);
+    expect(stills.read).toHaveBeenCalledWith("org/x/still.jpg");
+    expect(model.think.mock.calls.map((call) => [call[0].mate.name, call[0].perception.image instanceof Uint8Array])).toEqual(
+      expect.arrayContaining([["Moulder", true], ["Scullery", true]]));
+  });
+
+  it("gives no image for a line that shows none, or one with a picture the Mate did not describe", async () => {
+    for (const line of [said({ mediaIds: [] }), said({ request: null }), said({ senderKind: "member", senderMateId: null })]) {
+      const { run, model, stills } = harness({ recent: [line] });
+      model.think.mockImplementation(quiet);
+      await run("perceive", job);
+      expect(stills.read).not.toHaveBeenCalled();
+      for (const [input] of model.think.mock.calls) expect(input.perception).not.toHaveProperty("image");
+    }
+  });
+
+  it("gives its own Body's picture to its own Thought, and gives no one else's Thought that reading's picture", async () => {
+    const { run, model } = harness();
+    model.think.mockImplementation(quiet);
+    const reading = { id: "obs-motion", kind: "sensed" as const, source: "Deck cam", summary: "Motion on the east rail.", at: told.at, from: "reading" as const };
+    await run("perceive", { ...job, perception: reading, receiverMateIds: ["deep-focus"] });
+    expect(model.think.mock.calls[0]![0].perception.image).toBeInstanceOf(Uint8Array);
+    // Another Mate that is handed the same reading is not the Body that took it, so it gets no picture.
+    await run("perceive", { ...job, perception: { ...reading, id: "obs-motion" }, receiverMateIds: ["moulder"] });
+    expect(model.think.mock.calls[1]![0].perception).not.toHaveProperty("image");
+  });
+});
