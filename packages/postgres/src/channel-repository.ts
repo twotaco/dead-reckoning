@@ -163,6 +163,8 @@ export interface ChannelRepository {
   holdConversation(environmentId: string): Promise<string | null>;
   /** Saves a Thought; false when the Mate already has one for that Perception (a retried job). */
   recordThought(thought: NewMateThought): Promise<boolean>;
+  /** Marks a saved Thought as spoken, with its line; false when it is not there or already marked. */
+  markThoughtSpoke(environmentId: string, mateId: string, perceptionId: string, messageId: string): Promise<boolean>;
   /** A Mate's Thoughts saved after a Channel message, oldest first. */
   thoughtsFor(environmentId: string, mateId: string, sinceSequence: number): Promise<readonly MateThoughtRecord[]>;
   /** The World's Thoughts saved after one Channel message and up to another (inclusive), oldest first. */
@@ -322,6 +324,15 @@ export class PgChannelRepository implements ChannelRepository {
       thought.urge, thought.scaledUrge, thought.importance, thought.reason, thought.text, [...thought.cites],
       thought.channelMessageId !== null, thought.channelMessageId,
     ]);
+    return result.rowCount === 1;
+  }
+
+  async markThoughtSpoke(environmentId: string, mateId: string, perceptionId: string, messageId: string): Promise<boolean> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query(`
+      UPDATE app.mate_thought SET spoke = true, channel_message_id = $5
+      WHERE organization_id = $1 AND environment_id = $2 AND mate_id = $3 AND perception_id = $4 AND channel_message_id IS NULL
+    `, [this.context.organizationId, environmentId, mateId, perceptionId, messageId]);
     return result.rowCount === 1;
   }
 

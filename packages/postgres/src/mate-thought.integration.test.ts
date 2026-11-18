@@ -138,6 +138,64 @@ describeDatabase("PostgreSQL Mate Thoughts and the Spend_Alarm", () => {
       .toMatch(/permission denied/u);
   });
 
+  it("marks a Thought as spoken once, and only that", async () => {
+    const line = await runner.run(agent(), (repositories) => repositories.channel.post({
+      environmentId: seed.environment, senderKind: "mate", senderMateId: seed.moulder, senderLabel: "Moulder", body: "Thought test mark",
+    }));
+    const saved = thought();
+    const silent = thought();
+    await runner.run(agent(), (repositories) => repositories.channel.recordThought(saved));
+    await runner.run(agent(), (repositories) => repositories.channel.recordThought(silent));
+    expect(await runner.run(agent(), (r) => r.channel.markThoughtSpoke(seed.environment, seed.moulder, saved.perceptionId, line.id))).toBe(true);
+    // A second call changes nothing.
+    expect(await runner.run(agent(), (r) => r.channel.markThoughtSpoke(seed.environment, seed.moulder, saved.perceptionId, line.id))).toBe(false);
+    const read = await runner.run(agent(), (r) => r.channel.thoughtsFor(seed.environment, seed.moulder, -1));
+    expect(read.find((row) => row.perceptionId === saved.perceptionId)).toMatchObject({ spoke: true, channelMessageId: line.id });
+    // A Thought nobody marked stays unspoken.
+    expect(read.find((row) => row.perceptionId === silent.perceptionId)).toMatchObject({ spoke: false, channelMessageId: null });
+
+    // Other changes and a change of a marked line are refused by the database.
+    const where = "WHERE environment_id = $1 AND perception_id = $2";
+    expect(await attempt(`UPDATE app.mate_thought SET thought = 'Changed.' ${where}`, [seed.environment, silent.perceptionId])).toMatch(/permission denied/u);
+    expect(await attempt(`UPDATE app.mate_thought SET spoke = true ${where}`, [seed.environment, silent.perceptionId])).toMatch(/marked as spoken/u);
+    expect(await attempt(`UPDATE app.mate_thought SET spoke = false, channel_message_id = NULL ${where}`, [seed.environment, saved.perceptionId]))
+      .toMatch(/marked as spoken/u);
+    expect(await attempt(`UPDATE app.mate_thought SET channel_message_id = $3 ${where}`, [seed.environment, saved.perceptionId, line.id]))
+      .toMatch(/marked as spoken/u);
+    expect(await attempt(`UPDATE app.mate_thought SET spoke = true, channel_message_id = $3 ${where}`, [seed.environment, silent.perceptionId, line.id]))
+      .toBe("");
+  });
+
+  it("does not let another World, organization or principal mark a Thought", async () => {
+    const line = await runner.run(agent(), (repositories) => repositories.channel.post({
+      environmentId: seed.environment, senderKind: "mate", senderMateId: seed.moulder, senderLabel: "Moulder", body: "Thought test isolation",
+    }));
+    const saved = thought();
+    await runner.run(agent(), (repositories) => repositories.channel.recordThought(saved));
+    const mark = "UPDATE app.mate_thought SET spoke = true, channel_message_id = $3 WHERE environment_id = $1 AND perception_id = $2 RETURNING id";
+    const tryMark = async (context: VerifiedPrincipalContext): Promise<number> => {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await establishContext(client, context);
+        return (await client.query(mark, [seed.environment, saved.perceptionId, line.id])).rowCount ?? 0;
+      } catch {
+        return 0;
+      } finally {
+        await client.query("ROLLBACK");
+        client.release();
+      }
+    };
+    // A session scoped to another World, another organization, another operation or a person marks nothing.
+    expect(await tryMark(agent("character_write", [otherWorld]))).toBe(0);
+    expect(await tryMark({ ...agent(), organizationId: "20000000-0000-4000-8000-000000000002" })).toBe(0);
+    expect(await tryMark(agent("channel_speak"))).toBe(0);
+    expect(await tryMark({ ...agent(), principalId: seed.owner, principalType: "interactive_user", organizationRole: "administrator" })).toBe(0);
+    await expect(runner.run(agent(), (r) => r.channel.markThoughtSpoke(otherWorld, seed.moulder, saved.perceptionId, line.id))).rejects.toThrow();
+    // The agent in its own World can.
+    expect(await tryMark(agent())).toBe(1);
+  });
+
   it("refuses a second Thought for the same Mate and Perception", async () => {
     const first = thought();
     expect(await runner.run(agent(), (repositories) => repositories.channel.recordThought(first))).toBe(true);
