@@ -15,7 +15,7 @@ Checked on 18 November 2026 against the owner's own Tuya cloud project, read-onl
 
 ## Signing in
 
-`GET /v1.0/token?grant_type=1` with Tuya's HMAC-SHA256 request signature (headers `client_id`, `sign`, `t`, `nonce`, `sign_method`) returned an access token. Business requests add the `access_token` header and include the token in the signed string. Standard library only: `hmac`, `hashlib`, `urllib`.
+`GET /v1.0/token?grant_type=1` with Tuya's HMAC-SHA256 request signature (headers `client_id`, `sign`, `t`, `nonce`, `sign_method`) returned an access token. Business requests add the `access_token` header and include the token in the signed string. Query parameters must appear in the signed path sorted by name, or Tuya answers `1004 sign invalid`. Standard library only: `hmac`, `hashlib`, `urllib`.
 
 ## Listing devices
 
@@ -42,3 +42,37 @@ Tuya describes the same device in two vocabularies, with different codes:
 Reading at the time: 25.6 °C, 65 %, battery high. The only command this model accepts is `temp_unit_convert`. It has no actions.
 
 **For the design:** choose one vocabulary for registry entries and use it everywhere. The standard instruction set is the one Tuya documents per category and publishes for commands (`POST /v1.0/iot-03/devices/{id}/commands`); the thing model codes are the device's own data points. Values arrive as integers with a `scale`, so a reading is `value / 10^scale` in the stated unit.
+
+## The second device: Wi-Fi door lock
+
+Paired with the Smart Life app on 18 November 2026 and read the same way.
+
+| Item | Value |
+|---|---|
+| Name in Smart Life | WIFI Smart Lock |
+| Tuya category | `jtmspro` (Wi-Fi door lock) |
+| Model | B509 |
+| Connection | Wi-Fi, so it reaches Tuya's cloud with no hub |
+
+**It does not report whether the door is locked.** No status code gives the bolt's state. The registry's existing `tuya.reading.lock-state` capability describes something this model cannot tell us, so its registry entry must not offer it.
+
+What it does report (the same codes in both vocabularies):
+
+| Code | Meaning | Type |
+|---|---|---|
+| `unlock_fingerprint`, `unlock_password`, `unlock_temporary`, `unlock_card`, `unlock_app` | An unlock happened, by that method; the value is the number of the household member's fingerprint, code or card | Integer |
+| `alarm_lock` | An alarm: `wrong_finger`, `wrong_password`, `wrong_card`, `wrong_face`, `tongue_bad`, `too_hot`, `unclosed_time`, `tongue_not_out`, `pry`, `key_in`, `low_battery`, `power_off`, `shock`, `defense` | Enum |
+| `doorbell` | The doorbell button was pressed | Boolean |
+| `hijack` | Unlocked under duress, with a duress fingerprint or code | Boolean |
+| `unlock_request` | Someone at the door asked for a remote unlock; the value is the seconds left to answer | Integer, 0 to 90 |
+| `battery_state` | `high`, `medium`, `low`, `poweroff` | Enum |
+| `residual_electricity` | Battery percentage. It read 0 while `battery_state` read high, so it is not trusted. | Integer |
+
+Commands:
+
+- **Remote unlock without a password is supported and switched on.** `GET /v1.0/devices/{id}/door-lock/remote-unlocks` returned `remoteUnlockWithoutPwd`, open. Unlocking goes through Tuya's door-lock API (a ticket, then the unlock request), not through a plain status command. The functions `remote_no_pd_setkey` and `remote_no_dp_key` are that mechanism's raw data points.
+- There is no remote lock command.
+
+**Events, not states.** Most of these codes are moments: an unlock, an alarm, a doorbell press. The current status only holds the last value, so reading it on a schedule misses events between reads. `GET /v2.0/cloud/thing/{id}/report-logs` (with `codes`, `start_time`, `end_time`, `size`) returned each event with its time, so a gateway can read everything since its last read. Tuya's Device Status Notification service can push them instead.
+
+**Household data.** The member numbers and alarm history describe who comes and goes. They belong to the World and must not reach the registry or another World.
