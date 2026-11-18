@@ -212,7 +212,7 @@ describe("the movement routes", () => {
     } } as unknown as TenantTransactionRunner;
     const users = new UserWorldsService(
       { verify: async (token) => { if (token !== "good-token") throw new Error("bad"); return { subject: "s" }; } },
-      { listWorlds: async () => [{ userId: USER, organizationId: ORG, environmentId: ENV, name: "Garage", description: null, experience: null, role, personal: true }],
+      { listWorlds: async () => [{ userId: USER, organizationId: ORG, environmentId: ENV, slug: "garage", name: "Garage", description: null, experience: null, role, personal: true }],
         createWorld: async () => ({ environmentId: ENV }), proposeModel: async () => ({ id: "m" }) },
       runner,
     );

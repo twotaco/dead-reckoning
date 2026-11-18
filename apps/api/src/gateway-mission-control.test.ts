@@ -21,7 +21,7 @@ const way = { via: "wifi", reachedBy: ["gateway"], protocol: "rtsp-onvif", summa
 
 function snapshotWith(gateway: NonNullable<WorkspaceSnapshot["devices"][number]["gateway"]> | null, version = 1): WorkspaceSnapshot {
   return {
-    environment: { id: OWNED, name: "Cottage", description: null, experience: null, timeZone: "UTC", theme: null, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null },
+    environment: { id: OWNED, slug: "cottage", name: "Cottage", description: null, experience: null, timeZone: "UTC", theme: null, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null },
     channel: [], mates: [], timeline: [], deviceReports: [], capabilities: [],
     devices: [{
       providerId: "cam", alias: "Deck cam", placement: null, status: "active", paused: false, modelId: "model-cam", partModelIds: [],
@@ -64,7 +64,7 @@ describe("a device behind a Gateway in the World view", () => {
 describe("the owner's list of Gateways and a proposal through one", () => {
   const verifier: SessionVerifier = { verify: async () => ({ subject: "auth-user-1" }) };
   const member = (environmentId: string, role: MemberWorld["role"]): MemberWorld =>
-    ({ userId: USER, organizationId: ORG, environmentId, name: "Cottage", description: null, experience: null, role, personal: true });
+    ({ userId: USER, organizationId: ORG, environmentId, slug: "cottage", name: "Cottage", description: null, experience: null, role, personal: true });
   const auth = { authorization: "Bearer good" };
 
   function harness() {

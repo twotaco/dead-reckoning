@@ -18,6 +18,9 @@ export type CapabilityStatus = "available" | "unverified" | "unavailable" | "not
 type Kind = "sense" | "action";
 
 export type WorldView = Readonly<{
+  /** The World's id and its fixed address name (/worlds/<slug>). */
+  worldId: string;
+  worldSlug: string;
   platform: Readonly<{ name: string; tagline: string }>;
   /** The world's skin, or null for the default look. */
   theme: ThemeView | null;
@@ -427,6 +430,8 @@ export function projectWorld(
 
   const experience = snapshot.environment.experience;
   return {
+    worldId: snapshot.environment.id,
+    worldSlug: snapshot.environment.slug,
     theme: themeView(parseWorldTheme(snapshot.environment.theme), imagePath),
     platform: {
       name: "Animates",

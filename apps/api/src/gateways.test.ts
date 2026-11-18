@@ -206,7 +206,7 @@ describe("the gateway routes", () => {
 describe("the owner's gateway routes", () => {
   const verifier: SessionVerifier = { verify: async () => ({ subject: "auth-user-1" }) };
   const member = (environmentId: string, role: MemberWorld["role"]): MemberWorld =>
-    ({ userId: USER, organizationId: ORG, environmentId, name: "Cottage", description: null, experience: null, role, personal: true });
+    ({ userId: USER, organizationId: ORG, environmentId, slug: "cottage", name: "Cottage", description: null, experience: null, role, personal: true });
 
   function owner() {
     const contexts: VerifiedPrincipalContext[] = [];

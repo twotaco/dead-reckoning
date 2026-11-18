@@ -8,7 +8,7 @@ Work goes from the database, to the API, to the routes, to the page. The whole s
 
 ## Tasks
 
-- [ ] 1. Database: a fixed slug for every World
+- [x] 1. Database: a fixed slug for every World
   - [x] 1.1 Write the migration
     - Add `packages/postgres/migrations/1762100000049_world_slug.sql` (the next free number on main is 046, but the open Channel pull request holds 046 to 048, so this takes 049). Do not edit any existing migration.
     - Add `app.reserved_world_slug(text)` and `app.make_world_slug(text)` as the Design describes (reserved list, hyphen rules, 36-character base, `world` fallback, first free `-2`, `-3`...).
@@ -29,28 +29,28 @@ Work goes from the database, to the API, to the routes, to the page. The whole s
     - Existing tenant-isolation and transaction-runner tests pass unchanged.
     - _Requirements: 4.1, 4.2, 4.3, 4.4, 4.6, 4.7, 4.8, 4.9, 4.10_
 
-  - [ ] 1.4 Run the checks
+  - [x] 1.4 Run the checks
     - Run `npm run build`, `npm run lint` and `npm test` as the Overview says. Group 1 is done when all three pass; the tests that prove it are those in 1.3. Say whether the migration was also verified on a freshly recreated test database, or that it could not be.
 
-- [ ] 2. API: carry the slug
-  - [ ] 2.1 Read the slug and add the response fields
+- [x] 2. API: carry the slug
+  - [x] 2.1 Read the slug and add the response fields
     - In `packages/postgres/src/world-repository.ts`, select `slug` in `loadWorkspace` and add `slug` to `WorkspaceSnapshot.environment`.
     - In `apps/api/src/animates-world.ts`, add `worldId` and `worldSlug` to `WorldView` and set them in `projectWorld`.
     - _Requirements: 5.1, 5.3, 5.5_
 
-  - [ ] 2.2 Carry the slug through the maker's list and creation
+  - [x] 2.2 Carry the slug through the maker's list and creation
     - In `apps/api/src/user-worlds.ts`, add `slug` to `MemberWorld` and read it in `PgWorldDirectory.listWorlds`. Add an optional `slug` to `WorldDirectory.createWorld`, `PgWorldDirectory.createWorld` (call the four-argument function) and `UserWorldsService.createWorld`; trim it and pass `null` when empty. Make a `22023` message an `invalid_input` error with that message, as other definer errors already are.
     - In `apps/api/src/app.ts`, read an optional `slug` string from the `POST /api/worlds` body. Add no route.
     - _Requirements: 4.4, 5.2, 5.4_
 
-  - [ ] 2.3 Test the API
+  - [x] 2.3 Test the API
     - In `animates-world.test.ts`, assert that `projectWorld` and the public `GET /api/world` response carry `worldId` and `worldSlug` of the snapshot's environment and no other new key.
     - In `user-worlds.test.ts`, assert that `listWorlds` returns `slug`, that `createWorld` passes a typed slug, passes `null` for an empty one, and that a `22023` message becomes `invalid_input`.
     - Add a database-backed test in `packages/postgres/src` or `apps/api/src` that `GET /api/me/worlds` shows `slug` only for the caller's Worlds, and that `GET /api/worlds/:id` still refuses a non-Member.
     - Update the hand-built `MemberWorld`, `WorkspaceSnapshot` and `WorldView` fixtures in existing tests only by adding the new field, and list each in the pull request.
     - _Requirements: 4.4, 5.1, 5.2, 5.3, 5.4, 5.5_
 
-  - [ ] 2.4 Run the checks
+  - [x] 2.4 Run the checks
     - Run `npm run build`, `npm run lint` and `npm test` as the Overview says. Group 2 is done when all three pass; the tests that prove it are those in 2.3.
 
 - [ ] 3. Route every World to `/worlds/<slug>`
