@@ -15,6 +15,7 @@ import type {
 import { describe, expect, it, vi } from "vitest";
 
 import { channelWorkHandlers } from "./channel-work.js";
+import { citedObservations } from "./perceptions.js";
 
 const ENV = "f6f357b8-490c-437a-83ea-f0fb88a421de";
 const as = (operation: string) => ({
@@ -1223,6 +1224,51 @@ describe("a member's line reaches every Mate, and the one who knows can answer",
     await run("perceive", { ...job(), receiverMateIds: ["moulder"], perception: { id: "obs-damp", kind: "sensed", source: "Roomba", summary: "Docked.", at: owner.at, from: "reading" } });
     expect(model.think.mock.calls.map((call) => call[0])).toHaveLength(2);
     for (const [input] of model.think.mock.calls) expect(input).not.toHaveProperty("spokenTo");
+  });
+});
+
+describe("a line cites only the Observations its Mate was given", () => {
+  const owner = { id: "l2", kind: "told" as const, source: "Owner", summary: "What did I miss?", at: "2026-11-07T01:01:00.000Z", from: "member" as const };
+  const seen = (id: string, at: string): ChannelObservation => ({
+    id, providerId: "p-cam", providerAlias: "Deck cam", observationType: "reading", fact: { summary: `Deck cam saw ${id}.` }, at, mediaIds: [],
+  });
+  const speaks = (cites: string[]) => async (input: ThoughtInput): Promise<MateThought> => ({
+    urge: input.mate.name === "Deep Focus" ? 0.9 : 0, importance: 3, reason: "It knows.", text: "I saw it.", cites,
+  });
+  const job = { perception: owner, receiverMateIds: ["moulder", "deep-focus", "scullery"], momentId: "moment-1", mateLines: 0 };
+
+  it("gives the speaker the readings its Body reported, and cites those its Thought rests on, dropping every other id", async () => {
+    const { run, model, posted } = harness({
+      readings: [seen("r-1", "2026-11-07T00:50:00.000Z"), seen("r-2", "2026-11-07T00:51:00.000Z")],
+      memberContext: { addresseeMateIds: [], previous: { sequence: 1, at: "2026-11-07T00:40:00.000Z" } },
+    });
+    // Its Thought cites a reading it was given, a line, a reading of another Body, and an id nobody gave it.
+    model.think.mockImplementation(speaks(["r-1", "l2", "obs-damp", "made-up"]));
+    await run("perceive", job);
+    expect(model.speak.mock.calls[0]![0].unreported!.map((reading) => reading.id)).toEqual(["r-1", "r-2"]);
+    expect(posted[0]).toMatchObject({ senderMateId: "deep-focus", observationIds: ["r-1"] });
+  });
+
+  it("cites the reading it just sensed, plus only what its Thought rests on among what it was given", async () => {
+    const { run, model, posted } = harness();
+    model.think.mockImplementation(speaks(["obs-damp", "made-up"]));
+    await run("perceive", { ...job, receiverMateIds: ["deep-focus"], perception: { id: "obs-motion", kind: "sensed" as const, source: "Deck cam", summary: "Motion.", at: owner.at, from: "reading" as const } });
+    expect(posted[0]).toMatchObject({ observationIds: ["obs-motion"] });
+  });
+
+  it("cites nothing when it was given nothing to cite", async () => {
+    const { run, model, posted } = harness({ memberContext: { addresseeMateIds: [], previous: null } });
+    model.think.mockImplementation(speaks(["l2"]));
+    await run("perceive", job);
+    expect(posted[0]).toMatchObject({ observationIds: [] });
+    expect(model.speak.mock.calls[0]![0]).not.toHaveProperty("unreported");
+  });
+
+  it("keeps a citation only among the Observation ids it was given", () => {
+    const given = ["r-1", "r-2"];
+    expect(citedObservations(null, ["r-2", "x", "l2"], given)).toEqual(["r-2"]);
+    expect(citedObservations("obs-1", ["obs-1", "r-1", "x"], given)).toEqual(["obs-1", "r-1"]);
+    expect(citedObservations(null, [], given)).toEqual([]);
   });
 });
 

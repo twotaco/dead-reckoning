@@ -56,7 +56,7 @@ import { DeviceActionError, MovementCapabilityError, readTalkativeness } from "@
 
 import { movementPolicyFor } from "./movement-capability.js";
 import { LOOK_AGAIN, askPointer, asksToStop, groundLabels, movementFor } from "./movement-loop-view.js";
-import { deliver, deliverMessage, receiversOf, untoldReadings } from "./perceptions.js";
+import { citedObservations, deliver, deliverMessage, receiversOf, untoldReadings } from "./perceptions.js";
 import type { WorkHandler } from "./worker.js";
 
 /** The latest lines everyone sees word for word, after the World's running summary. */
@@ -185,6 +185,8 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       sensed: ChannelObservation | null; recalled: RecallSet; spoke: ModelCallUsage | undefined;
       /** The Moment the line belongs to, with its Mate lines so far (this one included), so a refusal note stays inside its cap. */
       moment?: Readonly<{ momentId: string; mateLines: number }>;
+      /** The Observations the line cites; the sensed reading alone when not given. */
+      observationIds?: readonly string[];
       /** Recorded with the line, such as the Moment's cap. */
       record?: Readonly<Record<string, unknown>>;
       afterPost: (repositories: TenantRepositories, message: ChannelMessageRecord) => Promise<void>;
@@ -201,7 +203,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         addresseeMateIds: turn.addressMateIds,
         wakeReason: wake,
         body: turn.say!,
-        observationIds: sensed === null ? [] : [sensed.id],
+        observationIds: input.observationIds ?? (sensed === null ? [] : [sensed.id]),
         mediaIds: turn.showImage && sensed !== null ? sensed.mediaIds.slice(0, 1) : [],
         // What the Mate says the picture shows, for the other Mates and the Director; people see the picture itself.
         // It is that Mate's interpretation, stored and passed on as one, never as a record of what the picture holds.
@@ -334,9 +336,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           const thought = await metered(as, job.environmentId, mate.id, () => model.think(thoughtInput(scene, mate, recalled, perception, image, {
             movement: scene.movements.get(mate.id), lastSaid: scene.lastSaid.get(mate.id) ?? null,
             spokenTo: scene.member?.addresseeMateIds.includes(mate.id) === true,
-            unreported: (scene.own.get(mate.id) ?? []).map((reading) => ({
-              id: reading.id, source: reading.providerAlias, at: scene.clock(reading.at), summary: observationSummary(reading),
-            })),
+            unreported: ownReadings(scene, mate),
           })));
           return { mate, thought, failed: false };
         } catch (error) {
@@ -376,9 +376,11 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const wake = wakeFor(perception, heartbeat === true);
       const speaking: ModelCallUsage[] = [];
       let turn: MateTurn;
+      // The readings of its own Body it was given beyond what it just sensed: a line may cite these and nothing else.
+      const unreported = ownReadings(scene, mate);
       try {
         turn = await metered(as, job.environmentId, mate.id, () => model.speak(speakInput(scene, mate, recalled, scene.movements.get(mate.id), sensed, image, {
-          wake, thought: { urge: thought.urge, importance: thought.importance as MateThought["importance"], reason: thought.reason, text: thought.text, cites: thought.cites },
+          unreported, wake, thought: { urge: thought.urge, importance: thought.importance as MateThought["importance"], reason: thought.reason, text: thought.text, cites: thought.cites },
           ...(heartbeat === true ? { request: perception.summary } : {}),
         })), speaking);
       } catch (error) {
@@ -395,6 +397,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const capped = mateLines + 1 >= MOMENT_CAP;
       await postTurn(job, as, {
         scene, mate, turn, wake, askedIn: perception.from === "member" ? perception.id : null, sensed, recalled, spoke: speaking.at(-1),
+        observationIds: citedObservations(sensed?.id ?? null, thought.cites, unreported.map((reading) => reading.id)),
         moment: { momentId, mateLines: mateLines + 1 },
         ...(capped ? { record: { momentCapped: true } } : {}),
         afterPost: async (repositories, message) => {
@@ -830,7 +833,7 @@ function mateSide(scene: Scene, mate: ChannelMate, recalled: RecallSet, movement
 function speakInput(
   scene: Scene, mate: ChannelMate, recalled: RecallSet, movement: Awaited<ReturnType<typeof movementFor>>,
   sensed: ChannelObservation | null, image: Uint8Array | null,
-  more: Readonly<{ wake: MateTurnInput["wake"]; request?: string; addressedBy?: string; thought?: MateThought }>,
+  more: Readonly<{ wake: MateTurnInput["wake"]; request?: string; addressedBy?: string; thought?: MateThought; unreported?: readonly OwnReading[] }>,
 ): MateTurnInput {
   return {
     world: scene.world,
@@ -848,6 +851,7 @@ function speakInput(
     ...(more.request ? { request: more.request } : {}),
     ...(more.addressedBy ? { addressedBy: more.addressedBy } : {}),
     ...(more.thought === undefined ? {} : { thought: more.thought }),
+    ...(more.unreported === undefined || more.unreported.length === 0 ? {} : { unreported: more.unreported }),
     ...(sensed === null ? {} : {
       sensed: {
         id: sensed.id, source: sensed.providerAlias, at: scene.clock(sensed.at), summary: observationSummary(sensed),
@@ -855,6 +859,13 @@ function speakInput(
       },
     }),
   };
+}
+
+/** The readings only this Mate's own Body reported since the member's previous line that the member has not been told. */
+function ownReadings(scene: Readonly<{ own: ReadonlyMap<string, readonly ChannelObservation[]>; clock: (iso: string) => string }>, mate: ChannelMate): OwnReading[] {
+  return (scene.own.get(mate.id) ?? []).map((reading) => ({
+    id: reading.id, source: reading.providerAlias, at: scene.clock(reading.at), summary: observationSummary(reading),
+  }));
 }
 
 /** What a Mate is given to think about one Perception. */

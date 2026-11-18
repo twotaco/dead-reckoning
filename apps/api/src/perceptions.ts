@@ -80,3 +80,12 @@ export function untoldReadings<T extends Readonly<{ id: string }>>(
   const told = new Set(linesAfter.flatMap((line) => line.observationIds ?? []));
   return readings.filter((reading) => !told.has(reading.id));
 }
+
+/**
+ * The Observation ids a Mate's line may cite: the reading it sensed, and what its Thought cites among the Observation ids it
+ * was given. A citation of anything else (a line, a memory, an id it was never given) is dropped.
+ */
+export function citedObservations(sensedId: string | null, thoughtCites: readonly string[], given: readonly string[]): string[] {
+  const allowed = new Set([...(sensedId === null ? [] : [sensedId]), ...given]);
+  return [...new Set([...(sensedId === null ? [] : [sensedId]), ...thoughtCites.filter((id) => allowed.has(id))])];
+}

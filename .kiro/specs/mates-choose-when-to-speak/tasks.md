@@ -147,7 +147,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
   - [x] 6.2 Label a description of a picture as interpretation
     - A Mate's description of a picture is stored and passed on as that Mate's interpretation or speculation, never as a Factual_Record. Reuse the labels and Source types in `packages/application/src/memory.ts` and the `picture` request field.
     - _Requirements: 4.4_
-  - [ ] 6.3 Keep a line from citing what the Mate was not given
+  - [x] 6.3 Keep a line from citing what the Mate was not given
     - The validator in task 1.1 drops Thought citations the Mate was not given. Add the same check to the `observationIds` of a posted line, so a line cites only Observation ids its Mate was given.
     - _Requirements: 4.1, 4.2_
   - [ ] 6.4 Write the tests
