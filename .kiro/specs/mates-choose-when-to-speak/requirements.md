@@ -140,4 +140,4 @@ Replaces the spending-alarm sentence of frozen requirement 3.13.
 #### Acceptance Criteria
 
 1. THE frozen Dead Reckoning spec's "Replaced requirements" table SHALL have one row each for 3.11 (what wakes a Mate), 3.12 (the Director decides who speaks next), 5.13, 8.10, and the spending-alarm sentence of 3.13, naming this story. Each replaced requirement SHALL be restated in full in the requirement here that replaces it.
-2. THE spec of Complete Channel decisions and investigation openings SHALL be marked replaced by this story, and SHALL receive no other edit.
+2. The replaced story Complete Channel decisions and investigation openings was archived on 18 November 2026 (`docs/archive/complete-channel-decisions-and-investigation-openings/`), and its rows were removed from the frozen spec's table. This story needs no further step for it.
