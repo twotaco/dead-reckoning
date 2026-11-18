@@ -9,8 +9,8 @@ Work goes from the database, to the API, to the routes, to the page. The whole s
 ## Tasks
 
 - [ ] 1. Database: a fixed slug for every World
-  - [ ] 1.1 Write the migration
-    - Add `packages/postgres/migrations/1762100000046_world_slug.sql` (the next free number after `1762100000045`). Do not edit any existing migration.
+  - [x] 1.1 Write the migration
+    - Add `packages/postgres/migrations/1762100000049_world_slug.sql` (the next free number on main is 046, but the open Channel pull request holds 046 to 048, so this takes 049). Do not edit any existing migration.
     - Add `app.reserved_world_slug(text)` and `app.make_world_slug(text)` as the Design describes (reserved list, hyphen rules, 36-character base, `world` fallback, first free `-2`, `-3`...).
     - Add `app.environment.slug` nullable, backfill every existing World in `created_at, id` order with the same rule, then `NOT NULL`, `UNIQUE`, and the CHECK (2 to 40 characters, `^[a-z0-9]+(-[a-z0-9]+)*$`, not UUID-shaped, not reserved).
     - Add the `BEFORE INSERT` trigger that fills an empty slug and the `BEFORE UPDATE` trigger that refuses a changed slug.
@@ -19,12 +19,12 @@ Work goes from the database, to the API, to the routes, to the page. The whole s
     - Include a `-- Down Migration` section that drops the triggers, the new functions and the column, and recreates `list_user_worlds(text)` and `create_owned_world(text, text, text)` exactly as in `1762100000007_owned_worlds.sql`, with their grants. Write the Down SQL with the file-editing tool, not a shell heredoc.
     - _Requirements: 4.1, 4.2, 4.3, 4.4, 4.6, 4.7, 4.8, 4.9, 4.10_
 
-  - [ ] 1.2 Record the migration
-    - In the same commit as 1.1, add the entry for `1762100000046_world_slug.sql` to `packages/postgres/MIGRATIONS.md`, in the style of the entries above it.
+  - [x] 1.2 Record the migration
+    - In the same commit as 1.1, add the entry for `1762100000049_world_slug.sql` to `packages/postgres/MIGRATIONS.md`, in the style of the entries above it.
     - Apply the migration to the test database only. If the test database already holds migrations from an unmerged branch that clash, say so and ask the owner to recreate it; do not drop it.
     - _Requirements: 4.8_
 
-  - [ ] 1.3 Test the migration
+  - [x] 1.3 Test the migration
     - Add database tests in `packages/postgres/src` (for example `world-slug.integration.test.ts`), run with `POSTGRES_TEST_DATABASE_URL` set: every World made before the migration has a unique, valid slug, oldest first; two Worlds with the same name get `name` and `name-2`; a name with no a to z or digits gets `world`, then `world-2`; a World named `New` gets `new-2`; an explicit slug that is invalid, reserved, UUID-shaped or taken is refused with a message and creates nothing; an explicit valid slug is kept as typed; renaming leaves the slug alone; an update of `slug` is refused; a direct insert with no slug still works; `app.list_user_worlds` returns `slug` for the user's own Worlds and no one else's; the Down section restores the old function signatures.
     - Existing tenant-isolation and transaction-runner tests pass unchanged.
     - _Requirements: 4.1, 4.2, 4.3, 4.4, 4.6, 4.7, 4.8, 4.9, 4.10_
@@ -110,7 +110,7 @@ Work goes from the database, to the API, to the routes, to the page. The whole s
     - _Requirements: 4.6, 4.7, 4.8_
 
   - [ ] 5.2 Apply the migration to production (needs the owner)
-    - The owner (or the owner's deploy step) applies `1762100000046_world_slug.sql` to the production database and confirms every World has a slug. Back up first, as for any migration. A worker does not touch production.
+    - The owner (or the owner's deploy step) applies `1762100000049_world_slug.sql` to the production database and confirms every World has a slug. Back up first, as for any migration. A worker does not touch production.
     - _Requirements: 4.8_
 
   - [ ] 5.3 Look at the page in a browser (needs the owner)
