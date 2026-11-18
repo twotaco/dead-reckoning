@@ -300,6 +300,31 @@ describe("signed-in makers", () => {
     await api.close();
   });
 
+  it("carries the Spend_Alarm and Talkativeness from the routes to the setup, and refuses what is not a number", async () => {
+    const { api, setup } = setupHarness();
+    const director = (payload: Record<string, unknown>) => api.inject({
+      method: "PUT", url: `/api/worlds/${OWNED}/director`, headers: auth,
+      payload: { scenario: "Rounds.", heartbeatMinutes: null, mode: "setup", ...payload },
+    });
+    await director({ spendAlarm: 200_000 });
+    expect(setup.setDirector).toHaveBeenLastCalledWith(OWNED, expect.objectContaining({ spendAlarm: 200_000 }));
+    await director({ spendAlarm: null });
+    expect(setup.setDirector).toHaveBeenLastCalledWith(OWNED, expect.objectContaining({ spendAlarm: null }));
+    await director({});
+    expect(setup.setDirector.mock.lastCall![1]).not.toHaveProperty("spendAlarm");
+    await director({ spendAlarm: "lots" });
+    expect(Number.isNaN(setup.setDirector.mock.lastCall![1].spendAlarm)).toBe(true);
+
+    const mate = { name: "Moulder", identitySummary: "A Roomba.", traits: [] };
+    await api.inject({ method: "POST", url: `/api/worlds/${OWNED}/mates`, headers: auth, payload: { ...mate, talkativeness: 0.6 } });
+    expect(setup.createMate).toHaveBeenLastCalledWith(OWNED, expect.objectContaining({ talkativeness: 0.6 }));
+    await api.inject({ method: "PATCH", url: `/api/worlds/${OWNED}/mates/${"11111111-1111-4111-8111-111111111111"}`, headers: auth, payload: mate });
+    expect(setup.updateMate.mock.lastCall![2]).not.toHaveProperty("talkativeness");
+    await api.inject({ method: "PATCH", url: `/api/worlds/${OWNED}/mates/${"11111111-1111-4111-8111-111111111111"}`, headers: auth, payload: { ...mate, talkativeness: "chatty" } });
+    expect(Number.isNaN(setup.updateMate.mock.lastCall![2].talkativeness)).toBe(true);
+    await api.close();
+  });
+
   it("only lets the showcase world's operators send observations", async () => {
     const { api } = setupHarness();
     const anonymous = await api.inject({ method: "POST", url: "/api/observations", payload: { summary: "A light flickered." } });

@@ -68,7 +68,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - Talkativeness: add `talkativeness` (0.5 to 1.5) to the Mate profile written in `packages/postgres/src/world-setup-repository.ts` where a Mate is added (about line 115, new Mates get 1.0) and updated (about line 179), and validate it there. A Mate whose profile has no value reads as 1.0. Only a member who may edit the World's setup can change it.
     - Spend_Alarm: extend `DirectorSettings` and its validation in the same file with the alarm, as `moveBudget` is done. Carry it through `packages/postgres/src/world-repository.ts`, `apps/api/src/user-worlds.ts` and the route in `apps/api/src/app.ts` that already carries `moveBudget`.
     - _Requirements: 2.6, 7.1_
-  - [ ] 2.5 Write tests for the settings
+  - [x] 2.5 Write tests for the settings
     - A Talkativeness below 0.5 or above 1.5 is refused; an alarm that is not a positive whole number is refused; a member who cannot edit the setup is refused; a new Mate has 1.0; a Mate with no value reads as 1.0.
     - _Requirements: 2.6, 7.1_
 
