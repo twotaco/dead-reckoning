@@ -60,7 +60,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
   - [x] 2.2 Add the Thought methods to `packages/postgres/src/channel-repository.ts`
     - `recordThought`, `thoughtsFor(mateId, sinceSequence)`, `thoughtsForExchange(fromSequence, toSequence)` and `lastSaidBy(mateId)`. Wire them in `packages/postgres/src/repositories.ts` and export the types from `packages/postgres/src/index.ts`.
     - _Requirements: 1.4, 2.7_
-  - [ ] 2.3 Write database integration tests
+  - [x] 2.3 Write database integration tests
     - With `POSTGRES_TEST_DATABASE_URL` set: a Thought is saved and read back for its own World only; another organization cannot read it; an update and a delete are refused; saving a second Thought for the same Mate and Perception is refused.
     - Run the migration on a freshly created database as well as the existing one.
     - _Requirements: 1.4_

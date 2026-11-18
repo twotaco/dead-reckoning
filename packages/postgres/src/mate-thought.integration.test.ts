@@ -1,0 +1,204 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Pool } from "pg";
+
+import type { NewMateThought } from "./channel-repository.js";
+import { establishContext, PgTenantTransactionRunner, type VerifiedPrincipalContext } from "./transaction-runner.js";
+
+const databaseUrl = process.env.POSTGRES_TEST_DATABASE_URL;
+const describeDatabase = databaseUrl ? describe : describe.skip;
+
+const seed = Object.freeze({
+  organization: "70adca9e-1562-4f58-bc85-d810278f33c1",
+  environment: "f6f357b8-490c-437a-83ea-f0fb88a421de",
+  owner: "f3986a6d-7f37-4da6-aa4a-b0dc74d696dc",
+  agent: "d504c891-d4d7-43ba-b30e-8fd9540f134b",
+  moulder: "4a628c44-4a90-4b74-85a6-77078332bdbd",
+});
+const otherWorld = "7f100000-0000-4000-8000-000000000e02";
+const otherMate = "7f100000-0000-4000-8000-000000000e03";
+
+const agent = (operation = "character_write", environmentIds: readonly string[] = [seed.environment]): VerifiedPrincipalContext => ({
+  principalId: seed.agent, principalType: "background_agent", organizationId: seed.organization, environmentIds, operation,
+});
+
+const thought = (overrides: Partial<NewMateThought> = {}): NewMateThought => ({
+  environmentId: seed.environment, mateId: seed.moulder, perceptionId: randomUUID(), perceptionKind: "sensed", momentId: randomUUID(),
+  urge: 0.4, scaledUrge: 0.48, importance: 3, reason: "Nothing new.", text: "The same shadow again.", cites: [], channelMessageId: null,
+  ...overrides,
+});
+
+describeDatabase("PostgreSQL Mate Thoughts and the Spend_Alarm", () => {
+  let pool: Pool;
+  let runner: PgTenantTransactionRunner;
+
+  const cleanup = async () => {
+    await pool.query("DELETE FROM app.mate_thought WHERE environment_id IN ($1, $2)", [seed.environment, otherWorld]);
+    await pool.query("DELETE FROM app.mate WHERE id = $1", [otherMate]);
+    await pool.query("DELETE FROM app.channel_message WHERE environment_id = $1 AND body LIKE 'Thought test%'", [seed.environment]);
+  };
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: databaseUrl, max: 3 });
+    runner = new PgTenantTransactionRunner(pool);
+    await pool.query("INSERT INTO app.environment (id, organization_id, name) VALUES ($1, $2, 'Thought test world') ON CONFLICT DO NOTHING",
+      [otherWorld, seed.organization]);
+    await cleanup();
+    await pool.query(`
+      INSERT INTO app.mate (id, organization_id, environment_id, display_name, profile, continuity)
+      VALUES ($1, $2, $3, 'Elsewhere', '{}'::jsonb, '{}'::jsonb)
+    `, [otherMate, seed.organization, otherWorld]);
+  });
+
+  afterAll(async () => {
+    await cleanup();
+    await pool.query("DELETE FROM app.environment WHERE id = $1", [otherWorld]);
+    await pool.end();
+  });
+
+  /** Runs one statement as the agent inside a transaction that is rolled back; returns what it threw, or "". */
+  async function attempt(sql: string, values: unknown[], context = agent()): Promise<string> {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await establishContext(client, context);
+      await client.query(sql, values);
+      return "";
+    } catch (error) {
+      return (error as Error).message;
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+  }
+
+  it("saves a Thought and reads it back for its own World only", async () => {
+    const own = thought({ cites: ["a-memory", "a-line"], importance: 4, reason: "It matters.", text: "I have seen it twice." });
+    expect(await runner.run(agent(), (repositories) => repositories.channel.recordThought(own))).toBe(true);
+    const read = await runner.run(agent(), (repositories) => repositories.channel.thoughtsFor(seed.environment, seed.moulder, -1));
+    expect(read.find((row) => row.perceptionId === own.perceptionId)).toMatchObject({
+      mateId: seed.moulder, perceptionKind: "sensed", momentId: own.momentId, urge: 0.4, scaledUrge: 0.48, importance: 4,
+      reason: "It matters.", text: "I have seen it twice.", cites: ["a-memory", "a-line"], spoke: false, channelMessageId: null,
+    });
+
+    // A Thought in another World of the same organization is not readable from this one.
+    await pool.query(`
+      INSERT INTO app.mate_thought (organization_id, environment_id, mate_id, perception_id, perception_kind, moment_id, urge, scaled_urge,
+        importance, reason, thought, spoke) VALUES ($1, $2, $3, $4, 'sensed', $4, 0.1, 0.1, 1, 'r', 't', false)
+    `, [seed.organization, otherWorld, otherMate, randomUUID()]);
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await establishContext(client, agent());
+      expect((await client.query("SELECT id FROM app.mate_thought WHERE environment_id = $1", [otherWorld])).rows).toEqual([]);
+      await expect(client.query(`
+        INSERT INTO app.mate_thought (organization_id, environment_id, mate_id, perception_id, perception_kind, moment_id, urge, scaled_urge,
+          importance, reason, thought, spoke) VALUES ($1, $2, $3, $4, 'sensed', $4, 0.1, 0.1, 1, 'r', 't', false)
+      `, [seed.organization, otherWorld, otherMate, randomUUID()])).rejects.toThrow(/row-level security/u);
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+    // The repository refuses a World outside the session before it asks the database.
+    await expect(runner.run(agent(), (repositories) => repositories.channel.thoughtsFor(otherWorld, otherMate, -1))).rejects.toThrow();
+  });
+
+  it("refuses an organization it does not belong to, and a principal that is not the character agent", async () => {
+    const foreign = { ...agent(), organizationId: "20000000-0000-4000-8000-000000000002" };
+    const message = await attempt("SELECT id FROM app.mate_thought", [], foreign);
+    expect(message).not.toBe("");
+
+    const owner: VerifiedPrincipalContext = {
+      principalId: seed.owner, principalType: "interactive_user", organizationId: seed.organization,
+      environmentIds: [seed.environment], operation: "channel_speak", organizationRole: "administrator",
+    };
+    expect((await pool.query("SELECT count(*)::int AS n FROM app.mate_thought WHERE environment_id = $1", [seed.environment])).rows[0].n)
+      .toBeGreaterThan(0);
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await establishContext(client, owner);
+      expect((await client.query("SELECT id FROM app.mate_thought")).rows).toEqual([]);
+      await expect(client.query(`
+        INSERT INTO app.mate_thought (organization_id, environment_id, mate_id, perception_id, perception_kind, moment_id, urge, scaled_urge,
+          importance, reason, thought, spoke) VALUES ($1, $2, $3, $4, 'sensed', $4, 0.1, 0.1, 1, 'r', 't', false)
+      `, [seed.organization, seed.environment, seed.moulder, randomUUID()])).rejects.toThrow(/row-level security/u);
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+  });
+
+  it("refuses an update and a delete", async () => {
+    await runner.run(agent(), (repositories) => repositories.channel.recordThought(thought()));
+    // Without an UPDATE or DELETE grant, the statement is refused outright.
+    expect(await attempt("UPDATE app.mate_thought SET reason = 'Changed.' WHERE environment_id = $1", [seed.environment]))
+      .toMatch(/permission denied/u);
+    expect(await attempt("DELETE FROM app.mate_thought WHERE environment_id = $1", [seed.environment]))
+      .toMatch(/permission denied/u);
+  });
+
+  it("refuses a second Thought for the same Mate and Perception", async () => {
+    const first = thought();
+    expect(await runner.run(agent(), (repositories) => repositories.channel.recordThought(first))).toBe(true);
+    expect(await runner.run(agent(), (repositories) => repositories.channel.recordThought({ ...first, text: "Again." }))).toBe(false);
+    expect(await attempt(`
+      INSERT INTO app.mate_thought (organization_id, environment_id, mate_id, perception_id, perception_kind, moment_id, urge, scaled_urge,
+        importance, reason, thought, spoke) VALUES ($1, $2, $3, $4, 'sensed', $4, 0.1, 0.1, 1, 'r', 't', false)
+    `, [seed.organization, seed.environment, seed.moulder, first.perceptionId])).toMatch(/duplicate key/u);
+    const read = await runner.run(agent(), (repositories) => repositories.channel.thoughtsFor(seed.environment, seed.moulder, -1));
+    expect(read.filter((row) => row.perceptionId === first.perceptionId).map((row) => row.text)).toEqual(["The same shadow again."]);
+  });
+
+  it("keeps a spoken Thought with its line, and reads Thoughts and the last line by Channel position", async () => {
+    const before = await runner.run(agent(), (repositories) => repositories.channel.post({
+      environmentId: seed.environment, senderKind: "director", senderLabel: "Director", body: "Thought test one",
+    }));
+    const line = await runner.run(agent(), (repositories) => repositories.channel.post({
+      environmentId: seed.environment, senderKind: "mate", senderMateId: seed.moulder, senderLabel: "Moulder", body: "Thought test two",
+    }));
+    const spoken = thought({ scaledUrge: 0.9, urge: 0.9, channelMessageId: line.id });
+    await runner.run(agent(), (repositories) => repositories.channel.recordThought(spoken));
+
+    const since = await runner.run(agent(), (repositories) => repositories.channel.thoughtsFor(seed.environment, seed.moulder, before.sequence));
+    expect(since.find((row) => row.perceptionId === spoken.perceptionId)).toMatchObject({ spoke: true, channelMessageId: line.id });
+    expect(since.find((row) => row.perceptionId === spoken.perceptionId)!.afterSequence).toBeGreaterThanOrEqual(line.sequence);
+
+    const exchange = await runner.run(agent(), (repositories) =>
+      repositories.channel.thoughtsForExchange(seed.environment, before.sequence, line.sequence + 1_000_000));
+    expect(exchange.map((row) => row.perceptionId)).toContain(spoken.perceptionId);
+    expect(await runner.run(agent(), (repositories) => repositories.channel.thoughtsForExchange(seed.environment, line.sequence + 1_000_000, line.sequence + 2_000_000)))
+      .toEqual([]);
+    expect(await runner.run(agent(), (repositories) => repositories.channel.lastSaidBy(seed.environment, seed.moulder))).toBe("Thought test two");
+  });
+
+  it("refuses a Thought that says it spoke without a line, or an Urge outside 0 to 1", async () => {
+    const bad = "INSERT INTO app.mate_thought (organization_id, environment_id, mate_id, perception_id, perception_kind, moment_id, urge, scaled_urge, importance, reason, thought, spoke) VALUES ($1, $2, $3, $4, 'sensed', $4, $5, 0.1, 1, 'r', 't', $6)";
+    expect(await attempt(bad, [seed.organization, seed.environment, seed.moulder, randomUUID(), 0.1, true])).toMatch(/check constraint/u);
+    expect(await attempt(bad, [seed.organization, seed.environment, seed.moulder, randomUUID(), 1.5, false])).toMatch(/check constraint|out of range/u);
+  });
+
+  it("holds a Spend_Alarm in director only as a whole number from 1, and a warning day only as a date", async () => {
+    const set = async (director: unknown) => {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query("UPDATE app.environment SET director = $2::jsonb WHERE id = $1", [otherWorld, JSON.stringify(director)]);
+        return "";
+      } catch (error) {
+        return (error as Error).message;
+      } finally {
+        await client.query("ROLLBACK");
+        client.release();
+      }
+    };
+    expect(await set({ spendAlarmTokens: 200_000, spendAlarmWarnedOn: "2026-11-18" })).toBe("");
+    expect(await set({})).toBe("");
+    for (const bad of [0, -5, 1.5, "200", 1e13]) {
+      expect(await set({ spendAlarmTokens: bad })).toMatch(/environment_spend_alarm_valid/u);
+    }
+    for (const bad of ["yesterday", 20261118, true]) {
+      expect(await set({ spendAlarmWarnedOn: bad })).toMatch(/environment_spend_alarm_valid/u);
+    }
+  });
+});
