@@ -1330,4 +1330,27 @@ describe("a picture reaches only the Thoughts it was shown to", () => {
     expect(THINK_SYSTEM).toMatch(/interpretation/u);
     expect(MATE_SYSTEM).toMatch(/interpretation/u);
   });
+
+  // Property 6: A Mate is never given a picture its own Body did not capture before the capturing Mate shows it
+  it("never gives a Thought a picture its Body did not capture unless the capturing Mate showed it", async () => {
+    const cases = {
+      ownReading: { perception: { id: "obs-motion", kind: "sensed" as const, source: "Deck cam", summary: "Motion.", at: told.at, from: "reading" as const }, line: null, receivers: ["deep-focus"], sees: ["deep-focus"] },
+      othersReading: { perception: { id: "obs-motion", kind: "sensed" as const, source: "Deck cam", summary: "Motion.", at: told.at, from: "reading" as const }, line: null, receivers: ["moulder", "scullery"], sees: [] },
+      shown: { perception: told, line: said(), receivers: ["moulder", "scullery"], sees: ["moulder", "scullery"] },
+      captured: { perception: told, line: said({ mediaIds: [], request: null }), receivers: ["moulder", "scullery"], sees: [] },
+      undescribed: { perception: told, line: said({ request: null }), receivers: ["moulder", "scullery"], sees: [] },
+      member: { perception: { ...told, from: "member" as const, source: "Owner" }, line: said({ senderKind: "member", senderMateId: null }), receivers: ["moulder", "deep-focus", "scullery"], sees: [] },
+    };
+    await fc.assert(fc.asyncProperty(fc.constantFrom(...(Object.keys(cases) as (keyof typeof cases)[])), async (name) => {
+      const c = cases[name];
+      const { run, model } = harness({ recent: c.line === null ? [] : [c.line] });
+      model.think.mockImplementation(quiet);
+      await run("perceive", { ...job, perception: c.perception, receiverMateIds: c.receivers });
+      expect(model.think).toHaveBeenCalledTimes(c.receivers.length);
+      for (const [input] of model.think.mock.calls) {
+        const id = input.mate.id;
+        expect(input.perception.image !== undefined).toBe(c.sees.includes(id));
+      }
+    }), { numRuns: 24 });
+  });
 });

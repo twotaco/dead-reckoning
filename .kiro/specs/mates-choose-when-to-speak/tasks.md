@@ -150,7 +150,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
   - [x] 6.3 Keep a line from citing what the Mate was not given
     - The validator in task 1.1 drops Thought citations the Mate was not given. Add the same check to the `observationIds` of a posted line, so a line cites only Observation ids its Mate was given.
     - _Requirements: 4.1, 4.2_
-  - [ ] 6.4 Write the tests
+  - [x] 6.4 Write the tests
     - Another Mate's input has no image before the capturing Mate shows it, and has it after; a picture description is labeled as interpretation; a line may cite only Observation ids its Mate was given.
     - **Property 6: A Mate is never given a picture its own Body did not capture before the capturing Mate shows it**
     - **Validates: Requirements 4.3**
