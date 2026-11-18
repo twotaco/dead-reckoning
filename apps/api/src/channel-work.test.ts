@@ -1,6 +1,6 @@
 import { ACTIVE_MEMORIES_MAX, noteModelUsage } from "@dead-reckoning/application";
 import type {
-  ChannelModel, Consolidation, ConsolidationInput, DirectorChoice, EstablishInput, Established, DirectorInput, MateTurn, MateTurnInput, Reflection, ReflectionInput, SummaryInput,
+  ChannelModel, Consolidation, ConsolidationInput, DirectorChoice, EstablishInput, Established, DirectorInput, MateThought, MateTurn, MateTurnInput, Reflection, ReflectionInput, SummaryInput, ThoughtInput,
 } from "@dead-reckoning/application";
 import { ROOMBA_960_BOUNDED_MOVEMENT_POLICY, resolveMovementSettings } from "@dead-reckoning/domain";
 import { DeviceActionError } from "@dead-reckoning/postgres";
@@ -157,6 +157,7 @@ function harness(options: Readonly<{
     heartbeat: vi.fn<(input: DirectorInput) => Promise<DirectorChoice>>(async () => ({ mateId: null, request: null })),
     establish: vi.fn<(input: EstablishInput) => Promise<Established>>(async () => ({ add: [], retire: [] })),
     consolidate: vi.fn<(input: ConsolidationInput) => Promise<Consolidation>>(async () => ({ beliefs: [], mergeBeliefs: [], merge: [], lower: [], contradicted: [] })),
+    think: vi.fn<(input: ThoughtInput) => Promise<MateThought | null>>(async () => null),
     summarize: vi.fn<(input: SummaryInput) => Promise<string>>(async () => "Moulder suspects the deck; Scullery wants the frame."),
     reflect: vi.fn<(input: ReflectionInput) => Promise<Reflection>>(async () => ({
       beliefs: [{ summary: "Something uses the east rail at night.", disposition: "suspected" }],

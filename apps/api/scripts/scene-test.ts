@@ -314,6 +314,7 @@ async function play(file: string): Promise<Played> {
   const nameOf = (id: string | null) => (id === null ? "nobody" : mates.get(id)?.name ?? id);
   // The same model, noting each Director choice and each Mate that chose silence, for the report.
   const model: ChannelModel = {
+    think: (input) => bedrock.think(input),
     summarize: (input) => bedrock.summarize(input),
     establish: (input) => bedrock.establish(input),
     consolidate: (input) => bedrock.consolidate(input),

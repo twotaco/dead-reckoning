@@ -33,7 +33,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
   - [x] 1.2 Write the property test for citations
     - **Property 1: A Thought keeps a citation only when it is among the ids the Mate was given**
     - **Validates: Requirements 4.1**
-  - [ ] 1.3 Split choosing from saying in `ChannelModel`
+  - [x] 1.3 Split choosing from saying in `ChannelModel`
     - Add `think(input)` (one Thought for one Perception, for one Mate) to `ChannelModel`. `speak` stays for the line, written from the Thought, and no longer decides whether to stay silent.
     - Add `think` to `ValidatorRescue["call"]`.
     - `next`, `heartbeat`, `summarize`, `reflect`, `establish` and `consolidate` stay as they are, apart from task 3.7.
