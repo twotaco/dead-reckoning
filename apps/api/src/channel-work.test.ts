@@ -1044,6 +1044,15 @@ describe("a Perception: every Mate thinks, and the one who most wants to speak d
     }), { numRuns: 30 });
   });
 
+  it("does not say a Mate was addressed by another Mate only because that Mate spoke", async () => {
+    const { run, model } = harness();
+    model.think.mockImplementation(urges({ Scullery: 0.95 }));
+    const said = { id: "msg-9", kind: "told" as const, source: "Moulder", summary: "Something moved by the stool.", at: owner.at, from: "mate" as const };
+    await run("perceive", { ...job(), perception: said, receiverMateIds: ["deep-focus", "scullery"] });
+    expect(model.speak).toHaveBeenCalledTimes(1);
+    expect(model.speak.mock.calls[0]![0]).not.toHaveProperty("addressedBy");
+  });
+
   it("stops a Mate that proposes, is refused and proposes again at the Moment's cap", async () => {
     const { run, model, posted, queued } = harness({ refuseProposal: true });
     model.think.mockImplementation(urges({ Moulder: 0.95 }));

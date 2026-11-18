@@ -349,7 +349,6 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         turn = await metered(as, job.environmentId, mate.id, () => model.speak(speakInput(scene, mate, recalled, scene.movements.get(mate.id), sensed, image, {
           wake, thought: { urge: thought.urge, importance: thought.importance as MateThought["importance"], reason: thought.reason, text: thought.text, cites: thought.cites },
           ...(heartbeat === true ? { request: perception.summary } : {}),
-          ...(wake === "mention" ? { addressedBy: perception.source } : {}),
         })), speaking);
       } catch (error) {
         if (!lastAttempt) throw error;
