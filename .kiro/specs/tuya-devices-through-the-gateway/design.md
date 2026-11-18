@@ -14,7 +14,7 @@ What already exists, and is reused as it is:
 | The Gateway program, its drivers, outbox, login files, `sync_drivers`, `login`, `status`, `update` | `packages/gateway/animates_gateway.py` | A new driver class beside `RtspOnvifDriver`. |
 | Device actions: `app.action_record`, `app.bounded_command`, `app.try_device_action`, `app.propose_device_action`, `app.claim_device_action`, `app.finish_device_action`, and the controller handlers `claimAction` and `finishAction` | migrations 19, 20, 22, 24, 30, 35, 42; `apps/api/src/controllers.ts` | The approval, claim and result path for a Control. |
 | Triggers on capabilities (`threshold`, `event`) | `evaluateTrigger` in `packages/application/src/channel.ts` | Readings that wake a Mate or the Channel. |
-| Tuya models `tuya-temperature-humidity` and `tuya-door-lock` | migrations 5, 13, 16 (read capabilities `tuya.reading.temperature`, `tuya.reading.humidity`, `tuya.reading.lock-state`, and a `{"via":"cloud","protocol":"tuya"}` way that nothing uses) | Their ways become `tuya-cloud` ways reached by a Gateway. |
+| Tuya models `tuya-temperature-humidity` and `tuya-door-lock` | migrations 5, 13, 16 (read capabilities `tuya.reading.temperature`, `tuya.reading.humidity`, `tuya.reading.lock-state` (which this story removes), and a `{"via":"cloud","protocol":"tuya"}` way that nothing uses) | Their ways become `tuya-cloud` ways reached by a Gateway. |
 
 What is new:
 
@@ -45,7 +45,9 @@ The project has IoT Core, Authorization Token Management, Smart Home Basic Servi
 Two limits are accepted and shown to the owner:
 
 - **Battery devices report only when they wake.** Their value can be old. The age is always shown, and an old one is called old.
-- **Some smart locks need a separate Tuya API for remote lock and unlock**, with a ticket step. Where a model needs that, its registry entry lists the lock as readings only (Requirement 8.6) and a later story can add the other API. This story does not guess.
+- **The lock gives events, not a state, and unlocks through its own API.** The B509 reports no locked or unlocked state. It reports moments (an unlock by a method, an alarm, a doorbell press), and remote unlock goes through Tuya's door-lock API with a ticket step, not a plain command (`docs/devices/tuya-cloud.md`). A lock model with no remote unlock switched on is listed as events and battery only (Requirement 8.6).
+- **Query parameters are signed in sorted order.** The signed path lists them sorted by name, or Tuya answers `1004 sign invalid`. The driver sorts them in one place, and a test covers it.
+- **Private data.** The device list carries each device's local key, address and location. The driver keeps only the id and name. Nothing else from that list is stored, logged or sent. Member numbers and alarm history are household data: they appear only in the World's Observations, never in the registry (Requirement 4.13).
 
 ## Data
 
@@ -57,40 +59,42 @@ One new migration, the next free number when it is built (057 at the time of wri
 INSERT INTO catalog.connection_protocol (slug, version, name, summary, features, connection_fields, settings) VALUES (
   'tuya-cloud', 1, 'Tuya cloud (Smart Life devices)', '…',
   $${ "status:*":  {"kind": "reading", "label": "A Tuya status code"},
-      "command:*": {"kind": "action",  "label": "A Tuya command"} }$$,
+      "command:*": {"kind": "action",  "label": "A Tuya command"},
+      "operation:door-lock-remote-unlock": {"kind": "action", "label": "Remote unlock without a password (Tuya door-lock API)"} }$$,
   $${ "dataCenter":   {"label": "Tuya data center", "required": true, "default": "us", "choices": ["us","eu","cn","in","sg"]},
       "accessId":     {"label": "Access ID", "required": true},
       "accessSecret": {"label": "Access secret", "required": true, "secret": true},
       "deviceId":     {"label": "Tuya device id", "required": true} }$$,
   $${ "readMinutes":    {"label": "Minutes between reads", "unit": "minutes", "min": 1, "max": 120, "default": 10},
       "routineMinutes": {"label": "Minutes between routine readings", "unit": "minutes", "min": 15, "max": 1440, "default": 120},
+      "eventLookbackMinutes": {"label": "Furthest back to read events after a gap", "unit": "minutes", "min": 10, "max": 1440, "default": 120},
       "oldAfterMinutes":{"label": "Minutes after which a reading is old", "unit": "minutes", "min": 5, "max": 2880, "default": 180} }$$);
 ```
 
-The protocol holds no household value (Requirement 1.1). A feature name ending in `:*` is a pattern: a way may map `status:va_temperature` or `command:lock`, and the part after the colon is the Status_Code, or a label for a command. The existing camera protocol has no patterns and is untouched.
+The protocol holds no household value (Requirement 1.1). A feature name ending in `:*` is a pattern: a way may map `status:va_temperature` or `command:lock`, and the part after the colon is the Status_Code, or a label for a command. `operation:door-lock-remote-unlock` is an exact feature, not a pattern: the Door_Lock_Operations the Gateway knows are declared by name in the protocol row, one per driver function, and a registry entry can only choose among them. The existing camera protocol has no patterns and is untouched.
 
-**The registry check** (`catalog.check_gateway_ways`) is replaced with a version that is identical for exact feature names and, when a name has no exact match, accepts it if it begins with the prefix of a pattern feature. The kind check then uses the pattern's kind. A second check refuses two models that give one capability name different `command` values (Requirement 2.4). Every refusal in the camera check stays.
+**The registry check** (`catalog.check_gateway_ways`) is replaced with a version that is identical for exact feature names and, when a name has no exact match, accepts it if it begins with the prefix of a pattern feature. The kind check then uses the pattern's kind. A second check refuses two models that give one capability name different `command` values (Requirement 2.4), a way that maps an `operation:` feature the protocol does not declare, and a capability that has neither a `command` nor an operation mapped to it while kind says action on a `tuya-cloud` way (Requirement 2.3). Every refusal in the camera check stays.
 
-**A capability definition** can carry two new optional keys:
+**A capability definition** can carry these new optional keys: `command`, `sensitive`, and `reports` (`"state"` by default, or `"event"`, Requirement 2.6):
 
 ```json
 {"name": "tuya.action.unlock", "kind": "physical_action", "summary": "Unlock the door.",
  "command": {"code": "lock_motor_state", "value": false}, "sensitive": true}
 ```
 
-`command` is the one Command_Code and value the capability sends (Requirement 2.2). `sensitive` starts it Off (Requirement 2.5). The check refuses a `command` on a read, and refuses a `command` whose code or value is missing, or whose value is not a boolean, number or short text. The way maps `command:unlock` to `tuya.action.unlock`, so the ordinary string-to-capability rule holds.
+`command` is the one Command_Code and value the capability sends (Requirement 2.2). A Control that unlocks a door has no `command`: the way maps the exact feature `operation:door-lock-remote-unlock` to it, and `app.bounded_command` returns `{"action":"tuya-operation","operation":"door-lock-remote-unlock"}` for it, taking no request values. `sensitive` starts it Off (Requirement 2.5). `reports: "event"` on a read capability says its Status_Code is an Event (Requirement 2.6). The check refuses a `command` on a read, and refuses a `command` whose code or value is missing, or whose value is not a boolean, number or short text. The way maps `command:unlock` to `tuya.action.unlock`, so the ordinary string-to-capability rule holds.
 
 **The models.** The migration updates the two existing Tuya models' ways from `{"via":"cloud","protocol":"tuya"}` to a `tuya-cloud` way reached by a Gateway, and adds one model:
 
 | Model | Status codes mapped (to be confirmed on the unit) | Controls |
 |---|---|---|
 | `tuya-temperature-humidity` | `va_temperature` to `tuya.reading.temperature` (scale 1), `va_humidity` to `tuya.reading.humidity` (scale 0). Verified on the owner's unit (category `wsdcg`, model TH08CBU). | none. Its only command, `temp_unit_convert`, is a display setting and is not mapped |
-| `tuya-door-lock` | lock state to `tuya.reading.lock-state` | `tuya.action.lock` and `tuya.action.unlock`, sensitive, only if the model has a plain command; otherwise readings only |
+| `tuya-door-lock` (the B509, category `jtmspro`; verified read-only on 18 Nov 2026) | Events (`reports: "event"`): `unlock_fingerprint`, `unlock_password`, `unlock_temporary`, `unlock_card`, `unlock_app` to `tuya.event.unlock-fingerprint`, `-password`, `-temporary`, `-card`, `-app` (the value is the member's number); `alarm_lock` to `tuya.event.lock-alarm`; `doorbell` to `tuya.event.doorbell`; `hijack` to `tuya.event.hijack`; `unlock_request` to `tuya.event.unlock-request` (the value is the seconds left to answer). State: `battery_state` (`high`, `medium`, `low`, `poweroff`) to `tuya.reading.battery-state`. `residual_electricity` is not mapped: it read 0 while the level read high. No capability reports whether the door is locked, because the model cannot say. | `tuya.action.remote-unlock`, sensitive, through the exact feature `operation:door-lock-remote-unlock`. No lock Control, since the model has no remote lock. Route not yet verified. |
 | `tuya-smoke-alarm` (new) | alarm state to `tuya.reading.alarm-state` (event trigger on an alarm), battery to `tuya.reading.battery` (the sensor's `battery_state` is low, middle or high, so a battery reading is text, not a number) | `tuya.action.alarm-test`, `tuya.action.alarm-mute` where offered; `tuya.action.alarm-siren`, sensitive, only where offered |
 
-Only the sensor's codes are verified. The lock's and alarm's codes are the likely standard ones, not facts, and differ between models. The live check records what each real device lists, and the entries are corrected from it (Requirement 10.2). Until a Control has been tried and confirmed it stays unverified (Requirement 2.6).
+The sensor's and the lock's codes are verified from the owner's units. The alarm's codes are the likely standard ones, not facts, and differ between models. The live check records what each real device lists, and the entries are corrected from it (Requirement 10.2). Until a Control has been tried and confirmed it stays unverified (Requirement 2.7).
 
-The thresholds and events already in migration 13 stay (temperature below 2 or above 30, humidity below 20 or above 80, lock state as an event). No safety text is added to the smoke alarm entry beyond its honest summary (Requirement 8.7).
+The sensor's thresholds in migration 13 stay (temperature below 2 or above 30, humidity below 20 or above 80). The lock's `tuya.reading.lock-state` event from migration 13 goes. The migration replaces that lock-state trigger with event triggers on the unlock capabilities, the lock alarm, the doorbell, the duress unlock and the unlock request, which wake the Mate or the Channel. It removes `tuya.reading.lock-state` from the model, and marks the capability removed on installed devices of that model, as migration 22 did for the Roomba's `find` and `dock`, so the existing "Front door" device follows the corrected entry. Its new capabilities are added as unverified. No safety text is added to the smoke alarm entry beyond its honest summary (Requirement 8.7).
 
 ### The Control_Setting
 
@@ -152,17 +156,19 @@ The Observation body for a Reading is the existing one: `observationType` is the
 
 - **`TuyaCloudDriver`**, registered in `DRIVERS` as `("tuya-cloud", 1)`, filling the existing contract: `check()`, `start()`, `stop()`, and `report(feature, summary, picture=None)`. It needs a way to send a value and a time with a report, so `make_reporter` and `Outbox.enqueue` gain two optional arguments, `value` and `source_time`, which go into `fact` and `at`. The camera driver passes neither and is unchanged.
 - **Signing and requests** are small functions with a clock and an HTTP function passed in, so tests run with no network.
-- **Reading.** A thread reads the mapped Status_Codes every `readMinutes`. For each, it scales the value by the code's scale from the Device_Capability_List and reports it when it is new, changed, or the routine interval has passed (Requirement 4.5). It never reports a code the device did not return (Requirement 4.9).
-- **Checks.** A read passes when its code was returned. A Control passes when the device's own capability list offers its code and value. A code missing from the list fails with "the device does not offer that code" (Requirement 3.4). A refused login, an ended Tuya service, and an unreachable cloud each have their own message, with no login in it.
+- **Reading States.** A thread reads the mapped State Status_Codes every `readMinutes`. For each, it scales the value by the code's scale from the Device_Capability_List and reports it when it is new, changed, or the routine interval has passed (Requirement 4.5). It never reports a code the device did not return (Requirement 4.9).
+- **Reading Events.** For the mapped Event codes, the same thread calls `GET /v2.0/cloud/thing/{id}/report-logs` (with `codes`, `start_time`, `end_time`, `size`) from the Read_Point, which is the newest event time it has already sent. Each logged Event is sent as its own Observation: `at` is the event's own time, `fact.value` its value, and its report key is built from the code, event time and value, so a repeat of the same record is refused by the existing idempotent ingest rather than shown twice. The Read_Point is written to `~/.animates-gateway/state/<deviceId>.json` (mode `0600`, holding no login) after the Observations are queued, and the outbox holds them across a restart. After a long absence the first read starts no earlier than `eventLookbackMinutes` ago and logs that older events were not read (Requirement 4.12). Tuya's Device Status Notification could push events instead, which would need an inbound path this story does not build.
+- **Door_Lock_Operations.** The driver holds a small table of the operations the protocol declares, one function each. The only one is `door-lock-remote-unlock`: Tuya's door-lock API with its ticket step, then the unlock request, no parameters. The route is not yet verified (`docs/devices/tuya-cloud.md` shows the service is switched on and `remoteUnlockWithoutPwd` is open, but no unlock has been sent). Query parameters are sorted in the signed path.
+- **Checks.** A read passes when its code was returned; an Event code passes when the Event_Log call answers. A Control passes when the device's own capability list offers its code and value. A code missing from the list fails with "the device does not offer that code" (Requirement 3.4). A refused login, an ended Tuya service, and an unreachable cloud each have their own message, with no login in it.
 - **Running actions.** `run` gets a third loop beside the device pass and the outbox: every 5 seconds it asks `/actions/claim` for each device whose driver is running and whose protocol has Controls. On a claim, the Gateway:
-  1. Checks the command is `tuya-command`, and that its code and value equal the device's registry-mapped Control for that capability. Anything else is refused and reported not sent.
+  1. Checks the command is `tuya-command` or `tuya-operation`, and that its code and value, or its operation, equal the device's registry-mapped Control for that capability. Anything else is refused and reported not sent.
   2. Writes the claim id to a small file before sending, so a restart cannot send it again (Requirement 6.8).
   3. Sends the one command.
-  4. Reads the relevant Status_Code once after a short wait, and compares it with the value the command should leave.
-  5. Posts the result: `sent` and `successful` only when the new Reading shows the change, `inconclusive` when it does not or cannot be read, `not_sent` when Tuya refuses, with the reason (Requirements 6.4 to 6.7).
+  4. For a command, reads the relevant Status_Code once after a short wait and compares it with the value the command should leave. For remote unlock, reads the Event_Log after the command for an `unlock_app` Event dated after it (Requirement 6.5).
+  5. Posts the result: `sent` and `successful` only when the new Reading, or the `unlock_app` Event, shows the change, `inconclusive` when it does not or cannot be read, `not_sent` when Tuya refuses, with the reason (Requirements 6.4 to 6.7).
 - **Restart.** On start, a claim file with no result is reported `uncertain` and removed. The database already ends a claim that never reports, as for a board.
 - **Login.** `login` asks for the Connection_Fields. When another device already has a Tuya login, it offers to reuse that project's Data_Center, Access_ID and Access_Secret, and asks only for the Tuya_Device_Id (Requirement 1.5). The files are mode `0600` as now. `SECRETS` and `redact()` cover the Access_ID, Access_Secret, device id, and every token the driver holds.
-- **Listing codes.** `tuya-codes [device-name]` prints the Device_Capability_List through one specifications call and sends nothing to the device (Requirement 3). It never prints the login.
+- **Listing codes.** `tuya-codes [device-name]` prints the Device_Capability_List through one specifications call and sends nothing to the device (Requirement 3). It never prints the login, and never the device's local key, address or location.
 - **Version.** The program's version is raised, so `status` and the Device_Card can say which Gateways need `update` for Tuya.
 
 ## Mission Control
@@ -186,6 +192,7 @@ A Mate with a Control proposes it as it does any physical action, through `app.p
 - **Approval is the existing path.** A Control is recorded, approved or declined, expires, is claimed once, and reports, exactly as a board's action. The only new gates are `owner_enabled` and `approval_mode`, both on the capability, and both checked where the action is created, not in the Gateway.
 - **The Gateway is the last check, not the only one.** It sends only the command the registry maps to the claimed capability. An action carrying anything else is refused.
 - **A command is not an outcome.** Tuya accepting a command is recorded as sent. Success needs a new Reading showing the change. Otherwise the outcome is inconclusive, with the reason on the record.
+- **The rule that changes.** Frozen Dead Reckoning 6.11 let a Mate's tested action in a Live World run without approval. With a Control_Setting, Ask and Off now override that, and Auto allows it. This story restates 6.11 in Requirement 7.5 and adds it to the frozen spec's index of replaced requirements. Mates choose to move 6.3 (an unasked action runs when tested and Live) is edited in place to also require the Control_Setting to allow it. A capability with no setting, such as the Roomba's, behaves exactly as before.
 - **A lock starts Off.** Turning it on starts Ask. Nothing in this story makes a lock Auto by default, and the design makes no claim that a lock or smoke alarm protects the house.
 - **Tuya credentials never leave the computer.** They are not in the device list, the checks, the Observations, the logs or the card (Requirement 1.4).
 - **No invented readings.** A quiet sensor shows an old reading with its age, not a fresh one.
@@ -204,7 +211,11 @@ A Mate with a Control proposes it as it does any physical action, through `app.p
 - **Application:** age wording in what a Mate is given, and an old reading not triggering.
 - **Gateway program:** `packages/gateway/test_animates_gateway.py`, run by `npm run test:gateway`, with a fake clock and a fake Tuya cloud:
   - The signature against a known vector.
-  - Scaling a status value, and reporting only new, changed or routine values.
+  - Scaling a status value, and reporting only new, changed or routine State values.
+  - Query parameters sorted in the signed path.
+  - Events: each one sent with its own time even when the value repeats, the Read_Point kept across a restart, nothing sent twice, and the look-back bound.
+  - The device list's local key, address and location absent from every request, log line and `tuya-codes` output.
+  - Remote unlock sent only as the fixed operation, successful only after an `unlock_app` Event dated after it, and inconclusive otherwise.
   - The device's report time becoming the source time, and the unknown-time note.
   - Each failure message, with the login absent from it.
   - A claimed action sending exactly the registry's command, and refusing any other.
@@ -213,11 +224,12 @@ A Mate with a Control proposes it as it does any physical action, through `app.p
   - Reusing one Tuya project's login for a second device.
   - `tuya-codes` sending nothing to the device.
   - The camera driver's existing tests passing unchanged.
-- **Live check** (owner, task 7): the three devices, with the sensor's real age, the alarm's state, the lock's state, and one Ask-approved lock and unlock after the owner turns them on.
+- **Live check** (owner, task 7): the sensor's real age and the alarm's state. For the lock, an unlock with the owner's temporary keypad code shows as an `unlock_temporary` event, a doorbell press shows as an event, and, after the owner turns the Control on, one Ask-approved remote unlock is confirmed by an `unlock_app` event.
 
 ## Decisions the earlier documents left open
 
 - **Per-capability Ask or Auto did not exist.** The vision says each physical capability is Ask or Auto, but the code has only the World's live mode. This story adds the setting for capabilities that opt in, and leaves every existing capability as it is.
 - **A Control's command lives in its capability definition.** This keeps the Gateway and the gate on one source and keeps the way's feature map as strings. The cost is that a capability name means one command everywhere.
 - **Controls are not made Available by a check.** A listed command only passes the check. Available needs a tried, confirmed action, as for any physical capability.
-- **The smart lock may stay readings-only.** Some Tuya locks need a ticket-based remote-unlock API that this story does not use.
+- **The lock is events plus one remote unlock.** The B509 has no lock state and no remote lock, so the entry offers events, battery and a sensitive remote unlock through a named Door_Lock_Operation. A model without remote unlock switched on stays events only.
+- **This story edits one frozen requirement and one story requirement.** Frozen 6.11 is replaced here (index row added); Mates choose to move 6.3 is edited in place.

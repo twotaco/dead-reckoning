@@ -16,6 +16,8 @@ Before task 1, confirm the migration number: the next free number on `origin/mai
     - The `tuya-cloud` row in `catalog.connection_protocol`, with pattern features.
     - `catalog.check_gateway_ways` extended for pattern features, for `command` and `sensitive` on a capability definition, and for one command per capability name.
     - The `tuya-temperature-humidity` and `tuya-door-lock` ways changed to `tuya-cloud` ways reached by a gateway, and the new `tuya-smoke-alarm` model, with Controls only where the entry says so.
+    - The door lock entry from `docs/devices/tuya-cloud.md`: unlock events by method, `alarm_lock`, `doorbell`, `hijack`, `unlock_request`, `battery_state` (not `residual_electricity`), and one sensitive remote-unlock Control through `operation:door-lock-remote-unlock`. `tuya.reading.lock-state` removed from the model and marked removed on installed devices (the existing "Front door"), and migration 13's lock-state event replaced by event triggers on the unlock, alarm, doorbell, duress and unlock-request capabilities. New capabilities start unverified.
+    - `reports` (state or event) and the `operation:` feature in the registry check.
     - `app.provider_capability.owner_enabled` and `approval_mode`, with the trigger that returns Auto to Ask when status leaves `available`.
     - `app.set_capability_control`.
     - `app.bounded_command` as `STABLE`, with the same result for the names it knows and a catalog lookup for a `command`.
@@ -23,7 +25,7 @@ Before task 1, confirm the migration number: the next free number on `origin/mai
     - `app.validate_runtime_context` allowing `action_claim` and `action_result` for a home Gateway only when `app.device_id` is set.
     - `app.list_gateway_devices` with the model's capability definitions added.
     - No row-level security policy is created, changed or dropped, except a narrow replacement of `action_record_update_home_gateway` if 1.3 shows it blocks claim or finish. If it does, keep the refusal of direct updates and say so in the PR.
-    - _Requirements: 1.1, 1.2, 2.1 to 2.6, 6.1, 6.10, 7.1 to 7.9, 8.1 to 8.6_
+    - _Requirements: 1.1, 1.2, 2.1 to 2.7, 6.1, 6.10, 7.1 to 7.9, 8.1 to 8.6_
   - [ ] 1.3 Update `packages/postgres/MIGRATIONS.md` in the same commit, with one entry in the style of the others.
   - [ ] 1.4 In `packages/postgres/src/world-setup-repository.ts`, set `owner_enabled` and `approval_mode` when a capability row is first created from a definition with a `command`, and leave an existing row's values alone. Add repository methods for the Gateway's claim and finish, and for `set_capability_control`.
     - _Requirements: 7.1, 7.3, 7.4_
@@ -34,7 +36,9 @@ Before task 1, confirm the migration number: the next free number on `origin/mai
     - `approval_mode = 'ask'` never auto-approves in a live World, `'auto'` approves only while Available, and null behaves as before.
     - `set_capability_control` needs an administrator, refuses Auto when not Available, and expires waiting actions.
     - Auto returns to Ask when a capability stops being Available.
-    - The registry check accepts the three Tuya models and pattern features, and refuses each bad entry: a read mapped to a command, a Control with no value, an unknown pattern, two commands for one capability name.
+    - The registry check accepts the three Tuya models and pattern features, and refuses each bad entry: a read mapped to a command, a Control with no value, an unknown pattern, two commands for one capability name, an operation the protocol does not declare.
+    - The lock model has no lock-state capability, an existing lock device loses it and gains the new ones as unverified, and the remote unlock starts Off.
+    - Frozen Dead Reckoning 6.11 as restated: a capability with no setting behaves as before, Ask never auto-approves in a Live World, Off refuses.
     - The recognition rules a board receives are the same before and after.
     - Existing controller, gateway-scope, tenant-isolation and transaction-runner tests pass unchanged.
     - The migration applies to a fresh database and its down migration restores the earlier state.
@@ -55,8 +59,8 @@ Before task 1, confirm the migration number: the next free number on `origin/mai
 - [ ] 3. The Gateway program
   - [ ] 3.1 `TuyaCloudDriver` in `packages/gateway/animates_gateway.py`, registered in `DRIVERS` as `("tuya-cloud", 1)`: signing, sign-in and renewal in memory, the capability list, reading with scale and unit, report time as source time, change and routine reporting, and checks with each failure message. `make_reporter` and `Outbox.enqueue` gain optional `value` and `source_time`, which the camera driver does not pass.
     - _Requirements: 1.6 to 1.8, 3.4, 4.1 to 4.5, 4.9, 4.10, 5.1, 5.2, 5.5_
-  - [ ] 3.2 Running actions: the claim loop, the check that the claimed command is exactly the registry's, the claim file, one send, one read-back, and the result as successful, inconclusive or not sent. A restart reports an unreported claim as uncertain and never sends it again.
-    - _Requirements: 6.3 to 6.9_
+  - [ ] 3.2 Events and running actions: reading the Event_Log with a kept Read_Point; the claim loop, the check that the claimed command is exactly the registry's, the claim file, one send, one read-back (an `unlock_app` Event for remote unlock), and the result as successful, inconclusive or not sent. A restart reports an unreported claim as uncertain and never sends it again.
+    - _Requirements: 4.11 to 4.13, 6.3 to 6.9_
   - [ ] 3.3 `login` for the Tuya fields, with the secret hidden and one project's login offered again for the next device, and `tuya-codes` printing the device's capability list. `SECRETS` and `redact()` cover every Tuya value and token. Raise the program's version.
     - _Requirements: 1.2 to 1.5, 3.1 to 3.3, 9.3_
   - [ ] 3.4 Tests in `packages/gateway/test_animates_gateway.py`, with a fake clock and a fake Tuya cloud and no network:
@@ -65,6 +69,10 @@ Before task 1, confirm the migration number: the next free number on `origin/mai
     - The device's report time becoming the source time, and the unknown-time note.
     - Each failure message, with the login absent from it and from the log.
     - A claimed action sending exactly the registry's command and refusing any other.
+    - Query parameters sorted in the signed path.
+    - Events read from the Event_Log since the Read_Point: each sent with its own time even when the value repeats, the Read_Point kept across a restart, nothing missed or sent twice, and the look-back bound.
+    - The device list's local key, address and location absent from every request, log line and `tuya-codes` output.
+    - Remote unlock sent only as the fixed operation, successful only after an `unlock_app` Event dated after it.
     - Success only when the new reading shows the change, inconclusive otherwise, and a refused command as not sent.
     - The claim file preventing a second send after a restart.
     - Reusing one project's login for a second device.
@@ -79,12 +87,13 @@ Before task 1, confirm the migration number: the next free number on `origin/mai
   - [ ] 4.2 In Mission Control: the Tuya steps on the card, Reading_Age and "old", the Control_Setting row with Auto disabled unless Available, and Try it for a Tuya Control from the capability's own summary.
     - _Requirements: 1.9, 4.6, 4.7, 7.10_
   - [ ] 4.3 In the "Add a device model" form: choose `tuya-cloud`, map pattern features, and write and mark a Control. The existing proposal path is the only way in.
-    - _Requirements: 2.7, 2.8_
+    - _Requirements: 2.6, 2.8, 2.9_
   - [ ] 4.4 Tests: age wording and an old reading not waking anyone; the Tuya steps; the Control_Setting row; the form's pattern features and Control; a Gateway that does not speak `tuya-cloud` showing the update command; every existing Mission Control and application test passing unchanged.
     - _Requirements: 1.9, 2.7, 4.6, 4.7, 7.10, 9.2_
   - [ ] 4.5 Run the checks. Name the tests that prove 4.4.
 
 - [ ] 5. Close the story's records
+  - [ ] 5.0 Check the three spec edits outside this folder are in place: the row for 6.11 in the frozen spec's "Replaced requirements" table (its only edit), Requirement 6.3 of `.kiro/specs/mates-choose-to-move/requirements.md` edited in place, and the PR description saying so.
   - [ ] 5.1 Tick tasks 1 to 4 here, set the story's line in `docs/epics/devices-and-bodies.md` to in progress while tasks 6 and 7 are open, and write in the PR the list of every table, column, function, file, setting, endpoint and command added or relied on, existing or new.
   - [ ] 5.2 Run the checks once more on the merged result, with `npm run build` before `npm test`, and report the full test count with the database tests included.
 
@@ -99,6 +108,7 @@ Before task 1, confirm the migration number: the next free number on `origin/mai
   - Record each device's real Status_Codes and Command_Codes, and correct the registry entries where they differ from what shipped (one small follow-up change, not a code change).
   - Sensor: confirm a Reading with its real age, and that a Sleepy_Device's old reading is called old.
   - Alarm: confirm its state, and a test or mute Control only where the model offers one, approved by the owner.
-  - Lock: confirm its state. Then turn its Controls on, and confirm one Ask-approved lock and one unlock, each with a new Reading showing the change, or an honest inconclusive.
+  - Lock: unlock with the owner's temporary keypad code and confirm an `unlock_temporary` event with its time. Press the doorbell and confirm a doorbell event. Then turn the remote unlock on, and confirm one Ask-approved remote unlock confirmed by an `unlock_app` event, or an honest inconclusive. Confirm the route, which is not yet verified.
+  - Confirm member numbers appear only as World data, not in the registry.
   - Confirm no part of the Tuya login appears in the Gateway's log, the Device_Card or any request to Animates.
   - _Requirements: 10.1 to 10.4_
