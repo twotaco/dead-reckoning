@@ -511,6 +511,7 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
         identitySummary: stringField(request.body?.identitySummary),
         traits: Array.isArray(request.body?.traits) ? request.body.traits.map(stringField) : [],
         providerId: stringField(request.body?.deviceId) || null,
+        ...optionalNumber("talkativeness", request.body?.talkativeness),
       }))),
   );
 
@@ -526,6 +527,8 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
         mode: request.body?.mode === "live" ? "live" : "setup",
         hours: hoursField(request.body?.hours),
         ...(typeof request.body?.moveBudget === "number" ? { moveBudget: request.body.moveBudget } : {}),
+        // null removes the alarm; left out keeps it. Anything else is refused by the repository.
+        ...(request.body?.spendAlarm === null ? { spendAlarm: null } : optionalNumber("spendAlarm", request.body?.spendAlarm)),
       }))),
   );
 
@@ -536,6 +539,7 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
         name: stringField(request.body?.name),
         identitySummary: stringField(request.body?.identitySummary),
         traits: Array.isArray(request.body?.traits) ? request.body.traits.map(stringField) : [],
+        ...optionalNumber("talkativeness", request.body?.talkativeness),
       }))),
   );
 
@@ -887,6 +891,12 @@ function hoursField(value: unknown): { from: string; to: string } | null {
   if (typeof value !== "object" || value === null) return null;
   const { from, to } = value as { from?: unknown; to?: unknown };
   return { from: typeof from === "string" ? from : "", to: typeof to === "string" ? to : "" };
+}
+
+/** A number the request sent, nothing when it sent none, and NaN for anything else, which the repository refuses. */
+function optionalNumber<K extends string>(key: K, value: unknown): { [P in K]?: number } {
+  if (value === undefined) return {};
+  return { [key]: typeof value === "number" ? value : Number.NaN } as { [P in K]?: number };
 }
 
 function stringField(value: unknown): string {

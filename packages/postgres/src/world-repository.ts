@@ -5,7 +5,7 @@ import type { RepositoryTransactionClient } from "./repositories.js";
 import type { VerifiedPrincipalContext } from "./transaction-runner.js";
 
 import { operatingHours, worldMode } from "./director-settings.js";
-import type { OperatingHours, WorldMode } from "./world-setup-repository.js";
+import { readSpendAlarm, readTalkativeness, type OperatingHours, type WorldMode } from "./world-setup-repository.js";
 export type RegistryDeviceModel = Readonly<{
   id: string;
   slug: string | null;
@@ -52,6 +52,8 @@ export type WorkspaceSnapshot = Readonly<{
     heartbeatMinutes: number | null;
     /** Most sequences one Movement_Loop may use (1 to 20); 10 until the owner chooses. */
     moveBudget: number;
+    /** Input plus output tokens a day before the owner is warned; null when no alarm is set. */
+    spendAlarm: number | null;
     mode: WorldMode;
     hours: OperatingHours;
   }>;
@@ -62,6 +64,8 @@ export type WorkspaceSnapshot = Readonly<{
     name: string;
     identitySummary: string;
     traits: readonly string[];
+    /** 0.5 (quiet) to 1.5 (chatty); 1.0 when its profile has none. */
+    talkativeness: number;
     /** The device this Mate wraps, or null while its Body is not connected. */
     bodyProviderId: string | null;
   }>[];
@@ -212,7 +216,7 @@ export class PgWorldRepository implements WorldRepository {
         ORDER BY o.received_at DESC, o.id DESC LIMIT ${TIMELINE_LIMIT}
       `, scope);
     const channel = await new PgChannelRepository(this.client, this.context).recent(environmentId, CHANNEL_LIMIT);
-    const director = (environmentRow.director ?? {}) as { scenario?: unknown; heartbeatMinutes?: unknown; moveBudget?: unknown; mode?: unknown; hours?: unknown };
+    const director = (environmentRow.director ?? {}) as { scenario?: unknown; heartbeatMinutes?: unknown; moveBudget?: unknown; spendAlarmTokens?: unknown; mode?: unknown; hours?: unknown };
     const timeline: TimelineRecord[] = [
       ...turns.rows.map((row): TimelineRecord => ({
         kind: "turn",
@@ -249,6 +253,7 @@ export class PgWorldRepository implements WorldRepository {
         scenario: typeof director.scenario === "string" ? director.scenario : "",
         heartbeatMinutes: Number.isInteger(director.heartbeatMinutes) ? Number(director.heartbeatMinutes) : null,
         moveBudget: Number.isInteger(director.moveBudget) && Number(director.moveBudget) >= 1 && Number(director.moveBudget) <= 20 ? Number(director.moveBudget) : 10,
+        spendAlarm: readSpendAlarm(director),
         mode: worldMode(director.mode),
         hours: operatingHours(director.hours),
       },
@@ -260,6 +265,7 @@ export class PgWorldRepository implements WorldRepository {
           name: String(row.display_name),
           identitySummary: typeof profile.identitySummary === "string" ? profile.identitySummary : "",
           traits: Array.isArray(profile.personalityTraits) ? profile.personalityTraits.map(String) : [],
+          talkativeness: readTalkativeness(profile),
           bodyProviderId: row.body_provider_id === null || row.body_provider_id === undefined ? null : String(row.body_provider_id),
         };
       }),

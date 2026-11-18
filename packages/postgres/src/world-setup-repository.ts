@@ -11,7 +11,37 @@ export type WorldMode = "setup" | "live";
 /** When heartbeats run and a live World acts on its own, in its time zone; null is all day. */
 export type OperatingHours = Readonly<{ from: string; to: string }> | null;
 /** moveBudget is the most sequences one Movement_Loop may use (1 to 20); left out, the World keeps what it has. */
-export type DirectorSettings = Readonly<{ scenario: string; heartbeatMinutes: number | null; mode: WorldMode; hours: OperatingHours; moveBudget?: number }>;
+/**
+ * spendAlarm is the input plus output tokens a day the World's Mates may use before the owner is warned
+ * (a whole number from 1); null removes the alarm, and left out the World keeps what it has.
+ */
+export type DirectorSettings = Readonly<{ scenario: string; heartbeatMinutes: number | null; mode: WorldMode; hours: OperatingHours; moveBudget?: number; spendAlarm?: number | null }>;
+
+/** How much a Mate speaks up: 0.5 is quiet, 1.5 chatty. It scales the Mate's Urge, and lives in the Mate's profile. */
+export const TALKATIVENESS_MIN = 0.5;
+export const TALKATIVENESS_MAX = 1.5;
+export const TALKATIVENESS_DEFAULT = 1.0;
+/** The largest Spend_Alarm: twelve digits, as the database constraint on the World's settings allows. */
+export const SPEND_ALARM_MAX = 999_999_999_999;
+
+/** A Mate's Talkativeness; a profile with no valid value reads as 1.0. */
+export function readTalkativeness(profile: unknown): number {
+  const value = typeof profile === "object" && profile !== null ? (profile as { talkativeness?: unknown }).talkativeness : undefined;
+  return typeof value === "number" && value >= TALKATIVENESS_MIN && value <= TALKATIVENESS_MAX ? value : TALKATIVENESS_DEFAULT;
+}
+
+/** The World's Spend_Alarm in tokens a day, or null when none is set. */
+export function readSpendAlarm(director: unknown): number | null {
+  const value = typeof director === "object" && director !== null ? (director as { spendAlarmTokens?: unknown }).spendAlarmTokens : undefined;
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= SPEND_ALARM_MAX ? value : null;
+}
+
+function validTalkativeness(value: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < TALKATIVENESS_MIN || value > TALKATIVENESS_MAX) {
+    throw new WorldSetupError("invalid_input", `Talkativeness must be from ${TALKATIVENESS_MIN} (quiet) to ${TALKATIVENESS_MAX} (chatty).`);
+  }
+  return value;
+}
 const CLOCK = /^([01][0-9]|2[0-3]):[0-5][0-9]$/u;
 
 export type WorldSetupErrorCode = "invalid_input" | "not_found" | "conflict" | "not_authorized";
@@ -29,9 +59,12 @@ export type NewMateInput = Readonly<{
   traits: readonly string[];
   /** The device this Mate wraps, its Body; omit for a Mate whose Body is not connected yet. */
   providerId?: string | null;
+  /** 0.5 (quiet) to 1.5 (chatty); a new Mate starts at 1.0. */
+  talkativeness?: number;
 }>;
 
-export type MateEdit = Readonly<{ name: string; identitySummary: string; traits: readonly string[] }>;
+/** Left out, talkativeness stays as it is. */
+export type MateEdit = Readonly<{ name: string; identitySummary: string; traits: readonly string[]; talkativeness?: number }>;
 
 export type NewDeviceInput = Readonly<{
   alias: string;
@@ -118,6 +151,7 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
       displayName: name,
       identitySummary,
       personalityTraits: traits,
+      talkativeness: input.talkativeness === undefined ? TALKATIVENESS_DEFAULT : validTalkativeness(input.talkativeness),
       recurringConcerns: [],
       establishedFacts: [],
     };
@@ -173,13 +207,15 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
     const identitySummary = text(input.identitySummary, "Who they are", 1, 300);
     const traits = (Array.isArray(input.traits) ? input.traits : [])
       .map((trait) => text(trait, "Trait", 1, 30)).slice(0, 6);
+    const talkativeness = input.talkativeness === undefined ? null : validTalkativeness(input.talkativeness);
     const result = await this.#query(`
       UPDATE app.mate
       SET display_name = $4,
-          profile = profile || jsonb_build_object('displayName', $4::text, 'identitySummary', $5::text, 'personalityTraits', $6::jsonb),
+          profile = profile || jsonb_build_object('displayName', $4::text, 'identitySummary', $5::text, 'personalityTraits', $6::jsonb)
+            || CASE WHEN $7::numeric IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('talkativeness', $7::numeric) END,
           version = version + 1, updated_at = now()
       WHERE organization_id = $1 AND environment_id = $2 AND id = $3
-    `, [this.context.organizationId, environmentId, mateId, name, identitySummary, JSON.stringify(traits)],
+    `, [this.context.organizationId, environmentId, mateId, name, identitySummary, JSON.stringify(traits), talkativeness],
     "This world already has a Mate with that name.");
     if (result.rowCount !== 1) throw new WorldSetupError("not_found", "Mate not found.");
   }
@@ -471,8 +507,13 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
     if (input.moveBudget !== undefined && (!Number.isInteger(input.moveBudget) || input.moveBudget < 1 || input.moveBudget > 20)) {
       throw new WorldSetupError("invalid_input", "A movement loop may use 1 to 20 moves.");
     }
+    const alarm = input.spendAlarm;
+    if (alarm !== undefined && alarm !== null && (!Number.isInteger(alarm) || alarm < 1 || alarm > SPEND_ALARM_MAX)) {
+      throw new WorldSetupError("invalid_input", "The spend alarm must be a whole number of tokens a day, from 1.");
+    }
     const director: Record<string, unknown> = { scenario, mode: input.mode };
     if (input.moveBudget !== undefined) director.moveBudget = input.moveBudget;
+    if (alarm !== undefined && alarm !== null) director.spendAlarmTokens = alarm;
     if (minutes !== null) director.heartbeatMinutes = minutes;
     if (hours !== null) director.hours = { from: hours.from, to: hours.to };
     const result = await this.#query(`
@@ -480,10 +521,14 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
       SET director = $3::jsonb || CASE WHEN director ? 'lastHeartbeatAt'
         THEN jsonb_build_object('lastHeartbeatAt', director->'lastHeartbeatAt') ELSE '{}'::jsonb END
         || CASE WHEN director ? 'moveBudget' AND NOT ($3::jsonb ? 'moveBudget')
-        THEN jsonb_build_object('moveBudget', director->'moveBudget') ELSE '{}'::jsonb END,
+        THEN jsonb_build_object('moveBudget', director->'moveBudget') ELSE '{}'::jsonb END
+        || CASE WHEN director ? 'spendAlarmTokens' AND NOT ($3::jsonb ? 'spendAlarmTokens') AND NOT $4::boolean
+        THEN jsonb_build_object('spendAlarmTokens', director->'spendAlarmTokens') ELSE '{}'::jsonb END
+        || CASE WHEN director ? 'spendAlarmWarnedOn'
+        THEN jsonb_build_object('spendAlarmWarnedOn', director->'spendAlarmWarnedOn') ELSE '{}'::jsonb END,
         updated_at = now()
       WHERE organization_id = $1 AND id = $2
-    `, [this.context.organizationId, environmentId, JSON.stringify(director)]);
+    `, [this.context.organizationId, environmentId, JSON.stringify(director), alarm === null]);
     if (result.rowCount !== 1) throw new WorldSetupError("not_found", "World not found.");
   }
 

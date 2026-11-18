@@ -64,7 +64,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - With `POSTGRES_TEST_DATABASE_URL` set: a Thought is saved and read back for its own World only; another organization cannot read it; an update and a delete are refused; saving a second Thought for the same Mate and Perception is refused.
     - Run the migration on a freshly created database as well as the existing one.
     - _Requirements: 1.4_
-  - [ ] 2.4 Read and write Talkativeness and the Spend_Alarm
+  - [x] 2.4 Read and write Talkativeness and the Spend_Alarm
     - Talkativeness: add `talkativeness` (0.5 to 1.5) to the Mate profile written in `packages/postgres/src/world-setup-repository.ts` where a Mate is added (about line 115, new Mates get 1.0) and updated (about line 179), and validate it there. A Mate whose profile has no value reads as 1.0. Only a member who may edit the World's setup can change it.
     - Spend_Alarm: extend `DirectorSettings` and its validation in the same file with the alarm, as `moveBudget` is done. Carry it through `packages/postgres/src/world-repository.ts`, `apps/api/src/user-worlds.ts` and the route in `apps/api/src/app.ts` that already carries `moveBudget`.
     - _Requirements: 2.6, 7.1_

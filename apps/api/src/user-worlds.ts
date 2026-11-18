@@ -159,6 +159,8 @@ export type MemberWorldView = WorldView & Readonly<{
     scenario: string;
     heartbeatMinutes: number | null;
     moveBudget: number;
+    /** Input plus output tokens a day before the owner is warned; null when none is set. */
+    spendAlarm: number | null;
     mode: WorldMode;
     hours: OperatingHours;
     /** The World's own time zone (IANA); its operating hours are in it. */
@@ -278,6 +280,7 @@ export class UserWorldsService {
         scenario: snapshot.environment.scenario,
         heartbeatMinutes: snapshot.environment.heartbeatMinutes,
         moveBudget: snapshot.environment.moveBudget,
+        spendAlarm: snapshot.environment.spendAlarm,
         mode: snapshot.environment.mode,
         hours: snapshot.environment.hours,
         timeZone: snapshot.environment.timeZone,

@@ -40,6 +40,8 @@ export type WorldView = Readonly<{
       name: string;
       identitySummary: string;
       traits: readonly string[];
+      /** 0.5 (quiet) to 1.5 (chatty). */
+      talkativeness: number;
       /** The device this Mate is, or null while its Body is not connected. */
       bodyDeviceId: string | null;
     }>[];
@@ -453,6 +455,7 @@ export function projectWorld(
         name: mate.name,
         identitySummary: mate.identitySummary,
         traits: mate.traits,
+        talkativeness: mate.talkativeness,
         bodyDeviceId: mate.bodyProviderId,
       })),
       devices,
