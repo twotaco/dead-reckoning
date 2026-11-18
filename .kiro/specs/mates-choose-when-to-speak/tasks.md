@@ -125,7 +125,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
   - Run `npm run build`, `npm run lint` and `npm test` with `POSTGRES_TEST_DATABASE_URL` set, and report the counts, including whether the database tests ran. Do not deploy.
 
 - [ ] 5. Let the Mate who knows answer
-  - [ ] 5.1 Tell a Thought it was spoken to
+  - [x] 5.1 Tell a Thought it was spoken to
     - When a member's message names a Mate (`mentionedMates` in `packages/application/src/channel.ts`, `addresseeMateIds` on the message), that Mate's `think` input says it was spoken to. It may still stay silent.
     - _Requirements: 3.1, 3.4_
   - [ ] 5.2 Give every Thought what only its Mate perceived since the member's previous message

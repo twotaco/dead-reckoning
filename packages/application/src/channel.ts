@@ -207,6 +207,8 @@ export type ThoughtInput = Readonly<{
   perception: Perception;
   /** What this Mate said most recently, or null if it has said nothing yet. */
   lastSaid: string | null;
+  /** True when a member's line named this Mate. It may still stay silent. */
+  spokenTo?: boolean;
 }>;
 
 /** A Mate's short private reaction to one Perception, kept whether or not it speaks. */
@@ -1038,7 +1040,7 @@ Never add a guess, a theory, a character's opinion, what only a character said, 
 const SAY_ONLY_WHAT_YOU_WERE_GIVEN = `Say only what you were given. What you state as sensed is only what your own device reported: a report or picture you were given, or a memory marked seen. What others said you state as told by them, never as something you saw. Never state as having happened any reading, picture content, time, or event that nothing you were given contains. You may wonder what something might be, and say it is a guess.`;
 
 export const THINK_SYSTEM = `You are one character in a World of devices with characters: the one named in mate.name, and only that one. You are your own device (mate.body), or nothing physical if it has none. The other characters in crew and in the channel are separate beings with their own devices; never think as one of them.
-You are given one perception: something that just reached you. Its kind is sensed (a report from your own device), told (a line someone said in the channel, in perception.source) or result (how one of your own actions went). You are also given the situation so far (shared by everyone), facts, recent lines, your own inner life (beliefs, goals, feelings, memories, each memory with an id), and lastSaid, the last thing you said in the channel, if anything.
+You are given one perception: something that just reached you. Its kind is sensed (a report from your own device), told (a line someone said in the channel, in perception.source) or result (how one of your own actions went). You are also given the situation so far (shared by everyone), facts, recent lines, your own inner life (beliefs, goals, feelings, memories, each memory with an id), and lastSaid, the last thing you said in the channel, if anything. When spokenTo is true, the member's line named you; you may still choose silence.
 Think about it privately, as this character. Say in text what you make of it. Then say how much you want to speak about it now, as urge from 0 to 1, and why in reason. Wanting to speak is not required: most perceptions are better kept as a thought. Your urge is low when it adds nothing new, when it only repeats what you or anyone said (check lastSaid and recent), when someone else is better placed to say it, or when it is only a number that did not change anything. It is high when you have something others cannot know, you were asked something, you disagree, or a decision is needed. Give importance from 1 to 5 for how much it matters to you.
 ${SAY_ONLY_WHAT_YOU_WERE_GIVEN} A line's picture note is what that character showed; it is not yours. Times are in the World's own clock (world.now is the time there now).
 Take tone, purpose, and what matters from the World's description and scenario and from your own identity, voice, and lens. In cites, give the ids of the perception, lines, and memories your thought rests on, and only ids you were given.`;

@@ -176,7 +176,18 @@ export interface ChannelRepository {
   unreflectedThoughts(environmentId: string): Promise<readonly MateThoughtRecord[]>;
   /** The last thing a Mate said in the Channel, or null if it has said nothing. */
   lastSaidBy(environmentId: string, mateId: string): Promise<string | null>;
+  /**
+   * What a member's message names and where it stands: the Mates it names, and the same member's previous message
+   * in the Channel, or null when it is their first. Null as a whole when the message is not a member's.
+   */
+  memberMessageContext(environmentId: string, messageId: string): Promise<MemberMessageContext | null>;
 }
+
+/** A member's message: the Mates it names, and the same member's previous message. */
+export type MemberMessageContext = Readonly<{
+  addresseeMateIds: readonly string[];
+  previous: Readonly<{ sequence: number; at: string }> | null;
+}>;
 
 type Row = QueryResultRow & Record<string, unknown>;
 
@@ -383,6 +394,27 @@ export class PgChannelRepository implements ChannelRepository {
       ORDER BY sequence DESC LIMIT 1
     `, [this.context.organizationId, environmentId, mateId]);
     return result.rows[0] === undefined ? null : String(result.rows[0].body);
+  }
+
+  async memberMessageContext(environmentId: string, messageId: string): Promise<MemberMessageContext | null> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT m.addressee_mate_ids, p.sequence AS previous_sequence, p.created_at AS previous_at
+      FROM app.channel_message AS m
+      LEFT JOIN LATERAL (
+        SELECT q.sequence, q.created_at FROM app.channel_message AS q
+        WHERE q.organization_id = m.organization_id AND q.environment_id = m.environment_id
+          AND q.sender_kind = 'member' AND q.sender_user_id = m.sender_user_id AND q.sequence < m.sequence
+        ORDER BY q.sequence DESC LIMIT 1
+      ) AS p ON true
+      WHERE m.organization_id = $1 AND m.environment_id = $2 AND m.id = $3 AND m.sender_kind = 'member'
+    `, [this.context.organizationId, environmentId, messageId]);
+    const row = result.rows[0];
+    if (row === undefined) return null;
+    return {
+      addresseeMateIds: uuidArray(row.addressee_mate_ids),
+      previous: row.previous_sequence === null ? null : { sequence: Number(row.previous_sequence), at: isoTime(row.previous_at) },
+    };
   }
 
   async crew(environmentId: string): Promise<readonly ChannelMate[]> {

@@ -140,6 +140,7 @@ export {
   type ChannelSenderKind,
   type ChannelWakeReason,
   type MateThoughtRecord,
+  type MemberMessageContext,
   type NewChannelMessage,
   type NewMateThought,
   type ObservationRouting,

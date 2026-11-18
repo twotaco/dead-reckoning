@@ -74,6 +74,8 @@ function harness(options: Readonly<{
   crew?: ChannelMate[];
   /** Thoughts already saved, as a retried job finds them. */
   thoughts?: Record<string, unknown>[];
+  /** Whom a member's message names, and where their previous message stands. */
+  memberContext?: { addresseeMateIds: string[]; previous: { sequence: number; at: string } | null };
   /** More of a repository than the defaults give, by name, for movement. */
   extra?: Record<string, Record<string, unknown>>;
 }> = {}) {
@@ -148,6 +150,7 @@ function harness(options: Readonly<{
         return true;
       },
       lastSaidBy: async () => null,
+      memberMessageContext: async () => options.memberContext ?? { addresseeMateIds: [], previous: null },
       direction: async () => ({ name: "Cottage", description: "A cottage.", scenario: options.scenario ?? "", heartbeatMinutes: 30, timeZone: "Asia/Tokyo" }),
       stillKey: async (_env: string, mediaIds: readonly string[]) => (mediaIds.length > 0 ? "org/x/still.jpg" : null),
       sharedReadings: async () => [damp],
@@ -1101,5 +1104,34 @@ describe("a Perception: every Mate thinks, and the one who most wants to speak d
     expect(thoughts).toEqual([expect.objectContaining({ mateId: "deep-focus", perceptionId: "obs-motion", perceptionKind: "sensed", spoke: false })]);
     expect(posted).toEqual([]);
     expect(model.speak).not.toHaveBeenCalled();
+  });
+});
+
+describe("a member's line reaches every Mate, and the one who knows can answer", () => {
+  const owner = { id: "l2", kind: "told" as const, source: "Owner", summary: "Moulder, anyone awake?", at: "2026-11-07T01:01:00.000Z", from: "member" as const };
+  const everyone = ["moulder", "deep-focus", "scullery"];
+  const job = (more: Record<string, unknown> = {}) => ({ perception: owner, receiverMateIds: everyone, momentId: "moment-1", mateLines: 0, ...more });
+  const quiet = async (input: ThoughtInput): Promise<MateThought> => ({ urge: 0, importance: 2, reason: `${input.mate.name} is quiet.`, text: "Noted.", cites: [] });
+
+  it("tells a Thought it was spoken to only when the member's line names that Mate, and does not make it speak", async () => {
+    const { run, model, posted } = harness({ memberContext: { addresseeMateIds: ["moulder"], previous: null } });
+    model.think.mockImplementation(quiet);
+    await run("perceive", job());
+    const by = new Map(model.think.mock.calls.map((call) => [call[0].mate.name, call[0]]));
+    expect(by.get("Moulder")).toMatchObject({ spokenTo: true });
+    expect(by.get("Deep Focus")).not.toHaveProperty("spokenTo");
+    expect(by.get("Scullery")).not.toHaveProperty("spokenTo");
+    // Named, and still free to say nothing.
+    expect(model.speak).not.toHaveBeenCalled();
+    expect(posted).toEqual([]);
+  });
+
+  it("does not say it was spoken to for a line from a Mate or a reading", async () => {
+    const { run, model } = harness({ memberContext: { addresseeMateIds: ["moulder"], previous: null } });
+    model.think.mockImplementation(quiet);
+    await run("perceive", { ...job(), receiverMateIds: ["moulder"], perception: { ...owner, id: "msg-9", source: "Scullery", from: "mate" } });
+    await run("perceive", { ...job(), receiverMateIds: ["moulder"], perception: { id: "obs-damp", kind: "sensed", source: "Roomba", summary: "Docked.", at: owner.at, from: "reading" } });
+    expect(model.think.mock.calls.map((call) => call[0])).toHaveLength(2);
+    for (const [input] of model.think.mock.calls) expect(input).not.toHaveProperty("spokenTo");
   });
 });
