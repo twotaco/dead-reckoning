@@ -27,14 +27,14 @@ Each group ends with `npm run build`, `npm run lint` and `npm test` passing. Run
     - Run `npm run build`, `npm run lint` and `npm test`. The existing `src/kiro-power.test.ts` must pass unchanged.
     - _Requirements: 1.1_
 
-- [ ] 2. Tests that keep the package honest
-  - [ ] 2.1 Write `src/animates-onboarding-power.test.ts`
+- [x] 2. Tests that keep the package honest
+  - [x] 2.1 Write `src/animates-onboarding-power.test.ts`
     - Cover the checks in the design table, reading tool names from `SETUP_TOOLS` and `ACCESS_MANIFEST_TOOL_NAME`.
     - Add the cottage-name check: the skill, steering file and README must not name Moulder, Scullery, Deep Focus, Roomba or Tapo.
     - Add one negative case per check that builds a bad input in memory (for example a skill text that names `draft_device_model` outside a "does not use" sentence, a header with a literal token, or a text that names Moulder) and shows the check fails, so the checks are known to bite.
     - _Requirements: 9.1–9.6_
 
-  - [ ] 2.2 Checks for group 2
+  - [x] 2.2 Checks for group 2
     - Run `npm run build`, `npm run lint` and `npm test`. Report the number of tests that ran and that database tests were not skipped.
     - Tests that prove this group: `src/animates-onboarding-power.test.ts` (manifest, skill frontmatter, `mcp.json`, tool names, credential shape, no cottage names, negative cases).
     - _Requirements: 9.1–9.6_
