@@ -529,4 +529,11 @@ describe("who speaks for a Perception", () => {
     expect(chooseSpeaker([{ mateId: "a", scaledUrge: scaleUrge(0.7, 0.5, true) }])).toBe("a");
     expect(chooseSpeaker([{ mateId: "a", scaledUrge: scaleUrge(0.7, 0.5) }])).toBeNull();
   });
+
+  it("tells every Mate never to say that something did not happen, beyond its own Body's senses", () => {
+    for (const text of [THINK_SYSTEM, MATE_SYSTEM]) {
+      expect(text).toContain("Never say that something did not happen");
+      expect(text).toContain("If you have no device, you know only what you were told");
+    }
+  });
 });

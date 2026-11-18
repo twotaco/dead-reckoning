@@ -95,6 +95,7 @@ Replaces dead-reckoning requirement 3.12: "WHEN a Channel_Message is posted, THE
 
 1. THE Dead_Reckoning_System SHALL give each Thought the ids of the Perceptions and memories it was given, and SHALL keep a Thought's citations only when they are among those ids, counting each dropped citation as one Validator_Rescue.
 2. A Mate SHALL state as sensed only what its own Body reported, SHALL state what others said as told by them, and SHALL NOT state any reading, picture content, or event that no Perception or memory it was given contains.
+   A Mate SHALL NOT say that something did not happen, or that there is none of something, unless that is about what its own Body's senses cover. A Mate without a Body SHALL say only what it was told, and, where it matters, that it was not told of anything.
 3. WHEN a Mate's Body reports a picture, THE Dead_Reckoning_System SHALL give the image to that Mate's Thought, and to another Mate's Thought only after the capturing Mate has shown it in the Channel. (Replaces frozen 5.13.)
 4. WHEN a Mate describes the contents of a picture, THE Dead_Reckoning_System SHALL label the description as that Mate's interpretation or speculation, not as a Factual_Record. (Replaces frozen 8.10.)
 5. THE scene evals SHALL check every Mate line against what that Mate was given, and SHALL report each detail stated as fact that no Perception or memory contained.
