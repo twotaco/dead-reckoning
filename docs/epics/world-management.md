@@ -21,7 +21,8 @@ The foundation already supports sign-in, self-service World creation, owner setu
 
 ## Stories
 
-- [One page for every World](../../.kiro/specs/one-page-for-every-world/) — in progress. Merge the current showcase, public, and owner routes into `/worlds/:id` with the Channel, Mates, devices, episodes, approvals, and setup in one place. [17.6]
+- [One page for every World](../../.kiro/specs/one-page-for-every-world/) — done. Merge the current showcase, public, and owner routes into `/worlds/:id` with the Channel, Mates, devices, episodes, approvals, and setup in one place. [17.6]
+- Remove the old Mission Control page — planned. Delete `apps/mission-control/src/App.tsx` and `App.test.tsx`, and the `GET /api/mission-control` route in `apps/api/src/app.ts` with its tests in `apps/api/src/app.test.ts`; keep `POST /api/observations`. No spec yet. [17.6]
 - External Sources in the registry and Worlds — planned. Prove one clearly labeled historical external event and let owners add HTTP or MCP source types without a generic plugin framework. [12.1, 17.8]
 - Cottage Guardian as a second World — planned. Configure the practical World with its own source, plain-spoken Mate, and Scenario, fixing only platform gaps that prevent it from working. [12.6]
 - Serve Animates at its domain — planned. Connect animates.world to the hosted service with DNS and a certificate. [16.4]
