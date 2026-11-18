@@ -1,4 +1,5 @@
-import { ACTIVE_MEMORIES_MAX, noteModelUsage } from "@dead-reckoning/application";
+import { ACTIVE_MEMORIES_MAX, MOMENT_CAP, noteModelUsage } from "@dead-reckoning/application";
+import fc from "fast-check";
 import type {
   ChannelModel, Consolidation, ConsolidationInput, DirectorChoice, EstablishInput, Established, DirectorInput, MateThought, MateTurn, MateTurnInput, Reflection, ReflectionInput, SummaryInput, ThoughtInput,
 } from "@dead-reckoning/application";
@@ -1013,5 +1014,25 @@ describe("a Perception: every Mate thinks, and the one who most wants to speak d
     expect(summaries).toEqual([{ summary: "Quiet so far.", throughSequence: 4 }]);
     expect(model.reflect.mock.calls[0]![0].mate.name).toBe("Deep Focus");
     expect(model.reflect.mock.calls[0]![0].exchange.readings.map((reading) => reading.id)).toEqual(["obs-motion"]);
+  });
+
+  // Property 4: A Moment never holds more than 6 Mate lines, and a cap reached is recorded
+  it("never holds more than the cap in Mate lines, however the Mates want to speak, and records a cap reached", async () => {
+    await fc.assert(fc.asyncProperty(fc.array(fc.constantFrom(0.1, 0.7, 0.95), { minLength: 3, maxLength: 3 }), async ([moulder, deepFocus, scullery]) => {
+      const { run, model, posted, queued } = harness();
+      model.think.mockImplementation(urges({ Moulder: moulder!, "Deep Focus": deepFocus!, Scullery: scullery! }));
+      await run("perceive", job());
+      const seen = new Set<unknown>();
+      for (let next = queued.find((work) => work.kind === "perceive"); next !== undefined; next = queued.find((work) => work.kind === "perceive" && !seen.has(work))) {
+        seen.add(next);
+        await run("perceive", next.payload as Record<string, unknown>);
+        expect(seen.size).toBeLessThanOrEqual(MOMENT_CAP);
+      }
+      const lines = posted.filter((message) => message.senderKind === "mate");
+      expect(lines.length).toBeLessThanOrEqual(MOMENT_CAP);
+      const capped = lines.filter((message) => (message.request as Record<string, unknown> | undefined)?.momentCapped === true);
+      expect(capped).toHaveLength(lines.length === MOMENT_CAP ? 1 : 0);
+      if (capped.length === 1) expect(lines.at(-1)).toBe(capped[0]);
+    }), { numRuns: 30 });
   });
 });

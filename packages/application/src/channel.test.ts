@@ -5,7 +5,10 @@ import { describe, expect, it } from "vitest";
 import {
   BedrockChannelModel,
   collectModelUsage,
+  chooseSpeaker,
   collectValidatorRescues,
+  scaleUrge,
+  SPEAK_THRESHOLD,
   evaluateTrigger,
   type ModelCallUsage,
   mentionedMates,
@@ -483,5 +486,33 @@ describe("the Thought step", () => {
     expect(validateThought({ urge: -2, importance: 9, reason: "r", text: "t", cites: ["mem-1", "line-1"] }, thoughtInput))
       .toEqual({ urge: 0, importance: 5, reason: "r", text: "t", cites: ["mem-1", "line-1"] });
     expect(validateThought({ urge: 0.6, importance: 1, reason: "r", text: "t" }, thoughtInput)).toMatchObject({ urge: 0.6, importance: 1, cites: [] });
+  });
+});
+
+describe("who speaks for a Perception", () => {
+  const mates = ["a", "b", "c", "d"];
+  const thoughts = fc.array(fc.record({ mateId: fc.constantFrom(...mates), urge: fc.double({ min: 0, max: 1, noNaN: true }), talk: fc.double({ min: 0.5, max: 1.5, noNaN: true }) }), { maxLength: 6 })
+    .map((items) => [...new Map(items.map((item) => [item.mateId, { mateId: item.mateId, scaledUrge: scaleUrge(item.urge, item.talk) }])).values()]);
+
+  // Property 3: A Mate speaks exactly when its scaled Urge is the highest and reaches the Speak_Threshold
+  it("picks the highest scaled Urge when it reaches the Speak_Threshold, and no one otherwise", () => {
+    fc.assert(fc.property(thoughts, (held) => {
+      const speaker = chooseSpeaker(held);
+      const top = Math.max(-1, ...held.map((thought) => thought.scaledUrge));
+      if (top < SPEAK_THRESHOLD) {
+        expect(speaker).toBeNull();
+        return;
+      }
+      const chosen = held.find((thought) => thought.mateId === speaker)!;
+      expect(chosen.scaledUrge).toBe(top);
+      // The same scaled Urge is ordered by Mate id.
+      expect(speaker).toBe(held.filter((thought) => thought.scaledUrge === top).map((thought) => thought.mateId).sort()[0]);
+    }));
+  });
+
+  it("scales an Urge by Talkativeness, so 0.4 at 1.5 reaches the threshold and 0.9 at 0.5 does not", () => {
+    expect(SPEAK_THRESHOLD).toBe(0.6);
+    expect(chooseSpeaker([{ mateId: "a", scaledUrge: scaleUrge(0.4, 1.5) }])).toBe("a");
+    expect(chooseSpeaker([{ mateId: "a", scaledUrge: scaleUrge(0.9, 0.5) }])).toBeNull();
   });
 });

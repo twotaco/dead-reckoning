@@ -109,7 +109,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
   - [x] 3.8 Make a Heartbeat request a Perception
     - When the Heartbeat's choice names a Mate and a request, deliver it as a Perception to that Mate only, as a new Moment. The Mate thinks about it and may stay silent. Nothing forces a turn.
     - _Requirements: 2.4, introduction_
-  - [ ] 3.9 Write the property tests
+  - [x] 3.9 Write the property tests
     - **Property 2: A reading reaches only the Mate whose Body sensed it, and a Channel line reaches every Mate except its sender**
     - **Validates: Requirements 1.1, 1.2, 1.3**
     - **Property 3: A Mate speaks exactly when its scaled Urge is the highest and reaches the Speak_Threshold**
