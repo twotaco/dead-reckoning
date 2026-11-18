@@ -14,6 +14,7 @@ import {
   scaleUrge,
   mergeDecision,
   type CheckedDecision,
+  type AccountLabel,
   type ExchangeRecords,
   isRetired,
   upgradeContinuity,
@@ -202,8 +203,9 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         body: turn.say!,
         observationIds: sensed === null ? [] : [sensed.id],
         mediaIds: turn.showImage && sensed !== null ? sensed.mediaIds.slice(0, 1) : [],
-        // What the picture shows, for the other Mates and the Director; people see the picture itself.
-        ...(turn.showImage && turn.picture !== null ? { request: { picture: turn.picture, ...input.record } } : input.record === undefined ? {} : { request: input.record }),
+        // What the Mate says the picture shows, for the other Mates and the Director; people see the picture itself.
+        // It is that Mate's interpretation, stored and passed on as one, never as a record of what the picture holds.
+        ...(turn.showImage && turn.picture !== null ? { request: { picture: turn.picture, pictureLabel: PICTURE_LABEL, ...input.record } } : input.record === undefined ? {} : { request: input.record }),
       });
       proposedIn = message.id;
       // What this Mate was given for the turn, kept with what it said.
@@ -880,12 +882,16 @@ function thoughtInput(
   };
 }
 
+/** How a Mate's description of a picture is labeled (Requirement 4.4): the label memory gives what a character says it means. */
+const PICTURE_LABEL: AccountLabel = "character_interpretation";
+
 function toLine(message: ChannelMessageRecord): ChannelLine {
   // Kept only with a shown picture.
   const picture = message.request?.picture;
   return {
     id: message.id, speaker: message.senderLabel, kind: message.senderKind, text: message.body, at: message.createdAt,
-    ...(typeof picture === "string" ? { picture } : {}),
+    // A description of a picture is always its speaker's interpretation, whatever the line was stored with.
+    ...(typeof picture === "string" ? { picture, pictureLabel: PICTURE_LABEL } : {}),
   };
 }
 

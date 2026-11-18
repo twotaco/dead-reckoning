@@ -1,4 +1,4 @@
-import { ACTIVE_MEMORIES_MAX, MOMENT_CAP, noteModelUsage } from "@dead-reckoning/application";
+import { ACTIVE_MEMORIES_MAX, MATE_SYSTEM, MOMENT_CAP, noteModelUsage, THINK_SYSTEM } from "@dead-reckoning/application";
 import fc from "fast-check";
 import type {
   ChannelModel, Consolidation, ConsolidationInput, DirectorChoice, EstablishInput, Established, DirectorInput, MateThought, MateTurn, MateTurnInput, Reflection, ReflectionInput, SummaryInput, ThoughtInput,
@@ -1264,5 +1264,24 @@ describe("a picture reaches only the Thoughts it was shown to", () => {
     // Another Mate that is handed the same reading is not the Body that took it, so it gets no picture.
     await run("perceive", { ...job, perception: { ...reading, id: "obs-motion" }, receiverMateIds: ["moulder"] });
     expect(model.think.mock.calls[1]![0].perception).not.toHaveProperty("image");
+  });
+
+  it("stores a described picture as the Mate's interpretation, and passes it on to every model labeled that way", async () => {
+    const { run, model, posted } = harness({ recent: [said({ id: "l4", request: { picture: "A large dark animal by the east rail." } }), said({ id: "l5", mediaIds: [], request: null })] });
+    model.think.mockImplementation(quiet);
+    await run("perceive", { ...job, perception: { ...told, id: "l4" } });
+    const given = model.think.mock.calls[0]![0].recent;
+    expect(given.find((line) => line.id === "l4")).toMatchObject({ picture: "A large dark animal by the east rail.", pictureLabel: "character_interpretation" });
+    expect(given.find((line) => line.id === "l5")).not.toHaveProperty("pictureLabel");
+    // A Mate that shows its own picture stores the description with the label.
+    const mine = harness();
+    await mine.run("mate_turn", { mateId: "deep-focus", observationId: "obs-motion", wake: "trigger", chain: 0 });
+    expect(mine.posted[0]).toMatchObject({ request: { picture: "A large dark animal by the east rail.", pictureLabel: "character_interpretation" } });
+    expect(posted).toEqual([]);
+  });
+
+  it("tells the models a picture note is its speaker's interpretation, not a record", () => {
+    expect(THINK_SYSTEM).toMatch(/interpretation/u);
+    expect(MATE_SYSTEM).toMatch(/interpretation/u);
   });
 });

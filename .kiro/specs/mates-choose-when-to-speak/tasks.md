@@ -144,7 +144,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
   - [x] 6.1 Give a picture to the right Thought
     - A Mate's `think` input carries the image from its own Body's still (the `StillReader` in `apps/api/src/channel-work.ts` and the `sensed` block). Another Mate's input carries it only after the capturing Mate has shown it: its message has `mediaIds` and a `picture` request, which `mate_turn` already writes when `showImage` is true.
     - _Requirements: 4.3_
-  - [ ] 6.2 Label a description of a picture as interpretation
+  - [x] 6.2 Label a description of a picture as interpretation
     - A Mate's description of a picture is stored and passed on as that Mate's interpretation or speculation, never as a Factual_Record. Reuse the labels and Source types in `packages/application/src/memory.ts` and the `picture` request field.
     - _Requirements: 4.4_
   - [ ] 6.3 Keep a line from citing what the Mate was not given
