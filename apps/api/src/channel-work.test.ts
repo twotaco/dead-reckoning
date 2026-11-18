@@ -937,4 +937,25 @@ describe("a Perception: every Mate thinks, and the one who most wants to speak d
     expect(posted).toEqual([]);
     expect(queued).toEqual([]);
   });
+
+  it("ends a Moment at the cap: the sixth Mate line is not delivered, and the cap is recorded with it", async () => {
+    const { run, model, posted, queued } = harness();
+    model.think.mockImplementation(urges({ Moulder: 0.9, "Deep Focus": 0.1, Scullery: 0.1 }));
+    await run("perceive", job({ mateLines: 4 }));
+    expect(queued).toEqual([expect.objectContaining({ kind: "perceive", payload: expect.objectContaining({ mateLines: 5 }) })]);
+    expect(posted[0]).not.toHaveProperty("request.momentCapped");
+
+    const capped = harness();
+    capped.model.think.mockImplementation(urges({ Moulder: 0.9, "Deep Focus": 0.1, Scullery: 0.1 }));
+    await capped.run("perceive", job({ mateLines: 5 }));
+    expect(capped.posted).toEqual([expect.objectContaining({ senderMateId: "moulder", request: expect.objectContaining({ momentCapped: true }) })]);
+    expect(capped.queued).toEqual([expect.objectContaining({ kind: "wrap_up" })]);
+  });
+
+  it("keeps a shown picture and the cap together in the line's request", async () => {
+    const { run, model, posted } = harness();
+    model.think.mockImplementation(urges({ "Deep Focus": 0.9 }));
+    await run("perceive", { ...job({ mateLines: 5 }), perception: { id: "obs-motion", kind: "sensed", source: "Deck cam", summary: "Motion on the east rail.", at: owner.at, from: "reading" }, receiverMateIds: ["deep-focus"] });
+    expect(posted[0]).toMatchObject({ request: { picture: "A large dark animal by the east rail.", momentCapped: true } });
+  });
 });

@@ -93,7 +93,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - The speaker's Thought is marked with `markThoughtSpoke` in the same transaction as posting the line, so a Thought is spoken exactly when its line exists. A retry that finds the Thought already marked spoke skips that Mate and posts nothing. A Mate's line is the next Perception: deliver it through `deliver` in the same transaction as the post, in the same Moment. The Mates who did not speak think again about it, and no one speaks twice from one Perception.
     - If no scaled Urge reaches 0.6, nobody speaks and the job ends. Two Mates with the same scaled Urge are ordered by Mate id.
     - _Requirements: 1.4, 2.1, 2.2, 2.3, 2.4_
-  - [ ] 3.5 Cap the Moment
+  - [x] 3.5 Cap the Moment
     - A Moment ends when no Mate speaks, or when it holds 6 Mate lines. At 6, the last line is not delivered as a Perception and is marked `momentCapped` in its `request` field (a JSON field that already exists on `app.channel_message`, so no migration), so the cap is recorded. A new reading, member message or action result starts a new Moment.
     - This replaces `RUNAWAY_FUSE` in `apps/api/src/channel-work.ts`.
     - _Requirements: 2.5_

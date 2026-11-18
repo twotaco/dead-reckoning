@@ -9,6 +9,7 @@ import {
   checkSources,
   continuityForSave,
   chooseSpeaker,
+  MOMENT_CAP,
   evaluateTrigger,
   scaleUrge,
   mergeDecision,
@@ -186,6 +187,8 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
     input: Readonly<{
       scene: Scene; mate: ChannelMate; turn: MateTurn; wake: MateTurnInput["wake"]; askedIn: string | null;
       sensed: ChannelObservation | null; recalled: RecallSet; spoke: ModelCallUsage | undefined;
+      /** Recorded with the line, such as the Moment's cap. */
+      record?: Readonly<Record<string, unknown>>;
       afterPost: (repositories: TenantRepositories, message: ChannelMessageRecord) => Promise<void>;
     }>,
   ): Promise<void> {
@@ -203,7 +206,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         observationIds: sensed === null ? [] : [sensed.id],
         mediaIds: turn.showImage && sensed !== null ? sensed.mediaIds.slice(0, 1) : [],
         // What the picture shows, for the other Mates and the Director; people see the picture itself.
-        ...(turn.showImage && turn.picture !== null ? { request: { picture: turn.picture } } : {}),
+        ...(turn.showImage && turn.picture !== null ? { request: { picture: turn.picture, ...input.record } } : input.record === undefined ? {} : { request: input.record }),
       });
       proposedIn = message.id;
       // What this Mate was given for the turn, kept with what it said.
@@ -356,12 +359,20 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
         return;
       }
+      // A Moment holds at most MOMENT_CAP Mate lines. The last one is not delivered, and the cap is recorded with it.
+      const capped = mateLines + 1 >= MOMENT_CAP;
       await postTurn(job, as, {
         scene, mate, turn, wake, askedIn: perception.from === "member" ? perception.id : null, sensed, recalled, spoke: speaking.at(-1),
+        ...(capped ? { record: { momentCapped: true } } : {}),
         afterPost: async (repositories, message) => {
           // The Thought is marked spoke in the posting transaction: a Thought is spoken exactly when its line exists.
           if (!await repositories.channel.markThoughtSpoke(job.environmentId, mate.id, perception.id, message.id)) {
             throw new Error(`${mate.name} already spoke about ${perception.id}`);
+          }
+          if (capped) {
+            log(`moment cap: ${mate.name}'s line ended a Moment in ${job.environmentId} after ${mateLines + 1} Mate lines`);
+            await wrapUpLater(repositories, job);
+            return;
           }
           // Its line is the next Perception, in the same Moment.
           await deliverMessage(repositories, job.environmentId, message, { momentId, mateLines: mateLines + 1 });
