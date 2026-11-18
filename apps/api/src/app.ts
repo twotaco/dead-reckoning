@@ -109,6 +109,8 @@ export type CreateApiOptions = Readonly<{
   publicOrigin?: string;
   /** The Agent Client MCP resource at POST /mcp; absent means the route does not exist. */
   mcp?: McpRouteOptions;
+  /** One trivial database query for GET /health/database; absent means no database is configured. */
+  databaseCheck?: () => Promise<void>;
   /** Maker-facing Agent access management; needs `users` for the signed-in session. */
   agentAccess?: AgentAccessManagement;
   /** Deciding what an agent proposed; Administrators only, through the signed-in session. */
@@ -127,6 +129,31 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
     service: "dead-reckoning-api",
     execution: "bounded-request",
   }));
+
+  // Deploys call this once the new version runs (infra/aws/cloud-deploy.sh). It is not the
+  // container health check, so a short database outage never makes ECS replace healthy tasks.
+  api.get("/health/database", async (_request, reply) => {
+    reply.header("cache-control", "no-store");
+    const check = options.databaseCheck;
+    if (check === undefined) {
+      return reply.code(503).send({ status: "error", database: "not_configured" });
+    }
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        check(),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error("database check timed out")), 5_000);
+        }),
+      ]);
+      return { status: "ok", database: "reachable" };
+    } catch (error) {
+      console.error(`[health] database check failed: ${error instanceof Error ? error.message : "unknown"}`);
+      return reply.code(503).send({ status: "error", database: "unreachable" });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
 
   api.get("/api/mission-control", async (request, reply) => {
     const authentication = await authenticateRequest(

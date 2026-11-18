@@ -40,6 +40,22 @@ describe("Fastify API", () => {
     });
   });
 
+  it("reports the database reachable only when its check passes", async () => {
+    const reachable = await apiWith({ databaseCheck: async () => {} }).inject({ method: "GET", url: "/health/database" });
+    expect(reachable.statusCode).toBe(200);
+    expect(reachable.json()).toEqual({ status: "ok", database: "reachable" });
+
+    const failing = await apiWith({
+      databaseCheck: async () => { throw new Error("self-signed certificate in certificate chain"); },
+    }).inject({ method: "GET", url: "/health/database" });
+    expect(failing.statusCode).toBe(503);
+    expect(failing.json()).toEqual({ status: "error", database: "unreachable" });
+
+    const missing = await apiWith().inject({ method: "GET", url: "/health/database" });
+    expect(missing.statusCode).toBe(503);
+    expect(missing.json()).toEqual({ status: "error", database: "not_configured" });
+  });
+
   it("exposes seeded Mate continuity and an explicit unavailable Observation state", async () => {
     const response = await apiWith().inject({
       method: "GET",

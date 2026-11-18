@@ -205,6 +205,7 @@ const boardService = pool && runner
 
 const api = createApi({
   missionControl,
+  ...(pool ? { databaseCheck: async () => { await pool.query("SELECT 1"); } } : {}),
   ...(mcpAccess && process.env.ANIMATES_PUBLIC_ORIGIN ? {
     mcp: {
       access: mcpAccess,

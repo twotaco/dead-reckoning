@@ -54,8 +54,27 @@ for _ in $(seq 1 60); do
   rollout="$(aws ecs describe-services --cluster animates --services animates-web \
     --query 'services[0].deployments[?status==`PRIMARY`].rolloutState | [0]' --output text)"
   if [ "$rollout" = "COMPLETED" ] && [ -n "$running" ] && ! echo "$running" | grep -qv ":$TAG\$"; then
-    echo "Live: every task runs animates-web:$TAG."
-    exit 0
+    echo "Live: every task runs animates-web:$TAG. Checking that it reaches the database..."
+    # Running is not working: on 2026-11-17 four deploys ran but couldn't read the database's
+    # certificate, and every database call failed for three hours while this script said "Live".
+    endpoint="$(aws ecs describe-express-gateway-service \
+      --service-arn "arn:aws:ecs:$REGION:$ACCOUNT:service/animates/animates-web" \
+      --query 'service.activeConfigurations[0].ingressPaths[0].endpoint' --output text)"
+    case "$endpoint" in http*) ;; *) endpoint="https://$endpoint" ;; esac
+    for _ in $(seq 1 12); do
+      if answer="$(curl -fsS --max-time 10 "$endpoint/health/database" 2>&1)"; then
+        echo "Working: $answer"
+        exit 0
+      fi
+      sleep 10
+    done
+    echo "NOT WORKING: animates-web:$TAG runs, but $endpoint/health/database still fails after 2 minutes:"
+    echo "  $answer"
+    echo "Its recent log lines:"
+    aws logs filter-log-events --log-group-name /ecs/animates-web \
+      --start-time $(( ($(date +%s) - 600) * 1000 )) --filter-pattern '?error ?Warning ?failed' \
+      --query 'events[-15:].message' --output text | tr '\t' '\n'
+    exit 1
   fi
   sleep 20
 done
