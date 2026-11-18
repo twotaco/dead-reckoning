@@ -55,7 +55,7 @@ export const READ_TOOLS = Object.freeze([
   Object.freeze({
     name: READ_TURN_FACTS_TOOL_NAME,
     description:
-      "What one Mate was given for one of its Channel messages (the running summary, observations, memories and messages, in order), next to what it said and what the turn cost, so a statement nothing supports can be found. Needs read_diagnostics. Turns before this was recorded say not_recorded; turns past the retention period say retention_expired. "
+      "What one Mate was given for one of its Channel messages (the running summary, observations, memories and messages, in order), next to what it said and what the turn cost, and the Thought and Urge behind the line (what the Mate thought about what it perceived, how much it wanted to say it, and why), so a statement nothing supports can be found. Needs read_diagnostics. Turns before this was recorded say not_recorded; turns past the retention period say retention_expired. "
       + UNTRUSTED,
     inputSchema: Object.freeze({
       type: "object" as const,

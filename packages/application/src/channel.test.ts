@@ -1,20 +1,28 @@
 import type { ConverseCommand } from "@aws-sdk/client-bedrock-runtime";
+import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import {
   BedrockChannelModel,
   collectModelUsage,
+  chooseSpeaker,
   collectValidatorRescues,
+  scaleUrge,
+  SPEAK_THRESHOLD,
   evaluateTrigger,
   type ModelCallUsage,
   mentionedMates,
+  MATE_SYSTEM,
+  THINK_SYSTEM,
   validateDirectorChoice,
   validateMateTurn,
   validateConsolidation,
   validateEstablished,
   validateReflection,
   validateSummary,
+  validateThought,
   type DirectorInput,
+  type ThoughtInput,
   type MateTurnInput,
   type ConsolidationInput,
   type EstablishInput,
@@ -372,6 +380,160 @@ describe("what a Consolidation may say", () => {
     expect(CONSOLIDATE_SYSTEM).toContain("personality is not yours to change");
     for (const name of ["Moulder", "Scullery", "Deep Focus", "Roomba", "Braava", "Tapo", "Dead Reckoning", "Yamanakako", "Cottage"]) {
       expect(CONSOLIDATE_SYSTEM.toLowerCase()).not.toContain(name.toLowerCase());
+    }
+  });
+});
+
+const thoughtInput: ThoughtInput = {
+  world: { name: "Cottage", description: "" },
+  scenario: "",
+  situation: "",
+  facts: [],
+  mate: {
+    ...crew[0]!, traits: [], recurringConcerns: [], establishedFacts: [], beliefs: [], goals: [], feelings: [], latestReports: [],
+    memories: [{ id: "mem-1", account: "Something large used the east rail." }],
+  },
+  crew: [crew[1]!],
+  recent: [{ id: "line-1", speaker: "Deep Focus", kind: "mate", text: "02:14. Movement, east rail.", at: "2026-11-07T00:00:00.000Z" }],
+  perception: { id: "obs-1", kind: "sensed", at: "2026-11-07T00:00:00.000Z", source: "Moulder's chassis", summary: "Stuck." },
+  lastSaid: null,
+};
+
+describe("a Thought", () => {
+  const given = ["obs-1", "line-1", "mem-1"];
+
+  // Property 1: A Thought keeps a citation only when it is among the ids the Mate was given
+  it("keeps a citation only when it is among the ids the Mate was given, and counts each dropped one", () => {
+    fc.assert(fc.property(fc.array(fc.oneof(fc.constantFrom(...given), fc.string()), { maxLength: 12 }), (cites) => {
+      const heard: string[] = [];
+      const thought = validateThought({ urge: 0.5, importance: 3, reason: "r", text: "t", cites }, thoughtInput, (what) => heard.push(what));
+      expect(thought).not.toBeNull();
+      expect(thought!.cites.every((id) => given.includes(id))).toBe(true);
+      expect(new Set(thought!.cites)).toEqual(new Set(cites.filter((id) => given.includes(id))));
+      expect(heard).toHaveLength(cites.filter((id) => !given.includes(id)).length);
+    }));
+  });
+
+  it("may cite a reading of its own Body it was given as unreported, and not one it was not given", () => {
+    const input: ThoughtInput = { ...thoughtInput, unreported: [{ id: "r-1", source: "Deck cam", at: "Sat 7 Nov 09:00", summary: "A deer." }] };
+    const heard: string[] = [];
+    const thought = validateThought({ urge: 0.5, importance: 3, reason: "r", text: "t", cites: ["r-1", "r-2"] }, input, (what) => heard.push(what));
+    expect(thought!.cites).toEqual(["r-1"]);
+    expect(heard).toHaveLength(1);
+  });
+});
+
+describe("the instructions for a Thought and a line", () => {
+  it("name no genre and no World-specific word", () => {
+    const worldWords = ["Moulder", "Scullery", "Deep Focus", "Roomba", "Braava", "Tapo", "Dead Reckoning", "Yamanakako", "cottage", "lightning",
+      "haunt", "paranormal", "investigat", "genre", "in a story", "a story"];
+    for (const [name, text] of [["THINK_SYSTEM", THINK_SYSTEM], ["MATE_SYSTEM", MATE_SYSTEM]] as const) {
+      for (const word of worldWords) expect(text.toLowerCase(), `${name} names ${word}`).not.toContain(word.toLowerCase());
+    }
+  });
+
+  it("carry the sensed, told, and nothing-else rule, and take tone from the World's configuration", () => {
+    for (const text of [THINK_SYSTEM, MATE_SYSTEM]) {
+      expect(text).toContain("What you state as sensed is only what your own device reported");
+      expect(text).toContain("told by them, never as something you saw");
+    }
+    expect(THINK_SYSTEM).toContain("World's description and scenario");
+    expect(MATE_SYSTEM).toContain("World's description and Scenario");
+  });
+
+  it("leave staying silent to the Thought, not the line", () => {
+    expect(MATE_SYSTEM).not.toMatch(/stay silent|empty say/u);
+  });
+});
+
+describe("the Thought step", () => {
+  const reply = (body: unknown) => ({ output: { message: { content: [{ text: JSON.stringify(body) }] } } });
+  const modelWith = (commands: ConverseCommand[], body: unknown) => new BedrockChannelModel({
+    region: "us-east-1", mateModelId: "mate-model", directorModelId: "director-model",
+    client: { send: async (command: ConverseCommand) => { commands.push(command); return reply(body); } },
+  });
+
+  it("makes one call to the Mate's model, keeps a low Urge as it is, and makes no call to write a line", async () => {
+    const commands: ConverseCommand[] = [];
+    const model = modelWith(commands, { text: "Stuck again.", urge: 0.1, importance: 2, reason: "Nothing new.", cites: ["obs-1"] });
+    const thought = await model.think(thoughtInput);
+    expect(thought).toEqual({ urge: 0.1, importance: 2, reason: "Nothing new.", text: "Stuck again.", cites: ["obs-1"] });
+    expect(commands).toHaveLength(1);
+    expect(commands[0]!.input.modelId).toBe("mate-model");
+    expect(JSON.stringify(commands[0]!.input.system)).toContain("You are given one perception");
+  });
+
+  it("gives the Mate a picture it perceived, and never writes the picture bytes into the text", async () => {
+    const commands: ConverseCommand[] = [];
+    const model = modelWith(commands, { text: "A frame.", urge: 0.5, importance: 3, reason: "r", cites: [] });
+    await model.think({ ...thoughtInput, perception: { ...thoughtInput.perception, image: new Uint8Array([1, 2]) } });
+    const content = commands[0]!.input.messages?.[0]?.content ?? [];
+    expect(content.some((block) => "image" in block && block.image !== undefined)).toBe(true);
+    expect(JSON.stringify(content[0])).not.toContain("\"image\"");
+  });
+
+  it("repairs a malformed Thought and counts each repair", async () => {
+    const rescues: ValidatorRescue[] = [];
+    const model = modelWith([], { text: "  Hm.  ", urge: 7, importance: "high", reason: "", cites: ["nope", "obs-1"] });
+    const thought = await collectValidatorRescues(rescues, () => model.think(thoughtInput));
+    expect(thought).toEqual({ urge: 1, importance: 3, reason: "No reason was given.", text: "Hm.", cites: ["obs-1"] });
+    expect(rescues.every((rescue) => rescue.call === "think" && rescue.modelId === "mate-model")).toBe(true);
+    expect(rescues.map((rescue) => rescue.what)).toEqual([
+      "urge 7 became 1", "importance was missing, so it became 3", "the thought gave no reason", "cited \"nope\", which it was not given",
+    ]);
+  });
+
+  it("drops a Thought that says nothing, and counts it", () => {
+    const heard: string[] = [];
+    expect(validateThought({ urge: 0.9, importance: 5, reason: "r", text: "  ", cites: [] }, thoughtInput, (what) => heard.push(what))).toBeNull();
+    expect(validateThought("not an object", thoughtInput, (what) => heard.push(what))).toBeNull();
+    expect(heard).toEqual(["the thought said nothing, so it was dropped", "the thought was not an object, so it was dropped"]);
+  });
+
+  it("clamps Urge and importance and keeps what is in range", () => {
+    expect(validateThought({ urge: -2, importance: 9, reason: "r", text: "t", cites: ["mem-1", "line-1"] }, thoughtInput))
+      .toEqual({ urge: 0, importance: 5, reason: "r", text: "t", cites: ["mem-1", "line-1"] });
+    expect(validateThought({ urge: 0.6, importance: 1, reason: "r", text: "t" }, thoughtInput)).toMatchObject({ urge: 0.6, importance: 1, cites: [] });
+  });
+});
+
+describe("who speaks for a Perception", () => {
+  const mates = ["a", "b", "c", "d"];
+  const thoughts = fc.array(fc.record({ mateId: fc.constantFrom(...mates), urge: fc.double({ min: 0, max: 1, noNaN: true }), talk: fc.double({ min: 0.5, max: 1.5, noNaN: true }) }), { maxLength: 6 })
+    .map((items) => [...new Map(items.map((item) => [item.mateId, { mateId: item.mateId, scaledUrge: scaleUrge(item.urge, item.talk) }])).values()]);
+
+  // Property 3: A Mate speaks exactly when its scaled Urge is the highest and reaches the Speak_Threshold
+  it("picks the highest scaled Urge when it reaches the Speak_Threshold, and no one otherwise", () => {
+    fc.assert(fc.property(thoughts, (held) => {
+      const speaker = chooseSpeaker(held);
+      const top = Math.max(-1, ...held.map((thought) => thought.scaledUrge));
+      if (top < SPEAK_THRESHOLD) {
+        expect(speaker).toBeNull();
+        return;
+      }
+      const chosen = held.find((thought) => thought.mateId === speaker)!;
+      expect(chosen.scaledUrge).toBe(top);
+      // The same scaled Urge is ordered by Mate id.
+      expect(speaker).toBe(held.filter((thought) => thought.scaledUrge === top).map((thought) => thought.mateId).sort()[0]);
+    }));
+  });
+
+  it("scales an Urge by Talkativeness, so 0.4 at 1.5 reaches the threshold and 0.9 at 0.5 does not", () => {
+    expect(SPEAK_THRESHOLD).toBe(0.6);
+    expect(chooseSpeaker([{ mateId: "a", scaledUrge: scaleUrge(0.4, 1.5) }])).toBe("a");
+    expect(chooseSpeaker([{ mateId: "a", scaledUrge: scaleUrge(0.9, 0.5) }])).toBeNull();
+  });
+
+  it("does not scale an Urge for a member's message, so a quiet Mate with Urge 0.7 speaks", () => {
+    expect(scaleUrge(0.7, 0.5, true)).toBe(0.7);
+    expect(chooseSpeaker([{ mateId: "a", scaledUrge: scaleUrge(0.7, 0.5, true) }])).toBe("a");
+    expect(chooseSpeaker([{ mateId: "a", scaledUrge: scaleUrge(0.7, 0.5) }])).toBeNull();
+  });
+
+  it("tells every Mate never to say that something did not happen, beyond its own Body's senses", () => {
+    for (const text of [THINK_SYSTEM, MATE_SYSTEM]) {
+      expect(text).toContain("Never say that something did not happen");
+      expect(text).toContain("If you have no device, you know only what you were told");
     }
   });
 });

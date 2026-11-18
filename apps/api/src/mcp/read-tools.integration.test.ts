@@ -37,6 +37,8 @@ const ids = Object.freeze({
   unrecorded: "64000000-0000-4000-8000-000000000062",
   expired: "64000000-0000-4000-8000-000000000063",
   foreignMessage: "64000000-0000-4000-8000-000000000064",
+  foreignMate: "64000000-0000-4000-8000-000000000032",
+  foreignMateMessage: "64000000-0000-4000-8000-000000000065",
 });
 const adminSession: AgentSession = { userId: ids.admin, organizationId: ids.organization };
 const pepper = createCredentialPepper(randomBytes(32).toString("base64"));
@@ -46,7 +48,7 @@ const PICTURE_KEY = "read-tools/world/still.jpg";
 async function removeFixture(pool: Pool): Promise<void> {
   const orgs = [ids.organization, ids.otherOrganization];
   for (const table of [
-    "turn_input_record", "model_usage_record", "gateway_status_event", "gateway", "channel_message", "observation",
+    "mate_thought", "turn_input_record", "model_usage_record", "gateway_status_event", "gateway", "channel_message", "observation",
     "media_object", "provider_capability", "installed_device", "provider", "mate",
     "agent_security_event", "agent_credential", "agent_connection_permission", "agent_connection",
   ]) {
@@ -113,6 +115,20 @@ async function createFixture(pool: Pool): Promise<void> {
   await pool.query(`INSERT INTO app.gateway (id, organization_id, environment_id, name, service_principal_id, token_hash, last_seen_at)
     VALUES ($1, $2, $3, 'Study Mac', $4, $5, now())`, [ids.gateway, ids.organization, ids.world, principal.rows[0]!.id, gatewayToken]);
   await pool.query("SELECT app.record_gateway_online($1)", [gatewayToken]);
+
+  // What the Mate thought before it said the recorded line, and a Thought in another Organization's World.
+  await pool.query(`INSERT INTO app.mate_thought (organization_id, environment_id, mate_id, perception_id, perception_kind, moment_id,
+      urge, scaled_urge, importance, reason, thought, cited_ids, spoke, channel_message_id)
+    VALUES ($1, $2, $3, $4, 'sensed', $5, 0.8, 0.88, 4, 'Something moved at the rail.', 'A figure by the rail. Worth saying.', ARRAY['obs-1'], true, $6)`,
+  [ids.organization, ids.world, ids.mate, randomUUID(), randomUUID(), ids.recorded]);
+  await pool.query(`INSERT INTO app.mate (id, organization_id, environment_id, display_name, profile, continuity)
+    VALUES ($1, $2, $3, 'Foreign Mate', '{}'::jsonb, '{"memories":[]}'::jsonb)`, [ids.foreignMate, ids.otherOrganization, ids.foreignWorld]);
+  await pool.query(`INSERT INTO app.channel_message (id, organization_id, environment_id, sender_kind, sender_mate_id, sender_label, wake_reason, body)
+    VALUES ($1, $2, $3, 'mate', $4, 'Foreign Mate', 'trigger', 'A foreign thought said.')`, [ids.foreignMateMessage, ids.otherOrganization, ids.foreignWorld, ids.foreignMate]);
+  await pool.query(`INSERT INTO app.mate_thought (organization_id, environment_id, mate_id, perception_id, perception_kind, moment_id,
+      urge, scaled_urge, importance, reason, thought, cited_ids, spoke, channel_message_id)
+    VALUES ($1, $2, $3, $4, 'told', $5, 0.9, 0.9, 3, 'A foreign reason.', 'A foreign private thought.', '{}', true, $6)`,
+  [ids.otherOrganization, ids.foreignWorld, ids.foreignMate, randomUUID(), randomUUID(), ids.foreignMateMessage]);
 
   // Usage: the Mate's turn and a Director call.
   await pool.query(`INSERT INTO app.model_usage_record (organization_id, environment_id, actor_id, actor_kind, model_identifier,
@@ -212,10 +228,39 @@ describePostgres("the read tools, end to end", () => {
       inputs: [{ kind: "summary", text: "Moulder suspects the deck." }, { kind: "observation", label: "Deck cam", text: "Motion in view." }],
     } });
     expect(await read(credential, { tool: "read_turn_facts", entryId: ids.unrecorded }))
-      .toMatchObject({ outcome: "ok", value: { status: "not_recorded", inputs: null } });
+      .toMatchObject({ outcome: "ok", value: { status: "not_recorded", inputs: null, thought: null } });
     expect(await read(credential, { tool: "read_turn_facts", entryId: ids.expired }))
       .toMatchObject({ outcome: "ok", value: { status: "retention_expired", inputs: null } });
     expect(await read(credential, { tool: "read_turn_facts", entryId: ids.foreignMessage })).toMatchObject({ outcome: "ok", isError: true });
+  });
+
+  it("gives the Thought and the Urge behind a line beside what the Mate said, and keeps every earlier field", async () => {
+    const credential = await connect(["read_diagnostics"]);
+    const facts = await read(credential, { tool: "read_turn_facts", entryId: ids.recorded });
+    if (facts.outcome !== "ok") throw new Error("expected ok");
+    expect(Object.keys(facts.value)).toEqual(expect.arrayContaining(["entryId", "mateId", "mate", "said", "at", "status", "inputs", "timing", "thought"]));
+    expect(facts.value).toMatchObject({
+      said: "02:14. Movement.", status: "recorded", timing: { model: "mate-model" },
+      thought: {
+        perceptionKind: "sensed", urge: 0.8, scaledUrge: 0.88, importance: 4,
+        reason: "Something moved at the rail.", text: "A figure by the rail. Worth saying.", citedIds: ["obs-1"],
+      },
+    });
+    // The turn whose record has expired still says what the Mate thought; a line from before Thoughts has none.
+    expect(await read(credential, { tool: "read_turn_facts", entryId: ids.expired }))
+      .toMatchObject({ outcome: "ok", value: { status: "retention_expired", thought: null } });
+  });
+
+  it("does not give a Thought to a connection without read_diagnostics, or one from another World", async () => {
+    expect(await read(await connect(["read_channel"]), { tool: "read_turn_facts", entryId: ids.recorded })).toEqual({ outcome: "denied", category: "permission_denied" });
+    const credential = await connect(["read_diagnostics"]);
+    // The other World's line, with its Thought: not a message in this World.
+    const foreign = await read(credential, { tool: "read_turn_facts", entryId: ids.foreignMateMessage });
+    expect(foreign).toMatchObject({ outcome: "ok", isError: true });
+    expect(JSON.stringify(foreign)).not.toContain("foreign private thought");
+    // Neither the Channel events nor the health of this World carry a Thought.
+    const events = await all(await connect(["read_channel", "read_diagnostics"]));
+    expect(JSON.stringify(events)).not.toContain("Worth saying");
   });
 
   it("reads health and spend for the World", async () => {

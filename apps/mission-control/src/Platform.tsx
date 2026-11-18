@@ -80,6 +80,8 @@ export type WorldView = Readonly<{
       name: string;
       identitySummary: string;
       traits: readonly string[];
+      /** 0.5 (quiet) to 1.5 (chatty); a Mate with none reads as 1.0. */
+      talkativeness?: number;
       /** The device this Mate is, or null while its Body is not connected. */
       bodyDeviceId: string | null;
     }>[];

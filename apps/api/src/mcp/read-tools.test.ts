@@ -96,13 +96,13 @@ function authorization(granted: string[], expiresAt = new Date(NOW.getTime() + 3
   };
 }
 
-function fakeRunner(events: WorldEventRow[], granted: string[], expiresAt?: Date) {
+function fakeRunner(events: WorldEventRow[], granted: string[], expiresAt?: Date, facts: Record<string, unknown> | null = null) {
   const seen: { after: number; max: number }[] = [];
   const runner: ReadToolRunner = {
     async run(_request, operation) {
       const reads = {
         events: async (after: number, max: number) => { seen.push({ after, max }); return events.filter((event) => event.seq > after).slice(0, max); },
-        turnFacts: async () => null,
+        turnFacts: async () => facts,
         health: async () => ({ devices: [], gateways: [{ gatewayId: "g", gateway: "Study Mac", lastSeenAt: new Date(NOW.getTime() - 60_000).toISOString() }] }),
         spend: async () => [],
       };
@@ -171,6 +171,15 @@ describe("running a read tool", () => {
     const health = await tools.run({ credential: "t", args: { tool: "read_health", observationsPerDevice: 5 } });
     if (health.outcome !== "ok") throw new Error("expected ok");
     expect(health.value.gateways).toEqual([expect.objectContaining({ gateway: "Study Mac", online: true })]);
+  });
+
+  it("passes the Thought and Urge behind a line through, beside what was said", async () => {
+    const turn = { entryId: "c0000000-0000-4000-8000-0000000000aa", said: "Something at the glass.", thought: { urge: 0.8, importance: 3, reason: "It saw it first." } };
+    const { runner } = fakeRunner([], ["read_diagnostics"], undefined, turn);
+    const facts = await new ReadTools({ runner, gatewayOnlineMs: 600_000, now: () => NOW })
+      .run({ credential: "t", args: { tool: "read_turn_facts", entryId: turn.entryId } });
+    expect(facts).toMatchObject({ outcome: "ok", value: turn });
+    expect(facts).not.toMatchObject({ isError: true });
   });
 
   it("reads 30 days of spend by default and refuses a range over 367 days", async () => {

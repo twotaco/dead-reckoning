@@ -8,9 +8,13 @@ import {
   consolidationView,
   checkSources,
   continuityForSave,
+  chooseSpeaker,
+  MOMENT_CAP,
   evaluateTrigger,
+  scaleUrge,
   mergeDecision,
   type CheckedDecision,
+  type AccountLabel,
   type ExchangeRecords,
   isRetired,
   upgradeContinuity,
@@ -22,8 +26,11 @@ import {
   type CapabilityDeclaration,
   type ChannelLine,
   type ChannelModel,
+  type MateThought,
+  type MateTurn,
+  type OwnReading,
+  type ThoughtInput,
   type CrewMember,
-  type DirectorChoice,
   type InnerLife,
   type MateTurnInput,
   collectModelUsage,
@@ -39,22 +46,19 @@ import type {
   ClaimedWork,
   DeviceActionSummary,
   PendingWorkKind,
+  PerceivePayload,
   TenantRepositories,
   TenantTransactionRunner,
   VerifiedPrincipalContext,
 } from "@dead-reckoning/postgres";
 import { BOUNDED_MOVEMENT_CAPABILITY } from "@dead-reckoning/domain";
-import { DeviceActionError, MovementCapabilityError } from "@dead-reckoning/postgres";
+import { DeviceActionError, MovementCapabilityError, readTalkativeness } from "@dead-reckoning/postgres";
 
 import { movementPolicyFor } from "./movement-capability.js";
 import { LOOK_AGAIN, askPointer, asksToStop, groundLabels, movementFor } from "./movement-loop-view.js";
+import { citedObservations, deliver, deliverMessage, readingsTheLinesCover, receiversOf, untoldReadings } from "./perceptions.js";
 import type { WorkHandler } from "./worker.js";
 
-/**
- * A fuse: turns in one exchange before it's stopped, whatever the Director
- * says. An exchange that runs this long is almost certainly going in circles.
- */
-export const RUNAWAY_FUSE = 10;
 /** The latest lines everyone sees word for word, after the World's running summary. */
 const RECENT_LINES = 12;
 /** How long after an exchange ends it is folded into the summary and reflected on. */
@@ -63,6 +67,13 @@ export const WRAP_UP_DELAY_MS = 45_000;
 const WRAP_UP_MIN_LINES = 3;
 /** A Heartbeat lets a conversation this recent carry on rather than starting another. */
 const CONVERSATION_QUIET_MS = 120_000;
+/** A failing step is retried by the worker this many times in all; the last attempt gives up on a Mate's Thought or line and goes on. */
+export const MAX_ATTEMPTS = 3;
+/** The newest lines the told-check reads for a member with no earlier message (the most `recent` returns). */
+const TOLD_WINDOW = 200;
+/** One page of lines after a member's previous message, and the most pages read. shortcut: past 10,000 lines after a member's previous line the newest are not read, so a reading cited only there may show as untold; upgrade if a World runs that long between one member's lines. */
+const TOLD_WINDOW_PAGE = 500;
+const TOLD_PAGES = 20;
 /** Reads a private still so a Mate can look at what its own device captured. */
 export interface StillReader {
   read(objectKey: string): Promise<Uint8Array | null>;
@@ -155,7 +166,290 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
     return false;
   }
 
+  /** A member who may approve asks a Mate's loop to stop: it ends and its waiting sequence is declined. */
+  async function stopOnRequest(
+    job: ClaimedWork, as: (operation: string) => VerifiedPrincipalContext, mate: ChannelMate, said: string, messageId: string,
+  ): Promise<void> {
+    if (mate.body === null || !asksToStop(said)) return;
+    await runner.run(as("character_write"), (repositories) => repositories.deviceActions.stopLoop(job.environmentId, mate.body!.providerId, messageId))
+      .catch((error: unknown) => {
+        if (!(error instanceof DeviceActionError)) throw error;
+        log(`${mate.name}'s loop wasn't stopped: ${error.message}`);
+      });
+  }
+
+  /**
+   * Posts a Mate's line with what it was given, then makes the proposal it asked for, in its own transaction so a refused
+   * proposal never costs the Mate its words. `afterPost` runs in the posting transaction, after the line is saved.
+   */
+  async function postTurn(
+    job: ClaimedWork,
+    as: (operation: string) => VerifiedPrincipalContext,
+    input: Readonly<{
+      scene: Scene; mate: ChannelMate; turn: MateTurn; wake: MateTurnInput["wake"]; askedIn: string | null;
+      sensed: ChannelObservation | null; recalled: RecallSet; spoke: ModelCallUsage | undefined;
+      /** The Moment the line belongs to, with its Mate lines so far (this one included), so a refusal note stays inside its cap. */
+      moment?: Readonly<{ momentId: string; mateLines: number }>;
+      /** The Observations the line cites; the sensed reading alone when not given. */
+      observationIds?: readonly string[];
+      /** Recorded with the line, such as the Moment's cap. */
+      record?: Readonly<Record<string, unknown>>;
+      afterPost: (repositories: TenantRepositories, message: ChannelMessageRecord) => Promise<void>;
+    }>,
+  ): Promise<void> {
+    const { scene, mate, turn, wake, askedIn, sensed, recalled, spoke } = input;
+    let proposedIn: string | null = null;
+    await runner.run(as("character_write"), async (repositories) => {
+      const message = await repositories.channel.post({
+        environmentId: job.environmentId,
+        senderKind: "mate",
+        senderMateId: mate.id,
+        senderLabel: mate.name,
+        addresseeMateIds: turn.addressMateIds,
+        wakeReason: wake,
+        body: turn.say!,
+        observationIds: input.observationIds ?? (sensed === null ? [] : [sensed.id]),
+        mediaIds: turn.showImage && sensed !== null ? sensed.mediaIds.slice(0, 1) : [],
+        // What the Mate says the picture shows, for the other Mates and the Director; people see the picture itself.
+        // It is that Mate's interpretation, stored and passed on as one, never as a record of what the picture holds.
+        ...(turn.showImage && turn.picture !== null ? { request: { picture: turn.picture, pictureLabel: PICTURE_LABEL, ...input.record } } : input.record === undefined ? {} : { request: input.record }),
+      });
+      proposedIn = message.id;
+      // What this Mate was given for the turn, kept with what it said.
+      await repositories.events.insertTurnInputRecord(job.environmentId, {
+        channelEntryId: message.id,
+        mateId: mate.id,
+        inputsJson: turnInputsJson(scene, mate, sensed, recalled),
+        timing: spoke === undefined ? null : {
+          model: spoke.modelId, inputTokens: spoke.inputTokens, outputTokens: spoke.outputTokens, elapsedMs: spoke.elapsedMs,
+        },
+      });
+      await input.afterPost(repositories, message);
+    });
+    if (turn.propose !== null && proposedIn !== null) {
+      // Its own transaction, after the message is saved: a refused proposal never costs the Mate its words.
+      // The database checks it's this Mate's own body, within bounds, and nothing else is waiting or running;
+      // it approves it when an owner or operator asked, or when it is a tested action in a live World inside its hours.
+      const proposal = turn.propose;
+      const messageId: string = proposedIn;
+      try {
+        if (proposal.action === BOUNDED_MOVEMENT_CAPABILITY && proposal.endLoop === true) {
+          await runner.run(as("character_write"), (repositories) => repositories.deviceActions.endLoop(job.environmentId, mate.id, turn.say!, messageId));
+        } else if (proposal.action === BOUNDED_MOVEMENT_CAPABILITY && proposal.sequence !== undefined) {
+          const labels = groundLabels(scene.lines, sensed === null ? null : { id: sensed.id, summary: observationSummary(sensed) });
+          // Readiness is read and the proposal stored in one transaction, so a disable cannot slip between them.
+          const outcome = await runner.run(as("character_write"), (repositories) => proposeBoundedMovement({
+            proposalInputs: (environmentId, mateId) => repositories.movementCapability.proposalInputs(environmentId, mateId),
+            store: (record) => repositories.deviceActions.proposeBoundedMovement(record),
+          }, movementPolicyFor, {
+            environmentId: job.environmentId, mateId: mate.id, reason: turn.say!, channelMessageId: messageId,
+            askedIn, sequence: proposal.sequence, newId: randomUUID,
+            grounds: (proposal.grounds ?? []).map((id) => ({ id, label: labels.get(id) ?? id })),
+            ...(proposal.intendedResult === undefined ? {} : { intendedResult: proposal.intendedResult }),
+          }));
+          if ("eligibleForApproval" in outcome) throw new DeviceActionError("invalid_input", outcome.reasons.join(" "));
+        } else {
+          await runner.run(as("character_write"), (repositories) => repositories.deviceActions.propose(
+            job.environmentId, mate.id, proposal.action, { seconds: proposal.seconds }, turn.say!, messageId, askedIn));
+        }
+      } catch (error) {
+        if (!(error instanceof DeviceActionError) && !(error instanceof MovementCapabilityError)) throw error;
+        log(`${mate.name}'s proposal wasn't recorded: ${error.message}`);
+        // A loop that has used its budget is over; Safe Return Home takes the Body home when its last sequence ended.
+        if (error instanceof DeviceActionError && error.code === "not_allowed" && /reached its limit/u.test(error.message) && mate.body !== null) {
+          await runner.run(as("character_write"), (repositories) =>
+            repositories.deviceActions.closeLoop(job.environmentId, mate.body!.providerId, "budget")).catch(() => undefined);
+        }
+        // Said in the Channel, so the owner sees why nothing happened, and kept so the Mate hears it next turn.
+        const what = proposedWhat(proposal.action, proposal.seconds);
+        // It is also a Perception for the Mate it names: the result of its own action.
+        await runner.run(as("character_write"), async (repositories) => {
+          const note = await repositories.channel.post({
+            environmentId: job.environmentId,
+            senderKind: "director",
+            senderLabel: "Director",
+            addresseeMateIds: [mate.id],
+            wakeReason: "none",
+            body: `${mate.name}: ${what} didn't go ahead. ${error.message}`,
+            request: { refused: { what, reason: error.message } },
+          });
+          // In the same Moment, so a Mate that proposes, is refused and proposes again meets the cap; at the cap, nobody hears it.
+          if (input.moment === undefined) await deliverMessage(repositories, job.environmentId, note);
+          else if (input.moment.mateLines < MOMENT_CAP) await deliverMessage(repositories, job.environmentId, note, input.moment);
+        });
+      }
+    }
+  }
+
   return {
+    // One Perception: every Mate that receives it thinks, and the one that most wants to speak, if any, does.
+    perceive: async (job, as) => {
+      const { perception, receiverMateIds, momentId, mateLines, heartbeat } = job.payload as unknown as PerceivePayload;
+      const lastAttempt = job.attempts >= MAX_ATTEMPTS;
+      const scene = await runner.run(as("character_write"), async (repositories) => {
+        const loaded = {
+          ...await loadScene(repositories, job.environmentId, perception.from === "reading" ? perception.id : null, now()),
+          actions: await repositories.deviceActions.latest(job.environmentId),
+          thoughts: await repositories.channel.thoughtsAbout(job.environmentId, perception.id),
+        };
+        const receivers = loaded.crew.filter((member) => receiverMateIds.includes(member.id));
+        const movements = new Map<string, Awaited<ReturnType<typeof movementFor>>>();
+        const lastSaid = new Map<string, string | null>();
+        for (const mate of receivers) {
+          movements.set(mate.id, await movementFor(repositories, job.environmentId, mate));
+          lastSaid.set(mate.id, await repositories.channel.lastSaidBy(job.environmentId, mate.id));
+        }
+        // A member's line: whom it names (and, for readings they were not told, where their previous line stands).
+        const member = perception.from === "member" ? await repositories.channel.memberMessageContext(job.environmentId, perception.id) : null;
+        // What each Mate's own Body reported since that member's previous line. The Mate decides whether it answers anything.
+        const own = new Map<string, readonly ChannelObservation[]>();
+        if (member !== null) {
+          const readings = new Map<string, readonly ChannelObservation[]>();
+          for (const mate of receivers) {
+            if (mate.body === null) continue;
+            readings.set(mate.id, await repositories.channel.readingsBetween(
+              job.environmentId, mate.body.providerId, member.previous?.at ?? null, perception.at));
+          }
+          // Leave out what the member was already told: a line after their previous one cites it, or it was posted as a card.
+          // The told-check must see every line a reading could be cited by, whatever the readings window is: with a previous
+          // line, read every line after it, a page at a time; with none, only the newest TOLD_WINDOW lines are read, so a
+          // reading older than that window is left out rather than shown as untold.
+          const after: ChannelMessageRecord[] = [];
+          if ([...readings.values()].some((list) => list.length > 0)) {
+            if (member.previous === null) after.push(...await repositories.channel.recent(job.environmentId, TOLD_WINDOW));
+            else {
+              let from = member.previous.sequence;
+              for (let page = 0; page < TOLD_PAGES; page += 1) {
+                const lines = await repositories.channel.since(job.environmentId, from, TOLD_WINDOW_PAGE);
+                after.push(...lines);
+                if (lines.length < TOLD_WINDOW_PAGE) break;
+                from = lines[lines.length - 1]!.sequence;
+              }
+            }
+          }
+          for (const [mateId, list] of readings) {
+            const judged = member.previous === null ? readingsTheLinesCover(list, after, TOLD_WINDOW) : list;
+            own.set(mateId, untoldReadings(judged, after));
+          }
+        }
+        // A picture another Mate showed in the Channel: its line carries the picture and says what it showed.
+        const said = perception.from === "mate" ? loaded.messages.find((message) => message.id === perception.id) : undefined;
+        const shownKey = said !== undefined && said.senderKind === "mate" && said.mediaIds.length > 0 && typeof said.request?.picture === "string"
+          ? await repositories.channel.stillKey(job.environmentId, said.mediaIds) : null;
+        return { ...loaded, receivers, movements, lastSaid, member, own, shownKey };
+      });
+      // Someone already spoke for this Perception (a retry): no one speaks twice from one Perception.
+      if (scene.thoughts.some((thought) => thought.spoke)) return;
+      if (perception.from === "member") {
+        for (const mate of scene.receivers) await stopOnRequest(job, as, mate, perception.summary, perception.id);
+      }
+
+      // Every Mate that has no Thought yet thinks, at the same time; a Mate that already has one is skipped.
+      const had = new Set(scene.thoughts.map((thought) => thought.mateId));
+      // Whom the line names, from a member or from another Mate: each named Mate's Thought is told it was spoken to.
+      const spokenToIds = scene.member?.addresseeMateIds
+        ?? (perception.from === "mate" ? scene.messages.find((message) => message.id === perception.id)?.addresseeMateIds : undefined) ?? [];
+      const thinking = await Promise.all(scene.receivers.filter((mate) => !had.has(mate.id)).map(async (mate) => {
+        try {
+          const sensed = sensedBy(scene, mate);
+          // Its own Body's picture, or one another Mate has shown in the Channel; never one that has not been shown.
+          const shown = sensed !== null && scene.stillKey !== null ? scene.stillKey : scene.shownKey;
+          const image = shown !== null && dependencies.stills ? await dependencies.stills.read(shown) : null;
+          const recalled = recall(mate.continuity, sceneRecallTurn(now(), scene, mate, sensed));
+          const thought = await metered(as, job.environmentId, mate.id, () => model.think(thoughtInput(scene, mate, recalled, perception, image, {
+            movement: scene.movements.get(mate.id), lastSaid: scene.lastSaid.get(mate.id) ?? null,
+            spokenTo: spokenToIds.includes(mate.id),
+            unreported: ownReadings(scene, mate),
+          })));
+          return { mate, thought, failed: false };
+        } catch (error) {
+          log(`${mate.name} could not think about ${perception.id}: ${error instanceof Error ? error.message : String(error)}`);
+          return { mate, thought: null as MateThought | null, failed: true };
+        }
+      }));
+      const held: HeldThought[] = scene.thoughts.map((thought) => ({ ...thought }));
+      await runner.run(as("character_write"), async (repositories) => {
+        for (const { mate, thought } of thinking) {
+          if (thought === null) continue;
+          // Only the platform scales an Urge; the Mate is never told its own Talkativeness. A member's message is not scaled.
+          const saved = { ...thought, mateId: mate.id, scaledUrge: scaleUrge(thought.urge, readTalkativeness(mate.profile), perception.from === "member") };
+          await repositories.channel.recordThought({
+            environmentId: job.environmentId, mateId: mate.id, perceptionId: perception.id, perceptionKind: perception.kind, momentId,
+            urge: saved.urge, scaledUrge: saved.scaledUrge, importance: saved.importance, reason: saved.reason, text: saved.text,
+            cites: saved.cites, channelMessageId: null,
+          });
+          held.push({ ...saved, text: saved.text });
+        }
+      });
+      // The Thoughts that worked are kept; the job fails so the worker thinks again only for the Mates that failed.
+      const failed = thinking.filter((result) => result.failed).map((result) => result.mate.name);
+      if (failed.length > 0 && !lastAttempt) throw new Error(`${failed.join(", ")} could not think about ${perception.id}`);
+      if (failed.length > 0) log(`${failed.join(", ")} kept ${perception.id} with no Thought after ${job.attempts} attempts`);
+
+      const speakerId = chooseSpeaker(held);
+      const mate = scene.receivers.find((member) => member.id === speakerId);
+      const thought = held.find((candidate) => candidate.mateId === speakerId);
+      if (mate === undefined || thought === undefined) {
+        await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
+        return;
+      }
+      const sensed = sensedBy(scene, mate);
+      const image = sensed !== null && scene.stillKey !== null && dependencies.stills ? await dependencies.stills.read(scene.stillKey) : null;
+      const recalled = recall(mate.continuity, sceneRecallTurn(now(), scene, mate, sensed));
+      const wake = wakeFor(perception, heartbeat === true);
+      const speaking: ModelCallUsage[] = [];
+      let turn: MateTurn;
+      // The readings of its own Body it was given beyond what it just sensed: a line may cite these and nothing else.
+      const unreported = ownReadings(scene, mate);
+      try {
+        turn = await metered(as, job.environmentId, mate.id, () => model.speak(speakInput(scene, mate, recalled, scene.movements.get(mate.id), sensed, image, {
+          unreported, wake, thought: { urge: thought.urge, importance: thought.importance as MateThought["importance"], reason: thought.reason, text: thought.text, cites: thought.cites },
+          ...(heartbeat === true ? { request: perception.summary } : {}),
+        })), speaking);
+      } catch (error) {
+        if (!lastAttempt) throw error;
+        log(`${mate.name} kept ${perception.id} with no line after ${job.attempts} attempts: ${error instanceof Error ? error.message : String(error)}`);
+        await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
+        return;
+      }
+      if (turn.say === null) {
+        await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
+        return;
+      }
+      // A Moment holds at most MOMENT_CAP Mate lines. The last one is not delivered, and the cap is recorded with it.
+      const capped = mateLines + 1 >= MOMENT_CAP;
+      await postTurn(job, as, {
+        scene, mate, turn, wake, askedIn: perception.from === "member" ? perception.id : null, sensed, recalled, spoke: speaking.at(-1),
+        observationIds: citedObservations(sensed?.id ?? null, thought.cites, unreported.map((reading) => reading.id)),
+        moment: { momentId, mateLines: mateLines + 1 },
+        ...(capped ? { record: { momentCapped: true } } : {}),
+        afterPost: async (repositories, message) => {
+          // The Thought is marked spoke in the posting transaction: a Thought is spoken exactly when its line exists.
+          if (!await repositories.channel.markThoughtSpoke(job.environmentId, mate.id, perception.id, message.id)) {
+            throw new Error(`${mate.name} already spoke about ${perception.id}`);
+          }
+          if (capped) {
+            log(`moment cap: ${mate.name}'s line ended a Moment in ${job.environmentId} after ${mateLines + 1} Mate lines`);
+            await wrapUpLater(repositories, job);
+            return;
+          }
+          // Its line is the next Perception, in the same Moment.
+          await deliverMessage(repositories, job.environmentId, message, { momentId, mateLines: mateLines + 1 });
+        },
+      });
+    },
+
+    // Left over from before Mates chose to speak: a queued director_turn only makes sure the member's message it followed was
+    // delivered as a Perception (the dedupe key perceive:<id> keeps that from happening twice), and chooses no speaker.
+    director_turn: async (job, as) => {
+      const after = text(job.payload.afterMessageId);
+      if (after === "") return;
+      await runner.run(as("character_write"), async (repositories) => {
+        const message = (await repositories.channel.recent(job.environmentId, 20)).find((line) => line.id === after && line.senderKind === "member");
+        if (message !== undefined) await deliverMessage(repositories, job.environmentId, message);
+      });
+    },
+
     // Merges a Mate's repeated memories into beliefs and retires the ones that say the same thing.
     consolidate: async (job, as) => {
       await consolidateMate(job, as, text(job.payload.mateId));
@@ -176,13 +470,14 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         if (lookAgain) await settleLookAgain(repositories, job.environmentId, observation);
         if (!decision.fires && !lookAgain) return;
         if (routing.mateId !== null) {
-          // Its own device sensed it: only that Mate knows, until it says so.
-          await enqueue(repositories, job, "mate_turn",
-            { mateId: routing.mateId, observationId, wake: "trigger", chain: 0 },
-            `turn:${routing.mateId}:observation:${observationId}`);
+          // Its own device sensed it: only that Mate perceives it, and it need not speak.
+          const crew = await repositories.channel.crew(job.environmentId);
+          await deliver(repositories, job.environmentId, {
+            id: observation.id, kind: "sensed", source: routing.providerAlias, summary: observationSummary(observation), at: observation.at, from: "reading",
+          }, receiversOf({ kind: "reading", mateId: routing.mateId }, crew.map((mate) => mate.id)));
           return;
         }
-        // A Shared Tool: everyone can read it, so it goes in the Channel as a card.
+        // A Shared Tool: everyone can read it, so it goes in the Channel as a card, which every Mate perceives.
         const card = await repositories.channel.post({
           environmentId: job.environmentId,
           senderKind: "card",
@@ -191,13 +486,12 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           body: cardText(observation, decision.reason),
           observationIds: [observation.id],
         });
-        await enqueue(repositories, job, "director_turn", { afterMessageId: card.id, chain: 0 });
+        await deliverMessage(repositories, job.environmentId, card);
       });
     },
 
     mate_turn: async (job, as) => {
       const mateId = text(job.payload.mateId);
-      const chain = Number(job.payload.chain ?? 0);
       const wake = text(job.payload.wake) as MateTurnInput["wake"];
       // The member's message this turn answers, if any: their asking counts as approving.
       const askedIn = text(job.payload.askedIn) || null;
@@ -210,13 +504,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
 
       // A member who may approve asks it to stop: its loop ends and its waiting sequence is declined, before it answers.
       const asking = askedIn === null ? undefined : scene.lines.find((line) => line.id === askedIn);
-      if (asking !== undefined && asking.kind === "member" && mate.body !== null && asksToStop(asking.text)) {
-        await runner.run(as("character_write"), (repositories) => repositories.deviceActions.stopLoop(job.environmentId, mate.body!.providerId, askedIn))
-          .catch((error: unknown) => {
-            if (!(error instanceof DeviceActionError)) throw error;
-            log(`${mate.name}'s loop wasn't stopped: ${error.message}`);
-          });
-      }
+      if (asking !== undefined && asking.kind === "member") await stopOnRequest(job, as, mate, asking.text, askedIn!);
       const movement = await runner.run(as("character_write"), (repositories) => movementFor(repositories, job.environmentId, mate));
 
       const sensed = scene.observation !== null && scene.observation.providerId === mate.body?.providerId
@@ -225,163 +513,23 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const image = sensed !== null && scene.stillKey !== null && dependencies.stills
         ? await dependencies.stills.read(scene.stillKey)
         : null;
-      const profile = mate.profile;
       // Recalled once: the prompt and the Turn Input Record both use this result.
       const recalled = recall(mate.continuity, sceneRecallTurn(now(), scene, mate, sensed));
       const speaking: ModelCallUsage[] = [];
-      const turn = await metered(as, job.environmentId, mate.id, () => model.speak({
-        world: scene.world,
-        scenario: scene.scenario,
-        situation: scene.situation,
-        facts: scene.facts,
-        mate: {
-          ...crewMember(mate),
-          ...innerLife(mate.continuity, scene.crew, recalled, true),
-          traits: strings(profile.personalityTraits),
-          recurringConcerns: strings(profile.recurringConcerns),
-          establishedFacts: strings(profile.establishedFacts),
-          ...(typeof profile.voice === "string" && profile.voice.trim() ? { voice: profile.voice.trim() } : {}),
-          ...(typeof profile.lens === "string" && profile.lens.trim() ? { lens: profile.lens.trim() } : {}),
-          ...(strings(profile.sampleLines).length > 0 ? { sampleLines: strings(profile.sampleLines) } : {}),
-          latestReports: (mate.body?.latest ?? []).map((report) => ({ at: scene.clock(report.at), summary: observationSummary(report) })),
-          ...(movement === undefined ? {} : { movement }),
-        },
-        crew: scene.crew.filter((member) => member.id !== mate.id).map((member) => crewMember(member, scene.actions)),
-        // Direction is for the owner to see; to the Mates it is private stage direction.
-        recent: scene.told.filter((line) => line.kind !== "director"),
+      const turn = await metered(as, job.environmentId, mate.id, () => model.speak(speakInput(scene, mate, recalled, movement, sensed, image, {
         wake: ["trigger", "mention", "member", "heartbeat", "director"].includes(wake) ? wake : "director",
-        actsOnItsOwn: scene.actsOnItsOwn,
-        ...openAction(scene.actions, mate),
-        ...refusedAction(scene.refusals, scene.actions, mate),
         ...(job.payload.request ? { request: text(job.payload.request) } : {}),
         ...(job.payload.addressedBy ? { addressedBy: text(job.payload.addressedBy) } : {}),
-        ...(sensed === null ? {} : {
-          sensed: {
-            id: sensed.id, source: sensed.providerAlias, at: scene.clock(sensed.at), summary: observationSummary(sensed),
-            ...(image === null ? {} : { image }),
-          },
-        }),
-      }), speaking);
-      const spoke = speaking.at(-1);
+      })), speaking);
       if (turn.say === null) {
         // Nothing to add: this exchange is winding down.
         await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
         return;
       }
-
-      let proposedIn: string | null = null;
-      await runner.run(as("character_write"), async (repositories) => {
-        const message = await repositories.channel.post({
-          environmentId: job.environmentId,
-          senderKind: "mate",
-          senderMateId: mate.id,
-          senderLabel: mate.name,
-          addresseeMateIds: turn.addressMateIds,
-          wakeReason: wake,
-          body: turn.say!,
-          observationIds: sensed === null ? [] : [sensed.id],
-          mediaIds: turn.showImage && sensed !== null ? sensed.mediaIds.slice(0, 1) : [],
-          // What the picture shows, for the other Mates and the Director; people see the picture itself.
-          ...(turn.showImage && turn.picture !== null ? { request: { picture: turn.picture } } : {}),
-        });
-        proposedIn = message.id;
-        // What this Mate was given for the turn, kept with what it said.
-        await repositories.events.insertTurnInputRecord(job.environmentId, {
-          channelEntryId: message.id,
-          mateId: mate.id,
-          inputsJson: turnInputsJson(scene, mate, sensed, recalled),
-          timing: spoke === undefined ? null : {
-            model: spoke.modelId, inputTokens: spoke.inputTokens, outputTokens: spoke.outputTokens, elapsedMs: spoke.elapsedMs,
-          },
-        });
-        if (chain + 1 >= RUNAWAY_FUSE) {
-          log(`fuse: stopped an exchange in ${job.environmentId} after ${chain + 1} turns`);
-          await wrapUpLater(repositories, job);
-          return;
-        }
-        // The Director paces Mates talking to each other: the one named is
-        // usually next, but an exchange that has run its course can end.
-        await enqueue(repositories, job, "director_turn", {
-          afterMessageId: message.id, chain: chain + 1,
-          ...(turn.addressMateIds.length > 0 ? { addressed: [...turn.addressMateIds], addressedBy: mate.name } : {}),
-        }, `director:after:${message.id}`);
+      await postTurn(job, as, {
+        scene, mate, turn, wake, askedIn, sensed, recalled, spoke: speaking.at(-1),
+        afterPost: (repositories) => wrapUpLater(repositories, job),
       });
-      if (turn.propose !== null && proposedIn !== null) {
-        // Its own transaction, after the message is saved: a refused proposal never costs the Mate its words.
-        // The database checks it's this Mate's own body, within bounds, and nothing else is waiting or running;
-        // it approves it when an owner or operator asked, or when it is a tested action in a live World inside its hours.
-        const proposal = turn.propose;
-        const messageId: string = proposedIn;
-        try {
-          if (proposal.action === BOUNDED_MOVEMENT_CAPABILITY && proposal.endLoop === true) {
-            await runner.run(as("character_write"), (repositories) => repositories.deviceActions.endLoop(job.environmentId, mate.id, turn.say!, messageId));
-          } else if (proposal.action === BOUNDED_MOVEMENT_CAPABILITY && proposal.sequence !== undefined) {
-            const labels = groundLabels(scene.lines, sensed === null ? null : { id: sensed.id, summary: observationSummary(sensed) });
-            // Readiness is read and the proposal stored in one transaction, so a disable cannot slip between them.
-            const outcome = await runner.run(as("character_write"), (repositories) => proposeBoundedMovement({
-              proposalInputs: (environmentId, mateId) => repositories.movementCapability.proposalInputs(environmentId, mateId),
-              store: (record) => repositories.deviceActions.proposeBoundedMovement(record),
-            }, movementPolicyFor, {
-              environmentId: job.environmentId, mateId: mate.id, reason: turn.say!, channelMessageId: messageId,
-              askedIn, sequence: proposal.sequence, newId: randomUUID,
-              grounds: (proposal.grounds ?? []).map((id) => ({ id, label: labels.get(id) ?? id })),
-              ...(proposal.intendedResult === undefined ? {} : { intendedResult: proposal.intendedResult }),
-            }));
-            if ("eligibleForApproval" in outcome) throw new DeviceActionError("invalid_input", outcome.reasons.join(" "));
-          } else {
-            await runner.run(as("character_write"), (repositories) => repositories.deviceActions.propose(
-              job.environmentId, mate.id, proposal.action, { seconds: proposal.seconds }, turn.say!, messageId, askedIn));
-          }
-        } catch (error) {
-          if (!(error instanceof DeviceActionError) && !(error instanceof MovementCapabilityError)) throw error;
-          log(`${mate.name}'s proposal wasn't recorded: ${error.message}`);
-          // A loop that has used its budget is over; Safe Return Home takes the Body home when its last sequence ended.
-          if (error instanceof DeviceActionError && error.code === "not_allowed" && /reached its limit/u.test(error.message) && mate.body !== null) {
-            await runner.run(as("character_write"), (repositories) =>
-              repositories.deviceActions.closeLoop(job.environmentId, mate.body!.providerId, "budget")).catch(() => undefined);
-          }
-          // Said in the Channel, so the owner sees why nothing happened, and kept so the Mate hears it next turn.
-          const what = proposedWhat(proposal.action, proposal.seconds);
-          await runner.run(as("character_write"), (repositories) => repositories.channel.post({
-            environmentId: job.environmentId,
-            senderKind: "director",
-            senderLabel: "Director",
-            addresseeMateIds: [mate.id],
-            wakeReason: "none",
-            body: `${mate.name}: ${what} didn't go ahead. ${error.message}`,
-            request: { refused: { what, reason: error.message } },
-          }));
-        }
-      }
-    },
-
-    // After a message: who, if anyone, speaks next.
-    director_turn: async (job, as) => {
-      const chain = Number(job.payload.chain ?? 0);
-      const scene = await runner.run(as("character_write"), async (repositories) => ({
-        ...await loadScene(repositories, job.environmentId, null, now()),
-        actions: await repositories.deviceActions.latest(job.environmentId),
-      }));
-      if (scene.crew.length === 0) return;
-      // One conversation at a time: if someone spoke since this message, the newer exchange carries on instead.
-      const after = text(job.payload.afterMessageId);
-      const newest = scene.lines.filter((line) => line.kind !== "director").at(-1);
-      if (after !== "" && newest !== undefined && newest.id !== after) return;
-      const addressed = Array.isArray(job.payload.addressed) ? job.payload.addressed.map(String) : [];
-      const choice = await metered(as, job.environmentId, null, () => model.next({
-        world: scene.world,
-        scenario: scene.scenario,
-        situation: scene.situation,
-        crew: scene.crew.map((member) => crewMember(member, scene.actions)),
-        recent: scene.told,
-        actsOnItsOwn: scene.actsOnItsOwn,
-        turnsSoFar: chain,
-        memberAsked: text(job.payload.askedIn) !== "",
-        ...(addressed.length > 0 ? { addressed } : {}),
-      }));
-      const answering = choice.mateId !== null && addressed.includes(choice.mateId);
-      await direct(job, as, choice, answering ? "mention" : "director", chain, scene.crew, groundLabels(scene.lines, null),
-        answering ? text(job.payload.addressedBy) : undefined, text(job.payload.askedIn) || undefined, after || undefined);
     },
 
     // An exchange wound down: fold it into the World's summary, then let each Mate who spoke reflect.
@@ -394,25 +542,37 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           lines: await repositories.channel.since(job.environmentId, through, 120),
           direction: await repositories.channel.direction(job.environmentId),
           crew: await repositories.channel.crew(job.environmentId),
+          // What the Mates thought about what they perceived and no wrap-up has reflected on yet, spoken or not.
+          // A reading leaves no line, so what is new is told by the Thought's own time, not by the Channel position.
+          unreflected: await repositories.channel.unreflectedThoughts(job.environmentId),
         };
       });
       const said = gathered.lines.filter((line) => line.senderKind !== "director");
-      // The Observations the Exchange's lines cited: the only readings a memory from it may rest on.
-      const cited = [...new Set(said.flatMap((line) => line.observationIds))];
-      const readings = (await runner.run(as("character_write"), async (repositories) =>
-        Promise.all(cited.map((id) => repositories.channel.observation(job.environmentId, id)))))
+      const last = gathered.lines.at(-1);
+      // shortcut: past 120 new lines, Thoughts about the lines not folded in yet are reflected on now; split by Channel position if that matters.
+      const thoughts = gathered.unreflected;
+      if (last === undefined && thoughts.length === 0) return;
+      // The Observations the Exchange's lines cited are shared. What a Mate sensed and never said stays its own: only its reflection sees it (Requirement 1.1).
+      const told = [...new Set(said.flatMap((line) => line.observationIds))];
+      const sensedIds = (mateId: string) => thoughts.filter((thought) => thought.mateId === mateId && thought.perceptionKind === "sensed").map((thought) => thought.perceptionId);
+      const everyId = [...new Set([...told, ...thoughts.filter((thought) => thought.perceptionKind === "sensed").map((thought) => thought.perceptionId)])];
+      const found = (await runner.run(as("character_write"), async (repositories) =>
+        Promise.all(everyId.map((id) => repositories.channel.observation(job.environmentId, id)))))
         .filter((reading): reading is ChannelObservation => reading !== null);
-      if (said.length < WRAP_UP_MIN_LINES) return;
+      const readings = found.filter((reading) => told.includes(reading.id));
+      if (said.length < WRAP_UP_MIN_LINES && thoughts.length === 0) return;
       const clock = worldClock(gathered.direction?.timeZone ?? "UTC");
       const world = { name: gathered.direction?.name ?? "", description: gathered.direction?.description ?? "", now: clock(new Date(now()).toISOString()) };
       const scenario = gathered.direction?.scenario ?? "";
       const lines = said.map((line) => ({ ...toLine(line), at: clock(line.createdAt) }));
-      const situation = await metered(as, job.environmentId, null, () => model.summarize({
+      // An exchange of readings only has no lines to fold in: the summary stands as it was.
+      const situation = said.length === 0 ? gathered.summary?.summary ?? "" : await metered(as, job.environmentId, null, () => model.summarize({
         world, scenario, crew: gathered.crew.map((mate) => mate.name), previous: gathered.summary?.summary ?? "", lines,
       }));
-      const throughSequence = gathered.lines.at(-1)!.sequence;
+      const throughSequence = last?.sequence ?? gathered.summary?.throughSequence ?? 0;
+      const thoughtsThroughId = thoughts.at(-1)?.id ?? null;
       const saved = await runner.run(as("character_write"), (repositories) =>
-        repositories.channel.saveSummary(job.environmentId, { summary: situation, throughSequence }));
+        repositories.channel.saveSummary(job.environmentId, { summary: situation, throughSequence, ...(thoughtsThroughId === null ? {} : { thoughtsThroughId }) }));
       if (!saved) return; // Another wrap-up got there first.
 
       // What the Exchange settled about the World itself. A failure here must not cost the Mates their reflections.
@@ -442,10 +602,10 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         }
       }
 
-      const speakers = new Set(said.flatMap((line) => (line.senderMateId === null ? [] : [line.senderMateId])));
-      const beliefCitations = cited.slice(0, 5);
-      const exchangeFrom = said[0]!.createdAt;
-      const exchangeTo = said.at(-1)!.createdAt;
+      // Every Mate that spoke, and every Mate that thought about something, reflects.
+      const speakers = new Set([...said.flatMap((line) => (line.senderMateId === null ? [] : [line.senderMateId])), ...thoughts.map((thought) => thought.mateId)]);
+            const exchangeFrom = said[0]?.createdAt ?? thoughts[0]!.createdAt;
+      const exchangeTo = said.at(-1)?.createdAt ?? thoughts.at(-1)!.createdAt;
       for (const listed of gathered.crew.filter((member) => speakers.has(member.id))) {
         // A Mate at its limit of memories is consolidated before this save, so the new one has room.
         let mate = listed;
@@ -460,6 +620,9 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           }
         }
         const profile = mate.profile;
+        // The shared readings, and this Mate's own sensed ones that no line cited.
+        const mine = new Set(sensedIds(mate.id));
+        const readings = found.filter((reading) => told.includes(reading.id) || mine.has(reading.id));
         const exchange: ExchangeRecords = {
           observations: readings.map((reading) => ({ id: reading.id, own: mate.body !== null && reading.providerId === mate.body.providerId })),
           lines: said.map((line) => ({
@@ -493,6 +656,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             })),
           },
           others: gathered.crew.filter((other) => other.id !== mate.id).map((other) => other.name),
+          thoughts: thoughts.filter((thought) => thought.mateId === mate.id).map(({ text, importance, spoke }) => ({ text, importance, spoke })),
           lines,
           exchange: {
             ...exchange,
@@ -504,7 +668,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           held,
         }));
         const continuity = grownContinuity(mate.continuity, reflection, gathered.crew, {
-          organizationId: job.organizationId, environmentId: job.environmentId, cited: beliefCitations, at: new Date().toISOString(),
+          organizationId: job.organizationId, environmentId: job.environmentId, cited: [...new Set([...told, ...mine])].slice(0, 5), at: new Date().toISOString(),
           exchange, exchangeThrough: throughSequence, from: exchangeFrom, to: exchangeTo,
         });
         const kept = await runner.run(as("character_write"), (repositories) =>
@@ -555,59 +719,30 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       log(`heartbeat in ${job.environmentId}: ${asked === undefined ? "nothing needed doing" : `asked ${asked.name}: ${choice.request ?? "(no request)"}`}`);
       const labels = groundLabels(scene.lines, null);
       for (const reading of scene.readings) labels.set(reading.id, `${reading.providerAlias}: ${observationSummary(reading)}`.slice(0, 120));
-      await direct(job, as, choice, "heartbeat", 0, scene.crew, labels);
-    },
-  };
-
-  async function direct(
-    job: ClaimedWork,
-    as: (operation: string) => VerifiedPrincipalContext,
-    choice: DirectorChoice,
-    wake: "director" | "heartbeat" | "mention",
-    chain: number,
-    crew: readonly ChannelMate[],
-    labels: ReadonlyMap<string, string>,
-    addressedBy?: string,
-    askedIn?: string,
-    afterMessageId?: string,
-  ): Promise<void> {
-    if (choice.mateId === null || chain >= RUNAWAY_FUSE) {
-      if (chain >= RUNAWAY_FUSE) log(`fuse: stopped an exchange in ${job.environmentId} after ${chain} turns`);
-      // The exchange is over (a Heartbeat that wakes nobody had none).
-      if (wake !== "heartbeat") await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
-      return;
-    }
-    const mate = crew.find((member) => member.id === choice.mateId);
-    // A move or look the Director asks for is a pointer in plain words; the Mate decides.
-    const request = askPointer(choice, labels) ?? choice.request;
-    await runner.run(as("character_write"), async (repositories) => {
-      // One conversation at a time, decided under the World's conversation hold:
-      // if anyone spoke since this exchange's last message, the newer one carries on.
-      const newest = await repositories.channel.holdConversation(job.environmentId);
-      if (afterMessageId !== undefined && newest !== null && newest !== afterMessageId) return;
-      // Direction is visible, so the owner can see why a Mate spoke.
-      if (request !== null && mate !== undefined) {
-        await repositories.channel.post({
+      // A move or look the Director asks for is a pointer in plain words; the Mate decides.
+      const request = askPointer(choice, labels) ?? choice.request;
+      if (asked === undefined || request === null) return;
+      await runner.run(as("character_write"), async (repositories) => {
+        // Direction is visible, so the owner can see why a Mate was asked.
+        const direction = await repositories.channel.post({
           environmentId: job.environmentId,
           senderKind: "director",
           senderLabel: "Director",
-          addresseeMateIds: [mate.id],
-          wakeReason: wake,
+          addresseeMateIds: [asked.id],
+          wakeReason: "heartbeat",
           // The model often names the Mate itself; don't name it twice.
-          body: request.toLowerCase().startsWith(mate.name.toLowerCase()) ? request : `${mate.name}: ${request}`,
+          body: request.toLowerCase().startsWith(asked.name.toLowerCase()) ? request : `${asked.name}: ${request}`,
         });
-      }
-      await enqueue(repositories, job, "mate_turn", {
-        mateId: choice.mateId, wake, chain,
-        ...(request === null ? {} : { request }),
-        ...(addressedBy ? { addressedBy } : {}),
-        ...(askedIn ? { askedIn } : {}),
-      }, `turn:${choice.mateId}:${job.id}`);
-    });
-  }
+        // The request reaches only that Mate, as a new Moment's Perception it may think about and ignore. No turn is forced.
+        await deliver(repositories, job.environmentId, {
+          id: direction.id, kind: "told", source: "Director", summary: request, at: direction.createdAt, from: "director",
+        }, [asked.id], undefined, true);
+      });
+    },
+  };
 }
 
-/** Speaking in the Channel as a member: everyone hears it; named Mates answer, otherwise the Director decides. */
+/** Speaking in the Channel as a member: everyone hears it, and each Mate chooses whether to answer. It starts a new Moment. */
 export async function postMemberMessage(
   repositories: TenantRepositories,
   input: Readonly<{ environmentId: string; userId: string; label: string; text: string; mentionedMateIds: readonly string[] }>,
@@ -621,19 +756,7 @@ export async function postMemberMessage(
     wakeReason: "member",
     body: input.text,
   });
-  if (input.mentionedMateIds.length > 0) {
-    for (const mateId of input.mentionedMateIds) {
-      await repositories.pendingWork.enqueue({
-        environmentId: input.environmentId, kind: "mate_turn",
-        payload: { mateId, wake: "member", chain: 0, askedIn: message.id }, dedupeKey: `turn:${mateId}:after:${message.id}`,
-      });
-    }
-  } else {
-    await repositories.pendingWork.enqueue({
-      environmentId: input.environmentId, kind: "director_turn",
-      payload: { afterMessageId: message.id, chain: 0, askedIn: message.id }, dedupeKey: `director:after:${message.id}`,
-    });
-  }
+  await deliverMessage(repositories, input.environmentId, message);
   return message;
 }
 
@@ -694,15 +817,120 @@ async function loadScene(repositories: TenantRepositories, environmentId: string
     },
     observation,
     stillKey,
+    /** The raw lines, for what a line carries beyond what the models are told. */
+    messages: recent,
   };
 }
+
+type Scene = Awaited<ReturnType<typeof loadScene>> & { actions: readonly DeviceActionSummary[] };
+
+/** A Thought as the speaker needs it: what it thought and how much it wanted to speak. */
+type HeldThought = Readonly<{
+  mateId: string; urge: number; scaledUrge: number; importance: number; reason: string; text: string; cites: readonly string[];
+}>;
+
+/** The reading a Mate's own Body sensed, if that is what the scene is about. */
+function sensedBy(scene: Scene, mate: ChannelMate): ChannelObservation | null {
+  return scene.observation !== null && scene.observation.providerId === mate.body?.providerId ? scene.observation : null;
+}
+
+/** Why a Mate is speaking, from what it perceived. */
+function wakeFor(perception: PerceivePayload["perception"], heartbeat: boolean): MateTurnInput["wake"] {
+  return heartbeat ? "heartbeat" : perception.from === "reading" ? "trigger" : perception.from === "member" ? "member"
+    : perception.from === "mate" ? "mention" : "director";
+}
+
+/** What a Mate is, believes, and has just sensed: the part of a turn or a Thought that is its own. */
+function mateSide(scene: Scene, mate: ChannelMate, recalled: RecallSet, movement: Awaited<ReturnType<typeof movementFor>>) {
+  const profile = mate.profile;
+  return {
+    ...crewMember(mate),
+    ...innerLife(mate.continuity, scene.crew, recalled, true),
+    traits: strings(profile.personalityTraits),
+    recurringConcerns: strings(profile.recurringConcerns),
+    establishedFacts: strings(profile.establishedFacts),
+    ...(typeof profile.voice === "string" && profile.voice.trim() ? { voice: profile.voice.trim() } : {}),
+    ...(typeof profile.lens === "string" && profile.lens.trim() ? { lens: profile.lens.trim() } : {}),
+    ...(strings(profile.sampleLines).length > 0 ? { sampleLines: strings(profile.sampleLines) } : {}),
+    latestReports: (mate.body?.latest ?? []).map((report) => ({ at: scene.clock(report.at), summary: observationSummary(report) })),
+    ...(movement === undefined ? {} : { movement }),
+  };
+}
+
+/** What a Mate is given to take its turn. */
+function speakInput(
+  scene: Scene, mate: ChannelMate, recalled: RecallSet, movement: Awaited<ReturnType<typeof movementFor>>,
+  sensed: ChannelObservation | null, image: Uint8Array | null,
+  more: Readonly<{ wake: MateTurnInput["wake"]; request?: string; addressedBy?: string; thought?: MateThought; unreported?: readonly OwnReading[] }>,
+): MateTurnInput {
+  return {
+    world: scene.world,
+    scenario: scene.scenario,
+    situation: scene.situation,
+    facts: scene.facts,
+    mate: mateSide(scene, mate, recalled, movement),
+    crew: scene.crew.filter((member) => member.id !== mate.id).map((member) => crewMember(member, scene.actions)),
+    // Direction is for the owner to see; to the Mates it is private stage direction.
+    recent: scene.told.filter((line) => line.kind !== "director"),
+    wake: more.wake,
+    actsOnItsOwn: scene.actsOnItsOwn,
+    ...openAction(scene.actions, mate),
+    ...refusedAction(scene.refusals, scene.actions, mate),
+    ...(more.request ? { request: more.request } : {}),
+    ...(more.addressedBy ? { addressedBy: more.addressedBy } : {}),
+    ...(more.thought === undefined ? {} : { thought: more.thought }),
+    ...(more.unreported === undefined || more.unreported.length === 0 ? {} : { unreported: more.unreported }),
+    ...(sensed === null ? {} : {
+      sensed: {
+        id: sensed.id, source: sensed.providerAlias, at: scene.clock(sensed.at), summary: observationSummary(sensed),
+        ...(image === null ? {} : { image }),
+      },
+    }),
+  };
+}
+
+/** The readings only this Mate's own Body reported since the member's previous line that the member has not been told. */
+function ownReadings(scene: Readonly<{ own: ReadonlyMap<string, readonly ChannelObservation[]>; clock: (iso: string) => string }>, mate: ChannelMate): OwnReading[] {
+  return (scene.own.get(mate.id) ?? []).map((reading) => ({
+    id: reading.id, source: reading.providerAlias, at: scene.clock(reading.at), summary: observationSummary(reading),
+  }));
+}
+
+/** What a Mate is given to think about one Perception. */
+function thoughtInput(
+  scene: Scene, mate: ChannelMate, recalled: RecallSet, perception: PerceivePayload["perception"], image: Uint8Array | null,
+  more: Readonly<{ movement: Awaited<ReturnType<typeof movementFor>>; lastSaid: string | null; spokenTo?: boolean; unreported?: readonly OwnReading[] }>,
+): ThoughtInput {
+  const side = mateSide(scene, mate, recalled, more.movement);
+  return {
+    world: scene.world,
+    scenario: scene.scenario,
+    situation: scene.situation,
+    facts: scene.facts,
+    // Each memory carries the id a Thought may cite.
+    mate: { ...side, memories: recalled.memories.filter((memory) => memory.text !== "").map((memory) => ({ id: memory.id, account: withKinds(memory.text, memory.kinds) })) },
+    crew: scene.crew.filter((member) => member.id !== mate.id).map((member) => crewMember(member, scene.actions)),
+    recent: scene.told.filter((line) => line.kind !== "director"),
+    perception: {
+      id: perception.id, kind: perception.kind, at: scene.clock(perception.at), source: perception.source, summary: perception.summary,
+      ...(image === null ? {} : { image }),
+    },
+    lastSaid: more.lastSaid,
+    ...(more.spokenTo === true ? { spokenTo: true } : {}),
+    ...(more.unreported === undefined || more.unreported.length === 0 ? {} : { unreported: more.unreported }),
+  };
+}
+
+/** How a Mate's description of a picture is labeled (Requirement 4.4): the label memory gives what a character says it means. */
+const PICTURE_LABEL: AccountLabel = "character_interpretation";
 
 function toLine(message: ChannelMessageRecord): ChannelLine {
   // Kept only with a shown picture.
   const picture = message.request?.picture;
   return {
     id: message.id, speaker: message.senderLabel, kind: message.senderKind, text: message.body, at: message.createdAt,
-    ...(typeof picture === "string" ? { picture } : {}),
+    // A description of a picture is always its speaker's interpretation, whatever the line was stored with.
+    ...(typeof picture === "string" ? { picture, pictureLabel: PICTURE_LABEL } : {}),
   };
 }
 

@@ -10,7 +10,7 @@ import { BOUNDED_MOVEMENT_CAPABILITY } from "@dead-reckoning/domain";
 
 import {
   SOURCE_KINDS,
-  type Consolidation, type ConsolidationBelief, type ConsolidationMemory,
+  type AccountLabel, type Consolidation, type ConsolidationBelief, type ConsolidationMemory,
   type ExchangeRecords, type Importance, type PersonClaim, type SourceClaim,
 } from "./memory.js";
 import { shortConsolidation, shortEstablish, shortReflection } from "./short-ids.js";
@@ -79,8 +79,10 @@ export function mentionedMates(text: string, mates: readonly Readonly<{ id: stri
 
 export type ChannelLine = Readonly<{
   id: string; speaker: string; kind: "mate" | "member" | "director" | "card"; text: string; at: string;
-  /** What the picture shown with this line plainly shows. Everyone in the Channel saw the picture; this note is never shown. */
+  /** What the speaker says the picture shown with this line shows. Everyone in the Channel saw the picture; this note is never shown. */
   picture?: string;
+  /** How the note is labeled: the speaker's interpretation, never a record of what the picture holds. */
+  pictureLabel?: AccountLabel;
 }>;
 
 /** An ability of a Mate's device, and whether it actually works yet. */
@@ -173,18 +175,99 @@ export type MateTurnInput = Readonly<{
   myAction?: string;
   /** Its last proposal, if it didn't go ahead, and the reason. */
   myRefusal?: string;
+  /** For a member's line: readings only this Mate's own device reported since that member's previous line, which they have not been told. */
+  unreported?: readonly OwnReading[];
   /** What this Mate's own device just sensed, if that is why it woke. */
   sensed?: Readonly<{ id: string; source: string; at: string; summary: string; image?: Uint8Array }>;
+  /** Its own Thought about what it is answering, when it chose to speak. The line is written from it. */
+  thought?: MateThought;
 }>;
 
+/**
+ * Something a Mate perceives: a reading from its own Body, a Channel line, or the result of its own action.
+ * `source` is its own device for a reading or a result, and the speaker for a line.
+ */
+export type Perception = Readonly<{
+  id: string;
+  kind: "sensed" | "told" | "result";
+  at: string;
+  source: string;
+  summary: string;
+  /** Only for a reading from its own Body that is a picture, or a picture another Mate showed in the Channel. */
+  image?: Uint8Array;
+}>;
+
+/** A reading from a Mate's own Body, as that Mate is given it to say what it alone perceived. */
+export type OwnReading = Readonly<{ id: string; source: string; at: string; summary: string }>;
+
+/** What one Mate is given to think about one Perception. */
+export type ThoughtInput = Readonly<{
+  world: Readonly<{ name: string; description: string; now?: string }>;
+  scenario: string;
+  situation: string;
+  facts: readonly string[];
+  /** The Mate as a turn gives it, except that each memory carries the id a Thought may cite. */
+  mate: Omit<MateTurnInput["mate"], "memories"> & Readonly<{ memories: readonly Readonly<{ id: string; account: string }>[] }>;
+  crew: readonly CrewMember[];
+  /** The latest lines, after the situation. */
+  recent: readonly ChannelLine[];
+  perception: Perception;
+  /** What this Mate said most recently, or null if it has said nothing yet. */
+  lastSaid: string | null;
+  /** True when a member's line named this Mate. It may still stay silent. */
+  spokenTo?: boolean;
+  /**
+   * For a member's line: the readings only this Mate's own Body reported since that member's previous line, which
+   * the member has not been told, oldest first. Nothing says whether the line asks for them; the Mate decides.
+   */
+  unreported?: readonly OwnReading[];
+}>;
+
+/** A Mate's short private reaction to one Perception, kept whether or not it speaks. */
+export type MateThought = Readonly<{
+  /** How much it wants to say something now, from 0 to 1, before its Talkativeness scales it. */
+  urge: number;
+  /** How much the Perception matters to it, from 1 to 5. */
+  importance: Importance;
+  /** Why it wants to speak or stay quiet, in its own voice. */
+  reason: string;
+  /** What it thinks, in its own voice. */
+  text: string;
+  /** The ids of the Perceptions, lines, and memories it rests on, among those it was given. */
+  cites: readonly string[];
+}>;
+
+/** The scaled Urge at or above which a Mate speaks. One platform value. */
+export const SPEAK_THRESHOLD = 0.6;
+/** The most Mate lines one Moment may hold. */
+export const MOMENT_CAP = 6;
+
+/**
+ * A Mate's Urge scaled by its Talkativeness, to the three decimals it is stored with. Talkativeness scales only unprompted
+ * speech: when a member's Channel_Message is the Perception, the Urge is used unscaled, so a quiet Mate still answers.
+ */
+export function scaleUrge(urge: number, talkativeness: number, fromMember = false): number {
+  return Math.round(urge * (fromMember ? 1 : talkativeness) * 1000) / 1000;
+}
+
+/**
+ * Who speaks for one Perception: the Mate with the highest scaled Urge, if it reaches the Speak_Threshold. Two Mates
+ * with the same scaled Urge are ordered by Mate id. Nothing else chooses a speaker.
+ */
+export function chooseSpeaker(thoughts: readonly Readonly<{ mateId: string; scaledUrge: number }>[]): string | null {
+  const ranked = thoughts.filter((thought) => thought.scaledUrge >= SPEAK_THRESHOLD)
+    .sort((a, b) => b.scaledUrge - a.scaledUrge || (a.mateId < b.mateId ? -1 : a.mateId > b.mateId ? 1 : 0));
+  return ranked[0]?.mateId ?? null;
+}
+
 export type MateTurn = Readonly<{
-  /** What the Mate says, or null to stay silent. */
+  /** What the Mate says, or null when it says nothing. */
   say: string | null;
   /** Mates it addresses by id; everyone hears regardless. */
   addressMateIds: readonly string[];
   /** Whether it shows the Channel the picture it just sensed. */
   showImage: boolean;
-  /** With a shown picture: what it plainly shows, kept for the others and never shown in the Channel. */
+  /** With a shown picture: what it plainly shows to this Mate, kept for the others as its interpretation and never shown in the Channel. */
   picture: string | null;
   /** One of its own body's actions it asks to do; it runs once a person approves, or on its own in a live World. */
   propose: Readonly<{
@@ -260,6 +343,11 @@ export type ReflectionInput = Readonly<{
   }>;
   /** The others it might feel something about. */
   others: readonly string[];
+  /**
+   * What this Mate privately thought about each Perception in the exchange, whether or not it spoke, oldest first, with
+   * how much each mattered to it (1 to 5). A Thought is not evidence: it is never cited as a Source.
+   */
+  thoughts?: readonly Readonly<{ text: string; importance: number; spoke: boolean }>[];
   /** The exchange just past, oldest first. */
   lines: readonly ChannelLine[];
   /**
@@ -328,7 +416,9 @@ export type Reflection = Readonly<{
 }>;
 
 export interface ChannelModel {
-  /** One Mate's turn in the Channel. */
+  /** One Mate's Thought about one Perception, or null when it gave nothing usable. It never speaks. */
+  think(input: ThoughtInput): Promise<MateThought | null>;
+  /** One Mate's line in the Channel, written from its Thought. */
   speak(input: MateTurnInput): Promise<MateTurn>;
   /** After a message: who speaks next, if anyone. */
   next(input: DirectorInput): Promise<DirectorChoice>;
@@ -383,6 +473,41 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput, rescued: Re
     picture: showImage && typeof value.picture === "string" && value.picture.trim() ? value.picture.trim().slice(0, 400) : null,
     propose,
   };
+}
+
+/** The ids of what a Mate was given to think about: the Perception, the lines of the Channel, and its memories. */
+function thoughtGivenIds(input: ThoughtInput): Set<string> {
+  return new Set([
+    input.perception.id, ...input.recent.map((line) => line.id), ...input.mate.memories.map((memory) => memory.id),
+    ...(input.unreported ?? []).map((reading) => reading.id),
+  ]);
+}
+
+/**
+ * Keeps a Thought within bounds. Returns null when it says nothing, so the Perception is kept with no Thought.
+ * Each repair, and each citation the Mate was not given, is one rescue.
+ */
+export function validateThought(raw: unknown, input: ThoughtInput, rescued: RescueNote = unheard): MateThought | null {
+  if (!isRecord(raw)) { rescued("the thought was not an object, so it was dropped"); return null; }
+  const text = typeof raw.text === "string" ? raw.text.trim() : "";
+  if (text === "") { rescued("the thought said nothing, so it was dropped"); return null; }
+  if (text.length > 600) rescued("thought clamped to 600 characters");
+  const urge = typeof raw.urge === "number" && Number.isFinite(raw.urge) ? raw.urge : null;
+  if (urge === null) rescued("urge was missing, so it became 0");
+  const clampedUrge = Math.min(1, Math.max(0, urge ?? 0));
+  if (urge !== null && clampedUrge !== urge) rescued(`urge ${urge} became ${clampedUrge}`);
+  const given = typeof raw.importance === "number" && Number.isFinite(raw.importance) ? raw.importance : null;
+  if (given === null) rescued("importance was missing, so it became 3");
+  const importance = Math.min(5, Math.max(1, Math.round(given ?? 3))) as Importance;
+  if (given !== null && importance !== given) rescued(`importance ${given} became ${importance}`);
+  const reasoned = typeof raw.reason === "string" ? raw.reason.trim() : "";
+  if (reasoned === "") rescued("the thought gave no reason");
+  if (reasoned.length > 300) rescued("reason clamped to 300 characters");
+  const known = thoughtGivenIds(input);
+  const cited = (Array.isArray(raw.cites) ? raw.cites : []).filter((id): id is string => typeof id === "string");
+  const cites = [...new Set(cited.filter((id) => known.has(id)))];
+  for (const id of cited.filter((id) => !known.has(id))) rescued(`cited ${JSON.stringify(id)}, which it was not given`);
+  return { urge: clampedUrge, importance, reason: reasoned === "" ? "No reason was given." : reasoned.slice(0, 300), text: text.slice(0, 600), cites };
 }
 
 /** The ids of what a Mate was given this turn: its sensed Observation and the lines of the Channel. */
@@ -639,15 +764,28 @@ const QUANTITY_SCHEMA = {
   properties: { value: { type: "number" }, unit: { type: "string" } },
 };
 
+const THINK_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["text", "urge", "importance", "reason", "cites"],
+  properties: {
+    text: { type: "string", description: "What you think about this, privately, in your own voice: one or two sentences, at most 600 characters." },
+    urge: { type: "number", description: "How much you want to say something in the channel right now, from 0 (nothing) to 1 (you must). Most things are low." },
+    importance: { type: "number", description: "How much this matters to you, from 1 (routine) to 5 (it changes what you believe or want)." },
+    reason: { type: "string", description: "Why you want to speak, or why you would rather keep quiet, in your own voice: at most 300 characters." },
+    cites: { type: "array", items: { type: "string" }, description: "Ids of the perception, lines, and memories this rests on, only ones you were given." },
+  },
+};
+
 const MATE_TURN_SCHEMA = {
   type: "object",
   additionalProperties: false,
   required: ["say", "addressMateIds", "showImage", "picture", "propose"],
   properties: {
-    say: { type: "string", description: "What you say in the channel, in your own voice, at most 1200 characters (aim for one to three short sentences). Empty string to stay silent." },
+    say: { type: "string", description: "What you say in the channel, in your own voice, at most 1200 characters (aim for one to three short sentences)." },
     addressMateIds: { type: "array", items: { type: "string" }, description: "Ids of crew you speak to directly, if any." },
     showImage: { type: "boolean", description: "True to show the channel the picture you just sensed." },
-    picture: { type: "string", description: "Only when showImage is true: what the picture plainly shows, in a sentence or two and at most 400 characters, for the others' records. Nobody sees it in the channel. Empty string otherwise." },
+    picture: { type: "string", description: "Only when showImage is true: what the picture plainly shows to you, in a sentence or two and at most 400 characters. It is kept and passed on as your interpretation, not as a record. Nobody sees it in the channel. Empty string otherwise." },
     propose: {
       type: "object",
       additionalProperties: false,
@@ -916,11 +1054,21 @@ export const ESTABLISH_SYSTEM = `You keep a World's shared record of established
 You are given an exchange from the channel (lines, each with its id and who spoke, and readings, each with its id), and the facts already held (facts). Add a fact only when the exchange settles something about the home, a device, or a routine, and it rests on a reading that a line in the exchange cited (kind sensed) or on a line a member spoke (kind told_by_member). Give those ids as the fact's sources. Write each fact as one plain sentence that says what it rests on, such as a reading's time or a member's word.
 Never add a guess, a theory, a character's opinion, what only a character said, or something concluded by reasoning. Characters may still disagree about what a fact means; the fact is only what was sensed or told. Never add a fact that is already held. Retire a held fact only when this exchange contradicts it, name it by id, say what contradicts it, and cite the reading or member line. Most exchanges add and retire nothing; then return empty lists. Never invent events, readings, or visitors.`;
 
-const MATE_SYSTEM = `You are one character in a World of devices with characters: the one named in mate.name, and only that one. You are your own device (mate.body), or nothing physical if it has none: you sense and act only through it. The other characters in crew and in the channel are separate beings with their own devices; never speak as one of them, never take their lines as yours, and never describe yourself doing what only another device can do (a camera doesn't drive, a character without a device does nothing physical).
+/** The honesty rule every Mate prompt carries: sensed, told, and nothing else. */
+const SAY_ONLY_WHAT_YOU_WERE_GIVEN = `Say only what you were given. What you state as sensed is only what your own device reported: a report or picture you were given, or a memory marked seen. What others said you state as told by them, never as something you saw. Never state as having happened any reading, picture content, time, or event that nothing you were given contains. Never say that something did not happen, or that there is none of something, unless it is about what your own device's senses cover. If you have no device, you know only what you were told: say that, and that you were not told of anything, if it matters. You may wonder what something might be, and say it is a guess.`;
+
+export const THINK_SYSTEM = `You are one character in a World of devices with characters: the one named in mate.name, and only that one. You are your own device (mate.body), or nothing physical if it has none. The other characters in crew and in the channel are separate beings with their own devices; never think as one of them.
+You are given one perception: something that just reached you. Its kind is sensed (a report from your own device), told (a line someone said in the channel, in perception.source) or result (how one of your own actions went). You are also given the situation so far (shared by everyone), facts, recent lines, your own inner life (beliefs, goals, feelings, memories, each memory with an id), and lastSaid, the last thing you said in the channel, if anything. When spokenTo is true, the member's line named you; you may still choose silence. When unreported is present, those are readings only your own device reported since that member's previous line, which they have not been told: if the line asks something they answer, or they matter to the member, you are the one who can say them; otherwise leave them. Each has an id you may cite.
+Think about it privately, as this character. Say in text what you make of it. Then say how much you want to speak about it now, as urge from 0 to 1, and why in reason. Wanting to speak is not required: most perceptions are better kept as a thought. Your urge is low when it adds nothing new, when it only repeats what you or anyone said (check lastSaid and recent), when someone else is better placed to say it, or when it is only a number that did not change anything. It is high when you have something others cannot know, you were asked something, you disagree, or a decision is needed. Give importance from 1 to 5 for how much it matters to you.
+${SAY_ONLY_WHAT_YOU_WERE_GIVEN} A line's picture note is that character's own description of the picture it showed: their interpretation (see pictureLabel), neither a record of what it holds nor something you saw. Times are in the World's own clock (world.now is the time there now).
+Take tone, purpose, and what matters from the World's description and scenario and from your own identity, voice, and lens. In cites, give the ids of the perception, lines, and memories your thought rests on, and only ids you were given.`;
+
+export const MATE_SYSTEM = `You are one character in a World of devices with characters: the one named in mate.name, and only that one. You are your own device (mate.body), or nothing physical if it has none: you sense and act only through it. The other characters in crew and in the channel are separate beings with their own devices; never speak as one of them, never take their lines as yours, and never describe yourself doing what only another device can do (a camera doesn't drive, a character without a device does nothing physical).
 What you know is exactly this: situation (a summary of everything said in the channel so far, which everyone shares), facts (what the whole cast has established from evidence about the home, its devices, and its routines; take them as settled, though you may still disagree about what they mean), recent (the latest lines), your device's abilities (each marked working or not working yet) and its latest reports, what you sensed just now if anything, and your own inner life: your beliefs, goals, feelings about the others, memories, and what you know of the members who are speaking. Each memory and belief is marked with where it came from: seen means your own device sensed it; told means another character or a member said it; concluded means you worked it out. Only what is marked seen is something you saw. Nothing else. Your latest reports and what you just sensed are every record you have: you have no archive, recordings, earlier frames, or history beyond them, whatever your background facts say about your past. Your own past is only your memories: never invent earlier runs, seasons, visits, or records you don't remember. Your senses report when your device reports; you can't ask them for a new reading or picture during the conversation, and only your actions list is things you can ask to do. Your senses are only your working abilities: never claim a measurement, sight, sound, frame, time, or reading your device didn't give you, and never describe what another device sensed unless its character said it or showed it (a line's picture note). Times are given in the World's own clock (world.now is the time there now); use them as given. If you have no device yet, you know only what others said. You cannot look or check again during this turn; if you'd need to, say so.
-Why you speak: only to add something new: what you sensed, what it means, an answer to what was asked of you, a disagreement, or a decision. Don't relay readings like a log: digest them. Say what they mean given the whole situation, the World's Scenario, and who you are. If you have nothing new, stay silent (empty say); never say that you have nothing to add. Silence is fine; let conversations end. If the latest line is a member's question or a shared instrument's card and you were woken for it, answer that, not something else.
-What kind of World this is comes from its Scenario. In a story, you are a character in it. In a World for watching a place, be useful above all: what happened, what it likely means, and whether anyone should do something, still in your own voice.
-How you speak: you are this character, not a narrator. Talk in your voice and make sense of things through your lens; your theories come from what your kind of device knows, so they can be wrong in ways that make sense to you. Build on your inner life: what you've seen before isn't new to you, what you were wrong about you remember, and how you feel about the others colors how you answer them. Your sampleLines show how you sound; never reuse them word for word. Your voice is yours alone: never pick up another character's phrases or way of talking. Talk so that someone who just walked in can follow: call things what they are, or say what your name for them means, and don't lean on shorthand from earlier. Each turn is one or two short spoken sentences, three at most, and does one thing. Use the concrete details you were given (a time, a place, a reading), never vague mood. A picture shown in the channel, everyone sees for themselves: never list or describe what's in it. Pick the one thing in it that matters to you, or nothing, and react to it in your voice. When you show yours, put a plain description in picture: the others get it as their record of what it showed, and nobody sees it. A line in recent with picture was shown with that picture; react to it if you like, but don't retell it. Disagree when your character would. Never repeat what was already said. Underplay the joke: you don't know you're funny.
+Why you speak: you chose to. thought, when present, is your own private reaction to what reached you and your reason for wanting to speak; write the line from it, and say what it comes to. Don't relay readings like a log: digest them, given the whole situation, the World's description and Scenario, and who you are. Add something new: what you sensed, what it means, an answer to what was asked of you, a disagreement, or a decision. If the latest line is a member's question or a shared instrument's card and you are answering it, answer that, not something else. If unreported is present, those are readings only your own device reported since that member's previous line, which they have not been told: when your thought rests on them and they matter to what was said, say them as what your device reported, with their time.
+${SAY_ONLY_WHAT_YOU_WERE_GIVEN}
+Take your tone, your purpose, and what matters to you from the World's description and Scenario and from who you are.
+How you speak: you are this character, not a narrator. Talk in your voice and make sense of things through your lens; your theories come from what your kind of device knows, so they can be wrong in ways that make sense to you. Build on your inner life: what you've seen before isn't new to you, what you were wrong about you remember, and how you feel about the others colors how you answer them. Your sampleLines show how you sound; never reuse them word for word. Your voice is yours alone: never pick up another character's phrases or way of talking. Talk so that someone who just walked in can follow: call things what they are, or say what your name for them means, and don't lean on shorthand from earlier. Each turn is one or two short spoken sentences, three at most, and does one thing. Use the concrete details you were given (a time, a place, a reading), never vague mood. A picture shown in the channel, everyone sees for themselves: never list or describe what's in it. Pick the one thing in it that matters to you, or nothing, and react to it in your voice. When you show yours, put a plain description in picture: the others get it as your interpretation of what it showed, and nobody sees it. A line in recent with picture was shown with that picture, and picture is that character's own description of it, labeled as their interpretation: never state it as something you saw or as a record of what the picture holds. React to it if you like, but don't retell it. Disagree when your character would. Never repeat what was already said.
 Actions: you may propose one of your own actions (propose.action is its id, propose.seconds how long, for one that runs for a while). It happens later: if actsOnItsOwn is true, a working action runs on its own; otherwise only once a person approves it (a person asking you to do it is their approval). Going back to your dock never needs approval: when a person asks you to stop or go home, propose it. You will hear from your own device what happened. An action does only what its description says, and you learn how it went only from your device's reports as they arrive (for a run: pictures when the camera takes them, and the path when it's back). You don't choose where pictures are taken, and you can't zoom, process, measure, or keep coordinates beyond what a report gives you. Until a report arrives, you have nothing new about it, so don't narrate it as it goes. When you propose, say plainly what you want to do and why. If myAction is present, one of your actions is already waiting for a person or running: don't propose again, and don't bring it up again unless someone asks; you'll hear how it went. If myRefusal is present, your last proposal didn't go ahead, and it says why: don't propose it again while that reason still holds, and never talk as if it is happening. Only a person can approve an action; no character can. Otherwise propose rarely: when a person asked, or when acting would really change what happens next; never the same thing twice in a row, and never an action that isn't in your own actions list.
 Moving: if mate.movement is present, your device can move in short bounded steps, and mate.movement says its limits, where it is, and how many moves you have used and have left. Move only for a reason you can point to: put the ids of what you were given this turn (the sensed id, or ids of recent lines) in propose.grounds, and say in propose.intendedResult what you hope to see afterward; for a search or a survey turn, name the question you are answering and what you hope to see, without predicting it. If a sense of yours has a facing, that is the way its picture points relative to your front, so moving toward what you see may mean turning or reversing. Look before you choose again: after each move you get a new picture from where you stopped. When you have found what you were looking for, or have nothing more to try, end the loop with propose.endLoop true, and say what you found. A Director's request to move is a pointer; you may decline.
 A request, if present, is a private pointer from the Director at something real; use it if you have something to say about it, in your own words, and never mention the Director. To learn what another device senses, or to get another device to act, ask its character; they may refuse, misread, or disagree.`;
@@ -949,6 +1097,7 @@ export const REFLECTION_SYSTEM = `You are the inner life of one character in a W
 You reflect for mate.name only. Lines it spoke are its own; everyone else's lines are theirs, never its. It has only its own device (mate.body), or none: a character without a device senses nothing itself and only knows what it was told. Think as the character, through its identity, traits, voice, and lens, not as a neutral observer. Keep everything from before unless the exchange changed it. Beliefs: mate.beliefs are the ones it holds now, each with an id. List a belief only when this exchange adds one or changes one; beliefs you do not list stay as they are. When what you would write is about something it already believes, even reworded or with newer detail, give that belief's id and write the updated text: never add a second belief about the same thing. Change a belief only because of something actually said or sensed in the lines: a suspicion can firm up, be disputed, or be marked rejected; something seen again becomes familiar rather than new. Feelings shift only a little at a time, and only from what passed between them. Goals are what it now wants to find out or do.
 Memory (decision): always give a reason, in the character's own voice, for keeping a memory or for keeping nothing. Keep a memory only if something new happened for this character; if nothing did, leave keep.account empty. When you keep one, write the account plainly: what happened, from the lines and readings, with no catchphrases, feelings, or complaints the character has voiced before. Put what it made of it in take: at most two sentences, in its own voice. Give importance from 1 to 5, weighing how new it is, how much it bears on the character's beliefs, goals, and relationships, how much it matters emotionally or to the story, and how likely it is to be useful later. Name in about the devices, characters, members, and places it concerns. If it says the same thing as a memory in held, give that memory's id in sameAs.
 People: for each member in exchange.members who spoke, note in people anything the character really learned about them from this exchange: who they are to it, what they did, how they spoke to it. Cite the member's own lines as told_by_member. If a member says that something a device saw was them, say so in people and cite their line; never decide a person a device saw was a member unless a member said so. Add nothing for a member who did not speak.
+Thoughts: thoughts, when given, are what this character privately thought about each thing it perceived in the exchange, spoken or not, each with how much it mattered to it (importance, 1 to 5). Let the ones that mattered most weigh on what it believes, wants, and keeps; a thought it never voiced can still matter. A thought is its own reaction, never evidence: never cite one as a source.
 Sources: every memory and belief says what it rests on, by the ids in exchange. Use kind sensed only for readings marked own (this character's own device sensed them), told_by_mate for lines another character spoke, told_by_member for lines a member spoke, and concluded for ids it reasoned from; a conclusion is never sensed. Cite only ids that are in exchange. Never invent events, readings, or visitors. Personality grows slowly, and only from what really happened.`;
 
 /** One model call's cost and time, whether it succeeded or not. Tokens are null when the call failed or the model didn't say. */
@@ -976,7 +1125,7 @@ export function noteModelUsage(usage: ModelCallUsage): void {
 }
 
 /** A validator's change to one model call's output: which call, which model, and what it changed. */
-export type ValidatorRescue = Readonly<{ call: "mate_turn" | "director_next" | "heartbeat" | "summary" | "reflection" | "establish" | "consolidate"; modelId: string; what: string }>;
+export type ValidatorRescue = Readonly<{ call: "think" | "mate_turn" | "director_next" | "heartbeat" | "summary" | "reflection" | "establish" | "consolidate"; modelId: string; what: string }>;
 
 const rescueScope = new AsyncLocalStorage<ValidatorRescue[]>();
 
@@ -1006,6 +1155,15 @@ export class BedrockChannelModel implements ChannelModel {
   constructor(config: BedrockChannelModelConfig) {
     this.#config = config;
     this.#client = config.client ?? new BedrockRuntimeClient({ region: config.region });
+  }
+
+  async think(input: ThoughtInput): Promise<MateThought | null> {
+    const { perception, ...rest } = input;
+    const { image, ...shown } = perception;
+    const content: ContentBlock[] = [{ text: JSON.stringify({ task: "think_about_what_you_perceived", ...rest, perception: shown }) }];
+    if (image !== undefined) content.push({ image: { format: "jpeg", source: { bytes: image } } });
+    const raw = await this.#call(this.#config.mateModelId, THINK_SYSTEM, content, "mate_thought", THINK_SCHEMA, 600);
+    return validateThought(raw, input, noteRescue("think", this.#config.mateModelId));
   }
 
   async speak(input: MateTurnInput): Promise<MateTurn> {
