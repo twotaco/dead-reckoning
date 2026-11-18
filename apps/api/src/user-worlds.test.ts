@@ -268,7 +268,7 @@ describe("signed-in makers", () => {
     await api.close();
   });
 
-  it("lets members speak in the Channel: named Mates answer, otherwise the Director decides", async () => {
+  it("lets members speak in the Channel: every Mate perceives the line and chooses whether to answer", async () => {
     const { api, posted, queued, contexts, setup } = setupHarness();
     const named = await api.inject({
       method: "POST", url: `/api/worlds/${OWNED}/channel`, headers: auth, payload: { text: "Moulder, is the door shut?" },
@@ -279,10 +279,12 @@ describe("signed-in makers", () => {
       environmentId: OWNED, senderKind: "member", senderUserId: USER, senderLabel: "Owner",
       addresseeMateIds: ["mate-moulder"], wakeReason: "member", body: "Moulder, is the door shut?",
     });
-    expect(queued[0]).toMatchObject({ kind: "mate_turn", payload: { mateId: "mate-moulder", wake: "member", chain: 0 } });
+    expect(queued[0]).toMatchObject({
+      kind: "perceive", payload: { receiverMateIds: ["mate-moulder"], mateLines: 0, perception: { kind: "told", from: "member", summary: "Moulder, is the door shut?" } },
+    });
 
     await api.inject({ method: "POST", url: `/api/worlds/${OWNED}/channel`, headers: auth, payload: { text: "Anyone there?" } });
-    expect(queued[1]).toMatchObject({ kind: "director_turn", payload: { chain: 0 } });
+    expect(queued[1]).toMatchObject({ kind: "perceive", payload: { perception: { summary: "Anyone there?" } } });
 
     const observer = await api.inject({ method: "POST", url: `/api/worlds/${SHARED}/channel`, headers: auth, payload: { text: "Hello" } });
     expect(observer.statusCode).toBe(403);

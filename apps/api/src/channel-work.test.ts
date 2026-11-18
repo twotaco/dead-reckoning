@@ -284,22 +284,28 @@ describe("the Channel's work", () => {
     expect(inputs.some((item) => item.kind === "observation")).toBe(true);
   });
 
-  it("wakes only the Mate whose own device sensed a trigger", async () => {
+  it("delivers a trigger only to the Mate whose own device sensed it, as a Perception it may stay silent about", async () => {
     const { run, queued, posted } = harness();
     await run("observation", { observationId: "obs-motion" });
     expect(posted).toEqual([]);
     expect(queued).toEqual([expect.objectContaining({
-      kind: "mate_turn", payload: { mateId: "deep-focus", observationId: "obs-motion", wake: "trigger", chain: 0 },
+      kind: "perceive", dedupeKey: "perceive:obs-motion",
+      payload: expect.objectContaining({
+        receiverMateIds: ["deep-focus"], mateLines: 0,
+        perception: { id: "obs-motion", kind: "sensed", source: "Deck cam", summary: "Motion on the east rail.", at: "2026-11-07T02:14:00.000Z", from: "reading" },
+      }),
     })]);
   });
 
-  it("posts a Shared Tool's trigger as a card and lets the Director decide", async () => {
+  it("posts a Shared Tool's trigger as a card that every Mate perceives", async () => {
     const { run, queued, posted } = harness();
     await run("observation", { observationId: "obs-damp" });
     expect(posted).toEqual([expect.objectContaining({
       senderKind: "card", senderLabel: "Humidity sensor", body: "reading 86%. 86 is above 80.", observationIds: ["obs-damp"],
     })]);
-    expect(queued).toEqual([expect.objectContaining({ kind: "director_turn" })]);
+    expect(queued).toEqual([expect.objectContaining({
+      kind: "perceive", payload: expect.objectContaining({ receiverMateIds: ["moulder", "deep-focus", "scullery"], perception: expect.objectContaining({ from: "card", kind: "told" }) }),
+    })]);
   });
 
   it("ignores readings that are not triggers or are within range", async () => {
@@ -349,7 +355,10 @@ describe("the Channel's work", () => {
         propose: { action: "local.action.bounded-start-stop", seconds: 45 } });
       await run("mate_turn", { mateId: "moulder", wake: "heartbeat", chain: 0 });
       expect(posted[0]).toMatchObject({ senderMateId: "moulder", body: "Let me sweep the sunroom." });
-      expect(queued).toEqual([expect.objectContaining({ kind: "wrap_up" })]);
+      // A note that it didn't go ahead is a Perception for the Mate it names, and for no one else.
+      expect(queued).toEqual([expect.objectContaining({ kind: "wrap_up" }), ...(refuseProposal ? [expect.objectContaining({
+        kind: "perceive", payload: expect.objectContaining({ receiverMateIds: ["moulder"], perception: expect.objectContaining({ id: "msg-2", kind: "result" }) }),
+      })] : [])]);
       expect(proposed).toEqual([[ENV, "moulder", "local.action.bounded-start-stop", { seconds: 45 }, "Let me sweep the sunroom.", "msg-1", null]]);
       // A refusal is said in the Channel, to the Mate, and wakes nobody.
       expect(posted.slice(1)).toEqual(refuseProposal ? [expect.objectContaining({
@@ -844,7 +853,7 @@ describe("the Channel's work", () => {
         await run("observation", { observationId: "obs-look" });
         expect(linked).toEqual([["a1", "obs-look"]]);
         expect(closed).toEqual(closes);
-        expect(queued).toEqual([expect.objectContaining({ kind: "mate_turn", payload: { mateId: "moulder", observationId: "obs-look", wake: "trigger", chain: 0 } })]);
+        expect(queued).toEqual([expect.objectContaining({ kind: "perceive", payload: expect.objectContaining({ receiverMateIds: ["moulder"], perception: expect.objectContaining({ id: "obs-look", kind: "sensed" }) }) })]);
       }
     });
 

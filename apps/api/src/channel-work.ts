@@ -55,7 +55,7 @@ import { DeviceActionError, MovementCapabilityError, readTalkativeness } from "@
 
 import { movementPolicyFor } from "./movement-capability.js";
 import { LOOK_AGAIN, askPointer, asksToStop, groundLabels, movementFor } from "./movement-loop-view.js";
-import { deliverMessage } from "./perceptions.js";
+import { deliver, deliverMessage, receiversOf } from "./perceptions.js";
 import type { WorkHandler } from "./worker.js";
 
 /**
@@ -256,15 +256,19 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         }
         // Said in the Channel, so the owner sees why nothing happened, and kept so the Mate hears it next turn.
         const what = proposedWhat(proposal.action, proposal.seconds);
-        await runner.run(as("character_write"), (repositories) => repositories.channel.post({
-          environmentId: job.environmentId,
-          senderKind: "director",
-          senderLabel: "Director",
-          addresseeMateIds: [mate.id],
-          wakeReason: "none",
-          body: `${mate.name}: ${what} didn't go ahead. ${error.message}`,
-          request: { refused: { what, reason: error.message } },
-        }));
+        // It is also a Perception for the Mate it names: the result of its own action.
+        await runner.run(as("character_write"), async (repositories) => {
+          const note = await repositories.channel.post({
+            environmentId: job.environmentId,
+            senderKind: "director",
+            senderLabel: "Director",
+            addresseeMateIds: [mate.id],
+            wakeReason: "none",
+            body: `${mate.name}: ${what} didn't go ahead. ${error.message}`,
+            request: { refused: { what, reason: error.message } },
+          });
+          await deliverMessage(repositories, job.environmentId, note);
+        });
       }
     }
   }
@@ -400,13 +404,14 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         if (lookAgain) await settleLookAgain(repositories, job.environmentId, observation);
         if (!decision.fires && !lookAgain) return;
         if (routing.mateId !== null) {
-          // Its own device sensed it: only that Mate knows, until it says so.
-          await enqueue(repositories, job, "mate_turn",
-            { mateId: routing.mateId, observationId, wake: "trigger", chain: 0 },
-            `turn:${routing.mateId}:observation:${observationId}`);
+          // Its own device sensed it: only that Mate perceives it, and it need not speak.
+          const crew = await repositories.channel.crew(job.environmentId);
+          await deliver(repositories, job.environmentId, {
+            id: observation.id, kind: "sensed", source: routing.providerAlias, summary: observationSummary(observation), at: observation.at, from: "reading",
+          }, receiversOf({ kind: "reading", mateId: routing.mateId }, crew.map((mate) => mate.id)));
           return;
         }
-        // A Shared Tool: everyone can read it, so it goes in the Channel as a card.
+        // A Shared Tool: everyone can read it, so it goes in the Channel as a card, which every Mate perceives.
         const card = await repositories.channel.post({
           environmentId: job.environmentId,
           senderKind: "card",
@@ -415,7 +420,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           body: cardText(observation, decision.reason),
           observationIds: [observation.id],
         });
-        await enqueue(repositories, job, "director_turn", { afterMessageId: card.id, chain: 0 });
+        await deliverMessage(repositories, job.environmentId, card);
       });
     },
 
@@ -713,7 +718,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
   }
 }
 
-/** Speaking in the Channel as a member: everyone hears it; named Mates answer, otherwise the Director decides. */
+/** Speaking in the Channel as a member: everyone hears it, and each Mate chooses whether to answer. It starts a new Moment. */
 export async function postMemberMessage(
   repositories: TenantRepositories,
   input: Readonly<{ environmentId: string; userId: string; label: string; text: string; mentionedMateIds: readonly string[] }>,
@@ -727,19 +732,7 @@ export async function postMemberMessage(
     wakeReason: "member",
     body: input.text,
   });
-  if (input.mentionedMateIds.length > 0) {
-    for (const mateId of input.mentionedMateIds) {
-      await repositories.pendingWork.enqueue({
-        environmentId: input.environmentId, kind: "mate_turn",
-        payload: { mateId, wake: "member", chain: 0, askedIn: message.id }, dedupeKey: `turn:${mateId}:after:${message.id}`,
-      });
-    }
-  } else {
-    await repositories.pendingWork.enqueue({
-      environmentId: input.environmentId, kind: "director_turn",
-      payload: { afterMessageId: message.id, chain: 0, askedIn: message.id }, dedupeKey: `director:after:${message.id}`,
-    });
-  }
+  await deliverMessage(repositories, input.environmentId, message);
   return message;
 }
 

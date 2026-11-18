@@ -82,7 +82,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - `deliver` (new) enqueues one `perceive` job for the Perception, with a dedupe key per Perception.
     - A Mate with no Body receives Channel lines like the others.
     - _Requirements: 1.1-1.3, 1.6_
-  - [ ] 3.3 Replace what `observation` and `postMemberMessage` enqueue
+  - [x] 3.3 Replace what `observation` and `postMemberMessage` enqueue
     - In `apps/api/src/channel-work.ts`, the `observation` handler delivers the reading as a Perception to the Mate whose Body it is, and no longer enqueues `mate_turn`. A Shared Tool's card is posted as now and delivered through `deliver`. `evaluateTrigger` and `settleLookAgain` stay.
     - `postMemberMessage` delivers the member's message through `deliver` and no longer enqueues `mate_turn` for named Mates or `director_turn` otherwise. A member's message starts a new Moment.
     - A refused proposal's Director message in the `mate_turn` handler is delivered as a Perception to the Mate it names.
