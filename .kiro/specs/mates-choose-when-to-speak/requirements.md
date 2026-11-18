@@ -1,0 +1,143 @@
+# Requirements Document
+
+## Introduction
+
+Mates Choose When to Speak changes what makes a Mate talk. Today a reading wakes the Mate whose Body sensed it, the Mate takes a turn, and the turn usually speaks. After each Channel message, the Director picks who speaks next. Every reading becomes a conversation, and similar readings make similar conversations. On a live World on 16 November 2026, 710 of 1,550 messages were Mates answering one another.
+
+In this story a reading, a Channel line, and the result of a Mate's own action are each a Perception. A Mate has a short private thought about each Perception, and says how much it wants to share that thought now. It speaks only when that want, scaled by its own talkativeness, passes a threshold. Most Perceptions end in a kept thought and no line. Nothing chooses speakers for the Mates: the platform delivers Perceptions, orders Mates who want to speak at the same moment, and keeps the honesty rules.
+
+The design, the research behind it, and a first simulated day are in `docs/research/how-mates-live-in-a-world.md` and `docs/research/characters-in-a-shared-world.md`. The simulated day ran the same code on two Worlds:
+
+- A calm home World said 6 lines all day and mentioned none of 11 readings.
+- A story World said 21 lines and built its own small arc.
+
+The configuration alone made that difference. The same run showed two faults this story must fix:
+
+- Mates invented sensor details when only a one-line honesty rule held them.
+- A member's "what did I miss?" went unanswered by the one Mate who had seen what was missed.
+
+This story builds on and does not redefine:
+
+- **Grounded memory and continuity**: Memories, Sources, recall, Consolidation, Person_Records, World_Facts. A Perception is kept in memory by those rules.
+- **Bounded movement from Mates**, **Safe Return Home**, **Mates choose to move**, and the frozen spec's Requirement 6: actions, approval, and bounds, unchanged.
+- **Scene evals**, which measure this story.
+
+It leaves to the next story in this epic, **A Mate's day**: day plans, quiet moments, reflection that updates goals and tomorrow's plan, and the replacement of the Director's Heartbeat. Until that story ships, the Heartbeat runs as it does now and wakes a Mate through this story's Perceptions.
+
+## Glossary
+
+- **Perception**: Something a Mate perceives. There are three kinds:
+  - a reading from its own Body;
+  - a Channel_Message posted by anyone, including members;
+  - the result of its own action.
+  Shared instruments and External_Sources post to the Channel as today, so every Mate perceives their cards.
+- **Thought**: A Mate's short private reaction to one Perception, in its own voice. It records the Mate's Urge, the reason for it, and the ids it rests on. A Thought is kept whether or not the Mate speaks.
+- **Urge**: How much a Mate wants to say something in the Channel right now, from 0 to 1, given with its Thought.
+- **Talkativeness**: A per-Mate setting that scales its Urge. A new Mate starts at the middle value, and a member who may edit the World's setup can change it.
+- **Speak_Threshold**: The scaled Urge at or above which a Mate speaks. One platform value.
+- **Moment**: One Perception and everything the Mates say in answer to it, before the World receives anything new from outside: a reading, a member's line, or an action result.
+- **Moment_Cap**: The most Mate lines one Moment may hold.
+- **Spend_Alarm**: An owner-set daily model-use limit for a World, in tokens. Passing it warns the owner and stops nothing.
+- **Channel_Message**, **Observation**, **Visual_Evidence**, **Memory**, **Source**, **Person_Record**, **World_Fact**, **Validator_Rescue**: As defined in the frozen Dead Reckoning spec and Grounded memory and continuity.
+
+## Requirements
+
+### Requirement 1: Perceptions, Not Turns
+
+**User Story:** As a follower of a World, I want a Mate to notice things without talking about every one of them, so that the Channel sounds like characters living together and not a sensor log.
+
+#### Acceptance Criteria
+
+1. WHEN an Installed_Device produces an Observation, THE Dead_Reckoning_System SHALL deliver it as a Perception only to the Mate whose Body it is.
+2. WHEN a Channel_Message is posted, THE Dead_Reckoning_System SHALL deliver it as a Perception to every Mate in the World except its sender.
+3. WHEN a Mate's own action reports a result, THE Dead_Reckoning_System SHALL deliver it as a Perception to that Mate.
+4. WHEN a Mate receives a Perception, THE Dead_Reckoning_System SHALL ask that Mate for one Thought and SHALL keep it, whether or not the Mate speaks.
+5. THE Dead_Reckoning_System SHALL keep each Perception in the Mate's memory by the rules of Grounded memory and continuity: as sensed for its own Body's readings, and as told for Channel_Messages.
+6. THE Dead_Reckoning_System SHALL NOT give a Mate a turn to speak only because a reading arrived.
+
+### Requirement 2: Each Mate Chooses Whether to Speak
+
+**User Story:** As an owner, I want each Mate to speak when it has something worth saying, in its own measure, so that a quiet Mate stays quiet and a chatty one is chatty because I set it up that way.
+
+#### Acceptance Criteria
+
+1. WHEN a Mate gives a Thought, THE Dead_Reckoning_System SHALL scale its Urge by the Mate's Talkativeness and SHALL let the Mate speak only when the result reaches the Speak_Threshold.
+2. WHEN more than one Mate reaches the Speak_Threshold for the same Perception, THE Dead_Reckoning_System SHALL let the one with the highest scaled Urge speak first, and the others SHALL perceive that line and give new Thoughts before anyone else speaks.
+3. WHEN a Mate speaks, THE Dead_Reckoning_System SHALL write its line from its Thought in a separate step, so that choosing whether to speak and choosing what to say are two decisions.
+4. THE Dead_Reckoning_System SHALL NOT choose which Mate speaks, apart from ordering Mates who reached the Speak_Threshold at the same moment.
+5. IF a Moment reaches the Moment_Cap, THEN THE Dead_Reckoning_System SHALL deliver no further Perceptions from that Moment's lines until something new reaches the World, and SHALL record that the cap was reached.
+6. THE Dead_Reckoning_System SHALL give each new Mate the middle Talkativeness, and SHALL let a member who may edit the World's setup change it on the World's setup page.
+7. WHEN a Mate gives a Thought, THE Dead_Reckoning_System SHALL give it what it said most recently and the recent Channel, so that it can tell when it would only repeat itself or someone else.
+
+### Requirement 3: The Mate Who Knows Answers
+
+**User Story:** As an owner, I want my question answered by whoever actually knows, so that "what did I miss?" tells me what happened.
+
+#### Acceptance Criteria
+
+1. WHEN a member's Channel_Message names a Mate, THE Dead_Reckoning_System SHALL tell that Mate's Thought that it was spoken to.
+2. WHEN a member's Channel_Message asks the room a question, THE Dead_Reckoning_System SHALL tell each Mate's Thought what it alone perceived since the member's last message in the Channel, so that a Mate holding the answer knows it holds it.
+3. WHEN a member asks what happened while they were away, THE answer SHALL include the readings since their last message that any Mate perceived and the member has not already been told, from the Mates who perceived them.
+4. THE Dead_Reckoning_System SHALL NOT make any Mate answer: a Mate may still choose silence, and the scene evals measure how often the Mate who knew answered.
+
+### Requirement 4: Say Only What You Were Given
+
+**User Story:** As a follower of a World, I want everything a Mate states as having happened to have really happened, so that the life I'm watching is real even when the characters' takes on it are not.
+
+#### Acceptance Criteria
+
+1. THE Dead_Reckoning_System SHALL give each Thought the ids of the Perceptions and memories it was given, and SHALL keep a Thought's citations only when they are among those ids, counting each dropped citation as one Validator_Rescue.
+2. A Mate SHALL state as sensed only what its own Body reported, SHALL state what others said as told by them, and SHALL NOT state any reading, picture content, or event that no Perception or memory it was given contains.
+3. WHEN a Mate's Body reports a picture, THE Dead_Reckoning_System SHALL give the image to that Mate's Thought, and to another Mate's Thought only after the capturing Mate has shown it in the Channel. (Replaces frozen 5.13.)
+4. WHEN a Mate describes the contents of a picture, THE Dead_Reckoning_System SHALL label the description as that Mate's interpretation or speculation, not as a Factual_Record. (Replaces frozen 8.10.)
+5. THE scene evals SHALL check every Mate line against what that Mate was given, and SHALL report each detail stated as fact that no Perception or memory contained.
+
+### Requirement 5: Configuration Decides the Life
+
+**User Story:** As a maker, I want a calm home helper and an unfolding story to come from how I set up my World, not from settings in the code, so that I can make the World I want.
+
+#### Acceptance Criteria
+
+1. THE instructions the platform gives Mates SHALL describe their abilities and the honesty rules, and SHALL take tone, purpose, and what matters from the World's description and Scenario and the Mate's own profile.
+2. THE Dead_Reckoning_System SHALL have no setting and no code path that decides a World's genre, how dramatic it is, or how much its Mates investigate.
+3. WHEN a member's configuration describes the World's people, THE Dead_Reckoning_System SHALL give that description to the Mates. WHERE it does not, the Mates SHALL learn about the people only from what really happens, as Person_Records.
+4. THE Dead_Reckoning_System SHALL keep all time in the World's own local time zone, in real time.
+
+### Requirement 6: A Failing Step Never Stalls the World
+
+**User Story:** As an owner, I want one failing model call to cost one Thought or one line, not my whole World.
+
+#### Acceptance Criteria
+
+1. WHEN a Thought or a line fails, THE Dead_Reckoning_System SHALL retry it a bounded number of times, and after the last retry SHALL keep the Perception with no Thought and go on.
+2. WHILE one Mate's step is being retried, THE Dead_Reckoning_System SHALL go on delivering Perceptions to the other Mates and other Worlds.
+3. THE Dead_Reckoning_System SHALL NOT start a physical action from a retry.
+
+### Requirement 7: Warn the Owner About Model Use
+
+**User Story:** As an owner, I want a warning when my World uses more model than I meant it to in a day, without the World being stopped.
+
+Replaces the spending-alarm sentence of frozen requirement 3.13.
+
+#### Acceptance Criteria
+
+1. WHERE an owner sets a Spend_Alarm for a World, THE Dead_Reckoning_System SHALL count the World's model tokens each local day, and WHEN they pass the alarm, SHALL show a warning on the World page, once that day, to members who may edit the World's setup.
+2. THE Spend_Alarm SHALL NOT stop the World, delay a step, or change how much Mates talk.
+
+### Requirement 8: Measure It
+
+**User Story:** As a maker, I want to know the Mates sound like they live together, so that the change is judged by what the Channel reads like.
+
+#### Acceptance Criteria
+
+1. THE scene evals SHALL report, for each run: Mate lines, the share of readings spoken about, Thoughts kept against lines spoken, repeated phrases, and how often a member's question was answered by a Mate that perceived the answer.
+2. THE scene evals SHALL include the simulated day with two Worlds (a calm home and a story World) on the same code, and SHALL report both side by side.
+3. FOR a live World, THE maker SHALL be able to read each Mate's Thoughts and Urges for a turn through the Animates MCP's turn facts, beside what it said.
+4. THE worker building this story SHALL NOT run Bedrock. The owner's side runs the scenes.
+
+### Requirement 9: Record What This Story Replaced
+
+#### Acceptance Criteria
+
+1. THE frozen Dead Reckoning spec's "Replaced requirements" table SHALL have one row each for 3.11 (what wakes a Mate), 3.12 (the Director decides who speaks next), 5.13, 8.10, and the spending-alarm sentence of 3.13, naming this story. Each replaced requirement SHALL be restated in full in the requirement here that replaces it.
+2. THE spec of Complete Channel decisions and investigation openings SHALL be marked replaced by this story, and SHALL receive no other edit.

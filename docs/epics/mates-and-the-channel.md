@@ -4,9 +4,11 @@ Status: proposed
 
 ## The epic
 
-Mates and the Channel is for owners and followers who should encounter recognizable characters living together rather than isolated model replies. Mates remember selectively, carry beliefs and relationships forward, speak in distinct voices, share evidence in the Channel, and let disagreement change what the World investigates or does.
+Mates and the Channel is for owners and followers who should meet recognizable characters living a daily life together, not isolated model replies. A World is a place, and its Mates live there. Each Mate has a Body with senses, a personality, a memory, things it wants, and a day. Mates share one Channel with each other and with the World's people, and nothing tells a Mate which of the others are people and which are characters.
 
-The foundation already has persisted profiles and turns, a shared Channel, Director decisions and heartbeats, Mate action proposals, and a running World summary with Mate reflection. This epic finishes the path from those conversations to cited decisions, durable cases, grounded continuity, purposeful movement, and character views that make yesterday visibly matter.
+A Mate does not speak because something happened. It notices things, remembers them, has thoughts about them, and speaks when it has something it wants to say. Most of what it senses is never mentioned. The World's configuration decides what that life feels like: its description and Scenario, and each Mate's personality and goals. A quiet home helper and an unfolding story run on the same code, and nothing in the platform decides the genre. The design and the research behind it are in [How Mates live in a World](../research/how-mates-live-in-a-world.md) and [Characters in a shared world](../research/characters-in-a-shared-world.md).
+
+The foundation already has persisted profiles and turns, a shared Channel, Director decisions and heartbeats, Mate action proposals, and a running World summary with Mate reflection. This epic replaces "a reading wakes a Mate and the Director picks who speaks" with each Mate's own life loop (perceive, think, choose to speak, plan its day, reflect), and keeps the memory, Bodies, actions, and honesty rules already built.
 
 ## Not in this epic
 
@@ -14,6 +16,7 @@ The foundation already has persisted profiles and turns, a shared Channel, Direc
 - Device onboarding, command execution, or capability verification.
 - Replacing the completed running World summary with a nightly diary.
 - Predetermined plots, fabricated observations, or arbitrary personality rewrites.
+- Any setting or code path that decides a World's genre or how much it investigates. The World's configuration decides that.
 
 ## Builds on
 
@@ -21,8 +24,10 @@ The foundation already has persisted profiles and turns, a shared Channel, Direc
 
 ## Stories
 
-- [Complete Channel decisions and investigation openings](../../.kiro/specs/complete-channel-decisions-and-investigation-openings/) — in progress. Let evidence-sharing, cited challenges, bounded retries, and the Director’s choices open and advance honest cases. [6.8, 17.4]
-- [Mates choose to move](../../.kiro/specs/mates-choose-to-move/) — in progress. Let a Mate propose a bounded move during an investigation, either on its own or after the Director asks it to act, so the crew can coordinate a look, move, and look-again loop with Deep Focus through the Channel. [new]
+- [Mates choose when to speak](../../.kiro/specs/mates-choose-when-to-speak/) — planned. Readings and Channel lines become perceptions, not turns. Each Mate thinks about what it perceives and speaks only when it wants to, from its own urge and its own talkativeness setting. The Mate who knows the answer to a member's question answers it. The platform delivers perceptions and never picks speakers. It carries the honesty rules that every World needs: say only what you were given, label what a picture shows as interpretation, a failing step never stalls the World, and a daily spend alarm. [new] Decided (owner, 18 November 2026): what the World's configuration says about its people is given to the Mates, and the rest they learn. Each Mate has its own talkativeness, starting in the middle. Time is the World's own local day, in real time only.
+- A Mate's day — planned. Each Mate plans its day in the World's morning from its personality, goals, beliefs, and what happened yesterday. Quiet moments let it act on that plan, and reflection at night updates its beliefs, feelings, goals, and tomorrow's plan. This replaces the Director's Heartbeat. [new]
+- Complete Channel decisions and investigation openings — replaced on 18 November 2026. Cases made every World an investigation. Its spec (`.kiro/specs/complete-channel-decisions-and-investigation-openings/`) stays as a record. Its honesty rules move to Mates choose when to speak, and PR #62 is closed unmerged. [6.8, 17.4]
+- [Mates choose to move](../../.kiro/specs/mates-choose-to-move/) — in progress. Let a Mate whose Body can move choose a bounded move, on its own or when asked, and look, move, and look again from where it stopped, with the others following through the Channel. Remaining: the supervised check on a real device (task 10). [new]
 - [Grounded memory and continuity](../../.kiro/specs/grounded-memory-and-continuity/) — planned. Finalize each case with one Memory Decision per participating Mate and only evidence-supported changes to memories, beliefs, goals, or relationships. [8.3] Decided, from comparing the Mates with how current assistants keep long-term memory:
   - **Chosen by importance, not age.** Today a Mate keeps its last 30 memories and the 31st pushes the oldest out for good. Instead, each memory gets an importance when it is kept, and each turn a Mate is given the memories that matter most for what is happening now (relevance, importance and recency together) within the same budget. Nothing important falls off just because it is old.
   - **Consolidated over time.** A regular step turns repeated episodes into lasting beliefs, for example many similar nights into one belief about what usually happens, and merges or retires memories that say the same thing. A belief that later evidence contradicts is changed or dropped, and the Mate remembers that it was wrong, in character. Personality still grows slowly and only from what really happened.
@@ -37,7 +42,7 @@ The foundation already has persisted profiles and turns, a shared Channel, Direc
     - With nothing ever established, each new motion event set off the same exchange: one Mate guessed, another ruled the guess unproven, and the case stayed open. 710 of 1,550 messages were Mates answering one another, and none of those threads reached a conclusion.
     - The Mates did not know the member they were watching, so they treated the owner's ordinary visits as a mystery they had no way to resolve.
 
-    Capping replies would only hide this. Memory comes first; the Channel decisions story then lets cases advance and close.
+    Capping replies would only hide this. Memory comes first. Mates choose when to speak then stops every reading from becoming a conversation.
 - Complete character voice validation — planned. Add narrative temperature and verify the production Bedrock schema while preserving the character guidance already written. [6.9]
 - [Scene evals](../../.kiro/specs/scene-evals/) — in progress. Play seeded events through the real Channel in a story World and a watching World, check the rules in code, have a judge score character, grounding, and purpose, and report averages over several runs, so instruction and model changes are measured. [new]
-- Character continuity and case views — planned. Show active and completed cases, prior-memory influence, continuity, unavailable states, and action history around the Mates. [11.1]
+- Character continuity views — planned. Show each Mate's life around the Channel: what it remembers and believes, its plan for the day, its feelings about the others, unavailable states, and its action history. [11.1]
