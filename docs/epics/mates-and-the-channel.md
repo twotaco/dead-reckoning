@@ -18,6 +18,7 @@ The foundation already has persisted profiles and turns, a shared Channel, Direc
 - Predetermined plots, fabricated observations, or arbitrary personality rewrites.
 - Any setting or code path that decides a World's genre or how much it investigates. The World's configuration decides that.
 - Cases that turn Channel talk into investigations. The story Complete Channel decisions and investigation openings was replaced on 18 November 2026 and never built; its spec is archived in `docs/archive/complete-channel-decisions-and-investigation-openings/`.
+- A separate voice-validation story. Complete character voice validation was dropped on 18 November 2026: Bedrock schema checks and the model timeout are built, the default model temperature needs no change, and aligning character profiles with the canon is World configuration, not code. [6.9]
 
 ## Builds on
 
@@ -43,6 +44,5 @@ The foundation already has persisted profiles and turns, a shared Channel, Direc
     - The Mates did not know the member they were watching, so they treated the owner's ordinary visits as a mystery they had no way to resolve.
 
     Capping replies would only hide this. Memory comes first. Mates choose when to speak then stops every reading from becoming a conversation.
-- Complete character voice validation — planned. Add narrative temperature and verify the production Bedrock schema while preserving the character guidance already written. [6.9]
 - [Scene evals](../../.kiro/specs/scene-evals/) — in progress. Play seeded events through the real Channel in a story World and a watching World, check the rules in code, have a judge score character, grounding, and purpose, and report averages over several runs, so instruction and model changes are measured. [new]
-- Character continuity views — planned. Show each Mate's life around the Channel: what it remembers and believes, its plan for the day, its feelings about the others, unavailable states, and its action history. [11.1]
+- Character continuity views — planned, after A Mate's day. Show each Mate's inner life beside the Channel: what it is thinking now, including thoughts it chose not to say; its plan for the day; what it believes; how it feels about the others and the World's people; and what it remembers. Also show its action history, and say honestly when its device is unavailable. [11.1]
