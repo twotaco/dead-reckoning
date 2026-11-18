@@ -9,6 +9,8 @@ import {
   evaluateTrigger,
   type ModelCallUsage,
   mentionedMates,
+  MATE_SYSTEM,
+  THINK_SYSTEM,
   validateDirectorChoice,
   validateMateTurn,
   validateConsolidation,
@@ -407,5 +409,28 @@ describe("a Thought", () => {
       expect(new Set(thought!.cites)).toEqual(new Set(cites.filter((id) => given.includes(id))));
       expect(heard).toHaveLength(cites.filter((id) => !given.includes(id)).length);
     }));
+  });
+});
+
+describe("the instructions for a Thought and a line", () => {
+  it("name no genre and no World-specific word", () => {
+    const worldWords = ["Moulder", "Scullery", "Deep Focus", "Roomba", "Braava", "Tapo", "Dead Reckoning", "Yamanakako", "cottage", "lightning",
+      "haunt", "paranormal", "investigat", "genre", "in a story", "a story"];
+    for (const [name, text] of [["THINK_SYSTEM", THINK_SYSTEM], ["MATE_SYSTEM", MATE_SYSTEM]] as const) {
+      for (const word of worldWords) expect(text.toLowerCase(), `${name} names ${word}`).not.toContain(word.toLowerCase());
+    }
+  });
+
+  it("carry the sensed, told, and nothing-else rule, and take tone from the World's configuration", () => {
+    for (const text of [THINK_SYSTEM, MATE_SYSTEM]) {
+      expect(text).toContain("What you state as sensed is only what your own device reported");
+      expect(text).toContain("told by them, never as something you saw");
+    }
+    expect(THINK_SYSTEM).toContain("World's description and scenario");
+    expect(MATE_SYSTEM).toContain("World's description and Scenario");
+  });
+
+  it("leave staying silent to the Thought, not the line", () => {
+    expect(MATE_SYSTEM).not.toMatch(/stay silent|empty say/u);
   });
 });

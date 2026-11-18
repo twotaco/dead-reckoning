@@ -44,7 +44,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - The prompt has the three-way rule: sensed (only its own Body's reports), told (what others said, as told by them), and nothing else may be stated as having happened.
     - Remove any text in the existing `speak` instructions that names a genre, a story, or investigating.
     - _Requirements: 2.7, 4.2, 5.1, 5.2_
-  - [ ] 1.5 Write a test that no instruction names a genre
+  - [x] 1.5 Write a test that no instruction names a genre
     - Check the assembled `THINK_SYSTEM` and `speak` instructions contain no World-specific word from the scene fixtures (character names, "cottage", "lightning").
     - _Requirements: 5.1, 5.2_
   - [ ] 1.6 Write unit tests for the Thought and line steps
