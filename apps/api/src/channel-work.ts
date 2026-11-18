@@ -181,6 +181,8 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
     input: Readonly<{
       scene: Scene; mate: ChannelMate; turn: MateTurn; wake: MateTurnInput["wake"]; askedIn: string | null;
       sensed: ChannelObservation | null; recalled: RecallSet; spoke: ModelCallUsage | undefined;
+      /** The Moment the line belongs to, with its Mate lines so far (this one included), so a refusal note stays inside its cap. */
+      moment?: Readonly<{ momentId: string; mateLines: number }>;
       /** Recorded with the line, such as the Moment's cap. */
       record?: Readonly<Record<string, unknown>>;
       afterPost: (repositories: TenantRepositories, message: ChannelMessageRecord) => Promise<void>;
@@ -261,7 +263,9 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             body: `${mate.name}: ${what} didn't go ahead. ${error.message}`,
             request: { refused: { what, reason: error.message } },
           });
-          await deliverMessage(repositories, job.environmentId, note);
+          // In the same Moment, so a Mate that proposes, is refused and proposes again meets the cap; at the cap, nobody hears it.
+          if (input.moment === undefined) await deliverMessage(repositories, job.environmentId, note);
+          else if (input.moment.mateLines < MOMENT_CAP) await deliverMessage(repositories, job.environmentId, note, input.moment);
         });
       }
     }
@@ -361,6 +365,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const capped = mateLines + 1 >= MOMENT_CAP;
       await postTurn(job, as, {
         scene, mate, turn, wake, askedIn: perception.from === "member" ? perception.id : null, sensed, recalled, spoke: speaking.at(-1),
+        moment: { momentId, mateLines: mateLines + 1 },
         ...(capped ? { record: { momentCapped: true } } : {}),
         afterPost: async (repositories, message) => {
           // The Thought is marked spoke in the posting transaction: a Thought is spoken exactly when its line exists.

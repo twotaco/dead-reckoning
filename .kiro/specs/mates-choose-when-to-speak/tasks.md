@@ -94,7 +94,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - If no scaled Urge reaches 0.6, nobody speaks and the job ends. Two Mates with the same scaled Urge are ordered by Mate id.
     - _Requirements: 1.4, 2.1, 2.2, 2.3, 2.4_
   - [x] 3.5 Cap the Moment
-    - A Moment ends when no Mate speaks, or when it holds 6 Mate lines. At 6, the last line is not delivered as a Perception and is marked `momentCapped` in its `request` field (a JSON field that already exists on `app.channel_message`, so no migration), so the cap is recorded. A new reading, member message or action result starts a new Moment.
+    - A Moment ends when no Mate speaks, or when it holds 6 Mate lines. At 6, the last line is not delivered as a Perception and is marked `momentCapped` in its `request` field (a JSON field that already exists on `app.channel_message`, so no migration), so the cap is recorded. A new reading, member message or action result starts a new Moment. The note that a proposal "didn't go ahead" stays in the Moment of the line that proposed it, so a Mate that proposes, is refused and proposes again meets the cap; at the cap the note is posted but not delivered.
     - This replaces `RUNAWAY_FUSE` in `apps/api/src/channel-work.ts`.
     - _Requirements: 2.5_
   - [x] 3.6 Give the exchange's Thoughts to the reflection

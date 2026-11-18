@@ -1044,6 +1044,25 @@ describe("a Perception: every Mate thinks, and the one who most wants to speak d
     }), { numRuns: 30 });
   });
 
+  it("stops a Mate that proposes, is refused and proposes again at the Moment's cap", async () => {
+    const { run, model, posted, queued } = harness({ refuseProposal: true });
+    model.think.mockImplementation(urges({ Moulder: 0.95 }));
+    model.speak.mockResolvedValue({ say: "Let me sweep the sunroom.", addressMateIds: [], showImage: false, picture: null,
+      propose: { action: "local.action.bounded-start-stop", seconds: 45 } });
+    await run("perceive", job());
+    const seen = new Set<unknown>();
+    for (let next = queued.find((work) => work.kind === "perceive"); next !== undefined && seen.size < 30; next = queued.find((work) => work.kind === "perceive" && !seen.has(work))) {
+      seen.add(next);
+      await run("perceive", next.payload as Record<string, unknown>);
+    }
+    const lines = posted.filter((message) => message.senderKind === "mate");
+    expect(lines).toHaveLength(MOMENT_CAP);
+    expect(lines.at(-1)).toMatchObject({ request: expect.objectContaining({ momentCapped: true }) });
+    // The note after the last line is said in the Channel, and nobody perceives it.
+    expect(posted.at(-1)).toMatchObject({ senderKind: "director", wakeReason: "none" });
+    expect(seen.size).toBeLessThan(30);
+  });
+
   it("keeps a Thought and posts no line when a Mate's own reading does not make it want to speak, and shows it its own picture", async () => {
     const { run, model, thoughts, posted, stills } = harness();
     model.think.mockImplementation(urges({ "Deep Focus": 0.3 }));
