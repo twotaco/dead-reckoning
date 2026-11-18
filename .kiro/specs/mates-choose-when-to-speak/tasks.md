@@ -116,7 +116,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - **Validates: Requirements 2.1, 2.2, 1.6**
     - **Property 4: A Moment never holds more than 6 Mate lines, and a cap reached is recorded**
     - **Validates: Requirements 2.5**
-  - [ ] 3.10 Write unit and integration tests for the loop
+  - [x] 3.10 Write unit and integration tests for the loop
     - With a stub model and `POSTGRES_TEST_DATABASE_URL` set: a reading yields a kept Thought and no line when the Urge is low; two Mates above the threshold, the higher one speaks and the other thinks again about its line; a failing `think` is retried and, on the third attempt, leaves that Mate with no Thought while the other Mate's Thought and the line stand; a retried job posts one line and proposes no action twice; a "didn't go ahead" message reaches only the Mate it names; a Direction line reaches no one.
     - Update the existing cases in `apps/api/src/channel-work.test.ts` and `apps/api/src/channel-memory.test.ts` that expect a reading to start a turn or the Director to pick the next speaker. List each in the PR with the requirement (3.11 or 3.12 of the frozen spec, replaced by Requirements 1 and 2 here).
     - _Requirements: 1.1-1.6, 2.1-2.5, 6.1-6.3_

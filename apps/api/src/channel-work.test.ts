@@ -1035,4 +1035,16 @@ describe("a Perception: every Mate thinks, and the one who most wants to speak d
       if (capped.length === 1) expect(lines.at(-1)).toBe(capped[0]);
     }), { numRuns: 30 });
   });
+
+  it("keeps a Thought and posts no line when a Mate's own reading does not make it want to speak, and shows it its own picture", async () => {
+    const { run, model, thoughts, posted, stills } = harness();
+    model.think.mockImplementation(urges({ "Deep Focus": 0.3 }));
+    await run("perceive", { ...job(), receiverMateIds: ["deep-focus"], perception: { id: "obs-motion", kind: "sensed", source: "Deck cam", summary: "Motion on the east rail.", at: owner.at, from: "reading" } });
+    expect(model.think.mock.calls[0]![0].perception).toMatchObject({ id: "obs-motion", kind: "sensed", summary: "Motion on the east rail." });
+    expect(model.think.mock.calls[0]![0].perception.image).toBeInstanceOf(Uint8Array);
+    expect(stills.read).toHaveBeenCalledWith("org/x/still.jpg");
+    expect(thoughts).toEqual([expect.objectContaining({ mateId: "deep-focus", perceptionId: "obs-motion", perceptionKind: "sensed", spoke: false })]);
+    expect(posted).toEqual([]);
+    expect(model.speak).not.toHaveBeenCalled();
+  });
 });
