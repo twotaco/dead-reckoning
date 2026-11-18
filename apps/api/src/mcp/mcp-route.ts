@@ -35,8 +35,10 @@ export type McpRouteOptions = Readonly<{
   reads?: McpDispatchOptions["reads"];
   /** The setup tools; absent means none is listed or callable. */
   setup?: McpDispatchOptions["setup"];
-  /** https://animates.world: Host must equal its host. */
+  /** https://animates.world: Host must equal its host, or the host of one of `alsoAcceptedOrigins`. */
   publicOrigin: string;
+  /** Further origins the same service answers on, such as its own address. Each is accepted as a Host and, by default, as an Origin. */
+  alsoAcceptedOrigins?: readonly string[];
   /** Exact Origin values accepted when an Origin header is present. Defaults to the public origin. */
   allowedOrigins?: readonly string[];
   /**
@@ -96,7 +98,8 @@ export function registerMcpRoute(api: FastifyInstance, options: McpRouteOptions)
   });
   const factory = createMcpDispatchFactory({
     publicOrigin: options.publicOrigin,
-    allowedOrigins: options.allowedOrigins ?? [new URL(options.publicOrigin).origin],
+    ...(options.alsoAcceptedOrigins === undefined ? {} : { alsoAcceptedOrigins: options.alsoAcceptedOrigins }),
+    allowedOrigins: options.allowedOrigins ?? [options.publicOrigin, ...(options.alsoAcceptedOrigins ?? [])].map((origin) => new URL(origin).origin),
     gate,
     now: () => performance.now(),
     access: options.access,

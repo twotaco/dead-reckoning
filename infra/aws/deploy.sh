@@ -29,8 +29,10 @@ ANIMATES_ENVIRONMENT_ID="$(workspace_field environmentId)"
 ANIMATES_VIEWER_USER_ID="$(workspace_field publicViewer.userId)"
 ANIMATES_CHARACTER_AGENT_ID="$(workspace_field characterAgent.id)"
 WORKSPACE_TIME_ZONE="$(workspace_field timeZone)"
-# The address agents and boards use. animates.world does not point here yet.
-PUBLIC_ORIGIN="${PUBLIC_ORIGIN:-https://an-ba0f4766fd634602b6984d2e49017130.ecs.us-east-1.on.aws}"
+# The address agents and boards use, and the service's own address, which /mcp keeps accepting
+# so a connection set up before animates.world pointed here still works. See infra/aws/DOMAIN.md.
+PUBLIC_ORIGIN="${PUBLIC_ORIGIN:-https://animates.world}"
+ALSO_ACCEPTED_ORIGINS="${ALSO_ACCEPTED_ORIGINS:-https://an-ba0f4766fd634602b6984d2e49017130.ecs.us-east-1.on.aws}"
 export AWS_REGION="$REGION" AWS_PAGER=""
 
 WEB_SECRET="$(aws secretsmanager describe-secret --secret-id animates/web --query ARN --output text)"
@@ -111,6 +113,7 @@ CONTAINER=$(cat <<JSON
   {"name":"ANIMATES_EPISODE_SUBNETS","value":"$SUBNETS"},
   {"name":"ANIMATES_EPISODE_SECURITY_GROUPS","value":"$EPISODES_SG"},
   {"name":"ANIMATES_PUBLIC_ORIGIN","value":"$PUBLIC_ORIGIN"},
+  {"name":"ANIMATES_ALSO_ACCEPTED_ORIGINS","value":"$ALSO_ACCEPTED_ORIGINS"},
   {"name":"ANIMATES_TRUST_FORWARDED_PROTO","value":"1"}],
  "secrets":[
   {"name":"SUPABASE_RUNTIME_DATABASE_URL","valueFrom":"$WEB_SECRET:SUPABASE_RUNTIME_DATABASE_URL::"},
