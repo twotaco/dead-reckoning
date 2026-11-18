@@ -134,7 +134,7 @@ New routes beside the existing Gateway ones. Each handler reuses the controller 
 |---|---|
 | `POST /api/gateway/devices/:deviceId/actions/claim` | Claims the next approved action for that one assigned device, or returns none. |
 | `POST /api/gateway/devices/:deviceId/actions/:actionId/result` | Reports how a claimed action went (sent, outcome, a short response with no login). |
-| `PUT /api/worlds/:worldId/devices/:deviceId/capabilities/:capability/control` (owner) | The Control_Setting: `enabled` and `mode`. Calls `app.set_capability_control`. |
+| `PUT /api/worlds/:environmentId/devices/:providerId/capabilities/:capability/control` (owner) | The Control_Setting: `enabled` and `mode`. Calls `app.set_capability_control`. |
 
 Changes to existing code in `apps/api/src/gateways.ts`:
 

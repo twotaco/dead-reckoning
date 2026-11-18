@@ -44,7 +44,7 @@ Before task 1, confirm the migration number: the next free number on `origin/mai
 - [ ] 2. The API
   - [ ] 2.1 In `apps/api/src/gateways.ts`: `GatewayService.claim` and `finish` under the Gateway's one-device scope, pattern matching in `mergeDevice`, Controls accepted by `checks` (and refused by `observe`), and a Control's check never making it Available.
     - _Requirements: 5.1 to 5.3, 6.1, 6.3, 6.4, 9.4_
-  - [ ] 2.2 The routes `POST /api/gateway/devices/:deviceId/actions/claim` and `POST /api/gateway/devices/:deviceId/actions/:actionId/result` in `apps/api/src/server.ts`, and the owner route `PUT /api/worlds/:worldId/devices/:deviceId/capabilities/:capability/control`.
+  - [ ] 2.2 The routes `POST /api/gateway/devices/:deviceId/actions/claim` and `POST /api/gateway/devices/:deviceId/actions/:actionId/result` in `apps/api/src/app.ts`, and the owner route `PUT /api/worlds/:environmentId/devices/:providerId/capabilities/:capability/control`.
     - _Requirements: 6.1 to 6.4, 7.1_
   - [ ] 2.3 Carry the Control_Setting, the capability's definitions and each Reading's time through the World view the page reads, with no login field anywhere.
     - _Requirements: 1.4, 4.6, 7.10_
