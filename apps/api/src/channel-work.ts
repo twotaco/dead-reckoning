@@ -346,6 +346,9 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
 
       // Every Mate that has no Thought yet thinks, at the same time; a Mate that already has one is skipped.
       const had = new Set(scene.thoughts.map((thought) => thought.mateId));
+      // Whom the line names, from a member or from another Mate: each named Mate's Thought is told it was spoken to.
+      const spokenToIds = scene.member?.addresseeMateIds
+        ?? (perception.from === "mate" ? scene.messages.find((message) => message.id === perception.id)?.addresseeMateIds : undefined) ?? [];
       const thinking = await Promise.all(scene.receivers.filter((mate) => !had.has(mate.id)).map(async (mate) => {
         try {
           const sensed = sensedBy(scene, mate);
@@ -355,7 +358,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           const recalled = recall(mate.continuity, sceneRecallTurn(now(), scene, mate, sensed));
           const thought = await metered(as, job.environmentId, mate.id, () => model.think(thoughtInput(scene, mate, recalled, perception, image, {
             movement: scene.movements.get(mate.id), lastSaid: scene.lastSaid.get(mate.id) ?? null,
-            spokenTo: scene.member?.addresseeMateIds.includes(mate.id) === true,
+            spokenTo: spokenToIds.includes(mate.id),
             unreported: ownReadings(scene, mate),
           })));
           return { mate, thought, failed: false };

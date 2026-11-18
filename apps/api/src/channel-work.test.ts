@@ -1261,6 +1261,26 @@ describe("a member's line reaches every Mate, and the one who knows can answer",
     expect(model.think.mock.calls[0]![0]).not.toHaveProperty("unreported");
   });
 
+  it("tells a Thought it was spoken to when another Mate's line names that Mate, and no one else", async () => {
+    const said = { id: "msg-9", senderKind: "mate", senderLabel: "Scullery", body: "Moulder, that was a deer.", createdAt: "2026-11-07T01:02:00.000Z", addresseeMateIds: ["moulder"], mediaIds: [] };
+    const { run, model } = harness({ recent: [said] });
+    model.think.mockImplementation(quiet);
+    await run("perceive", { ...job(), receiverMateIds: everyone, perception: { ...owner, id: "msg-9", source: "Scullery", from: "mate" } });
+    const by = new Map(model.think.mock.calls.map((call) => [call[0].mate.name, call[0]]));
+    expect(by.get("Moulder")).toMatchObject({ spokenTo: true });
+    expect(by.get("Deep Focus")).not.toHaveProperty("spokenTo");
+  });
+
+  it("stops the loop of every receiving Mate that has a Body when a member says stop", async () => {
+    const stopped: unknown[][] = [];
+    const extra = { deviceActions: { openLoop: async () => null, stopLoop: async (...args: unknown[]) => { stopped.push(args); return true; } } };
+    const { run, model } = harness({ extra, memberContext: { addresseeMateIds: ["moulder"], previous: null } });
+    model.think.mockImplementation(quiet);
+    await run("perceive", { ...job(), perception: { ...owner, id: "m9", summary: "Everyone, stop there." } });
+    // Moulder and Deep Focus have a Body; Scullery has none. Naming one Mate does not spare the others.
+    expect(stopped).toEqual([[ENV, "p-roomba", "m9"], [ENV, "p-cam", "m9"]]);
+  });
+
   it("does not say it was spoken to for a line from a Mate or a reading", async () => {
     const { run, model } = harness({ memberContext: { addresseeMateIds: ["moulder"], previous: null } });
     model.think.mockImplementation(quiet);
