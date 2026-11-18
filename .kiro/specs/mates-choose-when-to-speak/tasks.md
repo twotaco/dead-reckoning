@@ -176,7 +176,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - Extend `apps/api/src/mcp/read-tools.test.ts` and `apps/api/src/mcp/read-tools.integration.test.ts` for the new fields, and check an agent connection of another World still cannot read them.
     - _Requirements: 8.3_
 
-- [ ] 9. Measure it in Scene Evals
+- [x] 9. Measure it in Scene Evals
   - [x] 9.1 Add the new measures to `apps/api/scripts/scene-test.ts`
     - Report for each run: Mate lines, the share of readings spoken about, Thoughts kept against lines spoken, repeated phrases, and how often a member's question was answered by a Mate that perceived the answer. Use `freshness` from `packages/application/src/freshness.ts` for repeated phrases.
     - _Requirements: 8.1_
@@ -191,12 +191,12 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - The fake channel repository in `apps/api/scripts/scene-test.ts` must get `thoughtsAbout`, `recordThought`, `lastSaidBy`, `markThoughtSpoke` and `unreflectedThoughts`, and must stop using handlers for kinds that are no longer queued (such as `mate_turn` and `director_turn` for a reading or a member's message).
     - _Requirements: 4.5, 8.1, 8.2, 8.4_
 
-- [ ] 10. Record the replaced requirements
+- [x] 10. Record the replaced requirements
   - Add one row each to the frozen spec's "Replaced requirements" table for 3.11, 3.12, 5.13, 8.10, and the spending-alarm sentence of 3.13, naming this story and the date. This is the only edit the frozen spec receives.
   - Check that each replaced requirement is restated in full in the requirement here that replaces it (3.11 and 3.12 in Requirements 1 and 2, 5.13 and 8.10 in Requirement 4, the sentence of 3.13 in Requirement 7).
   - _Requirements: 9.1_
 
-- [ ] 11. Final checkpoint
+- [x] 11. Final checkpoint
   - Run `npm run build`, `npm run lint` and `npm test` with `POSTGRES_TEST_DATABASE_URL` set, and report the counts, including whether the database tests ran. Open the one pull request.
   - Ask the owner's side to run the two-World day and the existing scenes, and compare the numbers from task 9.1 with the results in `docs/research/how-mates-live-in-a-world.md`.
 
