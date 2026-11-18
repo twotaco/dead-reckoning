@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   ActionStatus, ConnectedNote, ConnectLine, DeviceForm, DirectorSettings, EMPTY_MATE, enterSends, MateForm, modeLine, SkinDesigner, SpeakBox, SpendWarning,
-  spendWarningOf, sshLine, suggestSlug, WorldSetup, type MemberWorldView,
+  spendWarningOf, warningForAddress, sshLine, suggestSlug, WorldSetup, type MemberWorldView,
 } from "./MakerPages.js";
 import { MateCards } from "./Platform.js";
 import { canonicalPath, Channel, Platform, routeFor, type ChannelEntry, type WorldView } from "./Platform.js";
@@ -511,5 +511,9 @@ describe("the owner sets the life: Talkativeness and the Spend_Alarm", () => {
     // A member who may not edit the setup, and a visitor.
     expect(spendWarningOf(owner({ role: "observer", canEdit: false, spendWarning: warning }))).toBeUndefined();
     expect(spendWarningOf(undefined)).toBeUndefined();
+    // World A's warning is not shown on World B's page.
+    const kept = { address: "world-a", warning };
+    expect(warningForAddress(kept, "world-a")).toEqual(warning);
+    expect(warningForAddress(kept, "world-b")).toBeUndefined();
   });
 });

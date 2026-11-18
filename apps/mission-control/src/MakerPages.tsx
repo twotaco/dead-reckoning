@@ -225,6 +225,10 @@ export function spendWarningOf(view: MemberWorldView | undefined): SpendWarningV
   return view?.world.canEdit === true ? view.world.spendWarning ?? undefined : undefined;
 }
 
+/** The kept warning, only when it came from this World's address. */
+export const warningForAddress = (kept: { address: string; warning: SpendWarningView } | undefined, address: string) =>
+  kept?.address === address ? kept.warning : undefined;
+
 export function SpendWarning({ warning, onClose }: Readonly<{ warning: SpendWarningView; onClose: () => void }>) {
   return (
     <div className="notice" role="status">
@@ -255,9 +259,11 @@ export function WorldPage({ session, navigate, address, initialWorld }: Readonly
   const [preview, setPreview] = useState<WorldTheme | null>();
   const [tab, setTab] = useWorldTab();
   // The warning comes once a day with one response; keep it until the owner closes it, past the page's refreshes.
-  const [warning, setWarning] = useState<SpendWarningView>();
-  const incoming = spendWarningOf(loaded?.mode === "member" ? loaded.view : undefined);
-  useEffect(() => { if (incoming !== undefined) setWarning(incoming); }, [incoming?.tokens, incoming?.alarm]);
+  // It is kept with the address it came from, so one World's warning never shows on another World's page.
+  const [kept, setKept] = useState<{ address: string; warning: SpendWarningView }>();
+  const incoming = spendWarningOf(loaded?.mode === "member" && isAddressOf(loaded, address) ? loaded.view : undefined);
+  useEffect(() => { if (incoming !== undefined) setKept({ address, warning: incoming }); }, [address, incoming?.tokens, incoming?.alarm]);
+  const warning = warningForAddress(kept, address);
 
   useEffect(() => {
     if (session.kind === "loading") return;
@@ -344,7 +350,7 @@ export function WorldPage({ session, navigate, address, initialWorld }: Readonly
         ))}
       </nav>
       {error !== undefined && <p className="form-error" role="alert">{error}</p>}
-      {member?.world.canEdit === true && warning !== undefined && <SpendWarning warning={warning} onClose={() => setWarning(undefined)} />}
+      {member?.world.canEdit === true && warning !== undefined && <SpendWarning warning={warning} onClose={() => setKept(undefined)} />}
 
       {shown === "channel" && (
         <>
