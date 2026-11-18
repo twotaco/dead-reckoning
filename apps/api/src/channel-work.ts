@@ -8,7 +8,9 @@ import {
   consolidationView,
   checkSources,
   continuityForSave,
+  chooseSpeaker,
   evaluateTrigger,
+  scaleUrge,
   mergeDecision,
   type CheckedDecision,
   type ExchangeRecords,
@@ -22,6 +24,9 @@ import {
   type CapabilityDeclaration,
   type ChannelLine,
   type ChannelModel,
+  type MateThought,
+  type MateTurn,
+  type ThoughtInput,
   type CrewMember,
   type DirectorChoice,
   type InnerLife,
@@ -39,15 +44,17 @@ import type {
   ClaimedWork,
   DeviceActionSummary,
   PendingWorkKind,
+  PerceivePayload,
   TenantRepositories,
   TenantTransactionRunner,
   VerifiedPrincipalContext,
 } from "@dead-reckoning/postgres";
 import { BOUNDED_MOVEMENT_CAPABILITY } from "@dead-reckoning/domain";
-import { DeviceActionError, MovementCapabilityError } from "@dead-reckoning/postgres";
+import { DeviceActionError, MovementCapabilityError, readTalkativeness } from "@dead-reckoning/postgres";
 
 import { movementPolicyFor } from "./movement-capability.js";
 import { LOOK_AGAIN, askPointer, asksToStop, groundLabels, movementFor } from "./movement-loop-view.js";
+import { deliverMessage } from "./perceptions.js";
 import type { WorkHandler } from "./worker.js";
 
 /**
@@ -63,6 +70,8 @@ export const WRAP_UP_DELAY_MS = 45_000;
 const WRAP_UP_MIN_LINES = 3;
 /** A Heartbeat lets a conversation this recent carry on rather than starting another. */
 const CONVERSATION_QUIET_MS = 120_000;
+/** A failing step is retried by the worker this many times in all; the last attempt gives up on a Mate's Thought or line and goes on. */
+export const MAX_ATTEMPTS = 3;
 /** Reads a private still so a Mate can look at what its own device captured. */
 export interface StillReader {
   read(objectKey: string): Promise<Uint8Array | null>;
@@ -155,7 +164,211 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
     return false;
   }
 
+  /** A member who may approve asks a Mate's loop to stop: it ends and its waiting sequence is declined. */
+  async function stopOnRequest(
+    job: ClaimedWork, as: (operation: string) => VerifiedPrincipalContext, mate: ChannelMate, said: string, messageId: string,
+  ): Promise<void> {
+    if (mate.body === null || !asksToStop(said)) return;
+    await runner.run(as("character_write"), (repositories) => repositories.deviceActions.stopLoop(job.environmentId, mate.body!.providerId, messageId))
+      .catch((error: unknown) => {
+        if (!(error instanceof DeviceActionError)) throw error;
+        log(`${mate.name}'s loop wasn't stopped: ${error.message}`);
+      });
+  }
+
+  /**
+   * Posts a Mate's line with what it was given, then makes the proposal it asked for, in its own transaction so a refused
+   * proposal never costs the Mate its words. `afterPost` runs in the posting transaction, after the line is saved.
+   */
+  async function postTurn(
+    job: ClaimedWork,
+    as: (operation: string) => VerifiedPrincipalContext,
+    input: Readonly<{
+      scene: Scene; mate: ChannelMate; turn: MateTurn; wake: MateTurnInput["wake"]; askedIn: string | null;
+      sensed: ChannelObservation | null; recalled: RecallSet; spoke: ModelCallUsage | undefined;
+      afterPost: (repositories: TenantRepositories, message: ChannelMessageRecord) => Promise<void>;
+    }>,
+  ): Promise<void> {
+    const { scene, mate, turn, wake, askedIn, sensed, recalled, spoke } = input;
+    let proposedIn: string | null = null;
+    await runner.run(as("character_write"), async (repositories) => {
+      const message = await repositories.channel.post({
+        environmentId: job.environmentId,
+        senderKind: "mate",
+        senderMateId: mate.id,
+        senderLabel: mate.name,
+        addresseeMateIds: turn.addressMateIds,
+        wakeReason: wake,
+        body: turn.say!,
+        observationIds: sensed === null ? [] : [sensed.id],
+        mediaIds: turn.showImage && sensed !== null ? sensed.mediaIds.slice(0, 1) : [],
+        // What the picture shows, for the other Mates and the Director; people see the picture itself.
+        ...(turn.showImage && turn.picture !== null ? { request: { picture: turn.picture } } : {}),
+      });
+      proposedIn = message.id;
+      // What this Mate was given for the turn, kept with what it said.
+      await repositories.events.insertTurnInputRecord(job.environmentId, {
+        channelEntryId: message.id,
+        mateId: mate.id,
+        inputsJson: turnInputsJson(scene, mate, sensed, recalled),
+        timing: spoke === undefined ? null : {
+          model: spoke.modelId, inputTokens: spoke.inputTokens, outputTokens: spoke.outputTokens, elapsedMs: spoke.elapsedMs,
+        },
+      });
+      await input.afterPost(repositories, message);
+    });
+    if (turn.propose !== null && proposedIn !== null) {
+      // Its own transaction, after the message is saved: a refused proposal never costs the Mate its words.
+      // The database checks it's this Mate's own body, within bounds, and nothing else is waiting or running;
+      // it approves it when an owner or operator asked, or when it is a tested action in a live World inside its hours.
+      const proposal = turn.propose;
+      const messageId: string = proposedIn;
+      try {
+        if (proposal.action === BOUNDED_MOVEMENT_CAPABILITY && proposal.endLoop === true) {
+          await runner.run(as("character_write"), (repositories) => repositories.deviceActions.endLoop(job.environmentId, mate.id, turn.say!, messageId));
+        } else if (proposal.action === BOUNDED_MOVEMENT_CAPABILITY && proposal.sequence !== undefined) {
+          const labels = groundLabels(scene.lines, sensed === null ? null : { id: sensed.id, summary: observationSummary(sensed) });
+          // Readiness is read and the proposal stored in one transaction, so a disable cannot slip between them.
+          const outcome = await runner.run(as("character_write"), (repositories) => proposeBoundedMovement({
+            proposalInputs: (environmentId, mateId) => repositories.movementCapability.proposalInputs(environmentId, mateId),
+            store: (record) => repositories.deviceActions.proposeBoundedMovement(record),
+          }, movementPolicyFor, {
+            environmentId: job.environmentId, mateId: mate.id, reason: turn.say!, channelMessageId: messageId,
+            askedIn, sequence: proposal.sequence, newId: randomUUID,
+            grounds: (proposal.grounds ?? []).map((id) => ({ id, label: labels.get(id) ?? id })),
+            ...(proposal.intendedResult === undefined ? {} : { intendedResult: proposal.intendedResult }),
+          }));
+          if ("eligibleForApproval" in outcome) throw new DeviceActionError("invalid_input", outcome.reasons.join(" "));
+        } else {
+          await runner.run(as("character_write"), (repositories) => repositories.deviceActions.propose(
+            job.environmentId, mate.id, proposal.action, { seconds: proposal.seconds }, turn.say!, messageId, askedIn));
+        }
+      } catch (error) {
+        if (!(error instanceof DeviceActionError) && !(error instanceof MovementCapabilityError)) throw error;
+        log(`${mate.name}'s proposal wasn't recorded: ${error.message}`);
+        // A loop that has used its budget is over; Safe Return Home takes the Body home when its last sequence ended.
+        if (error instanceof DeviceActionError && error.code === "not_allowed" && /reached its limit/u.test(error.message) && mate.body !== null) {
+          await runner.run(as("character_write"), (repositories) =>
+            repositories.deviceActions.closeLoop(job.environmentId, mate.body!.providerId, "budget")).catch(() => undefined);
+        }
+        // Said in the Channel, so the owner sees why nothing happened, and kept so the Mate hears it next turn.
+        const what = proposedWhat(proposal.action, proposal.seconds);
+        await runner.run(as("character_write"), (repositories) => repositories.channel.post({
+          environmentId: job.environmentId,
+          senderKind: "director",
+          senderLabel: "Director",
+          addresseeMateIds: [mate.id],
+          wakeReason: "none",
+          body: `${mate.name}: ${what} didn't go ahead. ${error.message}`,
+          request: { refused: { what, reason: error.message } },
+        }));
+      }
+    }
+  }
+
   return {
+    // One Perception: every Mate that receives it thinks, and the one that most wants to speak, if any, does.
+    perceive: async (job, as) => {
+      const { perception, receiverMateIds, momentId, mateLines, heartbeat } = job.payload as unknown as PerceivePayload;
+      const lastAttempt = job.attempts >= MAX_ATTEMPTS;
+      const scene = await runner.run(as("character_write"), async (repositories) => {
+        const loaded = {
+          ...await loadScene(repositories, job.environmentId, perception.from === "reading" ? perception.id : null, now()),
+          actions: await repositories.deviceActions.latest(job.environmentId),
+          thoughts: await repositories.channel.thoughtsAbout(job.environmentId, perception.id),
+        };
+        const receivers = loaded.crew.filter((member) => receiverMateIds.includes(member.id));
+        const movements = new Map<string, Awaited<ReturnType<typeof movementFor>>>();
+        const lastSaid = new Map<string, string | null>();
+        for (const mate of receivers) {
+          movements.set(mate.id, await movementFor(repositories, job.environmentId, mate));
+          lastSaid.set(mate.id, await repositories.channel.lastSaidBy(job.environmentId, mate.id));
+        }
+        return { ...loaded, receivers, movements, lastSaid };
+      });
+      // Someone already spoke for this Perception (a retry): no one speaks twice from one Perception.
+      if (scene.thoughts.some((thought) => thought.spoke)) return;
+      if (perception.from === "member") {
+        for (const mate of scene.receivers) await stopOnRequest(job, as, mate, perception.summary, perception.id);
+      }
+
+      // Every Mate that has no Thought yet thinks, at the same time; a Mate that already has one is skipped.
+      const had = new Set(scene.thoughts.map((thought) => thought.mateId));
+      const thinking = await Promise.all(scene.receivers.filter((mate) => !had.has(mate.id)).map(async (mate) => {
+        try {
+          const sensed = sensedBy(scene, mate);
+          const image = sensed !== null && scene.stillKey !== null && dependencies.stills ? await dependencies.stills.read(scene.stillKey) : null;
+          const recalled = recall(mate.continuity, sceneRecallTurn(now(), scene, mate, sensed));
+          const thought = await metered(as, job.environmentId, mate.id, () => model.think(thoughtInput(scene, mate, recalled, perception, image, {
+            movement: scene.movements.get(mate.id), lastSaid: scene.lastSaid.get(mate.id) ?? null,
+          })));
+          return { mate, thought, failed: false };
+        } catch (error) {
+          log(`${mate.name} could not think about ${perception.id}: ${error instanceof Error ? error.message : String(error)}`);
+          return { mate, thought: null as MateThought | null, failed: true };
+        }
+      }));
+      const held: HeldThought[] = scene.thoughts.map((thought) => ({ ...thought }));
+      await runner.run(as("character_write"), async (repositories) => {
+        for (const { mate, thought } of thinking) {
+          if (thought === null) continue;
+          // Only the platform scales an Urge; the Mate is never told its own Talkativeness.
+          const saved = { ...thought, mateId: mate.id, scaledUrge: scaleUrge(thought.urge, readTalkativeness(mate.profile)) };
+          await repositories.channel.recordThought({
+            environmentId: job.environmentId, mateId: mate.id, perceptionId: perception.id, perceptionKind: perception.kind, momentId,
+            urge: saved.urge, scaledUrge: saved.scaledUrge, importance: saved.importance, reason: saved.reason, text: saved.text,
+            cites: saved.cites, channelMessageId: null,
+          });
+          held.push({ ...saved, text: saved.text });
+        }
+      });
+      // The Thoughts that worked are kept; the job fails so the worker thinks again only for the Mates that failed.
+      const failed = thinking.filter((result) => result.failed).map((result) => result.mate.name);
+      if (failed.length > 0 && !lastAttempt) throw new Error(`${failed.join(", ")} could not think about ${perception.id}`);
+      if (failed.length > 0) log(`${failed.join(", ")} kept ${perception.id} with no Thought after ${job.attempts} attempts`);
+
+      const speakerId = chooseSpeaker(held);
+      const mate = scene.receivers.find((member) => member.id === speakerId);
+      const thought = held.find((candidate) => candidate.mateId === speakerId);
+      if (mate === undefined || thought === undefined) {
+        await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
+        return;
+      }
+      const sensed = sensedBy(scene, mate);
+      const image = sensed !== null && scene.stillKey !== null && dependencies.stills ? await dependencies.stills.read(scene.stillKey) : null;
+      const recalled = recall(mate.continuity, sceneRecallTurn(now(), scene, mate, sensed));
+      const wake = wakeFor(perception, heartbeat === true);
+      const speaking: ModelCallUsage[] = [];
+      let turn: MateTurn;
+      try {
+        turn = await metered(as, job.environmentId, mate.id, () => model.speak(speakInput(scene, mate, recalled, scene.movements.get(mate.id), sensed, image, {
+          wake, thought: { urge: thought.urge, importance: thought.importance as MateThought["importance"], reason: thought.reason, text: thought.text, cites: thought.cites },
+          ...(heartbeat === true ? { request: perception.summary } : {}),
+          ...(wake === "mention" ? { addressedBy: perception.source } : {}),
+        })), speaking);
+      } catch (error) {
+        if (!lastAttempt) throw error;
+        log(`${mate.name} kept ${perception.id} with no line after ${job.attempts} attempts: ${error instanceof Error ? error.message : String(error)}`);
+        await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
+        return;
+      }
+      if (turn.say === null) {
+        await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
+        return;
+      }
+      await postTurn(job, as, {
+        scene, mate, turn, wake, askedIn: perception.from === "member" ? perception.id : null, sensed, recalled, spoke: speaking.at(-1),
+        afterPost: async (repositories, message) => {
+          // The Thought is marked spoke in the posting transaction: a Thought is spoken exactly when its line exists.
+          if (!await repositories.channel.markThoughtSpoke(job.environmentId, mate.id, perception.id, message.id)) {
+            throw new Error(`${mate.name} already spoke about ${perception.id}`);
+          }
+          // Its line is the next Perception, in the same Moment.
+          await deliverMessage(repositories, job.environmentId, message, { momentId, mateLines: mateLines + 1 });
+        },
+      });
+    },
+
     // Merges a Mate's repeated memories into beliefs and retires the ones that say the same thing.
     consolidate: async (job, as) => {
       await consolidateMate(job, as, text(job.payload.mateId));
@@ -197,7 +410,6 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
 
     mate_turn: async (job, as) => {
       const mateId = text(job.payload.mateId);
-      const chain = Number(job.payload.chain ?? 0);
       const wake = text(job.payload.wake) as MateTurnInput["wake"];
       // The member's message this turn answers, if any: their asking counts as approving.
       const askedIn = text(job.payload.askedIn) || null;
@@ -210,13 +422,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
 
       // A member who may approve asks it to stop: its loop ends and its waiting sequence is declined, before it answers.
       const asking = askedIn === null ? undefined : scene.lines.find((line) => line.id === askedIn);
-      if (asking !== undefined && asking.kind === "member" && mate.body !== null && asksToStop(asking.text)) {
-        await runner.run(as("character_write"), (repositories) => repositories.deviceActions.stopLoop(job.environmentId, mate.body!.providerId, askedIn))
-          .catch((error: unknown) => {
-            if (!(error instanceof DeviceActionError)) throw error;
-            log(`${mate.name}'s loop wasn't stopped: ${error.message}`);
-          });
-      }
+      if (asking !== undefined && asking.kind === "member") await stopOnRequest(job, as, mate, asking.text, askedIn!);
       const movement = await runner.run(as("character_write"), (repositories) => movementFor(repositories, job.environmentId, mate));
 
       const sensed = scene.observation !== null && scene.observation.providerId === mate.body?.providerId
@@ -225,134 +431,23 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const image = sensed !== null && scene.stillKey !== null && dependencies.stills
         ? await dependencies.stills.read(scene.stillKey)
         : null;
-      const profile = mate.profile;
       // Recalled once: the prompt and the Turn Input Record both use this result.
       const recalled = recall(mate.continuity, sceneRecallTurn(now(), scene, mate, sensed));
       const speaking: ModelCallUsage[] = [];
-      const turn = await metered(as, job.environmentId, mate.id, () => model.speak({
-        world: scene.world,
-        scenario: scene.scenario,
-        situation: scene.situation,
-        facts: scene.facts,
-        mate: {
-          ...crewMember(mate),
-          ...innerLife(mate.continuity, scene.crew, recalled, true),
-          traits: strings(profile.personalityTraits),
-          recurringConcerns: strings(profile.recurringConcerns),
-          establishedFacts: strings(profile.establishedFacts),
-          ...(typeof profile.voice === "string" && profile.voice.trim() ? { voice: profile.voice.trim() } : {}),
-          ...(typeof profile.lens === "string" && profile.lens.trim() ? { lens: profile.lens.trim() } : {}),
-          ...(strings(profile.sampleLines).length > 0 ? { sampleLines: strings(profile.sampleLines) } : {}),
-          latestReports: (mate.body?.latest ?? []).map((report) => ({ at: scene.clock(report.at), summary: observationSummary(report) })),
-          ...(movement === undefined ? {} : { movement }),
-        },
-        crew: scene.crew.filter((member) => member.id !== mate.id).map((member) => crewMember(member, scene.actions)),
-        // Direction is for the owner to see; to the Mates it is private stage direction.
-        recent: scene.told.filter((line) => line.kind !== "director"),
+      const turn = await metered(as, job.environmentId, mate.id, () => model.speak(speakInput(scene, mate, recalled, movement, sensed, image, {
         wake: ["trigger", "mention", "member", "heartbeat", "director"].includes(wake) ? wake : "director",
-        actsOnItsOwn: scene.actsOnItsOwn,
-        ...openAction(scene.actions, mate),
-        ...refusedAction(scene.refusals, scene.actions, mate),
         ...(job.payload.request ? { request: text(job.payload.request) } : {}),
         ...(job.payload.addressedBy ? { addressedBy: text(job.payload.addressedBy) } : {}),
-        ...(sensed === null ? {} : {
-          sensed: {
-            id: sensed.id, source: sensed.providerAlias, at: scene.clock(sensed.at), summary: observationSummary(sensed),
-            ...(image === null ? {} : { image }),
-          },
-        }),
-      }), speaking);
-      const spoke = speaking.at(-1);
+      })), speaking);
       if (turn.say === null) {
         // Nothing to add: this exchange is winding down.
         await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
         return;
       }
-
-      let proposedIn: string | null = null;
-      await runner.run(as("character_write"), async (repositories) => {
-        const message = await repositories.channel.post({
-          environmentId: job.environmentId,
-          senderKind: "mate",
-          senderMateId: mate.id,
-          senderLabel: mate.name,
-          addresseeMateIds: turn.addressMateIds,
-          wakeReason: wake,
-          body: turn.say!,
-          observationIds: sensed === null ? [] : [sensed.id],
-          mediaIds: turn.showImage && sensed !== null ? sensed.mediaIds.slice(0, 1) : [],
-          // What the picture shows, for the other Mates and the Director; people see the picture itself.
-          ...(turn.showImage && turn.picture !== null ? { request: { picture: turn.picture } } : {}),
-        });
-        proposedIn = message.id;
-        // What this Mate was given for the turn, kept with what it said.
-        await repositories.events.insertTurnInputRecord(job.environmentId, {
-          channelEntryId: message.id,
-          mateId: mate.id,
-          inputsJson: turnInputsJson(scene, mate, sensed, recalled),
-          timing: spoke === undefined ? null : {
-            model: spoke.modelId, inputTokens: spoke.inputTokens, outputTokens: spoke.outputTokens, elapsedMs: spoke.elapsedMs,
-          },
-        });
-        if (chain + 1 >= RUNAWAY_FUSE) {
-          log(`fuse: stopped an exchange in ${job.environmentId} after ${chain + 1} turns`);
-          await wrapUpLater(repositories, job);
-          return;
-        }
-        // The Director paces Mates talking to each other: the one named is
-        // usually next, but an exchange that has run its course can end.
-        await enqueue(repositories, job, "director_turn", {
-          afterMessageId: message.id, chain: chain + 1,
-          ...(turn.addressMateIds.length > 0 ? { addressed: [...turn.addressMateIds], addressedBy: mate.name } : {}),
-        }, `director:after:${message.id}`);
+      await postTurn(job, as, {
+        scene, mate, turn, wake, askedIn, sensed, recalled, spoke: speaking.at(-1),
+        afterPost: (repositories) => wrapUpLater(repositories, job),
       });
-      if (turn.propose !== null && proposedIn !== null) {
-        // Its own transaction, after the message is saved: a refused proposal never costs the Mate its words.
-        // The database checks it's this Mate's own body, within bounds, and nothing else is waiting or running;
-        // it approves it when an owner or operator asked, or when it is a tested action in a live World inside its hours.
-        const proposal = turn.propose;
-        const messageId: string = proposedIn;
-        try {
-          if (proposal.action === BOUNDED_MOVEMENT_CAPABILITY && proposal.endLoop === true) {
-            await runner.run(as("character_write"), (repositories) => repositories.deviceActions.endLoop(job.environmentId, mate.id, turn.say!, messageId));
-          } else if (proposal.action === BOUNDED_MOVEMENT_CAPABILITY && proposal.sequence !== undefined) {
-            const labels = groundLabels(scene.lines, sensed === null ? null : { id: sensed.id, summary: observationSummary(sensed) });
-            // Readiness is read and the proposal stored in one transaction, so a disable cannot slip between them.
-            const outcome = await runner.run(as("character_write"), (repositories) => proposeBoundedMovement({
-              proposalInputs: (environmentId, mateId) => repositories.movementCapability.proposalInputs(environmentId, mateId),
-              store: (record) => repositories.deviceActions.proposeBoundedMovement(record),
-            }, movementPolicyFor, {
-              environmentId: job.environmentId, mateId: mate.id, reason: turn.say!, channelMessageId: messageId,
-              askedIn, sequence: proposal.sequence, newId: randomUUID,
-              grounds: (proposal.grounds ?? []).map((id) => ({ id, label: labels.get(id) ?? id })),
-              ...(proposal.intendedResult === undefined ? {} : { intendedResult: proposal.intendedResult }),
-            }));
-            if ("eligibleForApproval" in outcome) throw new DeviceActionError("invalid_input", outcome.reasons.join(" "));
-          } else {
-            await runner.run(as("character_write"), (repositories) => repositories.deviceActions.propose(
-              job.environmentId, mate.id, proposal.action, { seconds: proposal.seconds }, turn.say!, messageId, askedIn));
-          }
-        } catch (error) {
-          if (!(error instanceof DeviceActionError) && !(error instanceof MovementCapabilityError)) throw error;
-          log(`${mate.name}'s proposal wasn't recorded: ${error.message}`);
-          // A loop that has used its budget is over; Safe Return Home takes the Body home when its last sequence ended.
-          if (error instanceof DeviceActionError && error.code === "not_allowed" && /reached its limit/u.test(error.message) && mate.body !== null) {
-            await runner.run(as("character_write"), (repositories) =>
-              repositories.deviceActions.closeLoop(job.environmentId, mate.body!.providerId, "budget")).catch(() => undefined);
-          }
-          // Said in the Channel, so the owner sees why nothing happened, and kept so the Mate hears it next turn.
-          const what = proposedWhat(proposal.action, proposal.seconds);
-          await runner.run(as("character_write"), (repositories) => repositories.channel.post({
-            environmentId: job.environmentId,
-            senderKind: "director",
-            senderLabel: "Director",
-            addresseeMateIds: [mate.id],
-            wakeReason: "none",
-            body: `${mate.name}: ${what} didn't go ahead. ${error.message}`,
-            request: { refused: { what, reason: error.message } },
-          }));
-        }
-      }
     },
 
     // After a message: who, if anyone, speaks next.
@@ -694,6 +789,95 @@ async function loadScene(repositories: TenantRepositories, environmentId: string
     },
     observation,
     stillKey,
+  };
+}
+
+type Scene = Awaited<ReturnType<typeof loadScene>> & { actions: readonly DeviceActionSummary[] };
+
+/** A Thought as the speaker needs it: what it thought and how much it wanted to speak. */
+type HeldThought = Readonly<{
+  mateId: string; urge: number; scaledUrge: number; importance: number; reason: string; text: string; cites: readonly string[];
+}>;
+
+/** The reading a Mate's own Body sensed, if that is what the scene is about. */
+function sensedBy(scene: Scene, mate: ChannelMate): ChannelObservation | null {
+  return scene.observation !== null && scene.observation.providerId === mate.body?.providerId ? scene.observation : null;
+}
+
+/** Why a Mate is speaking, from what it perceived. */
+function wakeFor(perception: PerceivePayload["perception"], heartbeat: boolean): MateTurnInput["wake"] {
+  return heartbeat ? "heartbeat" : perception.from === "reading" ? "trigger" : perception.from === "member" ? "member"
+    : perception.from === "mate" ? "mention" : "director";
+}
+
+/** What a Mate is, believes, and has just sensed: the part of a turn or a Thought that is its own. */
+function mateSide(scene: Scene, mate: ChannelMate, recalled: RecallSet, movement: Awaited<ReturnType<typeof movementFor>>) {
+  const profile = mate.profile;
+  return {
+    ...crewMember(mate),
+    ...innerLife(mate.continuity, scene.crew, recalled, true),
+    traits: strings(profile.personalityTraits),
+    recurringConcerns: strings(profile.recurringConcerns),
+    establishedFacts: strings(profile.establishedFacts),
+    ...(typeof profile.voice === "string" && profile.voice.trim() ? { voice: profile.voice.trim() } : {}),
+    ...(typeof profile.lens === "string" && profile.lens.trim() ? { lens: profile.lens.trim() } : {}),
+    ...(strings(profile.sampleLines).length > 0 ? { sampleLines: strings(profile.sampleLines) } : {}),
+    latestReports: (mate.body?.latest ?? []).map((report) => ({ at: scene.clock(report.at), summary: observationSummary(report) })),
+    ...(movement === undefined ? {} : { movement }),
+  };
+}
+
+/** What a Mate is given to take its turn. */
+function speakInput(
+  scene: Scene, mate: ChannelMate, recalled: RecallSet, movement: Awaited<ReturnType<typeof movementFor>>,
+  sensed: ChannelObservation | null, image: Uint8Array | null,
+  more: Readonly<{ wake: MateTurnInput["wake"]; request?: string; addressedBy?: string; thought?: MateThought }>,
+): MateTurnInput {
+  return {
+    world: scene.world,
+    scenario: scene.scenario,
+    situation: scene.situation,
+    facts: scene.facts,
+    mate: mateSide(scene, mate, recalled, movement),
+    crew: scene.crew.filter((member) => member.id !== mate.id).map((member) => crewMember(member, scene.actions)),
+    // Direction is for the owner to see; to the Mates it is private stage direction.
+    recent: scene.told.filter((line) => line.kind !== "director"),
+    wake: more.wake,
+    actsOnItsOwn: scene.actsOnItsOwn,
+    ...openAction(scene.actions, mate),
+    ...refusedAction(scene.refusals, scene.actions, mate),
+    ...(more.request ? { request: more.request } : {}),
+    ...(more.addressedBy ? { addressedBy: more.addressedBy } : {}),
+    ...(more.thought === undefined ? {} : { thought: more.thought }),
+    ...(sensed === null ? {} : {
+      sensed: {
+        id: sensed.id, source: sensed.providerAlias, at: scene.clock(sensed.at), summary: observationSummary(sensed),
+        ...(image === null ? {} : { image }),
+      },
+    }),
+  };
+}
+
+/** What a Mate is given to think about one Perception. */
+function thoughtInput(
+  scene: Scene, mate: ChannelMate, recalled: RecallSet, perception: PerceivePayload["perception"], image: Uint8Array | null,
+  more: Readonly<{ movement: Awaited<ReturnType<typeof movementFor>>; lastSaid: string | null }>,
+): ThoughtInput {
+  const side = mateSide(scene, mate, recalled, more.movement);
+  return {
+    world: scene.world,
+    scenario: scene.scenario,
+    situation: scene.situation,
+    facts: scene.facts,
+    // Each memory carries the id a Thought may cite.
+    mate: { ...side, memories: recalled.memories.filter((memory) => memory.text !== "").map((memory) => ({ id: memory.id, account: withKinds(memory.text, memory.kinds) })) },
+    crew: scene.crew.filter((member) => member.id !== mate.id).map((member) => crewMember(member, scene.actions)),
+    recent: scene.told.filter((line) => line.kind !== "director"),
+    perception: {
+      id: perception.id, kind: perception.kind, at: scene.clock(perception.at), source: perception.source, summary: perception.summary,
+      ...(image === null ? {} : { image }),
+    },
+    lastSaid: more.lastSaid,
   };
 }
 

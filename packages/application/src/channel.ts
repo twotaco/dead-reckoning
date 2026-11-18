@@ -223,6 +223,26 @@ export type MateThought = Readonly<{
   cites: readonly string[];
 }>;
 
+/** The scaled Urge at or above which a Mate speaks. One platform value. */
+export const SPEAK_THRESHOLD = 0.6;
+/** The most Mate lines one Moment may hold. */
+export const MOMENT_CAP = 6;
+
+/** A Mate's Urge scaled by its Talkativeness, to the three decimals it is stored with. */
+export function scaleUrge(urge: number, talkativeness: number): number {
+  return Math.round(urge * talkativeness * 1000) / 1000;
+}
+
+/**
+ * Who speaks for one Perception: the Mate with the highest scaled Urge, if it reaches the Speak_Threshold. Two Mates
+ * with the same scaled Urge are ordered by Mate id. Nothing else chooses a speaker.
+ */
+export function chooseSpeaker(thoughts: readonly Readonly<{ mateId: string; scaledUrge: number }>[]): string | null {
+  const ranked = thoughts.filter((thought) => thought.scaledUrge >= SPEAK_THRESHOLD)
+    .sort((a, b) => b.scaledUrge - a.scaledUrge || (a.mateId < b.mateId ? -1 : a.mateId > b.mateId ? 1 : 0));
+  return ranked[0]?.mateId ?? null;
+}
+
 export type MateTurn = Readonly<{
   /** What the Mate says, or null when it says nothing. */
   say: string | null;

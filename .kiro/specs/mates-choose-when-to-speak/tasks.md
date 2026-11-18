@@ -87,7 +87,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - `postMemberMessage` delivers the member's message through `deliver` and no longer enqueues `mate_turn` for named Mates or `director_turn` otherwise. A member's message starts a new Moment.
     - A refused proposal's Director message in the `mate_turn` handler is delivered as a Perception to the Mate it names.
     - _Requirements: 1.1-1.3, 1.6, 2.4_
-  - [ ] 3.4 Add the `perceive` handler
+  - [x] 3.4 Add the `perceive` handler
     - Load the scene once, as `mate_turn` does today (`loadScene`, `innerLife`, `recall`, `crewMember`). Ask every receiving Mate for its Thought in parallel, each call through `metered`, and save each Thought with `recordThought`. A Mate is never told its own Talkativeness: only the platform scales the Urge.
     - Scale each Urge by the Mate's Talkativeness. If the highest scaled Urge reaches 0.6, call `speak` for that Mate only and post its line as `mate_turn` does today (the message, `insertTurnInputRecord`, the proposal handling, the refused-proposal message). Move that part of `mate_turn` into a function both use, so the rules for physical proposals are untouched.
     - The speaker's Thought is marked with `markThoughtSpoke` in the same transaction as posting the line, so a Thought is spoken exactly when its line exists. A retry that finds the Thought already marked spoke skips that Mate and posts nothing. A Mate's line is the next Perception: deliver it through `deliver` in the same transaction as the post, in the same Moment. The Mates who did not speak think again about it, and no one speaks twice from one Perception.

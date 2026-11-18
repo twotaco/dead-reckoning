@@ -71,6 +71,8 @@ function harness(options: Readonly<{
   now?: () => number;
   /** A different cast, for a Moving_Mate. */
   crew?: ChannelMate[];
+  /** Thoughts already saved, as a retried job finds them. */
+  thoughts?: Record<string, unknown>[];
   /** More of a repository than the defaults give, by name, for movement. */
   extra?: Record<string, Record<string, unknown>>;
 }> = {}) {
@@ -83,6 +85,7 @@ function harness(options: Readonly<{
   const proposed: unknown[][] = [];
   const turnInputs: Record<string, unknown>[] = [];
   const usage: Record<string, unknown>[] = [];
+  const thoughts: Record<string, unknown>[] = [...(options.thoughts ?? [])];
   const observations = new Map((options.observations ?? [motion, damp]).map((item) => [item.id, item]));
   const repositories = {
     channel: {
@@ -99,7 +102,7 @@ function harness(options: Readonly<{
       },
       post: async (message: Record<string, unknown>) => {
         posted.push(message);
-        return { id: `msg-${posted.length}`, ...message };
+        return { id: `msg-${posted.length}`, createdAt: "2026-11-07T01:05:00.000Z", addresseeMateIds: [], ...message };
       },
       crew: async () => options.crew ?? crew,
       recent: async () => [
@@ -123,6 +126,19 @@ function harness(options: Readonly<{
         return saved;
       },
       holdConversation: async () => options.newest ?? "l2",
+      thoughtsAbout: async (_env: string, perceptionId: string) => thoughts.filter((thought) => thought.perceptionId === perceptionId),
+      recordThought: async (thought: Record<string, unknown>) => {
+        if (thoughts.some((held) => held.mateId === thought.mateId && held.perceptionId === thought.perceptionId)) return false;
+        thoughts.push({ ...thought, spoke: false });
+        return true;
+      },
+      markThoughtSpoke: async (_env: string, mateId: string, perceptionId: string, messageId: string) => {
+        const held = thoughts.find((thought) => thought.mateId === mateId && thought.perceptionId === perceptionId && !thought.spoke);
+        if (held === undefined) return false;
+        Object.assign(held, { spoke: true, channelMessageId: messageId });
+        return true;
+      },
+      lastSaidBy: async () => null,
       direction: async () => ({ name: "Cottage", description: "A cottage.", scenario: options.scenario ?? "", heartbeatMinutes: 30, timeZone: "Asia/Tokyo" }),
       stillKey: async (_env: string, mediaIds: readonly string[]) => (mediaIds.length > 0 ? "org/x/still.jpg" : null),
       sharedReadings: async () => [damp],
@@ -179,7 +195,7 @@ function harness(options: Readonly<{
   const run = (kind: ClaimedWork["kind"], payload: Record<string, unknown>) => handlers[kind]!({
     id: "job", organizationId: "org", environmentId: ENV, kind, payload, attempts: 1, agentPrincipalId: "agent",
   }, as);
-  return { run, posted, queued, proposed, model, stills, summaries, continuities, turnInputs, usage, addedFacts, retiredFacts };
+  return { run, thoughts, posted, queued, proposed, model, stills, summaries, continuities, turnInputs, usage, addedFacts, retiredFacts };
 }
 
 describe("the Channel's work", () => {
@@ -312,7 +328,8 @@ describe("the Channel's work", () => {
       // What the picture shows is kept for the others, never said in the Channel.
       request: { picture: "A large dark animal by the east rail." },
     });
-    expect(queued).toEqual([expect.objectContaining({ kind: "director_turn", payload: { afterMessageId: "msg-1", chain: 1 } })]);
+    // Nothing chooses who speaks next (Requirement 2.4): the exchange is folded in later.
+    expect(queued).toEqual([expect.objectContaining({ kind: "wrap_up" })]);
   });
 
   it("gives the others what a shown picture showed, without it being said in the Channel", async () => {
@@ -332,7 +349,7 @@ describe("the Channel's work", () => {
         propose: { action: "local.action.bounded-start-stop", seconds: 45 } });
       await run("mate_turn", { mateId: "moulder", wake: "heartbeat", chain: 0 });
       expect(posted[0]).toMatchObject({ senderMateId: "moulder", body: "Let me sweep the sunroom." });
-      expect(queued).toEqual([expect.objectContaining({ kind: "director_turn" })]);
+      expect(queued).toEqual([expect.objectContaining({ kind: "wrap_up" })]);
       expect(proposed).toEqual([[ENV, "moulder", "local.action.bounded-start-stop", { seconds: 45 }, "Let me sweep the sunroom.", "msg-1", null]]);
       // A refusal is said in the Channel, to the Mate, and wakes nobody.
       expect(posted.slice(1)).toEqual(refuseProposal ? [expect.objectContaining({
@@ -392,9 +409,7 @@ describe("the Channel's work", () => {
     const { run, model, queued } = harness();
     model.speak.mockResolvedValueOnce({ say: "Deep Focus, what is out there?", addressMateIds: ["deep-focus"], showImage: false, picture: null, propose: null });
     await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
-    expect(queued).toEqual([expect.objectContaining({
-      kind: "director_turn", payload: { afterMessageId: "msg-1", chain: 1, addressed: ["deep-focus"], addressedBy: "Moulder" },
-    })]);
+    expect(queued).toEqual([expect.objectContaining({ kind: "wrap_up" })]);
 
     model.next.mockResolvedValueOnce({ mateId: "deep-focus", request: null });
     await run("director_turn", { afterMessageId: "l2", chain: 1, addressed: ["deep-focus"], addressedBy: "Moulder" });
@@ -844,5 +859,82 @@ describe("the Channel's work", () => {
         expect(posted.at(-1)).toMatchObject({ senderKind: "director", body: expect.stringContaining("Asked to move: Where is the stool?") });
       }
     });
+  });
+});
+
+describe("a Perception: every Mate thinks, and the one who most wants to speak does", () => {
+  const owner = { id: "l2", kind: "told" as const, source: "Owner", summary: "Anyone awake?", at: "2026-11-07T01:01:00.000Z", from: "member" as const };
+  const everyone = ["moulder", "deep-focus", "scullery"];
+  const job = (more: Record<string, unknown> = {}) => ({ perception: owner, receiverMateIds: everyone, momentId: "moment-1", mateLines: 0, ...more });
+  /** Each Mate's Urge by name. */
+  const urges = (by: Record<string, number>) => async (input: ThoughtInput): Promise<MateThought> => ({
+    urge: by[input.mate.name] ?? 0, importance: 3, reason: `${input.mate.name}'s reason`, text: `${input.mate.name} thinks.`, cites: [],
+  });
+
+  it("keeps a Thought for every Mate and gives no one a line when no scaled Urge reaches the Speak_Threshold", async () => {
+    const { run, model, thoughts, posted, queued } = harness();
+    model.think.mockImplementation(urges({ Moulder: 0.5, "Deep Focus": 0.59, Scullery: 0.1 }));
+    await run("perceive", job());
+    expect(model.think).toHaveBeenCalledTimes(3);
+    expect(thoughts.map((thought) => thought.mateId).sort()).toEqual([...everyone].sort());
+    expect(model.speak).not.toHaveBeenCalled();
+    expect(posted).toEqual([]);
+    expect(queued).toEqual([expect.objectContaining({ kind: "wrap_up" })]);
+  });
+
+  it("scales each Urge by the Mate's Talkativeness, and never tells the Mate its own", async () => {
+    const cast = crew.map((mate) => ({ ...mate, profile: { ...mate.profile, talkativeness: mate.id === "moulder" ? 1.5 : mate.id === "scullery" ? 0.5 : 1 } }));
+    const { run, model, thoughts } = harness({ crew: cast });
+    model.think.mockImplementation(urges({ Moulder: 0.4, "Deep Focus": 0.55, Scullery: 1 }));
+    await run("perceive", job());
+    expect(thoughts.map((thought) => [thought.mateId, thought.urge, thought.scaledUrge])).toEqual(expect.arrayContaining([
+      ["moulder", 0.4, 0.6], ["deep-focus", 0.55, 0.55], ["scullery", 1, 0.5],
+    ]));
+    // Only Moulder reaches the threshold (0.6), so only he speaks.
+    expect(model.speak).toHaveBeenCalledTimes(1);
+    expect(model.speak.mock.calls[0]![0].mate.name).toBe("Moulder");
+    expect(JSON.stringify(model.think.mock.calls)).not.toContain("alkativeness");
+  });
+
+  it("lets the highest scaled Urge speak from its Thought, marks the Thought spoke, and hands its line to the others as the next Perception", async () => {
+    const { run, model, thoughts, posted, queued } = harness();
+    model.think.mockImplementation(urges({ Moulder: 0.7, "Deep Focus": 0.9, Scullery: 0.65 }));
+    await run("perceive", job());
+    expect(model.speak).toHaveBeenCalledTimes(1);
+    const input = model.speak.mock.calls[0]![0];
+    expect(input.mate.name).toBe("Deep Focus");
+    expect(input.thought).toEqual({ urge: 0.9, importance: 3, reason: "Deep Focus's reason", text: "Deep Focus thinks.", cites: [] });
+    expect(posted).toEqual([expect.objectContaining({ senderKind: "mate", senderMateId: "deep-focus", wakeReason: "member" })]);
+    expect(thoughts.find((thought) => thought.mateId === "deep-focus")).toMatchObject({ spoke: true, channelMessageId: "msg-1" });
+    expect(thoughts.filter((thought) => thought.spoke)).toHaveLength(1);
+    // The line is the next Perception for the Mates who did not speak, in the same Moment.
+    expect(queued).toEqual([expect.objectContaining({
+      kind: "perceive", dedupeKey: "perceive:msg-1",
+      payload: expect.objectContaining({ receiverMateIds: ["moulder", "scullery"], momentId: "moment-1", mateLines: 1, perception: expect.objectContaining({ id: "msg-1", from: "mate", kind: "told" }) }),
+    })]);
+  });
+
+  it("orders Mates with the same scaled Urge by Mate id", async () => {
+    const { run, model } = harness();
+    model.think.mockImplementation(urges({ Moulder: 0.8, "Deep Focus": 0.8, Scullery: 0.8 }));
+    await run("perceive", job());
+    expect(model.speak.mock.calls[0]![0].mate.id).toBe("deep-focus");
+  });
+
+  it("has a Mate with no Body think about a Channel line like the others", async () => {
+    const { run, model } = harness();
+    model.think.mockImplementation(urges({ Scullery: 0.9 }));
+    await run("perceive", job());
+    expect(model.think.mock.calls.map((call) => call[0].mate.name).sort()).toEqual(["Deep Focus", "Moulder", "Scullery"]);
+    expect(model.speak.mock.calls[0]![0].mate).toMatchObject({ name: "Scullery", body: null });
+  });
+
+  it("does nothing more when a Mate already spoke for the Perception (a retried job)", async () => {
+    const { run, model, posted, queued } = harness({ thoughts: [{ mateId: "moulder", perceptionId: "l2", urge: 0.9, scaledUrge: 0.9, spoke: true }] });
+    await run("perceive", job());
+    expect(model.think).not.toHaveBeenCalled();
+    expect(model.speak).not.toHaveBeenCalled();
+    expect(posted).toEqual([]);
+    expect(queued).toEqual([]);
   });
 });
