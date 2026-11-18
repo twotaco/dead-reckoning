@@ -13,7 +13,7 @@ The foundation already separates devices, Bodies, capabilities, permissions, act
 - A comprehensive device catalog, connector marketplace, or unattended discovery of arbitrary hardware.
 - Unbounded free driving, autonomous roaming, or movement that can strand the Roomba away from its dock.
 - Giving one Mate direct access to another Mate’s Body.
-- Unlocking doors or treating connectivity and acknowledgments as proof of physical success.
+- Treating connectivity and acknowledgments as proof of physical success.
 
 ## Builds on
 
@@ -21,6 +21,7 @@ The foundation already separates devices, Bodies, capabilities, permissions, act
 
 ## Stories
 
+- Tuya devices through the gateway — planned. Connect a maker's Tuya (Smart Life) devices and use whatever each device allows, readings and control in one story. The gateway speaks a new `tuya-cloud` Connection_Protocol: from the home computer it calls Tuya's cloud API with the owner's Tuya cloud project credentials, kept on the gateway computer like every other device login. Each device's registry entry maps Tuya status codes to read capabilities and Tuya commands to physical actions, so another Tuya model needs only a registry entry and no code; to help write one, the gateway reads each linked device's own list of status codes and commands. Readings arrive as Observations with checks, and because battery devices report only when they wake, each reading shows its age. Commands run through the existing approval path, Ask or Auto per capability, which needs the gateway to claim and run approved actions for its own devices as boards already do. First devices: the temperature and humidity sensor (readings), a smoke or fire alarm (its state, and a test, mute or siren where the model offers one), and the door lock (its state; lock and unlock off until the owner turns them on, then Ask). Owner setup: a Tuya developer account and cloud project with the Smart Life account linked; Tuya's free trial is renewed every few months. Later: a Smart Life QR sign-in once Tuya grants Animates its own app registration, and the same protocol run from the Animates server so a cloud device needs no home computer.
 - Prove Moulder’s Body on the real path — planned. Treat the 960’s verified USB Open Interface control as settled, then finish the remaining exact-device checks, explicit fixture gating, persisted HTTP path, and guided Roomba Wi-Fi setup. [1.8, 6.7, 17.11]
 - [Safe return home](../../.kiro/specs/safe-return-home/) — in progress. Enforce return locally in the device agent, beyond Mate override: dock after every movement session or a short idle timeout, refuse moves below a battery floor, retrace toward the dock with wheel encoders when needed, confirm contact, and alert the owner before the Roomba can fall asleep away from home. [new]
 - [Bounded movement from Mates](../../.kiro/specs/bounded-movement-from-mates/) — in progress. Let the owner enable and limit capped USB turns and straight moves through the existing proposal, approval, and command-ledger path; stop for a front bumper, light bumper, or cliff, and for either rear floor sensor when reversing. [new]
