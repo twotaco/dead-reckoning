@@ -57,7 +57,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - It adds the Spend_Alarm (tokens per day) and the last local day it warned. They are kept in `environment.director` beside `moveBudget` (a JSON column that already exists, so no new column), unless the design chooses otherwise. Talkativeness needs nothing here: it lives in `app.mate.profile`.
     - The Down Migration section restores the previous state exactly. Update `packages/postgres/MIGRATIONS.md` in the same commit.
     - _Requirements: 1.4, 2.6, 7.1_
-  - [ ] 2.2 Add the Thought methods to `packages/postgres/src/channel-repository.ts`
+  - [x] 2.2 Add the Thought methods to `packages/postgres/src/channel-repository.ts`
     - `recordThought`, `thoughtsFor(mateId, sinceSequence)`, `thoughtsForExchange(fromSequence, toSequence)` and `lastSaidBy(mateId)`. Wire them in `packages/postgres/src/repositories.ts` and export the types from `packages/postgres/src/index.ts`.
     - _Requirements: 1.4, 2.7_
   - [ ] 2.3 Write database integration tests

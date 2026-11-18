@@ -132,7 +132,9 @@ export {
   type ChannelRepository,
   type ChannelSenderKind,
   type ChannelWakeReason,
+  type MateThoughtRecord,
   type NewChannelMessage,
+  type NewMateThought,
   type ObservationRouting,
   type WorldDirection,
 } from "./channel-repository.js";
