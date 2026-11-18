@@ -218,7 +218,7 @@ export type PublicEpisode = Readonly<{
 export type TimelineEntry = Readonly<{
   id: string;
   at: string;
-  /** A device report, or one typed into Mission Control. */
+  /** A device report, or one typed in by hand. */
   genuine: boolean;
   source: string;
   summary: string;
@@ -541,7 +541,7 @@ function toTimelineEntry(item: TimelineRecord, mateNames: ReadonlyMap<string, st
     id: item.id,
     at: item.at,
     genuine,
-    source: genuine && typeof alias === "string" ? alias : "Typed in Mission Control",
+    source: genuine && typeof alias === "string" ? alias : "Typed in by hand",
     summary,
     lines: (record?.interpretations ?? []).flatMap((interpretation) => {
       const text = interpretation.content?.[0]?.text;

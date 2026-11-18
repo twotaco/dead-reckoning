@@ -970,6 +970,6 @@ function authenticationError() {
 function serviceError() {
   return {
     status: "error",
-    message: "Mission Control is temporarily unavailable",
+    message: "Animates is temporarily unavailable",
   } as const;
 }

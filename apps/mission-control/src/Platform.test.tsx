@@ -50,7 +50,7 @@ const world: WorldView = {
         addressedTo: ["Moulder"], wake: "trigger", showedPicture: true },
     ],
     timeline: [{
-      id: "t1", at: "2026-11-06T05:01:00.000Z", genuine: false, source: "Typed in Mission Control",
+      id: "t1", at: "2026-11-06T05:01:00.000Z", genuine: false, source: "Typed in by hand",
       summary: "The sunroom light was left on.", lines: [{ mateName: "Moulder", text: "Someone wanted it seen." }],
     }],
     episodes: [{ id: "e1", dayNumber: 1, title: "The Wet Footprint", summary: "A print by the door.", status: "approved", localDate: "2026-11-06", seconds: 32 }],
