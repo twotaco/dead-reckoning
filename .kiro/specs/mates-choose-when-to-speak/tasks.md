@@ -52,7 +52,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - _Requirements: 1.4, 2.1, 2.3_
 
 - [ ] 2. Store Thoughts, Talkativeness and the Spend_Alarm
-  - [ ] 2.1 Add the migration
+  - [x] 2.1 Add the migration
     - One new migration with the next free number (the latest on main is `1762100000049`; check open PRs when building). It adds `app.mate_thought`, which is new: no earlier migration has it. One row per Thought, with the organization, World and Mate, the Perception's id and kind, the Moment's id, the Urge, the scaled Urge, the importance, the reason, the text, the cited ids, whether the Mate spoke, and the Channel message it led to. It is unique per Mate and Perception, so a retried job cannot save a Thought twice. Row level security by organization and World like `app.turn_input_record`. The character agent may insert and select; no update, no delete.
     - It adds the Spend_Alarm (tokens per day) and the last local day it warned. They are kept in `environment.director` beside `moveBudget` (a JSON column that already exists, so no new column), unless the design chooses otherwise. Talkativeness needs nothing here: it lives in `app.mate.profile`.
     - The Down Migration section restores the previous state exactly. Update `packages/postgres/MIGRATIONS.md` in the same commit.
