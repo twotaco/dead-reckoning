@@ -244,6 +244,16 @@ We have captured every request in a git-ignored inbox since November 13, one fil
 
 **What we learned.** Sessions that are still open keep adding requests while a sync runs, so the sync marks must record the last request actually reviewed, not the last one in the file. We corrected that during this run. The details, with counts and limits, are in [the evidence](evidence/2026-11-16-goodvibes-first-sync/README.md).
 
+## November 18, 2026
+
+### animates.world, and a build the deploy caught
+
+**The address.** Until today the service answered only on the long address that ECS Express Mode gave it. Kiro, in a Kiro CLI session, moved the domain's DNS to Route 53, requested the certificate, added it to the load balancer and pointed `animates.world` at the service. Before the switch it copied the records that were still in use from the old DNS: the domain's Google mail, and the three DKIM records of the verified Amazon SES identity. The records of two retired projects were left behind. The owner changed the name servers at the registrar and added the new address to Supabase Auth. The steps, every resource id and how to undo them are in `infra/aws/DOMAIN.md`.
+
+**No cutover day.** The owner asked for both addresses to keep working, so nobody has to remember to switch. `/mcp` now accepts the public address and the service's own address ([#68](https://github.com/twotaco/dead-reckoning/pull/68)), and agents connected with the long address carried on unchanged. One unknown was whether a deploy would undo the load balancer change, because Express Mode manages that rule. The address was added to the rule's own host list instead of a copied rule, and after the next deploy it was still there.
+
+**A build the deploy caught.** The first deploy of the day failed in the Docker build. The onboarding power's new test sat in the root `src/` folder and imported the API's source, and the root build compiles that folder before the workspace packages exist. Crew's worker and the review both ran the checks on machines where the packages were already built, so they passed. A clean build in a fresh clone reproduced the failure, and moving the test beside the tools it checks fixed it (`1cdedc9`). The lesson for the checks: build once from a fresh clone before reporting.
+
 ## Submission report checklist
 
 Run this once, when building is done and before the write-up is final. It turns what we already record into the numbers the write-up uses. Nothing here needs a scheduled job, and none of it adds a file to git except the first three items.
@@ -271,5 +281,4 @@ What to leave out of the committed evidence: per-model quality scores, review ro
 - Install the evidence hooks on the crew machine.
 - Around December 1–2, once building is done, run the [submission report checklist](#submission-report-checklist).
 - Try a Bot on the next story, "Setup-focused Animates MCP tools", stopping at every pull request for review.
-- Point animates.world at the service, so the MCP address is `animates.world/mcp`.
 - Give the crew agile roles and a board, once one bot works.

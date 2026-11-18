@@ -17,7 +17,7 @@ In Kiro, open the Powers panel, choose **Add Custom Power**, then either:
 
 1. In the Animates web app, open the Agent access tab and create an Agent Connection. Give it the four setup permissions: `inspect_world_setup`, `inspect_registry`, `draft_device_setup` and `draft_mate_onboarding`. Copy the credential. It is shown once.
 2. Store the credential as `ANIMATES_AGENT_TOKEN` in the environment Kiro starts from. Never put it in a file you commit. Start Kiro after you set it, and reconnect Kiro whenever you change it.
-3. This power's `mcp.json` points at `https://animates.world/mcp`. **That address does not answer today.** Use the endpoint shown in the Agent access tab instead, until it does.
+3. This power's `mcp.json` points at `https://animates.world/mcp`, the endpoint the Agent access tab shows. A connection made earlier with the service's long `ecs.us-east-1.on.aws` address keeps working with that address too.
 
 ## First steps
 
