@@ -81,7 +81,7 @@ function setupHarness(
     removeDevice: vi.fn(async () => undefined),
     setMateBody: vi.fn(async () => undefined),
     setDirector: vi.fn(async () => undefined),
-    claimSpendWarning: vi.fn(async () => spend.warning ?? null),
+    spendWarning: vi.fn(async () => spend.warning ?? null),
     setTheme: vi.fn(async (_environmentId: string, theme: unknown) => { savedTheme = theme; }),
   };
   const posted: unknown[] = [];
@@ -313,22 +313,22 @@ describe("signed-in makers", () => {
       const harness = setupHarness(undefined, spend);
       const view = (await harness.api.inject({ method: "GET", url: `/api/worlds/${id}`, headers: auth })).json();
       await harness.api.close();
-      return { view, claimed: harness.setup.claimSpendWarning };
+      return { view, asked: harness.setup.spendWarning };
     };
     // The owner of a World with an alarm passed is warned, from the owner's own setup context.
     const warned = await get({ alarm: 200_000, warning }, OWNED);
     expect(warned.view.world.spendWarning).toEqual(warning);
-    expect(warned.claimed).toHaveBeenCalledWith(OWNED);
+    expect(warned.asked).toHaveBeenCalledWith(OWNED);
     // No alarm set: never asked, never warned, however much the repository would say.
     const none = await get({ alarm: null, warning }, OWNED);
     expect(none.view.world.spendWarning).toBeNull();
-    expect(none.claimed).not.toHaveBeenCalled();
-    // Today already warned (the repository answers null): nothing to show.
+    expect(none.asked).not.toHaveBeenCalled();
+    // Under the alarm today (the repository answers null): nothing to show.
     expect((await get({ alarm: 200_000, warning: null }, OWNED)).view.world.spendWarning).toBeNull();
     // A member who may not edit the setup is never asked and sees none.
     const viewer = await get({ alarm: 200_000, warning }, SHARED);
     expect(viewer.view.world.spendWarning).toBeNull();
-    expect(viewer.claimed).not.toHaveBeenCalled();
+    expect(viewer.asked).not.toHaveBeenCalled();
   });
 
   it("carries the Spend_Alarm and Talkativeness from the routes to the setup, and refuses what is not a number", async () => {

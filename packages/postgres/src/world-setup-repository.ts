@@ -99,10 +99,10 @@ export interface WorldSetupRepository {
   /** Renames, moves, or changes what a device is built from. */
   updateDevice(environmentId: string, providerId: string, input: NewDeviceInput): Promise<void>;
   /**
-   * The Spend_Alarm check: when today's input plus output tokens (the World's own local day) pass the alarm and no warning
-   * has been given today, records today as warned and returns the numbers; otherwise null. It stops nothing and delays nothing.
+   * The Spend_Alarm check: when today's input plus output tokens (the World's own local day) pass the alarm, returns the
+   * numbers, on every call for the rest of that day; otherwise null. It writes nothing, stops nothing and delays nothing.
    */
-  claimSpendWarning(environmentId: string): Promise<SpendWarning | null>;
+  spendWarning(environmentId: string): Promise<SpendWarning | null>;
   /** Pauses a device, or resumes it: while paused it wakes no one, nothing acts through it, and its Mate sleeps. */
   setDevicePaused(environmentId: string, providerId: string, paused: boolean): Promise<void>;
   /** Starts pairing a board to a device: stores a one-time code's hash, replacing any unused one. */
@@ -540,31 +540,20 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
     if (result.rowCount !== 1) throw new WorldSetupError("not_found", "World not found.");
   }
 
-  async claimSpendWarning(environmentId: string): Promise<SpendWarning | null> {
+  async spendWarning(environmentId: string): Promise<SpendWarning | null> {
     this.#assertScope(environmentId);
-    // One statement: today's tokens (the World's own local day, input plus output) against the alarm, and the day
-    // of the warning, so two pages opened together warn once. No alarm set: no row matches.
+    // A read, not a claim: the same answer on every load for the rest of the World's local day. No alarm set: no row.
     const result = await this.#query(`
-      WITH day AS (
-        SELECT e.id, to_char(now() AT TIME ZONE e.time_zone, 'YYYY-MM-DD') AS today,
-               (SELECT coalesce(sum(coalesce(u.input_tokens, 0)::bigint + coalesce(u.output_tokens, 0)), 0)
-                  FROM app.model_usage_record AS u
-                 WHERE u.organization_id = e.organization_id AND u.environment_id = e.id
-                   AND u.called_at >= date_trunc('day', now() AT TIME ZONE e.time_zone) AT TIME ZONE e.time_zone) AS tokens
+      SELECT (SELECT coalesce(sum(coalesce(u.input_tokens, 0)::bigint + coalesce(u.output_tokens, 0)), 0)
+                FROM app.model_usage_record AS u
+               WHERE u.organization_id = e.organization_id AND u.environment_id = e.id
+                 AND u.called_at >= date_trunc('day', now() AT TIME ZONE e.time_zone) AT TIME ZONE e.time_zone) AS tokens,
+             (e.director->>'spendAlarmTokens')::bigint AS alarm
         FROM app.environment AS e
-        WHERE e.organization_id = $1 AND e.id = $2
-      )
-      UPDATE app.environment AS e
-      SET director = jsonb_set(e.director, '{spendAlarmWarnedOn}', to_jsonb(day.today))
-      FROM day
-      WHERE e.organization_id = $1 AND e.id = day.id
-        AND e.director ? 'spendAlarmTokens'
-        AND coalesce(e.director->>'spendAlarmWarnedOn', '') <> day.today
-        AND day.tokens > (e.director->>'spendAlarmTokens')::bigint
-      RETURNING day.tokens, (e.director->>'spendAlarmTokens')::bigint AS alarm
+       WHERE e.organization_id = $1 AND e.id = $2 AND e.director ? 'spendAlarmTokens'
     `, [this.context.organizationId, environmentId]);
     const row = result.rows[0];
-    return row === undefined ? null : { tokens: Number(row.tokens), alarm: Number(row.alarm) };
+    return row === undefined || Number(row.tokens) <= Number(row.alarm) ? null : { tokens: Number(row.tokens), alarm: Number(row.alarm) };
   }
 
   async setTheme(environmentId: string, theme: unknown, prompt: string | null): Promise<void> {

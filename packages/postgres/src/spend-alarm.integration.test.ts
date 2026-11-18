@@ -28,8 +28,8 @@ describeDatabase("The Spend_Alarm check", () => {
   let runner: PgTenantTransactionRunner;
   let original: { director: unknown; timeZone: string };
 
-  const claim = (context = member("administrator")) =>
-    runner.run(context, (repositories) => repositories.worldSetup.claimSpendWarning(seed.environment));
+  const read = (context = member("administrator")) =>
+    runner.run(context, (repositories) => repositories.worldSetup.spendWarning(seed.environment));
   const setAlarm = (spendAlarm: number | null) =>
     runner.run(member("administrator"), (repositories) => repositories.worldSetup.setDirector(seed.environment, { ...base, spendAlarm }));
   const directorOf = async () =>
@@ -70,54 +70,56 @@ describeDatabase("The Spend_Alarm check", () => {
 
   it("never warns when no alarm is set, however much was used", async () => {
     await use(new Date(), 5_000_000, 5_000_000);
-    expect(await claim()).toBeNull();
-    expect(await directorOf()).not.toHaveProperty("spendAlarmWarnedOn");
+    expect(await read()).toBeNull();
   });
 
   it("warns once the day's input plus output tokens pass the alarm, and not before", async () => {
     await setAlarm(1_000);
     await use(new Date(), 400, 500);
     // 900 does not pass 1,000; exactly the alarm does not pass it either.
-    expect(await claim()).toBeNull();
+    expect(await read()).toBeNull();
     await use(new Date(), 100, null);
-    expect(await claim()).toBeNull();
+    expect(await read()).toBeNull();
     // A null token count adds nothing, and one more token passes it.
     await use(new Date(), null, 1);
-    expect(await claim()).toEqual({ tokens: 1_001, alarm: 1_000 });
+    expect(await read()).toEqual({ tokens: 1_001, alarm: 1_000 });
   });
 
-  it("warns once a local day, and again on the next one", async () => {
+  it("warns on every load for the rest of the local day, and writes nothing", async () => {
     await setAlarm(100);
     await use(new Date(), 90, 90);
-    expect(await claim()).toEqual({ tokens: 180, alarm: 100 });
-    expect(await claim()).toBeNull();
-    expect(await claim()).toBeNull();
-    // The day the warning was given is kept with the World's other settings.
-    const today = (await pool.query<{ d: string }>("SELECT to_char(now() AT TIME ZONE $1::text, 'YYYY-MM-DD') AS d", [ZONE])).rows[0]!.d;
-    expect((await directorOf()).spendAlarmWarnedOn).toBe(today);
-    // Saving the settings again does not forget it, so a save is no second warning.
+    const before = await directorOf();
+    expect(await read()).toEqual({ tokens: 180, alarm: 100 });
+    // A reload, and another member's load, still show it.
+    expect(await read()).toEqual({ tokens: 180, alarm: 100 });
+    expect(await read()).toEqual({ tokens: 180, alarm: 100 });
+    expect(await directorOf()).toEqual(before);
+    // Saving the settings again does not hide it.
     await setAlarm(100);
-    expect(await claim()).toBeNull();
-    // The next local day: yesterday's mark is old, so it warns again.
-    await pool.query("UPDATE app.environment SET director = jsonb_set(director, '{spendAlarmWarnedOn}', '\"2000-01-01\"') WHERE id = $1", [seed.environment]);
-    expect(await claim()).toEqual({ tokens: 180, alarm: 100 });
+    expect(await read()).toEqual({ tokens: 180, alarm: 100 });
+  });
+
+  it("starts again with the next local day: yesterday's tokens are not counted", async () => {
+    await setAlarm(100);
+    const start = await dayStart();
+    await use(new Date(start.getTime() - 60_000), 1_000, 1_000);
+    expect(await read()).toBeNull();
   });
 
   it("counts the World's own local day: before it began is not today", async () => {
     await setAlarm(100);
     const start = await dayStart();
     await use(new Date(start.getTime() - 60_000), 1_000, 1_000);
-    expect(await claim()).toBeNull();
+    expect(await read()).toBeNull();
     await use(new Date(start.getTime()), 60, 60);
-    expect(await claim()).toEqual({ tokens: 120, alarm: 100 });
+    expect(await read()).toEqual({ tokens: 120, alarm: 100 });
   });
 
   it("does not warn for a member who may not edit the setup, or outside the setup operation", async () => {
     await setAlarm(10);
     await use(new Date(), 100, 100);
-    await expect(claim(member("operator"))).rejects.toBeInstanceOf(WorldSetupError);
-    await expect(claim(member("administrator", "tenant_read"))).rejects.toBeInstanceOf(WorldSetupError);
-    expect(await directorOf()).not.toHaveProperty("spendAlarmWarnedOn");
+    await expect(read(member("operator"))).rejects.toBeInstanceOf(WorldSetupError);
+    await expect(read(member("administrator", "tenant_read"))).rejects.toBeInstanceOf(WorldSetupError);
   });
 
   it("does not count or reveal another organization's usage to its own administrator", async () => {
@@ -144,13 +146,12 @@ describeDatabase("The Spend_Alarm check", () => {
         organizationId: otherOrg, environmentIds: [otherWorld], operation: "tenant_admin",
       };
       // Their own World: none of this World's usage is counted.
-      expect(await runner.run(other, (repositories) => repositories.worldSetup.claimSpendWarning(otherWorld))).toBeNull();
+      expect(await runner.run(other, (repositories) => repositories.worldSetup.spendWarning(otherWorld))).toBeNull();
       // This World: nothing is revealed and nothing is marked, whether it refuses or answers nothing.
-      const crossed = await runner.run(other, (repositories) => repositories.worldSetup.claimSpendWarning(seed.environment)).then(() => null, (error: unknown) => error);
+      const crossed = await runner.run(other, (repositories) => repositories.worldSetup.spendWarning(seed.environment)).then(() => null, (error: unknown) => error);
       if (crossed !== null) expect(crossed).toBeInstanceOf(WorldSetupError);
-      expect(await directorOf()).not.toHaveProperty("spendAlarmWarnedOn");
       // The owner of this World still gets its own warning, untouched by the other World.
-      expect(await claim()).toEqual({ tokens: 10_000, alarm: 10 });
+      expect(await read()).toEqual({ tokens: 10_000, alarm: 10 });
     } finally {
       await cleanup();
     }
@@ -168,7 +169,7 @@ describeDatabase("The Spend_Alarm check", () => {
     const thoughts = () => pool.query("SELECT id, urge, scaled_urge FROM app.mate_thought WHERE environment_id = $1 ORDER BY id", [seed.environment]);
     const [before, thoughtsBefore] = [await work(), await thoughts()];
     expect(before.rows).toHaveLength(1);
-    expect(await claim()).not.toBeNull();
+    expect(await read()).not.toBeNull();
     expect((await work()).rows).toEqual(before.rows);
     expect((await thoughts()).rows).toEqual(thoughtsBefore.rows);
   });

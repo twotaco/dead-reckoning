@@ -39,7 +39,7 @@ export type MemberWorldView = WorldView & Readonly<{
     moveBudget?: number;
     /** Input plus output tokens a day before the owner is warned; null when none is set. */
     spendAlarm?: number | null;
-    /** Given once a local day, to the owner, when today's tokens passed the alarm. */
+    /** Given on every load for the rest of the local day, to the owner, once today's tokens pass the alarm. */
     spendWarning?: SpendWarningView | null;
     mode?: "setup" | "live";
     hours?: Readonly<{ from: string; to: string }> | null;
@@ -258,7 +258,7 @@ export function WorldPage({ session, navigate, address, initialWorld }: Readonly
   const [missing, setMissing] = useState(false);
   const [preview, setPreview] = useState<WorldTheme | null>();
   const [tab, setTab] = useWorldTab();
-  // The warning comes once a day with one response; keep it until the owner closes it, past the page's refreshes.
+  // The warning comes with each load of the day; keep it until the owner closes it, past the page's refreshes.
   // It is kept with the address it came from, so one World's warning never shows on another World's page.
   const [kept, setKept] = useState<{ address: string; warning: SpendWarningView }>();
   const incoming = spendWarningOf(loaded?.mode === "member" && isAddressOf(loaded, address) ? loaded.view : undefined);
@@ -789,7 +789,7 @@ export function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldV
         onChange={(event) => setAlarm(event.target.value)} />
       <p className="muted">
         When the Mates and the Director use more than this many tokens (read and written) in one day of the world's time,
-        you are warned once that day. It stops nothing and slows nothing. Leave it empty for no alarm.
+        you are warned on the World page for the rest of that day. It stops nothing and slows nothing. Leave it empty for no alarm.
       </p>
       <SaveButton state={state} dirty={JSON.stringify(draft) !== JSON.stringify(saved)}>Save director</SaveButton>
     </form>
