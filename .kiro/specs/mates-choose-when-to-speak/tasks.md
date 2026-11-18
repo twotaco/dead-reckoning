@@ -26,7 +26,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
 ## Tasks
 
 - [ ] 1. Give the model contract Perceptions, Thoughts, and Urges
-  - [ ] 1.1 Add the Thought types and the validator
+  - [x] 1.1 Add the Thought types and the validator
     - In `packages/application/src/channel.ts`, add `Perception`, `MateThought` (Urge from 0 to 1, importance from 1 to 5, a reason, a short private text, and the ids it rests on) and `validateThought` beside `validateMateTurn`. Export them from `packages/application/src/index.ts`.
     - `validateThought` clamps the Urge to 0 to 1 and the importance to 1 to 5, keeps only citations among the ids the Mate was given, and counts each dropped citation as one Validator_Rescue through `RescueNote`.
     - _Requirements: 1.4, 2.1, 4.1_

@@ -177,6 +177,50 @@ export type MateTurnInput = Readonly<{
   sensed?: Readonly<{ id: string; source: string; at: string; summary: string; image?: Uint8Array }>;
 }>;
 
+/**
+ * Something a Mate perceives: a reading from its own Body, a Channel line, or the result of its own action.
+ * `source` is its own device for a reading or a result, and the speaker for a line.
+ */
+export type Perception = Readonly<{
+  id: string;
+  kind: "sensed" | "told" | "result";
+  at: string;
+  source: string;
+  summary: string;
+  /** Only for a reading from its own Body that is a picture, or a picture another Mate showed in the Channel. */
+  image?: Uint8Array;
+}>;
+
+/** What one Mate is given to think about one Perception. */
+export type ThoughtInput = Readonly<{
+  world: Readonly<{ name: string; description: string; now?: string }>;
+  scenario: string;
+  situation: string;
+  facts: readonly string[];
+  /** The Mate as a turn gives it, except that each memory carries the id a Thought may cite. */
+  mate: Omit<MateTurnInput["mate"], "memories"> & Readonly<{ memories: readonly Readonly<{ id: string; account: string }>[] }>;
+  crew: readonly CrewMember[];
+  /** The latest lines, after the situation. */
+  recent: readonly ChannelLine[];
+  perception: Perception;
+  /** What this Mate said most recently, or null if it has said nothing yet. */
+  lastSaid: string | null;
+}>;
+
+/** A Mate's short private reaction to one Perception, kept whether or not it speaks. */
+export type MateThought = Readonly<{
+  /** How much it wants to say something now, from 0 to 1, before its Talkativeness scales it. */
+  urge: number;
+  /** How much the Perception matters to it, from 1 to 5. */
+  importance: Importance;
+  /** Why it wants to speak or stay quiet, in its own voice. */
+  reason: string;
+  /** What it thinks, in its own voice. */
+  text: string;
+  /** The ids of the Perceptions, lines, and memories it rests on, among those it was given. */
+  cites: readonly string[];
+}>;
+
 export type MateTurn = Readonly<{
   /** What the Mate says, or null to stay silent. */
   say: string | null;
@@ -383,6 +427,38 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput, rescued: Re
     picture: showImage && typeof value.picture === "string" && value.picture.trim() ? value.picture.trim().slice(0, 400) : null,
     propose,
   };
+}
+
+/** The ids of what a Mate was given to think about: the Perception, the lines of the Channel, and its memories. */
+function thoughtGivenIds(input: ThoughtInput): Set<string> {
+  return new Set([input.perception.id, ...input.recent.map((line) => line.id), ...input.mate.memories.map((memory) => memory.id)]);
+}
+
+/**
+ * Keeps a Thought within bounds. Returns null when it says nothing, so the Perception is kept with no Thought.
+ * Each repair, and each citation the Mate was not given, is one rescue.
+ */
+export function validateThought(raw: unknown, input: ThoughtInput, rescued: RescueNote = unheard): MateThought | null {
+  if (!isRecord(raw)) { rescued("the thought was not an object, so it was dropped"); return null; }
+  const text = typeof raw.text === "string" ? raw.text.trim() : "";
+  if (text === "") { rescued("the thought said nothing, so it was dropped"); return null; }
+  if (text.length > 600) rescued("thought clamped to 600 characters");
+  const urge = typeof raw.urge === "number" && Number.isFinite(raw.urge) ? raw.urge : null;
+  if (urge === null) rescued("urge was missing, so it became 0");
+  const clampedUrge = Math.min(1, Math.max(0, urge ?? 0));
+  if (urge !== null && clampedUrge !== urge) rescued(`urge ${urge} became ${clampedUrge}`);
+  const given = typeof raw.importance === "number" && Number.isFinite(raw.importance) ? raw.importance : null;
+  if (given === null) rescued("importance was missing, so it became 3");
+  const importance = Math.min(5, Math.max(1, Math.round(given ?? 3))) as Importance;
+  if (given !== null && importance !== given) rescued(`importance ${given} became ${importance}`);
+  const reasoned = typeof raw.reason === "string" ? raw.reason.trim() : "";
+  if (reasoned === "") rescued("the thought gave no reason");
+  if (reasoned.length > 300) rescued("reason clamped to 300 characters");
+  const known = thoughtGivenIds(input);
+  const cited = (Array.isArray(raw.cites) ? raw.cites : []).filter((id): id is string => typeof id === "string");
+  const cites = [...new Set(cited.filter((id) => known.has(id)))];
+  for (const id of cited.filter((id) => !known.has(id))) rescued(`cited ${JSON.stringify(id)}, which it was not given`);
+  return { urge: clampedUrge, importance, reason: reasoned === "" ? "No reason was given." : reasoned.slice(0, 300), text: text.slice(0, 600), cites };
 }
 
 /** The ids of what a Mate was given this turn: its sensed Observation and the lines of the Channel. */
