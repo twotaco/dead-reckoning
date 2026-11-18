@@ -156,7 +156,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - **Validates: Requirements 4.3**
     - _Requirements: 4.1-4.4_
 
-- [ ] 7. Let the owner set the life: Talkativeness and the Spend_Alarm
+- [x] 7. Let the owner set the life: Talkativeness and the Spend_Alarm
   - [x] 7.1 Add the Talkativeness setting to the World's setup page
     - In `apps/mission-control/src/MakerPages.tsx`, add a Talkativeness control for each Mate (0.5 quiet to 1.5 chatty), shown to members who may edit the World's setup and saved through task 2.4. Read the host components' real props from source before using them.
     - _Requirements: 2.6_
@@ -164,7 +164,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - Add the Spend_Alarm field (tokens per day) next to the Move_Budget field in World settings (`MakerPages.tsx`).
     - Count the World's input plus output tokens each local day from `app.model_usage_record` (written by `insertModelUsageRecord` in `metered`), in the World's own time zone (`environment.time_zone`). When the total passes the alarm, show the warning on the World page, once that local day, to members who may edit the World's setup. With no alarm set, never warn. The alarm stops nothing and delays nothing.
     - _Requirements: 7.1, 7.2_
-  - [ ] 7.3 Write the tests
+  - [x] 7.3 Write the tests
     - Component tests for both fields and the warning (shown to an editor, hidden from others, shown once per local day, never shown with no alarm). A unit test that passing the alarm changes no job's timing and no Mate's Urge.
     - _Requirements: 2.6, 7.1, 7.2_
 

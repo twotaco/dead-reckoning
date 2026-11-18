@@ -1,7 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ActionStatus, ConnectedNote, ConnectLine, DeviceForm, enterSends, modeLine, SkinDesigner, SpeakBox, sshLine, suggestSlug, WorldSetup, type MemberWorldView } from "./MakerPages.js";
+import {
+  ActionStatus, ConnectedNote, ConnectLine, DeviceForm, DirectorSettings, EMPTY_MATE, enterSends, MateForm, modeLine, SkinDesigner, SpeakBox, SpendWarning,
+  spendWarningOf, sshLine, suggestSlug, WorldSetup, type MemberWorldView,
+} from "./MakerPages.js";
+import { MateCards } from "./Platform.js";
 import { canonicalPath, Channel, Platform, routeFor, type ChannelEntry, type WorldView } from "./Platform.js";
 
 const world: WorldView = {
@@ -453,5 +457,59 @@ describe("Platform", () => {
     const world = { id: "w1", role: "administrator", canEdit: true, canSpeak: true, themePrompt: null, scenario: "", heartbeatMinutes: null, timeZone: "UTC" } as const;
     expect(modeLine({ ...world, mode: "setup", hours: null })).toBe("Setting up");
     expect(modeLine({ ...world, mode: "live", hours: { from: "08:00", to: "18:00" } })).toBe("Live · 08:00–18:00");
+  });
+});
+
+describe("the owner sets the life: Talkativeness and the Spend_Alarm", () => {
+  const owner = (more: Partial<MemberWorldView["world"]> = {}): MemberWorldView => ({
+    ...world,
+    world: { id: "w1", role: "administrator", canEdit: true, canSpeak: true, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null, timeZone: "UTC", ...more },
+  });
+
+  it("gives each Mate's form a Talkativeness control from quiet to chatty, at the middle for a new Mate", () => {
+    const fresh = renderToStaticMarkup(<MateForm id="m" initial={EMPTY_MATE} submitLabel="Add Mate" onSubmit={async () => true} onCancel={() => undefined} />);
+    expect(fresh).toContain('type="range"');
+    expect(fresh).toMatch(/min="0\.5"/u);
+    expect(fresh).toMatch(/max="1\.5"/u);
+    expect(fresh).toContain("Talkativeness: 1.0");
+    const chosen = renderToStaticMarkup(<DeviceForm id="d" registry={world.registry} initial={{ model: "tapo", parts: [], alias: "Deck cam", placement: "" }}
+      mate={{ name: "Deep Focus", initial: { ...EMPTY_MATE, name: "Deep Focus", talkativeness: 0.7 } }}
+      submitLabel="Save device" onSubmit={async () => true} onCancel={() => undefined} />);
+    expect(chosen).toContain("Talkativeness: 0.7");
+    expect(chosen).toMatch(/value="0\.7"/u);
+  });
+
+  it("shows Talkativeness only where the owner edits a Mate, not on the Mate cards other members see", () => {
+    expect(renderToStaticMarkup(<MateCards world={world} />)).not.toContain("Talkativeness");
+  });
+
+  it("puts the Spend_Alarm field beside the move budget, empty when there is no alarm and filled when there is", () => {
+    const none = renderToStaticMarkup(<DirectorSettings view={owner()} change={async () => true} />);
+    expect(none).toContain("Moves in one search");
+    expect(none).toContain('id="director-spend-alarm"');
+    expect(none).toContain('placeholder="No alarm"');
+    expect(none).not.toMatch(/id="director-spend-alarm"[^>]*value="\d/u);
+    expect(none.indexOf("director-move-budget")).toBeLessThan(none.indexOf("director-spend-alarm"));
+    const set = renderToStaticMarkup(<DirectorSettings view={owner({ spendAlarm: 200000 })} change={async () => true} />);
+    expect(set).toMatch(/id="director-spend-alarm"[^>]*value="200000"/u);
+  });
+
+  it("shows the warning, with its numbers, and says it stops nothing", () => {
+    const html = renderToStaticMarkup(<SpendWarning warning={{ tokens: 250000, alarm: 200000 }} onClose={() => undefined} />);
+    expect(html).toContain("250,000");
+    expect(html).toContain("200,000");
+    expect(html).toContain("Nothing was stopped");
+    expect(html).toContain(">Close<");
+  });
+
+  it("gives the warning to an owner who has one, and to no one else", () => {
+    const warning = { tokens: 250000, alarm: 200000 };
+    expect(spendWarningOf(owner({ spendWarning: warning }))).toEqual(warning);
+    // None today, or no alarm set.
+    expect(spendWarningOf(owner({ spendWarning: null }))).toBeUndefined();
+    expect(spendWarningOf(owner())).toBeUndefined();
+    // A member who may not edit the setup, and a visitor.
+    expect(spendWarningOf(owner({ role: "observer", canEdit: false, spendWarning: warning }))).toBeUndefined();
+    expect(spendWarningOf(undefined)).toBeUndefined();
   });
 });
