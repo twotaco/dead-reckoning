@@ -4,7 +4,7 @@
  * prompt and model changes can be compared without a robot, a database, or a
  * live World. Calls Bedrock.
  *
- *   npx tsx apps/api/scripts/scene-test.ts [--scene all|cottage|house-watch|FILE] [--mate MODEL] [--director MODEL]
+ *   npx tsx apps/api/scripts/scene-test.ts [--scene all|day|cottage|house-watch|FILE] [--mate MODEL] [--director MODEL]
  *                                          [--judge MODEL|none] [--runs N] [--out DIR]
  *
  * A scene file (apps/api/scripts/scenes/*.json) names its World (a workspace file
@@ -53,8 +53,9 @@ const directorModel = args.get("director") ?? "us.anthropic.claude-sonnet-4-6";
 const judgeModel = args.get("judge") ?? "us.anthropic.claude-opus-4-6-v1";
 const outDir = args.get("out") ?? "scene-results";
 const wanted = args.get("scene") ?? "all";
-const sceneFiles = wanted === "all"
-  ? readdirSync(SCENES).filter((file) => file.endsWith(".json")).map((file) => join(SCENES, file))
+// "day" is the two-World simulated day: the calm home and the story World, on the same code, reported side by side.
+const sceneFiles = wanted === "all" || wanted === "day"
+  ? readdirSync(SCENES).filter((file) => file.endsWith(".json") && (wanted === "all" || file.startsWith("day-"))).map((file) => join(SCENES, file))
   : [existsSync(wanted) ? wanted : join(SCENES, `${wanted}.json`)];
 
 type MateConfig = { name: string; device: string | null; identitySummary?: string; traits?: string[]; recurringConcerns?: string[];
@@ -68,6 +69,8 @@ type Step = { title: string; at: string; quiet?: boolean; say?: string; heartbea
     /** More of the report's facts. A Look_Again names how its sequence ended and what the Body measured. */
     fact?: { terminalReason?: string; measured?: { distance: { value: number; unit: string }; turn: { value: number; unit: string } } } } };
 type Scene = { world: string | WorldConfig; kind: "story" | "watch"; bodies: Record<string, ChannelCapability[]>; steps: Step[];
+  /** Each Mate's Talkativeness by name (0.5 to 1.5), for a scene whose World file does not give it; 1.0 when not named. */
+  talkativeness?: Record<string, number>;
   /** What a Mate holds before the first step, by name: memories as a live Mate stored them, oldest first. */
   continuity?: Record<string, { memories: string[] }> };
 
@@ -150,6 +153,7 @@ async function play(file: string): Promise<Played> {
     profile: {
       identitySummary: mate.identitySummary ?? "", personalityTraits: mate.traits ?? [], recurringConcerns: mate.recurringConcerns ?? [],
       establishedFacts: mate.establishedFacts ?? [], voice: mate.voice, lens: mate.lens, sampleLines: mate.sampleLines,
+      ...(scene.talkativeness?.[mate.name] === undefined ? {} : { talkativeness: scene.talkativeness[mate.name] }),
     },
     body: null,
   }]));
