@@ -82,6 +82,22 @@ export function untoldReadings<T extends Readonly<{ id: string }>>(
 }
 
 /**
+ * The readings the told-check can judge when it only saw the newest `limit` lines of the Channel (a member with no earlier
+ * message). A line cites a reading only after the reading arrived, so a reading at or after the oldest line seen cannot have
+ * been cited by a line before it. An older reading might have been, so it is left out and never shown as untold.
+ * With fewer than `limit` lines the whole Channel was seen and every reading is judged.
+ */
+export function readingsTheLinesCover<T extends Readonly<{ at: string }>>(
+  readings: readonly T[],
+  newestLines: readonly Readonly<{ createdAt: string }>[],
+  limit: number,
+): T[] {
+  if (newestLines.length < limit) return [...readings];
+  const from = Date.parse(newestLines[0]!.createdAt);
+  return readings.filter((reading) => Date.parse(reading.at) >= from);
+}
+
+/**
  * The Observation ids a Mate's line may cite: the reading it sensed, and what its Thought cites among the Observation ids it
  * was given. A citation of anything else (a line, a memory, an id it was never given) is dropped.
  */

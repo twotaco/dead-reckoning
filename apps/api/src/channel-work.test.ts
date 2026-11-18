@@ -1201,6 +1201,50 @@ describe("a member's line reaches every Mate, and the one who knows can answer",
     for (const [input] of model.think.mock.calls) expect(input).not.toHaveProperty("unreported");
   });
 
+  it("does not show a reading older than the lines it checked as untold, for a member with no earlier line", async () => {
+    // The check reads the newest 200 lines; the oldest of them is the Director's line at 01:00, so r-old (00:30) may have been cited earlier.
+    const filler = Array.from({ length: 198 }, (_, n) => ({
+      id: `f${n}`, sequence: n + 10, senderKind: "mate", senderMateId: "moulder", senderLabel: "Moulder", body: "Hm.", observationIds: [],
+      createdAt: "2026-11-07T01:02:00.000Z",
+    }));
+    const dated = [
+      reading("r-old", "p-cam", "Deck cam", "2026-11-07T00:30:00.000Z", "Long before."),
+      reading("r-new", "p-cam", "Deck cam", "2026-11-07T01:00:30.000Z", "Inside the window."),
+    ];
+    const full = harness({ readings: dated, recent: filler });
+    full.model.think.mockImplementation(quiet);
+    await full.run("perceive", job());
+    expect(full.model.think.mock.calls.find((call) => call[0].mate.name === "Deep Focus")![0].unreported!.map((item) => item.id)).toEqual(["r-new"]);
+    // A Channel shorter than the window was seen whole, so the old reading is judged and shown.
+    const short = harness({ readings: dated });
+    short.model.think.mockImplementation(quiet);
+    await short.run("perceive", job());
+    expect(short.model.think.mock.calls.find((call) => call[0].mate.name === "Deep Focus")![0].unreported!.map((item) => item.id)).toEqual(["r-old", "r-new"]);
+  });
+
+  it("reads every line after the member's previous line, past one page, before judging a reading told", async () => {
+    const page = (from: number, count: number, cites: string[] = []) => Array.from({ length: count }, (_, n) => ({
+      id: `m${from + n}`, sequence: from + n, senderKind: "mate", senderMateId: "moulder", senderLabel: "Moulder", body: "Hm.",
+      observationIds: n === count - 1 ? cites : [], createdAt: "2026-11-07T00:58:00.000Z",
+    }));
+    // The 503rd line after theirs cites r-cam. One page of 500 would miss it and show r-cam as untold.
+    const lines = [...page(2, 500), ...page(502, 3, ["r-cam"])];
+    const asked: number[] = [];
+    const { run, model } = harness({
+      readings, memberContext: { addresseeMateIds: [], previous: { sequence: 1, at: "2026-11-07T00:40:00.000Z" } },
+      // The database answers a page from where it starts.
+      extra: { channel: { since: async (_env: string, sequence: number, limit: number) => {
+        asked.push(sequence);
+        return lines.filter((item) => item.sequence > sequence).slice(0, limit);
+      } } },
+    });
+    model.think.mockImplementation(quiet);
+    await run("perceive", job());
+    expect(asked).toEqual([1, 501]);
+    const deepFocus = model.think.mock.calls.find((call) => call[0].mate.name === "Deep Focus")![0];
+    expect(deepFocus).not.toHaveProperty("unreported");
+  });
+
   it("keeps the citation of a reading the Thought was given", async () => {
     const { run, model, thoughts } = harness({
       readings, memberContext: { addresseeMateIds: [], previous: { sequence: 1, at: "2026-11-07T00:40:00.000Z" } },

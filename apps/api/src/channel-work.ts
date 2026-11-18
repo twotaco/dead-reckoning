@@ -56,7 +56,7 @@ import { DeviceActionError, MovementCapabilityError, readTalkativeness } from "@
 
 import { movementPolicyFor } from "./movement-capability.js";
 import { LOOK_AGAIN, askPointer, asksToStop, groundLabels, movementFor } from "./movement-loop-view.js";
-import { citedObservations, deliver, deliverMessage, receiversOf, untoldReadings } from "./perceptions.js";
+import { citedObservations, deliver, deliverMessage, readingsTheLinesCover, receiversOf, untoldReadings } from "./perceptions.js";
 import type { WorkHandler } from "./worker.js";
 
 /** The latest lines everyone sees word for word, after the World's running summary. */
@@ -69,6 +69,11 @@ const WRAP_UP_MIN_LINES = 3;
 const CONVERSATION_QUIET_MS = 120_000;
 /** A failing step is retried by the worker this many times in all; the last attempt gives up on a Mate's Thought or line and goes on. */
 export const MAX_ATTEMPTS = 3;
+/** The newest lines the told-check reads for a member with no earlier message (the most `recent` returns). */
+const TOLD_WINDOW = 200;
+/** One page of lines after a member's previous message, and the most pages read. shortcut: past 10,000 lines after a member's previous line the newest are not read, so a reading cited only there may show as untold; upgrade if a World runs that long between one member's lines. */
+const TOLD_WINDOW_PAGE = 500;
+const TOLD_PAGES = 20;
 /** Reads a private still so a Mate can look at what its own device captured. */
 export interface StillReader {
   read(objectKey: string): Promise<Uint8Array | null>;
@@ -306,11 +311,26 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
               job.environmentId, mate.body.providerId, member.previous?.at ?? null, perception.at));
           }
           // Leave out what the member was already told: a line after their previous one cites it, or it was posted as a card.
-          const after = [...readings.values()].some((list) => list.length > 0)
-            ? member.previous === null ? await repositories.channel.recent(job.environmentId, 200)
-              : await repositories.channel.since(job.environmentId, member.previous.sequence, 500)
-            : [];
-          for (const [mateId, list] of readings) own.set(mateId, untoldReadings(list, after));
+          // The told-check must see every line a reading could be cited by, whatever the readings window is: with a previous
+          // line, read every line after it, a page at a time; with none, only the newest TOLD_WINDOW lines are read, so a
+          // reading older than that window is left out rather than shown as untold.
+          const after: ChannelMessageRecord[] = [];
+          if ([...readings.values()].some((list) => list.length > 0)) {
+            if (member.previous === null) after.push(...await repositories.channel.recent(job.environmentId, TOLD_WINDOW));
+            else {
+              let from = member.previous.sequence;
+              for (let page = 0; page < TOLD_PAGES; page += 1) {
+                const lines = await repositories.channel.since(job.environmentId, from, TOLD_WINDOW_PAGE);
+                after.push(...lines);
+                if (lines.length < TOLD_WINDOW_PAGE) break;
+                from = lines[lines.length - 1]!.sequence;
+              }
+            }
+          }
+          for (const [mateId, list] of readings) {
+            const judged = member.previous === null ? readingsTheLinesCover(list, after, TOLD_WINDOW) : list;
+            own.set(mateId, untoldReadings(judged, after));
+          }
         }
         // A picture another Mate showed in the Channel: its line carries the picture and says what it showed.
         const said = perception.from === "mate" ? loaded.messages.find((message) => message.id === perception.id) : undefined;

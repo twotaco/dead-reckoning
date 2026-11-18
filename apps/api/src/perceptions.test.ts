@@ -2,7 +2,7 @@ import fc from "fast-check";
 import type { ChannelMessageRecord, TenantRepositories } from "@dead-reckoning/postgres";
 import { describe, expect, it } from "vitest";
 
-import { deliver, deliverMessage, perceptionOfMessage, receiversOf, untoldReadings } from "./perceptions.js";
+import { deliver, deliverMessage, perceptionOfMessage, readingsTheLinesCover, receiversOf, untoldReadings } from "./perceptions.js";
 
 const crewIds = ["moulder", "deep-focus", "scullery"];
 const line = (over: Partial<ChannelMessageRecord> = {}): ChannelMessageRecord => ({
@@ -74,6 +74,14 @@ describe("delivering a Perception", () => {
 });
 
 describe("what a member has not been told", () => {
+  it("judges only the readings the newest lines can cover, and all of them when the Channel was seen whole", () => {
+    const readings = [{ at: "2026-11-01T09:00:00Z" }, { at: "2026-11-01T10:00:00Z" }, { at: "2026-11-01T11:00:00Z" }];
+    const lines = [{ createdAt: "2026-11-01T10:00:00Z" }, { createdAt: "2026-11-01T10:30:00Z" }];
+    expect(readingsTheLinesCover(readings, lines, 2)).toEqual([readings[1], readings[2]]);
+    expect(readingsTheLinesCover(readings, lines, 3)).toEqual(readings);
+    expect(readingsTheLinesCover(readings, [], 200)).toEqual(readings);
+  });
+
   it("drops a reading that a later line cites, whoever said it, and keeps the order of the rest", () => {
     const readings = [{ id: "a" }, { id: "b" }, { id: "c" }];
     expect(untoldReadings(readings, [{ observationIds: ["b"] }, { observationIds: [] }, {}])).toEqual([{ id: "a" }, { id: "c" }]);
