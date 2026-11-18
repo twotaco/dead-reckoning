@@ -30,14 +30,17 @@ Nothing is written for one Tuya model in code. The driver deals in Status_Codes 
 
 ## Tuya's cloud, as the driver uses it
 
-The driver uses Tuya's documented cloud API. The signing rule and endpoints below are from Tuya's developer documentation ([signing requests](https://developer.tuya.com/en/docs/iot/new-singnature?id=Kbw0q34cs2e5g), [request structure](https://developer.tuya.com/en/docs/iot/api-request?id=Ka4a8uuo1j4t4)). The live check (task 9) confirms them against the owner's project, and the design follows what it finds.
+Part of this was verified on 18 November 2026, read-only, against the owner's own Tuya cloud project, and is recorded in `docs/devices/tuya-cloud.md`. The rest follows Tuya's documentation ([signing requests](https://developer.tuya.com/en/docs/iot/new-singnature?id=Kbw0q34cs2e5g), [request structure](https://developer.tuya.com/en/docs/iot/api-request?id=Ka4a8uuo1j4t4)) and is marked below as not yet verified. The live check (task 7) confirms it, and the design follows what it finds.
 
-- **Address.** One per Data_Center, such as `https://openapi.tuyaus.com`, `https://openapi.tuyaeu.com`, `https://openapi.tuyacn.com`, `https://openapi.tuyain.com`, and the Singapore one. The Data_Center field's choices are a list in the protocol row, so a new region is a registry change.
-- **Sign-in.** `GET /v1.0/token?grant_type=1`, signed with the Access_ID and Access_Secret. The token and its expiry stay in memory. The driver renews it a few minutes before it ends, and signs in again on a "token invalid" reply.
-- **Signing.** Each request carries `client_id`, `t` (13-digit milliseconds), `nonce`, `sign_method=HMAC-SHA256`, the token (after sign-in), and `sign`, which is `HMAC-SHA256(client_id + token + t + nonce + stringToSign, secret)` in capitals. `stringToSign` is the method, the body's SHA-256, headers, and the path with sorted query. This is standard library only (`hmac`, `hashlib`, `urllib`), like the camera driver.
-- **Device capability list.** `GET /v1.0/devices/{id}/specifications` for the device's functions (Command_Codes with their value types) and its status codes. It also gives each number's scale and unit.
-- **Readings.** `GET /v1.0/devices/{id}/status` gives each Status_Code's value. It carries no time, so the driver reads the time of the last report from the device's properties call (`/v2.0/cloud/thing/{id}/shadow/properties`, which gives a time per code), and falls back to the device's `update_time` from `GET /v1.0/devices/{id}`. If neither gives a time, Requirement 4.4 applies.
-- **Commands.** `POST /v1.0/devices/{id}/commands` with `{"commands":[{"code":…,"value":…}]}`. Tuya answers that it accepted the command. That is not evidence the device acted, which is why the driver reads the status again (Requirement 6.5).
+- **Address (verified).** One per Data_Center. The owner's Japanese Smart Life account is served from Western America, `https://openapi.tuyaus.com`, so `us` is the field's default. The others are `https://openapi.tuyaeu.com`, `https://openapi.tuyacn.com`, `https://openapi.tuyain.com`, and the Singapore address. The choices are a list in the protocol row, so a new region is a registry change.
+- **Sign-in (verified).** `GET /v1.0/token?grant_type=1`, signed with HMAC-SHA256 and sent with `client_id`, `sign`, `t`, `nonce` and `sign_method`. Business requests add the `access_token` header and put the token in the signed string. The token and its expiry stay in memory. The driver renews it a few minutes before it ends, and signs in again on a "token invalid" reply. Standard library only (`hmac`, `hashlib`, `urllib`), like the camera driver.
+- **One vocabulary.** Tuya describes a device with two sets of codes. This story uses the **standard instruction set**, which Tuya documents for each category and which has the command route below. The thing-model codes (`temp_current`, `humidity_value`) are not used. A registry entry names standard codes only.
+- **Device capability list (verified route).** `GET /v1.0/iot-03/devices/{id}/specification` gives each Status_Code and Command_Code with its type, scale and unit.
+- **Readings (verified route).** `GET /v1.0/iot-03/devices/{id}/status` gives each Status_Code's value. A number arrives as an integer with a scale, so a reading is `value / 10^scale` in the stated unit: the sensor's `va_temperature` of 256 with scale 1 is 25.6 °C. This route carries no time, and where to read the time of the device's last report is **not yet verified**. The candidates are the thing-model properties route (`/v2.0/cloud/thing/{id}/shadow/properties`, which gives a time per property) and the device's own update time from `/v2.0/cloud/thing/device`. The driver tries them in that order, and if none gives a time, Requirement 4.4 applies. The live check settles which one the driver keeps.
+- **The device list (verified).** `GET /v2.0/cloud/thing/device` lists the project's devices. Each entry also carries a local key, an address and a location. The driver reads only the id and name from it, and nothing else is stored, logged, sent to Animates or shown (Requirement 1.4).
+- **Commands (route not yet verified).** `POST /v1.0/iot-03/devices/{id}/commands` with `{"commands":[{"code":…,"value":…}]}`. Tuya answers that it accepted the command. That is not evidence the device acted, which is why the driver reads the status again (Requirement 6.5).
+
+The project has IoT Core, Authorization Token Management, Smart Home Basic Service, Smart Lock Open Service and Device Status Notification enabled. Its IoT Core trial is renewed in the console every few months and allows one data center.
 
 Two limits are accepted and shown to the owner:
 
@@ -81,11 +84,11 @@ The protocol holds no household value (Requirement 1.1). A feature name ending i
 
 | Model | Status codes mapped (to be confirmed on the unit) | Controls |
 |---|---|---|
-| `tuya-temperature-humidity` | `va_temperature` to `tuya.reading.temperature`, `va_humidity` to `tuya.reading.humidity` | none |
+| `tuya-temperature-humidity` | `va_temperature` to `tuya.reading.temperature` (scale 1), `va_humidity` to `tuya.reading.humidity` (scale 0). Verified on the owner's unit (category `wsdcg`, model TH08CBU). | none. Its only command, `temp_unit_convert`, is a display setting and is not mapped |
 | `tuya-door-lock` | lock state to `tuya.reading.lock-state` | `tuya.action.lock` and `tuya.action.unlock`, sensitive, only if the model has a plain command; otherwise readings only |
-| `tuya-smoke-alarm` (new) | alarm state to `tuya.reading.alarm-state` (event trigger on an alarm), battery to `tuya.reading.battery` | `tuya.action.alarm-test`, `tuya.action.alarm-mute` where offered; `tuya.action.alarm-siren`, sensitive, only where offered |
+| `tuya-smoke-alarm` (new) | alarm state to `tuya.reading.alarm-state` (event trigger on an alarm), battery to `tuya.reading.battery` (the sensor's `battery_state` is low, middle or high, so a battery reading is text, not a number) | `tuya.action.alarm-test`, `tuya.action.alarm-mute` where offered; `tuya.action.alarm-siren`, sensitive, only where offered |
 
-Tuya's names for these codes differ between models, so these are the likely codes, not facts. The live check records what each real device lists, and the entries are corrected from it (Requirement 10.2). Until a Control has been tried and confirmed it stays unverified (Requirement 2.6).
+Only the sensor's codes are verified. The lock's and alarm's codes are the likely standard ones, not facts, and differ between models. The live check records what each real device lists, and the entries are corrected from it (Requirement 10.2). Until a Control has been tried and confirmed it stays unverified (Requirement 2.6).
 
 The thresholds and events already in migration 13 stay (temperature below 2 or above 30, humidity below 20 or above 80, lock state as an event). No safety text is added to the smoke alarm entry beyond its honest summary (Requirement 8.7).
 
@@ -210,7 +213,7 @@ A Mate with a Control proposes it as it does any physical action, through `app.p
   - Reusing one Tuya project's login for a second device.
   - `tuya-codes` sending nothing to the device.
   - The camera driver's existing tests passing unchanged.
-- **Live check** (owner, task 9): the three devices, with the sensor's real age, the alarm's state, the lock's state, and one Ask-approved lock and unlock after the owner turns them on.
+- **Live check** (owner, task 7): the three devices, with the sensor's real age, the alarm's state, the lock's state, and one Ask-approved lock and unlock after the owner turns them on.
 
 ## Decisions the earlier documents left open
 
