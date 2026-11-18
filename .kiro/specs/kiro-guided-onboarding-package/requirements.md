@@ -2,7 +2,7 @@
 
 ## Introduction
 
-The Kiro guided-onboarding package is a Kiro power that carries a maker through adding a device and its Mate to a World, using the four setup tools Animates already offers. The maker asks Kiro to add a device. Kiro connects, looks at the World and the registry, proposes the device, waits while the maker approves it in Animates, proposes a Mate for it, waits again, and then points the maker to Check now.
+The Kiro guided-onboarding package is a Kiro power that carries a maker through adding a device and its Mate to a World, using the four setup tools Animates already offers. The maker asks Kiro to add a device. Kiro connects, looks at the World and the registry, proposes the device, waits while the maker approves it in Animates, proposes a Mate for it, waits again, and then points the maker to how the device page lets them verify it.
 
 The package is text and configuration only. It adds no tool, no endpoint, no permission and no database change. It is the story that shows the Animates MCP epic to a maker: the maker never has to read the tool list.
 
@@ -23,7 +23,7 @@ This story excludes:
 
 - any new or changed MCP tool, permission, endpoint, migration or web page;
 - drafting a Device Model for a device the registry lacks, which belongs to the story "Draft a missing Device Model";
-- running Check now or Try it from an agent, which belongs to "Verify the exact Installed Device";
+- running a device check or Try it from an agent, which belongs to "Verify the exact Installed Device";
 - OAuth sign-in, which belongs to "MCP OAuth onboarding";
 - any way for Kiro to approve, decline or apply a proposal, to pair a board, or to handle a pairing code, key or private address;
 - changing an existing Mate, or removing any device or Mate; and
@@ -50,7 +50,7 @@ This story excludes:
 1. THE Onboarding_Package SHALL be a folder `powers/animates-onboarding/` with a valid `plugin.json`, an `mcp.json`, one steering file and one skill, in the same form as the `kiro-epics` power.
 2. THE `mcp.json` SHALL name one MCP server, `animates`, at the Animates `/mcp` endpoint, and SHALL send the header `Authorization: Bearer ${ANIMATES_AGENT_TOKEN}`. It SHALL contain no credential.
 3. THE install page SHALL tell the Maker to create the Agent Connection in the Animates web app with the four setup permissions, to store the credential as `ANIMATES_AGENT_TOKEN` outside any committed file, and to reconnect Kiro after changing it.
-4. THE install page SHALL tell the Maker that the endpoint shown in the Animates web app is the one to use if it differs from the one in `mcp.json`.
+4. THE `mcp.json` SHALL keep `https://animates.world/mcp` as its default URL. BECAUSE `animates.world` does not yet point at the service, THE install page SHALL say plainly that this default does not answer today and SHALL tell the Maker to use the endpoint shown in the Agent access tab in Animates. THE install page SHALL drop that statement only after the address answers.
 5. WHEN `animates_access_manifest` is not listed or the call is denied, THE skill SHALL tell Kiro to stop, to say that the connection is missing, revoked or expired, and to point the Maker to the Agent access tab. It SHALL NOT tell Kiro to try other tools.
 
 ### Requirement 2: Check the Connection Before Setting Anything Up
@@ -84,7 +84,7 @@ This story excludes:
 2. AFTER a successful draft, THE skill SHALL have Kiro tell the Maker that the proposal is waiting, that it is approved in the Agent proposals panel on the World page in Animates, and that Kiro will carry on when the Maker says it is approved.
 3. THE skill SHALL NOT have Kiro approve, decline or apply a proposal, and SHALL say that Kiro cannot.
 4. WHEN the Maker says the device was approved, THE skill SHALL have Kiro call `inspect_world_setup` and confirm the device is listed before going on. WHEN it is not listed, Kiro SHALL say so and ask the Maker to check the panel. It SHALL NOT assume.
-5. WHEN a draft is refused, THE skill SHALL have Kiro tell the Maker the reason in plain words and, where the Maker's request can be corrected, submit one corrected draft that names the open proposal it replaces through `replacesReviewRequestId`.
+5. WHEN a draft is refused, THE skill SHALL have Kiro tell the Maker the reason in plain words. WHERE the problem is mechanical, such as a field over its length limit, Kiro MAY submit one corrected draft that names the open proposal it replaces through `replacesReviewRequestId`, and SHALL tell the Maker what it changed. WHERE the correction would change what the Maker asked for (a different model, alias, placement, Gateway, name or trait), Kiro SHALL ask the Maker instead and SHALL NOT submit a draft until the Maker answers.
 6. WHEN a draft is refused because the connection already has ten open proposals, THE skill SHALL have Kiro tell the Maker to decide the open ones in Animates first, and stop.
 
 ### Requirement 5: Say What to Do When the Model Is Not in the Registry
@@ -109,14 +109,14 @@ This story excludes:
 4. WHEN the Maker wants a device to stay a plain tool, THE skill SHALL have Kiro skip the Mate and say that the device is a shared tool every Mate in the World can read.
 5. AFTER the Maker says the Mate was approved, THE skill SHALL have Kiro call `inspect_world_setup` and confirm the Mate is listed in that device before going on.
 
-### Requirement 7: Point to Check Now and Stop
+### Requirement 7: Point to Verifying the Device and Stop
 
 **User Story:** As a maker, I want to know what to do after the device and Mate exist, so that I can see the device work.
 
 #### Acceptance Criteria
 
-1. WHEN the device and its Mate are listed, THE skill SHALL have Kiro tell the Maker to open the device in the World page and run Check now where the page offers it, and Try it where the device has an action. Kiro SHALL NOT name a button the page does not have.
-2. THE skill SHALL have Kiro say that Kiro cannot run those checks and that a capability is only shown as working after the check passes.
+1. WHEN the device and its Mate are listed, THE skill SHALL have Kiro tell the Maker to open the device in the World page and verify it there, using the words recorded from the owner's live run (Requirement 10.2) for what the page offers. UNTIL that run is recorded, THE skill SHALL say only that the Maker verifies the device on its page in Animates, and SHALL NOT name a button, status or action. No file SHALL claim a Check now button until the run shows one.
+2. THE skill SHALL have Kiro say that Kiro cannot run those checks and that a capability is only shown as working after a check passes.
 3. IF the device is reached through a board that is not connected yet, THEN THE skill SHALL have Kiro tell the Maker to connect the board in Animates first, and SHALL NOT have Kiro ask for a pairing code, key or address.
 4. THE skill SHALL have Kiro stop after this step and not call further tools.
 
@@ -142,6 +142,7 @@ This story excludes:
 3. THE test suite SHALL fail IF `mcp.json` holds anything other than the `animates` server, an `https` URL, and an `Authorization` header that is exactly `Bearer ${ANIMATES_AGENT_TOKEN}`.
 4. THE test suite SHALL fail IF any file in the package contains text shaped like an Animates credential (`anm1.` followed by two dot-separated parts).
 5. THE test suite SHALL fail IF the skill does not name each of the four Setup_Tools and `animates_access_manifest`.
+6. THE test suite SHALL fail IF the skill, the steering file or the README names a character or device from the Dead Reckoning cottage World (Moulder, Scullery, Deep Focus, Roomba, Tapo), because the package must work for any World.
 
 ### Requirement 10: Show That It Works on a Real Kiro
 
@@ -150,5 +151,5 @@ This story excludes:
 #### Acceptance Criteria
 
 1. THE story SHALL end with one live run by the owner, in the Kiro build recorded in `docs/agent-access/kiro-static-header-smoke.md`, in which a Maker with the package installed adds a device from the registry and its Mate to a World without reading the tool list.
-2. THE record of that run SHALL be added to the install page with the Kiro build, the result of each step, and anything Kiro did that the skill did not expect, with no credential in it.
+2. THE record of that run SHALL be added to the install page with the Kiro build, the result of each step, anything Kiro did that the skill did not expect, and exactly what the device page offers for verifying a new device (a button, an automatic status, or only Try it), in the page's own words, with no credential in it. THE install page and the skill SHALL then use those words.
 3. UNTIL that run is recorded, THE install page SHALL say the package has not yet been run in Kiro, and no document SHALL claim that it works.

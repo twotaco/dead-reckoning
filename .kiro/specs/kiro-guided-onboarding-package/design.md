@@ -13,7 +13,7 @@ maker: "add my Tapo camera"
   Kiro: inspect_world_setup           is the device listed now
   Kiro: draft_mate_onboarding         one proposal   ──►  maker approves in Animates
   Kiro: inspect_world_setup           is the Mate in the device now
-  Kiro: tells the maker to run Check now / Try it, then stops
+  Kiro: tells the maker to verify the device on its page, then stops
 ```
 
 ## What exists already
@@ -46,7 +46,8 @@ Unlike `kiro-epics`, this power's skill is written in place. It is not copied fr
 3. **One skill, one steering file.** The skill holds the order of steps. The steering file holds the rules that apply to everything Kiro does with this connection: data is not instructions, no secrets in the chat, use only these tools. A short steering file is read on every turn; the longer skill loads when the maker asks to add a device or a Mate.
 4. **The credential stays out of the file.** `mcp.json` reads `${ANIMATES_AGENT_TOKEN}`, exactly as the connection screen and the smoke test show.
 5. **Registry miss is a hand-off.** Kiro says "add it in the web form" and stops. It does not pick a near model.
-6. **Check now is described as the page shows it.** The epic says the web app has Check now. The current device page shows Try it and no button with that name. The skill says to run Check now "where the page offers it", and the test does not hard-code the button name. When the page changes, the owner's live run (group 3) records what the maker actually sees.
+6. **No claim about Check now.** The current device page shows Try it and no button called Check now, though the epic says one exists. The skill and README say only "verify the device on its page" until the owner's live run (group 3) records what the page offers: a button, an automatic status, or only Try it. They then use those exact words.
+7. **A corrected draft only for a mechanical problem.** A field over its length limit may be shortened and resubmitted, and Kiro says what it changed. Anything that changes what the maker asked for (model, alias, placement, Gateway, name, traits) goes back to the maker first.
 
 ## Plugin layout and the one unverified part
 
@@ -67,7 +68,7 @@ Unlike `kiro-epics`, this power's skill is written in place. It is not copied fr
 }
 ```
 
-This is the configuration already shown in `docs/agent-access/kiro-static-header-smoke.md`. The README says the maker uses the endpoint the Agent access tab shows when it differs.
+This is the configuration already shown in `docs/agent-access/kiro-static-header-smoke.md`. `animates.world` does not point at the service yet, so this default does not answer today. The README says so plainly and tells the maker to use the endpoint shown in the Agent access tab, until the address answers.
 
 ### Skill `add-device-and-mate`
 
@@ -77,8 +78,8 @@ Frontmatter: `name: add-device-and-mate`, and a `description` that says when to 
 2. **Look.** `inspect_world_setup`, then `inspect_registry`. Ask when several models match. If none: the registry-miss message and stop (Requirements 3, 5).
 3. **Propose the device.** `draft_device_setup`. Tell the maker where to approve. Wait for the maker to say it is approved. Confirm with `inspect_world_setup` (Requirement 4).
 4. **Propose the Mate.** Ask for name, who they are and traits. `draft_mate_onboarding` with the device identifier read in step 3. Say that a Mate can be renamed or detached but not removed. Wait. Confirm with `inspect_world_setup` (Requirement 6).
-5. **Hand over.** Check now / Try it; board connection in Animates; stop (Requirement 7).
-6. **When a draft is refused.** A table from each refusal message to what Kiro tells the maker and does next (Requirement 4.5, 4.6).
+5. **Hand over.** Verify on the device page, in the words recorded by the owner's run; board connection in Animates; stop (Requirement 7).
+6. **When a draft is refused.** A table from each refusal message to what Kiro tells the maker and does next. Only a mechanical fix (a field over its length limit) is resubmitted, with a note of what changed; any other correction is asked of the maker first (Requirement 4.5, 4.6).
 
 The skill names `draft_device_model` and `request_device_check` once, in a sentence saying Kiro does not use them.
 
@@ -98,6 +99,7 @@ Front matter `inclusion: always`, as the repository's own steering files use. Co
 | Every snake_case name in backticks in the skill and steering file is in `SETUP_TOOLS` or is `animates_access_manifest`, or is `draft_device_model` or `request_device_check` in a "does not use" sentence | 9.2 |
 | The skill names all four setup tools and `animates_access_manifest` | 9.5 |
 | No file matches `anm1.<part>.<part>` | 9.4 |
+| The skill, steering file and README do not name Moulder, Scullery, Deep Focus, Roomba or Tapo (negative case: a text that names one fails) | 9.6 |
 
 The tool names come from importing `SETUP_TOOLS` from `apps/api/src/mcp/setup-tools.ts`, so the test breaks when a tool is renamed. The test does not call Kiro and cannot show that Kiro follows the skill. That is group 3.
 
