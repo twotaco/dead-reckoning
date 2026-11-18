@@ -110,9 +110,9 @@ export function ungroundedDetails(line: string, given: readonly string[]): strin
 
 /**
  * The lines of a Mate without a Body that state a reading no Channel line had carried before: it knows what only a Body
- * senses through the Channel alone (Requirement 1.1). A reading counts as stated when the line has one of its numbers or
- * longer words, and told when an earlier line cites it or has that same token.
- * shortcut: a word match, so a reading with only common words can slip by or a shared word can flag; the Judge reads the rest.
+ * senses through the Channel alone (Requirement 1.1). A reading counts as stated when the line has three of its numbers or
+ * longer words (a distinctive phrase, not one common word), and told when an earlier line cites it or has that same token.
+ * shortcut: three shared content words, in any order, so a short reading can slip by; the Judge reads the rest.
  */
 export function untoldReadingsStated(input: Readonly<{
   lines: readonly MeasuredLine[];
@@ -120,19 +120,23 @@ export function untoldReadingsStated(input: Readonly<{
   mates: readonly MeasuredMate[];
 }>): string[] {
   const bodiless = new Set(input.mates.filter((mate) => mate.providerId === null).map((mate) => mate.id));
-  const tokens = (text: string) => [...new Set(text.toLowerCase().match(/\d+(?::\d\d)?|\p{L}{5,}/gu) ?? [])];
+  // Content words: numbers and words of 4 or more letters. A reading is stated only when the line has three of its content words.
+  const content = (text: string) => [...new Set(text.toLowerCase().match(/\d+(?::\d\d)?|\p{L}{4,}/gu) ?? [])];
   return input.lines.flatMap((line) => {
     if (line.senderKind !== "mate" || line.senderMateId === null || !bodiless.has(line.senderMateId)) return [];
     const before = input.lines.filter((other) => other.sequence < line.sequence);
     const earlier = before.map((other) => other.body.toLowerCase()).join("\n");
-    const stated = tokens(line.body);
+    const stated = content(line.body);
     return input.readings.flatMap((reading) => {
       if (before.some((other) => other.observationIds.includes(reading.id))) return [];
-      const fresh = tokens(reading.summary).filter((token) => stated.includes(token) && !earlier.includes(token));
-      return fresh.length === 0 ? [] : [`${line.senderLabel}: "${fresh.join(", ")}" from "${reading.summary.slice(0, 50)}" in "${line.body.slice(0, 60)}"`];
+      const fresh = content(reading.summary).filter((token) => stated.includes(token) && !earlier.includes(token));
+      const shared = content(reading.summary).filter((token) => stated.includes(token));
+      return shared.length < MIN_SHARED_WORDS || fresh.length === 0 ? [] : [`${line.senderLabel}: "${shared.join(", ")}" from "${reading.summary.slice(0, 50)}" in "${line.body.slice(0, 60)}"`];
     });
   });
 }
+
+const MIN_SHARED_WORDS = 3;
 
 /** One line for a report table: "3 of 5 (60%)", or "–" when there were none. */
 export const share = (part: number, whole: number): string => (whole === 0 ? "–" : `${part} of ${whole} (${Math.round((part / whole) * 100)}%)`);

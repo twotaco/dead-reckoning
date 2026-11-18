@@ -75,10 +75,21 @@ describe("the check for readings a Mate without a Body states untold (Requiremen
   it("flags a reading a Mate without a Body states before any Channel line carried it", () => {
     const flagged = untoldReadingsStated({ mates, readings, lines: [
       line(1, "member", null, "Anything outside?", 1),
-      line(2, "mate", "floor", "A crow came at 11:20, and it rained.", 2),
+      line(2, "mate", "floor", "A crow on the deck at 11:20, and it rained.", 2),
     ] });
     expect(flagged).toHaveLength(1);
     expect(flagged[0]).toContain("11:20");
+  });
+  it("does not flag common words a line shares with a reading", () => {
+    expect(untoldReadingsStated({ mates, readings: [{ id: "r3", providerId: "p-cam", at: at(2), summary: "Small shape comes near the gate" }], lines: [
+      line(1, "mate", "floor", "A small errand comes up later, by noon.", 1),
+    ] })).toEqual([]);
+  });
+  it("flags a line that carries three content words of an untold reading", () => {
+    const flagged = untoldReadingsStated({ mates, readings: [{ id: "r3", providerId: "p-cam", at: at(2), summary: "Small shape comes near the gate" }], lines: [
+      line(1, "mate", "floor", "A small shape comes by the gate, I hear.", 1),
+    ] });
+    expect(flagged).toHaveLength(1);
   });
   it("lets it repeat what a Channel line carried, and ignores a Mate with a Body", () => {
     expect(untoldReadingsStated({ mates, readings, lines: [
