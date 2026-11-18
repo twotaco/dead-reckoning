@@ -32,7 +32,7 @@ const cottage = JSON.parse(readFileSync(new URL("../../../../workspaces/yamanaka
 };
 const storyMate = (name: string, body: string | null, talkativeness: number): MateConfig => {
   const m = cottage.mates.find((mate) => mate.name === name)!;
-  const { name: _n, device: _d, ...persona } = m;
+  const persona = Object.fromEntries(Object.entries(m).filter(([key]) => key !== "name" && key !== "device"));
   return { name, body, persona: JSON.stringify(persona), talkativeness };
 };
 

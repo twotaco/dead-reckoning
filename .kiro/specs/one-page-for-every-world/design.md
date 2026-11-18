@@ -15,7 +15,7 @@ The database gains one column, `app.environment.slug`, one migration, and a chan
 5. **Fixed once made.** A trigger rejects any update of `slug`. Renaming a World changes its name and nothing else. Old slugs are never kept, because they never change.
 6. **Where the slug is made.** In the database, in one function, `app.make_world_slug(name)`, and a `BEFORE INSERT` trigger on `app.environment` that fills `slug` when it is empty. Every insert path then works with no change: the cottage seed, `workspace:apply`, `create_owned_world`, and the existing tests that insert Worlds directly. The column is `NOT NULL` after the backfill.
 7. **Old addresses redirect in the browser.** `/my-worlds/<id>`, `/worlds/<id>`, `/world` and `/dead-reckoning` all end at `/worlds/<slug>`. The browser keeps the hash, and the redirect replaces the history entry. The server already returns the web app for any non-API path (`web-fallback.ts`), so no server redirect is needed. A slug cannot be shaped like a UUID, so the page can tell an id from a slug by its shape.
-8. **The older Mission Control page is unrouted, not deleted.** `App.tsx` and `/api/mission-control` stay in the code. Deleting them is a separate, safe change once the owner agrees nothing else uses them. The page's observation form and continuity panels disappear from the web app; the continuity story in the Mates and the Channel epic brings continuity back on the World page.
+8. **The older Mission Control page is unrouted, and the owner decided (2026-11-18) that it is deleted in a follow-up story.** `App.tsx`, `App.test.tsx` and `/api/mission-control` stay in the code until that story; `/api/observations` stays for good. This story does not delete them. The page's observation form and continuity panels disappear from the web app; the continuity story in the Mates and the Channel epic brings continuity back on the World page.
 9. **The slug is not a secret and not an authority.** The public World is open to anyone already. Membership and row-level security decide access exactly as before.
 10. **Slug rules.** 2 to 40 characters, lowercase a to z, digits, single hyphens between them. This follows the existing device `slug` CHECK (`^[a-z0-9-]+$`, migration `1762100000005`) and is stricter: no leading, trailing or doubled hyphen, a length limit, no UUID shape, and a reserved list. The reserved list is `new`, `edit`, `create`, `settings`, `admin`, `api`, `registry`, `sign-in`, `my-worlds`, `world`, `worlds`. `dead-reckoning` is allowed. Names with no letters or digits a to z (for example a Japanese name) start from `world`, which is reserved, so they get `world-2`, `world-3` and so on, and a maker who wants a better address types one.
 
@@ -35,7 +35,7 @@ The database gains one column, `app.environment.slug`, one migration, and a chan
 
 ### Migration `1762100000049_world_slug.sql`
 
-Number 049: main's next free number is 046, but the open Channel pull request holds 046 to 048. One new migration, no edit to an existing one, with a `-- Down Migration` section. `packages/postgres/MIGRATIONS.md` gains its entry in the same commit.
+Number 049: numbers 046 to 048 are unused. One new migration, no edit to an existing one, with a `-- Down Migration` section. `packages/postgres/MIGRATIONS.md` gains its entry in the same commit.
 
 - `app.reserved_world_slug(text)`: immutable, returns true for the Reserved_Words.
 - `app.make_world_slug(world_name text)`: lowercases the name, turns each run of characters outside a to z and 0 to 9 into one hyphen, trims hyphens, cuts to 36 characters, uses `world` (itself reserved, so the result is `world-2` or later) when nothing is left, and then returns the first free candidate from the base, `base-2`, `base-3`, and so on, skipping reserved words. It reads `app.environment` as its owner so it sees every World. It is `SECURITY DEFINER` with a fixed `search_path`, and no role other than the table owner and the trigger can run it.
@@ -103,5 +103,5 @@ No generated test sweeps. Each group names the tests that prove it.
 
 None block the build.
 
-- Decided Point 8 (leave the older Mission Control code in place) is a recommendation the owner can overrule at review.
+- Decided Point 8 is settled: the owner decided on 2026-11-18 to delete the older Mission Control page and `/api/mission-control` in a follow-up story, and to keep `/api/observations`.
 - The cottage World's slug comes from its stored name by the backfill. If its name is not "Dead Reckoning", its slug will not be `dead-reckoning`; the owner checks it in the last group, before deploy. Because a slug can never be changed, a wrong one means a new migration. The check is cheap, so do it first.
