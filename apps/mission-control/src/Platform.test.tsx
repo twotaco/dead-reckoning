@@ -1,14 +1,16 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { ActionStatus, ConnectedNote, ConnectLine, DeviceForm, enterSends, modeLine, SkinDesigner, SpeakBox, sshLine, WorldSetup, type MemberWorldView } from "./MakerPages.js";
-import { Channel, Platform, routeFor, type ChannelEntry, type WorldView } from "./Platform.js";
+import { ActionStatus, ConnectedNote, ConnectLine, DeviceForm, enterSends, modeLine, SkinDesigner, SpeakBox, sshLine, suggestSlug, WorldSetup, type MemberWorldView } from "./MakerPages.js";
+import { canonicalPath, Channel, Platform, routeFor, type ChannelEntry, type WorldView } from "./Platform.js";
 
 const world: WorldView = {
+  worldId: "6f1c2a4e-9b7d-4c3a-8e21-5d0f3b9a7c11",
+  worldSlug: "test-cottage",
   theme: null,
   platform: { name: "Animates", tagline: "Bring your devices to life together." },
   worlds: [
-    { id: "dead-reckoning", name: "Dead Reckoning", status: "live", featured: true, route: "/dead-reckoning", summary: "Forgotten machines wake up." },
+    { id: "dead-reckoning", name: "Dead Reckoning", status: "live", featured: true, route: "/world", summary: "Forgotten machines wake up." },
     { id: "cottage-guardian", name: "Cottage Guardian", status: "planned", featured: false, route: null, summary: "A practical assessment." },
   ],
   smallWorld: {
@@ -70,8 +72,48 @@ const world: WorldView = {
 describe("routeFor", () => {
   it("maps known paths and sends unknown ones home", () => {
     expect(routeFor("/world/")).toBe("/world");
-    expect(routeFor("/dead-reckoning")).toBe("/dead-reckoning");
+    expect(routeFor("/dead-reckoning")).toBe("/world");
     expect(routeFor("/nope")).toBe("/");
+  });
+
+  it("sends every older World address to /worlds/<address>", () => {
+    expect(routeFor("/my-worlds/6F1C2A4E-9B7D-4C3A-8E21-5D0F3B9A7C11")).toBe("/worlds/6f1c2a4e-9b7d-4c3a-8e21-5d0f3b9a7c11");
+    expect(routeFor("/worlds/6f1c2a4e-9b7d-4c3a-8e21-5d0f3b9a7c11/")).toBe("/worlds/6f1c2a4e-9b7d-4c3a-8e21-5d0f3b9a7c11");
+    expect(routeFor("/worlds/Dead-Reckoning")).toBe("/worlds/dead-reckoning");
+    expect(routeFor("/worlds/dead-reckoning")).toBe("/worlds/dead-reckoning");
+    expect(routeFor("/my-worlds")).toBe("/my-worlds");
+    expect(routeFor("/worlds/x")).toBe("/");
+    expect(routeFor("/worlds/has space")).toBe("/");
+    expect(routeFor("/worlds/dead-reckoning/extra")).toBe("/");
+  });
+});
+
+describe("canonicalPath", () => {
+  const mine = [{ id: "6f1c2a4e-9b7d-4c3a-8e21-5d0f3b9a7c11", slug: "garage" }];
+  const open = { id: "11111111-2222-4333-8444-555555555555", slug: "dead-reckoning" };
+
+  it("gives the slug address for an id the viewer has found, and nothing for any other", () => {
+    expect(canonicalPath("/worlds/6f1c2a4e-9b7d-4c3a-8e21-5d0f3b9a7c11", mine)).toBe("/worlds/garage");
+    expect(canonicalPath("/worlds/11111111-2222-4333-8444-555555555555", mine, open)).toBe("/worlds/dead-reckoning");
+    expect(canonicalPath("/worlds/aaaaaaaa-2222-4333-8444-555555555555", mine, open)).toBeNull();
+    expect(canonicalPath("/worlds/garage", mine, open)).toBeNull();
+  });
+
+  it("sends /world to the public World's slug once it is known", () => {
+    expect(canonicalPath("/world", [])).toBeNull();
+    expect(canonicalPath("/world", mine, open)).toBe("/worlds/dead-reckoning");
+    expect(canonicalPath("/", mine, open)).toBeNull();
+  });
+});
+
+describe("suggestSlug", () => {
+  it("follows the database rule for the same names", () => {
+    expect(suggestSlug("Garage workshop")).toBe("garage-workshop");
+    expect(suggestSlug("  Dead   Reckoning!! ")).toBe("dead-reckoning");
+    expect(suggestSlug("山中湖")).toBe("world-2");
+    expect(suggestSlug("A")).toBe("world-2");
+    expect(suggestSlug("New")).toBe("new-2");
+    expect(suggestSlug("x".repeat(60))).toHaveLength(36);
   });
 });
 
@@ -80,7 +122,7 @@ describe("Platform", () => {
     const html = renderToStaticMarkup(<Platform initialRoute="/" initialWorld={world} />);
     expect(html).toContain("Give your devices a personality and see what they get up to.");
     expect(html).toContain("Featured world");
-    expect(html).toContain('href="/dead-reckoning"');
+    expect(html).toContain('href="/world"');
     expect(html).toContain("0/2");
   });
 

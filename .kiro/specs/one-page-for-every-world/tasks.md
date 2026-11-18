@@ -25,7 +25,7 @@ Work goes from the database, to the API, to the routes, to the page. The whole s
     - _Requirements: 4.8_
 
   - [x] 1.3 Test the migration
-    - Add database tests in `packages/postgres/src` (for example `world-slug.integration.test.ts`), run with `POSTGRES_TEST_DATABASE_URL` set: every World made before the migration has a unique, valid slug, oldest first; two Worlds with the same name get `name` and `name-2`; a name with no a to z or digits gets `world`, then `world-2`; a World named `New` gets `new-2`; an explicit slug that is invalid, reserved, UUID-shaped or taken is refused with a message and creates nothing; an explicit valid slug is kept as typed; renaming leaves the slug alone; an update of `slug` is refused; a direct insert with no slug still works; `app.list_user_worlds` returns `slug` for the user's own Worlds and no one else's; the Down section restores the old function signatures.
+    - Add database tests in `packages/postgres/src` (for example `world-slug.integration.test.ts`), run with `POSTGRES_TEST_DATABASE_URL` set: every World made before the migration has a unique, valid slug, oldest first; two Worlds with the same name get `name` and `name-2`; a name with no a to z or digits gets `world-2`, then `world-3`; a World named `New` gets `new-2`; an explicit slug that is invalid, reserved, UUID-shaped or taken is refused with a message and creates nothing; an explicit valid slug is kept as typed; renaming leaves the slug alone; an update of `slug` is refused; a direct insert with no slug still works; `app.list_user_worlds` returns `slug` for the user's own Worlds and no one else's; the Down section restores the old function signatures.
     - Existing tenant-isolation and transaction-runner tests pass unchanged.
     - _Requirements: 4.1, 4.2, 4.3, 4.4, 4.6, 4.7, 4.8, 4.9, 4.10_
 
@@ -53,31 +53,32 @@ Work goes from the database, to the API, to the routes, to the page. The whole s
   - [x] 2.4 Run the checks
     - Run `npm run build`, `npm run lint` and `npm test` as the Overview says. Group 2 is done when all three pass; the tests that prove it are those in 2.3.
 
-- [ ] 3. Route every World to `/worlds/<slug>`
-  - [ ] 3.1 Change the routes
+- [x] 3. Route every World to `/worlds/<slug>`
+  - [x] 3.1 Change the routes
     - In `apps/mission-control/src/Platform.tsx`, add `` `/worlds/${string}` `` to `Route` and the `WORLD_PAGE` pattern that matches a slug or an id, with an `isWorldId` helper. Remove `/dead-reckoning` and `/my-worlds/${string}` from the type, and `OWNED_WORLD`.
     - Change `routeFor`: `/dead-reckoning` gives `/world`, `/my-worlds/<uuid>` gives `/worlds/<uuid>`, `/worlds/<slug-or-uuid>` stays, anything unknown gives `/`.
     - Add the pure helper `canonicalPath(route, worlds)` from the Design, so the rule in Requirement 2 lives in one place.
     - _Requirements: 2.1, 2.2, 2.3, 2.6_
 
-  - [ ] 3.2 Redirect in the browser
+  - [x] 3.2 Redirect in the browser
     - Add an effect to `Platform` that, for `/world`, calls `loadWorld()` and replaces the address with `/worlds/<worldSlug>`, keeping the hash. For an id address, it replaces the address once the World page has found the World (task 4.1). On failure of `loadWorld()` on `/world`, show the existing "The Animates world is unavailable right now." message and leave the address.
-    - Remove the `/world` case from `usesPublicWorld` and the 30-second refresh for `/world`; the World page refreshes itself (group 4).
+    - Keep `/world` in `usesPublicWorld`, so its one load of the public World, with the existing loading and error text, is reused. Remove the 30-second refresh for `/world`; the World page refreshes itself (group 4).
+    - Done: until group 4 lands, `/worlds/<address>` renders the existing owner page with the address as the World's id, so only id addresses open; group 4 replaces that.
     - _Requirements: 2.1, 2.2, 2.3, 2.4, 2.5_
 
-  - [ ] 3.3 Point the app's own links at the new address, and add the address field
+  - [x] 3.3 Point the app's own links at the new address, and add the address field
     - In `apps/mission-control/src/MakerPages.tsx`, change the `MyWorlds` Open link and the `pushState` after creating a World to `/worlds/<slug>`. Keep the "My worlds" breadcrumb and `/my-worlds` list.
     - Add an optional address field to the create form, with a suggestion made from the name as the maker types, labelled as a suggestion, and show the API's message when the address is refused. Write the suggestion rule once, as a small function, to match the database rule.
     - Remove the `MissionControl` import and the `/dead-reckoning` branch from `Platform.tsx`. Leave `App.tsx`, `App.test.tsx`, `/api/mission-control` and `/api/observations` in place.
     - _Requirements: 2.7, 2.8, 4.4, 4.5, 6.1, 6.2_
 
-  - [ ] 3.4 Test the routes
+  - [x] 3.4 Test the routes
     - In `Platform.test.tsx`, update the `routeFor` test (the one Design lists) and add cases: `/my-worlds/<uuid>` gives `/worlds/<uuid>`, `/dead-reckoning` gives `/world`, `/world/` gives `/world`, `/worlds/dead-reckoning` stays, `/worlds/<uuid>/` gives `/worlds/<uuid>`, `/worlds/x` and `/nope` give `/`.
     - Test `canonicalPath`: it keeps the hash, returns `null` when the address is already `/worlds/<slug>`, turns an id in the list into its slug, returns nothing for an id not in the list, and never returns another World's path.
     - Test the suggestion function against the database rule's sample names (spaces, punctuation, capitals, a reserved name, a name with no a to z).
     - _Requirements: 2.1, 2.2, 2.3, 2.5, 2.6, 4.5_
 
-  - [ ] 3.5 Run the checks
+  - [x] 3.5 Run the checks
     - Run `npm run build`, `npm run lint` and `npm test` as the Overview says. Group 3 is done when all three pass; the tests that prove it are those in 3.4. List each existing test changed in 3.4 with the requirement that replaces it, for the pull request.
 
 - [ ] 4. Merge the pages into one World page

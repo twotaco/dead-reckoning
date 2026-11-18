@@ -18,6 +18,7 @@ import { DeviceSafety } from "./BoundedMovement.js";
 
 export type MemberWorld = Readonly<{
   environmentId: string;
+  slug: string;
   name: string;
   description: string | null;
   role: "administrator" | "operator" | "observer";
@@ -104,11 +105,24 @@ export function SignIn({ session, navigate }: Readonly<{ session: SessionState; 
   );
 }
 
+const RESERVED_SLUGS = ["new", "edit", "create", "settings", "admin", "api", "registry", "sign-in", "my-worlds", "world", "worlds"];
+
+/**
+ * The address a name would get, as a hint. The database makes the real one by the same rule
+ * (migration 1762100000049) and adds a number when it is taken, which only it can know.
+ */
+export function suggestSlug(name: string): string {
+  const cut = name.toLowerCase().replace(/[^a-z0-9]+/gu, "-").replace(/^-+|-+$/gu, "").slice(0, 36).replace(/^-+|-+$/gu, "");
+  const base = cut.length < 2 ? "world" : cut;
+  return RESERVED_SLUGS.includes(base) ? `${base}-2` : base;
+}
+
 export function MyWorlds({ session, navigate }: Readonly<{ session: SessionState; navigate: Navigate }>) {
   const [worlds, setWorlds] = useState<readonly MemberWorld[]>();
   const [error, setError] = useState<string>();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [address, setAddress] = useState("");
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
@@ -130,8 +144,12 @@ export function MyWorlds({ session, navigate }: Readonly<{ session: SessionState
     setError(undefined);
     try {
       const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-      const world = await apiRequest<MemberWorld>("/api/worlds", { method: "POST", body: { name, description, timeZone } });
-      window.history.pushState({}, "", `/my-worlds/${world.environmentId}`);
+      const typed = address.trim().toLowerCase();
+      const world = await apiRequest<MemberWorld>("/api/worlds", {
+        method: "POST",
+        body: { name, description, timeZone, ...(typed === "" ? {} : { slug: typed }) },
+      });
+      window.history.pushState({}, "", `/worlds/${world.slug}`);
       window.dispatchEvent(new PopStateEvent("popstate"));
     } catch (failure) {
       setError(messageOf(failure));
@@ -156,8 +174,8 @@ export function MyWorlds({ session, navigate }: Readonly<{ session: SessionState
                 <p className="card-kicker">{ROLE_LABELS[world.role]}</p>
                 <h3>{world.name}</h3>
                 <p>{world.description ?? ""}</p>
-                <a className="button-link" href={`/my-worlds/${world.environmentId}`}
-                  onClick={navigate(`/my-worlds/${world.environmentId}`)}>Open</a>
+                <a className="button-link" href={`/worlds/${world.slug}`}
+                  onClick={navigate(`/worlds/${world.slug}`)}>Open</a>
               </article>
             ))}
           </div>
@@ -169,6 +187,13 @@ export function MyWorlds({ session, navigate }: Readonly<{ session: SessionState
           <label htmlFor="world-name">Name</label>
           <input id="world-name" required maxLength={80} value={name} placeholder="Garage workshop"
             onChange={(event) => setName(event.target.value)} />
+          <label htmlFor="world-address">Address</label>
+          <input id="world-address" maxLength={40} value={address} placeholder={suggestSlug(name)} autoCapitalize="none"
+            onChange={(event) => setAddress(event.target.value)} />
+          <p className="lede-small">
+            Your world will be at <code>/worlds/{address.trim() === "" ? suggestSlug(name) : address.trim().toLowerCase()}</code>.
+            {address.trim() === "" ? " That is a suggestion; a number follows if it is taken." : ""} It can't be changed later.
+          </p>
           <label htmlFor="world-description">What's there</label>
           <textarea id="world-description" maxLength={500} value={description}
             placeholder="A garage with a 3D printer, a webcam over the bench, and a cat who visits."
