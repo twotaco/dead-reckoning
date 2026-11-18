@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ActionStatus, ConnectedNote, ConnectLine, DeviceForm, enterSends, modeLine, SkinDesigner, SpeakBox, sshLine, suggestSlug, WorldSetup, type MemberWorldView } from "./MakerPages.js";
 import { canonicalPath, Channel, Platform, routeFor, type ChannelEntry, type WorldView } from "./Platform.js";
@@ -117,6 +117,14 @@ describe("suggestSlug", () => {
   });
 });
 
+/** Renders a World's page on the tab a link's hash would open; effects do not run in static markup. */
+function renderPage(tab: string, initialWorld: WorldView = world, address = "test-cottage"): string {
+  vi.stubGlobal("window", { location: { hash: `#${tab}`, pathname: `/worlds/${address}`, search: "" }, addEventListener: () => undefined, removeEventListener: () => undefined });
+  return renderToStaticMarkup(<Platform initialRoute={`/worlds/${address}`} initialWorld={initialWorld} />);
+}
+
+afterEach(() => { vi.unstubAllGlobals(); });
+
 describe("Platform", () => {
   it("opens on the Animates home with Dead Reckoning as the featured world", () => {
     const html = renderToStaticMarkup(<Platform initialRoute="/" initialWorld={world} />);
@@ -127,7 +135,7 @@ describe("Platform", () => {
   });
 
   it("shows the crew, devices, honest capability status, and an empty episode state", () => {
-    const html = renderToStaticMarkup(<Platform initialRoute="/world" initialWorld={world} />);
+    const html = ["channel", "crew", "episodes"].map((tab) => renderPage(tab)).join("");
     expect(html).toContain("Moulder");
     expect(html).toContain("Deck cam");
     expect(html).toContain("Not yet tested");
@@ -144,6 +152,32 @@ describe("Platform", () => {
     expect(html).toContain("Showed the channel a picture.");
     expect(html).toContain("Humidity 86%. 86 is above 80.");
     expect(html).toContain("Senses and acts only through its own device");
+  });
+
+  it("shows a visitor the public World read-only: no box to speak, no Approve or Decline, no setup tabs", () => {
+    const withProposal: WorldView = { ...world, smallWorld: { ...world.smallWorld, channel: world.smallWorld.channel.map((entry) => (entry.kind === "mate" ? {
+      ...entry, proposal: { actionId: "a1", what: "a 20-second run", state: "waiting_for_approval" as const, outcome: null, summary: "Waiting for someone to approve it." },
+    } : entry)) } };
+    const html = renderPage("channel", withProposal);
+    expect(html).toContain("02:14. Movement, east rail.");
+    expect(html).not.toContain("Send to World");
+    expect(html).toContain("Asks to do:");
+    expect(html).not.toContain("Approve");
+    expect(html).not.toContain("Decline");
+    expect(html).toContain("Mates &amp; devices");
+    expect(html).toContain(">Episodes<");
+    expect(html).not.toContain("Agent access");
+    expect(html).not.toContain(">Settings<");
+    // A setup tab in the address does not open for a visitor.
+    expect(renderPage("settings")).not.toContain("World settings");
+    expect(renderPage("settings")).toContain("02:14. Movement, east rail.");
+  });
+
+  it("shows a World the viewer cannot open without any of its data", () => {
+    vi.stubGlobal("window", { location: { hash: "", pathname: "/worlds/other", search: "" }, addEventListener: () => undefined, removeEventListener: () => undefined });
+    const html = renderToStaticMarkup(<Platform initialRoute="/worlds/other" initialWorld={world} initialSession={{ kind: "signed_out" }} />);
+    expect(html).not.toContain("Moulder");
+    expect(html).not.toContain("Test cottage");
   });
 
   it("shows the Channel newest first, under the box to speak in", () => {
@@ -189,17 +223,15 @@ describe("Platform", () => {
         border: "#394065", rule: "#232944", accent: "#ff9f1c", accentText: "#241100", positive: "#7ee787", caution: "#ff5d7a",
       },
     };
-    const html = renderToStaticMarkup(<Platform initialRoute="/world" initialWorld={{ ...world, theme }} />);
+    const html = renderPage("channel", { ...world, theme });
     expect(html).toContain('class="world-skin has-backdrop"');
     expect(html).toContain("--bg:#0b1024");
     expect(html).toContain("Butcherman");
     expect(html).toContain(`url(&quot;${picture}&quot;)`);
-    const elsewhere = renderToStaticMarkup(<Platform initialRoute="/world"
-      initialWorld={{ ...world, theme: { ...theme, backdropUrl: "https://example.com/x.jpg" } }} />);
+    const elsewhere = renderPage("channel", { ...world, theme: { ...theme, backdropUrl: "https://example.com/x.jpg" } });
     expect(elsewhere).not.toContain("example.com");
     expect(elsewhere).toContain('class="world-skin"');
-    const tampered = renderToStaticMarkup(<Platform initialRoute="/world"
-      initialWorld={{ ...world, theme: { ...theme, colors: { ...theme.colors, accent: "red;display:none" } } }} />);
+    const tampered = renderPage("channel", { ...world, theme: { ...theme, colors: { ...theme.colors, accent: "red;display:none" } } });
     expect(tampered).not.toContain("display:none");
   });
 

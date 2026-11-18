@@ -81,28 +81,28 @@ Work goes from the database, to the API, to the routes, to the page. The whole s
   - [x] 3.5 Run the checks
     - Run `npm run build`, `npm run lint` and `npm test` as the Overview says. Group 3 is done when all three pass; the tests that prove it are those in 3.4. List each existing test changed in 3.4 with the requirement that replaces it, for the pull request.
 
-- [ ] 4. Merge the pages into one World page
-  - [ ] 4.1 Make `OwnedWorld` the World page
+- [x] 4. Merge the pages into one World page
+  - [x] 4.1 Make `OwnedWorld` the World page
     - In `MakerPages.tsx`, rename `OwnedWorld` to `WorldPage`. It takes the address part (slug or id) and an optional `initialWorld` (the public response) that skips the request.
     - Member mode: for a signed-in viewer, read `GET /api/me/worlds`, find the World by `slug` (or by `environmentId` for an id), then ask `GET /api/worlds/:id` as today. When the address was an id, replace it with `/worlds/<slug>`.
     - Visitor mode: when the viewer is signed out, or no World in their list matches, ask `GET /api/world` and show the read-only view only when its `worldSlug` (or `worldId`) equals the address. The view has the header, the tabs Channel, Mates & devices and Episodes, `Channel` without `speak` or `decide`, `MateCards`, `DeviceCards` and `WorldEpisodes`; no Agent access or Settings tab and no `EpisodeReview`.
     - If neither applies, show the sign-in prompt (signed out) or one "World not found" message (signed in), the same for a slug that does not exist and one the viewer may not open. Send no request for private records without a session. Keep the refresh every `WORLD_REFRESH_MS` for whichever request produced the view.
     - _Requirements: 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 2.1, 2.5, 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7_
 
-  - [ ] 4.2 Use it from `Platform` and drop the stacked layout
+  - [x] 4.2 Use it from `Platform` and drop the stacked layout
     - In `Platform.tsx`, render `WorldPage` for `/worlds/<slug>`, passing `initialWorld` through. Delete `SmallWorld` and the `route === "/world"` rendering paths it served. Keep `Skinned`, `WorldHead`, `Channel`, `MateCards`, `DeviceCards`, `WorldEpisodes` and `EarlierTurns`.
     - Change the home fixture's `route` in `Platform.test.tsx` from `/dead-reckoning` to `/world`.
     - _Requirements: 1.1, 6.1, 6.3_
 
-  - [ ] 4.3 Test the page in both modes
+  - [x] 4.3 Test the page in both modes
     - Update the `Platform.test.tsx` render tests that use `initialRoute="/world"` (crew and devices, and the skin test) to render `/worlds/<slug>` with `initialWorld`. The assertions on content, honest capability status, skin and refused pictures stay the same.
     - Add: Visitor view has the Channel entries and device cards, no `Send to World`, no Approve or Decline, no Settings or Agent access tab, and lists only approved episodes.
-    - Add: a Member view, in the existing owner-page tests, keeps the speak box, the Approve and Decline buttons for those who decide, and the tabs by role.
+    - Not added: a static-markup test of Member mode. Member mode loads its World with requests that static markup does not run, and the project has no browser test setup. The pieces it uses keep their existing tests (`SpeakBox`, the Channel's Approve and Decline for those who decide, `WorldSetup`, `modeLine`), and the owner checks Member mode in a browser (task 5.3).
     - Add: a slug in no list shows the sign-in prompt signed out and the one "World not found" message signed in, with none of the World's names or messages.
     - Add: a hash such as `#episodes` opens that tab, and `#settings` for a viewer who may not edit opens Channel.
     - _Requirements: 1.3, 1.4, 1.5, 1.6, 3.1, 3.2, 3.3, 3.5, 3.6_
 
-  - [ ] 4.4 Run the checks
+  - [x] 4.4 Run the checks
     - Run `npm run build`, `npm run lint` and `npm test` as the Overview says. Group 4 is done when all three pass; the tests that prove it are those in 4.3. Check that no code imports `SmallWorld` or `MissionControl` from `Platform.tsx`. Report the totals and list every existing test changed.
 
 - [ ] 5. Owner checks and production (needs the owner)

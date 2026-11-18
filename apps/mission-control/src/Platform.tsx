@@ -1,7 +1,7 @@
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 
 import { PublicEpisodes, type PublicEpisode } from "./Episodes.js";
-import { MyWorlds, OwnedWorld, ProposeModel, SignIn } from "./MakerPages.js";
+import { MyWorlds, ProposeModel, SignIn, WorldPage } from "./MakerPages.js";
 import { signOut, useSession, type SessionState } from "./session.js";
 import { skinStyle, useBackdrop, useSkinFonts, useStill, type WorldTheme } from "./skin.js";
 
@@ -307,20 +307,17 @@ export function Platform({
         </div>
       </nav>
       {worldAddress(route) !== null ? (
-        <OwnedWorld session={session} navigate={navigate} environmentId={worldAddress(route) ?? ""} />
+        <WorldPage session={session} navigate={navigate} address={worldAddress(route) ?? ""} initialWorld={initialWorld} />
       ) : !usesPublicWorld(route) ? (
         <main className="platform">
           {route === "/sign-in" && <SignIn session={session} navigate={navigate} />}
           {route === "/my-worlds" && <MyWorlds session={session} navigate={navigate} />}
         </main>
-      ) : route === "/world" && state.kind === "loaded" ? (
-        <Skinned theme={state.world.theme}><SmallWorld world={state.world} /></Skinned>
       ) : (
         <main className="platform">
-          {state.kind === "loading" && <p className="empty-state">Loading the world…</p>}
+          {(state.kind === "loading" || (state.kind === "loaded" && route === "/world")) && <p className="empty-state">Loading the world…</p>}
           {state.kind === "error" && <p className="empty-state" role="alert">{state.message}</p>}
           {state.kind === "loaded" && route === "/" && <Home world={state.world} navigate={navigate} />}
-          {state.kind === "loaded" && route === "/world" && <SmallWorld world={state.world} />}
           {state.kind === "loaded" && route === "/registry" && (
             <Registry world={state.world} session={session} navigate={navigate} onChanged={() => setState({ kind: "loading" })} />
           )}
@@ -525,39 +522,6 @@ export function Channel({ entries, speak, decide }: Readonly<{ entries: readonly
           ))}
         </ol>
       )}
-    </>
-  );
-}
-
-export function SmallWorld({ world, episodes, speak, decide }: Readonly<{
-  world: WorldView;
-  episodes?: ReactNode;
-  speak?: ReactNode;
-  decide?: DecideAction | undefined;
-}>) {
-  return (
-    <>
-      <WorldHead world={world} />
-      <section aria-labelledby="channel-title">
-        <div className="section-heading"><p className="section-number">01</p><h2 id="channel-title">Channel</h2></div>
-        <Channel entries={world.smallWorld.channel} speak={speak} decide={decide} />
-      </section>
-      <section aria-labelledby="timeline-title">
-        <div className="section-heading"><p className="section-number">·</p><h2 id="timeline-title">Earlier turns</h2></div>
-        <EarlierTurns world={world} />
-      </section>
-      <section aria-labelledby="mates-title">
-        <div className="section-heading"><p className="section-number">02</p><h2 id="mates-title">Mates</h2></div>
-        <MateCards world={world} />
-      </section>
-      <section aria-labelledby="devices-title">
-        <div className="section-heading"><p className="section-number">03</p><h2 id="devices-title">Devices and capabilities</h2></div>
-        <DeviceCards world={world} />
-      </section>
-      <section aria-labelledby="episodes-title">
-        <div className="section-heading"><p className="section-number">04</p><h2 id="episodes-title">Episodes</h2></div>
-        {episodes ?? <WorldEpisodes world={world} />}
-      </section>
     </>
   );
 }
