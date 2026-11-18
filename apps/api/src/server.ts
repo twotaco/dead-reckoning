@@ -203,6 +203,9 @@ const boardService = pool && runner
     } : undefined)
   : undefined;
 
+const alsoAcceptedOrigins = (process.env.ANIMATES_ALSO_ACCEPTED_ORIGINS ?? "")
+  .split(",").map((origin) => origin.trim()).filter((origin) => origin !== "");
+
 const api = createApi({
   missionControl,
   ...(pool ? { databaseCheck: async () => { await pool.query("SELECT 1"); } } : {}),
@@ -212,6 +215,8 @@ const api = createApi({
       ...(agentServices?.reads ? { reads: agentServices.reads } : {}),
       ...(agentServices?.setup ? { setup: agentServices.setup } : {}),
       publicOrigin: process.env.ANIMATES_PUBLIC_ORIGIN,
+      // Other addresses the service answers on (comma separated), so an old connection keeps working.
+      ...(alsoAcceptedOrigins.length > 0 ? { alsoAcceptedOrigins } : {}),
       // Only behind the load balancer that sets X-Forwarded-Proto.
       trustForwardedProto: process.env.ANIMATES_TRUST_FORWARDED_PROTO === "1",
     },
