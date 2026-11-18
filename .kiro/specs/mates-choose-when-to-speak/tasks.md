@@ -72,7 +72,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - A Talkativeness below 0.5 or above 1.5 is refused; an alarm that is not a positive whole number is refused; a member who cannot edit the setup is refused; a new Mate has 1.0; a Mate with no value reads as 1.0.
     - _Requirements: 2.6, 7.1_
 
-- [ ] 3. Deliver Perceptions and let each Mate choose
+- [x] 3. Deliver Perceptions and let each Mate choose
   - [x] 3.1 Add the `perceive` kind of pending work
     - Add `perceive` to `PendingWorkKind` in `packages/postgres/src/pending-work.ts` and to the kind check on `app.pending_work`, in a new migration with the next free number. The Down Migration restores the check as it was.
     - A `perceive` job carries one Perception (its kind, its id), the ids of the Mates who receive it, the Moment's id, and the number of Mate lines the Moment holds so far.
@@ -121,7 +121,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - Update the existing cases in `apps/api/src/channel-work.test.ts` and `apps/api/src/channel-memory.test.ts` that expect a reading to start a turn or the Director to pick the next speaker. List each in the PR with the requirement (3.11 or 3.12 of the frozen spec, replaced by Requirements 1 and 2 here).
     - _Requirements: 1.1-1.6, 2.1-2.5, 6.1-6.3_
 
-- [ ] 4. Checkpoint: build, lint, and test
+- [x] 4. Checkpoint: build, lint, and test
   - Run `npm run build`, `npm run lint` and `npm test` with `POSTGRES_TEST_DATABASE_URL` set, and report the counts, including whether the database tests ran. Do not deploy.
 
 - [ ] 5. Let the Mate who knows answer
