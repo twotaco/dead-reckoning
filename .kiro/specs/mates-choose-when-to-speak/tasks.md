@@ -90,7 +90,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
   - [ ] 3.4 Add the `perceive` handler
     - Load the scene once, as `mate_turn` does today (`loadScene`, `innerLife`, `recall`, `crewMember`). Ask every receiving Mate for its Thought in parallel, each call through `metered`, and save each Thought with `recordThought`. A Mate is never told its own Talkativeness: only the platform scales the Urge.
     - Scale each Urge by the Mate's Talkativeness. If the highest scaled Urge reaches 0.6, call `speak` for that Mate only and post its line as `mate_turn` does today (the message, `insertTurnInputRecord`, the proposal handling, the refused-proposal message). Move that part of `mate_turn` into a function both use, so the rules for physical proposals are untouched.
-    - A Mate's line is the next Perception: deliver it through `deliver` in the same transaction as the post, in the same Moment. The Mates who did not speak think again about it, and no one speaks twice from one Perception.
+    - The speaker's Thought is marked with `markThoughtSpoke` in the same transaction as posting the line, so a Thought is spoken exactly when its line exists. A retry that finds the Thought already marked spoke skips that Mate and posts nothing. A Mate's line is the next Perception: deliver it through `deliver` in the same transaction as the post, in the same Moment. The Mates who did not speak think again about it, and no one speaks twice from one Perception.
     - If no scaled Urge reaches 0.6, nobody speaks and the job ends. Two Mates with the same scaled Urge are ordered by Mate id.
     - _Requirements: 1.4, 2.1, 2.2, 2.3, 2.4_
   - [ ] 3.5 Cap the Moment
@@ -103,7 +103,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - _Requirements: 1.5_
   - [ ] 3.7 Retry a failing step and go on
     - A `think` call that fails does not fail the job at once. The Thoughts that succeeded are saved, and the job then fails so the worker retries it (`apps/api/src/worker.ts`, 30 seconds times the attempt). On a retry, a Mate that already has a Thought for this Perception is skipped. On the last of the 3 attempts, a Mate whose `think` still fails is kept with no Thought and the job goes on.
-    - A failing `speak` is retried the same way, and after the last attempt that Perception ends with no line. One World's retry does not hold up another World's jobs, and a retry never calls `deviceActions.propose` or any physical action path: a proposal is made only after the line is posted, and a retried job that finds its line already posted does nothing.
+    - A failing `speak` is retried the same way, and after the last attempt that Perception ends with no line. One World's retry does not hold up another World's jobs, and a retry never calls `deviceActions.propose` or any physical action path: a proposal is made only after the line is posted, and a retried job that finds its line already posted does nothing. A retry that finds the speaker's Thought already marked spoke (`markThoughtSpoke` ran in the same transaction as the post) skips it.
     - The Director's `director_turn` no longer chooses who speaks. Remove that choice, leave `next` unused by the Channel, and keep the Heartbeat and the refusal message.
     - _Requirements: 2.4, 6.1-6.3_
   - [ ] 3.8 Make a Heartbeat request a Perception
