@@ -36,13 +36,13 @@ The whole story can be built in one run, with a review after each top-level grou
     - Run `npm run build`, `npm run lint` and `npm test`. Group 2 is done when all three pass. The tests that prove it are the six rewritten tests in `app.test.ts`, the new 404 test, `mission-control-store.test.ts`, `mission-control-memories.test.ts` and `gateway-mission-control.test.ts`, which pass unchanged, and the tenant-isolation and transaction-runner tests, which pass unchanged. Report the totals and list every existing test changed with the requirement that replaces it.
     - _Requirements: 2, 3.5_
 
-- [ ] 3. Check for leftovers
-  - [ ] 3.1 Search for references
+- [x] 3. Check for leftovers
+  - [x] 3.1 Search for references
     - Run the three searches in Design, "Checks that nothing still points at the deleted code", and report each result. Fix anything they find that is code, a script or a build file. Do not edit earlier specs or files under `docs/kiroween-2026/evidence/`.
     - Check that `README.md` and `AGENTS.md` still describe `apps/mission-control` correctly (they name the folder, not the page).
     - _Requirements: 4.1, 4.2, 4.3_
 
-  - [ ] 3.2 Run the checks
+  - [x] 3.2 Run the checks
     - Run `npm run build`, `npm run lint` and `npm test` one last time and report the totals. Group 3 is done when all three pass and the searches return nothing. The tests that prove it are the whole suite, with the database tests run.
     - _Requirements: 1, 2, 3, 4_
 
