@@ -99,8 +99,10 @@ export interface McpLifecycleObserver {
 }
 
 export type McpDispatchOptions = Readonly<{
-  /** The public origin, such as https://animates.world. Host must match it. */
+  /** The public origin, such as https://animates.world. Host must match it, or one of `alsoAcceptedOrigins`. */
   publicOrigin: string;
+  /** Further origins whose host a request may use, such as the service's own address. Each is checked exactly like the public origin. */
+  alsoAcceptedOrigins?: readonly string[];
   /** Exact Origin values accepted when an Origin header is present. */
   allowedOrigins: readonly string[];
   gate: ResponseGate;
@@ -212,8 +214,8 @@ function acceptsBoth(accept: string | undefined): boolean {
 function checkBoundary(input: McpDispatchInput, options: McpDispatchOptions): McpDispatchOutput | null {
   if (input.canonicalPath !== MCP_ROUTE) return plainFailure(404, "not_found");
   if (input.forwardedProtocolFromTrustedProxy !== "https") return plainFailure(400, "https_required");
-  const publicHost = new URL(options.publicOrigin).host.toLowerCase();
-  if (input.hostHeader === undefined || input.hostHeader.toLowerCase() !== publicHost) {
+  const acceptedHosts = [options.publicOrigin, ...(options.alsoAcceptedOrigins ?? [])].map((origin) => new URL(origin).host.toLowerCase());
+  if (input.hostHeader === undefined || !acceptedHosts.includes(input.hostHeader.toLowerCase())) {
     return plainFailure(400, "bad_host");
   }
   if (input.originHeader !== undefined && !options.allowedOrigins.includes(input.originHeader)) {

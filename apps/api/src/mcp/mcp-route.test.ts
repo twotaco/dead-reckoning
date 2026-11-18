@@ -21,6 +21,8 @@ import { MCP_MAX_BODY_BYTES } from "./transport-config.js";
 const TOKEN = "anm1.AAAAAAAAAAAAAAAAAAAAAA.BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
 const ORIGIN = "https://animates.test";
 const HOST = "animates.test";
+const OTHER_ORIGIN = "https://service.animates.test";
+const OTHER_HOST = "service.animates.test";
 
 const manifest: AccessManifest = Object.freeze({
   generatedAt: "2026-11-14T00:00:00.000Z",
@@ -63,6 +65,7 @@ describe("POST /mcp contract", () => {
     registerMcpRoute(api, {
       access,
       publicOrigin: ORIGIN,
+      alsoAcceptedOrigins: [OTHER_ORIGIN],
       trustForwardedProto: true,
       gate: createResponseGate({ floorMs: 0, bucketMs: 1, now: () => performance.now(), sleep: async () => undefined }),
       observer: {
@@ -234,6 +237,15 @@ describe("POST /mcp contract", () => {
     it("requires the canonical Host", async () => {
       await refused(goodHeaders({ host: "evil.test" }), rpc("ping"), 400);
       await refused(goodHeaders({ host: "animates.test:8443" }), rpc("ping"), 400);
+    });
+
+    it("also accepts the Host and the Origin of each further accepted origin, and nothing else", async () => {
+      expect((await post(goodHeaders({ host: OTHER_HOST }), rpc("ping"))).status).toBe(200);
+      expect((await post(goodHeaders({ host: OTHER_HOST, origin: OTHER_ORIGIN }), rpc("ping"))).status).toBe(200);
+      accessCalls = 0;
+      constructed = [];
+      await refused(goodHeaders({ host: "service.animates.test:8443" }), rpc("ping"), 400);
+      await refused(goodHeaders({ host: "evil.animates.test" }), rpc("ping"), 400);
     });
 
     it("accepts a missing Origin and the exact allowed Origin, and rejects every other one", async () => {
