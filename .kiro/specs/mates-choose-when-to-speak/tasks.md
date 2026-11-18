@@ -97,7 +97,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - A Moment ends when no Mate speaks, or when it holds 6 Mate lines. At 6, the last line is not delivered as a Perception and is marked `momentCapped` in its `request` field (a JSON field that already exists on `app.channel_message`, so no migration), so the cap is recorded. A new reading, member message or action result starts a new Moment.
     - This replaces `RUNAWAY_FUSE` in `apps/api/src/channel-work.ts`.
     - _Requirements: 2.5_
-  - [ ] 3.6 Give the exchange's Thoughts to the reflection
+  - [x] 3.6 Give the exchange's Thoughts to the reflection
     - Add the exchange's Thoughts, with their importance, to `ReflectionInput` in `packages/application/src/channel.ts` and to `REFLECTION_SYSTEM`. Read them with `thoughtsForExchange`. Perceptions reach memory through this reflection, as sensed for a Mate's own Body's readings and as told for Channel_Messages, by the existing `ExchangeRecords` and `grownContinuity` in `apps/api/src/channel-work.ts` and the Source types in `packages/application/src/memory.ts`. No second memory path.
     - The `wrap_up` handler reflects every Mate that has Thoughts in the exchange, not only the Mates who spoke, and runs when an exchange has Thoughts even if it has fewer than `WRAP_UP_MIN_LINES` lines. A Moment's end enqueues it as `wrapUpLater` does today.
     - _Requirements: 1.5_

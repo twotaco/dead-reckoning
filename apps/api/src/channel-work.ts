@@ -473,20 +473,26 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         };
       });
       const said = gathered.lines.filter((line) => line.senderKind !== "director");
-      // The Observations the Exchange's lines cited: the only readings a memory from it may rest on.
-      const cited = [...new Set(said.flatMap((line) => line.observationIds))];
+      const last = gathered.lines.at(-1);
+      if (last === undefined) return;
+      // What the Mates thought about what they perceived in the exchange, spoken or not.
+      const thoughts = await runner.run(as("character_write"), (repositories) =>
+        repositories.channel.thoughtsForExchange(job.environmentId, gathered.summary?.throughSequence ?? 0, last.sequence));
+      // The Observations the Exchange's lines cited, and the readings the Mates sensed: the only readings a memory from it may rest on.
+      const cited = [...new Set([...said.flatMap((line) => line.observationIds), ...thoughts.filter((thought) => thought.perceptionKind === "sensed").map((thought) => thought.perceptionId)])];
       const readings = (await runner.run(as("character_write"), async (repositories) =>
         Promise.all(cited.map((id) => repositories.channel.observation(job.environmentId, id)))))
         .filter((reading): reading is ChannelObservation => reading !== null);
-      if (said.length < WRAP_UP_MIN_LINES) return;
+      if (said.length < WRAP_UP_MIN_LINES && thoughts.length === 0) return;
       const clock = worldClock(gathered.direction?.timeZone ?? "UTC");
       const world = { name: gathered.direction?.name ?? "", description: gathered.direction?.description ?? "", now: clock(new Date(now()).toISOString()) };
       const scenario = gathered.direction?.scenario ?? "";
       const lines = said.map((line) => ({ ...toLine(line), at: clock(line.createdAt) }));
-      const situation = await metered(as, job.environmentId, null, () => model.summarize({
+      // An exchange of readings only has no lines to fold in: the summary stands as it was.
+      const situation = said.length === 0 ? gathered.summary?.summary ?? "" : await metered(as, job.environmentId, null, () => model.summarize({
         world, scenario, crew: gathered.crew.map((mate) => mate.name), previous: gathered.summary?.summary ?? "", lines,
       }));
-      const throughSequence = gathered.lines.at(-1)!.sequence;
+      const throughSequence = last.sequence;
       const saved = await runner.run(as("character_write"), (repositories) =>
         repositories.channel.saveSummary(job.environmentId, { summary: situation, throughSequence }));
       if (!saved) return; // Another wrap-up got there first.
@@ -518,10 +524,11 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         }
       }
 
-      const speakers = new Set(said.flatMap((line) => (line.senderMateId === null ? [] : [line.senderMateId])));
+      // Every Mate that spoke, and every Mate that thought about something, reflects.
+      const speakers = new Set([...said.flatMap((line) => (line.senderMateId === null ? [] : [line.senderMateId])), ...thoughts.map((thought) => thought.mateId)]);
       const beliefCitations = cited.slice(0, 5);
-      const exchangeFrom = said[0]!.createdAt;
-      const exchangeTo = said.at(-1)!.createdAt;
+      const exchangeFrom = said[0]?.createdAt ?? thoughts[0]!.createdAt;
+      const exchangeTo = said.at(-1)?.createdAt ?? thoughts.at(-1)!.createdAt;
       for (const listed of gathered.crew.filter((member) => speakers.has(member.id))) {
         // A Mate at its limit of memories is consolidated before this save, so the new one has room.
         let mate = listed;
@@ -569,6 +576,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             })),
           },
           others: gathered.crew.filter((other) => other.id !== mate.id).map((other) => other.name),
+          thoughts: thoughts.filter((thought) => thought.mateId === mate.id).map(({ text, importance, spoke }) => ({ text, importance, spoke })),
           lines,
           exchange: {
             ...exchange,

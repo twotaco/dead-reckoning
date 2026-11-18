@@ -126,6 +126,7 @@ function harness(options: Readonly<{
         return saved;
       },
       holdConversation: async () => options.newest ?? "l2",
+      thoughtsForExchange: async () => thoughts,
       thoughtsAbout: async (_env: string, perceptionId: string) => thoughts.filter((thought) => thought.perceptionId === perceptionId),
       recordThought: async (thought: Record<string, unknown>) => {
         if (thoughts.some((held) => held.mateId === thought.mateId && held.perceptionId === thought.perceptionId)) return false;
@@ -980,5 +981,37 @@ describe("a Perception: every Mate thinks, and the one who most wants to speak d
     expect(posted).toHaveLength(1);
     expect(proposed).toHaveLength(1);
     expect(model.speak).toHaveBeenCalledTimes(1);
+  });
+
+  it("reflects every Mate that thought in the exchange, even one that never spoke, given its Thoughts and their importance", async () => {
+    const line = (sequence: number, senderKind: string, body: string) => ({
+      id: `m${sequence}`, sequence, senderKind, senderMateId: null, senderLabel: "Owner", body, observationIds: [], createdAt: "2026-11-07T02:20:00.000Z",
+    });
+    const kept = { mateId: "scullery", perceptionId: "m4", perceptionKind: "told", urge: 0.3, scaledUrge: 0.3, importance: 4, reason: "Not mine to say.",
+      text: "The owner is back.", cites: [], spoke: false, createdAt: "2026-11-07T02:21:00.000Z" };
+    const { run, model, summaries, continuities } = harness({
+      summary: { summary: "Quiet so far.", throughSequence: 3 }, since: [line(4, "member", "Hello, I am back.")], thoughts: [kept],
+    });
+    await run("wrap_up", {});
+    // One line is fewer than the minimum, but there is a Thought, so the exchange is reflected on.
+    expect(model.reflect).toHaveBeenCalledTimes(1);
+    expect(model.reflect.mock.calls[0]![0].mate.name).toBe("Scullery");
+    expect(model.reflect.mock.calls[0]![0].thoughts).toEqual([{ text: "The owner is back.", importance: 4, spoke: false }]);
+    expect(summaries).toEqual([{ summary: expect.any(String), throughSequence: 4 }]);
+    expect(continuities).toHaveLength(1);
+  });
+
+  it("folds in an exchange of readings with no lines without asking for a new summary", async () => {
+    const kept = { mateId: "deep-focus", perceptionId: "obs-motion", perceptionKind: "sensed", urge: 0.2, scaledUrge: 0.2, importance: 2, reason: "Routine.",
+      text: "Motion again.", cites: [], spoke: false, createdAt: "2026-11-07T02:21:00.000Z" };
+    const { run, model, summaries } = harness({
+      summary: { summary: "Quiet so far.", throughSequence: 3 }, thoughts: [kept],
+      since: [{ id: "m4", sequence: 4, senderKind: "director", senderMateId: null, senderLabel: "Director", body: "Deep Focus: Look.", observationIds: [], createdAt: "2026-11-07T02:20:00.000Z" }],
+    });
+    await run("wrap_up", {});
+    expect(model.summarize).not.toHaveBeenCalled();
+    expect(summaries).toEqual([{ summary: "Quiet so far.", throughSequence: 4 }]);
+    expect(model.reflect.mock.calls[0]![0].mate.name).toBe("Deep Focus");
+    expect(model.reflect.mock.calls[0]![0].exchange.readings.map((reading) => reading.id)).toEqual(["obs-motion"]);
   });
 });
