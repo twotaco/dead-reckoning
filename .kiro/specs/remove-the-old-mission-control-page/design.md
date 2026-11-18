@@ -8,7 +8,7 @@ This story deletes code that nothing reaches. The old page `App` (`apps/mission-
 
 1. **Delete, do not deprecate.** The owner decided on 2026-11-18 (Design of "One page for every World", Decided Point 8) to delete the page and the route and to keep `POST /api/observations`. Nothing else calls the route (checked by search below), so no stub or redirect is left.
 2. **The service stays.** `LocalMissionControlService` still builds the observation response for `POST /api/observations`, `PUT /api/gateway/observations` calls `acceptGenuineObservation`, and `projectWorld` uses its `authentication` type. Its `getView` method is no longer called by the app, but its own tests (`mission-control-store.test.ts`, `mission-control-memories.test.ts`) and the rewritten API tests read it. Removing it would grow the story.
-3. **Keep coverage by reading the service directly.** Tests that used the route only as a window onto the service read the same view from the service. Tests that proved the sign-in rule move to the route that keeps it, `POST /api/observations`.
+3. **Keep coverage by reading the service directly.** Tests that used the route only as a window onto the service read the same view from the service. The test that proved the interactive sign-in boundary moves to `GET /api/world`, which asks for the same `tenant_read` operation. `POST /api/observations` already has its own `observation_ingest` boundary tests.
 4. **No folder rename, no stylesheet cleanup, no message rewording.** See the Non-Goals in the requirements.
 
 ## What exists already
@@ -39,13 +39,13 @@ Each line below is an existing test this story changes, with what replaces it. T
 | "exposes seeded Mate continuity and an explicit unavailable Observation state" | `GET /api/mission-control`, checks the view | Build the same service (`apiWith` uses `new LocalMissionControlService()` by default; construct one and pass it), call `getView("local_fixture")` and check the same fields |
 | "projects the selected adapter's unavailable state without claiming physical evidence" | `GET` with an unavailable live source | Call `missionControl.getView("local_fixture")` on the same service and check the same fields, including that `"countsAsGenuinePhysicalObservation":true` does not appear |
 | "restores the fixed first experience after API and browser restart" | `POST /api/observations`, then `GET` on a restarted API | `POST` as today, then a new `LocalMissionControlService` with the same store calls `getView("local_fixture")` and the result equals the first view; the canary strings stay absent from its JSON |
-| "uses the approved interactive authentication boundary when configured" | Calls `GET` without and with a token | Calls `POST /api/observations` with a valid body without a token (401, same message) and with a token (200, `authentication: "authenticated"`), and checks the boundary was called with the same Organization, World and operation. The operation is `observation_ingest`, which is what `POST` passes today, so the expected call changes from `tenant_read` to `observation_ingest` |
+| "uses the approved interactive authentication boundary when configured" | Calls `GET` without and with a token | Calls `GET /api/world` without a token (401, same message) and with a token (200), and checks the boundary was called with the same Organization, World and operation, `tenant_read`. `GET /api/world` makes the same `authenticateRequest(..., "tenant_read")` call (`apps/api/src/app.ts`, line 179). It needs the `world` option, so the test passes a small `world` stub whose `getWorld` returns a fixed value |
 | "rejects malformed submissions and redacts internal service failures" | The malformed `POST` check, then a failing service through `GET` | The malformed `POST` check stays. The failing service is exercised through `POST /api/observations` (its `submitObservation` throws), checking the same 503 body and that "password" and "token" are absent |
 | "authenticates gateway ingest and acknowledges created and equivalent retry results" | Ends with `GET` to read the view after the gateway ingest | Ends with `missionControl.getView("authenticated")` on the service passed in, checking the same `status` and `observationSources.live` fields |
 
 The test "does not route persisted gateway data as genuine while the selected live path is unavailable" never calls the route and does not change. No other test file calls the route.
 
-One thing to check when writing the "interactive authentication" change: the `POST` handler uses `options.users` when both `users` and `showcaseEnvironmentId` are set, and `authenticateRequest(..., "observation_ingest")` otherwise. The test builds `apiWith({ authentication })` with neither of the first two, so it takes the second path. Read the existing `apiWith` helper before editing and confirm.
+One thing to check when writing the "interactive authentication" change: `GET /api/world` returns 503 when the `world` option is missing, so the test must pass one. Read the existing `apiWith` helper and the `WorldView` type before editing, and check the 200 body is the stub's value.
 
 ### Checks that nothing still points at the deleted code
 
@@ -60,7 +60,7 @@ Earlier specs that name the route (`one-page-for-every-world`, the frozen `dead-
 ## Security
 
 - The change removes an authenticated read route. It adds none and relaxes no check.
-- `POST /api/observations` keeps its sign-in rule, input checks and redaction. The rewritten sign-in test checks this on the route that keeps it.
+- `POST /api/observations` keeps its sign-in rule, input checks and redaction. `POST /api/observations` has its own `observation_ingest` boundary tests, which stay. The rewritten sign-in test checks the `tenant_read` boundary on `GET /api/world`.
 - The route removed needed `tenant_read`. Nothing else depended on that path, so no permission becomes unused or loosened.
 - No row-level security policy, migration or database function changes.
 

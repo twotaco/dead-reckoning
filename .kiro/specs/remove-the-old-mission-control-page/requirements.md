@@ -63,13 +63,13 @@ This story excludes:
 
 ### Requirement 3: Keep What the Tests Proved
 
-**User Story:** As a maintainer, I want the deleted route's tests replaced by checks of the same behaviour, so that removing the route does not lose coverage of the service or the sign-in rule.
+**User Story:** As a maintainer, I want the deleted route's tests replaced by checks of the same behaviour, so that removing the route does not lose coverage of the service or the `tenant_read` sign-in rule.
 
 #### Acceptance Criteria
 
 1. THE API tests SHALL NOT call `/api/mission-control`.
 2. WHEN an API test used the route only to read the service's view, THE test SHALL read the same view from the Mission_Control_Service directly and check the same fields, so that the unavailable state, the seeded continuity, the restart restore and the gateway-ingest result stay checked.
-3. THE API tests SHALL still check that the Observation_Route refuses a request without a valid sign-in when the interactive boundary is configured, accepts one with it, and passes the same Organization, World and operation to the boundary.
+3. THE API tests SHALL still check that a read route that asks for `tenant_read` (`GET /api/world`) refuses a request without a valid sign-in when the interactive boundary is configured, accepts one with it, and passes the same Organization, World and operation to the boundary.
 4. THE API tests SHALL still check that an internal failure in the Mission_Control_Service reaches the caller of the Observation_Route as the same safe 503 message, with no secret text in the body.
 5. EVERY existing test this story changes or deletes SHALL be listed in the pull request with the requirement here that replaces it, and no other existing test SHALL change. The tenant-isolation and transaction-runner tests SHALL pass unchanged.
 

@@ -21,7 +21,7 @@ The whole story can be built in one run, with a review after each top-level grou
 
 - [ ] 2. Remove the old route from the API
   - [ ] 2.1 Rewrite the tests that call the route
-    - In `apps/api/src/app.test.ts`, change the six tests listed in Design, "Changed tests in app.test.ts", as the table says. Read `apiWith` first and confirm which authentication path the sign-in test takes.
+    - In `apps/api/src/app.test.ts`, change the six tests listed in Design, "Changed tests in app.test.ts", as the table says. Read `apiWith` first and confirm the sign-in test can use `GET /api/world` with a small `world` stub.
     - Write each change so the test checks the same fields as before, not fewer.
     - Do this before 2.2, so the suite shows what the route's tests proved still holds with the route in place.
     - _Requirements: 3.1, 3.2, 3.3, 3.4_
@@ -52,7 +52,7 @@ The whole story can be built in one run, with a review after each top-level grou
     - _Requirements: 3.5_
 
   - [ ] 4.2 Deploy and look (needs the owner)
-    - Merging does not deploy. The owner decides when to deploy the web service. After the deploy, the owner opens `/worlds/dead-reckoning` signed out and signed in, and checks that the page looks as before and that typing an observation in the Channel still works.
+    - Merging does not deploy. The owner decides when to deploy the web service. After the deploy, the owner opens `/worlds/dead-reckoning` signed out and signed in, and checks that the page looks and works as before.
     - _Requirements: 1.4, 2.2_
 
   - [ ] 4.3 Decide on the leftover wording (needs the owner)
