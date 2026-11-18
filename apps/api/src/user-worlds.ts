@@ -161,6 +161,8 @@ export type MemberWorldView = WorldView & Readonly<{
     moveBudget: number;
     /** Input plus output tokens a day before the owner is warned; null when none is set. */
     spendAlarm: number | null;
+    /** Set once a local day, only for the owner, when today's tokens pass the alarm; the Spend_Alarm stops nothing. */
+    spendWarning: Readonly<{ tokens: number; alarm: number }> | null;
     mode: WorldMode;
     hours: OperatingHours;
     /** The World's own time zone (IANA); its operating hours are in it. */
@@ -260,6 +262,10 @@ export class UserWorldsService {
       proposals: await repositories.deviceActions.proposals(environmentId),
     }));
     if (snapshot === null) throw new UserWorldsError("not_found", "World not found.");
+    // The warning is for members who may edit the setup, and given once a local day (the repository records the day).
+    const spendWarning = membership.role === "administrator" && typeof snapshot.environment.spendAlarm === "number"
+      ? await this.runner.run(contextFor(membership, "tenant_admin"), (repositories) => repositories.worldSetup.claimSpendWarning(environmentId))
+      : null;
     const world = projectWorld(snapshot, memberImagePath(environmentId), new Date(), memberStillPath(environmentId));
     const lastActions = new Map(actions.map((action) => [action.providerId, deviceActionView(action)]));
     const byMessage = new Map(proposals.flatMap((action) => (action.channelMessageId === null ? [] : [[action.channelMessageId, proposalView(action)] as const])));
@@ -281,6 +287,7 @@ export class UserWorldsService {
         heartbeatMinutes: snapshot.environment.heartbeatMinutes,
         moveBudget: snapshot.environment.moveBudget,
         spendAlarm: snapshot.environment.spendAlarm,
+        spendWarning,
         mode: snapshot.environment.mode,
         hours: snapshot.environment.hours,
         timeZone: snapshot.environment.timeZone,

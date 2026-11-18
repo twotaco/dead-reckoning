@@ -37,9 +37,9 @@ function world(environmentId: string, role: MemberWorld["role"], name = "Garage"
   return { userId: USER, organizationId: ORG, environmentId, slug: name.toLowerCase().replace(/[^a-z0-9]+/gu, "-"), name, description: null, experience: null, role, personal: true };
 }
 
-function snapshot(name: string, theme: unknown = null): WorkspaceSnapshot {
+function snapshot(name: string, theme: unknown = null, spendAlarm?: number | null): WorkspaceSnapshot {
   return {
-    environment: { id: OWNED, slug: "garage", name, description: null, experience: null, timeZone: "UTC", theme, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null },
+    environment: { id: OWNED, slug: "garage", name, description: null, experience: null, timeZone: "UTC", theme, themePrompt: null, scenario: "", heartbeatMinutes: null, ...(spendAlarm === undefined ? {} : { spendAlarm }), mode: "setup", hours: null },
     channel: [],
     mates: [],
     devices: [],
@@ -50,7 +50,10 @@ function snapshot(name: string, theme: unknown = null): WorkspaceSnapshot {
   };
 }
 
-function setupHarness(worlds: MemberWorld[] = [world(OWNED, "administrator"), world(SHARED, "observer", "Friend's shed")]) {
+function setupHarness(
+  worlds: MemberWorld[] = [world(OWNED, "administrator"), world(SHARED, "observer", "Friend's shed")],
+  spend: { alarm?: number | null; warning?: { tokens: number; alarm: number } | null } = {},
+) {
   const contexts: VerifiedPrincipalContext[] = [];
   const draft = {
     id: "ep-1", localDate: "2026-11-06", dayNumber: 1, status: "draft", title: "Day one", summary: "It began.",
@@ -78,6 +81,7 @@ function setupHarness(worlds: MemberWorld[] = [world(OWNED, "administrator"), wo
     removeDevice: vi.fn(async () => undefined),
     setMateBody: vi.fn(async () => undefined),
     setDirector: vi.fn(async () => undefined),
+    claimSpendWarning: vi.fn(async () => spend.warning ?? null),
     setTheme: vi.fn(async (_environmentId: string, theme: unknown) => { savedTheme = theme; }),
   };
   const posted: unknown[] = [];
@@ -91,7 +95,7 @@ function setupHarness(worlds: MemberWorld[] = [world(OWNED, "administrator"), wo
     run: async (context, operation) => {
       contexts.push(context);
       return operation({
-        world: { loadWorkspace: async () => snapshot("Garage", savedTheme) },
+        world: { loadWorkspace: async () => snapshot("Garage", savedTheme, spend.alarm) },
         worldSetup: setup,
         deviceActions: { latest: async () => [], proposals: async () => [] },
         episodes: episodeRepository,
@@ -195,6 +199,7 @@ describe("signed-in makers", () => {
     const owned = await api.inject({ method: "GET", url: `/api/worlds/${OWNED}`, headers: auth });
     expect(owned.json().world).toEqual({
       id: OWNED, role: "administrator", canEdit: true, canSpeak: true, canApprove: true, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null, timeZone: "UTC",
+      spendWarning: null,
     });
     expect(contexts[0]).toMatchObject({
       principalId: USER, principalType: "interactive_user", organizationRole: "administrator",
@@ -300,6 +305,30 @@ describe("signed-in makers", () => {
       scenario: "Keep the garage safe.", heartbeatMinutes: 30, mode: "live", hours: { from: "08:00", to: "18:00" },
     });
     await api.close();
+  });
+
+  it("gives the Spend_Alarm warning only to the owner of a World that has an alarm", async () => {
+    const warning = { tokens: 250_000, alarm: 200_000 };
+    const get = async (spend: Parameters<typeof setupHarness>[1], id: string) => {
+      const harness = setupHarness(undefined, spend);
+      const view = (await harness.api.inject({ method: "GET", url: `/api/worlds/${id}`, headers: auth })).json();
+      await harness.api.close();
+      return { view, claimed: harness.setup.claimSpendWarning };
+    };
+    // The owner of a World with an alarm passed is warned, from the owner's own setup context.
+    const warned = await get({ alarm: 200_000, warning }, OWNED);
+    expect(warned.view.world.spendWarning).toEqual(warning);
+    expect(warned.claimed).toHaveBeenCalledWith(OWNED);
+    // No alarm set: never asked, never warned, however much the repository would say.
+    const none = await get({ alarm: null, warning }, OWNED);
+    expect(none.view.world.spendWarning).toBeNull();
+    expect(none.claimed).not.toHaveBeenCalled();
+    // Today already warned (the repository answers null): nothing to show.
+    expect((await get({ alarm: 200_000, warning: null }, OWNED)).view.world.spendWarning).toBeNull();
+    // A member who may not edit the setup is never asked and sees none.
+    const viewer = await get({ alarm: 200_000, warning }, SHARED);
+    expect(viewer.view.world.spendWarning).toBeNull();
+    expect(viewer.claimed).not.toHaveBeenCalled();
   });
 
   it("carries the Spend_Alarm and Talkativeness from the routes to the setup, and refuses what is not a number", async () => {

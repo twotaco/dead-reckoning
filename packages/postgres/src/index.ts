@@ -92,6 +92,7 @@ export {
   readSpendAlarm,
   readTalkativeness,
   SPEND_ALARM_MAX,
+  type SpendWarning,
   TALKATIVENESS_DEFAULT,
   TALKATIVENESS_MAX,
   TALKATIVENESS_MIN,
