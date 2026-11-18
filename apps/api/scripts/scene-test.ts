@@ -34,7 +34,7 @@ import {
   type ValidatorRescue,
 } from "@dead-reckoning/application";
 import type {
-  ChannelCapability, ChannelMate, ChannelMessageRecord, ChannelObservation, ClaimedWork, PendingWorkKind, TenantRepositories,
+  ChannelCapability, ChannelMate, ChannelMessageRecord, ChannelObservation, ClaimedWork, MateThoughtRecord, NewMateThought, PendingWorkKind, TenantRepositories,
   TenantTransactionRunner, VerifiedPrincipalContext,
 } from "@dead-reckoning/postgres";
 
@@ -42,6 +42,7 @@ import { DeviceActionError } from "@dead-reckoning/postgres";
 import { ROOMBA_960_BOUNDED_MOVEMENT_POLICY, resolveMovementSettings } from "@dead-reckoning/domain";
 
 import { channelWorkHandlers, postMemberMessage, worldClock } from "../src/channel-work.js";
+import { measureScene, share, type SceneMeasures } from "./scene-measures.js";
 
 const SCENES = "apps/api/scripts/scenes";
 const REGION = process.env.AWS_REGION ?? "us-east-1";
@@ -116,6 +117,9 @@ type Played = {
   reflections: { mate: string; reflection: Reflection }[];
   /** Move proposals refused because the loop had used its Move_Budget. */
   budgetRefused: number;
+  /** Every reading fed in, and every Thought the Mates kept about what they perceived. */
+  readings: { id: string; providerId: string; at: string }[];
+  thoughts: MateThoughtRecord[];
 };
 
 /** A Mate's memories before the first step, in the shape they were stored before grounded memory, so they go through the same upgrade a live Mate's did. */
@@ -158,6 +162,7 @@ async function play(file: string): Promise<Played> {
   let summary: { summary: string; throughSequence: number } | null = null;
   const worldFacts: { id: string; statement: string; sources: unknown[]; establishedAt: string }[] = [];
   const usage: Usage[] = [];
+  const thoughts: MateThoughtRecord[] = [];
   const strayCitations: string[] = [];
   const reflections: { mate: string; reflection: Reflection }[] = [];
   const summaries: string[] = [];
@@ -234,6 +239,19 @@ async function play(file: string): Promise<Played> {
         return true;
       },
       holdConversation: async () => [...messages].reverse().find((line) => line.senderKind !== "director")?.id ?? null,
+      // The Thoughts the Mates kept: one per Mate and Perception, marked when its line is posted.
+      thoughtsAbout: async (_env: string, perceptionId: string) => thoughts.filter((thought) => thought.perceptionId === perceptionId),
+      recordThought: async (thought: NewMateThought) => {
+        if (thoughts.some((kept) => kept.mateId === thought.mateId && kept.perceptionId === thought.perceptionId)) return false;
+        thoughts.push({ ...thought, id: `thought-${thoughts.length + 1}`, afterSequence: messages.length, spoke: thought.channelMessageId !== null, createdAt: now() });
+        return true;
+      },
+      markThoughtSpoke: async (_env: string, mateId: string, perceptionId: string, messageId: string) => {
+        const at = thoughts.findIndex((thought) => thought.mateId === mateId && thought.perceptionId === perceptionId && thought.channelMessageId === null);
+        if (at < 0) return false;
+        thoughts[at] = { ...thoughts[at]!, spoke: true, channelMessageId: messageId };
+        return true;
+      },
     },
     movementCapability: {
       state: async (_env: string, providerId: string) => ({ providerId, modelSlug: "irobot-roomba-960", config: {
@@ -394,7 +412,8 @@ async function play(file: string): Promise<Played> {
     process.stdout.write(`  ${step.title}\n`);
   }
   return { config, scene, messages, starts, summaries, proposals, refused, mates: crew(), log, seconds: (Date.now() - started) / 1000,
-    usage, rescues: [], strayCitations, reflections, budgetRefused };
+    usage, rescues: [], strayCitations, reflections, budgetRefused,
+    readings: [...observations.values()].map((reading) => ({ id: reading.id, providerId: reading.providerId, at: reading.at })), thoughts };
 }
 
 // ── Code checks ─────────────────────────────────────────────────────────────
@@ -406,7 +425,9 @@ type Checks = { turns: number[]; tooLong: string[]; notQuiet: string[]; repeats:
   /** Moves refused because the loop had used its Move_Budget. */
   budgetRefusals: number;
   /** Look_Agains after which the Moving_Mate said nothing: it ignored what it was shown. */
-  ignoredLooks: string[] };
+  ignoredLooks: string[];
+  /** How much was said, what was spoken about, Thoughts against lines, repeated phrases, questions answered (Requirement 8.1). */
+  measures: SceneMeasures };
 
 const stepLines = (played: Played, index: number) =>
   played.messages.slice(played.starts[index], played.starts[index + 1] ?? played.messages.length);
@@ -443,6 +464,10 @@ function check(played: Played): Checks {
     groundlessMoves: played.rescues.filter((rescue) => rescue.call === "mate_turn" && rescue.what.includes("citing nothing it was given")).length,
     budgetRefusals: played.budgetRefused, ignoredLooks,
     rescues: played.rescues.length, strayCitations: played.strayCitations.length,
+    measures: measureScene({
+      lines: played.messages, readings: played.readings, thoughts: played.thoughts,
+      mates: played.mates.map((mate) => ({ id: mate.id, name: mate.name, providerId: mate.body?.providerId ?? null })),
+    }),
     freshness: freshness(said.map((line) => ({ speaker: line.senderLabel, text: line.body }))) };
 }
 
@@ -544,6 +569,11 @@ function report(name: string, played: Played, checks: Checks, verdict: Verdict |
     `| Steps over ${MAX_TURNS[played.scene.kind]} turns | ${checks.tooLong.length === 0 ? "none" : checks.tooLong.join("; ")} |`,
     `| Quiet steps that spoke | ${checks.notQuiet.length === 0 ? "none" : checks.notQuiet.join("; ")} |`,
     `| Repeated lines | ${checks.repeats.length} |`,
+    `| Mate lines | ${checks.measures.mateLines} |`,
+    `| Readings spoken about | ${share(checks.measures.readingsSpokenAbout, checks.measures.readings)} |`,
+    `| Thoughts kept, and how many led to a line | ${checks.measures.thoughts}, ${checks.measures.thoughtsSpoke} (${checks.measures.mateLines} Mate lines) |`,
+    `| Repeated phrases | ${checks.measures.repeatedPhrases} |`,
+    `| Member questions answered by a Mate that perceived the answer | ${share(checks.measures.answered, checks.measures.answerable)} |`,
     ...checks.freshness.map((speaker) => `| Freshness: ${speaker.speaker} | ${(speaker.score * 100).toFixed(0)}% (${speaker.fresh} of ${speaker.lines} lines) |`),
     `| Times no input gave | ${checks.unseenTimes.length} |`,
     `| Proposals | ${checks.proposals} |`,
@@ -667,7 +697,11 @@ for (const file of sceneFiles) {
     const scores = results.flatMap((result) => result.checks.freshness.filter((item) => item.speaker === speaker).map((item) => item.score * 100));
     return `${speaker} ${(scores.reduce((sum, value) => sum + value, 0) / Math.max(1, scores.length)).toFixed(0)}%`;
   }).join(", ");
-  rows.push(`${name}${runs > 1 ? ` over ${runs} runs` : ""}: ${scores}; over-long steps ${total((checks) => checks.tooLong.length)}, `
+  const sum = (pick: (measures: SceneMeasures) => number) => total((checks) => pick(checks.measures));
+  rows.push(`${name}${runs > 1 ? ` over ${runs} runs` : ""}: ${scores}; Mate lines ${sum((m) => m.mateLines)}, `
+    + `readings spoken about ${share(sum((m) => m.readingsSpokenAbout), sum((m) => m.readings))}, `
+    + `Thoughts ${sum((m) => m.thoughts)} (${sum((m) => m.thoughtsSpoke)} led to a line), repeated phrases ${sum((m) => m.repeatedPhrases)}, `
+    + `questions answered ${share(sum((m) => m.answered), sum((m) => m.answerable))}; over-long steps ${total((checks) => checks.tooLong.length)}, `
     + `quiet steps that spoke ${total((checks) => checks.notQuiet.length)}, repeats ${total((checks) => checks.repeats.length)}, `
     + `freshness ${fresh || "–"}, unseen times ${total((checks) => checks.unseenTimes.length)}, proposals ${total((checks) => checks.proposals)}, `
     + `asked again ${total((checks) => checks.askedAgain)}, groundless moves ${total((checks) => checks.groundlessMoves)}, `
