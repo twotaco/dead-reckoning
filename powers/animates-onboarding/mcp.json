@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "animates": {
+      "url": "https://animates.world/mcp",
+      "headers": { "Authorization": "Bearer ${ANIMATES_AGENT_TOKEN}" }
+    }
+  }
+}

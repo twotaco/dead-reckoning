@@ -8,22 +8,22 @@ Each group ends with `npm run build`, `npm run lint` and `npm test` passing. Run
 
 ## Tasks
 
-- [ ] 1. The power folder
-  - [ ] 1.1 Check the layout, then write the manifest and MCP configuration
+- [x] 1. The power folder
+  - [x] 1.1 Check the layout, then write the manifest and MCP configuration
     - Check Kiro's current power documentation for where a steering file lives in a power that uses `plugin.json`. If it is not `steering/` at the power's root, use the place it names, or fold the rules into the skill and drop the steering file (see the design). Record the answer in the PR.
     - Create `powers/animates-onboarding/plugin.json` (name `animates-onboarding`, version `0.1.0`, description, author, keywords, repository and licence as in `kiro-epics`) and `powers/animates-onboarding/mcp.json` as in the design.
     - _Requirements: 1.1, 1.2_
 
-  - [ ] 1.2 Write the skill
+  - [x] 1.2 Write the skill
     - Create `skills/add-device-and-mate/SKILL.md` with the six sections in the design, using only the tools in the design and no tool that does not exist.
     - _Requirements: 1.5, 2.1–2.3, 3.1–3.4, 4.1–4.6, 5.1–5.3, 6.1–6.5, 7.1–7.4_
 
-  - [ ] 1.3 Write the steering file and the install page
+  - [x] 1.3 Write the steering file and the install page
     - Create `steering/animates-onboarding.md` with the rules in Requirement 8.
     - Create `README.md`: what the power does, install steps in Kiro, creating the Agent Connection with the four setup permissions, `ANIMATES_AGENT_TOKEN`, a plain statement that the default `https://animates.world/mcp` does not answer today and the maker must use the endpoint shown in the Agent access tab, first steps, and a line that the package has not yet been run in Kiro. Name no button or status for verifying a device.
     - _Requirements: 1.3, 1.4, 7.1, 8.1–8.4, 10.3_
 
-  - [ ] 1.4 Checks for group 1
+  - [x] 1.4 Checks for group 1
     - Run `npm run build`, `npm run lint` and `npm test`. The existing `src/kiro-power.test.ts` must pass unchanged.
     - _Requirements: 1.1_
 
