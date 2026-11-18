@@ -196,6 +196,54 @@ describeDatabase("PostgreSQL Mate Thoughts and the Spend_Alarm", () => {
     expect(await tryMark(agent())).toBe(1);
   });
 
+  it("links a Thought only to a line its own Mate posted in its own World and organization", async () => {
+    const foreignOrg = "7f100000-0000-4000-8000-000000000f01";
+    const foreignWorld = "7f100000-0000-4000-8000-000000000f02";
+    const foreignMate = "7f100000-0000-4000-8000-000000000f03";
+    const post = async (organization: string, environment: string, mate: string | null, body: string): Promise<string> =>
+      (await pool.query(`
+        INSERT INTO app.channel_message (organization_id, environment_id, sender_kind, sender_mate_id, sender_label, body)
+        VALUES ($1, $2, $3, $4, 'Test', $5) RETURNING id
+      `, [organization, environment, mate ? "mate" : "director", mate, body])).rows[0].id as string;
+    try {
+      await pool.query("INSERT INTO app.organization (id, name) VALUES ($1, 'Thought test organization')", [foreignOrg]);
+      await pool.query("INSERT INTO app.environment (id, organization_id, name) VALUES ($1, $2, 'Thought test foreign world')", [foreignWorld, foreignOrg]);
+      await pool.query(`
+        INSERT INTO app.mate (id, organization_id, environment_id, display_name, profile, continuity)
+        VALUES ($1, $2, $3, 'Foreign', '{}'::jsonb, '{}'::jsonb)
+      `, [foreignMate, foreignOrg, foreignWorld]);
+      const own = await post(seed.organization, seed.environment, seed.moulder, "Thought test own line");
+      const otherMateLine = await post(seed.organization, otherWorld, otherMate, "Thought test other world line");
+      const director = await post(seed.organization, seed.environment, null, "Thought test director line");
+      const foreignLine = await post(foreignOrg, foreignWorld, foreignMate, "Thought test other org line");
+      const insert = (messageId: string, context = agent()): Promise<string> => attempt(`
+        INSERT INTO app.mate_thought (organization_id, environment_id, mate_id, perception_id, perception_kind, moment_id, urge, scaled_urge,
+          importance, reason, thought, spoke, channel_message_id) VALUES ($1, $2, $3, $4, 'sensed', $4, 0.1, 0.1, 1, 'r', 't', true, $5)
+      `, [seed.organization, seed.environment, seed.moulder, randomUUID(), messageId], context);
+      const own1 = "A Thought can only point at a line its own Mate posted";
+      // Saved with a line: another Mate's line (the director has none of its own), another World's and another organization's are refused. A session sees only its own World, so these lines are also hidden by row security; the check refuses them either way.
+      expect(await insert(own)).toBe("");
+      expect(await insert(director)).toContain(own1);
+      expect(await insert(otherMateLine)).toContain(own1);
+      expect(await insert(foreignLine)).toContain(own1);
+      // Marked afterwards, the same lines are refused and the Mate's own line is accepted.
+      const saved = thought();
+      await runner.run(agent(), (repositories) => repositories.channel.recordThought(saved));
+      await expect(runner.run(agent(), (r) => r.channel.markThoughtSpoke(seed.environment, seed.moulder, saved.perceptionId, director))).rejects.toThrow(own1);
+      await expect(runner.run(agent(), (r) => r.channel.markThoughtSpoke(seed.environment, seed.moulder, saved.perceptionId, otherMateLine))).rejects.toThrow(own1);
+      await expect(runner.run(agent(), (r) => r.channel.markThoughtSpoke(seed.environment, seed.moulder, saved.perceptionId, foreignLine))).rejects.toThrow();
+      expect(await runner.run(agent(), (r) => r.channel.markThoughtSpoke(seed.environment, seed.moulder, saved.perceptionId, own))).toBe(true);
+      // Once only still holds.
+      expect(await runner.run(agent(), (r) => r.channel.markThoughtSpoke(seed.environment, seed.moulder, saved.perceptionId, own))).toBe(false);
+    } finally {
+      await pool.query("DELETE FROM app.mate_thought WHERE environment_id = ANY($1)", [[seed.environment, otherWorld, foreignWorld]]);
+      await pool.query("DELETE FROM app.channel_message WHERE body LIKE 'Thought test%' AND environment_id = ANY($1)", [[seed.environment, otherWorld, foreignWorld]]);
+      await pool.query("DELETE FROM app.mate WHERE id = $1", [foreignMate]);
+      await pool.query("DELETE FROM app.environment WHERE id = $1", [foreignWorld]);
+      await pool.query("DELETE FROM app.organization WHERE id = $1", [foreignOrg]);
+    }
+  });
+
   it("refuses a second Thought for the same Mate and Perception", async () => {
     const first = thought();
     expect(await runner.run(agent(), (repositories) => repositories.channel.recordThought(first))).toBe(true);
