@@ -80,4 +80,21 @@ describe("what a member has not been told", () => {
     expect(untoldReadings(readings, [])).toEqual(readings);
     expect(untoldReadings(readings, [{ observationIds: ["a", "b", "c", "z"] }])).toEqual([]);
   });
+
+  // Property 5: A Mate's "perceived since" list contains only readings its own Body reported and no reading the member has been told
+  it("lists only readings its own Body reported and none the member has been told", () => {
+    const reading = fc.record({ id: fc.uuid(), providerId: fc.constantFrom("p-cam", "p-roomba", "p-humidity") });
+    fc.assert(fc.property(
+      fc.uniqueArray(reading, { selector: (item) => item.id, maxLength: 12 }), fc.constantFrom("p-cam", "p-roomba"), fc.nat(),
+      (all, body, citedCount) => {
+        // The repository reads one device's readings; the Mate is given them without the ones a line cites.
+        const own = all.filter((item) => item.providerId === body);
+        const cited = own.slice(0, citedCount % (own.length + 1)).map((item) => item.id);
+        const given = untoldReadings(own, [{ observationIds: [...cited, ...all.filter((item) => item.providerId !== body).map((item) => item.id)] }]);
+        expect(given.every((item) => item.providerId === body)).toBe(true);
+        expect(given.some((item) => cited.includes(item.id))).toBe(false);
+        expect(given.map((item) => item.id)).toEqual(own.filter((item) => !cited.includes(item.id)).map((item) => item.id));
+      },
+    ));
+  });
 });

@@ -134,7 +134,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
   - [x] 5.3 Leave out what the member has been told
     - From that list, leave out a reading once a Channel line after the member's previous message cites it (`observationIds` on `app.channel_message`), or when it was posted as a card. What is left is what the member has not been told, so the Mates who perceived it can say it. Do not write the answer in code.
     - _Requirements: 3.3_
-  - [ ] 5.4 Write the tests
+  - [x] 5.4 Write the tests
     - With a stub model: a message that names a Mate marks that Mate's input; any member message gives each Mate only its own Body's readings since the member's previous message; a reading cited in a later line, or posted as a card, is left out; no Mate is forced to speak.
     - **Property 5: A Mate's "perceived since" list contains only readings its own Body reported and no reading the member has been told**
     - **Validates: Requirements 3.2, 3.3, 1.1**
