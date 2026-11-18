@@ -168,11 +168,11 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - Component tests for both fields and the warning (shown to an editor, hidden from others, shown once per local day, never shown with no alarm). A unit test that passing the alarm changes no job's timing and no Mate's Urge.
     - _Requirements: 2.6, 7.1, 7.2_
 
-- [ ] 8. Let a maker read Thoughts and Urges
+- [x] 8. Let a maker read Thoughts and Urges
   - [x] 8.1 Add Thoughts to the turn facts
     - Extend `app.agent_read_turn_facts` and `turnFacts` in `packages/postgres/src/agent-read-repository.ts` (a new migration with the next free number, and a Down Migration that restores the function as it was) so the facts for a Channel entry include the Thought and Urge behind it, beside what the Mate said. Keep the tool's current fields.
     - _Requirements: 8.3_
-  - [ ] 8.2 Write the tests
+  - [x] 8.2 Write the tests
     - Extend `apps/api/src/mcp/read-tools.test.ts` and `apps/api/src/mcp/read-tools.integration.test.ts` for the new fields, and check an agent connection of another World still cannot read them.
     - _Requirements: 8.3_
 
