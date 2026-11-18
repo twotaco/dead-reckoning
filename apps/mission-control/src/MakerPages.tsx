@@ -751,8 +751,11 @@ function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldView; ch
   );
 }
 
-type MateDraft = { name: string; identitySummary: string; traits: string };
-const EMPTY_MATE: MateDraft = { name: "", identitySummary: "", traits: "" };
+/** How much a Mate speaks up: 0.5 quiet to 1.5 chatty, 1.0 in the middle (the same range the server accepts). */
+const TALKATIVENESS = { min: 0.5, max: 1.5, step: 0.1, middle: 1 } as const;
+
+type MateDraft = { name: string; identitySummary: string; traits: string; talkativeness: number };
+const EMPTY_MATE: MateDraft = { name: "", identitySummary: "", traits: "", talkativeness: TALKATIVENESS.middle };
 
 type Mate = MemberWorldView["smallWorld"]["mates"][number];
 type Device = MemberWorldView["smallWorld"]["devices"][number];
@@ -763,6 +766,7 @@ function mateBody(draft: MateDraft) {
     name: draft.name,
     identitySummary: draft.identitySummary,
     traits: draft.traits.split(",").map((trait) => trait.trim()).filter(Boolean),
+    talkativeness: draft.talkativeness,
   };
 }
 
@@ -782,6 +786,11 @@ function MateFields({ id, value, onChange }: Readonly<{ id: string; value: MateD
       <label htmlFor={`${id}-traits`}>Traits, separated by commas</label>
       <input id={`${id}-traits`} value={value.traits} placeholder="meticulous, dramatic"
         onChange={(event) => onChange({ ...value, traits: event.target.value })} />
+      <label htmlFor={`${id}-talkativeness`}>Talkativeness: {value.talkativeness.toFixed(1)}</label>
+      <input id={`${id}-talkativeness`} type="range" min={TALKATIVENESS.min} max={TALKATIVENESS.max} step={TALKATIVENESS.step}
+        value={value.talkativeness} aria-valuetext={`${value.talkativeness.toFixed(1)}, from quiet to chatty`}
+        onChange={(event) => onChange({ ...value, talkativeness: Number(event.target.value) })} />
+      <p className="muted">From 0.5, quiet, to 1.5, chatty. It scales how much this Mate wants to speak; 1.0 is the middle.</p>
     </>
   );
 }
@@ -1155,7 +1164,7 @@ export function FoundPanel({ device, found, change }: Readonly<{ device: Device;
 }
 
 const draftOfMate = (mate: Mate): MateDraft =>
-  ({ name: mate.name, identitySummary: mate.identitySummary, traits: mate.traits.join(", ") });
+  ({ name: mate.name, identitySummary: mate.identitySummary, traits: mate.traits.join(", "), talkativeness: mate.talkativeness ?? TALKATIVENESS.middle });
 
 /**
  * One device in setup: what it is, its Mate or that it is a shared tool, its

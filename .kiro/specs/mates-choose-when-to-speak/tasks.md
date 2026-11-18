@@ -157,7 +157,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - _Requirements: 4.1-4.4_
 
 - [ ] 7. Let the owner set the life: Talkativeness and the Spend_Alarm
-  - [ ] 7.1 Add the Talkativeness setting to the World's setup page
+  - [x] 7.1 Add the Talkativeness setting to the World's setup page
     - In `apps/mission-control/src/MakerPages.tsx`, add a Talkativeness control for each Mate (0.5 quiet to 1.5 chatty), shown to members who may edit the World's setup and saved through task 2.4. Read the host components' real props from source before using them.
     - _Requirements: 2.6_
   - [ ] 7.2 Add the Spend_Alarm field and warning
