@@ -73,6 +73,14 @@ Commands:
 - **Remote unlock without a password is supported and switched on.** `GET /v1.0/devices/{id}/door-lock/remote-unlocks` returned `remoteUnlockWithoutPwd`, open. Unlocking goes through Tuya's door-lock API (a ticket, then the unlock request), not through a plain status command. The functions `remote_no_pd_setkey` and `remote_no_dp_key` are that mechanism's raw data points.
 - There is no remote lock command.
 
+**Remote unlock, tested on 19 November 2026** (the lock was on the owner's desk, not on a door):
+
+- The route: `POST /v1.0/devices/{id}/door-lock/password-ticket` with `{}` gives a `ticket_id`; then `POST /v1.0/devices/{id}/door-lock/password-free/open-door` with `{"ticket_id": …}`.
+- **It works only while the lock is awake.** With the keypad woken first, the lock unlocked: the report log showed `remote_no_dp_key` when the command reached the lock, then `unlock_app` with value `0` about 7 seconds later. Three of five tries succeeded with the keypad woken by hand just before.
+- **A sleeping lock drops the command, and Tuya still answers success.** Every try returned `success: true`, including the ones that never reached the lock. Twelve tries over three minutes with nobody touching the lock reached it zero times. There is no way to wake it remotely.
+- Waking the keypad leaves nothing in the report log, so Animates cannot tell that someone is at the lock.
+- **So the only proof of an unlock is the log.** A `remote_no_dp_key` then `unlock_app` after the command means it unlocked. Neither within about 15 seconds means the command did not reach the lock, most likely because it was asleep.
+
 **Events, not states.** Most of these codes are moments: an unlock, an alarm, a doorbell press. The current status only holds the last value, so reading it on a schedule misses events between reads. `GET /v2.0/cloud/thing/{id}/report-logs` (with `codes`, `start_time`, `end_time`, `size`) returned each event with its time, so a gateway can read everything since its last read. Tuya's Device Status Notification service can push them instead.
 
 **Household data.** The member numbers and alarm history describe who comes and goes. They belong to the World and must not reach the registry or another World.
