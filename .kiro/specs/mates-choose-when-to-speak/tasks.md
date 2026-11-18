@@ -124,7 +124,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
 - [x] 4. Checkpoint: build, lint, and test
   - Run `npm run build`, `npm run lint` and `npm test` with `POSTGRES_TEST_DATABASE_URL` set, and report the counts, including whether the database tests ran. Do not deploy.
 
-- [ ] 5. Let the Mate who knows answer
+- [x] 5. Let the Mate who knows answer
   - [x] 5.1 Tell a Thought it was spoken to
     - When a member's message names a Mate (`mentionedMates` in `packages/application/src/channel.ts`, `addresseeMateIds` on the message), that Mate's `think` input says it was spoken to. It may still stay silent.
     - _Requirements: 3.1, 3.4_
@@ -140,7 +140,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - **Validates: Requirements 3.2, 3.3, 1.1**
     - _Requirements: 3.1-3.4_
 
-- [ ] 6. Say only what you were given: pictures and labels
+- [x] 6. Say only what you were given: pictures and labels
   - [x] 6.1 Give a picture to the right Thought
     - A Mate's `think` input carries the image from its own Body's still (the `StillReader` in `apps/api/src/channel-work.ts` and the `sensed` block). Another Mate's input carries it only after the capturing Mate has shown it: its message has `mediaIds` and a `picture` request, which `mate_turn` already writes when `showImage` is true.
     - _Requirements: 4.3_
