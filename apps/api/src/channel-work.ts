@@ -382,6 +382,17 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       });
     },
 
+    // Left over from before Mates chose to speak: a queued director_turn only makes sure the member's message it followed was
+    // delivered as a Perception (the dedupe key perceive:<id> keeps that from happening twice), and chooses no speaker.
+    director_turn: async (job, as) => {
+      const after = text(job.payload.afterMessageId);
+      if (after === "") return;
+      await runner.run(as("character_write"), async (repositories) => {
+        const message = (await repositories.channel.recent(job.environmentId, 20)).find((line) => line.id === after && line.senderKind === "member");
+        if (message !== undefined) await deliverMessage(repositories, job.environmentId, message);
+      });
+    },
+
     // Merges a Mate's repeated memories into beliefs and retires the ones that say the same thing.
     consolidate: async (job, as) => {
       await consolidateMate(job, as, text(job.payload.mateId));

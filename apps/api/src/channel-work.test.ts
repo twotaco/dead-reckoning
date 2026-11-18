@@ -1053,6 +1053,25 @@ describe("a Perception: every Mate thinks, and the one who most wants to speak d
     expect(model.speak.mock.calls[0]![0]).not.toHaveProperty("addressedBy");
   });
 
+  it("finishes a director_turn queued before this story by delivering the member message it followed, under the one key that stops doubles", async () => {
+    const { run, queued, model } = harness();
+    await run("director_turn", { afterMessageId: "l2", chain: 0 });
+    expect(queued).toEqual([expect.objectContaining({ kind: "perceive", dedupeKey: "perceive:l2",
+      payload: expect.objectContaining({ perception: expect.objectContaining({ id: "l2", from: "member" }) }) })]);
+    // perceive:<id> is the key every delivery of that message uses, so the queue holds one job for it.
+    expect(model.speak).not.toHaveBeenCalled();
+    expect(model.next).not.toHaveBeenCalled();
+  });
+
+  it("does nothing, and succeeds, for a director_turn whose message is not a recent member message", async () => {
+    for (const payload of [{ afterMessageId: "l1" }, { afterMessageId: "long-gone" }, {}]) {
+      const { run, queued, posted } = harness();
+      await run("director_turn", payload);
+      expect(queued).toEqual([]);
+      expect(posted).toEqual([]);
+    }
+  });
+
   it("stops a Mate that proposes, is refused and proposes again at the Moment's cap", async () => {
     const { run, model, posted, queued } = harness({ refuseProposal: true });
     model.think.mockImplementation(urges({ Moulder: 0.95 }));
