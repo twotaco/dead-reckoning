@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 
 import {
-  boardLine, BUILT_MODEL, Channel, DeviceCards, EarlierTurns, formatWhen, MateCards, Skinned, STATUS_LABELS, WorldHead,
-  WORLD_REFRESH_MS,
+  boardLine, BUILT_MODEL, Channel, DeviceCards, EarlierTurns, formatWhen, isWorldId, loadWorld, MateCards, Skinned, STATUS_LABELS, WorldEpisodes,
+  WorldHead, WORLD_REFRESH_MS,
   type ConnectionProtocol, type DeviceActionView, type DeviceModel, type FoundParts, type Route, type WorldView,
 } from "./Platform.js";
 import { useBackdrop, type WorldTheme } from "./skin.js";
@@ -18,6 +18,7 @@ import { DeviceSafety } from "./BoundedMovement.js";
 
 export type MemberWorld = Readonly<{
   environmentId: string;
+  slug: string;
   name: string;
   description: string | null;
   role: "administrator" | "operator" | "observer";
@@ -104,11 +105,24 @@ export function SignIn({ session, navigate }: Readonly<{ session: SessionState; 
   );
 }
 
+const RESERVED_SLUGS = ["new", "edit", "create", "settings", "admin", "api", "registry", "sign-in", "my-worlds", "world", "worlds"];
+
+/**
+ * The address a name would get, as a hint. The database makes the real one by the same rule
+ * (migration 1762100000049) and adds a number when it is taken, which only it can know.
+ */
+export function suggestSlug(name: string): string {
+  const cut = name.toLowerCase().replace(/[^a-z0-9]+/gu, "-").replace(/^-+|-+$/gu, "").slice(0, 36).replace(/^-+|-+$/gu, "");
+  const base = cut.length < 2 ? "world" : cut;
+  return RESERVED_SLUGS.includes(base) ? `${base}-2` : base;
+}
+
 export function MyWorlds({ session, navigate }: Readonly<{ session: SessionState; navigate: Navigate }>) {
   const [worlds, setWorlds] = useState<readonly MemberWorld[]>();
   const [error, setError] = useState<string>();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [address, setAddress] = useState("");
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
@@ -130,8 +144,12 @@ export function MyWorlds({ session, navigate }: Readonly<{ session: SessionState
     setError(undefined);
     try {
       const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-      const world = await apiRequest<MemberWorld>("/api/worlds", { method: "POST", body: { name, description, timeZone } });
-      window.history.pushState({}, "", `/my-worlds/${world.environmentId}`);
+      const typed = address.trim().toLowerCase();
+      const world = await apiRequest<MemberWorld>("/api/worlds", {
+        method: "POST",
+        body: { name, description, timeZone, ...(typed === "" ? {} : { slug: typed }) },
+      });
+      window.history.pushState({}, "", `/worlds/${world.slug}`);
       window.dispatchEvent(new PopStateEvent("popstate"));
     } catch (failure) {
       setError(messageOf(failure));
@@ -156,8 +174,8 @@ export function MyWorlds({ session, navigate }: Readonly<{ session: SessionState
                 <p className="card-kicker">{ROLE_LABELS[world.role]}</p>
                 <h3>{world.name}</h3>
                 <p>{world.description ?? ""}</p>
-                <a className="button-link" href={`/my-worlds/${world.environmentId}`}
-                  onClick={navigate(`/my-worlds/${world.environmentId}`)}>Open</a>
+                <a className="button-link" href={`/worlds/${world.slug}`}
+                  onClick={navigate(`/worlds/${world.slug}`)}>Open</a>
               </article>
             ))}
           </div>
@@ -169,6 +187,13 @@ export function MyWorlds({ session, navigate }: Readonly<{ session: SessionState
           <label htmlFor="world-name">Name</label>
           <input id="world-name" required maxLength={80} value={name} placeholder="Garage workshop"
             onChange={(event) => setName(event.target.value)} />
+          <label htmlFor="world-address">Address</label>
+          <input id="world-address" maxLength={40} value={address} placeholder={suggestSlug(name)} autoCapitalize="none"
+            onChange={(event) => setAddress(event.target.value)} />
+          <p className="lede-small">
+            Your world will be at <code>/worlds/{address.trim() === "" ? suggestSlug(name) : address.trim().toLowerCase()}</code>.
+            {address.trim() === "" ? " That is a suggestion; a number follows if it is taken." : ""} It can't be changed later.
+          </p>
           <label htmlFor="world-description">What's there</label>
           <textarea id="world-description" maxLength={500} value={description}
             placeholder="A garage with a 3D printer, a webcam over the bench, and a cat who visits."
@@ -181,63 +206,108 @@ export function MyWorlds({ session, navigate }: Readonly<{ session: SessionState
   );
 }
 
-export function OwnedWorld({ session, navigate, environmentId }: Readonly<{
+type LoadedWorld =
+  | Readonly<{ mode: "member"; id: string; view: MemberWorldView }>
+  | Readonly<{ mode: "visitor"; id: string; view: WorldView }>;
+
+/** Whether a loaded World is the one the address names (by slug, or by id on an older link). */
+const isAddressOf = (loaded: LoadedWorld, address: string) => loaded.id === address || loaded.view.worldSlug === address;
+
+/** The World's page, for a member and for a visitor, at /worlds/<slug>. */
+export function WorldPage({ session, navigate, address, initialWorld }: Readonly<{
   session: SessionState;
   navigate: Navigate;
-  environmentId: string;
+  /** The World's slug, or its id from an older link. */
+  address: string;
+  /** The public World's response, when the page already has it. */
+  initialWorld?: WorldView | undefined;
 }>) {
-  const [view, setView] = useState<MemberWorldView>();
+  const [loaded, setLoaded] = useState<LoadedWorld | undefined>(() =>
+    initialWorld !== undefined && (initialWorld.worldSlug === address || initialWorld.worldId === address)
+      ? { mode: "visitor", id: initialWorld.worldId, view: initialWorld }
+      : undefined);
   const [error, setError] = useState<string>();
+  const [missing, setMissing] = useState(false);
   const [preview, setPreview] = useState<WorldTheme | null>();
   const [tab, setTab] = useWorldTab();
 
   useEffect(() => {
-    if (session.kind !== "signed_in") return;
+    if (session.kind === "loading") return;
     let active = true;
-    setView(undefined);
-    const load = () => apiRequest<MemberWorldView>(`/api/worlds/${environmentId}`).then(
-      (result) => { if (active) setView(result); },
+    /** A member's own list first; the public World only when this is not one of theirs. */
+    const resolve = async (): Promise<LoadedWorld | null> => {
+      if (session.kind === "signed_in") {
+        const { worlds } = await apiRequest<{ worlds: MemberWorld[] }>("/api/me/worlds");
+        const mine = worlds.find((item) => (isWorldId(address) ? item.environmentId === address : item.slug === address));
+        if (mine !== undefined) {
+          return { mode: "member", id: mine.environmentId, view: await apiRequest<MemberWorldView>(`/api/worlds/${mine.environmentId}`) };
+        }
+      }
+      const open = await loadWorld();
+      return open.worldSlug === address || open.worldId === address ? { mode: "visitor", id: open.worldId, view: open } : null;
+    };
+    const load = () => resolve().then(
+      (result) => {
+        if (!active) return;
+        setError(undefined);
+        setMissing(result === null);
+        setLoaded(result ?? undefined);
+        // An older link by id continues at the World's own address.
+        if (result !== null && isWorldId(address)) {
+          window.history.replaceState(null, "", `/worlds/${result.view.worldSlug}${window.location.hash}`);
+          window.dispatchEvent(new PopStateEvent("popstate"));
+        }
+      },
       (failure: unknown) => { if (active) setError(messageOf(failure)); },
     );
     void load();
     const timer = window.setInterval(() => { void load(); }, WORLD_REFRESH_MS);
     return () => { active = false; window.clearInterval(timer); };
-  }, [session.kind, environmentId]);
+  }, [session.kind, address]);
 
-  if (session.kind === "loading") return <main className="platform"><p className="empty-state">Loading…</p></main>;
-  if (session.kind !== "signed_in") return <main className="platform"><SignedOutPrompt navigate={navigate} /></main>;
-  if (view === undefined) {
-    return (
-      <main className="platform">
-        <p className="empty-state" role={error === undefined ? undefined : "alert"}>{error ?? "Loading the world…"}</p>
-      </main>
-    );
+  if (loaded === undefined || !isAddressOf(loaded, address)) {
+    if (session.kind === "loading") return <main className="platform"><p className="empty-state">Loading…</p></main>;
+    if (error !== undefined) return <main className="platform"><p className="empty-state" role="alert">{error}</p></main>;
+    // One message for a World that does not exist and one the viewer may not open.
+    if (missing) {
+      return session.kind === "signed_in"
+        ? <main className="platform"><p className="empty-state" role="alert">World not found.</p></main>
+        : <main className="platform"><SignedOutPrompt navigate={navigate} /></main>;
+    }
+    return <main className="platform"><p className="empty-state">Loading the world…</p></main>;
   }
+
+  const member = loaded.mode === "member" ? loaded.view : undefined;
+  const environmentId = loaded.id;
+  const view: WorldView = loaded.view;
 
   /** Every setup change returns the updated world. */
   const change = async (path: string, method: string, body?: unknown) => {
     setError(undefined);
     try {
-      setView(await apiRequest<MemberWorldView>(`/api/worlds/${environmentId}${path}`, { method, body }));
+      setLoaded({ mode: "member", id: environmentId, view: await apiRequest<MemberWorldView>(`/api/worlds/${environmentId}${path}`, { method, body }) });
       return true;
     } catch (failure) {
       setError(messageOf(failure));
       return false;
     }
   };
+  const setView = (next: MemberWorldView) => setLoaded({ mode: "member", id: environmentId, view: next });
 
-  const tabs = WORLD_TABS.filter((item) => (item.id !== "settings" && item.id !== "access") || view.world.canEdit);
+  const tabs = WORLD_TABS.filter((item) => (item.id !== "settings" && item.id !== "access") || member?.world.canEdit === true);
   const shown = tabs.some((item) => item.id === tab) ? tab : "channel";
   return (
     <Skinned theme={preview === undefined ? view.theme : preview}>
-      <p className="breadcrumb"><a href="/my-worlds" onClick={navigate("/my-worlds")}>My worlds</a> / {view.smallWorld.name}</p>
+      {member !== undefined && <p className="breadcrumb"><a href="/my-worlds" onClick={navigate("/my-worlds")}>My worlds</a> / {view.smallWorld.name}</p>}
       <WorldHead world={view}>
-        <p className="world-status">
-          <a href="#settings" className={`mode-badge mode-${view.world.mode ?? "setup"}`}
-            onClick={(event) => { if (view.world.canEdit) { event.preventDefault(); setTab("settings"); } }}>
-            {modeLine(view.world)}
-          </a>
-        </p>
+        {member !== undefined && (
+          <p className="world-status">
+            <a href="#settings" className={`mode-badge mode-${member.world.mode ?? "setup"}`}
+              onClick={(event) => { if (member.world.canEdit) { event.preventDefault(); setTab("settings"); } }}>
+              {modeLine(member.world)}
+            </a>
+          </p>
+        )}
       </WorldHead>
       <nav className="world-tabs" aria-label="World">
         {tabs.map((item) => (
@@ -251,8 +321,8 @@ export function OwnedWorld({ session, navigate, environmentId }: Readonly<{
         <>
           <section aria-label="Channel">
             <Channel entries={view.smallWorld.channel}
-              speak={view.world.canSpeak ? <SpeakBox environmentId={environmentId} onSpoken={setView} /> : undefined}
-              decide={view.world.canApprove ? (actionId, approve) => { void change(`/actions/${actionId}/decision`, "POST", { approve }); } : undefined} />
+              speak={member?.world.canSpeak ? <SpeakBox environmentId={environmentId} onSpoken={setView} /> : undefined}
+              decide={member?.world.canApprove ? (actionId, approve) => { void change(`/actions/${actionId}/decision`, "POST", { approve }); } : undefined} />
           </section>
           <details className="earlier-turns">
             <summary>Earlier turns</summary>
@@ -260,7 +330,7 @@ export function OwnedWorld({ session, navigate, environmentId }: Readonly<{
           </details>
         </>
       )}
-      {shown === "crew" && (view.world.canEdit ? <WorldSetup view={view} change={change} /> : (
+      {shown === "crew" && (member?.world.canEdit ? <WorldSetup view={member} change={change} /> : (
         <>
           <section aria-label="Mates"><MateCards world={view} /></section>
           <section aria-label="Devices"><DeviceCards world={view} /></section>
@@ -268,20 +338,22 @@ export function OwnedWorld({ session, navigate, environmentId }: Readonly<{
       ))}
       {shown === "episodes" && (
         <section aria-label="Episodes">
-          <EpisodeReview environmentId={environmentId} canReview={view.world.role !== "observer"} />
+          {member !== undefined
+            ? <EpisodeReview environmentId={environmentId} canReview={member.world.role !== "observer"} />
+            : <WorldEpisodes world={view} />}
         </section>
       )}
-      {shown === "access" && view.world.canEdit && (
+      {shown === "access" && member?.world.canEdit && (
         <>
           <AgentProposals environmentId={environmentId} />
           <AgentAccess environmentId={environmentId} />
         </>
       )}
-      {shown === "settings" && view.world.canEdit && (
+      {shown === "settings" && member?.world.canEdit && (
         <>
-          <WorldSettings view={view} change={change} />
+          <WorldSettings view={member} change={change} />
           <SkinDesigner
-            view={view}
+            view={member}
             preview={preview}
             onPreview={setPreview}
             onSaved={(next) => { setView(next); setPreview(undefined); }}
@@ -305,7 +377,7 @@ const WORLD_TABS: readonly Readonly<{ id: WorldTab; label: string }>[] = [
 /** The open tab lives in the address (#settings), so it survives a reload and can be linked. */
 function useWorldTab(): [WorldTab, (tab: WorldTab) => void] {
   const read = (): WorldTab => {
-    const hash = window.location.hash.slice(1);
+    const hash = typeof window === "undefined" ? "" : window.location.hash.slice(1);
     return WORLD_TABS.some((item) => item.id === hash) ? hash as WorldTab : "channel";
   };
   const [tab, setTab] = useState<WorldTab>(read);

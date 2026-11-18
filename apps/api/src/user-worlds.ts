@@ -33,6 +33,7 @@ export type MemberWorld = Readonly<{
   userId: string;
   organizationId: string;
   environmentId: string;
+  slug: string;
   name: string;
   description: string | null;
   experience: string | null;
@@ -71,7 +72,7 @@ export type GatewayView = Readonly<{
 
 export interface WorldDirectory {
   listWorlds(subject: string): Promise<readonly MemberWorld[]>;
-  createWorld(subject: string, name: string, description: string): Promise<Readonly<{ environmentId: string }>>;
+  createWorld(subject: string, name: string, description: string, slug?: string | null): Promise<Readonly<{ environmentId: string }>>;
   proposeModel(subject: string, proposal: ModelProposal): Promise<Readonly<{ id: string }>>;
 }
 
@@ -83,6 +84,7 @@ type MemberWorldRow = {
   user_id: string;
   organization_id: string;
   environment_id: string;
+  slug: string;
   name: string;
   description: string | null;
   experience: string | null;
@@ -96,7 +98,7 @@ export class PgWorldDirectory implements WorldDirectory {
 
   async listWorlds(subject: string): Promise<readonly MemberWorld[]> {
     const result = await this.database.query<MemberWorldRow>(
-      `SELECT user_id, organization_id, environment_id, name, description, experience, organization_role, personal
+      `SELECT user_id, organization_id, environment_id, slug, name, description, experience, organization_role, personal
        FROM app.list_user_worlds($1)`,
       [subject],
     );
@@ -104,6 +106,7 @@ export class PgWorldDirectory implements WorldDirectory {
       userId: row.user_id,
       organizationId: row.organization_id,
       environmentId: row.environment_id,
+      slug: row.slug,
       name: row.name,
       description: row.description,
       experience: row.experience,
@@ -112,10 +115,10 @@ export class PgWorldDirectory implements WorldDirectory {
     }));
   }
 
-  async createWorld(subject: string, name: string, description: string): Promise<Readonly<{ environmentId: string }>> {
+  async createWorld(subject: string, name: string, description: string, slug: string | null = null): Promise<Readonly<{ environmentId: string }>> {
     const result = await makerQuery(() => this.database.query<{ environment_id: string }>(
-      "SELECT environment_id FROM app.create_owned_world($1, $2, $3)",
-      [subject, name, description],
+      "SELECT environment_id FROM app.create_owned_world($1, $2, $3, $4)",
+      [subject, name, description, slug],
     ));
     const environmentId = result.rows[0]?.environment_id;
     if (environmentId === undefined) throw new Error("World creation returned no world");
@@ -205,12 +208,13 @@ export class UserWorldsService {
 
   async createWorld(
     accessToken: string | undefined,
-    input: Readonly<{ name?: unknown; description?: unknown; timeZone?: unknown }>,
+    input: Readonly<{ name?: unknown; description?: unknown; timeZone?: unknown; slug?: unknown }>,
   ): Promise<MemberWorld> {
     const subject = await this.#subject(accessToken);
     const name = typeof input.name === "string" ? input.name : "";
     const description = typeof input.description === "string" ? input.description : "";
-    const { environmentId } = await this.directory.createWorld(subject, name, description);
+    const slug = typeof input.slug === "string" && input.slug.trim() !== "" ? input.slug.trim() : null;
+    const { environmentId } = await this.directory.createWorld(subject, name, description, slug);
     const world = (await this.directory.listWorlds(subject)).find((item) => item.environmentId === environmentId);
     if (world === undefined) throw new Error("The new world is not visible to its owner");
     // The browser's time zone sets when the world's day starts and ends.

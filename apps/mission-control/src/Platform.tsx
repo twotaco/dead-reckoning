@@ -1,8 +1,7 @@
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 
-import { App as MissionControl } from "./App.js";
 import { PublicEpisodes, type PublicEpisode } from "./Episodes.js";
-import { MyWorlds, OwnedWorld, ProposeModel, SignIn } from "./MakerPages.js";
+import { MyWorlds, ProposeModel, SignIn, WorldPage } from "./MakerPages.js";
 import { signOut, useSession, type SessionState } from "./session.js";
 import { skinStyle, useBackdrop, useSkinFonts, useStill, type WorldTheme } from "./skin.js";
 
@@ -59,6 +58,9 @@ export type FoundParts = Readonly<{
 }>;
 
 export type WorldView = Readonly<{
+  /** The World's id and its fixed address name (/worlds/<slug>). */
+  worldId: string;
+  worldSlug: string;
   platform: Readonly<{ name: string; tagline: string }>;
   /** The world's skin, or null for the default look. */
   theme: WorldTheme | null;
@@ -147,14 +149,48 @@ type WorldState =
   | Readonly<{ kind: "loaded"; world: WorldView }>;
 
 export type Route =
-  | "/" | "/world" | "/registry" | "/dead-reckoning" | "/sign-in" | "/my-worlds" | `/my-worlds/${string}`;
-const ROUTES: readonly Route[] = ["/", "/world", "/registry", "/dead-reckoning", "/sign-in", "/my-worlds"];
-const OWNED_WORLD = /^\/my-worlds\/([0-9a-f-]{36})$/iu;
+  | "/" | "/world" | "/registry" | "/sign-in" | "/my-worlds" | `/worlds/${string}`;
+const ROUTES: readonly Route[] = ["/", "/world", "/registry", "/sign-in", "/my-worlds"];
+/** A World's page: /worlds/<slug>, or /worlds/<id> from an older link. A slug is 2 to 40 characters. */
+const WORLD_PAGE = /^\/worlds\/([a-z0-9-]{2,40})$/iu;
+const LEGACY_OWNED_WORLD = /^\/my-worlds\/([0-9a-f-]{36})$/iu;
+const WORLD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+
+/** A World's id has the shape of a UUID; a slug never does. */
+export function isWorldId(value: string): boolean {
+  return WORLD_ID.test(value);
+}
+
+/** The World an address names, when it is a World page. */
+export function worldAddress(route: string): string | null {
+  return WORLD_PAGE.exec(route)?.[1] ?? null;
+}
 
 export function routeFor(pathname: string): Route {
   const trimmed = pathname.replace(/\/+$/, "") || "/";
-  if (OWNED_WORLD.test(trimmed)) return trimmed as Route;
+  // /dead-reckoning was the cottage's own page; the cottage is now a World like any other.
+  if (trimmed === "/dead-reckoning") return "/world";
+  const legacy = LEGACY_OWNED_WORLD.exec(trimmed);
+  if (legacy?.[1] !== undefined) return `/worlds/${legacy[1].toLowerCase()}`;
+  if (WORLD_PAGE.test(trimmed)) return trimmed.toLowerCase() as Route;
   return (ROUTES as readonly string[]).includes(trimmed) ? (trimmed as Route) : "/";
+}
+
+/**
+ * The address a World page should show, or null when it already shows it.
+ * `worlds` are the Worlds the viewer has found by id and slug; `publicWorld` is the public World.
+ * It never gives the address of a World the viewer has not found.
+ */
+export function canonicalPath(
+  route: Route,
+  worlds: readonly Readonly<{ id: string; slug: string }>[],
+  publicWorld?: Readonly<{ id: string; slug: string }>,
+): string | null {
+  if (route === "/world") return publicWorld === undefined ? null : `/worlds/${publicWorld.slug}`;
+  const address = worldAddress(route);
+  if (address === null || !isWorldId(address)) return null;
+  const found = [...worlds, ...(publicWorld === undefined ? [] : [publicWorld])].find((item) => item.id === address);
+  return found === undefined ? null : `/worlds/${found.slug}`;
 }
 
 /** Pages that read the public showcase world. */
@@ -231,14 +267,22 @@ export function Platform({
     return () => { active = false; };
   }, [route, initialWorld, state.kind]);
 
-  // Keep the showcase world current while it's open.
+  const replaceAddress = (path: string) => {
+    window.history.replaceState(null, "", `${path}${window.location.hash}`);
+    setRoute(path as Route);
+  };
+
+  // Older addresses lead to the World's own: /world and /dead-reckoning to the public World's slug,
+  // and /my-worlds/<id> and trailing slashes to /worlds/<id>.
   useEffect(() => {
-    if (initialWorld !== undefined || route !== "/world") return;
-    const timer = window.setInterval(() => {
-      loadWorld().then((world) => setState({ kind: "loaded", world }), () => undefined);
-    }, WORLD_REFRESH_MS);
-    return () => window.clearInterval(timer);
-  }, [route, initialWorld]);
+    if (initialRoute !== undefined || typeof window === "undefined") return;
+    if (route === "/world") {
+      const path = state.kind === "loaded" ? canonicalPath(route, [], { id: state.world.worldId, slug: state.world.worldSlug }) : null;
+      if (path !== null) replaceAddress(path);
+    } else if (worldAddress(route) !== null && window.location.pathname !== route) {
+      replaceAddress(route);
+    }
+  }, [route, state]);
 
   const navigate = (to: Route) => (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
@@ -262,23 +306,18 @@ export function Platform({
           )}
         </div>
       </nav>
-      {route === "/dead-reckoning" ? (
-        <MissionControl />
-      ) : OWNED_WORLD.test(route) ? (
-        <OwnedWorld session={session} navigate={navigate} environmentId={route.slice("/my-worlds/".length)} />
+      {worldAddress(route) !== null ? (
+        <WorldPage session={session} navigate={navigate} address={worldAddress(route) ?? ""} initialWorld={initialWorld} />
       ) : !usesPublicWorld(route) ? (
         <main className="platform">
           {route === "/sign-in" && <SignIn session={session} navigate={navigate} />}
           {route === "/my-worlds" && <MyWorlds session={session} navigate={navigate} />}
         </main>
-      ) : route === "/world" && state.kind === "loaded" ? (
-        <Skinned theme={state.world.theme}><SmallWorld world={state.world} /></Skinned>
       ) : (
         <main className="platform">
-          {state.kind === "loading" && <p className="empty-state">Loading the world…</p>}
+          {(state.kind === "loading" || (state.kind === "loaded" && route === "/world")) && <p className="empty-state">Loading the world…</p>}
           {state.kind === "error" && <p className="empty-state" role="alert">{state.message}</p>}
           {state.kind === "loaded" && route === "/" && <Home world={state.world} navigate={navigate} />}
-          {state.kind === "loaded" && route === "/world" && <SmallWorld world={state.world} />}
           {state.kind === "loaded" && route === "/registry" && (
             <Registry world={state.world} session={session} navigate={navigate} onChanged={() => setState({ kind: "loading" })} />
           )}
@@ -483,39 +522,6 @@ export function Channel({ entries, speak, decide }: Readonly<{ entries: readonly
           ))}
         </ol>
       )}
-    </>
-  );
-}
-
-export function SmallWorld({ world, episodes, speak, decide }: Readonly<{
-  world: WorldView;
-  episodes?: ReactNode;
-  speak?: ReactNode;
-  decide?: DecideAction | undefined;
-}>) {
-  return (
-    <>
-      <WorldHead world={world} />
-      <section aria-labelledby="channel-title">
-        <div className="section-heading"><p className="section-number">01</p><h2 id="channel-title">Channel</h2></div>
-        <Channel entries={world.smallWorld.channel} speak={speak} decide={decide} />
-      </section>
-      <section aria-labelledby="timeline-title">
-        <div className="section-heading"><p className="section-number">·</p><h2 id="timeline-title">Earlier turns</h2></div>
-        <EarlierTurns world={world} />
-      </section>
-      <section aria-labelledby="mates-title">
-        <div className="section-heading"><p className="section-number">02</p><h2 id="mates-title">Mates</h2></div>
-        <MateCards world={world} />
-      </section>
-      <section aria-labelledby="devices-title">
-        <div className="section-heading"><p className="section-number">03</p><h2 id="devices-title">Devices and capabilities</h2></div>
-        <DeviceCards world={world} />
-      </section>
-      <section aria-labelledby="episodes-title">
-        <div className="section-heading"><p className="section-number">04</p><h2 id="episodes-title">Episodes</h2></div>
-        {episodes ?? <WorldEpisodes world={world} />}
-      </section>
     </>
   );
 }

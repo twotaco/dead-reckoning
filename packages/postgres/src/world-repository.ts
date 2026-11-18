@@ -38,6 +38,8 @@ export type ConnectionProtocolRecord = Readonly<{
 export type WorkspaceSnapshot = Readonly<{
   environment: Readonly<{
     id: string;
+    /** The World's fixed address name, /worlds/<slug>. */
+    slug: string;
     name: string;
     description: string | null;
     experience: string | null;
@@ -137,7 +139,7 @@ export class PgWorldRepository implements WorldRepository {
     const scope = [org, environmentId];
 
     const environment = await this.client.query<Row>(`
-      SELECT id, name, description, experience, time_zone, theme, theme_prompt, director
+      SELECT id, slug, name, description, experience, time_zone, theme, theme_prompt, director
       FROM app.environment WHERE organization_id = $1 AND id = $2
     `, scope);
     const environmentRow = environment.rows[0];
@@ -237,6 +239,7 @@ export class PgWorldRepository implements WorldRepository {
       timeline,
       environment: {
         id: String(environmentRow.id),
+        slug: String(environmentRow.slug),
         name: String(environmentRow.name),
         description: nullableText(environmentRow.description),
         experience: nullableText(environmentRow.experience),

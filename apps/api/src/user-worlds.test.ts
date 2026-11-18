@@ -34,12 +34,12 @@ const verifier: SessionVerifier = {
 };
 
 function world(environmentId: string, role: MemberWorld["role"], name = "Garage"): MemberWorld {
-  return { userId: USER, organizationId: ORG, environmentId, name, description: null, experience: null, role, personal: true };
+  return { userId: USER, organizationId: ORG, environmentId, slug: name.toLowerCase().replace(/[^a-z0-9]+/gu, "-"), name, description: null, experience: null, role, personal: true };
 }
 
 function snapshot(name: string, theme: unknown = null): WorkspaceSnapshot {
   return {
-    environment: { id: OWNED, name, description: null, experience: null, timeZone: "UTC", theme, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null },
+    environment: { id: OWNED, slug: "garage", name, description: null, experience: null, timeZone: "UTC", theme, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null },
     channel: [],
     mates: [],
     devices: [],
@@ -100,9 +100,12 @@ function setupHarness(worlds: MemberWorld[] = [world(OWNED, "administrator"), wo
       } as unknown as TenantRepositories);
     },
   };
+  const createCalls: (string | null)[] = [];
   const directory: WorldDirectory = {
     listWorlds: async (subject) => (subject === "auth-user-1" ? worlds : []),
-    createWorld: async (_subject, name) => {
+    createWorld: async (_subject, name, _description, slug) => {
+      createCalls.push(slug ?? null);
+      if (slug === "taken") throw new UserWorldsError("invalid_input", "That address is already taken.");
       if (name === "") throw new UserWorldsError("invalid_input", "World name must be 1 to 80 characters.");
       worlds.push(world("3a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c41", "administrator", name));
       return { environmentId: "3a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c41" };
@@ -135,7 +138,7 @@ function setupHarness(worlds: MemberWorld[] = [world(OWNED, "administrator"), wo
     publicConfig: { supabaseUrl: "https://example.supabase.co", supabasePublishableKey: "sb_publishable_test" },
     showcaseEnvironmentId: SHARED,
   });
-  return { api, setup, contexts, directory, episodeRepository, media, launcher, designTheme, paint, images, drafts, kept, posted, queued };
+  return { api, createCalls, setup, contexts, directory, episodeRepository, media, launcher, designTheme, paint, images, drafts, kept, posted, queued };
 }
 
 const auth = { authorization: "Bearer good-token" };
@@ -170,6 +173,20 @@ describe("signed-in makers", () => {
     const invalid = await api.inject({ method: "POST", url: "/api/worlds", headers: auth, payload: { name: "" } });
     expect(invalid.statusCode).toBe(400);
     expect(invalid.json().message).toBe("World name must be 1 to 80 characters.");
+    await api.close();
+  });
+
+  it("lists each world's slug, passes a typed address on, and sends nothing when it is empty", async () => {
+    const { api, createCalls } = setupHarness();
+    const mine = await api.inject({ method: "GET", url: "/api/me/worlds", headers: auth });
+    expect(mine.json().worlds.map((item: MemberWorld) => item.slug)).toEqual(["garage", "friend-s-shed"]);
+    await api.inject({ method: "POST", url: "/api/worlds", headers: auth, payload: { name: "One", slug: " my-place " } });
+    await api.inject({ method: "POST", url: "/api/worlds", headers: auth, payload: { name: "Two", slug: "   " } });
+    await api.inject({ method: "POST", url: "/api/worlds", headers: auth, payload: { name: "Three" } });
+    expect(createCalls).toEqual(["my-place", null, null]);
+    const taken = await api.inject({ method: "POST", url: "/api/worlds", headers: auth, payload: { name: "Four", slug: "taken" } });
+    expect(taken.statusCode).toBe(400);
+    expect(taken.json().message).toBe("That address is already taken.");
     await api.close();
   });
 

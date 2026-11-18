@@ -11,7 +11,7 @@ const ENV = "f6f357b8-490c-437a-83ea-f0fb88a421de";
 const VIEWER = "b1e5c0de-7a11-4c3e-9f00-5e0a1d2c3b4a";
 
 const snapshot: WorkspaceSnapshot = {
-  environment: { id: ENV, name: "Second workspace", description: "A garage with a 3D printer.", experience: "dead_reckoning", timeZone: "Asia/Tokyo", theme: null, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null },
+  environment: { id: ENV, slug: "second-workspace", name: "Second workspace", description: "A garage with a 3D printer.", experience: "dead_reckoning", timeZone: "Asia/Tokyo", theme: null, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null },
   mates: [
     { id: "m1", name: "Moulder", identitySummary: "Suspicious explorer.", traits: ["imaginative"], bodyProviderId: "p-cam" },
     { id: "m2", name: "Scullery", identitySummary: "Forensic skeptic.", traits: ["skeptical"], bodyProviderId: null },
@@ -94,6 +94,8 @@ describe("projectWorld", () => {
   it("presents whatever workspace the data describes", () => {
     const world = projectWorld(snapshot, publicImagePath);
     expect(world.smallWorld.name).toBe("Second workspace");
+    expect(world.worldId).toBe(ENV);
+    expect(world.worldSlug).toBe("second-workspace");
     expect(world.smallWorld.devices.map((device) => device.alias)).toEqual(["Garage cam", "Bench sensor"]);
     expect(world.worlds.find((item) => item.featured)).toMatchObject({ name: "Dead Reckoning", route: "/world" });
     expect(world.registry.map((model) => [model.origin, model.provenCapabilities])).toEqual([["curated", 1], ["proposed", 0]]);
@@ -200,6 +202,7 @@ describe("PgWorldService and /api/world", () => {
     const response = await api.inject({ method: "GET", url: "/api/world" });
     expect(response.statusCode).toBe(200);
     expect(response.json().smallWorld.name).toBe("Second workspace");
+    expect(response.json()).toMatchObject({ worldId: ENV, worldSlug: "second-workspace" });
     expect(response.json().smallWorld.episodes).toEqual([
       { id: "e1", dayNumber: 1, title: "Day one", summary: "It began.", status: "approved", localDate: "2026-11-06", seconds: 31 },
     ]);

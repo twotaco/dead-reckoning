@@ -1,14 +1,16 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ActionStatus, ConnectedNote, ConnectLine, DeviceForm, enterSends, modeLine, SkinDesigner, SpeakBox, sshLine, WorldSetup, type MemberWorldView } from "./MakerPages.js";
-import { Channel, Platform, routeFor, type ChannelEntry, type WorldView } from "./Platform.js";
+import { ActionStatus, ConnectedNote, ConnectLine, DeviceForm, enterSends, modeLine, SkinDesigner, SpeakBox, sshLine, suggestSlug, WorldSetup, type MemberWorldView } from "./MakerPages.js";
+import { canonicalPath, Channel, Platform, routeFor, type ChannelEntry, type WorldView } from "./Platform.js";
 
 const world: WorldView = {
+  worldId: "6f1c2a4e-9b7d-4c3a-8e21-5d0f3b9a7c11",
+  worldSlug: "test-cottage",
   theme: null,
   platform: { name: "Animates", tagline: "Bring your devices to life together." },
   worlds: [
-    { id: "dead-reckoning", name: "Dead Reckoning", status: "live", featured: true, route: "/dead-reckoning", summary: "Forgotten machines wake up." },
+    { id: "dead-reckoning", name: "Dead Reckoning", status: "live", featured: true, route: "/world", summary: "Forgotten machines wake up." },
     { id: "cottage-guardian", name: "Cottage Guardian", status: "planned", featured: false, route: null, summary: "A practical assessment." },
   ],
   smallWorld: {
@@ -70,22 +72,70 @@ const world: WorldView = {
 describe("routeFor", () => {
   it("maps known paths and sends unknown ones home", () => {
     expect(routeFor("/world/")).toBe("/world");
-    expect(routeFor("/dead-reckoning")).toBe("/dead-reckoning");
+    expect(routeFor("/dead-reckoning")).toBe("/world");
     expect(routeFor("/nope")).toBe("/");
   });
+
+  it("sends every older World address to /worlds/<address>", () => {
+    expect(routeFor("/my-worlds/6F1C2A4E-9B7D-4C3A-8E21-5D0F3B9A7C11")).toBe("/worlds/6f1c2a4e-9b7d-4c3a-8e21-5d0f3b9a7c11");
+    expect(routeFor("/worlds/6f1c2a4e-9b7d-4c3a-8e21-5d0f3b9a7c11/")).toBe("/worlds/6f1c2a4e-9b7d-4c3a-8e21-5d0f3b9a7c11");
+    expect(routeFor("/worlds/Dead-Reckoning")).toBe("/worlds/dead-reckoning");
+    expect(routeFor("/worlds/dead-reckoning")).toBe("/worlds/dead-reckoning");
+    expect(routeFor("/my-worlds")).toBe("/my-worlds");
+    expect(routeFor("/worlds/x")).toBe("/");
+    expect(routeFor("/worlds/has space")).toBe("/");
+    expect(routeFor("/worlds/dead-reckoning/extra")).toBe("/");
+  });
 });
+
+describe("canonicalPath", () => {
+  const mine = [{ id: "6f1c2a4e-9b7d-4c3a-8e21-5d0f3b9a7c11", slug: "garage" }];
+  const open = { id: "11111111-2222-4333-8444-555555555555", slug: "dead-reckoning" };
+
+  it("gives the slug address for an id the viewer has found, and nothing for any other", () => {
+    expect(canonicalPath("/worlds/6f1c2a4e-9b7d-4c3a-8e21-5d0f3b9a7c11", mine)).toBe("/worlds/garage");
+    expect(canonicalPath("/worlds/11111111-2222-4333-8444-555555555555", mine, open)).toBe("/worlds/dead-reckoning");
+    expect(canonicalPath("/worlds/aaaaaaaa-2222-4333-8444-555555555555", mine, open)).toBeNull();
+    expect(canonicalPath("/worlds/garage", mine, open)).toBeNull();
+  });
+
+  it("sends /world to the public World's slug once it is known", () => {
+    expect(canonicalPath("/world", [])).toBeNull();
+    expect(canonicalPath("/world", mine, open)).toBe("/worlds/dead-reckoning");
+    expect(canonicalPath("/", mine, open)).toBeNull();
+  });
+});
+
+describe("suggestSlug", () => {
+  it("follows the database rule for the same names", () => {
+    expect(suggestSlug("Garage workshop")).toBe("garage-workshop");
+    expect(suggestSlug("  Dead   Reckoning!! ")).toBe("dead-reckoning");
+    expect(suggestSlug("山中湖")).toBe("world-2");
+    expect(suggestSlug("A")).toBe("world-2");
+    expect(suggestSlug("New")).toBe("new-2");
+    expect(suggestSlug("x".repeat(60))).toHaveLength(36);
+  });
+});
+
+/** Renders a World's page on the tab a link's hash would open; effects do not run in static markup. */
+function renderPage(tab: string, initialWorld: WorldView = world, address = "test-cottage"): string {
+  vi.stubGlobal("window", { location: { hash: `#${tab}`, pathname: `/worlds/${address}`, search: "" }, addEventListener: () => undefined, removeEventListener: () => undefined });
+  return renderToStaticMarkup(<Platform initialRoute={`/worlds/${address}`} initialWorld={initialWorld} />);
+}
+
+afterEach(() => { vi.unstubAllGlobals(); });
 
 describe("Platform", () => {
   it("opens on the Animates home with Dead Reckoning as the featured world", () => {
     const html = renderToStaticMarkup(<Platform initialRoute="/" initialWorld={world} />);
     expect(html).toContain("Give your devices a personality and see what they get up to.");
     expect(html).toContain("Featured world");
-    expect(html).toContain('href="/dead-reckoning"');
+    expect(html).toContain('href="/world"');
     expect(html).toContain("0/2");
   });
 
   it("shows the crew, devices, honest capability status, and an empty episode state", () => {
-    const html = renderToStaticMarkup(<Platform initialRoute="/world" initialWorld={world} />);
+    const html = ["channel", "crew", "episodes"].map((tab) => renderPage(tab)).join("");
     expect(html).toContain("Moulder");
     expect(html).toContain("Deck cam");
     expect(html).toContain("Not yet tested");
@@ -102,6 +152,32 @@ describe("Platform", () => {
     expect(html).toContain("Showed the channel a picture.");
     expect(html).toContain("Humidity 86%. 86 is above 80.");
     expect(html).toContain("Senses and acts only through its own device");
+  });
+
+  it("shows a visitor the public World read-only: no box to speak, no Approve or Decline, no setup tabs", () => {
+    const withProposal: WorldView = { ...world, smallWorld: { ...world.smallWorld, channel: world.smallWorld.channel.map((entry) => (entry.kind === "mate" ? {
+      ...entry, proposal: { actionId: "a1", what: "a 20-second run", state: "waiting_for_approval" as const, outcome: null, summary: "Waiting for someone to approve it." },
+    } : entry)) } };
+    const html = renderPage("channel", withProposal);
+    expect(html).toContain("02:14. Movement, east rail.");
+    expect(html).not.toContain("Send to World");
+    expect(html).toContain("Asks to do:");
+    expect(html).not.toContain("Approve");
+    expect(html).not.toContain("Decline");
+    expect(html).toContain("Mates &amp; devices");
+    expect(html).toContain(">Episodes<");
+    expect(html).not.toContain("Agent access");
+    expect(html).not.toContain(">Settings<");
+    // A setup tab in the address does not open for a visitor.
+    expect(renderPage("settings")).not.toContain("World settings");
+    expect(renderPage("settings")).toContain("02:14. Movement, east rail.");
+  });
+
+  it("shows a World the viewer cannot open without any of its data", () => {
+    vi.stubGlobal("window", { location: { hash: "", pathname: "/worlds/other", search: "" }, addEventListener: () => undefined, removeEventListener: () => undefined });
+    const html = renderToStaticMarkup(<Platform initialRoute="/worlds/other" initialWorld={world} initialSession={{ kind: "signed_out" }} />);
+    expect(html).not.toContain("Moulder");
+    expect(html).not.toContain("Test cottage");
   });
 
   it("shows the Channel newest first, under the box to speak in", () => {
@@ -147,17 +223,15 @@ describe("Platform", () => {
         border: "#394065", rule: "#232944", accent: "#ff9f1c", accentText: "#241100", positive: "#7ee787", caution: "#ff5d7a",
       },
     };
-    const html = renderToStaticMarkup(<Platform initialRoute="/world" initialWorld={{ ...world, theme }} />);
+    const html = renderPage("channel", { ...world, theme });
     expect(html).toContain('class="world-skin has-backdrop"');
     expect(html).toContain("--bg:#0b1024");
     expect(html).toContain("Butcherman");
     expect(html).toContain(`url(&quot;${picture}&quot;)`);
-    const elsewhere = renderToStaticMarkup(<Platform initialRoute="/world"
-      initialWorld={{ ...world, theme: { ...theme, backdropUrl: "https://example.com/x.jpg" } }} />);
+    const elsewhere = renderPage("channel", { ...world, theme: { ...theme, backdropUrl: "https://example.com/x.jpg" } });
     expect(elsewhere).not.toContain("example.com");
     expect(elsewhere).toContain('class="world-skin"');
-    const tampered = renderToStaticMarkup(<Platform initialRoute="/world"
-      initialWorld={{ ...world, theme: { ...theme, colors: { ...theme.colors, accent: "red;display:none" } } }} />);
+    const tampered = renderPage("channel", { ...world, theme: { ...theme, colors: { ...theme.colors, accent: "red;display:none" } } });
     expect(tampered).not.toContain("display:none");
   });
 
