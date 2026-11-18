@@ -144,8 +144,11 @@ export interface ChannelRepository {
   stillKey(environmentId: string, mediaIds: readonly string[]): Promise<string | null>;
   /** The World's running summary, or null before the first one. */
   summary(environmentId: string): Promise<WorldSummary | null>;
-  /** Saves a newer summary; false if a newer one was saved meanwhile. */
-  saveSummary(environmentId: string, summary: WorldSummary): Promise<boolean>;
+  /**
+   * Saves a newer summary, or one that reflects on newer Thoughts (`thoughtsThroughId`: the newest Thought reflected on);
+   * false if neither is newer than what was saved meanwhile.
+   */
+  saveSummary(environmentId: string, summary: WorldSummary & Readonly<{ thoughtsThroughId?: string | null }>): Promise<boolean>;
   /** The World's active facts, oldest first. */
   worldFacts(environmentId: string): Promise<readonly WorldFact[]>;
   /** Adds a fact; with 40 active, retires the oldest with the fewest Sources first. Returns the ids it retired to make room. */
@@ -169,8 +172,8 @@ export interface ChannelRepository {
   thoughtsAbout(environmentId: string, perceptionId: string): Promise<readonly MateThoughtRecord[]>;
   /** A Mate's Thoughts saved after a Channel message, oldest first. */
   thoughtsFor(environmentId: string, mateId: string, sinceSequence: number): Promise<readonly MateThoughtRecord[]>;
-  /** The World's Thoughts saved after one Channel message and up to another (inclusive), oldest first. */
-  thoughtsForExchange(environmentId: string, fromSequence: number, toSequence: number): Promise<readonly MateThoughtRecord[]>;
+  /** The World's Thoughts no wrap-up has reflected on yet (newer than the summary's `thoughts_through`), oldest first. */
+  unreflectedThoughts(environmentId: string): Promise<readonly MateThoughtRecord[]>;
   /** The last thing a Mate said in the Channel, or null if it has said nothing. */
   lastSaidBy(environmentId: string, mateId: string): Promise<string | null>;
 }
@@ -266,15 +269,18 @@ export class PgChannelRepository implements ChannelRepository {
     return result.rowCount === 1;
   }
 
-  async saveSummary(environmentId: string, summary: WorldSummary): Promise<boolean> {
+  async saveSummary(environmentId: string, summary: WorldSummary & Readonly<{ thoughtsThroughId?: string | null }>): Promise<boolean> {
     this.#assertScope(environmentId);
     const result = await this.client.query(`
-      INSERT INTO app.world_summary (organization_id, environment_id, summary, through_sequence)
-      VALUES ($1, $2, $3, $4)
+      INSERT INTO app.world_summary (organization_id, environment_id, summary, through_sequence, thoughts_through)
+      VALUES ($1, $2, $3, $4, (SELECT created_at FROM app.mate_thought WHERE organization_id = $1 AND environment_id = $2 AND id = $5))
       ON CONFLICT (organization_id, environment_id) DO UPDATE
-        SET summary = EXCLUDED.summary, through_sequence = EXCLUDED.through_sequence, updated_at = now()
+        SET summary = EXCLUDED.summary, through_sequence = GREATEST(app.world_summary.through_sequence, EXCLUDED.through_sequence),
+            thoughts_through = GREATEST(app.world_summary.thoughts_through, EXCLUDED.thoughts_through), updated_at = now()
         WHERE app.world_summary.through_sequence < EXCLUDED.through_sequence
-    `, [this.context.organizationId, environmentId, summary.summary.slice(0, 4_000), summary.throughSequence]);
+          OR (EXCLUDED.thoughts_through IS NOT NULL
+              AND (app.world_summary.thoughts_through IS NULL OR app.world_summary.thoughts_through < EXCLUDED.thoughts_through))
+    `, [this.context.organizationId, environmentId, summary.summary.slice(0, 4_000), summary.throughSequence, summary.thoughtsThroughId ?? null]);
     return result.rowCount === 1;
   }
 
@@ -358,13 +364,14 @@ export class PgChannelRepository implements ChannelRepository {
     return result.rows.map(toThought);
   }
 
-  async thoughtsForExchange(environmentId: string, fromSequence: number, toSequence: number): Promise<readonly MateThoughtRecord[]> {
+  async unreflectedThoughts(environmentId: string): Promise<readonly MateThoughtRecord[]> {
     this.#assertScope(environmentId);
     const result = await this.client.query<Row>(`
-      SELECT * FROM app.mate_thought
-      WHERE organization_id = $1 AND environment_id = $2 AND after_sequence > $3 AND after_sequence <= $4
-      ORDER BY created_at, id
-    `, [this.context.organizationId, environmentId, fromSequence, toSequence]);
+      SELECT t.* FROM app.mate_thought AS t
+      LEFT JOIN app.world_summary AS w ON w.organization_id = t.organization_id AND w.environment_id = t.environment_id
+      WHERE t.organization_id = $1 AND t.environment_id = $2 AND (w.thoughts_through IS NULL OR t.created_at > w.thoughts_through)
+      ORDER BY t.created_at, t.id
+    `, [this.context.organizationId, environmentId]);
     return result.rows.map(toThought);
   }
 

@@ -470,14 +470,16 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           lines: await repositories.channel.since(job.environmentId, through, 120),
           direction: await repositories.channel.direction(job.environmentId),
           crew: await repositories.channel.crew(job.environmentId),
+          // What the Mates thought about what they perceived and no wrap-up has reflected on yet, spoken or not.
+          // A reading leaves no line, so what is new is told by the Thought's own time, not by the Channel position.
+          unreflected: await repositories.channel.unreflectedThoughts(job.environmentId),
         };
       });
       const said = gathered.lines.filter((line) => line.senderKind !== "director");
       const last = gathered.lines.at(-1);
-      if (last === undefined) return;
-      // What the Mates thought about what they perceived in the exchange, spoken or not.
-      const thoughts = await runner.run(as("character_write"), (repositories) =>
-        repositories.channel.thoughtsForExchange(job.environmentId, gathered.summary?.throughSequence ?? 0, last.sequence));
+      // shortcut: past 120 new lines, Thoughts about the lines not folded in yet are reflected on now; split by Channel position if that matters.
+      const thoughts = gathered.unreflected;
+      if (last === undefined && thoughts.length === 0) return;
       // The Observations the Exchange's lines cited, and the readings the Mates sensed: the only readings a memory from it may rest on.
       const cited = [...new Set([...said.flatMap((line) => line.observationIds), ...thoughts.filter((thought) => thought.perceptionKind === "sensed").map((thought) => thought.perceptionId)])];
       const readings = (await runner.run(as("character_write"), async (repositories) =>
@@ -492,9 +494,10 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const situation = said.length === 0 ? gathered.summary?.summary ?? "" : await metered(as, job.environmentId, null, () => model.summarize({
         world, scenario, crew: gathered.crew.map((mate) => mate.name), previous: gathered.summary?.summary ?? "", lines,
       }));
-      const throughSequence = last.sequence;
+      const throughSequence = last?.sequence ?? gathered.summary?.throughSequence ?? 0;
+      const thoughtsThroughId = thoughts.at(-1)?.id ?? null;
       const saved = await runner.run(as("character_write"), (repositories) =>
-        repositories.channel.saveSummary(job.environmentId, { summary: situation, throughSequence }));
+        repositories.channel.saveSummary(job.environmentId, { summary: situation, throughSequence, ...(thoughtsThroughId === null ? {} : { thoughtsThroughId }) }));
       if (!saved) return; // Another wrap-up got there first.
 
       // What the Exchange settled about the World itself. A failure here must not cost the Mates their reflections.

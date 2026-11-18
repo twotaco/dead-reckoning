@@ -34,6 +34,8 @@ describeDatabase("PostgreSQL Mate Thoughts and the Spend_Alarm", () => {
 
   const cleanup = async () => {
     await pool.query("DELETE FROM app.mate_thought WHERE environment_id IN ($1, $2)", [seed.environment, otherWorld]);
+    await pool.query("DELETE FROM app.world_summary WHERE environment_id = $1", [otherWorld]);
+    await pool.query("DELETE FROM app.channel_message WHERE environment_id = $1", [otherWorld]);
     await pool.query("DELETE FROM app.mate WHERE id = $1", [otherMate]);
     await pool.query("DELETE FROM app.channel_message WHERE environment_id = $1 AND body LIKE 'Thought test%'", [seed.environment]);
   };
@@ -43,6 +45,9 @@ describeDatabase("PostgreSQL Mate Thoughts and the Spend_Alarm", () => {
     runner = new PgTenantTransactionRunner(pool);
     await pool.query("INSERT INTO app.environment (id, organization_id, name) VALUES ($1, $2, 'Thought test world') ON CONFLICT DO NOTHING",
       [otherWorld, seed.organization]);
+    await pool.query(`
+      INSERT INTO app.service_principal_environment (organization_id, service_principal_id, environment_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING
+    `, [seed.organization, seed.agent, otherWorld]);
     await cleanup();
     await pool.query(`
       INSERT INTO app.mate (id, organization_id, environment_id, display_name, profile, continuity)
@@ -52,6 +57,7 @@ describeDatabase("PostgreSQL Mate Thoughts and the Spend_Alarm", () => {
 
   afterAll(async () => {
     await cleanup();
+    await pool.query("DELETE FROM app.service_principal_environment WHERE environment_id = $1", [otherWorld]);
     await pool.query("DELETE FROM app.environment WHERE id = $1", [otherWorld]);
     await pool.end();
   });
@@ -289,12 +295,37 @@ describeDatabase("PostgreSQL Mate Thoughts and the Spend_Alarm", () => {
     expect(since.find((row) => row.perceptionId === spoken.perceptionId)).toMatchObject({ spoke: true, channelMessageId: line.id });
     expect(since.find((row) => row.perceptionId === spoken.perceptionId)!.afterSequence).toBeGreaterThanOrEqual(line.sequence);
 
-    const exchange = await runner.run(agent(), (repositories) =>
-      repositories.channel.thoughtsForExchange(seed.environment, before.sequence, line.sequence + 1_000_000));
-    expect(exchange.map((row) => row.perceptionId)).toContain(spoken.perceptionId);
-    expect(await runner.run(agent(), (repositories) => repositories.channel.thoughtsForExchange(seed.environment, line.sequence + 1_000_000, line.sequence + 2_000_000)))
-      .toEqual([]);
     expect(await runner.run(agent(), (repositories) => repositories.channel.lastSaidBy(seed.environment, seed.moulder))).toBe("Thought test two");
+  });
+
+  it("reflects on a reading's Thought when the summary already covers the newest line, and only once", async () => {
+    const world = agent("character_write", [otherWorld]);
+    const line = await runner.run(world, (repositories) => repositories.channel.post({
+      environmentId: otherWorld, senderKind: "director", senderLabel: "Director", body: "Thought test covered",
+    }));
+    expect(await runner.run(world, (repositories) => repositories.channel.saveSummary(otherWorld, { summary: "Covered.", throughSequence: line.sequence })))
+      .toBe(true);
+    // A reading saves a Thought at the newest line's position and no line of its own.
+    const reading = thought({ environmentId: otherWorld, mateId: otherMate, perceptionKind: "sensed" });
+    await runner.run(world, (repositories) => repositories.channel.recordThought(reading));
+    const unreflected = () => runner.run(world, (repositories) => repositories.channel.unreflectedThoughts(otherWorld));
+    const found = await unreflected();
+    expect(found.map((row) => row.perceptionId)).toEqual([reading.perceptionId]);
+    expect(found[0]!.afterSequence).toBe(line.sequence);
+
+    // Saved with the same line position, the summary still takes the cursor, and the Thought is not offered again.
+    expect(await runner.run(world, (repositories) =>
+      repositories.channel.saveSummary(otherWorld, { summary: "Covered.", throughSequence: line.sequence, thoughtsThroughId: found[0]!.id }))).toBe(true);
+    expect(await unreflected()).toEqual([]);
+    expect(await runner.run(world, (repositories) =>
+      repositories.channel.saveSummary(otherWorld, { summary: "Covered.", throughSequence: line.sequence, thoughtsThroughId: found[0]!.id }))).toBe(false);
+
+    // A later Thought is offered, and an older cursor never moves the summary back.
+    const next = thought({ environmentId: otherWorld, mateId: otherMate, perceptionKind: "sensed" });
+    await runner.run(world, (repositories) => repositories.channel.recordThought(next));
+    expect((await unreflected()).map((row) => row.perceptionId)).toEqual([next.perceptionId]);
+    expect(await runner.run(world, (repositories) => repositories.channel.summary(otherWorld)))
+      .toEqual({ summary: "Covered.", throughSequence: line.sequence });
   });
 
   it("refuses a Thought that says it spoke without a line, or an Urge outside 0 to 1", async () => {
