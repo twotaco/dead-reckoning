@@ -371,8 +371,8 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       await runner.run(as("character_write"), async (repositories) => {
         for (const { mate, thought } of thinking) {
           if (thought === null) continue;
-          // Only the platform scales an Urge; the Mate is never told its own Talkativeness.
-          const saved = { ...thought, mateId: mate.id, scaledUrge: scaleUrge(thought.urge, readTalkativeness(mate.profile)) };
+          // Only the platform scales an Urge; the Mate is never told its own Talkativeness. A member's message is not scaled.
+          const saved = { ...thought, mateId: mate.id, scaledUrge: scaleUrge(thought.urge, readTalkativeness(mate.profile), perception.from === "member") };
           await repositories.channel.recordThought({
             environmentId: job.environmentId, mateId: mate.id, perceptionId: perception.id, perceptionKind: perception.kind, momentId,
             urge: saved.urge, scaledUrge: saved.scaledUrge, importance: saved.importance, reason: saved.reason, text: saved.text,

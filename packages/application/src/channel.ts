@@ -242,9 +242,12 @@ export const SPEAK_THRESHOLD = 0.6;
 /** The most Mate lines one Moment may hold. */
 export const MOMENT_CAP = 6;
 
-/** A Mate's Urge scaled by its Talkativeness, to the three decimals it is stored with. */
-export function scaleUrge(urge: number, talkativeness: number): number {
-  return Math.round(urge * talkativeness * 1000) / 1000;
+/**
+ * A Mate's Urge scaled by its Talkativeness, to the three decimals it is stored with. Talkativeness scales only unprompted
+ * speech: when a member's Channel_Message is the Perception, the Urge is used unscaled, so a quiet Mate still answers.
+ */
+export function scaleUrge(urge: number, talkativeness: number, fromMember = false): number {
+  return Math.round(urge * (fromMember ? 1 : talkativeness) * 1000) / 1000;
 }
 
 /**

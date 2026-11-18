@@ -863,7 +863,8 @@ describe("a Perception: every Mate thinks, and the one who most wants to speak d
     const cast = crew.map((mate) => ({ ...mate, profile: { ...mate.profile, talkativeness: mate.id === "moulder" ? 1.5 : mate.id === "scullery" ? 0.5 : 1 } }));
     const { run, model, thoughts } = harness({ crew: cast });
     model.think.mockImplementation(urges({ Moulder: 0.4, "Deep Focus": 0.55, Scullery: 1 }));
-    await run("perceive", job());
+    // Unprompted speech: a reading, not a member's line.
+    await run("perceive", { ...job(), perception: { id: "obs-motion", kind: "sensed", source: "Deck cam", summary: "Motion on the east rail.", at: owner.at, from: "reading" } });
     expect(thoughts.map((thought) => [thought.mateId, thought.urge, thought.scaledUrge])).toEqual(expect.arrayContaining([
       ["moulder", 0.4, 0.6], ["deep-focus", 0.55, 0.55], ["scullery", 1, 0.5],
     ]));
@@ -871,6 +872,17 @@ describe("a Perception: every Mate thinks, and the one who most wants to speak d
     expect(model.speak).toHaveBeenCalledTimes(1);
     expect(model.speak.mock.calls[0]![0].mate.name).toBe("Moulder");
     expect(JSON.stringify(model.think.mock.calls)).not.toContain("alkativeness");
+  });
+
+  it("does not scale a Mate's Urge by Talkativeness when a member's message is the Perception", async () => {
+    const cast = crew.map((mate) => ({ ...mate, profile: { ...mate.profile, talkativeness: mate.id === "moulder" ? 0.5 : 1 } }));
+    const { run, model, thoughts } = harness({ crew: cast });
+    model.think.mockImplementation(urges({ Moulder: 0.7, "Deep Focus": 0.1, Scullery: 0.1 }));
+    await run("perceive", job({ receiverMateIds: ["moulder", "deep-focus", "scullery"] }));
+    expect(thoughts.find((thought) => thought.mateId === "moulder")).toMatchObject({ urge: 0.7, scaledUrge: 0.7 });
+    // A quiet Mate (0.5) with Urge 0.7 would have scaled to 0.35 and stayed silent; on a member's message it speaks.
+    expect(model.speak).toHaveBeenCalledTimes(1);
+    expect(model.speak.mock.calls[0]![0].mate.name).toBe("Moulder");
   });
 
   it("lets the highest scaled Urge speak from its Thought, marks the Thought spoke, and hands its line to the others as the next Perception", async () => {

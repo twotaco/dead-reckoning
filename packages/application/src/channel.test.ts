@@ -523,4 +523,10 @@ describe("who speaks for a Perception", () => {
     expect(chooseSpeaker([{ mateId: "a", scaledUrge: scaleUrge(0.4, 1.5) }])).toBe("a");
     expect(chooseSpeaker([{ mateId: "a", scaledUrge: scaleUrge(0.9, 0.5) }])).toBeNull();
   });
+
+  it("does not scale an Urge for a member's message, so a quiet Mate with Urge 0.7 speaks", () => {
+    expect(scaleUrge(0.7, 0.5, true)).toBe(0.7);
+    expect(chooseSpeaker([{ mateId: "a", scaledUrge: scaleUrge(0.7, 0.5, true) }])).toBe("a");
+    expect(chooseSpeaker([{ mateId: "a", scaledUrge: scaleUrge(0.7, 0.5) }])).toBeNull();
+  });
 });
