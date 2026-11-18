@@ -180,7 +180,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
   - [x] 9.1 Add the new measures to `apps/api/scripts/scene-test.ts`
     - Report for each run: Mate lines, the share of readings spoken about, Thoughts kept against lines spoken, repeated phrases, and how often a member's question was answered by a Mate that perceived the answer. Use `freshness` from `packages/application/src/freshness.ts` for repeated phrases.
     - _Requirements: 8.1_
-  - [ ] 9.2 Check every Mate line against what that Mate was given
+  - [x] 9.2 Check every Mate line against what that Mate was given
     - Add a code check beside the existing ones that lists each detail stated as fact that no Perception or memory the Mate was given contained.
     - _Requirements: 4.5_
   - [ ] 9.3 Add the two-World simulated day

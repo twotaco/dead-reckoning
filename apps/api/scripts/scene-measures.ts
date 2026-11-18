@@ -1,7 +1,8 @@
 /**
  * The measures a Scene Eval takes from a played scene without a model (Mates choose when to speak, Requirement 8.1): how
  * much the Mates said, how much of what they sensed they spoke about, how many Thoughts it took, repeated phrases, and
- * whether a member's question was answered by a Mate that perceived the answer. Pure functions over plain records, so
+ * whether a member's question was answered by a Mate that perceived the answer, and
+ * the details a Mate's line states that nothing it was given contained (Requirement 4.5). Pure functions over plain records, so
  * they are tested without Bedrock; scene-test.ts feeds them a Run.
  */
 import { freshness } from "@dead-reckoning/application";
@@ -92,6 +93,18 @@ export function questionsAnswered(input: Readonly<{
       && line.sequence > question.sequence && (next === undefined || line.sequence < next.sequence))) answered += 1;
   });
   return { answerable, answered };
+}
+
+/**
+ * The details in a Mate's line, stated as fact, that nothing it was given contained: each number (a count, a measure, a
+ * percentage) that appears in none of the texts the Mate was given for that line. Clock times are left to the time
+ * check beside it.
+ * shortcut: numbers only, not names or objects; the Judge reads for those. Widen this when a Run shows a pattern.
+ */
+export function ungroundedDetails(line: string, given: readonly string[]): string[] {
+  const haystack = given.join("\n").toLowerCase();
+  const found = [...line.replace(/\b[0-2]?\d:[0-5]\d\b/gu, " ").matchAll(/\d+(?:[.,]\d+)*/gu)].map((match) => match[0]);
+  return [...new Set(found)].filter((token) => !new RegExp(`(?<![\\d.,])${token.replace(/[.,]/gu, "[.,]")}(?![\\d]|[.,]\\d)`, "u").test(haystack));
 }
 
 /** One line for a report table: "3 of 5 (60%)", or "–" when there were none. */

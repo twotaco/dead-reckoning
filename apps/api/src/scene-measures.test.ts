@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { measureScene, questionsAnswered, share, type MeasuredLine, type MeasuredMate } from "../scripts/scene-measures.js";
+import { measureScene, questionsAnswered, share, ungroundedDetails, type MeasuredLine, type MeasuredMate } from "../scripts/scene-measures.js";
 
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 14, 6, minute)).toISOString();
 const line = (sequence: number, senderKind: string, senderMateId: string | null, body: string, minute: number, observationIds: string[] = []): MeasuredLine =>
@@ -49,5 +49,20 @@ describe("the Scene Eval measures (Requirement 8.1)", () => {
     // A Mate line after the next question belongs to that one: the first goes unanswered, and the second has nothing untold.
     const late = [line(1, "member", null, "First", 10), line(2, "member", null, "Second", 11), line(3, "mate", "deck", "Deer.", 12)];
     expect(questionsAnswered({ lines: late, readings: [reading("r1", "p-cam", 5)], mates })).toEqual({ answerable: 1, answered: 0 });
+  });
+});
+
+describe("the check for details no Mate was given (Requirement 4.5)", () => {
+  const given = ["Deck cam: motion, 1 large animal, east rail", "Owner: what did I miss?", "temperature 4 °C, humidity 81%"];
+
+  it("lists each number the line states that nothing given contained", () => {
+    expect(ungroundedDetails("One animal at the rail, 4 degrees, 81 percent damp.", given)).toEqual([]);
+    expect(ungroundedDetails("Three deer, 12 minutes ago, at 81% humidity.", given)).toEqual(["12"]);
+  });
+
+  it("does not count a number as given because it is a part of a longer one, and ignores clock times", () => {
+    expect(ungroundedDetails("It was 41 degrees.", given)).toEqual(["41"]);
+    expect(ungroundedDetails("It moved at 02:14 and again at 02:15.", given)).toEqual([]);
+    expect(ungroundedDetails("Nothing to count here.", given)).toEqual([]);
   });
 });
