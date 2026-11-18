@@ -175,7 +175,7 @@ export class GatewayService {
 }
 
 function gatewayGone(): ControllerError {
-  return new ControllerError("unauthenticated", "This gateway isn't paired any more. Press Reconnect on it in Mission Control.");
+  return new ControllerError("unauthenticated", "This gateway isn't paired any more. Press Reconnect on it in your World's Mates & devices tab.");
 }
 
 /** Protocols and versions a Gateway says it has drivers for; null when there is nothing valid to record. */

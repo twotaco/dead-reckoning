@@ -370,7 +370,7 @@ describe("Fastify API", () => {
     expect(failed.statusCode).toBe(503);
     expect(failed.json()).toEqual({
       status: "error",
-      message: "Mission Control is temporarily unavailable",
+      message: "Animates is temporarily unavailable",
     });
     expect(failed.body).not.toContain("password");
     expect(failed.body).not.toContain("token");

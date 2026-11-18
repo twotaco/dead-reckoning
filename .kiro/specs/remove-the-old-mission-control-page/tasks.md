@@ -46,15 +46,18 @@ The whole story can be built in one run, with a review after each top-level grou
     - Run `npm run build`, `npm run lint` and `npm test` one last time and report the totals. Group 3 is done when all three pass and the searches return nothing. The tests that prove it are the whole suite, with the database tests run.
     - _Requirements: 1, 2, 3, 4_
 
-- [ ] 4. Owner checks (needs the owner)
-  - [ ] 4.1 Review and merge (needs the owner)
+- [x] 4. Owner checks (needs the owner)
+  - [x] 4.1 Review and merge (needs the owner)
     - The owner reads the pull request, including its list of changed tests, and merges it. A worker does not merge.
+    - Done (2026-11-18): the build went in as PR 71, after the spec PR 69 had already merged.
     - _Requirements: 3.5_
 
-  - [ ] 4.2 Deploy and look (needs the owner)
+  - [x] 4.2 Deploy and look (needs the owner)
     - Merging does not deploy. The owner decides when to deploy the web service. After the deploy, the owner opens `/worlds/dead-reckoning` signed out and signed in, and checks that the page looks and works as before.
+    - Done (2026-11-19): deployed; the owner checked the page, and the live API answers 404 for `/api/mission-control`.
     - _Requirements: 1.4, 2.2_
 
-  - [ ] 4.3 Decide on the leftover wording (needs the owner)
+  - [x] 4.3 Decide on the leftover wording (needs the owner)
     - The owner says whether to reword the two messages that still say "Mission Control", as a separate small story, or leave them. Nothing in this story depends on the answer.
+    - Done (2026-11-19): reworded, as a small fix rather than a story. Three messages, not two: "Typed in Mission Control" is now "Typed in by hand" (worked out when the Channel is read, not stored, so old entries change too); the gateway message now points at the World's Mates & devices tab; the shared 503 message now says "Animates is temporarily unavailable".
     - _Requirements: none_
