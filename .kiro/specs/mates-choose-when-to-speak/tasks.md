@@ -25,7 +25,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
 
 ## Tasks
 
-- [ ] 1. Give the model contract Perceptions, Thoughts, and Urges
+- [x] 1. Give the model contract Perceptions, Thoughts, and Urges
   - [x] 1.1 Add the Thought types and the validator
     - In `packages/application/src/channel.ts`, add `Perception`, `MateThought` (Urge from 0 to 1, importance from 1 to 5, a reason, a short private text, and the ids it rests on) and `validateThought` beside `validateMateTurn`. Export them from `packages/application/src/index.ts`.
     - `validateThought` clamps the Urge to 0 to 1 and the importance to 1 to 5, keeps only citations among the ids the Mate was given, and counts each dropped citation as one Validator_Rescue through `RescueNote`.
@@ -47,7 +47,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
   - [x] 1.5 Write a test that no instruction names a genre
     - Check the assembled `THINK_SYSTEM` and `speak` instructions contain no World-specific word from the scene fixtures (character names, "cottage", "lightning").
     - _Requirements: 5.1, 5.2_
-  - [ ] 1.6 Write unit tests for the Thought and line steps
+  - [x] 1.6 Write unit tests for the Thought and line steps
     - With a stub model: a Thought with a scaled Urge below the threshold produces no `speak` call; a malformed Thought is repaired or dropped by the validator and counted.
     - _Requirements: 1.4, 2.1, 2.3_
 
