@@ -188,6 +188,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - _Requirements: 8.2_
   - [ ] 9.4 Update the existing scenes and write the tests
     - Update `cottage.json`, `house-watch.json`, `live-repeats.json`, `moving-search.json` and `return-visit.json` only where a Perception changes how a scene is played, and keep their checks. Extend `apps/api/src/scene-fixtures.test.ts` for the new scenes and measures. The worker does not run `npm run scene:eval`; the owner's side runs it.
+    - The fake channel repository in `apps/api/scripts/scene-test.ts` must get `thoughtsAbout`, `recordThought`, `lastSaidBy`, `markThoughtSpoke` and `unreflectedThoughts`, and must stop using handlers for kinds that are no longer queued (such as `mate_turn` and `director_turn` for a reading or a member's message).
     - _Requirements: 4.5, 8.1, 8.2, 8.4_
 
 - [ ] 10. Record the replaced requirements
