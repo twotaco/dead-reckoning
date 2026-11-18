@@ -155,23 +155,6 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
     }
   });
 
-  api.get("/api/mission-control", async (request, reply) => {
-    const authentication = await authenticateRequest(
-      request,
-      options.authentication,
-      "tenant_read",
-    );
-    if (authentication === undefined) {
-      return reply.code(401).send(authenticationError());
-    }
-
-    try {
-      return await missionControl.getView(authentication);
-    } catch {
-      return reply.code(503).send(serviceError());
-    }
-  });
-
   api.get("/api/world", async (request, reply) => {
     if (options.world === undefined) {
       return reply.code(503).send({ status: "error", message: "The Animates world view is not configured." });

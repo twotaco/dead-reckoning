@@ -131,7 +131,7 @@ The target is a real intermittently occupied cottage near Lake Yamanaka, with a 
 - **Raspberry Pi Zero W revision 1.1:** rides on the Roomba, wired to its USB port, and is part of Moulder's Body. Limited resources: a bridge and sensor host, not a model host.
 - **Roomba-mounted camera:** part of Moulder's Body, his own low-level view, if connected through the Pi.
 - **TP-Link Tapo C520WS:** outdoor wildlife camera, the Mate Deep Focus. Local RTSP/ONVIF, so it needs the gateway. Validate stills, events, and PTZ separately.
-- **Tuya sensors and devices:** an indoor temperature and humidity sensor and a smart door lock through Tuya, both plain tools with no character. Door locks are read-only: reporting state is useful, and AI should not unlock a door.
+- **Tuya sensors and devices:** an indoor temperature and humidity sensor, a smart door lock and a smoke or fire alarm through Tuya, plain tools with no character unless the owner gives one a Mate. Animates builds to whatever each device allows, and the World's owner decides what is used: a lock reports its state, and locking and unlocking stay off until the owner turns them on, then start as Ask like any physical capability.
 - **Smart light switches:** owned but not yet installed. A good candidate for showing a new device joining the crew.
 - **Older 27-inch iMac:** the always-on gateway, not the brain and not a Mate for now. It could become one later.
 - **Docomo HR02 / IIJmio network:** cottage connectivity, not assumed perfect. Prefer events and snapshots over continuous streaming.
