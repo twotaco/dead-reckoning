@@ -2,7 +2,7 @@ import fc from "fast-check";
 import type { ChannelMessageRecord, TenantRepositories } from "@dead-reckoning/postgres";
 import { describe, expect, it } from "vitest";
 
-import { deliver, deliverMessage, perceptionOfMessage, receiversOf } from "./perceptions.js";
+import { deliver, deliverMessage, perceptionOfMessage, receiversOf, untoldReadings } from "./perceptions.js";
 
 const crewIds = ["moulder", "deep-focus", "scullery"];
 const line = (over: Partial<ChannelMessageRecord> = {}): ChannelMessageRecord => ({
@@ -70,5 +70,14 @@ describe("delivering a Perception", () => {
     expect(queued[0]).toMatchObject({ payload: { receiverMateIds: ["deep-focus", "scullery"], momentId: "moment-1", mateLines: 2 } });
     await deliver(repositories, "env", perceptionOfMessage(line({ id: "m3" })), []);
     expect(queued).toHaveLength(1);
+  });
+});
+
+describe("what a member has not been told", () => {
+  it("drops a reading that a later line cites, whoever said it, and keeps the order of the rest", () => {
+    const readings = [{ id: "a" }, { id: "b" }, { id: "c" }];
+    expect(untoldReadings(readings, [{ observationIds: ["b"] }, { observationIds: [] }, {}])).toEqual([{ id: "a" }, { id: "c" }]);
+    expect(untoldReadings(readings, [])).toEqual(readings);
+    expect(untoldReadings(readings, [{ observationIds: ["a", "b", "c", "z"] }])).toEqual([]);
   });
 });

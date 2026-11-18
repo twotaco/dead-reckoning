@@ -1155,6 +1155,37 @@ describe("a member's line reaches every Mate, and the one who knows can answer",
     expect(model.speak).not.toHaveBeenCalled();
   });
 
+  it("leaves out a reading a later line cites, or that was posted as a card, and gives the rest", async () => {
+    const line = (sequence: number, senderKind: string, observationIds: string[]) => ({
+      id: `m${sequence}`, sequence, senderKind, senderMateId: null, senderLabel: "Deep Focus", body: "Said.", observationIds, createdAt: "2026-11-07T00:58:00.000Z",
+    });
+    const both = [
+      ...readings,
+      reading("r-cam2", "p-cam", "Deck cam", "2026-11-07T00:52:00.000Z", "A second deer."),
+      reading("r-cam3", "p-cam", "Deck cam", "2026-11-07T00:53:00.000Z", "A crow."),
+    ];
+    const { run, model } = harness({
+      readings: both, memberContext: { addresseeMateIds: [], previous: { sequence: 1, at: "2026-11-07T00:40:00.000Z" } },
+      since: [line(2, "mate", ["r-cam"]), line(3, "card", ["r-cam2"])],
+    });
+    model.think.mockImplementation(quiet);
+    await run("perceive", job());
+    const deepFocus = model.think.mock.calls.find((call) => call[0].mate.name === "Deep Focus")![0];
+    expect(deepFocus.unreported!.map((item) => item.id)).toEqual(["r-cam3"]);
+    // Moulder's own reading was cited by no one.
+    expect(model.think.mock.calls.find((call) => call[0].mate.name === "Moulder")![0].unreported!.map((item) => item.id)).toEqual(["r-roomba"]);
+  });
+
+  it("gives nothing when everything its Body reported has been told, and omits the field", async () => {
+    const { run, model } = harness({
+      readings, memberContext: { addresseeMateIds: [], previous: { sequence: 1, at: "2026-11-07T00:40:00.000Z" } },
+      since: [{ id: "m2", sequence: 2, senderKind: "mate", senderLabel: "Moulder", body: "Both.", observationIds: ["r-cam", "r-roomba"], createdAt: "2026-11-07T00:58:00.000Z" }],
+    });
+    model.think.mockImplementation(quiet);
+    await run("perceive", job());
+    for (const [input] of model.think.mock.calls) expect(input).not.toHaveProperty("unreported");
+  });
+
   it("keeps the citation of a reading the Thought was given", async () => {
     const { run, model, thoughts } = harness({
       readings, memberContext: { addresseeMateIds: [], previous: { sequence: 1, at: "2026-11-07T00:40:00.000Z" } },

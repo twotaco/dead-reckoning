@@ -67,3 +67,16 @@ export async function deliverMessage(
   const receivers = receiversOf({ kind: "message", message }, crew.map((mate) => mate.id));
   await deliver(repositories, environmentId, perceptionOfMessage(message), receivers, moment);
 }
+
+/**
+ * The readings a member has not been told: those no Channel line after their previous message cites. A card cites the
+ * reading it was posted for, so a reading posted as a card is told as well. What is left is what the Mates who
+ * perceived it can say.
+ */
+export function untoldReadings<T extends Readonly<{ id: string }>>(
+  readings: readonly T[],
+  linesAfter: readonly Readonly<{ observationIds?: readonly string[] }>[],
+): T[] {
+  const told = new Set(linesAfter.flatMap((line) => line.observationIds ?? []));
+  return readings.filter((reading) => !told.has(reading.id));
+}

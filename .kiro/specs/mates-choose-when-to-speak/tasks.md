@@ -131,7 +131,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
   - [x] 5.2 Give every Thought what only its Mate perceived since the member's previous message
     - For every member message, no matter what it says, each receiving Mate's `think` input gets the readings its own Body reported since that member's previous message in the Channel (the data behind `latestReports` in `mate_turn`), marked as its own. No code decides whether the message is a question.
     - _Requirements: 3.2_
-  - [ ] 5.3 Leave out what the member has been told
+  - [x] 5.3 Leave out what the member has been told
     - From that list, leave out a reading once a Channel line after the member's previous message cites it (`observationIds` on `app.channel_message`), or when it was posted as a card. What is left is what the member has not been told, so the Mates who perceived it can say it. Do not write the answer in code.
     - _Requirements: 3.3_
   - [ ] 5.4 Write the tests

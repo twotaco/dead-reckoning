@@ -55,7 +55,7 @@ import { DeviceActionError, MovementCapabilityError, readTalkativeness } from "@
 
 import { movementPolicyFor } from "./movement-capability.js";
 import { LOOK_AGAIN, askPointer, asksToStop, groundLabels, movementFor } from "./movement-loop-view.js";
-import { deliver, deliverMessage, receiversOf } from "./perceptions.js";
+import { deliver, deliverMessage, receiversOf, untoldReadings } from "./perceptions.js";
 import type { WorkHandler } from "./worker.js";
 
 /** The latest lines everyone sees word for word, after the World's running summary. */
@@ -295,11 +295,18 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         // What each Mate's own Body reported since that member's previous line. The Mate decides whether it answers anything.
         const own = new Map<string, readonly ChannelObservation[]>();
         if (member !== null) {
+          const readings = new Map<string, readonly ChannelObservation[]>();
           for (const mate of receivers) {
             if (mate.body === null) continue;
-            own.set(mate.id, await repositories.channel.readingsBetween(
+            readings.set(mate.id, await repositories.channel.readingsBetween(
               job.environmentId, mate.body.providerId, member.previous?.at ?? null, perception.at));
           }
+          // Leave out what the member was already told: a line after their previous one cites it, or it was posted as a card.
+          const after = [...readings.values()].some((list) => list.length > 0)
+            ? member.previous === null ? await repositories.channel.recent(job.environmentId, 200)
+              : await repositories.channel.since(job.environmentId, member.previous.sequence, 500)
+            : [];
+          for (const [mateId, list] of readings) own.set(mateId, untoldReadings(list, after));
         }
         return { ...loaded, receivers, movements, lastSaid, member, own };
       });
