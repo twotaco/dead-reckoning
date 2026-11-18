@@ -121,6 +121,7 @@ export {
   type ClaimedWork,
   type EnqueueWorkInput,
   type PendingWorkKind,
+  type PerceivePayload,
   type PendingWorkQueue,
   type PendingWorkRepository,
   type WorkOutcome,

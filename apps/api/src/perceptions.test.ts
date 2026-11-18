@@ -1,0 +1,74 @@
+import fc from "fast-check";
+import type { ChannelMessageRecord, TenantRepositories } from "@dead-reckoning/postgres";
+import { describe, expect, it } from "vitest";
+
+import { deliver, deliverMessage, perceptionOfMessage, receiversOf } from "./perceptions.js";
+
+const crewIds = ["moulder", "deep-focus", "scullery"];
+const line = (over: Partial<ChannelMessageRecord> = {}): ChannelMessageRecord => ({
+  id: "m1", sequence: 1, senderKind: "member", senderMateId: null, senderLabel: "Owner", addresseeMateIds: [], wakeReason: "member",
+  body: "Anyone awake?", observationIds: [], mediaIds: [], request: null, createdAt: "2026-11-07T01:01:00.000Z", ...over,
+});
+
+describe("who receives a Perception", () => {
+  // Property 2: A reading reaches only the Mate whose Body sensed it, and a Channel line reaches every Mate except its sender
+  it("sends a reading only to the Mate whose Body sensed it, and a line to everyone but its sender", () => {
+    fc.assert(fc.property(
+      fc.subarray(crewIds, { minLength: 1 }), fc.constantFrom(...crewIds), fc.constantFrom("mate", "member", "card"),
+      (crew, who, senderKind) => {
+        const reading = receiversOf({ kind: "reading", mateId: who }, crew);
+        expect(reading).toEqual(crew.includes(who) ? [who] : []);
+        const said = receiversOf({ kind: "message", message: { senderKind: senderKind as "mate", senderMateId: senderKind === "mate" ? who : null, addresseeMateIds: [], request: null } }, crew);
+        expect(said).toEqual(crew.filter((id) => senderKind !== "mate" || id !== who));
+      },
+    ));
+  });
+
+  it("gives a reading from a Shared Tool to no one, since its card is what the Mates perceive", () => {
+    expect(receiversOf({ kind: "reading", mateId: null }, crewIds)).toEqual([]);
+  });
+
+  it("sends a Mate's own action result, and a note that it didn't go ahead, only to the Mate it names", () => {
+    const refused = { senderKind: "director" as const, senderMateId: null, addresseeMateIds: ["moulder"], request: { refused: { what: "a run", reason: "busy" } } };
+    expect(receiversOf({ kind: "message", message: refused }, crewIds)).toEqual(["moulder"]);
+    expect(perceptionOfMessage(line({ ...refused, senderLabel: "Director", id: "d1" }))).toMatchObject({ kind: "result", from: "director" });
+  });
+
+  it("sends a Direction line to no one", () => {
+    const direction = { senderKind: "director" as const, senderMateId: null, addresseeMateIds: ["moulder"], request: null };
+    expect(receiversOf({ kind: "message", message: direction }, crewIds)).toEqual([]);
+  });
+
+  it("gives a Mate with no Body every Channel line like the others", () => {
+    expect(receiversOf({ kind: "message", message: { senderKind: "member", senderMateId: null, addresseeMateIds: [], request: null } }, crewIds)).toContain("scullery");
+  });
+});
+
+describe("delivering a Perception", () => {
+  const queue = () => {
+    const queued: Record<string, unknown>[] = [];
+    const repositories = {
+      pendingWork: { enqueue: async (work: Record<string, unknown>) => { queued.push(work); return "job"; } },
+      channel: { crew: async () => crewIds.map((id) => ({ id })) },
+    } as unknown as TenantRepositories;
+    return { queued, repositories };
+  };
+
+  it("queues one job for the Perception, with a dedupe key of its own, starting a new Moment", async () => {
+    const { queued, repositories } = queue();
+    await deliverMessage(repositories, "env", line());
+    expect(queued).toHaveLength(1);
+    expect(queued[0]).toMatchObject({
+      environmentId: "env", kind: "perceive", dedupeKey: "perceive:m1",
+      payload: { perception: { id: "m1", kind: "told", from: "member" }, receiverMateIds: crewIds, mateLines: 0 },
+    });
+  });
+
+  it("keeps a Mate's line in the Moment it came from, and queues nothing without receivers", async () => {
+    const { queued, repositories } = queue();
+    await deliverMessage(repositories, "env", line({ id: "m2", senderKind: "mate", senderMateId: "moulder" }), { momentId: "moment-1", mateLines: 2 });
+    expect(queued[0]).toMatchObject({ payload: { receiverMateIds: ["deep-focus", "scullery"], momentId: "moment-1", mateLines: 2 } });
+    await deliver(repositories, "env", perceptionOfMessage(line({ id: "m3" })), []);
+    expect(queued).toHaveLength(1);
+  });
+});

@@ -77,7 +77,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - Add `perceive` to `PendingWorkKind` in `packages/postgres/src/pending-work.ts` and to the kind check on `app.pending_work`, in a new migration with the next free number. The Down Migration restores the check as it was.
     - A `perceive` job carries one Perception (its kind, its id), the ids of the Mates who receive it, the Moment's id, and the number of Mate lines the Moment holds so far.
     - _Requirements: 1.1-1.3_
-  - [ ] 3.2 Add `apps/api/src/perceptions.ts`
+  - [x] 3.2 Add `apps/api/src/perceptions.ts`
     - `receiversOf` (new) says who receives a Perception: a reading goes to the Mate whose Body it is; a Channel_Message from a member, a Mate, or a card goes to every Mate except its sender; the result of a Mate's own action, and a "didn't go ahead" Director message, go to the Mate they name. Direction lines are delivered to no one.
     - `deliver` (new) enqueues one `perceive` job for the Perception, with a dedupe key per Perception.
     - A Mate with no Body receives Channel lines like the others.
