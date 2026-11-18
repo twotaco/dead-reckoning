@@ -106,7 +106,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - A failing `speak` is retried the same way, and after the last attempt that Perception ends with no line. One World's retry does not hold up another World's jobs, and a retry never calls `deviceActions.propose` or any physical action path: a proposal is made only after the line is posted, and a retried job that finds its line already posted does nothing. A retry that finds the speaker's Thought already marked spoke (`markThoughtSpoke` ran in the same transaction as the post) skips it.
     - The Director's `director_turn` no longer chooses who speaks. Remove that choice, leave `next` unused by the Channel, and keep the Heartbeat and the refusal message.
     - _Requirements: 2.4, 6.1-6.3_
-  - [ ] 3.8 Make a Heartbeat request a Perception
+  - [x] 3.8 Make a Heartbeat request a Perception
     - When the Heartbeat's choice names a Mate and a request, deliver it as a Perception to that Mate only, as a new Moment. The Mate thinks about it and may stay silent. Nothing forces a turn.
     - _Requirements: 2.4, introduction_
   - [ ] 3.9 Write the property tests

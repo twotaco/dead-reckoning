@@ -666,7 +666,25 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       log(`heartbeat in ${job.environmentId}: ${asked === undefined ? "nothing needed doing" : `asked ${asked.name}: ${choice.request ?? "(no request)"}`}`);
       const labels = groundLabels(scene.lines, null);
       for (const reading of scene.readings) labels.set(reading.id, `${reading.providerAlias}: ${observationSummary(reading)}`.slice(0, 120));
-      await direct(job, as, choice, "heartbeat", 0, scene.crew, labels);
+      // A move or look the Director asks for is a pointer in plain words; the Mate decides.
+      const request = askPointer(choice, labels) ?? choice.request;
+      if (asked === undefined || request === null) return;
+      await runner.run(as("character_write"), async (repositories) => {
+        // Direction is visible, so the owner can see why a Mate was asked.
+        const direction = await repositories.channel.post({
+          environmentId: job.environmentId,
+          senderKind: "director",
+          senderLabel: "Director",
+          addresseeMateIds: [asked.id],
+          wakeReason: "heartbeat",
+          // The model often names the Mate itself; don't name it twice.
+          body: request.toLowerCase().startsWith(asked.name.toLowerCase()) ? request : `${asked.name}: ${request}`,
+        });
+        // The request reaches only that Mate, as a new Moment's Perception it may think about and ignore. No turn is forced.
+        await deliver(repositories, job.environmentId, {
+          id: direction.id, kind: "told", source: "Director", summary: request, at: direction.createdAt, from: "director",
+        }, [asked.id], undefined, true);
+      });
     },
   };
 

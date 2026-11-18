@@ -703,8 +703,12 @@ describe("the Channel's work", () => {
 
     cottage.model.heartbeat.mockResolvedValueOnce({ mateId: "moulder", request: "Moulder, do your rounds of the sunroom." });
     await cottage.run("heartbeat", {});
+    // The request reaches only Moulder, as a Perception he may ignore (Decision 3); no turn is forced.
     expect(cottage.queued).toEqual([expect.objectContaining({
-      kind: "mate_turn", payload: { mateId: "moulder", wake: "heartbeat", chain: 0, request: "Moulder, do your rounds of the sunroom." },
+      kind: "perceive", payload: expect.objectContaining({
+        heartbeat: true, receiverMateIds: ["moulder"], mateLines: 0,
+        perception: expect.objectContaining({ kind: "told", from: "director", summary: "Moulder, do your rounds of the sunroom." }),
+      }),
     })]);
     expect(cottage.posted.at(-1)).toMatchObject({ senderKind: "director", body: "Moulder, do your rounds of the sunroom." });
   });
@@ -966,5 +970,20 @@ describe("a Perception: every Mate thinks, and the one who most wants to speak d
     model.think.mockImplementation(urges({ "Deep Focus": 0.9 }));
     await run("perceive", { ...job({ mateLines: 5 }), perception: { id: "obs-motion", kind: "sensed", source: "Deck cam", summary: "Motion on the east rail.", at: owner.at, from: "reading" }, receiverMateIds: ["deep-focus"] });
     expect(posted[0]).toMatchObject({ request: { picture: "A large dark animal by the east rail.", momentCapped: true } });
+  });
+
+  it("lets a Mate ignore a Heartbeat's request, and answer it when its Urge is high enough", async () => {
+    const heartbeat = { ...job(), receiverMateIds: ["moulder"], heartbeat: true, perception: { ...owner, id: "d1", source: "Director", from: "director" as const, summary: "Do your rounds." } };
+    const quiet = harness();
+    quiet.model.think.mockImplementation(urges({ Moulder: 0.2 }));
+    await quiet.run("perceive", heartbeat);
+    expect(quiet.model.think).toHaveBeenCalledTimes(1);
+    expect(quiet.model.speak).not.toHaveBeenCalled();
+    expect(quiet.thoughts).toHaveLength(1);
+
+    const willing = harness();
+    willing.model.think.mockImplementation(urges({ Moulder: 0.8 }));
+    await willing.run("perceive", heartbeat);
+    expect(willing.model.speak.mock.calls[0]![0]).toMatchObject({ wake: "heartbeat", request: "Do your rounds." });
   });
 });
