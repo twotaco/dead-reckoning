@@ -25,6 +25,8 @@ describeDatabase("PostgreSQL: what a member's message names and where it stands"
 
   const cleanup = async () => {
     await pool.query("DELETE FROM app.channel_message WHERE environment_id = ANY($1::uuid[])", [[world, otherWorld]]);
+    await pool.query("DELETE FROM app.observation WHERE provider_id = '7f100000-0000-4000-8000-000000000e17'");
+    await pool.query("DELETE FROM app.provider WHERE id = '7f100000-0000-4000-8000-000000000e17'");
     await pool.query("DELETE FROM app.mate WHERE id = $1", [mate]);
   };
 
@@ -81,5 +83,28 @@ describeDatabase("PostgreSQL: what a member's message names and where it stands"
     `, [seed.organization, otherWorld, seed.owner]).then((result) => ({ id: String(result.rows[0].id) }));
     expect(await runner.run(agent(), (repositories) => repositories.channel.memberMessageContext(world, elsewhere.id))).toBeNull();
     await expect(runner.run(agent(), (repositories) => repositories.channel.memberMessageContext(otherWorld, elsewhere.id))).rejects.toThrow();
+  });
+
+  it("reads what one device reported between two times, newest ten first-cut and oldest first, and no other World's", async () => {
+    const provider = "7f100000-0000-4000-8000-000000000e17";
+    const insertReading = (at: string) => pool.query(`
+      INSERT INTO app.observation (organization_id, environment_id, provider_id, provider_kind, source_identity, source_time_status,
+        observation_type, fact, idempotency_key, received_at)
+      VALUES ($1, $2, $3, 'installed_device', 'readings-test', 'unavailable', 'reading', '{}'::jsonb, $4, $5)
+    `, [seed.organization, world, provider, `readings-test-${at}`, at]);
+    await pool.query(`
+      INSERT INTO app.provider (id, organization_id, environment_id, kind, display_alias) VALUES ($1, $2, $3, 'installed_device', 'Readings test')
+      ON CONFLICT DO NOTHING
+    `, [provider, seed.organization, world]);
+    for (const at of ["2026-11-01T10:00:00Z", "2026-11-01T11:00:00Z", "2026-11-01T12:00:00Z", "2026-11-01T13:00:00Z"]) await insertReading(at);
+    const read = (after: string | null, upTo: string, limit?: number, environmentId = world, context = agent()) =>
+      runner.run(context, (repositories) => repositories.channel.readingsBetween(environmentId, provider, after, upTo, limit));
+    const hours = (rows: readonly { at: string }[]) => rows.map((row) => new Date(row.at).getUTCHours());
+    expect(hours(await read("2026-11-01T10:00:00Z", "2026-11-01T12:00:00Z"))).toEqual([11, 12]);
+    expect(hours(await read(null, "2026-11-01T13:00:00Z"))).toEqual([10, 11, 12, 13]);
+    expect(hours(await read(null, "2026-11-01T13:00:00Z", 2))).toEqual([12, 13]);
+    expect(await read("2026-11-01T13:00:00Z", "2026-11-01T14:00:00Z")).toEqual([]);
+    await expect(read(null, "2026-11-01T13:00:00Z", 10, otherWorld)).rejects.toThrow();
+    expect(await runner.run(agent([otherWorld]), (repositories) => repositories.channel.readingsBetween(otherWorld, provider, null, "2026-11-02T00:00:00Z"))).toEqual([]);
   });
 });

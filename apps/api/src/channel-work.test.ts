@@ -74,6 +74,8 @@ function harness(options: Readonly<{
   crew?: ChannelMate[];
   /** Thoughts already saved, as a retried job finds them. */
   thoughts?: Record<string, unknown>[];
+  /** Every reading any device reported, for what a Mate perceived since a member's previous line. */
+  readings?: ChannelObservation[];
   /** Whom a member's message names, and where their previous message stands. */
   memberContext?: { addresseeMateIds: string[]; previous: { sequence: number; at: string } | null };
   /** More of a repository than the defaults give, by name, for movement. */
@@ -150,6 +152,8 @@ function harness(options: Readonly<{
         return true;
       },
       lastSaidBy: async () => null,
+      readingsBetween: async (_env: string, providerId: string, after: string | null, upTo: string) =>
+        (options.readings ?? []).filter((reading) => reading.providerId === providerId && (after === null || reading.at > after) && reading.at <= upTo),
       memberMessageContext: async () => options.memberContext ?? { addresseeMateIds: [], previous: null },
       direction: async () => ({ name: "Cottage", description: "A cottage.", scenario: options.scenario ?? "", heartbeatMinutes: 30, timeZone: "Asia/Tokyo" }),
       stillKey: async (_env: string, mediaIds: readonly string[]) => (mediaIds.length > 0 ? "org/x/still.jpg" : null),
@@ -1124,6 +1128,47 @@ describe("a member's line reaches every Mate, and the one who knows can answer",
     // Named, and still free to say nothing.
     expect(model.speak).not.toHaveBeenCalled();
     expect(posted).toEqual([]);
+  });
+
+  const reading = (id: string, providerId: string, alias: string, at: string, summary: string): ChannelObservation => ({
+    id, providerId, providerAlias: alias, observationType: "reading", fact: { summary }, at, mediaIds: [],
+  });
+  const readings = [
+    reading("r-old", "p-cam", "Deck cam", "2026-11-07T00:30:00.000Z", "Before their last line."),
+    reading("r-cam", "p-cam", "Deck cam", "2026-11-07T00:50:00.000Z", "A deer at the rail."),
+    reading("r-roomba", "p-roomba", "Moulder's chassis", "2026-11-07T00:55:00.000Z", "Stuck on the rug."),
+    reading("r-later", "p-cam", "Deck cam", "2026-11-07T01:30:00.000Z", "After their line."),
+  ];
+
+  it("gives each Mate only what its own Body reported since the member's previous line, whatever the line says", async () => {
+    const { run, model } = harness({
+      readings, memberContext: { addresseeMateIds: [], previous: { sequence: 1, at: "2026-11-07T00:40:00.000Z" } },
+    });
+    model.think.mockImplementation(quiet);
+    await run("perceive", { ...job(), perception: { ...owner, summary: "Good morning." } });
+    const unreported = new Map(model.think.mock.calls.map((call) => [call[0].mate.name, call[0].unreported]));
+    expect(unreported.get("Deep Focus")).toEqual([{ id: "r-cam", source: "Deck cam", at: expect.stringContaining("Sat 7 Nov"), summary: "A deer at the rail." }]);
+    expect(unreported.get("Moulder")).toEqual([expect.objectContaining({ id: "r-roomba", summary: "Stuck on the rug." })]);
+    // No Body, nothing perceived of its own.
+    expect(unreported.get("Scullery")).toBeUndefined();
+    // Nothing asks the Mate to answer.
+    expect(model.speak).not.toHaveBeenCalled();
+  });
+
+  it("keeps the citation of a reading the Thought was given", async () => {
+    const { run, model, thoughts } = harness({
+      readings, memberContext: { addresseeMateIds: [], previous: { sequence: 1, at: "2026-11-07T00:40:00.000Z" } },
+    });
+    model.think.mockImplementation(async (input) => ({ ...(await quiet(input)), cites: input.mate.name === "Deep Focus" ? ["r-cam"] : [] }));
+    await run("perceive", job());
+    expect(thoughts.find((thought) => thought.mateId === "deep-focus")).toMatchObject({ cites: ["r-cam"] });
+  });
+
+  it("gives no readings for a line from a Mate or a reading", async () => {
+    const { run, model } = harness({ readings, memberContext: { addresseeMateIds: [], previous: null } });
+    model.think.mockImplementation(quiet);
+    await run("perceive", { ...job(), receiverMateIds: ["deep-focus"], perception: { ...owner, id: "msg-9", source: "Moulder", from: "mate" } });
+    expect(model.think.mock.calls[0]![0]).not.toHaveProperty("unreported");
   });
 
   it("does not say it was spoken to for a line from a Mate or a reading", async () => {

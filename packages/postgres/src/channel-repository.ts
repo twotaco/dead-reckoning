@@ -181,6 +181,11 @@ export interface ChannelRepository {
    * in the Channel, or null when it is their first. Null as a whole when the message is not a member's.
    */
   memberMessageContext(environmentId: string, messageId: string): Promise<MemberMessageContext | null>;
+  /**
+   * What one device reported after a time (exclusive, or from the start when null) up to a time (inclusive): at most
+   * `limit` of the newest, oldest first.
+   */
+  readingsBetween(environmentId: string, providerId: string, after: string | null, upTo: string, limit?: number): Promise<readonly ChannelObservation[]>;
 }
 
 /** A member's message: the Mates it names, and the same member's previous message. */
@@ -415,6 +420,19 @@ export class PgChannelRepository implements ChannelRepository {
       addresseeMateIds: uuidArray(row.addressee_mate_ids),
       previous: row.previous_sequence === null ? null : { sequence: Number(row.previous_sequence), at: isoTime(row.previous_at) },
     };
+  }
+
+  async readingsBetween(environmentId: string, providerId: string, after: string | null, upTo: string, limit = 10): Promise<readonly ChannelObservation[]> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT o.id, o.provider_id, p.display_alias, o.observation_type, o.fact, o.received_at, o.media_ids
+      FROM app.observation AS o
+      JOIN app.provider AS p ON p.id = o.provider_id AND p.organization_id = o.organization_id AND p.environment_id = o.environment_id
+      WHERE o.organization_id = $1 AND o.environment_id = $2 AND o.provider_id = $3
+        AND ($4::timestamptz IS NULL OR o.received_at > $4::timestamptz) AND o.received_at <= $5::timestamptz
+      ORDER BY o.received_at DESC LIMIT $6
+    `, [this.context.organizationId, environmentId, providerId, after, upTo, Math.max(1, Math.min(limit, 50))]);
+    return result.rows.map(toObservation).reverse();
   }
 
   async crew(environmentId: string): Promise<readonly ChannelMate[]> {

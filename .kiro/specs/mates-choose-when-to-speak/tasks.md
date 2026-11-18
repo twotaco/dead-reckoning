@@ -128,7 +128,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
   - [x] 5.1 Tell a Thought it was spoken to
     - When a member's message names a Mate (`mentionedMates` in `packages/application/src/channel.ts`, `addresseeMateIds` on the message), that Mate's `think` input says it was spoken to. It may still stay silent.
     - _Requirements: 3.1, 3.4_
-  - [ ] 5.2 Give every Thought what only its Mate perceived since the member's previous message
+  - [x] 5.2 Give every Thought what only its Mate perceived since the member's previous message
     - For every member message, no matter what it says, each receiving Mate's `think` input gets the readings its own Body reported since that member's previous message in the Channel (the data behind `latestReports` in `mate_turn`), marked as its own. No code decides whether the message is a question.
     - _Requirements: 3.2_
   - [ ] 5.3 Leave out what the member has been told

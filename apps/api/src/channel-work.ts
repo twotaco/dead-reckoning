@@ -27,6 +27,7 @@ import {
   type ChannelModel,
   type MateThought,
   type MateTurn,
+  type OwnReading,
   type ThoughtInput,
   type CrewMember,
   type InnerLife,
@@ -291,7 +292,16 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         }
         // A member's line: whom it names (and, for readings they were not told, where their previous line stands).
         const member = perception.from === "member" ? await repositories.channel.memberMessageContext(job.environmentId, perception.id) : null;
-        return { ...loaded, receivers, movements, lastSaid, member };
+        // What each Mate's own Body reported since that member's previous line. The Mate decides whether it answers anything.
+        const own = new Map<string, readonly ChannelObservation[]>();
+        if (member !== null) {
+          for (const mate of receivers) {
+            if (mate.body === null) continue;
+            own.set(mate.id, await repositories.channel.readingsBetween(
+              job.environmentId, mate.body.providerId, member.previous?.at ?? null, perception.at));
+          }
+        }
+        return { ...loaded, receivers, movements, lastSaid, member, own };
       });
       // Someone already spoke for this Perception (a retry): no one speaks twice from one Perception.
       if (scene.thoughts.some((thought) => thought.spoke)) return;
@@ -309,6 +319,9 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           const thought = await metered(as, job.environmentId, mate.id, () => model.think(thoughtInput(scene, mate, recalled, perception, image, {
             movement: scene.movements.get(mate.id), lastSaid: scene.lastSaid.get(mate.id) ?? null,
             spokenTo: scene.member?.addresseeMateIds.includes(mate.id) === true,
+            unreported: (scene.own.get(mate.id) ?? []).map((reading) => ({
+              id: reading.id, source: reading.providerAlias, at: scene.clock(reading.at), summary: observationSummary(reading),
+            })),
           })));
           return { mate, thought, failed: false };
         } catch (error) {
@@ -830,7 +843,7 @@ function speakInput(
 /** What a Mate is given to think about one Perception. */
 function thoughtInput(
   scene: Scene, mate: ChannelMate, recalled: RecallSet, perception: PerceivePayload["perception"], image: Uint8Array | null,
-  more: Readonly<{ movement: Awaited<ReturnType<typeof movementFor>>; lastSaid: string | null; spokenTo?: boolean }>,
+  more: Readonly<{ movement: Awaited<ReturnType<typeof movementFor>>; lastSaid: string | null; spokenTo?: boolean; unreported?: readonly OwnReading[] }>,
 ): ThoughtInput {
   const side = mateSide(scene, mate, recalled, more.movement);
   return {
@@ -848,6 +861,7 @@ function thoughtInput(
     },
     lastSaid: more.lastSaid,
     ...(more.spokenTo === true ? { spokenTo: true } : {}),
+    ...(more.unreported === undefined || more.unreported.length === 0 ? {} : { unreported: more.unreported }),
   };
 }
 

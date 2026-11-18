@@ -413,6 +413,14 @@ describe("a Thought", () => {
       expect(heard).toHaveLength(cites.filter((id) => !given.includes(id)).length);
     }));
   });
+
+  it("may cite a reading of its own Body it was given as unreported, and not one it was not given", () => {
+    const input: ThoughtInput = { ...thoughtInput, unreported: [{ id: "r-1", source: "Deck cam", at: "Sat 7 Nov 09:00", summary: "A deer." }] };
+    const heard: string[] = [];
+    const thought = validateThought({ urge: 0.5, importance: 3, reason: "r", text: "t", cites: ["r-1", "r-2"] }, input, (what) => heard.push(what));
+    expect(thought!.cites).toEqual(["r-1"]);
+    expect(heard).toHaveLength(1);
+  });
 });
 
 describe("the instructions for a Thought and a line", () => {
