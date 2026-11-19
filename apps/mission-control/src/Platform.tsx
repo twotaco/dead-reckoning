@@ -1,6 +1,7 @@
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 
 import { PublicEpisodes, type PublicEpisode } from "./Episodes.js";
+import { Home } from "./Home.js";
 import { useKiroween } from "./kiroween.js";
 import { MyWorlds, ProposeModel, SignIn, WorldPage } from "./MakerPages.js";
 import { signOut, useSession, type SessionState } from "./session.js";
@@ -340,11 +341,12 @@ export function Platform({
           {route === "/sign-in" && <SignIn session={session} navigate={navigate} />}
           {route === "/my-worlds" && <MyWorlds session={session} navigate={navigate} />}
         </main>
+      ) : route === "/" ? (
+        <Home world={state.kind === "loaded" ? state.world : undefined} session={session} navigate={navigate} />
       ) : (
         <main className="platform">
           {(state.kind === "loading" || (state.kind === "loaded" && route === "/world")) && <p className="empty-state">Loading the world…</p>}
           {state.kind === "error" && <p className="empty-state" role="alert">{state.message}</p>}
-          {state.kind === "loaded" && route === "/" && <Home world={state.world} navigate={navigate} />}
           {state.kind === "loaded" && route === "/registry" && (
             <Registry world={state.world} session={session} navigate={navigate} onChanged={() => setState({ kind: "loading" })} />
           )}
@@ -386,65 +388,6 @@ export function KiroweenSwitch() {
 function NavLink({ route, to, onClick, children }: Readonly<{ route: Route; to: Route; onClick: Navigate; children: ReactNode }>) {
   return (
     <a href={to} onClick={onClick(to)} aria-current={route === to ? "page" : undefined}>{children}</a>
-  );
-}
-
-function Home({ world, navigate }: Readonly<{ world: WorldView; navigate: Navigate }>) {
-  const { smallWorld } = world;
-  const tested = smallWorld.devices.flatMap((device) => device.capabilities).filter((c) => c.status === "available").length;
-  const capabilities = smallWorld.devices.flatMap((device) => device.capabilities).length;
-  return (
-    <>
-      <header className="hero">
-        <p className="eyebrow">Animates</p>
-        <h1>Give your devices a personality and see what they get up to.</h1>
-        <p className="lede">{world.platform.tagline}</p>
-        <p className="lede-small">
-          Run a Halloween mystery in your living room, keep an eye on a holiday cabin, give your workshop robot a
-          sidekick, or follow the deer that visit your garden. You set the scene and your devices play it out,
-          and every day becomes a short episode you can share.
-        </p>
-      </header>
-
-      <section aria-labelledby="worlds-title">
-        <div className="section-heading"><p className="section-number">01</p><h2 id="worlds-title">Worlds on Animates</h2></div>
-        <div className="world-grid">
-          {world.worlds.map((item) => (
-            <article className={`world-card${item.featured ? " world-featured" : ""}`} key={item.id}>
-              <p className="card-kicker">{item.featured ? "Featured world" : item.status === "live" ? "Live" : "Planned"}</p>
-              <h3>{item.name}</h3>
-              <p>{item.summary}</p>
-              {item.route !== null
-                ? <a className="button-link" href={item.route} onClick={navigate(item.route as Route)}>Enter {item.name}</a>
-                : <span className="muted">Coming next</span>}
-            </article>
-          ))}
-        </div>
-      </section>
-
-      <section aria-labelledby="crew-title">
-        <div className="section-heading"><p className="section-number">02</p><h2 id="crew-title">Inside {smallWorld.name}</h2></div>
-        <div className="stat-row">
-          <Stat value={smallWorld.mates.length} label="Mates" />
-          <Stat value={smallWorld.devices.length} label="Devices" />
-          <Stat value={`${tested}/${capabilities}`} label="Capabilities tested" />
-          <Stat value={smallWorld.episodes.length} label="Episodes" />
-        </div>
-        <p className="lede-small">{smallWorld.description}</p>
-        <a className="button-link" href="/world" onClick={navigate("/world")}>Follow the story</a>
-      </section>
-
-      <section aria-labelledby="how-title">
-        <div className="section-heading"><p className="section-number">03</p><h2 id="how-title">How it works</h2></div>
-        <div className="how-grid">
-          <HowStep title="Devices" text="Connect what you have: cameras, robot vacuums, smart sensors, or something you built yourself with a Raspberry Pi." />
-          <HowStep title="Mates" text="Give a device a character with its own voice and quirks. It remembers what happens, so the story builds day by day." />
-          <HowStep title="The channel" text="Watch your Mates chat about what they notice, ask them questions, and join in whenever you like." />
-          <HowStep title="Director and episodes" text="Choose what your world is for, from a mystery to keeping watch over a house. The Director keeps things moving and turns each day into an episode." />
-        </div>
-        <a className="button-link" href="/my-worlds" onClick={navigate("/my-worlds")}>Create your world</a>
-      </section>
-    </>
   );
 }
 
@@ -740,10 +683,3 @@ function Registry({ world, session, navigate, onChanged }: Readonly<{
   );
 }
 
-function Stat({ value, label }: Readonly<{ value: number | string; label: string }>) {
-  return <div className="stat"><strong>{value}</strong><span>{label}</span></div>;
-}
-
-function HowStep({ title, text }: Readonly<{ title: string; text: string }>) {
-  return <article className="how-step"><h3>{title}</h3><p>{text}</p></article>;
-}

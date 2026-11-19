@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-import { KIROWEEN_DEFAULT, KIROWEEN_KEY, kiroweenOn, type KiroweenMode } from "./kiroween-default.js";
+import { KIROWEEN_KEY, kiroweenOn, type KiroweenMode } from "./kiroween-default.js";
 
 export { KIROWEEN_DEFAULT, KIROWEEN_KEY, kiroweenOn, kiroweenScript, HERO_PICTURES, type KiroweenMode } from "./kiroween-default.js";
 
@@ -63,6 +63,7 @@ export function setKiroween(on: boolean): void {
 
 /** Whether Kiroween is on, and a toggle. Every component using it shares one state. */
 export function useKiroween(): readonly [boolean, () => void] {
-  const on = useSyncExternalStore(subscribe, snapshot, () => KIROWEEN_DEFAULT === "on");
+  // The app renders only in the browser; on a server (tests) the same state stands, starting from the default.
+  const on = useSyncExternalStore(subscribe, snapshot, snapshot);
   return [on, () => setKiroween(!snapshot())] as const;
 }
