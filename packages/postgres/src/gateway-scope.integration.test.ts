@@ -115,15 +115,18 @@ describeDatabase("PostgreSQL: a home Gateway acts for one assigned device only",
     await expect(insertMedia(asGateway(gateway.principalId, "media_upload", ids.otherCamera))).rejects.toMatchObject({ code: "42501" });
   });
 
-  it("never lets a Gateway claim an action or report its result", async () => {
+  it("lets a Gateway claim an action or report its result only for the device its request names", async () => {
+    // Tuya devices through the Gateway (Requirements 6.1 and 9.4): a Gateway claims and reports
+    // for the one assigned device its request names, and for nothing else.
     for (const operation of ["action_claim", "action_result"]) {
-      await expect(runner.run(asGateway(gateway.principalId, operation, ids.camera), async () => undefined))
-        .rejects.toMatchObject({ code: "42501" });
+      await runner.run(asGateway(gateway.principalId, operation, ids.camera), async () => undefined);
       await expect(runner.run(asGateway(gateway.principalId, operation), async () => undefined))
         .rejects.toMatchObject({ code: "42501" });
+      await expect(runner.run(asGateway(gateway.principalId, operation, ids.otherCamera), async () => undefined))
+        .rejects.toMatchObject({ code: "42501" });
     }
-    await expect(runner.run(asGateway(gateway.principalId, "action_claim", ids.camera), (repositories) =>
-      repositories.deviceActions.claimNext())).rejects.toMatchObject({ code: "42501" });
+    expect(await runner.run(asGateway(gateway.principalId, "action_claim", ids.camera), (repositories) =>
+      repositories.deviceActions.claimNext())).toBeNull();
     // The restrictive policy refuses the update itself, whatever the operation.
     const client = await pool.connect();
     try {

@@ -10,9 +10,9 @@ Before task 1, confirm the migration number: the next free number on `origin/mai
 
 ## Tasks
 
-- [ ] 1. The database: protocol, registry check, Control_Switch, and Gateway actions
-  - [ ] 1.1 Read the latest form of `app.bounded_command`, `app.try_device_action`, `app.propose_device_action` (every argument form), `app.claim_device_action`, `app.finish_device_action`, `app.validate_runtime_context`, `app.list_gateway_devices` and `catalog.check_gateway_ways`, and list in the migration's header comment which migration each came from.
-  - [ ] 1.2 Add one migration with a `-- Down Migration` section that restores each replaced function exactly as it was:
+- [x] 1. The database: protocol, registry check, Control_Switch, and Gateway actions
+  - [x] 1.1 Read the latest form of `app.bounded_command`, `app.try_device_action`, `app.propose_device_action` (every argument form), `app.claim_device_action`, `app.finish_device_action`, `app.validate_runtime_context`, `app.list_gateway_devices` and `catalog.check_gateway_ways`, and list in the migration's header comment which migration each came from.
+  - [x] 1.2 Add one migration with a `-- Down Migration` section that restores each replaced function exactly as it was:
     - The `tuya-cloud` row in `catalog.connection_protocol`, with pattern features.
     - `catalog.check_gateway_ways` extended for pattern features, for `command` and `sensitive` on a capability definition, and for one command per capability name.
     - The `tuya-temperature-humidity` and `tuya-door-lock` ways changed to `tuya-cloud` ways reached by a gateway, and the new `tuya-smoke-alarm` model, with Controls only where the entry says so.
@@ -26,10 +26,10 @@ Before task 1, confirm the migration number: the next free number on `origin/mai
     - `app.list_gateway_devices` with the model's capability definitions added.
     - No row-level security policy is created, changed or dropped, except a narrow replacement of `action_record_update_home_gateway` if 1.3 shows it blocks claim or finish. If it does, keep the refusal of direct updates and say so in the PR.
     - _Requirements: 1.1, 1.2, 2.1 to 2.7, 6.1, 6.10, 7.1 to 7.7, 8.1 to 8.6_
-  - [ ] 1.3 Update `packages/postgres/MIGRATIONS.md` in the same commit, with one entry in the style of the others.
-  - [ ] 1.4 In `packages/postgres/src/world-setup-repository.ts`, set `owner_enabled` to false when a capability row is first created from a `sensitive` definition, and leave an existing row's values alone. Add repository methods for the Gateway's claim and finish, and for `set_capability_switch`.
+  - [x] 1.3 Update `packages/postgres/MIGRATIONS.md` in the same commit, with one entry in the style of the others.
+  - [x] 1.4 In `packages/postgres/src/world-setup-repository.ts`, set `owner_enabled` to false when a capability row is first created from a `sensitive` definition, and leave an existing row's values alone. Add repository methods for the Gateway's claim and finish, and for `set_capability_switch`.
     - _Requirements: 7.1, 7.3_
-  - [ ] 1.5 Database tests, in new files only (the migration test's table or function counts may be updated only where the spec replaces them, listed in the PR):
+  - [x] 1.5 Database tests, in new files only (the migration test's table or function counts may be updated only where the spec replaces them, listed in the PR):
     - A Gateway claims and finishes an action for an assigned device, and is refused for an unassigned device, another World's, a reassigned one, and a removed one.
     - A board cannot claim a Gateway device's action, and a Gateway cannot claim a board device's.
     - `owner_enabled = false` refuses a proposal and Try it.
@@ -41,7 +41,7 @@ Before task 1, confirm the migration number: the next free number on `origin/mai
     - Existing controller, gateway-scope, tenant-isolation and transaction-runner tests pass unchanged.
     - The migration applies to a fresh database and its down migration restores the earlier state.
     - _Requirements: 2.3, 2.4, 6.1, 6.10, 7.2 to 7.6, 9.4, 9.5_
-  - [ ] 1.6 Run the checks. Name in the report the test files that prove 1.5.
+  - [x] 1.6 Run the checks. Name in the report the test files that prove 1.5.
 
 - [ ] 2. The API
   - [ ] 2.1 In `apps/api/src/gateways.ts`: `GatewayService.claim` and `finish` under the Gateway's one-device scope, pattern matching in `mergeDevice`, Controls accepted by `checks` (and refused by `observe`), and a Control's check never making it Available.
