@@ -3,6 +3,7 @@ import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { PublicEpisodes, type PublicEpisode } from "./Episodes.js";
 import { Home } from "./Home.js";
 import { useKiroween } from "./kiroween.js";
+import { Avatar } from "./ui/Avatar.js";
 import { MyWorlds, ProposeModel, SignIn, WorldPage } from "./MakerPages.js";
 import { signOut, useSession, type SessionState } from "./session.js";
 import { skinStyle, useBackdrop, useSkinFonts, useStill, type WorldTheme } from "./skin.js";
@@ -86,6 +87,8 @@ export type WorldView = Readonly<{
       talkativeness?: number;
       /** The device this Mate is, or null while its Body is not connected. */
       bodyDeviceId: string | null;
+      /** Where the Mate's portrait loads from, or null when it has none. */
+      portraitUrl?: string | null;
     }>[];
     devices: readonly Readonly<{
       id: string;
@@ -476,39 +479,97 @@ const WAKE_LABELS: Readonly<Record<ChannelEntry["wake"], string>> = {
  * The World's shared conversation: device cards with source and time, and each speaker's words attributed to them.
  * Newest first, under the box to speak in, so what just happened is what you see.
  */
-export function Channel({ entries, speak, decide }: Readonly<{ entries: readonly ChannelEntry[]; speak?: ReactNode; decide?: DecideAction | undefined }>) {
+export function Channel({ entries, speak, decide, portraits }: Readonly<{
+  entries: readonly ChannelEntry[];
+  speak?: ReactNode;
+  decide?: DecideAction | undefined;
+  /** Each Mate's portrait address by Mate id, when it has one. */
+  portraits?: ReadonlyMap<string, string | null | undefined> | undefined;
+}>) {
   return (
     <>
       {speak}
       {entries.length === 0 ? (
-        <p className="empty-state">The channel is quiet. Mates speak here when their devices sense something, when they are named, or when the Director sends them.</p>
+        <div className="empty-state">
+          <p>The channel is quiet. Mates speak here when their devices sense something, when they are named, or when the Director sends them.</p>
+          {speak !== undefined && (
+            <p><button type="button" className="btn-filled" onClick={() => document.getElementById("speak-text")?.focus()}>Say hello</button></p>
+          )}
+        </div>
       ) : (
         <ol className="channel">
           {[...entries].reverse().map((entry) => (
             <li key={entry.id} className={`channel-${entry.kind}`}>
               {entry.kind === "card" ? (
-                <p><span className="card-kicker">{entry.speaker} · <time dateTime={entry.at}>{formatWhen(entry.at)}</time></span><br />{entry.text}</p>
+                <p><span className="card-kicker">{entry.speaker}</span> <span>{entry.text}</span> <time className="wt-when" dateTime={entry.at}>{formatWhen(entry.at)}</time></p>
               ) : entry.kind === "director" ? (
                 <p><span className="channel-meta">Director · <time dateTime={entry.at}>{formatWhen(entry.at)}</time></span> {entry.text}</p>
-              ) : (
+              ) : entry.kind === "member" ? (
                 <>
                   <p className="channel-meta">
                     <strong>{entry.speaker}</strong>
                     {entry.addressedTo.length > 0 ? ` to ${entry.addressedTo.join(", ")}` : ""}
                     {" · "}<time dateTime={entry.at}>{formatWhen(entry.at)}</time>
-                    {entry.kind === "mate" && WAKE_LABELS[entry.wake] ? ` · ${WAKE_LABELS[entry.wake]}` : ""}
                   </p>
                   <p className="channel-text">{entry.text}</p>
-                  {entry.pictureUrl ? <ChannelPicture url={entry.pictureUrl} speaker={entry.speaker} />
-                    : entry.showedPicture && <p className="muted">Showed the channel a picture.</p>}
-                  {entry.proposal && <ProposalBox proposal={entry.proposal} speaker={entry.speaker} decide={decide} />}
                 </>
+              ) : (
+                <div className="wt-msg">
+                  <Avatar name={entry.speaker} portraitUrl={entry.mateId === null ? null : portraits?.get(entry.mateId)} />
+                  <div className="wt-bubble">
+                    <p className="channel-meta">
+                      <strong>{entry.speaker}</strong>
+                      {entry.addressedTo.length > 0 ? ` to ${entry.addressedTo.join(", ")}` : ""}
+                      <span className="wt-when">
+                        {WAKE_LABELS[entry.wake] ? `${WAKE_LABELS[entry.wake]} · ` : ""}<time dateTime={entry.at}>{formatWhen(entry.at)}</time>
+                      </span>
+                    </p>
+                    <p className="channel-text">{entry.text}</p>
+                    {entry.pictureUrl ? (
+                      <figure className="wt-figure">
+                        <ChannelPicture url={entry.pictureUrl} speaker={entry.speaker} />
+                        <figcaption className="wt-caption">What {entry.speaker} saw, {formatWhen(entry.at)}</figcaption>
+                      </figure>
+                    ) : entry.showedPicture && <p className="muted">Showed the channel a picture.</p>}
+                    {entry.proposal && <ProposalBox proposal={entry.proposal} speaker={entry.speaker} decide={decide} />}
+                  </div>
+                </div>
               )}
             </li>
           ))}
         </ol>
       )}
     </>
+  );
+}
+
+/** The World's Mates beside the Channel: face, what body they are in, and whether it is awake. */
+export function CrewList({ world, portraits }: Readonly<{
+  world: WorldView;
+  portraits?: ReadonlyMap<string, string | null | undefined> | undefined;
+}>) {
+  const devices = new Map(world.smallWorld.devices.map((device) => [device.id, device]));
+  if (world.smallWorld.mates.length === 0) return null;
+  return (
+    <section className="wt-panel" aria-labelledby="crew-list-title">
+      <header><h3 id="crew-list-title">The crew</h3></header>
+      <ul className="wt-crew-list">
+        {world.smallWorld.mates.map((mate) => {
+          const device = mate.bodyDeviceId === null ? undefined : devices.get(mate.bodyDeviceId);
+          const awake = device !== undefined && !device.paused;
+          return (
+            <li key={mate.id}>
+              <Avatar name={mate.name} portraitUrl={portraits?.get(mate.id)} size="small" />
+              <span>
+                <strong>{mate.name}</strong>
+                <small>{device === undefined ? "Waiting for a device" : device.paused ? `${device.alias}, paused` : device.alias}</small>
+              </span>
+              <span className={`wt-status${awake ? " ok" : ""}`}>{awake ? "Awake" : "Asleep"}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
