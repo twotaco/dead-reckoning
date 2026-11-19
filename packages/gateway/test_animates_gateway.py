@@ -65,11 +65,12 @@ class TestEventParsing(unittest.TestCase):
     def test_no_notifications(self):
         self.assertEqual(gw.parse_event_messages(_pull()), [])
 
-    def test_summaries(self):
-        self.assertEqual(gw.detection_summary("IsMotion"), "Motion in view.")
-        self.assertEqual(gw.detection_summary("IsPeople"), "The camera's own detection reported: people.")
-        self.assertEqual(gw.detection_summary("IsLineCross"), "The camera's own detection reported: line cross.")
-        self.assertEqual(gw.detection_summary("IsTPSmartEvent"), "The camera's own detection reported: tp smart event.")
+    def test_summaries_are_what_the_camera_sent(self):
+        motion = {"topic": "tns1:RuleEngine/CellMotionDetector/Motion", "data": {"IsMotion": "true"}}
+        pet = {"topic": "tns1:RuleEngine/TPSmartEventDetector/TPSmartEvent", "data": {"IsPet": "true"}}
+        self.assertEqual(gw.detection_summary(motion, "IsMotion"), "Motion: IsMotion true.")
+        self.assertEqual(gw.detection_summary(pet, "IsPet"), "TPSmartEvent: IsPet true.")
+        self.assertEqual(gw.detection_summary({"data": {"IsPeople": "true"}}, "IsPeople"), "IsPeople true.")
 
 
 class TestDetectionReports(unittest.TestCase):
@@ -113,7 +114,7 @@ class TestDetectionReports(unittest.TestCase):
             _note("tns1:RuleEngine/CellMotionDetector/Motion", '<tt:SimpleItem Name="IsMotion" Value="true"/>'),
             _note("tns1:RuleEngine/PeopleDetector/People", '<tt:SimpleItem Name="IsPeople" Value="true"/>')))
         self.assertEqual([r[1] for r in self.reports],
-                         ["Motion in view.", "The camera's own detection reported: people."])
+                         ["Motion: IsMotion true.", "People: IsPeople true."])
         feature, _, picture, details = self.reports[1]
         self.assertEqual(feature, "motion")
         self.assertEqual(picture, b"\xff\xd8")
@@ -139,7 +140,7 @@ class TestDetectionReports(unittest.TestCase):
     def test_a_missing_picture_is_said(self):
         self.driver._take_still = lambda: (None, "no picture")
         self._run(_pull(_note("tns1:RuleEngine/PeopleDetector/People", '<tt:SimpleItem Name="IsPeople" Value="true"/>')))
-        self.assertEqual(self.reports[0][1], "The camera's own detection reported: people; the picture didn't come.")
+        self.assertEqual(self.reports[0][1], "People: IsPeople true. The picture didn't come.")
         self.assertIsNone(self.reports[0][2])
 
 

@@ -14,6 +14,8 @@ export type PerceivePayload = Readonly<{
     source: string;
     /** What it says, as the Mates are told it. */
     summary: string;
+    /** What the device itself sent for this reading, as it sent it, apart from its summary: its own labels, values and codes. Absent when it sent only a summary. */
+    reported?: string;
     at: string;
     /** Who posted a line; "reading" for a reading from a Body. */
     from: "reading" | "member" | "mate" | "card" | "director";

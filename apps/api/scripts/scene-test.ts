@@ -66,6 +66,8 @@ type Step = { title: string; at: string; quiet?: boolean; say?: string; heartbea
   /** For the Judge: what a good answer to this step brings back from earlier steps. */
   expect?: string;
   sense?: { device: string; capability: string; summary?: string; value?: number; unit?: string; /** A JPEG its camera took. */ image?: string;
+    /** What the device itself sent besides its summary, as it sent it (labels, values, codes). */
+    reported?: Record<string, unknown>;
     /** More of the report's facts. A Look_Again names how its sequence ended and what the Body measured. */
     fact?: { terminalReason?: string; measured?: { distance: { value: number; unit: string }; turn: { value: number; unit: string } } } } };
 type Scene = { world: string | WorldConfig; kind: "story" | "watch"; bodies: Record<string, ChannelCapability[]>; steps: Step[];
@@ -432,7 +434,7 @@ async function play(file: string): Promise<Played> {
         lastMove.response = { sequenceExecutionResult: { terminalReason: "complete", stepMeasurements: measured === undefined ? [] : [
           { position: 1, linearDistance: measured.distance, turn: measured.turn }] } };
       }
-      const fact = { capability: step.sense.capability, ...(step.sense.summary ? { summary: step.sense.summary } : {}),
+      const fact = { capability: step.sense.capability, ...(step.sense.summary ? { summary: step.sense.summary } : {}), ...step.sense.reported,
         ...(step.sense.value === undefined ? {} : { value: step.sense.value, unit: step.sense.unit ?? "" }),
         ...(lookAgain ? { askedFor: lastMove?.id, terminalReason: step.sense.fact?.terminalReason ?? "completed", ...(measured ? { measured } : {}) } : {}) };
       const observation: ChannelObservation = { id, providerId, providerAlias: step.sense.device, observationType: step.sense.capability,

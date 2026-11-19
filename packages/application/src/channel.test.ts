@@ -432,9 +432,13 @@ describe("the instructions for a Thought and a line", () => {
     }
   });
 
-  it("carry the sensed, told, and nothing-else rule, and take tone from the World's configuration", () => {
+  it("carry the senses-to-interpret, told, and nothing-invented rule, and take tone from the World's configuration", () => {
     for (const text of [THINK_SYSTEM, MATE_SYSTEM]) {
-      expect(text).toContain("What you state as sensed is only what your own device reported");
+      expect(text).toContain("Your senses are your own device and nothing else");
+      // A device's output is for the character to interpret, not to read out.
+      expect(text).toContain("None of that is words to repeat");
+      expect(text).toContain("decide from the picture what you see");
+      expect(text).toContain("Never invent a reading, a sense or a device you don't have");
       expect(text).toContain("told by them, never as something you saw");
     }
     expect(THINK_SYSTEM).toContain("World's description and scenario");

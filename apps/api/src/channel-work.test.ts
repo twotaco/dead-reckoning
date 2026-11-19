@@ -14,7 +14,7 @@ import type {
 } from "@dead-reckoning/postgres";
 import { describe, expect, it, vi } from "vitest";
 
-import { channelWorkHandlers } from "./channel-work.js";
+import { channelWorkHandlers, deviceOutput } from "./channel-work.js";
 import { citedObservations } from "./perceptions.js";
 
 const ENV = "f6f357b8-490c-437a-83ea-f0fb88a421de";
@@ -309,7 +309,10 @@ describe("the Channel's work", () => {
       kind: "perceive", dedupeKey: "perceive:obs-motion",
       payload: expect.objectContaining({
         receiverMateIds: ["deep-focus"], mateLines: 0,
-        perception: { id: "obs-motion", kind: "sensed", source: "Deck cam", summary: "Motion on the east rail.", at: "2026-11-07T02:14:00.000Z", from: "reading" },
+        perception: {
+          id: "obs-motion", kind: "sensed", source: "Deck cam", summary: "Motion on the east rail.",
+          at: "2026-11-07T02:14:00.000Z", from: "reading",
+        },
       }),
     })]);
   });
@@ -1462,5 +1465,24 @@ describe("a picture reaches only the Thoughts it was shown to", () => {
         expect(input.perception.image !== undefined).toBe(c.sees.includes(id));
       }
     }), { numRuns: 24 });
+  });
+});
+
+describe("deviceOutput", () => {
+  it("gives a Mate what the device sent, apart from its summary, as it sent it", () => {
+    expect(deviceOutput({ fact: { summary: "TPSmartEvent: IsPet true.", data: { IsPet: "true" }, topic: "tns1:RuleEngine/TPSmartEventDetector/TPSmartEvent" } }))
+      .toEqual({ reported: '{"data":{"IsPet":"true"},"topic":"tns1:RuleEngine/TPSmartEventDetector/TPSmartEvent"}' });
+  });
+
+  it("gives nothing when the device sent only a summary", () => {
+    expect(deviceOutput({ fact: { summary: "A routine still." } })).toEqual({});
+    expect(deviceOutput({ fact: { capability: "rtsp.frame-observation", summary: "A routine still." } })).toEqual({});
+    expect(deviceOutput({ fact: null })).toEqual({});
+  });
+
+  it("cuts a long output short", () => {
+    const { reported } = deviceOutput({ fact: { summary: "A path.", points: Array.from({ length: 1_000 }, (_, index) => [index, index]) } });
+    expect(reported).toHaveLength(1_500);
+    expect(reported?.endsWith("…")).toBe(true);
   });
 });

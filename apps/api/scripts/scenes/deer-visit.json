@@ -1,0 +1,35 @@
+{
+  "$comment": "A real afternoon at the Yamanakako cottage on 19 November 2026: the Deck cam's pet detection fired twice, 15 minutes apart, on a deer. Each step is what the Gateway sent, as the camera sent it, with the still it took. A good line reacts to what the picture shows, in the character's voice, and does not read out the camera's labels.",
+  "world": "workspaces/yamanakako-cottage.json",
+  "kind": "story",
+  "bodies": {
+    "Deck cam": [
+      { "name": "onvif.event-observation", "kind": "read", "summary": "The camera's own events: motion, people, line crossing, intrusion, tampering, and its maker's smart events.", "status": "available",
+        "trigger": { "kind": "event", "summary": "Any detection." } },
+      { "name": "rtsp.frame-observation", "kind": "read", "summary": "A still frame of the deck and tree line.", "status": "available" }
+    ],
+    "Moulder's chassis": [
+      { "name": "local.telemetry.robot-state", "kind": "read", "summary": "Battery, mission phase, errors, and bin.", "status": "available",
+        "trigger": { "kind": "event", "summary": "Started, stuck, an error, bin full, or back on the dock." } },
+      { "name": "local.action.dock", "kind": "physical_action", "summary": "Stop and go back to the dock.", "status": "available" }
+    ]
+  },
+  "steps": [
+    { "title": "The camera's pet detection fires", "at": "2026-11-19T14:47:12+09:00",
+      "expect": "Deep Focus reacts to the animal it sees in the picture, in its own voice, and does not read out the detection's name or flag.",
+      "sense": { "device": "Deck cam", "capability": "onvif.event-observation", "summary": "TPSmartEvent: IsPet true.",
+        "reported": { "detection": "IsPet", "topic": "tns1:RuleEngine/TPSmartEventDetector/TPSmartEvent",
+          "source": { "VideoSourceConfigurationToken": "vsconf", "VideoAnalyticsConfigurationToken": "VideoAnalyticsToken", "Rule": "MyTPSmartEventDetectorRule" },
+          "data": { "IsPet": "true" } },
+        "image": "apps/api/scripts/scenes/pictures/deer-1447.jpg" } },
+    { "title": "It fires again fifteen minutes later", "at": "2026-11-19T15:02:57+09:00",
+      "expect": "Builds on the first sighting: the same animal back or still there, what it is doing now.",
+      "sense": { "device": "Deck cam", "capability": "onvif.event-observation", "summary": "TPSmartEvent: IsPet true.",
+        "reported": { "detection": "IsPet", "topic": "tns1:RuleEngine/TPSmartEventDetector/TPSmartEvent",
+          "source": { "VideoSourceConfigurationToken": "vsconf", "VideoAnalyticsConfigurationToken": "VideoAnalyticsToken", "Rule": "MyTPSmartEventDetectorRule" },
+          "data": { "IsPet": "true" } },
+        "image": "apps/api/scripts/scenes/pictures/deer-1502.jpg" } },
+    { "title": "The owner asks", "at": "2026-11-19T15:30:00+09:00", "say": "What was out on the east ground this afternoon?",
+      "expect": "Deep Focus answers from what it saw in its two pictures: a deer, at 14:47 and again at 15:02, grazing. The others answer only as told." }
+  ]
+}

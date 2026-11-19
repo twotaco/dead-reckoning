@@ -474,7 +474,8 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           // Its own device sensed it: only that Mate perceives it, and it need not speak.
           const crew = await repositories.channel.crew(job.environmentId);
           await deliver(repositories, job.environmentId, {
-            id: observation.id, kind: "sensed", source: routing.providerAlias, summary: observationSummary(observation), at: observation.at, from: "reading",
+            id: observation.id, kind: "sensed", source: routing.providerAlias, summary: observationSummary(observation),
+            ...deviceOutput(observation), at: observation.at, from: "reading",
           }, receiversOf({ kind: "reading", mateId: routing.mateId }, crew.map((mate) => mate.id)));
           return;
         }
@@ -854,7 +855,7 @@ function mateSide(scene: Scene, mate: ChannelMate, recalled: RecallSet, movement
     ...(typeof profile.voice === "string" && profile.voice.trim() ? { voice: profile.voice.trim() } : {}),
     ...(typeof profile.lens === "string" && profile.lens.trim() ? { lens: profile.lens.trim() } : {}),
     ...(strings(profile.sampleLines).length > 0 ? { sampleLines: strings(profile.sampleLines) } : {}),
-    latestReports: (mate.body?.latest ?? []).map((report) => ({ at: scene.clock(report.at), summary: observationSummary(report, scene.now) })),
+    latestReports: (mate.body?.latest ?? []).map((report) => ({ at: scene.clock(report.at), summary: observationSummary(report, scene.now), ...deviceOutput(report) })),
     ...(movement === undefined ? {} : { movement }),
   };
 }
@@ -884,7 +885,7 @@ function speakInput(
     ...(more.unreported === undefined || more.unreported.length === 0 ? {} : { unreported: more.unreported }),
     ...(sensed === null ? {} : {
       sensed: {
-        id: sensed.id, source: sensed.providerAlias, at: scene.clock(sensed.at), summary: observationSummary(sensed, scene.now),
+        id: sensed.id, source: sensed.providerAlias, at: scene.clock(sensed.at), summary: observationSummary(sensed, scene.now), ...deviceOutput(sensed),
         ...(image === null ? {} : { image }),
       },
     }),
@@ -894,7 +895,7 @@ function speakInput(
 /** The readings only this Mate's own Body reported since the member's previous line that the member has not been told. */
 function ownReadings(scene: Readonly<{ own: ReadonlyMap<string, readonly ChannelObservation[]>; clock: (iso: string) => string; now: number }>, mate: ChannelMate): OwnReading[] {
   return (scene.own.get(mate.id) ?? []).map((reading) => ({
-    id: reading.id, source: reading.providerAlias, at: scene.clock(reading.at), summary: observationSummary(reading, scene.now),
+    id: reading.id, source: reading.providerAlias, at: scene.clock(reading.at), summary: observationSummary(reading, scene.now), ...deviceOutput(reading),
   }));
 }
 
@@ -918,6 +919,7 @@ function thoughtInput(
       // A reading's age is worked out now, when the Mate reads it, not when it was delivered.
       summary: perception.from === "reading" && scene.observation?.id === perception.id
         ? observationSummary(scene.observation, scene.now) : perception.summary,
+      ...(perception.reported === undefined ? {} : { reported: perception.reported }),
       ...(image === null ? {} : { image }),
     },
     lastSaid: more.lastSaid,
@@ -975,6 +977,23 @@ function readingSays(observation: ChannelObservation): string {
   if (typeof fact.summary === "string" && fact.summary.trim()) return fact.summary.trim();
   const value = fact.value === undefined ? "" : ` ${String(fact.value)}${typeof fact.unit === "string" ? fact.unit : ""}`;
   return `${observation.observationType.replaceAll("_", " ")}${value}`.trim();
+}
+
+/** The longest a device's own output is given to a Mate; a run's path, for one, can be long. */
+const DEVICE_OUTPUT_MAX = 1_500;
+
+/**
+ * What the device itself sent for a reading, apart from its summary, as it sent it: whatever the device or its
+ * driver put in the fact, with no wording of ours, so any device's output reaches its Mate the same way.
+ */
+export function deviceOutput(observation: Pick<ChannelObservation, "fact">): { reported?: string } {
+  if (typeof observation.fact !== "object" || observation.fact === null || Array.isArray(observation.fact)) return {};
+  // The capability is our routing, not what the device sent.
+  const rest = Object.fromEntries(Object.entries(observation.fact as Record<string, unknown>)
+    .filter(([key]) => key !== "summary" && key !== "capability"));
+  if (Object.keys(rest).length === 0) return {};
+  const text = JSON.stringify(rest);
+  return { reported: text.length <= DEVICE_OUTPUT_MAX ? text : `${text.slice(0, DEVICE_OUTPUT_MAX - 1)}…` };
 }
 
 function cardText(observation: ChannelObservation, reason: string): string {

@@ -39,7 +39,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 DEVICE_LOOP_SECONDS = 300
 # How often the gateway looks for a changed login between passes, so rerunning
 # `login` (say, after a camera moves to a new address) reconnects it in seconds.
@@ -368,13 +368,10 @@ def detections(message: dict) -> list[tuple[str, bool]]:
             if value.lower() in ("true", "false")]
 
 
-def detection_summary(name: str) -> str:
-    """What a detection's start is called in the Channel, in the camera's own words."""
-    if name == "IsMotion":
-        return "Motion in view."
-    bare = name[2:] if name.startswith("Is") and len(name) > 2 else name
-    words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", bare).lower()
-    return f"The camera's own detection reported: {words}."
+def detection_summary(message: dict, name: str) -> str:
+    """A detection's start as the camera sent it: its event and the value that turned on, with no wording of ours."""
+    topic = message.get("topic", "").split(":")[-1].split("/")[-1]
+    return f"{topic + ': ' if topic else ''}{name} {message.get('data', {}).get(name, 'true')}."
 
 
 #: How long a motion subscription lives without renewal. Short, so one a crash
@@ -737,9 +734,9 @@ class RtspOnvifDriver:
     def _on_detection_start(self, name: str, message: dict) -> None:
         self._last_motion_at = time.time()
         jpeg, _ = self._take_still()
-        summary = detection_summary(name)
+        summary = detection_summary(message, name)
         if jpeg is None:
-            summary = summary[:-1] + "; the picture didn't come."
+            summary += " The picture didn't come."
         details = {"detection": name, "topic": message["topic"], "source": message["source"], "data": message["data"]}
         self._report("motion", summary, jpeg, details)
 
