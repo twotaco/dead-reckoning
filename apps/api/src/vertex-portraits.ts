@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 
 import { PortraitError, type PortraitPainter } from "@dead-reckoning/application";
-import { GoogleAuth } from "google-auth-library";
+import { defaultProvider } from "@aws-sdk/credential-provider-node";
+import { AwsClient, type AwsClientOptions, type AwsSecurityCredentialsSupplier, GoogleAuth } from "google-auth-library";
 
 /** Asks for an access token for Google Cloud; injectable for tests. */
 export type GoogleTokenSource = () => Promise<string>;
@@ -15,15 +16,47 @@ export type VertexPortraitConfig = Readonly<{
   fetcher?: typeof fetch;
 }>;
 
+const CLOUD_PLATFORM = "https://www.googleapis.com/auth/cloud-platform";
+
 /**
- * The server's Google credentials: on AWS, Workload Identity Federation through
- * the task role (GOOGLE_APPLICATION_CREDENTIALS names a configuration file with
- * no secret in it); on a developer's machine, their gcloud login.
+ * How the server signs in to Google from AWS: Workload Identity Federation, trading the
+ * task role's own AWS credentials for a Google token as a service account. No secret is
+ * kept. Undefined without PORTRAIT_GCP_AUDIENCE, where the machine's gcloud login is used.
  */
-export function googleTokens(): GoogleTokenSource {
-  const auth = new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/cloud-platform"] });
+export function awsFederation(env: NodeJS.ProcessEnv, supplier: AwsSecurityCredentialsSupplier): AwsClientOptions | undefined {
+  const audience = env.PORTRAIT_GCP_AUDIENCE;
+  if (!audience) return undefined;
+  const serviceAccount = env.PORTRAIT_GCP_SERVICE_ACCOUNT;
+  return {
+    audience,
+    subject_token_type: "urn:ietf:params:aws:token-type:aws4_request",
+    ...(serviceAccount
+      ? { service_account_impersonation_url: `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${serviceAccount}:generateAccessToken` }
+      : {}),
+    aws_security_credentials_supplier: supplier,
+    scopes: [CLOUD_PLATFORM],
+  };
+}
+
+/** The task role's credentials, as the AWS SDK finds them (on Fargate, the container endpoint). */
+function awsTaskCredentials(region: string): AwsSecurityCredentialsSupplier {
+  const credentials = defaultProvider();
+  return {
+    getAwsRegion: async () => region,
+    getAwsSecurityCredentials: async () => {
+      const found = await credentials();
+      return { accessKeyId: found.accessKeyId, secretAccessKey: found.secretAccessKey, ...(found.sessionToken ? { token: found.sessionToken } : {}) };
+    },
+  };
+}
+
+/** The server's Google credentials: federated from AWS when configured, else the gcloud login. */
+export function googleTokens(env: NodeJS.ProcessEnv = process.env): GoogleTokenSource {
+  const federation = awsFederation(env, awsTaskCredentials(env.AWS_REGION ?? "us-east-1"));
+  const auth = federation ? new AwsClient(federation) : new GoogleAuth({ scopes: [CLOUD_PLATFORM] });
   return async () => {
-    const token = await auth.getAccessToken();
+    const answer = await auth.getAccessToken();
+    const token = typeof answer === "string" ? answer : answer?.token;
     if (!token) throw new PortraitError("Portraits can't reach the painter right now.");
     return token;
   };

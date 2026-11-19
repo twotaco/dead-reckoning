@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { SkinImageAddress, SkinImageStore } from "./skin-images.js";
 import { UserWorldsService, type MemberWorld, type MemberWorldView, type SessionVerifier, type WorldDirectory } from "./user-worlds.js";
-import { VertexPortraitPainter } from "./vertex-portraits.js";
+import { awsFederation, VertexPortraitPainter } from "./vertex-portraits.js";
 
 const ORG = "11111111-2222-4333-8444-555555555555";
 const OWNED = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4e";
@@ -154,5 +154,26 @@ describe("the Vertex portrait painter", () => {
     await expect(painter(new Response("busy", { status: 429 })).paint("p", [])).rejects.toThrow("busy");
     await expect(painter(Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: "iVBO" } }] } }] })).paint("p", []))
       .rejects.toThrow("format");
+  });
+});
+
+describe("signing in to Google from AWS", () => {
+  const supplier = { getAwsRegion: async () => "us-east-1", getAwsSecurityCredentials: async () => ({ accessKeyId: "a", secretAccessKey: "b" }) };
+  const AUDIENCE = "//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/animates-aws/providers/aws";
+
+  it("uses the machine's own Google login when no federation is set", () => {
+    expect(awsFederation({}, supplier)).toBeUndefined();
+  });
+
+  it("trades the task role's AWS credentials for the portrait service account", () => {
+    const options = awsFederation({ PORTRAIT_GCP_AUDIENCE: AUDIENCE, PORTRAIT_GCP_SERVICE_ACCOUNT: "portraits@p.iam.gserviceaccount.com" }, supplier);
+    expect(options).toMatchObject({
+      audience: AUDIENCE,
+      subject_token_type: "urn:ietf:params:aws:token-type:aws4_request",
+      service_account_impersonation_url:
+        "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/portraits@p.iam.gserviceaccount.com:generateAccessToken",
+      scopes: ["https://www.googleapis.com/auth/cloud-platform"],
+    });
+    expect(options?.aws_security_credentials_supplier).toBe(supplier);
   });
 });
