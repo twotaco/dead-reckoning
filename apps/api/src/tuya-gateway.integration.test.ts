@@ -90,7 +90,8 @@ describeDatabase("the Gateway API for Tuya devices against PostgreSQL", () => {
     // The remote unlock starts Off, so Try it is refused until the owner turns it on.
     expect((await capability(added.lock, UNLOCK)).owner_enabled).toBe(false);
     await expect(runner.run(owner("action_approval"), (repositories) =>
-      repositories.deviceActions.tryAction(seed.environment, added.lock, UNLOCK, {}))).rejects.toMatchObject({ code: "invalid_input" });
+      repositories.deviceActions.tryAction(seed.environment, added.lock, UNLOCK, {})))
+      .rejects.toMatchObject({ code: "invalid_input", message: expect.stringContaining("switched off") });
     await runner.run(owner("action_approval"), (repositories) => repositories.deviceActions.setSwitch(seed.environment, added.lock, UNLOCK, true));
     const actionId = await runner.run(owner("action_approval"), (repositories) =>
       repositories.deviceActions.tryAction(seed.environment, added.lock, UNLOCK, {}));
