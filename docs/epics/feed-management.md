@@ -21,4 +21,4 @@ The foundation already assembles daily material, writes the episode plan, voices
 
 ## Stories
 
-- Capture event clips for Daily Episodes — planned. Record about ten seconds around a qualifying gateway camera event and upload the clip beside its still through the existing private media flow. [15.7]
+- Capture event clips for Daily Episodes — unplanned. The Gateway records each detection's clip in Devices and Bodies' story "Camera detections with clips". This story brings a qualifying event's clip into the day's episode beside its still, with its provenance, through the existing private media flow and the owner's review before anything is published. [15.7]
