@@ -254,6 +254,22 @@ We have captured every request in a git-ignored inbox since November 13, one fil
 
 **A build the deploy caught.** The first deploy of the day failed in the Docker build. The onboarding power's new test sat in the root `src/` folder and imported the API's source, and the root build compiles that folder before the workspace packages exist. Crew's worker and the review both ran the checks on machines where the packages were already built, so they passed. A clean build in a fresh clone reproduced the failure, and moving the test beside the tools it checks fixed it (`1cdedc9`). The lesson for the checks: build once from a fresh clone before reporting.
 
+## November 19, 2026
+
+### A silent morning, diagnosed from 100 km away
+
+**What happened.** No Mate spoke for 11 hours, while the camera's own app sent the owner 5 to 10 pet alerts. Claude, in Claude Code, found and fixed both causes in one session, without anyone at the cottage:
+
+1. **It read the World through the Animates MCP.** `read_events_since` showed the camera still sending a picture every 30 minutes, but nobody had spoken since before the night's release. The server log then showed the one motion event being refused by the database: the release's migrations had not been run. The owner ran them.
+2. **It asked the Gateway.** Over the cottage's private network, the Gateway's log showed one motion event since 05:00. It also showed the camera dropping the event connection a few times an hour, day and night.
+3. **It asked the camera.** Using the Gateway's own code and the login already kept on that computer, it asked the camera what it can report. The answer was motion, people, line crossing, intrusion, tampering, and the maker's own smart event. The Gateway was listening only for motion.
+4. **It fixed the Gateway.** The Gateway now keeps every event the camera sends and reports every kind of detection with a picture. Claude wrote the tests, committed the change and installed it on the cottage computer, then restarted the Gateway remotely.
+5. **It watched the fix work.** The next motion reached the World, and within ten seconds Deep Focus described the first-light picture and Moulder answered.
+
+**What made it possible.** The MCP gave an outside agent the World's own view of the night. The Gateway's own code doubled as a diagnostic tool. The kept pictures showed the camera had turned to follow something between routine shots.
+
+**What we learned.** A release that adds migrations isn't live until they have run, so a deploy should say when the database is behind the code. The Gateway's new event record is how we will learn what a pet alert looks like.
+
 ## Submission report checklist
 
 Run this once, when building is done and before the write-up is final. It turns what we already record into the numbers the write-up uses. Nothing here needs a scheduled job, and none of it adds a file to git except the first three items.
