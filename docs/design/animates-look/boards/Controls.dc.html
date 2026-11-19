@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>World template: controls and dialogs</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&amp;family=Figtree:wght@400;500;600;700&amp;family=Bebas+Neue&amp;family=Lato:wght@400;700&amp;family=Creepster&amp;family=Nunito:wght@400;600;700&amp;family=Fraunces:opsz,wght@9..144,600&amp;family=Righteous&amp;family=Bungee&amp;family=DM+Serif+Display&amp;family=Syne:wght@700&amp;family=Baloo+2:wght@600&amp;family=Space+Grotesk:wght@600&amp;family=Work+Sans:wght@400;600&amp;family=Karla:wght@400;700&amp;family=Rubik:wght@400;600&amp;family=DM+Sans:wght@400;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit}a:hover{opacity:.85}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+textarea::placeholder{color:var(--muted)}
+</style>
+</helmet>
+<div style="{{rootStyle}}">
+<div style="min-height: 100vh; background-color: var(--bg); background-image: {{pageImage}}; background-size: cover; background-position: center top; background-attachment: fixed; color: var(--text); font-family: var(--font-b); font-size: 16px; line-height: 1.55">
+
+  <header style="background: #1F1D3D; color: #FFFFFF; font-family: Figtree, sans-serif">
+    <div style="max-width: 1240px; margin: 0 auto; padding: 12px 24px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px">
+      <a href="#home" style="font-family: Fredoka, sans-serif; font-weight: 700; font-size: 22px; text-decoration: none">animates</a>
+      <nav aria-label="Main" style="display: flex; flex-wrap: wrap; gap: 4px; font-weight: 600; font-size: 15px">
+        <a href="#worlds" style="padding: 8px 12px; text-decoration: none">Worlds</a>
+        <a href="#registry" style="padding: 8px 12px; text-decoration: none">Device registry</a>
+        <a href="#mine" style="padding: 8px 12px; text-decoration: none; border-radius: 999px; background: rgba(255,255,255,.14)">My worlds</a>
+      </nav>
+    </div>
+  </header>
+
+  <div style="background: #FFF4CC; color: #2A1E00; border-bottom: 1px solid #E8D48A; font-family: Figtree, sans-serif">
+    <div style="max-width: 1240px; margin: 0 auto; padding: 10px 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 14px; font-weight: 600">
+      <span>Preview only. Test this page with a world's skin:</span>
+      <sc-for list="{{skinButtons}}" as="s" hint-placeholder-count="4">
+        <button type="button" onClick="{{s.pick}}" aria-pressed="{{s.pressed}}" style="min-height: 36px; padding: 4px 14px; border-radius: 999px; border: 2px solid #2A1E00; background: {{s.bg}}; color: {{s.fg}}; font-weight: 700">{{s.label}}</button>
+      </sc-for>
+      <span style="font-weight: 500">Now showing: <strong>{{skinName}}</strong></span>
+    </div>
+  </div>
+
+  <section style="border-bottom: 1px solid var(--rule); background: {{heroScrim}}">
+    <div style="max-width: 1240px; margin: 0 auto; padding: {{heroPad}}; display: flex; flex-direction: column; gap: 12px">
+      <p style="margin: 0; font-size: 14px; color: {{heroSoft}}; text-shadow: {{heroShadow}}"><a href="#mine">My worlds</a> / Dead Reckoning</p>
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px">
+        <h1 style="margin: 0; font-family: var(--font-h); text-transform: var(--case); font-weight: 600; font-size: 56px; line-height: 1; color: {{heroText}}; text-shadow: {{heroShadow}}">Dead Reckoning</h1>
+        <a href="#settings" style="display: inline-flex; align-items: center; gap: 8px; min-height: 34px; padding: 4px 14px; border-radius: 999px; background: var(--glass); color: var(--text); border: 1px solid var(--border); text-decoration: none; font-size: 14px; font-weight: 700; backdrop-filter: blur(8px)"><span style="width: 9px; height: 9px; border-radius: 50%; background: var(--positive); display: inline-block"></span>Live until 22:00</a>
+      </div>
+      <p style="margin: 0; max-width: 40em; color: {{heroSoft}}; text-shadow: {{heroShadow}}">An intermittently occupied cottage near Lake Yamanaka with a sunroom, big windows, a deck and visiting wildlife.</p>
+      <nav aria-label="World" style="margin-top: 14px; align-self: flex-start; max-width: 100%; overflow-x: auto; display: flex; gap: 4px; padding: 5px; border-radius: calc(var(--r) + 5px); background: var(--glass); border: 1px solid var(--border); backdrop-filter: blur(10px)">
+        <a href="#channel" style="padding: 9px 16px; border-radius: var(--r); text-decoration: none; font-weight: 600; color: var(--text-soft); white-space: nowrap">Channel</a>
+        <a href="#crew" style="padding: 9px 16px; border-radius: var(--r); text-decoration: none; font-weight: 600; color: var(--text-soft); white-space: nowrap">Mates &amp; devices</a>
+        <a href="#episodes" style="padding: 9px 16px; border-radius: var(--r); text-decoration: none; font-weight: 600; color: var(--text-soft); white-space: nowrap">Episodes</a>
+        <a href="#access" style="padding: 9px 16px; border-radius: var(--r); text-decoration: none; font-weight: 600; color: var(--text-soft); white-space: nowrap">Agent access</a>
+        <a href="#settings" aria-current="page" style="padding: 9px 16px; border-radius: var(--r); text-decoration: none; font-weight: 700; background: var(--accent); color: var(--accent-text); white-space: nowrap">Settings</a>
+      </nav>
+    </div>
+  </section>
+
+  <div style="background: {{bodyScrim}}">
+  <main style="max-width: 1240px; margin: 0 auto; padding: 32px 24px 96px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); gap: 24px; align-items: start">
+
+    <section aria-labelledby="b-title" style="background: var(--glass); border: 1px solid var(--border); border-radius: var(--r); backdrop-filter: blur(12px); padding: 24px; display: flex; flex-direction: column; gap: 20px">
+      <h2 id="b-title" style="margin: 0; font-family: var(--font-h); text-transform: var(--case); font-weight: 600; font-size: 24px">Buttons</h2>
+      <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center">
+        <button type="button" style="min-height: 44px; padding: 0 20px; border-radius: var(--r); font-weight: 700; border: 0; background: var(--accent); color: var(--accent-text)">Save changes</button>
+        <button type="button" style="min-height: 44px; padding: 0 20px; border-radius: var(--r); font-weight: 700; border: 1px solid var(--border); background: transparent">Cancel</button>
+        <button type="button" style="min-height: 44px; padding: 0 20px; border-radius: var(--r); font-weight: 700; border: 0; background: transparent; color: var(--accent); padding: 0 8px">Show more</button>
+        <button type="button" style="min-height: 44px; padding: 0 20px; border-radius: var(--r); font-weight: 700; border: 0; background: var(--caution); color: {{cautionText}}">Remove device</button>
+      </div>
+      <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center">
+        <button type="button" disabled="" style="min-height: 44px; padding: 0 20px; border-radius: var(--r); font-weight: 700; border: 0; background: var(--accent); color: var(--accent-text); opacity: .45; cursor: not-allowed">No changes to save</button>
+        <button type="button" aria-busy="true" style="min-height: 44px; padding: 0 20px; border-radius: var(--r); font-weight: 700; border: 0; background: var(--accent); color: var(--accent-text); display: inline-flex; align-items: center; gap: 10px"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-opacity=".3" stroke-width="3"></circle><path d="M21 12 a9 9 0 0 0 -9 -9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"></path></svg>Saving</button>
+      </div>
+      <p style="margin: 0; color: var(--text-soft); font-size: 15px">One filled button per area: the thing you most likely want. Removing and other hard-to-undo actions use the caution colour and always ask first.</p>
+    </section>
+
+    <section aria-labelledby="s-title" style="background: var(--glass); border: 1px solid var(--border); border-radius: var(--r); backdrop-filter: blur(12px); padding: 24px; display: flex; flex-direction: column; gap: 20px">
+      <h2 id="s-title" style="margin: 0; font-family: var(--font-h); text-transform: var(--case); font-weight: 600; font-size: 24px">Status</h2>
+      <div style="display: flex; flex-wrap: wrap; gap: 10px">
+        <sc-for list="{{chips}}" as="s" hint-placeholder-count="5">
+          <span style="display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--field); font-size: 14px; font-weight: 700"><span style="width: 9px; height: 9px; border-radius: 50%; background: {{s.dot}}"></span>{{s.label}}</span>
+        </sc-for>
+      </div>
+      <p style="margin: 0; color: var(--text-soft); font-size: 15px">Status words stay in the text colour so they read in any skin. The coloured dot carries the meaning at a glance.</p>
+      <div role="status" style="display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; border-radius: max(6px, calc(var(--r) - 4px)); background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--positive); box-shadow: 0 10px 30px rgba(0,0,0,.25)">
+        <p style="margin: 0; flex: 1"><strong>Saved.</strong> <span style="color: var(--text-soft)">The Director uses the new scenario from the next heartbeat.</span></p>
+        <button type="button" aria-label="Dismiss" style="flex: none; width: 32px; height: 32px; border-radius: 50%; border: 0; background: transparent; color: var(--muted); display: grid; place-items: center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6 L18 18 M18 6 L6 18"></path></svg></button>
+      </div>
+      <div role="alert" style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 14px 16px; border-radius: max(6px, calc(var(--r) - 4px)); background: color-mix(in srgb, var(--caution) 12%, var(--surface)); border: 1px solid color-mix(in srgb, var(--caution) 50%, var(--border))">
+        <p style="margin: 0; flex: 1 1 260px"><strong>Couldn't reach Moulder's board.</strong> <span style="color: var(--text-soft)">Check it's powered and on Wi-Fi, then try again.</span></p>
+        <button type="button" style="min-height: 40px; padding: 0 16px; border-radius: var(--r); border: 1px solid var(--border); background: var(--surface); font-weight: 700">Try again</button>
+      </div>
+    </section>
+
+    <section aria-labelledby="f-title" style="background: var(--glass); border: 1px solid var(--border); border-radius: var(--r); backdrop-filter: blur(12px); padding: 24px; display: flex; flex-direction: column; gap: 20px">
+      <h2 id="f-title" style="margin: 0; font-family: var(--font-h); text-transform: var(--case); font-weight: 600; font-size: 24px">Fields</h2>
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <label for="f-name" style="font-weight: 600">Device name</label>
+        <input id="f-name" type="text" value="Deck cam" style="min-height: 44px; padding: 0 14px; border-radius: max(6px, calc(var(--r) - 4px)); border: 1px solid var(--border); background: var(--field);">
+        <span style="color: var(--muted); font-size: 14px">What the crew calls it in the channel.</span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <label for="f-moves" style="font-weight: 600">Moves in one search</label>
+        <input id="f-moves" type="number" value="40" aria-invalid="true" aria-describedby="f-moves-err" style="min-height: 44px; padding: 0 14px; border-radius: max(6px, calc(var(--r) - 4px)); border: 1px solid var(--border); background: var(--field); border: 2px solid var(--caution)">
+        <span id="f-moves-err" style="font-size: 14px; font-weight: 600; display: flex; gap: 8px; align-items: center"><span style="width: 9px; height: 9px; border-radius: 50%; background: var(--caution)"></span>Pick a number from 1 to 20.</span>
+      </div>
+      <div style="display: flex; flex-wrap: wrap; gap: 16px 28px; align-items: center">
+        <label style="display: flex; align-items: center; gap: 12px; min-height: 44px; font-weight: 600"><button type="button" role="switch" aria-checked="true" style="flex: none; width: 46px; height: 28px; border-radius: 999px; border: 0; padding: 3px; background: var(--accent); display: flex; justify-content: flex-end"><span style="width: 22px; height: 22px; border-radius: 50%; background: var(--accent-text); display: block"></span></button>Pan and tilt allowed</label>
+        <label style="display: flex; align-items: center; gap: 12px; min-height: 44px; font-weight: 600"><button type="button" role="switch" aria-checked="false" style="flex: none; width: 46px; height: 28px; border-radius: 999px; border: 1px solid var(--border); padding: 3px; background: var(--field); display: flex; justify-content: flex-start"><span style="width: 20px; height: 20px; border-radius: 50%; background: var(--muted); display: block"></span></button>Night mode</label>
+      </div>
+    </section>
+
+    <section aria-labelledby="e-title" style="background: var(--glass); border: 1px solid var(--border); border-radius: var(--r); backdrop-filter: blur(12px); padding: 40px 24px; display: flex; flex-direction: column; gap: 14px; align-items: center; text-align: center">
+      <span aria-hidden="true" style="width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; background: var(--tint); color: var(--accent)"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M4 5 H20 V16 H10 L5 20 V16 H4 Z"></path></svg></span>
+      <h2 id="e-title" style="margin: 0; font-family: var(--font-h); text-transform: var(--case); font-weight: 600; font-size: 24px">The channel is quiet</h2>
+      <p style="margin: 0; max-width: 30em; color: var(--text-soft)">Your Mates start talking when their devices notice something, or when you say hello.</p>
+      <button type="button" style="min-height: 44px; padding: 0 20px; border-radius: var(--r); font-weight: 700; border: 0; background: var(--accent); color: var(--accent-text)">Say hello</button>
+    </section>
+
+    <div style="grid-column: 1 / -1; position: relative; border-radius: var(--r); padding: 48px 24px; background: color-mix(in srgb, #000 55%, transparent); display: flex; flex-wrap: wrap; gap: 32px; justify-content: center; align-items: flex-start">
+      <p style="position: absolute; top: 14px; left: 20px; margin: 0; color: #fff; font-size: 13px; font-weight: 700; opacity: .8">Dialogs, shown open over the page</p>
+
+      <div role="dialog" aria-modal="true" aria-labelledby="d1" style="flex: 0 1 440px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: calc(var(--r) + 4px); box-shadow: 0 24px 60px rgba(0,0,0,.45); display: flex; flex-direction: column">
+        <div style="padding: 24px 24px 8px; display: flex; flex-direction: column; gap: 10px">
+          <h2 id="d1" style="margin: 0; font-family: var(--font-h); text-transform: var(--case); font-weight: 600; font-size: 24px">Remove Deck cam?</h2>
+          <p style="margin: 0; color: var(--text-soft)">Deep Focus stays in the world but can't see anything until you give it another device. Its memories are kept.</p>
+        </div>
+        <div style="padding: 20px 24px 24px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px">
+          <button type="button" style="min-height: 44px; padding: 0 20px; border-radius: var(--r); font-weight: 700; border: 1px solid var(--border); background: transparent">Keep it</button>
+          <button type="button" style="min-height: 44px; padding: 0 20px; border-radius: var(--r); font-weight: 700; border: 0; background: var(--caution); color: {{cautionText}}">Remove Deck cam</button>
+        </div>
+      </div>
+
+      <div role="dialog" aria-modal="true" aria-labelledby="d2" style="flex: 0 1 560px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: calc(var(--r) + 4px); box-shadow: 0 24px 60px rgba(0,0,0,.45); display: flex; flex-direction: column">
+        <div style="padding: 22px 24px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--rule)">
+          <h2 id="d2" style="margin: 0; font-family: var(--font-h); text-transform: var(--case); font-weight: 600; font-size: 24px">Edit Moulder</h2>
+          <button type="button" aria-label="Close" style="width: 40px; height: 40px; border-radius: 50%; border: 0; background: var(--field); display: grid; place-items: center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6 L18 18 M18 6 L6 18"></path></svg></button>
+        </div>
+        <div style="padding: 22px 24px; display: flex; flex-direction: column; gap: 20px">
+          <div style="display: flex; flex-direction: column; gap: 8px">
+            <label for="m-name" style="font-weight: 600">Name</label>
+            <input id="m-name" type="text" value="Moulder" style="min-height: 44px; padding: 0 14px; border-radius: max(6px, calc(var(--r) - 4px)); border: 1px solid var(--border); background: var(--field);">
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 8px">
+            <label for="m-who" style="font-weight: 600">Who they are</label>
+            <textarea id="m-who" rows="3" style="min-height: 44px; padding: 0 14px; border-radius: max(6px, calc(var(--r) - 4px)); border: 1px solid var(--border); background: var(--field); padding: 12px 14px; resize: vertical">A retired Roomba woken by lightning, now the cottage's self-appointed investigator of everything suspicious.</textarea>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 10px">
+            <span style="font-weight: 600">Traits</span>
+            <div style="display: flex; flex-wrap: wrap; gap: 8px">
+              <span style="padding: 6px 12px; border-radius: 999px; background: var(--tint); border: 1px solid var(--border); font-size: 14px; font-weight: 600">high-strung</span>
+              <span style="padding: 6px 12px; border-radius: 999px; background: var(--tint); border: 1px solid var(--border); font-size: 14px; font-weight: 600">paranoid</span>
+              <span style="padding: 6px 12px; border-radius: 999px; background: var(--tint); border: 1px solid var(--border); font-size: 14px; font-weight: 600">often wrong, occasionally brilliant</span>
+              <button type="button" style="padding: 6px 12px; border-radius: 999px; background: transparent; border: 1px dashed var(--border); font-size: 14px; font-weight: 700; color: var(--accent)">Add a trait</button>
+            </div>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 8px">
+            <label for="m-talk" style="font-weight: 600">Talkativeness</label>
+            <input id="m-talk" type="range" min="0.5" max="1.5" step="0.1" value="1.2" style="accent-color: var(--accent)">
+            <span style="display: flex; justify-content: space-between; color: var(--muted); font-size: 14px"><span>Quiet</span><span>Chatty</span></span>
+          </div>
+        </div>
+        <div style="padding: 16px 24px; border-top: 1px solid var(--rule); background: var(--field); border-radius: 0 0 calc(var(--r) + 4px) calc(var(--r) + 4px); display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px">
+          <button type="button" style="min-height: 44px; padding: 0 20px; border-radius: var(--r); font-weight: 700; border: 1px solid var(--border); background: transparent">Cancel</button>
+          <button type="button" style="min-height: 44px; padding: 0 20px; border-radius: var(--r); font-weight: 700; border: 0; background: var(--accent); color: var(--accent-text)">Save Moulder</button>
+        </div>
+      </div>
+    </div>
+  </main>
+  </div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"themeJson":{"editor":"text","default":""},"$preview":{"width":1280,"height":2900}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { skin: 'world', shuffled: null }; }
+  hx(h, s, l) { s /= 100; l /= 100; const k = (n) => (n + h / 30) % 12; const a = s * Math.min(l, 1 - l); const f = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1))); return '#' + [f(0), f(8), f(4)].map((x) => Math.round(x * 255).toString(16).padStart(2, '0')).join(''); }
+  shuffle() {
+    const r = (a, b) => a + Math.random() * (b - a); const pick = (xs) => xs[Math.floor(Math.random() * xs.length)];
+    const h = Math.round(r(0, 360)); const ah = (h + Math.round(r(110, 250))) % 360; const dark = Math.random() < 0.6; const x = this.hx.bind(this);
+    const heading = pick(['Bebas Neue', 'Creepster', 'Fredoka', 'Fraunces', 'Righteous', 'Bungee', 'DM Serif Display', 'Syne', 'Baloo 2', 'Space Grotesk']);
+    const colors = dark
+      ? { background: x(h, 30, 9), surface: x(h, 28, 14), field: x(h, 26, 18), text: x(h, 20, 93), textSoft: x(h, 15, 80), muted: x(h, 12, 66), border: x(h, 20, 30), rule: x(h, 22, 21), accent: x(ah, 85, 64), accentText: x(ah, 60, 10), positive: x(140, 55, 60), caution: x(28, 90, 62) }
+      : { background: x(h, 40, 95), surface: '#ffffff', field: x(h, 40, 97), text: x(h, 35, 14), textSoft: x(h, 20, 30), muted: x(h, 14, 40), border: x(h, 25, 82), rule: x(h, 30, 90), accent: x(ah, 75, 42), accentText: '#ffffff', positive: x(140, 60, 30), caution: x(28, 90, 40) };
+    return { name: 'Shuffled skin', colors: colors, headingFont: heading, bodyFont: pick(['Lato', 'Nunito', 'Figtree', 'Work Sans', 'Karla', 'Rubik', 'DM Sans']), headingCase: ['Bebas Neue', 'Bungee', 'Righteous'].includes(heading) ? 'uppercase' : 'normal', radius: pick([0, 4, 8, 12, 16, 24]), backdropUrl: null };
+  }
+  samples() {
+    return {
+      world: { name: 'Haunted Hillstorm (Dead Reckoning, live)', colors: { background: '#0d1b2a', surface: '#1b263b', field: '#2a3547', text: '#e0e0e0', textSoft: '#b0b0b0', muted: '#8d8d8d', border: '#3a4a5f', rule: '#2d3c50', accent: '#ffffff', accentText: '#1b263b', positive: '#4caf50', caution: '#ff9800' }, headingFont: 'Bebas Neue', bodyFont: 'Lato', headingCase: 'uppercase', radius: 12, backdropUrl: '(Dead Reckoning skin backdrop, from the World)' },
+      foggy: { name: 'Foggy Hill (an AI-made test skin)', colors: { background: '#0b1024', surface: '#151a33', field: '#1b2140', text: '#f4efe6', textSoft: '#c9c2dc', muted: '#a8a0c2', border: '#394065', rule: '#232944', accent: '#ff9f1c', accentText: '#241100', positive: '#7ee787', caution: '#ff5d7a' }, headingFont: 'Creepster', bodyFont: 'Nunito', headingCase: 'normal', radius: 8, backdropUrl: null },
+      none: { name: 'No skin (Animates default)', colors: { background: '#EEF2FF', surface: '#FFFFFF', field: '#F5F7FF', text: '#1F1D3D', textSoft: '#46446E', muted: '#5C5A86', border: '#C9D0F0', rule: '#E3E7F8', accent: '#6A4BFF', accentText: '#FFFFFF', positive: '#128A6B', caution: '#C2410C' }, headingFont: 'Fredoka', bodyFont: 'Figtree', headingCase: 'normal', radius: 18, backdropUrl: null }
+    };
+  }
+  theme() {
+    const raw = this.props.themeJson;
+    if (raw && String(raw).trim()) { try { const t = JSON.parse(raw); if (t && t.colors) return Object.assign({ name: t.name || 'Pasted skin' }, t); } catch (err) { /* fall through */ } }
+    if (this.state.skin === 'shuffle' && this.state.shuffled) return this.state.shuffled;
+    return this.samples()[this.state.skin] || this.samples().world;
+  }
+  vars(t) {
+    const c = t.colors; const font = (f) => '"' + String(f || 'system-ui').replace(/[^A-Za-z0-9 ]/g, '') + '", system-ui, sans-serif';
+    return '--bg:' + c.background + ';--surface:' + c.surface + ';--field:' + c.field + ';--text:' + c.text + ';--text-soft:' + c.textSoft + ';--muted:' + c.muted + ';--border:' + c.border + ';--rule:' + c.rule + ';--accent:' + c.accent + ';--accent-text:' + c.accentText + ';--positive:' + c.positive + ';--caution:' + c.caution +
+      ';--glass:color-mix(in srgb, ' + c.surface + ' 90%, transparent);--glass-soft:color-mix(in srgb, ' + c.surface + ' 70%, transparent);--tint:color-mix(in srgb, ' + c.accent + ' 14%, ' + c.surface + ')' +
+      ';--font-h:' + font(t.headingFont) + ';--font-b:' + font(t.bodyFont) + ';--case:' + (t.headingCase === 'uppercase' ? 'uppercase' : 'none') + ';--r:' + Math.max(0, Math.min(28, Number(t.radius) || 0)) + 'px';
+  }
+  ring(name, accent) { let h = 0; for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360; return 'color-mix(in oklch, ' + accent + ' 45%, hsl(' + h + ' 75% 58%))'; }
+  lum(hex) { const n = parseInt(String(hex).slice(1), 16); const ch = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2]; }
+  renderVals() {
+    const t = this.theme(); const c = t.colors; const pic = !!t.backdropUrl;
+    const keys = [['world', 'Dead Reckoning'], ['foggy', 'Foggy Hill'], ['none', 'No skin'], ['shuffle', 'Shuffle a random skin']];
+    const skinButtons = keys.map(([id, label]) => ({ label: label, pressed: this.state.skin === id ? 'true' : 'false', bg: this.state.skin === id ? '#2A1E00' : '#FFFFFF', fg: this.state.skin === id ? '#FFF4CC' : '#2A1E00',
+      pick: () => this.setState(id === 'shuffle' ? { skin: 'shuffle', shuffled: this.shuffle() } : { skin: id }) }));
+    const chips = [{ label: 'Online', dot: c.positive }, { label: 'Works', dot: c.positive }, { label: 'Not yet tested', dot: c.caution }, { label: 'Failed', dot: c.caution }, { label: 'Not connected', dot: c.muted }];
+    return {
+      rootStyle: this.vars(t), skinName: t.name, skinButtons: skinButtons, chips: chips,
+      cautionText: this.lum(c.caution) > 0.4 ? '#141414' : '#FFFFFF',
+      pageImage: pic ? 'url(' + t.backdropUrl + ')' : 'none',
+      heroScrim: pic ? 'linear-gradient(180deg, transparent 0%, transparent 40%, color-mix(in srgb, ' + c.background + ' 70%, transparent) 100%)' : 'transparent',
+      bodyScrim: pic ? 'color-mix(in srgb, ' + c.background + ' 70%, transparent)' : 'transparent',
+      heroPad: pic ? '160px 24px 24px' : '40px 24px 24px',
+      heroText: pic ? '#FFFFFF' : c.text, heroSoft: pic ? 'rgba(255,255,255,.9)' : c.textSoft, heroShadow: pic ? '0 2px 14px rgba(0,0,0,.6)' : 'none'
+    };
+  }
+}
+</script>
+</body>
+</html>
