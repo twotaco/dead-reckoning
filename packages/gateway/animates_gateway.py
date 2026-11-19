@@ -8,6 +8,7 @@ themselves. Each assigned device keeps its own card, capabilities, and Mate.
     python3 animates_gateway.py run           # the service
     python3 animates_gateway.py login [name]  # enter device credentials
     python3 animates_gateway.py settings [name]  # change device settings
+    python3 animates_gateway.py tuya-codes [name]  # list a Tuya device's own codes
     python3 animates_gateway.py status        # list devices and reachability
     python3 animates_gateway.py update        # download and restart
 
@@ -20,6 +21,7 @@ import base64
 import calendar
 import getpass
 import hashlib
+import hmac
 import json
 import os
 import platform
@@ -37,7 +39,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.1.8"
+VERSION = "0.2.0"
 DEVICE_LOOP_SECONDS = 300
 # How often the gateway looks for a changed login between passes, so rerunning
 # `login` (say, after a camera moves to a new address) reconnects it in seconds.
@@ -51,6 +53,9 @@ LOG_FILE = os.path.join(CONFIG_DIR, "gateway.log")
 # Every event a camera sends, one JSON line each, kept to learn what each camera reports.
 EVENTS_FILE = os.path.join(CONFIG_DIR, "camera-events.jsonl")
 EVENTS_FILE_MAX_BYTES = 20 * 1024 * 1024
+# What a Tuya device needs to remember across a restart: how far its Event_Log was read,
+# and the action it was running. Never a login.
+STATE_DIR = os.path.join(CONFIG_DIR, "state")
 
 # Every secret field value and every username, once loaded. log() and errors pass through redact().
 SECRETS: set[str] = set()
@@ -183,6 +188,23 @@ def save_settings(device_id: str, settings: dict) -> None:
     os.replace(path + ".tmp", path)
 
 
+def save_private_json(path: str, data: object) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        json.dump(data, handle)
+    os.replace(path + ".tmp", path)
+
+
+def load_json_file(path: str) -> dict | None:
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
 def device_settings(device: dict) -> dict:
     """Registry defaults for a device's Protocol_Settings."""
     return {k: v["default"] for k, v in device.get("settings", {}).items() if "default" in v}
@@ -190,10 +212,12 @@ def device_settings(device: dict) -> dict:
 
 def add_to_secrets(device: dict, login: dict) -> None:
     """Record secret field values and usernames so redact() can scrub them."""
+    tuya = device.get("protocol", {}).get("slug") == "tuya-cloud"
     for field_name, field_def in device.get("connectionFields", {}).items():
         value = login.get(field_name)
         if value and isinstance(value, str):
-            if field_def.get("secret") or field_name == "username":
+            # Every Tuya value but a choice from a list (the data center) is private to the owner.
+            if field_def.get("secret") or field_name == "username" or (tuya and "choices" not in field_def):
                 SECRETS.add(value)
 
 
@@ -749,9 +773,619 @@ def routine_still_due(now: float, last_still_at: float, last_motion_at: float, i
     return now >= max(last_still_at, last_motion_at) + interval
 
 
+# ------------------------------------------------------ tuya-cloud driver ---
+
+#: The address Tuya's cloud answers on, for each data center the registry offers.
+TUYA_BASES = {
+    "us": "https://openapi.tuyaus.com",
+    "eu": "https://openapi.tuyaeu.com",
+    "cn": "https://openapi.tuyacn.com",
+    "in": "https://openapi.tuyain.com",
+    "sg": "https://openapi-sg.iotbing.com",
+}
+#: Tuya's answers that mean the cloud project's service ended, or the login was refused.
+TUYA_ENDED_CODES = {28841002, 28841105, 28841107}
+TUYA_LOGIN_CODES = {1004, 1005}
+TUYA_TOKEN_CODES = {1010, 1011}
+#: How long after the command a lock may take to show its unlock in the Event_Log.
+UNLOCK_WAIT_SECONDS = 15
+UNLOCK_POLL_SECONDS = 3
+TOKEN_RENEW_MARGIN_SECONDS = 300
+#: Event_Log pages read per request, and how far back before the Read_Point each pass reads again.
+LOG_PAGES = 5
+EVENT_OVERLAP_MS = 300000
+EVENT_NARROWINGS = 6
+
+MSG_LOGIN_REFUSED = "The Tuya login was refused. Check the Access ID, Access secret and data center, then run login again."
+MSG_ENDED = ("Your Tuya cloud project's service has ended or been suspended. Renew it in the Tuya developer "
+             "console (the free trial must be renewed every few months).")
+MSG_TOKEN = "Tuya would not accept its sign-in token, even after signing in again. Trying again soon."
+MSG_NETWORK = "Couldn't reach Tuya's cloud. Trying again soon."
+MSG_OFFLINE = "The device is offline in Tuya."
+MSG_ASLEEP = "did not reach the lock, which may be asleep"
+
+
+class TuyaError(Exception):
+    """Something Tuya's cloud said or didn't. The message never holds the login."""
+
+    def __init__(self, kind: str, message: str):
+        super().__init__(message)
+        self.kind = kind
+
+
+def tuya_sign(secret: str, client_id: str, token: str, t: str, nonce: str,
+              method: str, path_with_query: str, body: bytes = b"") -> str:
+    """Tuya's request signature: HMAC-SHA256 over client id, token, time, nonce and the request."""
+    string_to_sign = f"{method}\n{hashlib.sha256(body).hexdigest()}\n\n{path_with_query}"
+    message = client_id + token + t + nonce + string_to_sign
+    return hmac.new(secret.encode(), message.encode(), hashlib.sha256).hexdigest().upper()
+
+
+def tuya_path(path: str, query: dict | None = None) -> str:
+    """The path as it is both signed and sent: query parameters sorted by name, or Tuya answers 1004."""
+    if not query:
+        return path
+    return path + "?" + urllib.parse.urlencode(sorted(query.items()), quote_via=urllib.parse.quote, safe=",")
+
+
+def _tuya_http(method: str, url: str, headers: dict, body: bytes | None, timeout: int = 20) -> tuple:
+    request = urllib.request.Request(url, data=body, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.status, json.loads(response.read().decode("utf-8") or "{}")
+    except urllib.error.HTTPError as error:
+        try:
+            return error.code, json.loads(error.read().decode("utf-8"))
+        except ValueError:
+            return error.code, {}
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        raise OSError("no answer") from error
+
+
+class TuyaClient:
+    """Signs in to one Tuya cloud project and makes its signed requests. Standard library only."""
+
+    def __init__(self, login: dict, http=None, clock=None):
+        self._login = login
+        self._http = http or _tuya_http
+        self._clock = clock or time.time
+        self._lock = threading.Lock()
+        self._token = ""
+        self._expires = 0.0
+
+    def _base(self) -> str:
+        base = TUYA_BASES.get(str(self._login.get("dataCenter", "us")))
+        if base is None:
+            raise TuyaError("login", "The Tuya data center in the login is not one this gateway knows. Run login again.")
+        return base
+
+    def request(self, method: str, path: str, query: dict | None = None, body: object | None = None,
+                _again: bool = True) -> object:
+        """One signed request; returns Tuya's result. Signs in first, and again if the token went stale."""
+        signed_in = path.startswith("/v1.0/token")
+        token = "" if signed_in else self._access_token()
+        data = b"" if body is None else json.dumps(body, separators=(",", ":")).encode("utf-8")
+        target = tuya_path(path, query)
+        t = str(int(self._clock() * 1000))
+        nonce = os.urandom(8).hex()
+        client_id = str(self._login.get("accessId", ""))
+        headers = {
+            "client_id": client_id, "t": t, "nonce": nonce, "sign_method": "HMAC-SHA256",
+            "sign": tuya_sign(str(self._login.get("accessSecret", "")), client_id, token, t, nonce, method, target, data),
+            "content-type": "application/json", "user-agent": f"animates-gateway/{VERSION}",
+        }
+        if token:
+            headers["access_token"] = token
+        try:
+            _status, answer = self._http(method, self._base() + target, headers, data or None)
+        except OSError:
+            raise TuyaError("network", MSG_NETWORK) from None
+        answer = answer if isinstance(answer, dict) else {}
+        if answer.get("success") is True:
+            return answer.get("result")
+        code = answer.get("code")
+        if code in TUYA_TOKEN_CODES and _again and not signed_in:
+            self._token = ""
+            return self.request(method, path, query, body, _again=False)
+        raise self._failure(code, str(answer.get("msg") or "no reason given"), signed_in)
+
+    def _failure(self, code: object, reason: str, signed_in: bool) -> TuyaError:
+        if code in TUYA_TOKEN_CODES:
+            return TuyaError("refused", MSG_TOKEN)  # a stale token, not an ended project, whatever its reason says
+        if code in TUYA_ENDED_CODES or "expire" in reason.lower() or "suspend" in reason.lower():
+            return TuyaError("ended", MSG_ENDED)
+        if signed_in or code in TUYA_LOGIN_CODES:
+            return TuyaError("login", MSG_LOGIN_REFUSED)
+        return TuyaError("refused", f"Tuya refused: {reason}"[:300])
+
+    def _access_token(self) -> str:
+        with self._lock:
+            if self._token and self._clock() < self._expires - TOKEN_RENEW_MARGIN_SECONDS:
+                return self._token
+            result = self.request("GET", "/v1.0/token", {"grant_type": 1})
+            if not isinstance(result, dict) or not result.get("access_token"):
+                raise TuyaError("login", MSG_LOGIN_REFUSED)
+            self._token = str(result["access_token"])
+            SECRETS.add(self._token)
+            self._expires = self._clock() + float(result.get("expire_time", 7200))
+            return self._token
+
+
+def parse_spec(result: object) -> dict[str, dict[str, dict]]:
+    """A device's own capability list: {"status": {code: info}, "functions": {code: info}}.
+
+    Each info holds its type and, where Tuya gives them, scale, unit, range, min and max.
+    """
+    parsed: dict[str, dict[str, dict]] = {"status": {}, "functions": {}}
+    if not isinstance(result, dict):
+        return parsed
+    for group in ("status", "functions"):
+        for entry in result.get(group) or []:
+            if not isinstance(entry, dict) or not isinstance(entry.get("code"), str):
+                continue
+            try:
+                values = json.loads(entry.get("values") or "{}")
+            except ValueError:
+                values = {}
+            info = {"type": entry.get("type", "")}
+            info.update(values if isinstance(values, dict) else {})
+            parsed[group][entry["code"]] = info
+    return parsed
+
+
+def scaled(value: object, info: dict) -> tuple[object, str | None]:
+    """A reported value converted by its scale (256 at scale 1 is 25.6), with its unit."""
+    unit = info.get("unit") or None
+    scale = info.get("scale", 0)
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and isinstance(scale, int) and scale > 0:
+        return round(value / (10 ** scale), scale), unit
+    return value, unit
+
+
+def value_offered(info: dict, value: object) -> bool:
+    """Whether a device's own list accepts this value for a command."""
+    kind = info.get("type")
+    if kind == "Boolean":
+        return isinstance(value, bool)
+    if kind == "Enum":
+        return value in (info.get("range") or [])
+    if kind == "Integer":
+        return (isinstance(value, (int, float)) and not isinstance(value, bool)
+                and info.get("min", value) <= value <= info.get("max", value))
+    return True
+
+
+def same_value(a: object, b: object) -> bool:
+    """Equal and of the same kind, so true is not 1."""
+    return type(a) is type(b) and a == b
+
+
+def iso_from_ms(ms: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ms / 1000))
+
+
+def pretty_code(code: str) -> str:
+    return code.replace("_", " ")
+
+
+def format_codes(name: str, spec: dict) -> list[str]:
+    """Lines listing a device's own Status_Codes and Command_Codes. Nothing of the login or the device's private details."""
+    lines = [f"Device: {name}", "Status codes:"]
+    for code, info in sorted(spec["status"].items()):
+        lines.append("  " + _describe(code, info))
+    lines.append("Command codes:")
+    for code, info in sorted(spec["functions"].items()):
+        lines.append("  " + _describe(code, info))
+    return lines
+
+
+def _describe(code: str, info: dict) -> str:
+    parts = [code, str(info.get("type", "?"))]
+    if "scale" in info:
+        parts.append(f"scale {info['scale']}")
+    if info.get("unit"):
+        parts.append(f"unit {info['unit']}")
+    if "range" in info:
+        parts.append("values " + "/".join(str(v) for v in info["range"]))
+    if "min" in info and "max" in info:
+        parts.append(f"{info['min']} to {info['max']}")
+    return ", ".join(parts)
+
+
+class TuyaCloudDriver:
+    """Reads a Tuya device's status codes and event log, and runs its approved Controls.
+
+    It deals only in Status_Codes and Command_Codes: the registry says what they mean.
+    """
+
+    protocol = "tuya-cloud"
+    version = 1
+    #: The Door_Lock_Operations this driver knows, by name.
+    operations = ("door-lock-remote-unlock",)
+
+    def __init__(self, device: dict, login: dict, settings: dict, report, http=None, clock=None, sleep=None) -> None:
+        self._device = device
+        self._login = login
+        self._settings = settings
+        self._report = report  # report(feature, summary, picture, details, value, source_time, key)
+        self._clock = clock or time.time
+        self._stop_event = threading.Event()
+        self._sleep = sleep or self._stop_event.wait
+        self._client = TuyaClient(login, http, self._clock)
+        self._tuya_id = urllib.parse.quote(str(login.get("deviceId", "")), safe="")
+        definitions = {d.get("name"): d for d in device.get("capabilities", []) if isinstance(d, dict)}
+        self._states: dict[str, str] = {}   # Status_Code -> feature
+        self._events: dict[str, str] = {}
+        self._controls: dict[str, dict] = {}  # feature -> the capability definition
+        for feature, capability in device.get("features", {}).items():
+            definition = definitions.get(capability, {})
+            if feature.startswith("status:"):
+                code = feature[len("status:"):]
+                (self._events if definition.get("reports") == "event" else self._states)[code] = feature
+            elif feature.startswith(("command:", "operation:")):
+                self._controls[feature] = definition
+        self._last_sent: dict[str, tuple[object, float]] = {}
+        self._spec_cache: tuple[float, dict] | None = None
+        self._state_file = os.path.join(STATE_DIR, f"{device.get('id', '')}.json")
+
+    @property
+    def has_controls(self) -> bool:
+        return bool(self._controls)
+
+    def _setting(self, name: str, default: int) -> float:
+        return float(self._settings.get(name, default))
+
+    # ------------------------------------------------------------------ cloud reads
+
+    def _spec(self) -> dict:
+        now = self._clock()
+        if self._spec_cache is None or now - self._spec_cache[0] > 1800:
+            result = self._client.request("GET", f"/v1.0/iot-03/devices/{self._tuya_id}/specification")
+            self._spec_cache = (now, parse_spec(result))
+        return self._spec_cache[1]
+
+    def _status(self) -> dict[str, object]:
+        result = self._client.request("GET", f"/v1.0/iot-03/devices/{self._tuya_id}/status")
+        return {e["code"]: e.get("value") for e in result or [] if isinstance(e, dict) and "code" in e}
+
+    def _device_time(self) -> float | None:
+        """When the device last reported, in ms, or None when Tuya does not say. Raises when it is offline.
+
+        Tuya's answer for one device also carries its local key, address and location: only the
+        two fields below are read, and nothing else is kept.
+        """
+        result = self._client.request("GET", f"/v2.0/cloud/thing/{self._tuya_id}")
+        if not isinstance(result, dict):
+            return None
+        if result.get("is_online") is False:
+            raise TuyaError("offline", MSG_OFFLINE)
+        stamp = result.get("update_time")
+        if isinstance(stamp, (int, float)) and not isinstance(stamp, bool) and stamp > 0:
+            return float(stamp) if stamp > 1e11 else float(stamp) * 1000
+        return None
+
+    def _logs(self, codes: list[str], start_ms: float, end_ms: float, size: int = 100) -> tuple[list[dict], bool]:
+        """The device's own Event_Log entries for these codes, oldest first, and whether the page cap cut them short.
+
+        Tuya may answer newest first, so a cut-short list is missing its OLDEST entries: the caller must not
+        trust it as everything since the start.
+        """
+        found: list[dict] = []
+        row_key = None
+        truncated = False
+        for _page in range(LOG_PAGES):
+            query = {"codes": ",".join(codes), "start_time": int(start_ms), "end_time": int(end_ms), "size": size}
+            if row_key:
+                query["last_row_key"] = row_key
+            result = self._client.request("GET", f"/v2.0/cloud/thing/{self._tuya_id}/report-logs", query)
+            result = result if isinstance(result, dict) else {}
+            for entry in result.get("logs") or []:
+                if isinstance(entry, dict) and isinstance(entry.get("code"), str) and "event_time" in entry:
+                    found.append({"code": entry["code"], "time": int(entry["event_time"]), "value": entry.get("value")})
+            row_key = result.get("next_row_key")
+            if not (result.get("has_next") and row_key):
+                break
+        else:
+            truncated = True
+        return sorted(found, key=lambda e: e["time"]), truncated
+
+    # ------------------------------------------------------------------ reading
+
+    def read_pass(self) -> None:
+        """One reading of every mapped State and Event. Raises TuyaError when Tuya can't be reached."""
+        now_ms = self._clock() * 1000
+        spec = self._spec()
+        status = self._status()
+        device_ms = self._device_time()
+        routine = self._setting("routineMinutes", 120) * 60
+        for code, feature in self._states.items():
+            if code not in status:
+                continue  # never invent a reading
+            value, unit = scaled(status[code], spec["status"].get(code, {}))
+            last = self._last_sent.get(code)
+            if last is not None and last[0] == value and self._clock() - last[1] < routine:
+                continue
+            self._last_sent[code] = (value, self._clock())
+            shown = f"{value} {unit}" if unit else f"{value}"
+            summary = f"{pretty_code(code)}: {shown}."
+            details: dict = {"code": code, "deviceTime": "reported" if device_ms else "unknown"}
+            if unit:
+                details["unit"] = unit
+            if not device_ms:
+                summary += " The device's own time was not available."
+            self._report(feature, summary, None, details, value, iso_from_ms(device_ms or now_ms),
+                         f"tuya-{code}-{int(now_ms)}")
+        self._read_events(now_ms)
+
+    def _read_events(self, now_ms: float) -> None:
+        """Send each Event since the Read_Point once. Each pass re-reads a short overlap before the point, so an
+        Event Tuya logs late is still found, and the Events already sent in that overlap are skipped by identity.
+
+        shortcut: an Event logged more than EVENT_OVERLAP_MS late is missed; widen the overlap if that is seen.
+        """
+        if not self._events:
+            return
+        state = load_json_file(self._state_file) or {}
+        point = state.get("readPoint")
+        if not isinstance(point, (int, float)):
+            # A device just added has no past to read: start from now.
+            save_private_json(self._state_file, {"readPoint": int(now_ms), "sent": {}})
+            return
+        sent = {m: n for m, n in (state.get("sent") or {}).items() if isinstance(m, str) and isinstance(n, int)}
+        lookback = self._setting("eventLookbackMinutes", 120) * 60000
+        if now_ms - point > lookback:
+            # After a long absence only the look-back is read.
+            log("Tuya events older than the look-back limit were not read.")
+            point, sent = now_ms - lookback, {}
+        # The overlap is read on its own, so Events already sent there never use up the page cap of the new part.
+        codes = list(self._events)
+        late, _cut = self._logs(codes, point - EVENT_OVERLAP_MS, point)
+        end = now_ms
+        for _narrowing in range(EVENT_NARROWINGS + 1):
+            fresh, truncated = self._logs(codes, point, end)
+            if not truncated:
+                break
+            end = point + (end - point) / 2  # read the oldest part first, so no unread Event is passed
+        else:
+            log("Tuya had too many events to read at once. The read point was not moved past unread events.")
+            return
+        if end < now_ms:
+            log("Tuya had many events, so they are being read in parts.")
+        entries = [e for e in late if e["time"] < point] + [e for e in fresh if e["time"] >= point]
+        seen: dict[str, int] = {}
+        for entry in entries:
+            marker = f"{entry['code']}|{entry['time']}|{entry['value']}"
+            number = seen[marker] = seen.get(marker, 0) + 1
+            if number <= sent.get(marker, 0):
+                continue  # already sent
+            # The value is sent as Tuya gave it: a member number such as "007" keeps its zeros.
+            key = re.sub(r"[^A-Za-z0-9._-]", "-", f"tuya-{entry['code']}-{entry['time']}-{entry['value']}")[:120]
+            self._report(self._events[entry["code"]], f"{pretty_code(entry['code'])}: {entry['value']}.", None,
+                         {"code": entry["code"], "deviceTime": "reported"}, entry["value"], iso_from_ms(entry["time"]), key)
+        # Remembered while still inside the next pass's overlap. Written after the Observations are queued, so a
+        # crash sends one twice (the ingest drops it), never none.
+        keep = end - EVENT_OVERLAP_MS
+        merged = {m: max(n, seen.get(m, 0)) for m, n in {**sent, **seen}.items()}
+        kept = {m: n for m, n in merged.items() if int(m.split("|")[1]) >= keep}
+        save_private_json(self._state_file, {"readPoint": int(end), "sent": kept})
+
+    # ------------------------------------------------------------------ checks
+
+    def check(self) -> dict[str, tuple[bool, str]]:
+        """Each mapped feature's check. A Control is never sent a command to find out."""
+        features = [*(f for f in self._states.values()), *self._events.values(), *self._controls]
+        try:
+            spec = self._spec()
+            status = self._status()
+            self._device_time()
+            if self._events:
+                now_ms = self._clock() * 1000
+                self._logs(list(self._events), now_ms - 600000, now_ms, size=1)
+            lock_ok = None
+            if any(f.startswith("operation:") for f in self._controls):
+                self._client.request("GET", f"/v1.0/devices/{self._tuya_id}/door-lock/remote-unlocks")
+                lock_ok = True
+        except TuyaError as error:
+            return {feature: (False, str(error)) for feature in features}
+        results: dict[str, tuple[bool, str]] = {}
+        for code, feature in self._states.items():
+            results[feature] = ((True, f"Read {pretty_code(code)}.") if code in status
+                                else (False, f"The device did not report {code}."))
+        for code, feature in self._events.items():
+            results[feature] = (True, f"The event log answered for {pretty_code(code)}.")
+        for feature, definition in self._controls.items():
+            if feature.startswith("operation:"):
+                results[feature] = (bool(lock_ok), "Tuya's door-lock service answered. A command is not sent to find out.")
+                continue
+            command = definition.get("command") or {}
+            info = spec["functions"].get(command.get("code"))
+            if info is None:
+                results[feature] = (False, f"The device does not offer the code {command.get('code')}.")
+            elif not value_offered(info, command.get("value")):
+                results[feature] = (False, f"The device does not accept that value for {command.get('code')}.")
+            else:
+                results[feature] = (True, "The device lists this command.")
+        return results
+
+    # ------------------------------------------------------------------ running an action
+
+    def _allowed(self, command: dict) -> bool:
+        """Whether this is exactly a command the registry maps to one of this device's Controls."""
+        if command.get("action") == "tuya-command":
+            for definition in self._controls.values():
+                mapped = definition.get("command")
+                if (isinstance(mapped, dict) and mapped.get("code") == command.get("code")
+                        and same_value(mapped.get("value"), command.get("value"))):
+                    return True
+            return False
+        if command.get("action") == "tuya-operation":
+            name = command.get("operation")
+            return name in self.operations and f"operation:{name}" in self._controls
+        return False
+
+    def run_action(self, command: dict) -> dict:
+        """Send the one claimed command and say how it went: {sent, outcome, response}."""
+        if not self._allowed(command):
+            return _result("not_sent", "failed", "The gateway refused it: that is not a command the registry maps to this device.")
+        try:
+            if command["action"] == "tuya-operation":
+                return self._remote_unlock()
+            return self._send_command(str(command["code"]), command.get("value"))
+        except TuyaError as error:
+            return _result("not_sent", "failed", str(error))
+
+    def _send_command(self, code: str, value: object) -> dict:
+        try:
+            before = self._status()
+        except TuyaError:
+            before = None
+        try:
+            self._client.request("POST", f"/v1.0/iot-03/devices/{self._tuya_id}/commands",
+                                 body={"commands": [{"code": code, "value": value}]})
+        except TuyaError as error:
+            if error.kind == "network":
+                return _result("uncertain", "inconclusive", "Couldn't tell whether Tuya received the command.")
+            raise
+        self._sleep(3)
+        try:
+            status = self._status()
+        except TuyaError:
+            status = {}
+        if code in status and same_value(status[code], value):
+            if before is None:
+                return _result("sent", "inconclusive", "Tuya accepted the command, but there is no proof the device acted: "
+                               "its reading before the command could not be read to compare.")
+            if code in before and same_value(before[code], value):
+                return _result("sent", "inconclusive", "Tuya accepted the command, but there is no proof the device acted: "
+                               f"it already reported {code} as {value} before the command.")
+            return _result("sent", "successful", f"Tuya accepted the command and the device now reports {code} as {value}.")
+        return _result("sent", "inconclusive",
+                       "Tuya accepted the command, but there is no proof the device acted: its new reading did not show the change.")
+
+    def _remote_unlock(self) -> dict:
+        started = self._clock() * 1000
+        ticket = self._client.request("POST", f"/v1.0/devices/{self._tuya_id}/door-lock/password-ticket", body={})
+        ticket_id = ticket.get("ticket_id") if isinstance(ticket, dict) else None
+        if not ticket_id:
+            return _result("not_sent", "failed", "Tuya gave no ticket for the unlock.")
+        try:
+            self._client.request("POST", f"/v1.0/devices/{self._tuya_id}/door-lock/password-free/open-door",
+                                 body={"ticket_id": ticket_id})
+        except TuyaError as error:
+            if error.kind == "network":
+                return _result("uncertain", "inconclusive", "Couldn't tell whether Tuya received the unlock.")
+            raise
+        # Tuya answers success even when a sleeping lock dropped the command: only the log shows it.
+        deadline = self._clock() + UNLOCK_WAIT_SECONDS
+        reached = unlocked = False
+        while True:
+            try:
+                entries, _cut = self._logs(["remote_no_dp_key", "unlock_app"], started, self._clock() * 1000 + 60000)
+            except TuyaError:
+                entries = []
+            keys = [e["time"] for e in entries if e["code"] == "remote_no_dp_key" and e["time"] >= started]
+            reached = bool(keys)
+            unlocked = reached and any(e["code"] == "unlock_app" and e["time"] >= min(keys) for e in entries)
+            if unlocked or self._clock() >= deadline:
+                break
+            self._sleep(UNLOCK_POLL_SECONDS)
+        if unlocked:
+            return _result("sent", "successful", "The lock logged the command, then the unlock.")
+        if reached:
+            return _result("sent", "inconclusive", "The command reached the lock, but no unlock was logged.")
+        return _result("sent", "inconclusive", f"Tuya accepted the command, but it {MSG_ASLEEP}.")
+
+    # ------------------------------------------------------------------ start / stop
+
+    def start(self) -> None:
+        self._stop_event.clear()
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+
+    def _loop(self) -> None:
+        retry = 30
+        while not self._stop_event.is_set():
+            try:
+                self.read_pass()
+                retry, wait = 30, self._setting("readMinutes", 10) * 60
+            except TuyaError as error:
+                log(f"Tuya read failed ({error.kind}): {error}. Retrying in {retry}s.")
+                wait, retry = retry, min(retry * 2, 900)
+            except Exception as error:  # noqa: BLE001 - one device never stops the others
+                log(f"Tuya read failed: {redact(str(error))[:200]}. Retrying in {retry}s.")
+                wait, retry = retry, min(retry * 2, 900)
+            self._stop_event.wait(wait)
+
+
+def _result(sent: str, outcome: str, summary: str) -> dict:
+    return {"sent": sent, "outcome": outcome, "response": {"summary": redact(summary)[:500]}}
+
+
+# ------------------------------------------------------ running actions ---
+
+def claim_path(device_id: str) -> str:
+    return os.path.join(STATE_DIR, f"{device_id}.claim.json")
+
+
+def claim_pass(config: dict, running: dict, post=call) -> None:
+    """One look at each running device for an approved action: claim it, run it once, report how it went."""
+    for device_id, driver in list(running.items()):
+        if not getattr(driver, "has_controls", False):
+            continue
+        try:
+            _claim_one(config, device_id, driver, post)
+        except Exception as error:  # noqa: BLE001 - one device never stops the others
+            log(f"Couldn't run an action for a device: {redact(str(error))[:200]}")
+
+
+def _report_result(config: dict, device_id: str, held: dict, post) -> None:
+    try:
+        post(config["server"], "POST", f"/api/gateway/devices/{device_id}/actions/{held['actionId']}/result",
+             {"claimId": held["claimId"], **held["result"]}, token=config["token"])
+    except GatewayError as error:
+        if error.status == 401 or error.status >= 500:
+            raise  # kept, and reported on the next pass
+        log(f"Animates did not take an action's result: {redact(str(error))}")  # it will never take it
+    try:
+        os.remove(claim_path(device_id))
+    except OSError:
+        pass
+
+
+def _claim_one(config: dict, device_id: str, driver, post) -> None:
+    held = load_json_file(claim_path(device_id))
+    if held is not None:
+        # A claim left over: the gateway restarted or couldn't report. It is never sent again.
+        if not isinstance(held.get("result"), dict):
+            held["result"] = _result("uncertain", "inconclusive",
+                                     "The gateway restarted after claiming this action, so it cannot say whether it was sent.")
+            save_private_json(claim_path(device_id), held)
+        _report_result(config, device_id, held, post)
+        return
+    answer = post(config["server"], "POST", f"/api/gateway/devices/{device_id}/actions/claim", {}, token=config["token"])
+    action = answer.get("action") if isinstance(answer, dict) else None
+    if not isinstance(action, dict):
+        return
+    held = {"actionId": action["actionId"], "claimId": action["claimId"], "result": None}
+    save_private_json(claim_path(device_id), held)  # before sending, so a restart cannot send it twice
+    held["result"] = driver.run_action(action.get("command") or {})
+    save_private_json(claim_path(device_id), held)
+    log(f"Ran an approved action: {held['result']['response']['summary']}")
+    _report_result(config, device_id, held, post)
+
+
+def claim_loop(config: dict) -> None:
+    while True:
+        claim_pass(config, RUNNING)
+        time.sleep(5)
+
+
 # Registry of drivers by (protocol, version).
 DRIVERS: dict[tuple[str, int], type] = {
     (RtspOnvifDriver.protocol, RtspOnvifDriver.version): RtspOnvifDriver,
+    (TuyaCloudDriver.protocol, TuyaCloudDriver.version): TuyaCloudDriver,
 }
 
 
@@ -772,16 +1406,20 @@ class Outbox:
         self._lock = threading.Lock()
 
     def enqueue(self, device_id: str, observation_type: str, fact: dict,
-                picture: bytes | None = None) -> None:
+                picture: bytes | None = None, value: object = None,
+                source_time: str | None = None, key: str | None = None) -> None:
+        """Queue one Observation. value, source_time and key are for devices that know their own."""
         with self._lock:
             self._count += 1
-            key = f"{int(time.time() * 1000)}-{self._count}"
+            made_key = f"{int(time.time() * 1000)}-{self._count}"
+        if value is not None:
+            fact = {**fact, "value": value}
         item: dict = {
             "device_id": device_id,
             "observationType": observation_type,
-            "at": iso_now(),
+            "at": source_time or iso_now(),
             "fact": fact,
-            "key": key,
+            "key": key or made_key,
             "_still": picture,
         }
         try:
@@ -843,14 +1481,18 @@ def make_reporter(device: dict, outbox: Outbox):
     features = device.get("features", {})
     device_id = device["id"]
 
-    def report(feature: str, summary: str, picture: bytes | None = None, details: dict | None = None) -> None:
+    def report(feature: str, summary: str, picture: bytes | None = None, details: dict | None = None,
+               value: object = None, source_time: str | None = None, key: str | None = None) -> None:
         capability = features.get(feature)
         if capability is None:
             return
         fact = {"summary": redact(summary)}
         if details:
             fact.update(json.loads(redact(json.dumps(details))))
-        outbox.enqueue(device_id, capability, fact, picture)
+        # Only a device that knows its own value, time or key passes them.
+        extra = {name: given for name, given in (("value", redact(value) if isinstance(value, str) else value),
+                                                 ("source_time", source_time), ("key", key)) if given is not None}
+        outbox.enqueue(device_id, capability, fact, picture, **extra)
 
     return report
 
@@ -1078,6 +1720,7 @@ def cmd_run() -> int:
     config = load_config()
     outbox = Outbox(config["server"], config["token"])
     threading.Thread(target=outbox.forever, daemon=True).start()
+    threading.Thread(target=claim_loop, args=(config,), daemon=True).start()
     signal.signal(signal.SIGTERM, shutdown)
     signal.signal(signal.SIGINT, shutdown)
     run_device_loop(config, outbox)
@@ -1110,7 +1753,13 @@ def cmd_login(args) -> int:
     for device in targets:
         print(f"\nDevice: {device['name']}", flush=True)
         login: dict = {}
+        project = tuya_project_to_reuse(device, devices)
+        if project is not None and input(
+                f"  Use the same Tuya project as {project[0]}? [Y/n] ").strip().lower() in ("", "y", "yes"):
+            login.update(project[1])
         for field_name, field_def in device.get("connectionFields", {}).items():
+            if field_name in login:
+                continue
             label = field_def.get("label", field_name)
             default = field_def.get("default")
             is_secret = field_def.get("secret", False)
@@ -1129,6 +1778,51 @@ def cmd_login(args) -> int:
         print("  Saved. A running gateway reconnects with it within a few seconds.", flush=True)
 
     return 0
+
+
+TUYA_PROJECT_FIELDS = ("dataCenter", "accessId", "accessSecret")
+
+
+def tuya_project_to_reuse(device: dict, devices: list) -> tuple[str, dict] | None:
+    """Another Tuya device's saved project login (never its device id), to offer for this one."""
+    if device.get("protocol", {}).get("slug") != "tuya-cloud":
+        return None
+    for other in devices:
+        if other["id"] == device["id"] or other.get("protocol", {}).get("slug") != "tuya-cloud":
+            continue
+        saved = load_login(other["id"])
+        if saved and all(saved.get(name) for name in TUYA_PROJECT_FIELDS):
+            return other["name"], {name: saved[name] for name in TUYA_PROJECT_FIELDS}
+    return None
+
+
+def cmd_tuya_codes(args, client_factory=TuyaClient) -> int:
+    """Prints each linked Tuya device's own capability list. Sends nothing to the device."""
+    config = load_config()
+    devices = [d for d in _get_devices(config) if d.get("protocol", {}).get("slug") == "tuya-cloud"]
+    name = getattr(args, "name", None)
+    if name:
+        devices = [d for d in devices if d["name"].lower() == name.lower()]
+    if not devices:
+        print("No Tuya device found. Add one in Mission Control and run login first.", file=sys.stderr, flush=True)
+        return 1
+    status = 0
+    for device in devices:
+        login = load_login(device["id"])
+        if login is None:
+            print(f"{device['name']}: needs login (run: animates_gateway.py login)", flush=True)
+            status = 1
+            continue
+        add_to_secrets(device, login)
+        try:
+            result = client_factory(login).request(
+                "GET", f"/v1.0/iot-03/devices/{urllib.parse.quote(str(login.get('deviceId', '')), safe='')}/specification")
+        except TuyaError as error:
+            print(f"{device['name']}: {redact(str(error))}", file=sys.stderr, flush=True)
+            status = 1
+            continue
+        print("\n".join(format_codes(device["name"], parse_spec(result))), flush=True)
+    return status
 
 
 def cmd_settings(args) -> int:
@@ -1277,6 +1971,9 @@ def main() -> int:
     settings_p = commands.add_parser("settings", help="change device settings")
     settings_p.add_argument("name", nargs="?", help="device name (all if omitted)")
 
+    codes_p = commands.add_parser("tuya-codes", help="list a Tuya device's own status and command codes")
+    codes_p.add_argument("name", nargs="?", help="device name (all Tuya devices if omitted)")
+
     commands.add_parser("status", help="list devices and reachability")
     commands.add_parser("update", help="download and restart with the latest version")
     tools_p = commands.add_parser("tools", help="check for programs this gateway needs")
@@ -1294,6 +1991,8 @@ def main() -> int:
         return cmd_settings(args)
     if args.command == "status":
         return cmd_status()
+    if args.command == "tuya-codes":
+        return cmd_tuya_codes(args)
     if args.command == "tools":
         return cmd_tools(args.offer)
     if args.command == "update":

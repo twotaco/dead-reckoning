@@ -54,14 +54,14 @@ Before task 1, confirm the migration number: the next free number on `origin/mai
     - _Requirements: 1.4, 5.3, 6.1, 7.1, 9.4_
   - [x] 2.5 Run the checks. Name the test files that prove 2.4.
 
-- [ ] 3. The Gateway program
-  - [ ] 3.1 `TuyaCloudDriver` in `packages/gateway/animates_gateway.py`, registered in `DRIVERS` as `("tuya-cloud", 1)`: signing, sign-in and renewal in memory, the capability list, reading with scale and unit, report time as source time, change and routine reporting, and checks with each failure message. `make_reporter` and `Outbox.enqueue` gain optional `value` and `source_time`, which the camera driver does not pass.
+- [x] 3. The Gateway program
+  - [x] 3.1 `TuyaCloudDriver` in `packages/gateway/animates_gateway.py`, registered in `DRIVERS` as `("tuya-cloud", 1)`: signing, sign-in and renewal in memory, the capability list, reading with scale and unit, report time as source time, change and routine reporting, and checks with each failure message. `make_reporter` and `Outbox.enqueue` gain optional `value` and `source_time`, which the camera driver does not pass.
     - _Requirements: 1.6 to 1.8, 3.4, 4.1 to 4.5, 4.9, 4.10, 5.1, 5.2, 5.5_
-  - [ ] 3.2 Events and running actions: reading the Event_Log with a kept Read_Point; the claim loop, the check that the claimed command is exactly the registry's, the claim file, one send, one read-back (for remote unlock, `remote_no_dp_key` then `unlock_app` within about 15 seconds, else inconclusive with "did not reach the lock, which may be asleep"), and the result as successful, inconclusive or not sent. A restart reports an unreported claim as uncertain and never sends it again.
+  - [x] 3.2 Events and running actions: reading the Event_Log with a kept Read_Point; the claim loop, the check that the claimed command is exactly the registry's, the claim file, one send, one read-back (for remote unlock, `remote_no_dp_key` then `unlock_app` within about 15 seconds, else inconclusive with "did not reach the lock, which may be asleep"), and the result as successful, inconclusive or not sent. A restart reports an unreported claim as uncertain and never sends it again.
     - _Requirements: 4.11 to 4.13, 6.3 to 6.9_
-  - [ ] 3.3 `login` for the Tuya fields, with the secret hidden and one project's login offered again for the next device, and `tuya-codes` printing the device's capability list. `SECRETS` and `redact()` cover every Tuya value and token. Raise the program's version.
+  - [x] 3.3 `login` for the Tuya fields, with the secret hidden and one project's login offered again for the next device, and `tuya-codes` printing the device's capability list. `SECRETS` and `redact()` cover every Tuya value and token. Raise the program's version.
     - _Requirements: 1.2 to 1.5, 3.1 to 3.3, 9.3_
-  - [ ] 3.4 Tests in `packages/gateway/test_animates_gateway.py`, with a fake clock and a fake Tuya cloud and no network:
+  - [x] 3.4 Tests in `packages/gateway/test_animates_gateway.py`, with a fake clock and a fake Tuya cloud and no network:
     - The signature against a known vector.
     - Scaling, and reporting only new, changed or routine values.
     - The device's report time becoming the source time, and the unknown-time note.
@@ -77,7 +77,7 @@ Before task 1, confirm the migration number: the next free number on `origin/mai
     - `tuya-codes` sending nothing to the device.
     - Every existing camera test passing unchanged.
     - _Requirements: 1.3 to 1.8, 3.1 to 3.4, 4.2 to 4.5, 4.9, 6.3 to 6.8_
-  - [ ] 3.5 Run the checks, including `npm run test:gateway`. Name the tests that prove 3.4.
+  - [x] 3.5 Run the checks, including `npm run test:gateway`. Name the tests that prove 3.4.
 
 - [ ] 4. What the owner and the Mates see
   - [ ] 4.1 In `packages/application/src/channel.ts`, write each reading's age into the lines a Mate is given, mark an old Tuya reading as old, and make `evaluateTrigger` ignore a reading marked old.
