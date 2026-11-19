@@ -53,6 +53,7 @@ function snapshot(name: string, theme: unknown = null, spendAlarm?: number | nul
 function setupHarness(
   worlds: MemberWorld[] = [world(OWNED, "administrator"), world(SHARED, "observer", "Friend's shed")],
   spend: { alarm?: number | null; warning?: { tokens: number; alarm: number } | null } = {},
+  initialTheme: unknown = null,
 ) {
   const contexts: VerifiedPrincipalContext[] = [];
   const draft = {
@@ -67,7 +68,7 @@ function setupHarness(
   };
   const media = { videoUrl: vi.fn(async () => "https://signed.example/video") };
   const launcher = { start: vi.fn(async () => undefined) };
-  let savedTheme: unknown = null;
+  let savedTheme: unknown = initialTheme;
   const setup: WorldSetupRepository = {
     updateWorld: vi.fn(async () => undefined),
     createMate: vi.fn(async () => "mate-id"),
@@ -95,7 +96,14 @@ function setupHarness(
     run: async (context, operation) => {
       contexts.push(context);
       return operation({
-        world: { loadWorkspace: async () => snapshot("Garage", savedTheme, spend.alarm) },
+        world: {
+          loadWorkspace: async () => snapshot("Garage", savedTheme, spend.alarm),
+          // The friend's shed's theme can't be read, as when the database is unreachable.
+          readTheme: async (environmentId: string) => {
+            if (environmentId === SHARED) throw new Error("connection lost");
+            return savedTheme;
+          },
+        },
         worldSetup: setup,
         deviceActions: { latest: async () => [], proposals: async () => [] },
         episodes: episodeRepository,
@@ -167,6 +175,22 @@ describe("signed-in makers", () => {
     const mine = await api.inject({ method: "GET", url: "/api/me/worlds", headers: auth });
     expect(mine.json().worlds.map((item: MemberWorld) => item.name)).toEqual(["Garage", "Friend's shed"]);
     await api.close();
+  });
+
+  it("lists each world's painted picture, or none, and still lists a world whose theme can't be read", async () => {
+    const picture = "0b5a8c1e-2d3f-4a6b-9c8d-7e6f5a4b3c2d";
+    const painted = setupHarness(undefined, {}, { ...THEME, backdrop: { imageId: picture } });
+    const listed = (await painted.api.inject({ method: "GET", url: "/api/me/worlds", headers: auth })).json().worlds as MemberWorld[];
+    expect(listed.map((item) => [item.name, item.backdropUrl])).toEqual([
+      ["Garage", `/api/worlds/${OWNED}/skin/${picture}.jpg`],
+      ["Friend's shed", null],
+    ]);
+    expect(painted.contexts).toContainEqual(expect.objectContaining({ principalId: USER, environmentIds: [OWNED], operation: "tenant_read" }));
+    await painted.api.close();
+    const plain = setupHarness(undefined, {}, THEME);
+    const none = (await plain.api.inject({ method: "GET", url: "/api/me/worlds", headers: auth })).json().worlds as MemberWorld[];
+    expect(none.map((item) => item.backdropUrl)).toEqual([null, null]);
+    await plain.api.close();
   });
 
   it("creates a world owned by the signed-in maker, and explains bad input", async () => {

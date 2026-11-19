@@ -340,23 +340,28 @@ export function Platform({
       {worldAddress(route) !== null ? (
         <WorldPage session={session} navigate={navigate} address={worldAddress(route) ?? ""} initialWorld={initialWorld} />
       ) : !usesPublicWorld(route) ? (
-        <main className="platform">
+        <PlainPage>
           {route === "/sign-in" && <SignIn session={session} navigate={navigate} />}
           {route === "/my-worlds" && <MyWorlds session={session} navigate={navigate} />}
-        </main>
+        </PlainPage>
       ) : route === "/" ? (
         <Home world={state.kind === "loaded" ? state.world : undefined} session={session} navigate={navigate} />
       ) : (
-        <main className="platform">
+        <PlainPage>
           {(state.kind === "loading" || (state.kind === "loaded" && route === "/world")) && <p className="empty-state">Loading the world…</p>}
           {state.kind === "error" && <p className="empty-state" role="alert">{state.message}</p>}
           {state.kind === "loaded" && route === "/registry" && (
             <Registry world={state.world} session={session} navigate={navigate} onChanged={() => setState({ kind: "loading" })} />
           )}
-        </main>
+        </PlainPage>
       )}
     </>
   );
+}
+
+/** A plain page (sign-in, My worlds, the registry) in the Animates look, with the World template's controls. */
+export function PlainPage({ children }: Readonly<{ children: ReactNode }>) {
+  return <div className="plain-page world-skin"><main className="platform">{children}</main></div>;
 }
 
 /** A world page wearing its owner's skin; the platform nav keeps the Animates look. */
@@ -703,24 +708,23 @@ function Registry({ world, session, navigate, onChanged }: Readonly<{
   return (
     <>
       <header className="page-head">
-        <p className="eyebrow">Registry</p>
         <h1>Device models</h1>
         <p className="lede-small">
           Shared knowledge of what a kind of device can do and how it connects. Your own devices, addresses, and
           credentials stay in your own Worlds and never appear here.
         </p>
       </header>
-      <div className="registry-grid">
+      <div className="pp-model-grid">
         {world.registry.filter((model) => model.id !== BUILT_MODEL).map((model) => (
-          <article className="device-card" key={model.id}>
+          <article className="device-card pp-model" key={model.id}>
             <div className="device-head">
               <div>
-                <p className="card-kicker">{model.origin === "proposed" ? "Proposed by a maker" : "Curated"}{model.category ? ` · ${model.category}` : ""}</p>
+                <p className="card-kicker">{model.origin === "proposed" ? "Proposed by a maker" : "Curated"}{model.category ? `, ${model.category.toLowerCase()}` : ""}</p>
                 <h3>{model.manufacturer} {model.model}</h3>
               </div>
               <span className="connection">{connectionLabel(model.connection)}</span>
             </div>
-            <p className="muted">{model.connectionDetail}</p>
+            <p>{model.connectionDetail}</p>
             {(model.connections ?? []).length > 1 && (
               <ul className="connection-ways" aria-label={`Ways to connect a ${model.model}`}>
                 {(model.connections ?? []).map((way) => <li key={way.via}>{way.summary}</li>)}
@@ -735,7 +739,7 @@ function Registry({ world, session, navigate, onChanged }: Readonly<{
                 </li>
               ))}
             </ul>
-            <p className="muted">{model.notes}</p>
+            {model.notes && <p>{model.notes}</p>}
             <p className={`proof ${model.provenCapabilities > 0 ? "proof-yes" : "proof-no"}`}>{proofLabel(model)}</p>
           </article>
         ))}

@@ -1,0 +1,172 @@
+/*
+ * The plain pages (sign-in, My worlds, the registry) in the Animates look.
+ * They use the World template's controls, whose styles read a skin's
+ * variables on .world-skin; here those variables come from the Platform_Look
+ * tokens, so they follow Kiroween mode like the rest of the platform.
+ */
+.plain-page {
+  --bg: var(--pl-bg);
+  --surface: var(--pl-card);
+  --field: var(--pl-field);
+  --text: var(--pl-text);
+  --text-soft: var(--pl-soft);
+  --muted: var(--pl-muted);
+  --border: var(--pl-border);
+  --rule: var(--pl-rule);
+  --accent: var(--pl-primary);
+  --accent-text: var(--pl-on-primary);
+  --positive: var(--pl-positive);
+  --caution: var(--pl-caution);
+  --caution-text: var(--pl-on-caution);
+  --radius: 16px;
+  --font-heading: var(--pl-display);
+  --font-body: var(--pl-body);
+  --heading-case: none;
+  --pattern: none;
+  --backdrop: none;
+
+  transition: background 0.9s, color 0.9s;
+}
+/* Behind the see-through top bar, the page's own colour, not the old dark body. */
+body:has(.plain-page) { background: var(--pl-bg); }
+.plain-page h1, .plain-page h2, .plain-page .pp-name { font-variation-settings: "SOFT" 100; letter-spacing: -0.02em; }
+.plain-page .page-head { padding: var(--s7) 0 var(--s6); }
+.plain-page .page-head h1 { font-size: clamp(2.5rem, 6vw, 4rem); }
+.plain-page .page-head .lede-small { font-size: 1.125rem; }
+.plain-page section + section { margin-top: var(--s8); }
+.plain-page .pp-section-head { display: flex; flex-direction: column; gap: var(--s2); margin-bottom: var(--s5); }
+.plain-page .pp-section-head h2 { font-size: clamp(1.75rem, 4vw, 2.25rem); }
+.plain-page .pp-section-head p { max-width: 42em; color: var(--text-soft); }
+.plain-page a:focus-visible, .plain-page button:focus-visible { outline: 3px solid var(--pl-focus); outline-offset: 3px; }
+
+/* Sign-in: a card beside a member of the cast. */
+.pp-signin {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr);
+  align-items: center;
+  gap: var(--s7);
+  padding: var(--s7) 0;
+}
+.pp-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  padding: clamp(1.5rem, 4vw, 2.5rem);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-outer);
+}
+.pp-card h1 { font-size: clamp(2.25rem, 5vw, 3.25rem); line-height: 1.04; }
+.pp-card > p { color: var(--text-soft); font-size: 1.0625rem; }
+.pp-card .button-link { align-self: flex-start; }
+.pp-email { display: flex; flex-direction: column; gap: var(--s2); margin-top: var(--s2); }
+.pp-email > div { display: flex; flex-wrap: wrap; gap: var(--s3); }
+.pp-email input { flex: 1 1 16rem; min-width: 0; }
+.pp-art { margin: 0; }
+.pp-art img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: var(--r-outer);
+  box-shadow: 0 1.5rem 3rem -1.5rem var(--pl-shadow);
+}
+.pp-prompt { max-width: 34rem; margin: var(--s8) auto; text-align: left; }
+
+/* My worlds: each World as a picture card, then the add card. */
+.pp-world-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+  gap: var(--s5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pp-world-grid > li { display: flex; }
+.pp-world-grid > li > * { flex: 1; }
+.pp-world {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-outer);
+  text-decoration: none;
+  transition: transform 0.2s, box-shadow 0.2s;
+}
+.pp-world:hover { transform: translateY(-2px); box-shadow: 0 1rem 2rem -1rem var(--pl-shadow); }
+.pp-world-picture { display: block; aspect-ratio: 4 / 3; background: var(--rule); }
+.pp-world-picture img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.pp-world-text { display: flex; flex-direction: column; gap: var(--s2); padding: var(--s4) var(--s5) var(--s5); }
+.pp-name { font-family: var(--font-heading); font-size: 1.5rem; font-weight: 600; line-height: 1.15; }
+.pp-world-text > span:not(.pp-name, .pp-role) {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text-soft);
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.pp-role {
+  align-self: flex-start;
+  padding: 0.125rem var(--s3);
+  color: var(--text-soft);
+  background: var(--tint);
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.pp-world-grid .wt-add-card { min-height: 16rem; }
+
+/* The registry: model cards in a grid, then the form to propose one. */
+/* Columns that fill evenly, so a long card doesn't leave holes beside it. */
+.pp-model-grid { columns: 20rem; column-gap: var(--s5); }
+.plain-page .pp-model {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  margin: 0 0 var(--s5);
+  padding: var(--s5);
+  break-inside: avoid;
+}
+.plain-page .pp-model h3 { font-size: 1.375rem; }
+.plain-page .pp-model .card-kicker { color: var(--muted); font-size: 0.875rem; letter-spacing: 0; text-transform: none; }
+.plain-page .pp-model > p:not(.proof) { color: var(--text-soft); font-size: 0.9375rem; }
+.plain-page .connection-ways { margin: 0; padding-left: 1.25rem; color: var(--text-soft); font-size: 0.9375rem; }
+.plain-page .pp-model code { color: var(--muted); font-size: 0.75rem; }
+.plain-page .proof {
+  align-self: flex-start;
+  margin-top: var(--s2);
+  padding: 0.1875rem var(--s3);
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.plain-page .proof-yes { color: var(--positive); background: color-mix(in srgb, var(--positive) 12%, transparent); }
+.plain-page .proof-no { color: var(--muted); background: color-mix(in srgb, var(--muted) 12%, transparent); }
+.plain-page .capability-draft {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s4);
+  border: 1px solid var(--rule);
+  border-radius: var(--r);
+}
+.plain-page .capability-draft legend { padding: 0 var(--s2); font-weight: 700; }
+.plain-page .pp-propose .wt-group-fields > label:not(.choice) { margin-top: var(--s2); }
+.plain-page .pp-propose .save-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); padding: var(--s5); border-top: 1px solid var(--rule); }
+.plain-page .pp-signed-out { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s4); padding: var(--s5); }
+.plain-page .pp-signed-out p { flex: 1 1 18rem; color: var(--text-soft); }
+
+@media (max-width: 52rem) {
+  .pp-signin { grid-template-columns: 1fr; gap: var(--s5); padding-top: var(--s5); }
+  .pp-art { order: -1; }
+  .pp-art img { aspect-ratio: 16 / 9; object-position: center 30%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .plain-page, .pp-world { transition: none; }
+  .pp-world:hover { transform: none; }
+}
+/* A form inside a dialog sits on the dialog itself, not in a second card. */
+.plain-page .wt-dialog-body .setup-form { padding: 0; background: none; border: 0; }

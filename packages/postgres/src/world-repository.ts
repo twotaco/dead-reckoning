@@ -139,6 +139,8 @@ const CHANNEL_LIMIT = 60;
 export interface WorldRepository {
   /** Everything the platform views need for one authorized workspace. */
   loadWorkspace(environmentId: string): Promise<WorkspaceSnapshot | null>;
+  /** The World's saved theme as stored, or null when it has none or is outside this session. */
+  readTheme(environmentId: string): Promise<unknown>;
 }
 
 type Row = QueryResultRow & Record<string, unknown>;
@@ -148,6 +150,15 @@ export class PgWorldRepository implements WorldRepository {
     private readonly client: RepositoryTransactionClient,
     private readonly context: VerifiedPrincipalContext,
   ) {}
+
+  async readTheme(environmentId: string): Promise<unknown> {
+    if (!this.context.environmentIds.includes(environmentId)) return null;
+    const result = await this.client.query<Row>(
+      "SELECT theme FROM app.environment WHERE organization_id = $1 AND id = $2",
+      [this.context.organizationId, environmentId],
+    );
+    return result.rows[0]?.theme ?? null;
+  }
 
   async loadWorkspace(environmentId: string): Promise<WorkspaceSnapshot | null> {
     if (!this.context.environmentIds.includes(environmentId)) return null;

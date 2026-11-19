@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 
 import {
-  boardLine, BUILT_MODEL, Channel, CrewList, DeviceCards, EarlierTurns, formatWhen, isWorldId, loadWorld, MateCards, readingAge, Skinned, STATUS_LABELS, WorldEpisodes,
+  boardLine, BUILT_MODEL, PlainPage, Channel, CrewList, DeviceCards, EarlierTurns, formatWhen, isWorldId, loadWorld, MateCards, readingAge, Skinned, STATUS_LABELS, WorldEpisodes,
   WorldHead, WORLD_REFRESH_MS,
   type ConnectionProtocol, type DeviceActionView, type DeviceModel, type FoundParts, type Route, type WorldView,
 } from "./Platform.js";
-import { useBackdrop, type WorldTheme } from "./skin.js";
+import { useBackdrop, usePortrait, type WorldTheme } from "./skin.js";
+import { useKiroween } from "./kiroween.js";
 import { EpisodeReview } from "./Episodes.js";
 import { AgentAccess } from "./AgentAccess.js";
 import { AgentProposals } from "./AgentProposals.js";
@@ -27,6 +28,8 @@ export type MemberWorld = Readonly<{
   description: string | null;
   role: "administrator" | "operator" | "observer";
   personal: boolean;
+  /** The World's painted picture, or null when its skin has none. */
+  backdropUrl?: string | null;
 }>;
 
 export type MemberWorldView = WorldView & Readonly<{
@@ -62,22 +65,26 @@ const ROLE_LABELS: Readonly<Record<MemberWorld["role"], string>> = {
   observer: "Viewer",
 };
 
-export function SignIn({ session, navigate }: Readonly<{ session: SessionState; navigate: Navigate }>) {
-  const [email, setEmail] = useState("");
-  const [status, setStatus] = useState<"idle" | "sending" | "sent">("idle");
-  const [error, setError] = useState<string>();
+/** A member of the cast beside the sign-in card: Deep Focus by day, in its sheet in Kiroween. */
+function CastPicture() {
+  const [kiroween] = useKiroween();
+  return (
+    <figure className="pp-art">
+      <img src={kiroween ? "/art/focus-ghost.jpg" : "/art/focus.jpg"} width={800} height={800}
+        alt={kiroween ? "Deep Focus the camera under a ghost sheet, one eye showing" : "Deep Focus, a dome camera with one big sleepy eye"} />
+    </figure>
+  );
+}
 
-  if (session.kind === "signed_in") {
-    return (
-      <PageHead eyebrow="Account" title="You're signed in">
-        <p className="lede-small">Signed in as {session.email}.</p>
-        <a className="button-link" href="/my-worlds" onClick={navigate("/my-worlds")}>Go to my worlds</a>
-      </PageHead>
-    );
-  }
-  if (session.kind === "unavailable") {
-    return <PageHead eyebrow="Account" title="Sign-in is unavailable"><p className="lede-small">This server isn't configured for sign-in.</p></PageHead>;
-  }
+export function SignIn({ session, navigate, initialSentTo }: Readonly<{
+  session: SessionState;
+  navigate: Navigate;
+  /** For tests: the link already sent to this address. */
+  initialSentTo?: string;
+}>) {
+  const [email, setEmail] = useState(initialSentTo ?? "");
+  const [status, setStatus] = useState<"idle" | "sending" | "sent">(initialSentTo === undefined ? "idle" : "sent");
+  const [error, setError] = useState<string>();
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -92,18 +99,30 @@ export function SignIn({ session, navigate }: Readonly<{ session: SessionState; 
     }
   }
 
-  return (
-    <PageHead eyebrow="Account" title="Sign in to Animates">
-      <p className="lede-small">
+  const card = session.kind === "signed_in" ? (
+    <>
+      <h1>You're signed in</h1>
+      <p>Signed in as {session.email}.</p>
+      <a className="button-link" href="/my-worlds" onClick={navigate("/my-worlds")}>Go to my worlds</a>
+    </>
+  ) : session.kind === "unavailable" ? (
+    <>
+      <h1>Sign-in is unavailable</h1>
+      <p>This server isn't configured for sign-in.</p>
+    </>
+  ) : (
+    <>
+      <h1>Sign in to Animates</h1>
+      <p>
         We'll email you a sign-in link. New here? The same link creates your account, and then you can set up your
         own world.
       </p>
       {status === "sent" ? (
-        <p className="notice">Check {email.trim()} for your sign-in link. You can close this tab.</p>
+        <p className="notice" role="status">Check {email.trim()} for your sign-in link. You can close this tab.</p>
       ) : (
-        <form className="setup-form" onSubmit={submit}>
+        <form className="pp-email" onSubmit={submit}>
           <label htmlFor="sign-in-email">Email</label>
-          <div className="form-row">
+          <div>
             <input id="sign-in-email" type="email" required autoComplete="email" value={email}
               onChange={(event) => setEmail(event.target.value)} />
             <button type="submit" disabled={status === "sending"}>{status === "sending" ? "Sending…" : "Email me a link"}</button>
@@ -111,7 +130,13 @@ export function SignIn({ session, navigate }: Readonly<{ session: SessionState; 
           {error !== undefined && <p className="form-error" role="alert">{error}</p>}
         </form>
       )}
-    </PageHead>
+    </>
+  );
+  return (
+    <div className="pp-signin">
+      <div className="pp-card">{card}</div>
+      <CastPicture />
+    </div>
   );
 }
 
@@ -127,23 +152,66 @@ export function suggestSlug(name: string): string {
   return RESERVED_SLUGS.includes(base) ? `${base}-2` : base;
 }
 
-export function MyWorlds({ session, navigate }: Readonly<{ session: SessionState; navigate: Navigate }>) {
-  const [worlds, setWorlds] = useState<readonly MemberWorld[]>();
+/** Homepage pictures for a World that has no painted picture of its own. */
+export const FALLBACK_WORLD_ART = [
+  { src: "/art/card-workshop.jpg", alt: "A small robot on a workbench beside a 3D printer" },
+  { src: "/art/card-garden.jpg", alt: "A camera on a garden fence watching a young deer at dusk" },
+  { src: "/art/card-cottage.jpg", alt: "A cabin in a misty forest watched by a camera" },
+] as const;
+
+/** The same homepage picture for the same World, every time. */
+export function fallbackWorldArt(worldId: string): (typeof FALLBACK_WORLD_ART)[number] {
+  let hash = 0;
+  for (const char of worldId) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) >>> 0;
+  return FALLBACK_WORLD_ART[hash % FALLBACK_WORLD_ART.length] ?? FALLBACK_WORLD_ART[0];
+}
+
+/** One of the member's Worlds, as a picture card that opens it. */
+export function WorldCard({ world, navigate }: Readonly<{ world: MemberWorld; navigate: Navigate }>) {
+  const painted = usePortrait(world.backdropUrl ?? null);
+  const [failed, setFailed] = useState(false);
+  const picture = painted !== null && !failed
+    ? { src: painted, alt: `${world.name}'s own painted picture` }
+    : fallbackWorldArt(world.environmentId);
+  return (
+    <a className="pp-world" href={`/worlds/${world.slug}`} onClick={navigate(`/worlds/${world.slug}`)}>
+      <span className="pp-world-picture">
+        <img src={picture.src} alt={picture.alt} width={1000} height={750} loading="lazy" onError={() => setFailed(true)} />
+      </span>
+      <span className="pp-world-text">
+        <span className="pp-name">{world.name}</span>
+        {world.description && <span>{world.description}</span>}
+        <span className="pp-role">{ROLE_LABELS[world.role]}</span>
+      </span>
+    </a>
+  );
+}
+
+export function MyWorlds({ session, navigate, initialWorlds, initialCreating = false }: Readonly<{
+  session: SessionState;
+  navigate: Navigate;
+  /** For tests: the Worlds as already loaded. */
+  initialWorlds?: readonly MemberWorld[];
+  /** For tests: the create dialog already open. */
+  initialCreating?: boolean;
+}>) {
+  const [worlds, setWorlds] = useState<readonly MemberWorld[] | undefined>(initialWorlds);
   const [error, setError] = useState<string>();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [address, setAddress] = useState("");
   const [creating, setCreating] = useState(false);
+  const [open, setOpen] = useState(initialCreating);
 
   useEffect(() => {
-    if (session.kind !== "signed_in") return;
+    if (session.kind !== "signed_in" || initialWorlds !== undefined) return;
     let active = true;
     apiRequest<{ worlds: MemberWorld[] }>("/api/me/worlds").then(
       (result) => { if (active) setWorlds(result.worlds); },
       (failure: unknown) => { if (active) setError(messageOf(failure)); },
     );
     return () => { active = false; };
-  }, [session.kind]);
+  }, [session.kind, initialWorlds]);
 
   if (session.kind === "loading") return <p className="empty-state">Loading…</p>;
   if (session.kind !== "signed_in") return <SignedOutPrompt navigate={navigate} />;
@@ -168,31 +236,29 @@ export function MyWorlds({ session, navigate }: Readonly<{ session: SessionState
     }
   }
 
+  const none = worlds !== undefined && worlds.length === 0;
   return (
     <>
-      <PageHead eyebrow="My worlds" title="Your worlds">
+      <PageHead title="Your worlds">
         <p className="lede-small">A world is self-contained: its devices, the Mates who live in them, its channel, and its Director.</p>
       </PageHead>
-      <section aria-labelledby="owned-title">
-        <div className="section-heading"><p className="section-number">01</p><h2 id="owned-title">Worlds</h2></div>
-        {worlds === undefined && error === undefined && <p className="empty-state">Loading your worlds…</p>}
-        {worlds !== undefined && worlds.length === 0 && <p className="empty-state">You don't have a world yet. Create one below.</p>}
-        {worlds !== undefined && worlds.length > 0 && (
-          <div className="world-grid">
-            {worlds.map((world) => (
-              <article className="world-card" key={world.environmentId}>
-                <p className="card-kicker">{ROLE_LABELS[world.role]}</p>
-                <h3>{world.name}</h3>
-                <p>{world.description ?? ""}</p>
-                <a className="button-link" href={`/worlds/${world.slug}`}
-                  onClick={navigate(`/worlds/${world.slug}`)}>Open</a>
-              </article>
-            ))}
-          </div>
-        )}
-      </section>
-      <section aria-labelledby="create-title">
-        <div className="section-heading"><p className="section-number">02</p><h2 id="create-title">Create a world</h2></div>
+      {worlds === undefined && error === undefined && <p className="empty-state">Loading your worlds…</p>}
+      {worlds === undefined && error !== undefined && !open && <p className="form-error" role="alert">{error}</p>}
+      {worlds !== undefined && (
+        <ul className="pp-world-grid" aria-label="Your worlds">
+          {worlds.map((world) => <li key={world.environmentId}><WorldCard world={world} navigate={navigate} /></li>)}
+          <li>
+            <button type="button" className="wt-add-card" onClick={() => setOpen(true)}>
+              <span className="wt-add-icon" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round"><path d="M12 5 V19 M5 12 H19" /></svg>
+              </span>
+              <strong>{none ? "Create your first world" : "Create a world"}</strong>
+              <span>A home, a workshop, a garden: anywhere your devices live.</span>
+            </button>
+          </li>
+        </ul>
+      )}
+      <Dialog title="Create a world" open={open} onClose={() => setOpen(false)}>
         <form className="setup-form" onSubmit={create}>
           <label htmlFor="world-name">Name</label>
           <input id="world-name" required maxLength={80} value={name} placeholder="Garage workshop"
@@ -200,7 +266,7 @@ export function MyWorlds({ session, navigate }: Readonly<{ session: SessionState
           <label htmlFor="world-address">Address</label>
           <input id="world-address" maxLength={40} value={address} placeholder={suggestSlug(name)} autoCapitalize="none"
             onChange={(event) => setAddress(event.target.value)} />
-          <p className="lede-small">
+          <p className="muted">
             Your world will be at <code>/worlds/{address.trim() === "" ? suggestSlug(name) : address.trim().toLowerCase()}</code>.
             {address.trim() === "" ? " That is a suggestion; a number follows if it is taken." : ""} It can't be changed later.
           </p>
@@ -208,10 +274,13 @@ export function MyWorlds({ session, navigate }: Readonly<{ session: SessionState
           <textarea id="world-description" maxLength={500} value={description}
             placeholder="A garage with a 3D printer, a webcam over the bench, and a cat who visits."
             onChange={(event) => setDescription(event.target.value)} />
-          <button type="submit" disabled={creating}>{creating ? "Creating…" : "Create world"}</button>
           {error !== undefined && <p className="form-error" role="alert">{error}</p>}
+          <div className="form-buttons">
+            <button type="submit" disabled={creating}>{creating ? "Creating…" : "Create world"}</button>
+            <button type="button" className="secondary" onClick={() => setOpen(false)}>Cancel</button>
+          </div>
         </form>
-      </section>
+      </Dialog>
     </>
   );
 }
@@ -304,15 +373,15 @@ export function WorldPage({ session, navigate, address, initialWorld }: Readonly
   }, [session.kind, address]);
 
   if (loaded === undefined || !isAddressOf(loaded, address)) {
-    if (session.kind === "loading") return <main className="platform"><p className="empty-state">Loading…</p></main>;
-    if (error !== undefined) return <main className="platform"><p className="empty-state" role="alert">{error}</p></main>;
+    if (session.kind === "loading") return <PlainPage><p className="empty-state">Loading…</p></PlainPage>;
+    if (error !== undefined) return <PlainPage><p className="empty-state" role="alert">{error}</p></PlainPage>;
     // One message for a World that does not exist and one the viewer may not open.
     if (missing) {
       return session.kind === "signed_in"
-        ? <main className="platform"><p className="empty-state" role="alert">World not found.</p></main>
-        : <main className="platform"><SignedOutPrompt navigate={navigate} /></main>;
+        ? <PlainPage><p className="empty-state" role="alert">World not found.</p></PlainPage>
+        : <PlainPage><SignedOutPrompt navigate={navigate} /></PlainPage>;
     }
-    return <main className="platform"><p className="empty-state">Loading the world…</p></main>;
+    return <PlainPage><p className="empty-state">Loading the world…</p></PlainPage>;
   }
 
   const member = loaded.mode === "member" ? loaded.view : undefined;
@@ -1733,8 +1802,11 @@ export function ProposeModel({ session, navigate, onProposed, protocols = [] }: 
   if (session.kind !== "signed_in") {
     return (
       <section aria-labelledby="propose-title">
-        <div className="section-heading"><p className="section-number">+</p><h2 id="propose-title">Add a device model</h2></div>
-        <p className="lede-small">Know a device that isn't here? <a href="/sign-in" onClick={navigate("/sign-in")}>Sign in</a> to propose it.</p>
+        <div className="pp-section-head"><h2 id="propose-title">Add a device model</h2></div>
+        <div className="surface pp-signed-out">
+          <p>Know a device that isn't here? Sign in to add it, so everyone's Mates can use it.</p>
+          <a className="button-link" href="/sign-in" onClick={navigate("/sign-in")}>Sign in</a>
+        </div>
       </section>
     );
   }
@@ -1762,87 +1834,106 @@ export function ProposeModel({ session, navigate, onProposed, protocols = [] }: 
 
   return (
     <section aria-labelledby="propose-title">
-      <div className="section-heading"><p className="section-number">+</p><h2 id="propose-title">Add a device model</h2></div>
-      <p className="lede-small">
-        Describe what this kind of device can do and how it connects. Leave out anything about your own unit: no
-        addresses, accounts, or serial numbers. It shows as not yet proven until a real device of this model passes a test.
-      </p>
-      <form className="setup-form" onSubmit={submit}>
-        <label htmlFor="proposal-manufacturer">Manufacturer</label>
-        <input id="proposal-manufacturer" required maxLength={60} value={draft.manufacturer}
-          onChange={(event) => setDraft({ ...draft, manufacturer: event.target.value })} />
-        <label htmlFor="proposal-model">Model</label>
-        <input id="proposal-model" required maxLength={80} value={draft.model}
-          onChange={(event) => setDraft({ ...draft, model: event.target.value })} />
-        <label htmlFor="proposal-category">Category</label>
-        <input id="proposal-category" maxLength={40} value={draft.category} placeholder="Camera"
-          onChange={(event) => setDraft({ ...draft, category: event.target.value })} />
-        <label htmlFor="proposal-connection">How it connects</label>
-        <select id="proposal-connection" value={draft.connectionType}
-          onChange={(event) => setDraft({ ...draft, connectionType: event.target.value })}>
-          <option value="local_bridge">Local, via a bridge on the home network</option>
-          <option value="gateway">Through a gateway at home</option>
-          <option value="vendor_cloud">Through the vendor's cloud</option>
-          <option value="direct">Directly</option>
-        </select>
-        <label htmlFor="proposal-detail">Connection notes</label>
-        <input id="proposal-detail" maxLength={300} value={draft.connectionDetail} placeholder="RTSP stream and ONVIF on the LAN."
-          onChange={(event) => setDraft({ ...draft, connectionDetail: event.target.value })} />
-        {capabilities.map((capability, index) => (
-          <fieldset className="capability-draft" key={index}>
-            <legend>Capability {index + 1}</legend>
-            <label htmlFor={`cap-name-${index}`}>Name</label>
-            <input id={`cap-name-${index}`} required maxLength={80} value={capability.name} placeholder="camera.still-frame"
-              onChange={(event) => setCapability(index, { name: event.target.value })} />
-            <label htmlFor={`cap-kind-${index}`}>Kind</label>
-            <select id={`cap-kind-${index}`} value={capability.kind}
-              onChange={(event) => setCapability(index, { kind: event.target.value === "physical_action" ? "physical_action" : "read" })}>
-              <option value="read">Sense (reads something)</option>
-              <option value="physical_action">Action (does something physical)</option>
+      <div className="pp-section-head">
+        <h2 id="propose-title">Add a device model</h2>
+        <p>
+          Describe what this kind of device can do and how it connects. Leave out anything about your own unit: no
+          addresses, accounts, or serial numbers. It shows as not yet proven until a real device of this model passes a test.
+        </p>
+      </div>
+      <form className="setup-form wt-groups pp-propose" onSubmit={submit}>
+        <div className="wt-group">
+          <div className="wt-group-label"><h4>What it is</h4><p className="muted">The maker and model, as printed on the device.</p></div>
+          <div className="wt-group-fields">
+            <label htmlFor="proposal-manufacturer">Manufacturer</label>
+            <input id="proposal-manufacturer" required maxLength={60} value={draft.manufacturer}
+              onChange={(event) => setDraft({ ...draft, manufacturer: event.target.value })} />
+            <label htmlFor="proposal-model">Model</label>
+            <input id="proposal-model" required maxLength={80} value={draft.model}
+              onChange={(event) => setDraft({ ...draft, model: event.target.value })} />
+            <label htmlFor="proposal-category">Category</label>
+            <input id="proposal-category" maxLength={40} value={draft.category} placeholder="Camera"
+              onChange={(event) => setDraft({ ...draft, category: event.target.value })} />
+          </div>
+        </div>
+        <div className="wt-group">
+          <div className="wt-group-label"><h4>How it connects</h4><p className="muted">How Animates reaches this kind of device.</p></div>
+          <div className="wt-group-fields">
+            <label htmlFor="proposal-connection">Connection</label>
+            <select id="proposal-connection" value={draft.connectionType}
+              onChange={(event) => setDraft({ ...draft, connectionType: event.target.value })}>
+              <option value="local_bridge">Local, via a bridge on the home network</option>
+              <option value="gateway">Through a gateway at home</option>
+              <option value="vendor_cloud">Through the vendor's cloud</option>
+              <option value="direct">Directly</option>
             </select>
-            <label htmlFor={`cap-summary-${index}`}>What it does</label>
-            <input id={`cap-summary-${index}`} required maxLength={160} value={capability.summary} placeholder="Capture a still frame."
-              onChange={(event) => setCapability(index, { summary: event.target.value })} />
-            {draft.connectionType === "gateway" && capability.kind === "read" && (
-              <label className="choice">
-                <input type="checkbox" checked={capability.event === true}
-                  onChange={() => setCapability(index, { event: capability.event !== true })} />
-                <span>A moment the device records (an unlock, a doorbell), not a state</span>
-              </label>
-            )}
-            {draft.connectionType === "gateway" && capability.kind === "physical_action" && (
-              <>
-                <label htmlFor={`cap-code-${index}`}>Command code (leave empty for a fixed operation)</label>
-                <input id={`cap-code-${index}`} maxLength={60} value={capability.commandCode ?? ""} placeholder="switch_1"
-                  onChange={(event) => setCapability(index, { commandCode: event.target.value })} />
-                <label htmlFor={`cap-value-${index}`}>Value it sends</label>
-                <input id={`cap-value-${index}`} maxLength={40} value={capability.commandValue ?? ""} placeholder="true"
-                  onChange={(event) => setCapability(index, { commandValue: event.target.value })} />
-                <label className="choice">
-                  <input type="checkbox" checked={capability.sensitive === true}
-                    onChange={() => setCapability(index, { sensitive: capability.sensitive !== true })} />
-                  <span>Sensitive: it starts switched off until the owner turns it on</span>
-                </label>
-              </>
-            )}
-            {capabilities.length > 1 && (
+            <label htmlFor="proposal-detail">Connection notes</label>
+            <input id="proposal-detail" maxLength={300} value={draft.connectionDetail} placeholder="RTSP stream and ONVIF on the LAN."
+              onChange={(event) => setDraft({ ...draft, connectionDetail: event.target.value })} />
+          </div>
+        </div>
+        <div className="wt-group">
+          <div className="wt-group-label"><h4>What it can do</h4><p className="muted">Each thing it senses or does, up to twelve.</p></div>
+          <div className="wt-group-fields">
+            {capabilities.map((capability, index) => (
+              <fieldset className="capability-draft" key={index}>
+                <legend>Capability {index + 1}</legend>
+                <label htmlFor={`cap-name-${index}`}>Name</label>
+                <input id={`cap-name-${index}`} required maxLength={80} value={capability.name} placeholder="camera.still-frame"
+                  onChange={(event) => setCapability(index, { name: event.target.value })} />
+                <label htmlFor={`cap-kind-${index}`}>Kind</label>
+                <select id={`cap-kind-${index}`} value={capability.kind}
+                  onChange={(event) => setCapability(index, { kind: event.target.value === "physical_action" ? "physical_action" : "read" })}>
+                  <option value="read">Sense (reads something)</option>
+                  <option value="physical_action">Action (does something physical)</option>
+                </select>
+                <label htmlFor={`cap-summary-${index}`}>What it does</label>
+                <input id={`cap-summary-${index}`} required maxLength={160} value={capability.summary} placeholder="Capture a still frame."
+                  onChange={(event) => setCapability(index, { summary: event.target.value })} />
+                {draft.connectionType === "gateway" && capability.kind === "read" && (
+                  <label className="choice">
+                    <input type="checkbox" checked={capability.event === true}
+                      onChange={() => setCapability(index, { event: capability.event !== true })} />
+                    <span>A moment the device records (an unlock, a doorbell), not a state</span>
+                  </label>
+                )}
+                {draft.connectionType === "gateway" && capability.kind === "physical_action" && (
+                  <>
+                    <label htmlFor={`cap-code-${index}`}>Command code (leave empty for a fixed operation)</label>
+                    <input id={`cap-code-${index}`} maxLength={60} value={capability.commandCode ?? ""} placeholder="switch_1"
+                      onChange={(event) => setCapability(index, { commandCode: event.target.value })} />
+                    <label htmlFor={`cap-value-${index}`}>Value it sends</label>
+                    <input id={`cap-value-${index}`} maxLength={40} value={capability.commandValue ?? ""} placeholder="true"
+                      onChange={(event) => setCapability(index, { commandValue: event.target.value })} />
+                    <label className="choice">
+                      <input type="checkbox" checked={capability.sensitive === true}
+                        onChange={() => setCapability(index, { sensitive: capability.sensitive !== true })} />
+                      <span>Sensitive: it starts switched off until the owner turns it on</span>
+                    </label>
+                  </>
+                )}
+                {capabilities.length > 1 && (
+                  <button type="button" className="link-button"
+                    onClick={() => setCapabilities(capabilities.filter((_, at) => at !== index))}>Remove capability</button>
+                )}
+              </fieldset>
+            ))}
+            {capabilities.length < 12 && (
               <button type="button" className="link-button"
-                onClick={() => setCapabilities(capabilities.filter((_, at) => at !== index))}>Remove capability</button>
+                onClick={() => setCapabilities([...capabilities, { ...EMPTY_CAPABILITY }])}>Add another capability</button>
             )}
-          </fieldset>
-        ))}
-        {capabilities.length < 12 && (
-          <button type="button" className="link-button"
-            onClick={() => setCapabilities([...capabilities, { ...EMPTY_CAPABILITY }])}>Add another capability</button>
-        )}
-        {draft.connectionType === "gateway" && (
-          <GatewayMapping protocols={protocols} capabilities={capabilities} value={gateway} onChange={setGateway} />
-        )}
-        <label htmlFor="proposal-notes">Notes</label>
-        <textarea id="proposal-notes" maxLength={500} value={draft.notes}
-          onChange={(event) => setDraft({ ...draft, notes: event.target.value })} />
-        <button type="submit" disabled={sending}>{sending ? "Adding…" : "Add to the registry"}</button>
-        {error !== undefined && <p className="form-error" role="alert">{error}</p>}
+            {draft.connectionType === "gateway" && (
+              <GatewayMapping protocols={protocols} capabilities={capabilities} value={gateway} onChange={setGateway} />
+            )}
+            <label htmlFor="proposal-notes">Notes</label>
+            <textarea id="proposal-notes" maxLength={500} value={draft.notes}
+              onChange={(event) => setDraft({ ...draft, notes: event.target.value })} />
+          </div>
+        </div>
+        <div className="save-row">
+          <button type="submit" disabled={sending}>{sending ? "Adding…" : "Add to the registry"}</button>
+          {error !== undefined && <p className="form-error" role="alert">{error}</p>}
+        </div>
       </form>
     </section>
   );
@@ -1850,16 +1941,17 @@ export function ProposeModel({ session, navigate, onProposed, protocols = [] }: 
 
 function SignedOutPrompt({ navigate }: Readonly<{ navigate: Navigate }>) {
   return (
-    <PageHead eyebrow="My worlds" title="Sign in to see your worlds">
+    <div className="pp-card pp-prompt">
+      <h1>This page needs an account</h1>
+      <p>Sign in to see your worlds and set them up. New here? Signing in creates your account.</p>
       <a className="button-link" href="/sign-in" onClick={navigate("/sign-in")}>Sign in</a>
-    </PageHead>
+    </div>
   );
 }
 
-function PageHead({ eyebrow, title, children }: Readonly<{ eyebrow: string; title: string; children?: ReactNode }>) {
+function PageHead({ title, children }: Readonly<{ title: string; children?: ReactNode }>) {
   return (
     <header className="page-head">
-      <p className="eyebrow">{eyebrow}</p>
       <h1>{title}</h1>
       {children}
     </header>
