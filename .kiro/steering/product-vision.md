@@ -65,7 +65,7 @@ Devices share what they sense so others can act on it, and the records exist so 
 | **Agents** | Moulder and Scullery | Same agent framework, with a plain-spoken identity by default |
 | **Reasoning** | Different interpretations | Relevance of the event and the available evidence |
 | **Device action** | One real physical response | Optional, not required |
-| **Result** | Verified outcome and case history | Practical assessment and report |
+| **Result** | Verified outcome and continuity across days | Practical assessment and report |
 | **Tone** | Rich Halloween character experience | Clear, useful, restrained |
 
 **What Cottage Guardian proves:** Animates supports more than one World and more than storytelling. It is a separate World the owner configures with its own sensors and data sources (for example, a replayed historical Japanese earthquake alert), a plain-spoken Mate, and a "keep the house safe" Scenario. It needs no code of its own.
@@ -118,7 +118,7 @@ Judges score five equal criteria and may rely only on the text, images, and vide
 - A decision changed by their cooperation or disagreement.
 - One bounded physical response on a real device, with a character asking for it, even though tested low-risk actions may run on their own.
 - Post-action observation, with success, failure, or uncertainty reported honestly.
-- A saved case history and continuity between encounters.
+- Continuity between encounters: the Channel's history, and each Mate's memories, beliefs and unspoken thoughts shown beside it.
 - A clear, memorable interface and an original voice.
 - A Daily Episode the system made by itself from real captured footage, showing the story continuing between demos.
 - Credible reuse: a new device joining the crew as a new Mate, without rewriting the identity model. Kiro gives the new TP-Link Tapo L530E colour bulb a Mate. Cottage Guardian can show it too, once External Sources exist.
