@@ -656,6 +656,15 @@ dialog.wt-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .world-skin .setup-list > li:not(.device-row) { display: flex; }
 .world-skin .setup-list > li:not(.device-row) > .wt-add-card { flex: 1; }
 
+/* A Mate's portrait */
+.wt-portrait { display: flex; flex-direction: column; gap: var(--s4); color: var(--text); }
+.wt-portrait-faces { display: flex; flex-wrap: wrap; gap: var(--s5); }
+.wt-portrait-faces figure { display: flex; flex-direction: column; align-items: center; gap: var(--s2); margin: 0; }
+.wt-portrait-faces .wt-avatar.large { width: 8rem; height: 8rem; font-size: 3rem; }
+.wt-portrait-faces figcaption { color: var(--muted); font-size: 0.875rem; font-weight: 600; }
+.wt-portrait .form-buttons { margin-top: 0; }
+.world-skin .wt-mate-strip .link-button { font-size: 0.875rem; }
+
 /* Skin designer and agent access */
 .world-skin .skin-current { padding: var(--s5); }
 .world-skin .gateways { display: flex; flex-direction: column; gap: var(--s4); padding: var(--s5); }
