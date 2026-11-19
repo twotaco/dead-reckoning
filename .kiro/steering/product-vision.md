@@ -8,11 +8,11 @@ inclusion: always
 
 ## 1. Product hierarchy
 
-**Animates is the platform and the core of the project. Dead Reckoning is the primary experience and the proof that Animates works. Cottage Guardian is the secondary proof of versatility. Commercial SaaS expansion is deferred.**
+**Animates is the platform and the core of the project. Dead Reckoning is the primary experience and the proof that Animates works. Cottage Guardian is the secondary proof of versatility, made from configuration alone. Commercial SaaS expansion is deferred.**
 
 - **Animates.world — the working reusable core:** persistent AI identities, self-contained Worlds, observations, capabilities, collaboration, and authorized actions.
 - **Dead Reckoning — the primary experience:** forgotten devices discovering the world through real observations.
-- **Cottage Guardian — the secondary experience:** a separate World with its own sensors and data, set up to keep a house safe.
+- **Cottage Guardian — the secondary experience:** a separate World with its own sensors and data, set up to keep a house safe. It is configuration, not code, and setting it up is a form of testing.
 
 We are submitting **one coherent Kiroween project called Dead Reckoning, powered by the first Animates MVP**. Dead Reckoning runs inside the Animates web app; we are not building two independent applications.
 
@@ -55,7 +55,7 @@ A character may call a deer an "outdoor vacuum cleaner." The record must remain 
 
 Devices share what they sense so others can act on it, and the records exist so people can learn from, replay, and build on each run. Present this as a learning and experimentation feature rather than a safety message.
 
-**Daily episodes make the continuing life watchable.** At the end of each day, Animates assembles a vertical short for Instagram Reels and YouTube Shorts from the day's real clips, stills, and sensor readings, narrated by the crew in their own voices, led by Moulder and Scullery. Each one is a "Day N" diary entry, so the storyline progresses with real events. They are what people follow, our building-in-public channel, and the best raw material for the judges' video. The owner approves each draft before posting. Format and template: `daily-episodes.md`.
+**Daily episodes make the continuing life watchable.** At the end of each day, Animates assembles a vertical short for Instagram Reels and YouTube Shorts from the day's real clips, stills, and sensor readings, narrated by the crew in their own voices, led by Moulder and Scullery. Each one is a "Day N" diary entry, so the storyline progresses with real events. They are what people follow, our building-in-public channel, and the best raw material for the judges' video. The owner approves each draft before posting, or turns on automatic posting for an account. Format and template: `daily-episodes.md`.
 
 ## 4. Two contrasting demonstrations
 
@@ -71,6 +71,8 @@ Devices share what they sense so others can act on it, and the records exist so 
 **What Cottage Guardian proves:** Animates supports more than one World and more than storytelling. It is a separate World the owner configures with its own sensors and data sources (for example, a replayed historical Japanese earthquake alert), a plain-spoken Mate, and a "keep the house safe" Scenario. It needs no code of its own.
 
 **Limits:** no invented shaking, no structural-safety or emergency claims, no requirement to control a door lock, and no live alert service. Set it up only after the main physical loop works. It is the first thing to cut if time runs short; primary effort stays on Dead Reckoning.
+
+**For the hackathon:** Cottage Guardian's input needs External Sources, which may not be built in time, so it is not part of the submission unless they are. Reuse is shown instead by a new device joining the crew. Setting up Cottage Guardian needs nothing built of its own.
 
 Together: Dead Reckoning proves physical embodiment, collaboration, personality, and evolving stories. Cottage Guardian proves external information, practical assistance, and architectural reuse.
 
@@ -119,7 +121,7 @@ Judges score five equal criteria and may rely only on the text, images, and vide
 - A saved case history and continuity between encounters.
 - A clear, memorable interface and an original voice.
 - A Daily Episode the system made by itself from real captured footage, showing the story continuing between demos.
-- Credible reuse: Cottage Guardian, or a new device joining the crew as a new Mate, without rewriting the identity model.
+- Credible reuse: a new device joining the crew as a new Mate, without rewriting the identity model. Kiro gives the new TP-Link Tapo L530E colour bulb a Mate. Cottage Guardian can show it too, once External Sources exist.
 
 Kiro development features and runtime Kiro Crew integration are different claims. Only claim what is implemented and verified. Follow the current official rules and the accepted specs for submission mechanics.
 
@@ -132,7 +134,8 @@ The target is a real intermittently occupied cottage near Lake Yamanaka, with a 
 - **Roomba-mounted camera:** part of Moulder's Body, his own low-level view, if connected through the Pi.
 - **TP-Link Tapo C520WS:** outdoor wildlife camera, the Mate Deep Focus. Local RTSP/ONVIF, so it needs the gateway. Validate stills, events, and PTZ separately.
 - **Tuya sensors and devices:** an indoor temperature and humidity sensor, a smart door lock and a smoke or fire alarm through Tuya, plain tools with no character unless the owner gives one a Mate. Animates builds to whatever each device allows, and the World's owner decides what is used: a lock reports its state, and locking and unlocking stay off until the owner turns them on, then start as Ask like any physical capability.
-- **Smart light switches:** owned but not yet installed. A good candidate for showing a new device joining the crew.
+- **TP-Link Tapo L530E colour bulb:** the new device that joins the crew in the demo, connected through the gateway.
+- **Smart light switches:** owned but not yet installed.
 - **Older 27-inch iMac:** the always-on gateway, not the brain and not a Mate for now. It could become one later.
 - **Docomo HR02 / IIJmio network:** cottage connectivity, not assumed perfect. Prefer events and snapshots over continuous streaming.
 - **Scullery:** planned to be a Braava, bought once the Roomba is confirmed controllable. Until then she is a Mate with no connected Body: she can converse, but cannot sense or act.
@@ -144,9 +147,10 @@ The Roomba stays indoors in the sunroom. Outdoor scenes, if any, must be supervi
 
 The MVP is the working Animates platform, a reusable core and the web app that presents it, **not a polished commercial SaaS**.
 
-- **Implemented and demonstrated:** the Animates web app (home, sign-in, a maker's Worlds, one World page with the Channel, Mates, devices, and tested capabilities, the device registry, and episodes) and what the two scenarios need: persistent identities and memory, real observations, a labeled external event, collaboration, one physical action with an observed outcome, a device definition format, and daily episodes from real captured material.
+- **Implemented and demonstrated:** the Animates web app (home, sign-in, a maker's Worlds, one World page with the Channel, Mates, devices, and tested capabilities, the device registry, and episodes) and what Dead Reckoning needs: persistent identities and memory, real observations, collaboration, one physical action with an observed outcome, a device definition format, a new device joining the crew, and daily episodes from real captured material.
 - **Structurally supported:** additional Mates and Providers in any World, and a shared registry others contribute to, without generalized integrations yet.
-- **Deferred:** billing, invitations, marketplaces, large catalogs, comprehensive smart-home integrations, live alert services, and fleet management.
+- **Designed for, built if time allows:** External Sources (a clearly labeled historical external event, reached as an HTTP API or an MCP server) and Cottage Guardian as a second World made from configuration.
+- **Deferred:** billing, inviting people into someone else's World, marketplaces, large catalogs, comprehensive smart-home integrations, live alert services, and fleet management.
 
 Build order: prove two compelling characters on a recorded observation; establish hardware truth; complete the causal loop; polish clarity and the fictional world; then show reuse.
 
