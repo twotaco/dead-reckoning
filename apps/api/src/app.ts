@@ -526,6 +526,19 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
       }))),
   );
 
+  // A Mate's portrait: paint a draft to preview, then save it, or remove it with { imageId: null }.
+  api.post<{ Params: WorldParams & { mateId: string }; Body: { note?: unknown } }>(
+    "/api/worlds/:environmentId/mates/:mateId/portrait/design",
+    (request, reply) => send(reply, () =>
+      users.designMatePortrait(bearerToken(request), request.params.environmentId, request.params.mateId, request.body?.note)),
+  );
+
+  api.put<{ Params: WorldParams & { mateId: string }; Body: { imageId?: unknown } }>(
+    "/api/worlds/:environmentId/mates/:mateId/portrait",
+    (request, reply) => send(reply, () =>
+      users.saveMatePortrait(bearerToken(request), request.params.environmentId, request.params.mateId, request.body?.imageId ?? null)),
+  );
+
   // Puts a Mate in a device, or takes it out with { deviceId: null }.
   api.put<{ Params: WorldParams & { mateId: string }; Body: Record<string, unknown> }>(
     "/api/worlds/:environmentId/mates/:mateId/body",

@@ -95,6 +95,8 @@ export interface WorldSetupRepository {
   setMateBody(environmentId: string, mateId: string, providerId: string | null): Promise<void>;
   /** Changes a Mate's name and personality; its memories and Body stay. */
   updateMate(environmentId: string, mateId: string, input: MateEdit): Promise<void>;
+  /** Sets or clears a Mate's portrait (a picture id in the World's image store); returns the one it replaced. */
+  setMatePortrait(environmentId: string, mateId: string, imageId: string | null): Promise<string | null>;
   addDevice(environmentId: string, input: NewDeviceInput): Promise<string>;
   /** Renames, moves, or changes what a device is built from. */
   updateDevice(environmentId: string, providerId: string, input: NewDeviceInput): Promise<void>;
@@ -226,6 +228,28 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
     `, [this.context.organizationId, environmentId, mateId, name, identitySummary, JSON.stringify(traits), talkativeness],
     "This world already has a Mate with that name.");
     if (result.rowCount !== 1) throw new WorldSetupError("not_found", "Mate not found.");
+  }
+
+  async setMatePortrait(environmentId: string, mateId: string, imageId: string | null): Promise<string | null> {
+    this.#assertScope(environmentId);
+    if (!isUuid(mateId)) throw new WorldSetupError("not_found", "Mate not found.");
+    if (imageId !== null && !isUuid(imageId)) throw new WorldSetupError("invalid_input", "That picture isn't one of this world's.");
+    // The previous id comes from the same row, read under the same row lock as the update.
+    const result = await this.#query(`
+      WITH previous AS (
+        SELECT id, portrait_image_id FROM app.mate
+        WHERE organization_id = $1 AND environment_id = $2 AND id = $3
+        FOR UPDATE
+      )
+      UPDATE app.mate AS m
+      SET portrait_image_id = $4::uuid, version = m.version + 1, updated_at = now()
+      FROM previous
+      WHERE m.id = previous.id
+      RETURNING previous.portrait_image_id AS previous_image_id
+    `, [this.context.organizationId, environmentId, mateId, imageId]);
+    const row = result.rows[0] as { previous_image_id?: unknown } | undefined;
+    if (row === undefined) throw new WorldSetupError("not_found", "Mate not found.");
+    return row.previous_image_id === null || row.previous_image_id === undefined ? null : String(row.previous_image_id);
   }
 
   async addDevice(environmentId: string, input: NewDeviceInput): Promise<string> {

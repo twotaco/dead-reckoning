@@ -44,6 +44,8 @@ export type WorldView = Readonly<{
       talkativeness: number;
       /** The device this Mate is, or null while its Body is not connected. */
       bodyDeviceId: string | null;
+      /** Where the Mate's portrait loads from, or null when it has none. */
+      portraitUrl: string | null;
     }>[];
     devices: readonly Readonly<{
       id: string;
@@ -477,6 +479,7 @@ export function projectWorld(
         traits: mate.traits,
         talkativeness: mate.talkativeness,
         bodyDeviceId: mate.bodyProviderId,
+        portraitUrl: mate.portraitImageId === null ? null : imagePath(mate.portraitImageId),
       })),
       devices,
       timeline: snapshot.timeline.flatMap((item) => toTimelineEntry(item, mateNames)),

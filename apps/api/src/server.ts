@@ -35,6 +35,7 @@ import { SignedTokenVerifier } from "./auth.js";
 import { PgWorldDirectory, UserWorldsService } from "./user-worlds.js";
 import { episodeServicesFromEnvironment } from "./episodes.js";
 import { S3SkinImageStore } from "./skin-images.js";
+import { styleReferencesFrom, VertexPortraitPainter } from "./vertex-portraits.js";
 import { PendingWorkWorker } from "./worker.js";
 import { channelWorkHandlers } from "./channel-work.js";
 import { ControllerService } from "./controllers.js";
@@ -128,6 +129,19 @@ const users = pool && runner && supabaseUrl && supabaseIssuer && supabasePublish
               modelId: process.env.SKIN_PALETTE_MODEL_ID ?? "qwen.qwen3-vl-235b-a22b",
             }),
             images: skinImages,
+            // Mate portraits: Nano Banana on Vertex AI, styled like the homepage art the web app ships.
+            ...(process.env.PORTRAIT_GCP_PROJECT
+              ? {
+                  portraits: {
+                    painter: new VertexPortraitPainter({
+                      project: process.env.PORTRAIT_GCP_PROJECT,
+                      model: process.env.PORTRAIT_IMAGE_MODEL ?? "gemini-3-pro-image",
+                    }),
+                    styleReferences: styleReferencesFrom(["focus.jpg", "sprout.jpg"].map((name) =>
+                      fileURLToPath(new URL(`../../mission-control/dist/art/${name}`, import.meta.url)))),
+                  },
+                }
+              : {}),
           }
         : undefined,
     )

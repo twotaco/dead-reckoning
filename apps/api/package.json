@@ -19,6 +19,7 @@
     "@dead-reckoning/postgres": "^0.1.0",
     "@fastify/static": "10.1.7",
     "fastify": "^5.0.0",
+    "google-auth-library": "^11.3.4",
     "jose": "^6.0.0",
     "pg": "^8.0.0"
   }

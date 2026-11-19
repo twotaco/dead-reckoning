@@ -31,14 +31,14 @@ This plan restyles and reorganises the World_Page into a template that reads onl
   - [x] 2.6 Test: the rendering tests in Design, Testing Strategy; update replaced markup assertions and list them.
     - _Requirements: 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 4.1, 4.2, 4.3, 4.4, 4.5, 5.1, 5.2, 5.3, 6.5_
 
-- [ ] 3. Mate portraits: data and API
-  - [ ] 3.1 Migration `1762100000058_mate_portrait.sql` with its Down section, and its entry in `packages/postgres/MIGRATIONS.md`. Apply it to the test database only. The setup repository reads and writes `portrait_image_id`.
+- [x] 3. Mate portraits: data and API
+  - [x] 3.1 Migration `1762100000058_mate_portrait.sql` with its Down section, and its entry in `packages/postgres/MIGRATIONS.md`. Apply it to the test database only. The setup repository reads and writes `portrait_image_id`.
     - _Requirements: 8.3, 8.4_
-  - [ ] 3.2 `matePortraitPrompt` and the `PortraitPainter` port in `packages/application`, and `VertexPortraitPainter` in `apps/api` with its style references and settings, as Design, Portrait painter describes. Add `google-auth-library`.
+  - [x] 3.2 `matePortraitPrompt` and the `PortraitPainter` port in `packages/application`, and `VertexPortraitPainter` in `apps/api` with its style references and settings, as Design, Portrait painter describes. Add `google-auth-library`.
     - _Requirements: 8.1, 8.7_
-  - [ ] 3.3 `designMatePortrait` and `saveMatePortrait` in `UserWorlds`, the two routes in `app.ts`, and `portraitUrl` on each Mate in the member and public World views.
+  - [x] 3.3 `designMatePortrait` and `saveMatePortrait` in `UserWorlds`, the two routes in `app.ts`, and `portraitUrl` on each Mate in the member and public World views.
     - _Requirements: 8.1, 8.2, 8.3, 8.4, 8.5, 8.6, 8.7, 9.2_
-  - [ ] 3.4 Test: Properties 4 and 5; route tests for the owner-only rule, the hourly limit and a model failure; the database round-trip under RLS.
+  - [x] 3.4 Test: Properties 4 and 5; route tests for the owner-only rule, the hourly limit and a model failure; the database round-trip under RLS.
     - _Requirements: 8.1, 8.3, 8.4, 8.5, 8.6, 8.7, 9.2_
 
 - [ ] 4. Mate portraits: the page

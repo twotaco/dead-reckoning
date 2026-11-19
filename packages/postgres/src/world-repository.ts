@@ -72,6 +72,8 @@ export type WorkspaceSnapshot = Readonly<{
     talkativeness: number;
     /** The device this Mate wraps, or null while its Body is not connected. */
     bodyProviderId: string | null;
+    /** The Mate's portrait in the World's image store, or null for none. */
+    portraitImageId: string | null;
   }>[];
   devices: readonly Readonly<{
     providerId: string;
@@ -161,7 +163,7 @@ export class PgWorldRepository implements WorldRepository {
 
     // One connection runs one query at a time, so these run in sequence.
     const mates = await this.client.query<Row>(`
-        SELECT m.id, m.display_name, m.profile, e.provider_id AS body_provider_id
+        SELECT m.id, m.display_name, m.profile, m.portrait_image_id, e.provider_id AS body_provider_id
         FROM app.mate AS m
         LEFT JOIN app.embodiment AS e ON e.mate_id = m.id
         WHERE m.organization_id = $1 AND m.environment_id = $2 ORDER BY m.display_name, m.id
@@ -285,6 +287,7 @@ export class PgWorldRepository implements WorldRepository {
           traits: Array.isArray(profile.personalityTraits) ? profile.personalityTraits.map(String) : [],
           talkativeness: readTalkativeness(profile),
           bodyProviderId: row.body_provider_id === null || row.body_provider_id === undefined ? null : String(row.body_provider_id),
+          portraitImageId: row.portrait_image_id === null || row.portrait_image_id === undefined ? null : String(row.portrait_image_id),
         };
       }),
       devices: devices.rows.map((row) => ({
