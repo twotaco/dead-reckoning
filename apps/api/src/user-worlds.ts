@@ -52,7 +52,7 @@ export type ModelProposal = Readonly<{
   category: string;
   connectionType: "direct" | "vendor_cloud" | "local_bridge" | null;
   connectionDetail: string;
-  capabilities: readonly Readonly<{ name: string; kind: "read" | "physical_action"; summary: string }>[];
+  capabilities: readonly Readonly<{ name: string; kind: "read" | "physical_action"; summary: string; command?: unknown; sensitive?: unknown; reports?: unknown }>[];
   notes: string;
   /** Ways to connect the model, only ever reached through a gateway; none for most proposals. */
   connections: readonly Readonly<Record<string, unknown>>[];
@@ -243,10 +243,14 @@ export class UserWorldsService {
       connectionDetail: text(input.connectionDetail),
       capabilities: capabilities.map((item) => {
         const capability = (item ?? {}) as Record<string, unknown>;
+        // A Control's command, its sensitive mark and an event's mark pass through; the registry check refuses a bad one.
         return {
           name: text(capability.name).trim(),
           kind: capability.kind === "physical_action" ? "physical_action" as const : "read" as const,
           summary: text(capability.summary).trim(),
+          ...(capability.command === undefined ? {} : { command: capability.command }),
+          ...(capability.sensitive === undefined ? {} : { sensitive: capability.sensitive }),
+          ...(capability.reports === undefined ? {} : { reports: capability.reports }),
         };
       }),
       notes: text(input.notes),

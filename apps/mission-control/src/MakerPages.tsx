@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 
 import {
-  boardLine, BUILT_MODEL, Channel, DeviceCards, EarlierTurns, formatWhen, isWorldId, loadWorld, MateCards, Skinned, STATUS_LABELS, WorldEpisodes,
+  boardLine, BUILT_MODEL, Channel, DeviceCards, EarlierTurns, formatWhen, isWorldId, loadWorld, MateCards, readingAge, Skinned, STATUS_LABELS, WorldEpisodes,
   WorldHead, WORLD_REFRESH_MS,
   type ConnectionProtocol, type DeviceActionView, type DeviceModel, type FoundParts, type Route, type WorldView,
 } from "./Platform.js";
@@ -10,7 +10,8 @@ import { EpisodeReview } from "./Episodes.js";
 import { AgentAccess } from "./AgentAccess.js";
 import { AgentProposals } from "./AgentProposals.js";
 import {
-  EMPTY_GATEWAY_DRAFT, GatewayMapping, GatewayReach, GatewaysPanel, gatewayBody, reachedByGateway, ReachedThrough, useGateways,
+  EMPTY_GATEWAY_DRAFT, GatewayMapping, GatewayReach, GatewaysPanel, gatewayBody, isTuyaModel, reachedByGateway, ReachedThrough,
+  RemoteUnlockNote, REMOTE_UNLOCK, TuyaSteps, useGateways,
   type GatewayDraft, type GatewaySummary,
 } from "./Gateways.js";
 import { apiRequest, sendSignInLink, type SessionState } from "./session.js";
@@ -1071,7 +1072,9 @@ export function TryPanel({ device, capabilities, change, onDone }: Readonly<{
           seconds (10 to 120), then home.
         </label>
       )}
-      <p className="muted">It runs once, as soon as the board picks it up. Make sure the floor around it is clear.</p>
+      <p className="muted">{device.gateway == null
+        ? "It runs once, as soon as the board picks it up. Make sure the floor around it is clear."
+        : "It runs once, as soon as its gateway picks it up, and only if the device itself shows it happened."}</p>
       <div className="found-actions">
         <button type="submit" className="small-button">Start</button>
         <button type="button" onClick={onDone}>Cancel</button>
@@ -1234,13 +1237,19 @@ function DeviceCard({ worldId, device, mate, waiting, registry, gateways, change
   // A new report, or a different board now waiting for the owner's choice.
   const heard = waitingFor !== null && (reported !== waitingFor.reported || held !== waitingFor.held);
   // Try it: the device's actions this site knows how to run, and why they can't run right now.
-  const tryables = device.capabilities.filter((capability) => capability.kind === "action" && TRYABLE.has(capability.name));
+  // A Tuya Control is tried from the capability's own summary, not from a list here.
+  const tuya = isTuyaModel(registry.find((model) => model.id === device.model.id));
+  const behindGateway = device.gateway != null;
+  const actions = device.capabilities.filter((capability) => capability.kind === "action" && (tuya || TRYABLE.has(capability.name)));
+  const tryables = actions.filter((capability) => capability.enabled !== false);
   const busy = device.lastAction?.state === "waiting" || device.lastAction?.state === "running";
   const unreachable = device.paused ? "Paused: nothing acts through it."
-    : !device.board ? "Connect its board first."
-      : !device.board.online ? "Its board is offline." : null;
-  const tryBlocked = tryables.length === 0 ? "Nothing on this device can be tried from here yet."
-    : unreachable ?? (busy ? "It's still doing the last one. Send home stops it." : null);
+    : behindGateway ? (device.gateway?.online === true ? null : "Its gateway is offline.")
+      : !device.board ? "Connect its board first."
+        : !device.board.online ? "Its board is offline." : null;
+  const tryBlocked = tryables.length === 0
+    ? (actions.length > 0 ? "Switched off. Turn it on to try it." : "Nothing on this device can be tried from here yet.")
+    : unreachable ?? (busy ? (behindGateway ? "It's still doing the last one." : "It's still doing the last one. Send home stops it.") : null);
   // Send home works even mid-action: it's how to stop the device.
   const canGoHome = tryables.some((capability) => capability.name === SEND_HOME);
   const homeBlocked = unreachable ?? (busy && device.lastAction?.capability === SEND_HOME ? "It's already on its way home." : null);
@@ -1323,6 +1332,7 @@ function DeviceCard({ worldId, device, mate, waiting, registry, gateways, change
       </div>
       {device.board && <p className={`muted board-line${device.board.online ? " board-online" : ""}`}>{boardLine(device.board)}</p>}
       <GatewayReach device={device} reachedByModel={!device.board && reachedByGateway(registry.find((model) => model.id === device.model.id))} />
+      {tuya && <TuyaSteps />}
 
       {command !== null ? (
         <ConnectLine command={command} waiting={waitingFor !== null} reach={device.board?.reach ?? null}
@@ -1368,14 +1378,32 @@ function DeviceCard({ worldId, device, mate, waiting, registry, gateways, change
 
       {device.capabilities.length > 0 && (
         <ul className="device-abilities" aria-label={`What ${device.alias} can do`}>
-          {device.capabilities.map((capability) => (
-            <li key={capability.name}>
-              <span>{capability.kind === "action" ? "Can " : "Senses "}{capability.summary.charAt(0).toLowerCase() + capability.summary.slice(1)}</span>
-              <span className={`cap-status cap-${capability.status}`}>{STATUS_LABELS[capability.status]}</span>
-            </li>
-          ))}
+          {device.capabilities.map((capability) => {
+            const age = tuya && capability.kind === "sense" && capability.readingAt
+              ? readingAge(capability.readingAt, capability.reports === "event") : null;
+            const on = capability.enabled !== false;
+            return (
+              <li key={capability.name}>
+                <span>{capability.kind === "action" ? "Can " : "Senses "}{capability.summary.charAt(0).toLowerCase() + capability.summary.slice(1)}</span>
+                {age !== null && (
+                  <span className="muted reading-age">Reported {age.text}{age.old && <strong> · old reading</strong>}</span>
+                )}
+                {capability.kind === "action" && (
+                  <button type="button" className="small-button control-switch" aria-pressed={on}
+                    title={on ? "Switch this off: it can't be tried or asked for" : "Switch this on"}
+                    onClick={() => {
+                      void change(`/devices/${device.id}/capabilities/${encodeURIComponent(capability.name)}/switch`, "PUT", { enabled: !on });
+                    }}>
+                    {on ? "On" : "Off"}
+                  </button>
+                )}
+                <span className={`cap-status cap-${capability.status}`}>{STATUS_LABELS[capability.status]}</span>
+              </li>
+            );
+          })}
         </ul>
       )}
+      {device.capabilities.some((capability) => capability.name === REMOTE_UNLOCK) && <RemoteUnlockNote />}
       <p className="muted device-reported">
         {device.lastReportedAt === null ? "Has not reported yet." : `Last reported ${formatWhen(device.lastReportedAt)}.`}
       </p>
@@ -1530,8 +1558,32 @@ export function WorldSetup({ view, change }: Readonly<{ view: MemberWorldView; c
   );
 }
 
-type CapabilityDraft = { name: string; kind: "read" | "physical_action"; summary: string };
+type CapabilityDraft = {
+  name: string; kind: "read" | "physical_action"; summary: string;
+  /** For a read reached through a gateway: a moment the device records, not a state. */
+  event?: boolean;
+  /** For an action reached through a gateway: the one command code and fixed value it sends, and whether it starts Off. */
+  commandCode?: string; commandValue?: string; sensitive?: boolean;
+};
 const EMPTY_CAPABILITY: CapabilityDraft = { name: "", kind: "read", summary: "" };
+
+/** A command's fixed value as the registry holds it: true or false, a number, or short text. */
+function commandValue(text: string): boolean | number | string {
+  const value = text.trim();
+  return value === "true" ? true : value === "false" ? false : value !== "" && Number.isFinite(Number(value)) ? Number(value) : value;
+}
+
+/** What a capability sends to the registry: the extras (a command, sensitive, an event) only when set. */
+export function capabilityBody(capability: CapabilityDraft) {
+  const { name, kind, summary } = capability;
+  const code = capability.commandCode?.trim() ?? "";
+  return {
+    name, kind, summary,
+    ...(kind === "physical_action" && code !== "" ? { command: { code, value: commandValue(capability.commandValue ?? "") } } : {}),
+    ...(kind === "physical_action" && capability.sensitive === true ? { sensitive: true } : {}),
+    ...(kind === "read" && capability.event === true ? { reports: "event" } : {}),
+  };
+}
 
 /** Lets a signed-in maker add a Device Model to the shared registry. */
 export function ProposeModel({ session, navigate, onProposed, protocols = [] }: Readonly<{
@@ -1574,8 +1626,8 @@ export function ProposeModel({ session, navigate, onProposed, protocols = [] }: 
     try {
       // "Through a gateway at home" is a way to connect of its own, kept apart from the three kinds the registry already knows.
       const body = draft.connectionType === "gateway"
-        ? { ...draft, connectionType: "local_bridge", capabilities, gateway: gatewayBody(gateway, protocols) }
-        : { ...draft, capabilities };
+        ? { ...draft, connectionType: "local_bridge", capabilities: capabilities.map(capabilityBody), gateway: gatewayBody(gateway, protocols) }
+        : { ...draft, capabilities: capabilities.map(({ name, kind, summary }) => ({ name, kind, summary })) };
       await apiRequest("/api/registry/proposals", { method: "POST", body });
       onProposed();
     } catch (failure) {
@@ -1628,6 +1680,28 @@ export function ProposeModel({ session, navigate, onProposed, protocols = [] }: 
             <label htmlFor={`cap-summary-${index}`}>What it does</label>
             <input id={`cap-summary-${index}`} required maxLength={160} value={capability.summary} placeholder="Capture a still frame."
               onChange={(event) => setCapability(index, { summary: event.target.value })} />
+            {draft.connectionType === "gateway" && capability.kind === "read" && (
+              <label className="choice">
+                <input type="checkbox" checked={capability.event === true}
+                  onChange={() => setCapability(index, { event: capability.event !== true })} />
+                <span>A moment the device records (an unlock, a doorbell), not a state</span>
+              </label>
+            )}
+            {draft.connectionType === "gateway" && capability.kind === "physical_action" && (
+              <>
+                <label htmlFor={`cap-code-${index}`}>Command code (leave empty for a fixed operation)</label>
+                <input id={`cap-code-${index}`} maxLength={60} value={capability.commandCode ?? ""} placeholder="switch_1"
+                  onChange={(event) => setCapability(index, { commandCode: event.target.value })} />
+                <label htmlFor={`cap-value-${index}`}>Value it sends</label>
+                <input id={`cap-value-${index}`} maxLength={40} value={capability.commandValue ?? ""} placeholder="true"
+                  onChange={(event) => setCapability(index, { commandValue: event.target.value })} />
+                <label className="choice">
+                  <input type="checkbox" checked={capability.sensitive === true}
+                    onChange={() => setCapability(index, { sensitive: capability.sensitive !== true })} />
+                  <span>Sensitive: it starts switched off until the owner turns it on</span>
+                </label>
+              </>
+            )}
             {capabilities.length > 1 && (
               <button type="button" className="link-button"
                 onClick={() => setCapabilities(capabilities.filter((_, at) => at !== index))}>Remove capability</button>

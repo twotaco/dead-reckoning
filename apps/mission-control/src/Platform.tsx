@@ -102,6 +102,12 @@ export type WorldView = Readonly<{
         summary: string;
         status: CapabilityStatus;
         detail: string;
+        /** The owner's On or Off for an action; absent means On. */
+        enabled?: boolean;
+        /** The device's own time of its latest Reading, or null if it has none. */
+        readingAt?: string | null;
+        /** An event is a moment the device recorded, not a state; only a state can be old. */
+        reports?: "state" | "event";
       }>[];
       lastReportedAt: string | null;
       /** The board it runs from, when one is paired. */
@@ -227,6 +233,18 @@ export function formatWhen(iso: string, now: Date = new Date()): string {
   if (minutes < 60) return `${minutes} min ago`;
   if (minutes < 24 * 60) return `${Math.round(minutes / 60)} h ago`;
   return at.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+/** A Tuya State reading older than this is called old. The protocol's default `oldAfterMinutes`; shortcut: not read per device. */
+export const OLD_READING_MINUTES = 180;
+
+/** How long ago a device reported a Reading, in plain words, and whether that makes it old (a State only). */
+export function readingAge(iso: string, event: boolean, now: Date = new Date()): { text: string; old: boolean } {
+  const minutes = Math.max(0, Math.floor((now.getTime() - new Date(iso).getTime()) / 60_000));
+  const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"} ago`;
+  const text = minutes < 1 ? "just now" : minutes < 60 ? count(minutes, "minute")
+    : minutes < 2880 ? count(Math.floor(minutes / 60), "hour") : count(Math.floor(minutes / 1440), "day");
+  return { text, old: !event && minutes > OLD_READING_MINUTES };
 }
 
 export async function loadWorld(fetcher: typeof fetch = fetch): Promise<WorldView> {
