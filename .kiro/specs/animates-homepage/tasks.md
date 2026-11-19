@@ -17,11 +17,11 @@ This plan builds the new homepage to the approved board, adds the Kiroween switc
     - `src/kiroween.test.ts` with Properties 1 to 3, using `fast-check`. Add `fast-check` as a dev dependency of the web app if the workspace does not have it.
     - _Requirements: 5.1, 5.2, 5.3, 5.4, 5.5_
 
-- [ ] 2. The Platform_Look and the Platform_Nav
-  - [ ] 2.1 Add `src/platform-look.css`
+- [x] 2. The Platform_Look and the Platform_Nav
+  - [x] 2.1 Add `src/platform-look.css`
     - The tokens and the Kiroween tokens from the Design, imported in `main.tsx` after `styles.css`.
     - _Requirements: 4.2, 6.5_
-  - [ ] 2.2 Restyle the Platform_Nav and add the Kiroween_Switch
+  - [x] 2.2 Restyle the Platform_Nav and add the Kiroween_Switch
     - In `Platform.tsx`, add the switch (a `<button aria-pressed>` with the ghost icon from the board, labelled "Kiroween" or "Lights on") to the nav on every route that does not render `Skinned`. Style the nav with the Platform_Look; inside `.world-skin` keep its current dark bar.
     - _Requirements: 4.1, 4.4, 6.3_
 
