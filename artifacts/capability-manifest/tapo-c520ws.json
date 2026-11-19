@@ -32,13 +32,15 @@
     },
     {
       "capability": "onvif.ptz-control",
-      "status": "Unverified",
-      "attempted": false,
-      "behaviorChecked": "No pan, tilt, or zoom command was exercised by this observation-only probe.",
-      "observedResult": "PTZ capability was deliberately not tested and remains unverified; no physical camera movement command was sent.",
-      "evidenceTime": "2026-11-02T15:44:59.013Z",
+      "status": "Available",
+      "attempted": true,
+      "behaviorChecked": "Read the camera's ONVIF PTZ service (GetCapabilities, GetNodes, GetConfigurations, GetStatus, GetPresets), then sent one RelativeMove of pan +0.1 and one AbsoluteMove, reading the position after each, from the gateway computer on the camera's network.",
+      "observedResult": "The camera offers absolute, relative and continuous pan and tilt in ONVIF generic spaces (-1 to 1 on each axis), up to 8 presets with none saved, no Home position and no zoom. Both moves were accepted; GetStatus reported pan 0.464286 then 0.563492 after the relative move and 0.261905 after the absolute move, tilt -1 throughout. The owner watched both moves in the live stream.",
+      "evidenceTime": "2026-11-19T04:40:00.000Z",
       "knownLimitations": [
-        "A working RTSP frame path does not demonstrate PTZ support or authorize physical movement."
+        "Checked by hand with a one-off script; the gateway has no pan or tilt code yet.",
+        "The camera runs the maker's patrol mode, which moves it on its own about every 10 minutes, so a remembered position goes stale.",
+        "The pan and tilt ranges are generic numbers; how many degrees each covers was not measured."
       ]
     }
   ]
