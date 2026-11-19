@@ -20,68 +20,127 @@ sys.path.insert(0, os.path.dirname(__file__))
 import animates_gateway as gw  # noqa: E402
 
 
-class TestMotionReportParsing(unittest.TestCase):
-    """parse_motion_reports extracts motion booleans from PullMessages XML."""
+def _pull(*notes: str) -> ET.Element:
+    """A PullMessages response holding these notifications."""
+    return ET.fromstring(
+        '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"'
+        ' xmlns:tt="http://www.onvif.org/ver10/schema"'
+        ' xmlns:tev="http://www.onvif.org/ver10/events/wsdl"'
+        ' xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2">'
+        "<s:Body><tev:PullMessagesResponse>" + "".join(notes) + "</tev:PullMessagesResponse></s:Body></s:Envelope>")
 
-    def _root(self, xml: str) -> ET.Element:
-        return ET.fromstring(xml)
 
-    def test_is_motion_true(self):
-        root = self._root(
-            '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"'
-            ' xmlns:tt="http://www.onvif.org/ver10/schema"'
-            ' xmlns:tev="http://www.onvif.org/ver10/events/wsdl"'
-            ' xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2">'
-            "<s:Body>"
-            "<tev:PullMessagesResponse>"
-            "<wsnt:NotificationMessage>"
-            "<wsnt:Message>"
-            "<tt:Message>"
-            "<tt:Data>"
-            '<tt:SimpleItem Name="IsMotion" Value="true"/>'
-            "</tt:Data>"
-            "</tt:Message>"
-            "</wsnt:Message>"
-            "</wsnt:NotificationMessage>"
-            "</tev:PullMessagesResponse>"
-            "</s:Body>"
-            "</s:Envelope>"
-        )
-        self.assertEqual(gw.parse_motion_reports(root), [True])
+def _note(topic: str, data: str, source: str = '<tt:SimpleItem Name="Rule" Value="MyRule"/>') -> str:
+    return (
+        "<wsnt:NotificationMessage>"
+        f'<wsnt:Topic Dialect="http://www.onvif.org/ver10/tev/topicExpression/ConcreteSet">{topic}</wsnt:Topic>'
+        '<wsnt:Message><tt:Message UtcTime="2026-11-19T05:12:00Z" PropertyOperation="Changed">'
+        f"<tt:Source>{source}</tt:Source><tt:Data>{data}</tt:Data>"
+        "</tt:Message></wsnt:Message></wsnt:NotificationMessage>")
 
-    def test_is_motion_false(self):
-        root = self._root(
-            '<Envelope xmlns:tt="http://www.onvif.org/ver10/schema">'
-            '<tt:SimpleItem Name="IsMotion" Value="false"/>'
-            "</Envelope>"
-        )
-        self.assertEqual(gw.parse_motion_reports(root), [False])
 
-    def test_ends_with_motion(self):
-        root = self._root(
-            '<Envelope xmlns:tt="http://www.onvif.org/ver10/schema">'
-            '<tt:SimpleItem Name="RuleEngine/CellMotionDetector/Motion" Value="true"/>'
-            "</Envelope>"
-        )
-        self.assertEqual(gw.parse_motion_reports(root), [True])
+class TestEventParsing(unittest.TestCase):
+    """Every event a camera sends is read, whatever its kind."""
 
-    def test_multiple_items_only_motion_returned(self):
-        root = self._root(
-            '<Envelope xmlns:tt="http://www.onvif.org/ver10/schema">'
-            '<tt:SimpleItem Name="IsMotion" Value="true"/>'
-            '<tt:SimpleItem Name="SomeOtherItem" Value="42"/>'
-            '<tt:SimpleItem Name="IsMotion" Value="false"/>'
-            "</Envelope>"
-        )
-        self.assertEqual(gw.parse_motion_reports(root), [True, False])
+    def test_reads_topic_time_and_items(self):
+        [message] = gw.parse_event_messages(_pull(_note(
+            "tns1:RuleEngine/PeopleDetector/People", '<tt:SimpleItem Name="IsPeople" Value="true"/>')))
+        self.assertEqual(message["topic"], "tns1:RuleEngine/PeopleDetector/People")
+        self.assertEqual(message["utcTime"], "2026-11-19T05:12:00Z")
+        self.assertEqual(message["operation"], "Changed")
+        self.assertEqual(message["source"], {"Rule": "MyRule"})
+        self.assertEqual(message["data"], {"IsPeople": "true"})
+        self.assertIn("IsPeople", message["raw"])
 
-    def test_no_motion_items(self):
-        root = self._root(
-            '<Envelope xmlns:tt="http://www.onvif.org/ver10/schema">'
-            '<tt:SimpleItem Name="Temperature" Value="22"/>'
-            "</Envelope>"
-        )
-        self.assertEqual(gw.parse_motion_reports(root), [])
+    def test_reads_every_notification(self):
+        messages = gw.parse_event_messages(_pull(
+            _note("tns1:RuleEngine/CellMotionDetector/Motion", '<tt:SimpleItem Name="IsMotion" Value="true"/>'),
+            _note("tns1:RuleEngine/TamperDetector/Tamper", '<tt:SimpleItem Name="IsTamper" Value="false"/>')))
+        self.assertEqual([m["data"] for m in messages], [{"IsMotion": "true"}, {"IsTamper": "false"}])
+
+    def test_detections_are_the_yes_or_no_items(self):
+        message = {"data": {"IsMotion": "true", "IsPet": "False", "Count": "3"}}
+        self.assertEqual(gw.detections(message), [("IsMotion", True), ("IsPet", False)])
+
+    def test_no_notifications(self):
+        self.assertEqual(gw.parse_event_messages(_pull()), [])
+
+    def test_summaries(self):
+        self.assertEqual(gw.detection_summary("IsMotion"), "Motion in view.")
+        self.assertEqual(gw.detection_summary("IsPeople"), "The camera's own detection reported: people.")
+        self.assertEqual(gw.detection_summary("IsLineCross"), "The camera's own detection reported: line cross.")
+        self.assertEqual(gw.detection_summary("IsTPSmartEvent"), "The camera's own detection reported: tp smart event.")
+
+
+class TestDetectionReports(unittest.TestCase):
+    """Each kind of detection is kept, pictured and reported on its own."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.events = os.path.join(self.folder, "camera-events.jsonl")
+        patcher = unittest.mock.patch.object(gw, "EVENTS_FILE", self.events)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.reports = []
+        device = {"id": "dev-1", "features": {}, "connectionFields": {}, "settings": {}}
+        login = {"address": "1.2.3.4", "username": "u", "password": "p"}
+        self.driver = gw.RtspOnvifDriver(device, login, {}, lambda *a: self.reports.append(a))
+        self.driver._get_clock_offset = lambda: 0.0
+        self.driver._take_still = lambda: (b"\xff\xd8", "")
+
+    def _run(self, *pulls: ET.Element) -> None:
+        replies = list(pulls)
+        driver = self.driver
+
+        def soap(url, body, *args, **kwargs):
+            if "GetCapabilities" in body:
+                return ET.fromstring("<e><Events><XAddr>http://cam/events</XAddr></Events></e>")
+            if "CreatePullPointSubscription" in body:
+                return ET.fromstring(TestMotionSubscription.SUBSCRIBED)
+            if "PullMessages" in body:
+                if not replies:
+                    driver._stop_event.set()
+                    return _pull()
+                return replies.pop(0)
+            return ET.fromstring("<e/>")
+
+        with unittest.mock.patch.object(gw, "_soap_post", soap), \
+             unittest.mock.patch.object(gw, "renew_deadline", lambda root: time.time() + 3600):
+            driver._run_subscription()
+
+    def test_motion_and_people_both_report_with_their_details(self):
+        self._run(_pull(
+            _note("tns1:RuleEngine/CellMotionDetector/Motion", '<tt:SimpleItem Name="IsMotion" Value="true"/>'),
+            _note("tns1:RuleEngine/PeopleDetector/People", '<tt:SimpleItem Name="IsPeople" Value="true"/>')))
+        self.assertEqual([r[1] for r in self.reports],
+                         ["Motion in view.", "The camera's own detection reported: people."])
+        feature, _, picture, details = self.reports[1]
+        self.assertEqual(feature, "motion")
+        self.assertEqual(picture, b"\xff\xd8")
+        self.assertEqual(details["detection"], "IsPeople")
+        self.assertEqual(details["topic"], "tns1:RuleEngine/PeopleDetector/People")
+        self.assertEqual(details["data"], {"IsPeople": "true"})
+
+    def test_a_repeat_in_the_same_visit_is_not_reported_again(self):
+        people = _note("tns1:RuleEngine/PeopleDetector/People", '<tt:SimpleItem Name="IsPeople" Value="true"/>')
+        self._run(_pull(people), _pull(people))
+        self.assertEqual(len(self.reports), 1)
+
+    def test_every_event_is_kept_even_when_not_reported(self):
+        self._run(_pull(
+            _note("tns1:RuleEngine/TamperDetector/Tamper", '<tt:SimpleItem Name="IsTamper" Value="false"/>'),
+            _note("tns1:Device/Something", '<tt:SimpleItem Name="Level" Value="3"/>')))
+        self.assertEqual(self.reports, [])
+        with open(self.events, encoding="utf-8") as handle:
+            kept = [json.loads(line) for line in handle]
+        self.assertEqual([k["topic"] for k in kept], ["tns1:RuleEngine/TamperDetector/Tamper", "tns1:Device/Something"])
+        self.assertEqual(kept[0]["device"], "dev-1")
+
+    def test_a_missing_picture_is_said(self):
+        self.driver._take_still = lambda: (None, "no picture")
+        self._run(_pull(_note("tns1:RuleEngine/PeopleDetector/People", '<tt:SimpleItem Name="IsPeople" Value="true"/>')))
+        self.assertEqual(self.reports[0][1], "The camera's own detection reported: people; the picture didn't come.")
+        self.assertIsNone(self.reports[0][2])
 
 
 class TestEpisodes(unittest.TestCase):
@@ -438,12 +497,14 @@ class TestCapabilityMapping(unittest.TestCase):
         outbox = FakeOutbox()
         reporter = gw.make_reporter(device, outbox)
 
-        reporter("motion", "Motion in view.", b"\xff\xd8")
+        reporter("motion", "Motion in view.", b"\xff\xd8", {"detection": "IsMotion"})
         reporter("still", "A routine still.")
 
         self.assertEqual(received[0]["type"], "onvif.event-observation")
         self.assertEqual(received[0]["fact"]["summary"], "Motion in view.")
+        self.assertEqual(received[0]["fact"]["detection"], "IsMotion")
         self.assertEqual(received[0]["picture"], b"\xff\xd8")
+        self.assertEqual(received[1]["fact"], {"summary": "A routine still."})
 
         self.assertEqual(received[1]["type"], "rtsp.frame-observation")
         self.assertIsNone(received[1]["picture"])
