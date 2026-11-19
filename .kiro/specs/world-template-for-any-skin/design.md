@@ -54,9 +54,9 @@ served by the existing GET /api/world/skin/:file and GET /api/worlds/:env/skin/:
 ### Styles
 
 - New `src/world-template.css`, imported after `styles.css`, scoped under `.world-skin`, built from the boards. The old `/* A world's skin */`, World tabs, timeline and episodes blocks in `styles.css` are deleted once nothing uses them.
-- `skinStyle` adds `--caution-text`, chosen by `readableOn(color)`: `#141414` or `#FFFFFF`, whichever has the higher WCAG contrast with `color`. The Default_Skin goes through the same function.
+- `skinStyle` adds `--caution-text`, chosen by `readableOn(color)`: `#000000` or `#FFFFFF`, whichever has the higher WCAG contrast with `color` (black, not a near-black: Property 2 found mid-tone colours where #141414 and white both fall short of 4.5:1). The Default_Skin goes through the same function.
 - With a Backdrop, `.world-skin` paints `background: linear-gradient(var(--scrim), var(--scrim)), var(--backdrop) center top / cover fixed, var(--bg)`. The World header gets a lighter scrim at the top so the picture shows, with white heading text and a text shadow. Surfaces use `--glass` with `backdrop-filter: blur(12px)`. Without a Backdrop, Surfaces use `--surface`.
-- No colour, font or picture literal appears in `world-template.css` except `#141414`, `#FFFFFF` in `readableOn`, the white hero text over a Backdrop, and `rgba(0,0,0,…)` shadows.
+- No colour, font or picture literal appears in `world-template.css` except `#FFFFFF` for text over a Backdrop, the white hero text over a Backdrop, and `rgba(0,0,0,…)` shadows.
 
 ### Shared components (`src/ui/`)
 
