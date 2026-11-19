@@ -126,7 +126,7 @@ export interface WorldSetupRepository {
 }
 
 type Row = QueryResultRow & Record<string, unknown>;
-type CapabilityDefinition = { name: string; kind: string };
+type CapabilityDefinition = { name: string; kind: string; sensitive?: boolean };
 
 export class PgWorldSetupRepository implements WorldSetupRepository {
   constructor(
@@ -314,6 +314,8 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
    * Records a device's further parts and makes its capabilities those of all
    * its parts. A capability whose part was taken off is marked removed; one
    * that comes back starts unverified, since it is a different part now.
+   * A sensitive capability starts Off (owner_enabled false) when its row is first
+   * created; a row that already exists keeps what the owner chose.
    */
   async #setParts(environmentId: string, providerId: string, model: Row, parts: readonly Row[]): Promise<void> {
     const org = this.context.organizationId;
@@ -326,15 +328,15 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
     const definitions = [model, ...parts].flatMap(capabilityDefinitions);
     for (const definition of definitions) {
       await this.#query(`
-        INSERT INTO app.provider_capability (organization_id, environment_id, provider_id, name, kind, status)
-        VALUES ($1, $2, $3, $4, $5, 'unverified')
+        INSERT INTO app.provider_capability (organization_id, environment_id, provider_id, name, kind, status, owner_enabled)
+        VALUES ($1, $2, $3, $4, $5, 'unverified', $6)
         ON CONFLICT (organization_id, environment_id, provider_id, name) DO UPDATE SET
           status = CASE WHEN app.provider_capability.removed_at IS NULL THEN app.provider_capability.status ELSE 'unverified' END,
           behavior_checked = CASE WHEN app.provider_capability.removed_at IS NULL THEN app.provider_capability.behavior_checked END,
           observed_result = CASE WHEN app.provider_capability.removed_at IS NULL THEN app.provider_capability.observed_result END,
           evidence_time = CASE WHEN app.provider_capability.removed_at IS NULL THEN app.provider_capability.evidence_time END,
           kind = EXCLUDED.kind, removed_at = NULL, updated_at = now()
-      `, [org, environmentId, providerId, definition.name, definition.kind]);
+      `, [org, environmentId, providerId, definition.name, definition.kind, definition.sensitive !== true]);
     }
     await this.#query(`
       UPDATE app.provider_capability SET removed_at = now(), updated_at = now()

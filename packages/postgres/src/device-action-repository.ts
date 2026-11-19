@@ -102,6 +102,8 @@ export class DeviceActionError extends Error {
 export interface DeviceActionRepository {
   tryAction(environmentId: string, providerId: string, capability: string, requested: Readonly<Record<string, unknown>>): Promise<string>;
   claimNext(): Promise<ClaimedDeviceAction | null>;
+  /** The owner turns one physical capability On or Off. Off expires its waiting, unclaimed actions. */
+  setSwitch(environmentId: string, providerId: string, capability: string, enabled: boolean): Promise<void>;
   /** A Mate proposes one of its own body's actions; it waits for an owner or operator, unless one just asked for it in askedIn. */
   propose(environmentId: string, mateId: string, capability: string, requested: Readonly<Record<string, unknown>>,
     reason: string, channelMessageId: string, askedIn?: string | null): Promise<string>;
@@ -172,6 +174,11 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
     const result = await this.#call<{ id: string }>("SELECT app.try_device_action($1, $2, $3, $4) AS id",
       [environmentId, providerId, capability, JSON.stringify(requested)]);
     return String(result.rows[0]!.id);
+  }
+
+  async setSwitch(environmentId: string, providerId: string, capability: string, enabled: boolean): Promise<void> {
+    this.#assertScope(environmentId);
+    await this.#call("SELECT app.set_capability_switch($1, $2, $3, $4)", [environmentId, providerId, capability, enabled]);
   }
 
   async claimNext(): Promise<ClaimedDeviceAction | null> {
