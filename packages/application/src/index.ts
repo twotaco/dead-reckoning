@@ -24,3 +24,4 @@ export * from "./world-theme.js";
 export * from "./channel.js";
 export * from "./freshness.js";
 export * from "./memory.js";
+export * from "./mate-portrait.js";

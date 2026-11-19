@@ -9,7 +9,10 @@ import type {
   OperatingHours,
 } from "@dead-reckoning/postgres";
 
-import { mentionedMates, parseWorldTheme, validateWorldTheme, WorldThemeError, type WorldTheme, type WorldThemeDesign } from "@dead-reckoning/application";
+import {
+  matePortraitPrompt, mentionedMates, parseWorldTheme, PortraitError, validateWorldTheme, WorldThemeError,
+  type PortraitPainter, type WorldTheme, type WorldThemeDesign,
+} from "@dead-reckoning/application";
 
 import { deviceActionView, GATEWAY_ONLINE_MS, projectWorld, proposalView, type WorldView } from "./animates-world.js";
 import { installCommand, newPairingCode } from "./controllers.js";
@@ -184,7 +187,15 @@ export type SkinStudio = Readonly<{
   /** Re-picks the colors by looking at the painted picture. */
   matchPalette?: (theme: WorldTheme, jpeg: Uint8Array) => Promise<WorldTheme>;
   images: SkinImageStore;
+  /** Paints Mate portraits; absent when the server has no portrait painter set up. */
+  portraits?: Readonly<{
+    painter: PortraitPainter;
+    /** Pictures that show the style to match, not subjects to copy. */
+    styleReferences: () => Promise<readonly Uint8Array[]>;
+  }>;
 }>;
+
+export type PortraitDraft = Readonly<{ imageId: string; url: string }> | Readonly<{ notice: string }>;
 
 export type SkinDesignResult = Readonly<{ theme: ThemeView; notice?: string }>;
 
@@ -510,12 +521,7 @@ export class UserWorldsService {
     const text = typeof prompt === "string" ? prompt.trim() : "";
     if (text.length === 0 || text.length > 300) throw new UserWorldsError("invalid_input", "Describe the look in 1 to 300 characters.");
     // Each design is two model calls: keep accidental loops cheap.
-    const now = Date.now();
-    const recent = (this.#designsByUser.get(membership.userId) ?? []).filter((at) => now - at < 3_600_000);
-    if (recent.length >= THEME_DESIGNS_PER_HOUR) {
-      throw new UserWorldsError("invalid_input", "That's a lot of designs for one hour. Try again a little later.");
-    }
-    this.#designsByUser.set(membership.userId, [...recent, now]);
+    this.#countDesign(membership.userId);
     const design = await this.skins.design({ prompt: text, worldName: membership.name, worldDescription: membership.description ?? "" });
     const address = { organizationId: membership.organizationId, environmentId, imageId: randomUUID() };
     let designed = design.theme;
@@ -533,6 +539,78 @@ export class UserWorldsService {
     }
     const theme = { ...designed, backdrop: { imageId: address.imageId } };
     return { theme: themeView(theme, memberImagePath(environmentId))! };
+  }
+
+  /**
+   * Paints a portrait for one of the World's Mates and keeps it as a draft the
+   * owner can preview. It counts against the same hourly limit as skin designs.
+   */
+  async designMatePortrait(accessToken: string | undefined, environmentId: string, mateId: string, note: unknown): Promise<PortraitDraft> {
+    const membership = await this.#owner(accessToken, environmentId);
+    const portraits = this.skins?.portraits;
+    if (this.skins === undefined || portraits === undefined) throw new UserWorldsError("forbidden", "Portraits aren't set up on this server.");
+    const extra = typeof note === "string" ? note.trim() : "";
+    if (extra.length > 200) throw new UserWorldsError("invalid_input", "Keep the note to 200 characters.");
+    this.#countDesign(membership.userId);
+    const snapshot = await this.runner.run(contextFor(membership, "tenant_read"), (repositories) =>
+      repositories.world.loadWorkspace(environmentId));
+    const mate = snapshot?.mates.find((item) => item.id === mateId);
+    if (snapshot === null || mate === undefined) throw new UserWorldsError("not_found", "Mate not found.");
+    const device = mate.bodyProviderId === null ? undefined : snapshot.devices.find((item) => item.providerId === mate.bodyProviderId);
+    const model = device === undefined ? undefined : snapshot.registry.find((item) => item.id === device.modelId);
+    const theme = parseWorldTheme(snapshot.environment.theme);
+    const prompt = matePortraitPrompt({
+      name: mate.name,
+      identitySummary: mate.identitySummary,
+      traits: mate.traits,
+      deviceModel: model === undefined ? null : `${model.manufacturer} ${model.model}`,
+      note: extra === "" ? null : extra,
+      accent: theme?.colors.accent ?? null,
+      background: theme?.colors.background ?? null,
+    });
+    let jpeg: Uint8Array;
+    try {
+      jpeg = await portraits.painter.paint(prompt, await portraits.styleReferences());
+    } catch (failure) {
+      return { notice: failure instanceof PortraitError ? failure.message : "The portrait didn't come out this time. Try again, or add a note." };
+    }
+    const imageId = randomUUID();
+    // A draft until saved; storage expires unsaved drafts after a day, as for skins.
+    await this.skins.images.putDraft({ organizationId: membership.organizationId, environmentId, imageId }, jpeg);
+    return { imageId, url: memberImagePath(environmentId)(imageId) };
+  }
+
+  /** Saves a drafted portrait as the Mate's, or removes it with null; the replaced picture is deleted. */
+  async saveMatePortrait(accessToken: string | undefined, environmentId: string, mateId: string, imageId: unknown): Promise<MemberWorldView> {
+    const membership = await this.#owner(accessToken, environmentId);
+    if (this.skins === undefined) throw new UserWorldsError("forbidden", "Portraits aren't set up on this server.");
+    const next = imageId === null ? null : typeof imageId === "string" && isImageId(imageId) ? imageId : undefined;
+    if (next === undefined) throw new UserWorldsError("invalid_input", "That picture isn't one of this world's.");
+    const picture = (id: string) => ({ organizationId: membership.organizationId, environmentId, imageId: id });
+    // Keeping it moves the draft into the World's pictures, and fails for anyone else's id.
+    if (next !== null && !(await this.skins.images.keep(picture(next)))) {
+      throw new UserWorldsError("invalid_input", "That picture isn't one of this world's.");
+    }
+    let previous: string | null;
+    try {
+      previous = await this.runner.run(contextFor(membership, "tenant_admin"), (repositories) =>
+        repositories.worldSetup.setMatePortrait(environmentId, mateId, next));
+    } catch (failure) {
+      if (next !== null) await this.skins.images.remove(picture(next)).catch(() => undefined);
+      throw failure;
+    }
+    if (previous !== null && previous !== next) await this.skins.images.remove(picture(previous)).catch(() => undefined);
+    return this.getWorld(accessToken, environmentId);
+  }
+
+  /** Skin designs and portraits share one hourly limit per person: each is a paid model call. */
+  #countDesign(userId: string): void {
+    const now = Date.now();
+    const recent = (this.#designsByUser.get(userId) ?? []).filter((at) => now - at < 3_600_000);
+    if (recent.length >= THEME_DESIGNS_PER_HOUR) {
+      throw new UserWorldsError("invalid_input", "That's a lot of designs for one hour. Try again a little later.");
+    }
+    this.#designsByUser.set(userId, [...recent, now]);
   }
 
   /** Saves a skin (designed or hand-edited), or clears it with null. */
