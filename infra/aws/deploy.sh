@@ -23,7 +23,7 @@ DIRECTOR_MODEL_ID="${DIRECTOR_MODEL_ID:-us.anthropic.claude-sonnet-4-6}"
 # Mate portraits: Nano Banana on Vertex AI in Google Cloud, reached with Workload Identity Federation
 # from the animates-web-task role (no key stored). Set PORTRAIT_GCP_PROJECT="" to turn portraits off.
 PORTRAIT_GCP_PROJECT="${PORTRAIT_GCP_PROJECT-animates-world-1119}"
-PORTRAIT_GCP_AUDIENCE="${PORTRAIT_GCP_AUDIENCE:-//iam.googleapis.com/projects/763036263390/locations/global/workloadIdentityPools/animates-aws/providers/aws}"
+PORTRAIT_GCP_AUDIENCE="${PORTRAIT_GCP_AUDIENCE:-//iam.googleapis.com/projects/763036263390/locations/global/workloadIdentityPools/animates-aws/providers/aws-ecs}"
 PORTRAIT_GCP_SERVICE_ACCOUNT="${PORTRAIT_GCP_SERVICE_ACCOUNT:-mate-portraits@animates-world-1119.iam.gserviceaccount.com}"
 # The public workspace the site shows: read by a read-only observer, with the
 # characters running as the workspace's character agent.
