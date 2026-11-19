@@ -6,7 +6,7 @@ Replaces agent-world-permissions requirements 4.8.
 
 Setup-focused Animates MCP tools lets a connected MCP agent look at one World's setup and the shared device registry, and propose a new device or a new Mate for that World. The agent never changes the World itself. Each proposal becomes a Review Request that the maker reads and decides in the Animates web app. Approving it applies the change through the same setup code the web app already uses.
 
-This story turns four of the six setup permissions from Agent World Permissions on: `inspect_world_setup`, `inspect_registry`, `draft_device_setup` and `draft_mate_onboarding`. The other two, `draft_device_model` and `request_device_check`, stay Unavailable. They belong to the stories "Draft a missing Device Model" and "Verify the exact Installed Device" in the Animates MCP epic.
+This story turns four of the six setup permissions from Agent World Permissions on: `inspect_world_setup`, `inspect_registry`, `draft_device_setup` and `draft_mate_onboarding`. The other two, `draft_device_model` and `request_device_check`, stay Unavailable. They belong to the stories "Devices describe themselves at setup" and "Complete Check now and Try it across selected devices" in the Devices and Bodies epic, which also serve the Animates MCP epic.
 
 The epic's decided rule applies to every tool here: an agent can never do more than its owner could do in the Animates web app at that moment. Each tool names the least Organization Role its owner must hold, matching the web app's rule for the same action. The owner's current role is checked on every request. The Access Manifest shows each tool the owner's role no longer allows as Unavailable, with that reason.
 
@@ -199,10 +199,13 @@ This story excludes:
 
 ## Non-Goals and Deferred Work
 
-Deferred to later stories in the Animates MCP epic:
+Deferred to later stories. These two are in the Devices and Bodies epic and also serve the Animates MCP epic:
 
-- Draft a missing Device Model: `draft_device_model`.
-- Verify the exact Installed Device: `request_device_check`, Check now and Try it.
+- Devices describe themselves at setup: `draft_device_model`.
+- Complete Check now and Try it across selected devices: `request_device_check`, Check now and Try it.
+
+These are in the Animates MCP epic:
+
 - Kiro guided-onboarding package: the instructions that walk Kiro through the whole journey.
 - MCP OAuth onboarding.
 

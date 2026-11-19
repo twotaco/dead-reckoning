@@ -22,8 +22,8 @@ This story includes:
 This story excludes:
 
 - any new or changed MCP tool, permission, endpoint, migration or web page;
-- drafting a Device Model for a device the registry lacks, which belongs to the story "Draft a missing Device Model";
-- running a device check or Try it from an agent, which belongs to "Verify the exact Installed Device";
+- drafting a Device Model for a device the registry lacks, which belongs to the story "Devices describe themselves at setup" in the Devices and Bodies epic;
+- running a device check or Try it from an agent, which belongs to "Complete Check now and Try it across selected devices" in the Devices and Bodies epic;
 - OAuth sign-in, which belongs to "MCP OAuth onboarding";
 - any way for Kiro to approve, decline or apply a proposal, to pair a board, or to handle a pairing code, key or private address;
 - changing an existing Mate, or removing any device or Mate; and
