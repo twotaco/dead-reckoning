@@ -483,32 +483,7 @@ textarea, select { font: inherit; }
 .episode-review-buttons .secondary { color: var(--text); background: transparent; border-color: var(--border); }
 .post-text { white-space: pre-wrap; padding: 0.75rem; background: var(--field); border: 1px solid var(--rule); font-size: 0.8rem; }
 
-/* A world's skin: its tokens are set inline on this wrapper. */
-.world-skin {
-  min-height: 100vh;
-  color: var(--text);
-  background: var(--pattern), var(--bg);
-  background-size: var(--pattern-size), auto;
-  font-family: var(--font-body);
-}
-.world-skin h1, .world-skin h2, .world-skin h3 { font-family: var(--font-heading); text-transform: var(--heading-case); }
-/* A painted background: clear at the top, tinted with the skin's page color
-   further down, with cards slightly see-through so the picture carries on. */
-.world-skin.has-backdrop {
-  background:
-    linear-gradient(color-mix(in srgb, var(--bg) 40%, transparent) 0, color-mix(in srgb, var(--bg) 62%, transparent) 30rem, color-mix(in srgb, var(--bg) 80%, transparent) 70rem),
-    var(--backdrop) center / cover no-repeat fixed,
-    var(--bg);
-}
-.world-skin.has-backdrop .platform { text-shadow: 0 1px 2px var(--bg), 0 0 1.25rem var(--bg); }
-.world-skin.has-backdrop :is(.world-card, .device-card, .mate-card, .stat, .empty-state, .setup-form:not(.inline-form), .device-row, .timeline li, .channel li:not(.channel-director), .episode-list li, .skin-current) {
-  background: color-mix(in srgb, var(--surface) 90%, transparent);
-  backdrop-filter: blur(6px);
-  text-shadow: none;
-}
-.world-skin .world-card, .world-skin .device-card, .world-skin .mate-card, .world-skin .stat, .world-skin .empty-state,
-.world-skin .setup-form, .world-skin .setup-list, .world-skin .timeline, .world-skin .episode-list, .world-skin .button-link,
-.world-skin button, .world-skin input, .world-skin textarea, .world-skin select { border-radius: var(--radius); }
+/* A world's skin: see world-template.css, which styles every World page from the skin's values. */
 
 /* Skin designer */
 .skin-ideas { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; font-size: 0.75rem; }

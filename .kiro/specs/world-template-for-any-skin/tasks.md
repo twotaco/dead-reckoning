@@ -17,18 +17,18 @@ This plan restyles and reorganises the World_Page into a template that reads onl
   - [x] 1.4 Test: Properties 1, 2 and 3; `Dialog` focus and Escape behaviour.
     - _Requirements: 1.1, 1.2, 6.2, 6.6, 9.3, 9.4_
 
-- [ ] 2. The pages
-  - [ ] 2.1 Channel and the box to speak, to `Channel.dc.html`: entry kinds, pictures, proposals, outcomes, crew aside, empty state.
+- [x] 2. The pages
+  - [x] 2.1 Channel and the box to speak, to `Channel.dc.html`: entry kinds, pictures, proposals, outcomes, crew aside, empty state.
     - _Requirements: 3.1, 3.2, 3.3, 3.4, 3.5, 3.6_
-  - [ ] 2.2 Mates and devices, to `WorldSetup.dc.html`: device cards, More menu, add card, waiting Mates, Gateways, and `ConfirmDialog` on every Caution_Action. Visitor view without controls.
+  - [x] 2.2 Mates and devices, to `WorldSetup.dc.html`: device cards, More menu, add card, waiting Mates, Gateways, and `ConfirmDialog` on every Caution_Action. Visitor view without controls.
     - _Requirements: 4.1, 4.2, 4.3, 4.4, 4.5, 6.5_
-  - [ ] 2.3 Settings: `DirectorSettings` grouped rows and Mode cards, `WorldSettings` and `SkinDesigner` in the same pattern, each with a `SaveBar`.
+  - [x] 2.3 Settings: `DirectorSettings` grouped rows and Mode cards, `WorldSettings` and `SkinDesigner` in the same pattern, each with a `SaveBar`.
     - _Requirements: 5.1, 5.2, 5.3, 5.4_
-  - [ ] 2.4 Episodes, and the Mate form in a `Dialog`.
+  - [x] 2.4 Episodes, and the Mate form in a `Dialog`.
     - _Requirements: 7.1, 7.2_
-  - [ ] 2.5 Remove the `styles.css` blocks nothing uses any more.
+  - [x] 2.5 Remove the `styles.css` blocks nothing uses any more.
     - _Requirements: 1.2_
-  - [ ] 2.6 Test: the rendering tests in Design, Testing Strategy; update replaced markup assertions and list them.
+  - [x] 2.6 Test: the rendering tests in Design, Testing Strategy; update replaced markup assertions and list them.
     - _Requirements: 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 4.1, 4.2, 4.3, 4.4, 4.5, 5.1, 5.2, 5.3, 6.5_
 
 - [ ] 3. Mate portraits: data and API

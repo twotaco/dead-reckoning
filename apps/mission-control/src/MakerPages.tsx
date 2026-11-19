@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 
 import {
-  boardLine, BUILT_MODEL, Channel, DeviceCards, EarlierTurns, formatWhen, isWorldId, loadWorld, MateCards, readingAge, Skinned, STATUS_LABELS, WorldEpisodes,
+  boardLine, BUILT_MODEL, Channel, CrewList, DeviceCards, EarlierTurns, formatWhen, isWorldId, loadWorld, MateCards, readingAge, Skinned, STATUS_LABELS, WorldEpisodes,
   WorldHead, WORLD_REFRESH_MS,
   type ConnectionProtocol, type DeviceActionView, type DeviceModel, type FoundParts, type Route, type WorldView,
 } from "./Platform.js";
@@ -16,6 +16,8 @@ import {
 } from "./Gateways.js";
 import { apiRequest, sendSignInLink, type SessionState } from "./session.js";
 import { DeviceSafety } from "./BoundedMovement.js";
+import { Avatar } from "./ui/Avatar.js";
+import { ConfirmDialog, Dialog } from "./ui/Dialog.js";
 
 export type MemberWorld = Readonly<{
   environmentId: string;
@@ -329,6 +331,7 @@ export function WorldPage({ session, navigate, address, initialWorld }: Readonly
   };
   const setView = (next: MemberWorldView) => setLoaded({ mode: "member", id: environmentId, view: next });
 
+  const portraits = new Map(view.smallWorld.mates.map((mate) => [mate.id, mate.portraitUrl ?? null]));
   const tabs = WORLD_TABS.filter((item) => (item.id !== "settings" && item.id !== "access") || member?.world.canEdit === true);
   const shown = tabs.some((item) => item.id === tab) ? tab : "channel";
   return (
@@ -354,17 +357,22 @@ export function WorldPage({ session, navigate, address, initialWorld }: Readonly
       {member?.world.canEdit === true && warning !== undefined && <SpendWarning warning={warning} onClose={() => setKept(undefined)} />}
 
       {shown === "channel" && (
-        <>
-          <section aria-label="Channel">
-            <Channel entries={view.smallWorld.channel}
-              speak={member?.world.canSpeak ? <SpeakBox environmentId={environmentId} onSpoken={setView} /> : undefined}
-              decide={member?.world.canApprove ? (actionId, approve) => { void change(`/actions/${actionId}/decision`, "POST", { approve }); } : undefined} />
-          </section>
-          <details className="earlier-turns">
-            <summary>Earlier turns</summary>
-            <EarlierTurns world={view} />
-          </details>
-        </>
+        <div className="wt-channel-layout">
+          <div className="wt-channel-main">
+            <section aria-label="Channel" className="wt-channel">
+              <Channel entries={view.smallWorld.channel} portraits={portraits}
+                speak={member?.world.canSpeak ? <SpeakBox environmentId={environmentId} onSpoken={setView} /> : undefined}
+                decide={member?.world.canApprove ? (actionId, approve) => { void change(`/actions/${actionId}/decision`, "POST", { approve }); } : undefined} />
+            </section>
+            <details className="earlier-turns">
+              <summary>Earlier turns</summary>
+              <EarlierTurns world={view} />
+            </details>
+          </div>
+          <aside className="wt-crew" aria-label="About this World">
+            <CrewList world={view} portraits={portraits} />
+          </aside>
+        </div>
       )}
       {shown === "crew" && (member?.world.canEdit ? <WorldSetup view={member} change={change} /> : (
         <>
@@ -726,72 +734,112 @@ export function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldV
   const zone = view.world.timeZone;
   const yours = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return (
-    <form className="setup-form" onSubmit={(event) => {
+    <form className="setup-form wt-groups" onSubmit={(event) => {
       event.preventDefault();
       void save("/director", "PUT", draft);
     }}>
-      <h3>Director</h3>
-      <p className="muted">
-        The Director is this world's game master. It never speaks as a character. It picks who answers in the channel,
-        and on each heartbeat it checks the world against your scenario and decides whether anything needs doing.
-      </p>
-      <label htmlFor="director-scenario">Scenario</label>
-      <textarea id="director-scenario" maxLength={2000} value={scenario}
-        placeholder="Keep the house safe: check the sensors and send someone to look when something seems wrong."
-        onChange={(event) => setScenario(event.target.value)} />
-      <label htmlFor="director-heartbeat">Heartbeat</label>
-      <select id="director-heartbeat" value={minutes === null ? "" : String(minutes)}
-        onChange={(event) => setMinutes(event.target.value === "" ? null : Number(event.target.value))}>
-        {HEARTBEATS.map((option) => (
-          <option key={option.label} value={option.minutes === null ? "" : String(option.minutes)}>{option.label}</option>
-        ))}
-      </select>
-      <fieldset className="capability-draft">
-        <legend>Mode</legend>
-        <label className="choice">
-          <input type="radio" name="director-mode" checked={mode === "setup"} onChange={() => setMode("setup")} />
-          <span><strong>Setting up</strong>: Mates ask before they move, and you approve each time.</span>
-        </label>
-        <label className="choice">
-          <input type="radio" name="director-mode" checked={mode === "live"} onChange={() => setMode("live")} />
-          <span><strong>Live</strong>: Mates do things you've already tested with Try it, on their own.</span>
-        </label>
-      </fieldset>
-      <label className="choice">
-        <input type="checkbox" checked={limited} onChange={(event) => setLimited(event.target.checked)} />
-        <span>Only run between certain hours</span>
-      </label>
-      {limited && (
-        <div className="hours-row">
-          <label htmlFor="director-from">From</label>
-          <input id="director-from" type="time" value={from} onChange={(event) => setFrom(event.target.value)} />
-          <label htmlFor="director-to">to</label>
-          <input id="director-to" type="time" value={to} onChange={(event) => setTo(event.target.value)} />
-        </div>
-      )}
-      {limited && (
+      <div className="wt-groups-head">
+        <h3>Director</h3>
         <p className="muted">
-          In the world's time zone, {zone.replaceAll("_", " ")}, where it's {clockIn(zone)} now
-          {zone !== yours ? ` (${clockIn(yours)} where you are)` : ""}. Change it under Details.
+          The Director is this world's game master. It never speaks as a character. It picks who answers in the channel,
+          and on each heartbeat it checks the world against your scenario and decides whether anything needs doing.
         </p>
-      )}
-      <p className="muted">
-        Heartbeats only happen in these hours, and a live world acts on its own only then. Anything you ask a Mate to do in the
-        channel runs right away, in any mode.
-      </p>
-      <label htmlFor="director-move-budget">Moves in one search</label>
-      <input id="director-move-budget" type="number" min={1} max={20} step={1} required value={budget}
-        onChange={(event) => setBudget(event.target.value)} />
-      <p className="muted">
-        The most short moves a Mate may make in one search before it has to stop and come home, from 1 to 20.
-      </p>
-      <label htmlFor="director-spend-alarm">Daily model-use alarm (tokens)</label>
-      <input id="director-spend-alarm" type="number" min={1} step={1} value={alarm} placeholder="No alarm"
-        onChange={(event) => setAlarm(event.target.value)} />
-      <p className="muted">
-        When the Mates and the Director use more than this many tokens (read and written) in one day of the world's time,
-        you are warned on the World page for the rest of that day. It stops nothing and slows nothing. Leave it empty for no alarm.
-      </p>
+      </div>
+
+      <div className="wt-group">
+        <div className="wt-group-label"><h4>Story</h4><p className="muted">What this world is about.</p></div>
+        <div className="wt-group-fields">
+          <label htmlFor="director-scenario">Scenario</label>
+          <textarea id="director-scenario" maxLength={2000} value={scenario}
+            placeholder="Keep the house safe: check the sensors and send someone to look when something seems wrong."
+            onChange={(event) => setScenario(event.target.value)} />
+        </div>
+      </div>
+
+      <div className="wt-group">
+        <div className="wt-group-label">
+          <h4>Mode</h4>
+          <p className="muted">Anything you ask a Mate to do in the channel runs right away, in either mode.</p>
+        </div>
+        <fieldset className="wt-group-fields">
+          <legend className="visually-hidden">Mode</legend>
+          <div className="wt-choices">
+            <label className="wt-choice">
+              <input type="radio" name="director-mode" checked={mode === "setup"} onChange={() => setMode("setup")} />
+              <span><strong>Setting up</strong><br /><span className="muted">Mates ask before they move, and you approve each time.</span></span>
+            </label>
+            <label className="wt-choice">
+              <input type="radio" name="director-mode" checked={mode === "live"} onChange={() => setMode("live")} />
+              <span><strong>Live</strong><br /><span className="muted">Mates do things you've already tested with Try it, on their own.</span></span>
+            </label>
+          </div>
+        </fieldset>
+      </div>
+
+      <div className="wt-group">
+        <div className="wt-group-label"><h4>Rhythm</h4><p className="muted">How often the Director checks in, and when.</p></div>
+        <div className="wt-group-fields">
+          <div className="wt-field-row">
+            <div className="wt-field">
+              <label htmlFor="director-heartbeat">Heartbeat</label>
+              <select id="director-heartbeat" value={minutes === null ? "" : String(minutes)}
+                onChange={(event) => setMinutes(event.target.value === "" ? null : Number(event.target.value))}>
+                {HEARTBEATS.map((option) => (
+                  <option key={option.label} value={option.minutes === null ? "" : String(option.minutes)}>{option.label}</option>
+                ))}
+              </select>
+            </div>
+            <div className="wt-field">
+              <span className="wt-field-label">Hours</span>
+              <label className="choice">
+                <input type="checkbox" checked={limited} onChange={(event) => setLimited(event.target.checked)} />
+                <span>Only run between certain hours</span>
+              </label>
+            </div>
+          </div>
+          {limited && (
+            <div className="hours-row">
+              <label htmlFor="director-from">From</label>
+              <input id="director-from" type="time" value={from} onChange={(event) => setFrom(event.target.value)} />
+              <label htmlFor="director-to">to</label>
+              <input id="director-to" type="time" value={to} onChange={(event) => setTo(event.target.value)} />
+            </div>
+          )}
+          {limited && (
+            <p className="muted">
+              In the world's time zone, {zone.replaceAll("_", " ")}, where it's {clockIn(zone)} now
+              {zone !== yours ? ` (${clockIn(yours)} where you are)` : ""}. Change it under Details.
+            </p>
+          )}
+          <p className="muted">
+            Heartbeats only happen in these hours, and a live world acts on its own only then.
+          </p>
+        </div>
+      </div>
+
+      <div className="wt-group">
+        <div className="wt-group-label"><h4>Limits</h4><p className="muted">Keeps searches short and warns you about model use.</p></div>
+        <div className="wt-group-fields">
+          <div className="wt-field-row">
+            <div className="wt-field">
+              <label htmlFor="director-move-budget">Moves in one search</label>
+              <input id="director-move-budget" type="number" min={1} max={20} step={1} required value={budget}
+                onChange={(event) => setBudget(event.target.value)} />
+              <p className="muted">The most short moves a Mate may make in one search before it has to stop and come home, from 1 to 20.</p>
+            </div>
+            <div className="wt-field">
+              <label htmlFor="director-spend-alarm">Daily model-use alarm (tokens)</label>
+              <input id="director-spend-alarm" type="number" min={1} step={1} value={alarm} placeholder="No alarm"
+                onChange={(event) => setAlarm(event.target.value)} />
+              <p className="muted">
+                When the Mates and the Director use more than this many tokens (read and written) in one day of the world's time,
+                you are warned on the World page for the rest of that day. It stops nothing and slows nothing. Leave it empty for no alarm.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <SaveButton state={state} dirty={JSON.stringify(draft) !== JSON.stringify(saved)}>Save director</SaveButton>
     </form>
   );
@@ -1218,6 +1266,20 @@ const draftOfMate = (mate: Mate): MateDraft =>
  * One device in setup: what it is, its Mate or that it is a shared tool, its
  * abilities, and one row of actions: Try it, Edit, Pause, Detach, Remove.
  */
+/** A simple line drawing for the kind of device, from its registry category. */
+function DeviceIcon({ category }: Readonly<{ category: string }>) {
+  const kind = /camera/iu.test(category) ? "camera" : /vacuum|robot|mop/iu.test(category) ? "robot"
+    : /light|bulb|lamp/iu.test(category) ? "light" : "sensor";
+  return (
+    <svg width="30" height="30" viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+      {kind === "camera" && <><rect x="4" y="9" width="24" height="17" rx="5" /><circle cx="16" cy="17.5" r="5" /><path d="M12 9 V5 H20 V9" /></>}
+      {kind === "robot" && <><circle cx="16" cy="17" r="12" /><path d="M6.5 12 A11 11 0 0 1 25.5 12" /><circle cx="12" cy="18" r="1.6" fill="currentColor" /><circle cx="20" cy="18" r="1.6" fill="currentColor" /></>}
+      {kind === "light" && <><path d="M11 21 a8 8 0 1 1 10 0 V24 H11 Z" /><path d="M12 28 H20" /></>}
+      {kind === "sensor" && <><path d="M16 4 C16 4 7 15 7 20 a9 9 0 0 0 18 0 C25 15 16 4 16 4 Z" /></>}
+    </svg>
+  );
+}
+
 function DeviceCard({ worldId, device, mate, waiting, registry, gateways, change }: Readonly<{
   worldId: string;
   gateways?: readonly GatewaySummary[] | undefined;
@@ -1228,6 +1290,7 @@ function DeviceCard({ worldId, device, mate, waiting, registry, gateways, change
   change: Change;
 }>) {
   const [mode, setMode] = useState<"view" | "edit" | "new-mate" | "try">("view");
+  const [confirming, setConfirming] = useState<"remove" | "detach" | null>(null);
   const [command, setCommand] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string>();
   // While a connect line is open: what the card showed before, so a fresh report from the board stands out.
@@ -1321,14 +1384,19 @@ function DeviceCard({ worldId, device, mate, waiting, registry, gateways, change
     );
   }
 
+  const status = device.paused ? { tone: "", label: "Paused" }
+    : device.gateway ? (device.gateway.online ? { tone: " ok", label: "Gateway online" } : { tone: " warn", label: "Gateway offline" })
+      : device.board ? (device.board.online ? { tone: " ok", label: "Board online" } : { tone: " warn", label: "Board offline" })
+        : device.lastReportedAt !== null ? { tone: " ok", label: "Reporting" } : { tone: "", label: "Not reporting yet" };
   return (
     <li className={`device-row${device.paused ? " device-paused" : ""}`}>
       <div className="device-row-head">
+        <span className="wt-device-icon" aria-hidden="true"><DeviceIcon category={device.model.category} /></span>
         <div>
           <h4>{device.alias}</h4>
           <p className="muted">{built}{device.placement ? ` · ${device.placement}` : ""}</p>
         </div>
-        {device.paused && <span className="device-badge">Paused</span>}
+        <span className={`wt-status${status.tone}`}>{status.label}</span>
       </div>
       {device.board && <p className={`muted board-line${device.board.online ? " board-online" : ""}`}>{boardLine(device.board)}</p>}
       <GatewayReach device={device} reachedByModel={!device.board && reachedByGateway(registry.find((model) => model.id === device.model.id))} />
@@ -1356,12 +1424,15 @@ function DeviceCard({ worldId, device, mate, waiting, registry, gateways, change
         <MateForm id={`new-mate-${device.id}`} initial={EMPTY_MATE} submitLabel={`Make it ${device.alias}`}
           onSubmit={(draft) => change("/mates", "POST", { ...mateBody(draft), deviceId: device.id })} onCancel={close} />
       ) : mate ? (
-        <p>
-          This is <strong>{mate.name}</strong>. <span className="muted">{mate.identitySummary}</span>
-          {device.paused && <span className="muted"> {mate.name} is asleep while the device is paused.</span>}
-        </p>
+        <div className="wt-mate-strip">
+          <Avatar name={mate.name} portraitUrl={mate.portraitUrl} />
+          <p>
+            This is <strong>{mate.name}</strong>. <span className="muted">{mate.identitySummary}</span>
+            {device.paused && <span className="muted"> {mate.name} is asleep while the device is paused.</span>}
+          </p>
+        </div>
       ) : (
-        <div className="row-actions">
+        <div className="wt-mate-strip shared">
           <span className="muted">Shared tool. Every Mate in this world can read it.</span>
           <button type="button" className="small-button" onClick={() => setMode("new-mate")}>Give it a character</button>
           {waiting.length > 0 && (
@@ -1384,6 +1455,7 @@ function DeviceCard({ worldId, device, mate, waiting, registry, gateways, change
             const on = capability.enabled !== false;
             return (
               <li key={capability.name}>
+                <span className="wt-kind">{capability.kind === "action" ? "Action" : "Sense"}</span>
                 <span>{capability.kind === "action" ? "Can " : "Senses "}{capability.summary.charAt(0).toLowerCase() + capability.summary.slice(1)}</span>
                 {age !== null && (
                   <span className="muted reading-age">Reported {age.text}{age.old && <strong> · old reading</strong>}</span>
@@ -1437,28 +1509,37 @@ function DeviceCard({ worldId, device, mate, waiting, registry, gateways, change
             : `Keep it but switch it off in this world: it wakes no one and nothing acts through it${mate ? `, and ${mate.name} sleeps` : ""}`}>
           {device.paused ? "Resume" : "Pause"}
         </button>
-        {device.board && (
-          <button type="button" title="Pair a new or reinstalled board. The Mate and its memories stay." onClick={() => { void connect(); }}>
-            Reconnect board
-          </button>
+        {(device.board || mate) && (
+          <details className="wt-more">
+            <summary>More</summary>
+            <div className="wt-more-menu">
+              {device.board && (
+                <button type="button" title="Pair a new or reinstalled board. The Mate and its memories stay." onClick={() => { void connect(); }}>
+                  Reconnect board
+                </button>
+              )}
+              {mate && (
+                <button type="button" title={`${mate.name} keeps their memories and waits for a device`} onClick={() => setConfirming("detach")}>
+                  Detach {mate.name}
+                </button>
+              )}
+            </div>
+          </details>
         )}
-        {mate && (
-          <button type="button" title={`${mate.name} keeps their memories and waits for a device`} onClick={() => {
-            if (window.confirm(`Detach ${mate.name} from ${device.alias}? ${mate.name} keeps their memories and waits for a device; you can put them back or in another one later. ${device.alias} becomes a shared tool.`)) {
-              void change(`/mates/${mate.id}/body`, "PUT", { deviceId: null });
-            }
-          }}>
-            Detach {mate.name}
-          </button>
-        )}
-        <button type="button" className="danger" title="Take this device out of the world" onClick={() => {
-          if (window.confirm(`Remove ${device.alias} from this world?${mate ? ` ${mate.name} stays, waiting for a device.` : ""}`)) {
-            void change(`/devices/${device.id}`, "DELETE");
-          }
-        }}>
+        <button type="button" className="danger" title="Take this device out of the world" onClick={() => setConfirming("remove")}>
           Remove
         </button>
       </div>
+      <ConfirmDialog open={confirming === "remove"} onClose={() => setConfirming(null)}
+        title={`Remove ${device.alias}?`} confirmLabel={`Remove ${device.alias}`}
+        body={`${device.alias} leaves this world.${mate ? ` ${mate.name} stays, waiting for a device, and keeps their memories.` : ""}`}
+        onConfirm={() => { void change(`/devices/${device.id}`, "DELETE"); }} />
+      {mate && (
+        <ConfirmDialog open={confirming === "detach"} onClose={() => setConfirming(null)}
+          title={`Detach ${mate.name}?`} confirmLabel={`Detach ${mate.name}`}
+          body={`${mate.name} keeps their memories and waits for a device; you can put them back or in another one later. ${device.alias} becomes a shared tool.`}
+          onConfirm={() => { void change(`/mates/${mate.id}/body`, "PUT", { deviceId: null }); }} />
+      )}
       {tryBlocked !== null && tryables.length > 0 && <p className="muted device-note">{tryBlocked}</p>}
     </li>
   );
@@ -1478,11 +1559,17 @@ export function WorldSetup({ view, change }: Readonly<{ view: MemberWorldView; c
   // Reload the Gateways when a device is assigned to one or taken off.
   const gateways = useGateways(view.world.id, smallWorld.devices.map((item) => `${item.id}:${item.gateway?.id ?? ""}`).join());
 
+  const editing = waiting.find((mate) => mate.id === editingMate);
   return (
     <section aria-label="Mates and devices" className="setup">
       <div className="devices-head">
-        <h3>Devices and Mates</h3>
-        <p className="muted">Give a device a character and it becomes a Mate. A device without one is a shared tool.</p>
+        <div>
+          <h3>Devices and Mates</h3>
+          <p>Give a device a character and it becomes a Mate. A device without one is a shared tool the whole crew can use.</p>
+        </div>
+        {adding !== "device" && (
+          <button type="button" className="small-button" onClick={() => setAdding("device")}>Add a device</button>
+        )}
       </div>
       <ul className="setup-list">
         {smallWorld.devices.map((device) => (
@@ -1490,10 +1577,7 @@ export function WorldSetup({ view, change }: Readonly<{ view: MemberWorldView; c
             mate={device.mateId === null ? undefined : mates.get(device.mateId)}
             waiting={waiting} registry={view.registry} gateways={gateways.gateways} change={change} />
         ))}
-        {smallWorld.devices.length === 0 && adding !== "device" && (
-          <li className="device-row"><p className="muted">No devices yet. Add the first one.</p></li>
-        )}
-        {adding === "device" && (
+        {adding === "device" ? (
           <li className="device-row">
             <DeviceForm id="new-device" registry={view.registry} gateways={gateways.gateways}
               initial={{
@@ -1502,58 +1586,65 @@ export function WorldSetup({ view, change }: Readonly<{ view: MemberWorldView; c
               }}
               submitLabel="Add device" onSubmit={(draft) => change("/devices", "POST", draft)} onCancel={() => setAdding(null)} />
           </li>
+        ) : (
+          <li>
+            <button type="button" className="wt-add-card" onClick={() => setAdding("device")}>
+              <span className="wt-add-icon" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round"><path d="M12 5 V19 M5 12 H19" /></svg>
+              </span>
+              <strong>{smallWorld.devices.length === 0 ? "Add your first device" : "Add another device"}</strong>
+              <span>A camera, a robot, a sensor, or something you built yourself.</span>
+            </button>
+          </li>
         )}
       </ul>
-      {adding !== "device" && (
-        <button type="button" className="small-button" onClick={() => setAdding("device")}>Add a device</button>
-      )}
 
-      <GatewaysPanel gateways={gateways.gateways} error={gateways.error} line={gateways.line}
-        onAdd={(name) => { void gateways.add(name); }} onReconnect={(gateway) => { void gateways.reconnect(gateway); }}
-        onRemove={(gateway) => { void gateways.remove(gateway).then(() => change("", "GET")); }} onHideLine={gateways.hideLine} />
-
-      <div className="devices-head">
-        <h3>Waiting for a device</h3>
-        <p className="muted">These Mates can talk with the others but can't sense or do anything until they have a device.</p>
-      </div>
-      {waiting.length > 0 && (
-        <ul className="setup-list">
-          {waiting.map((mate) => (
-            <li className="device-row" key={mate.id}>
-              {editingMate === mate.id ? (
-                <MateForm id={`edit-mate-${mate.id}`} initial={draftOfMate(mate)} submitLabel="Save Mate"
-                  onSubmit={(draft) => change(`/mates/${mate.id}`, "PATCH", mateBody(draft))} onCancel={() => setEditingMate(null)} />
-              ) : (
-                <div className="device-mate">
+      <div className="wt-pair">
+        <section className="wt-panel" aria-labelledby="waiting-title">
+          <header>
+            <h3 id="waiting-title">Waiting for a device</h3>
+            <p>These Mates can talk with the others but can't sense or do anything until they have a device.</p>
+          </header>
+          {waiting.length > 0 && (
+            <ul className="wt-list">
+              {waiting.map((mate) => (
+                <li className="wt-row" key={mate.id}>
+                  <Avatar name={mate.name} portraitUrl={mate.portraitUrl} size="small" />
                   <p><strong>{mate.name}</strong>. <span className="muted">{mate.identitySummary}</span></p>
-                  <div className="row-actions">
-                    <button type="button" className="link-button" onClick={() => setEditingMate(mate.id)}>Edit {mate.name}</button>
-                    {freeDevices.length > 0 && (
-                      <select aria-label={`Put ${mate.name} in a device`} value=""
-                        onChange={(event) => {
-                          if (event.target.value) void change(`/mates/${mate.id}/body`, "PUT", { deviceId: event.target.value });
-                        }}>
-                        <option value="">Put {mate.name} in a device…</option>
-                        {freeDevices.map((device) => <option key={device.id} value={device.id}>{device.alias}</option>)}
-                      </select>
-                    )}
-                  </div>
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      {adding === "mate" ? (
-        <ul className="setup-list">
-          <li className="device-row">
-            <MateForm id="new-mate" initial={EMPTY_MATE} submitLabel="Add Mate"
-              onSubmit={(draft) => change("/mates", "POST", { ...mateBody(draft), deviceId: null })} onCancel={() => setAdding(null)} />
-          </li>
-        </ul>
-      ) : (
-        <button type="button" className="small-button secondary" onClick={() => setAdding("mate")}>Add a Mate with no device yet</button>
-      )}
+                  <button type="button" className="link-button" onClick={() => setEditingMate(mate.id)}>Edit {mate.name}</button>
+                  {freeDevices.length > 0 && (
+                    <select aria-label={`Put ${mate.name} in a device`} value=""
+                      onChange={(event) => {
+                        if (event.target.value) void change(`/mates/${mate.id}/body`, "PUT", { deviceId: event.target.value });
+                      }}>
+                      <option value="">Put {mate.name} in a device…</option>
+                      {freeDevices.map((device) => <option key={device.id} value={device.id}>{device.alias}</option>)}
+                    </select>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          <button type="button" className="small-button secondary" onClick={() => setAdding("mate")}>Add a Mate with no device yet</button>
+        </section>
+
+        <GatewaysPanel gateways={gateways.gateways} error={gateways.error} line={gateways.line}
+          onAdd={(name) => { void gateways.add(name); }} onReconnect={(gateway) => { void gateways.reconnect(gateway); }}
+          onRemove={(gateway) => { void gateways.remove(gateway).then(() => change("", "GET")); }} onHideLine={gateways.hideLine} />
+      </div>
+
+      <Dialog title={editing ? `Edit ${editing.name}` : "Edit Mate"} open={editing !== undefined} onClose={() => setEditingMate(null)}>
+        {editing && (
+          <MateForm id={`edit-mate-${editing.id}`} initial={draftOfMate(editing)} submitLabel={`Save ${editing.name}`}
+            onSubmit={(draft) => change(`/mates/${editing.id}`, "PATCH", mateBody(draft))} onCancel={() => setEditingMate(null)} />
+        )}
+      </Dialog>
+      <Dialog title="Add a Mate" open={adding === "mate"} onClose={() => setAdding(null)}>
+        {adding === "mate" && (
+          <MateForm id="new-mate" initial={EMPTY_MATE} submitLabel="Add Mate"
+            onSubmit={(draft) => change("/mates", "POST", { ...mateBody(draft), deviceId: null })} onCancel={() => setAdding(null)} />
+        )}
+      </Dialog>
     </section>
   );
 }
