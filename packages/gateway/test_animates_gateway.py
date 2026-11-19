@@ -904,5 +904,601 @@ class TestComputerDescription(unittest.TestCase):
             self.assertEqual(gw.computer_description("Darwin", run=run), "Study Mac · macOS 15.6")
 
 
+# ------------------------------------------------------------ Tuya cloud ---
+
+TUYA_LOGIN = {"dataCenter": "us", "accessId": "idabc", "accessSecret": "secretxyz", "deviceId": "bf1234567890abcdef"}
+PRIVATE_BITS = ("LOCALKEY999", "203.0.113.9", "35.6812")
+T0 = 1_700_000_000.0
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = T0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+class FakeTuya:
+    """A fake Tuya cloud: checks every signature and answers the routes the driver uses. No network."""
+
+    def __init__(self, clock):
+        self.clock = clock
+        self.requests = []   # (method, path with query, body)
+        self.status = {"va_temperature": 256, "va_humidity": 65}
+        self.spec = {
+            "status": [
+                {"code": "va_temperature", "type": "Integer", "values": '{"unit":"\u2103","min":-400,"max":2000,"scale":1,"step":1}'},
+                {"code": "va_humidity", "type": "Integer", "values": '{"unit":"%","min":0,"max":100,"scale":0,"step":1}'}],
+            "functions": [
+                {"code": "muffling", "type": "Boolean", "values": "{}"},
+                {"code": "mode", "type": "Enum", "values": '{"range":["a","b"]}'}],
+        }
+        self.online = True
+        self.update_time = int(T0 * 1000) - 120_000
+        self.logs = []            # {"code","event_time","value","visible_at"}
+        self.error = None         # (code, msg) for every business request
+        self.token_error = None   # (code, msg) for the token request
+        self.network_down = False
+        self.ticket_ok = True
+        self.apply_commands = True
+        self.lock_awake = False
+        self.command_error = None
+
+    def http(self, method, url, headers, body, timeout=20):
+        if self.network_down:
+            raise OSError("down")
+        parsed = urllib.parse.urlparse(url)
+        target = parsed.path + ("?" + parsed.query if parsed.query else "")
+        self.requests.append((method, target, json.loads(body) if body else None))
+        token = headers.get("access_token", "")
+        keys = [pair.split("=")[0] for pair in parsed.query.split("&")] if parsed.query else []
+        expected = gw.tuya_sign("secretxyz", "idabc", token, headers["t"], headers["nonce"], method, target, body or b"")
+        if headers["sign"] != expected or keys != sorted(keys) or headers["client_id"] != "idabc":
+            return 200, {"success": False, "code": 1004, "msg": "sign invalid"}
+        if parsed.path == "/v1.0/token":
+            if self.token_error:
+                return 200, {"success": False, "code": self.token_error[0], "msg": self.token_error[1]}
+            return 200, {"success": True, "result": {"access_token": "TOKEN123", "expire_time": 7200}}
+        if token != "TOKEN123":
+            return 200, {"success": False, "code": 1010, "msg": "token invalid"}
+        if self.error:
+            return 200, {"success": False, "code": self.error[0], "msg": self.error[1]}
+        return 200, self._route(method, parsed, json.loads(body) if body else None)
+
+    def _route(self, method, parsed, body):
+        path, query = parsed.path, dict(urllib.parse.parse_qsl(parsed.query))
+        if path.endswith("/specification"):
+            return {"success": True, "result": self.spec}
+        if path.endswith("/status"):
+            return {"success": True, "result": [{"code": c, "value": v} for c, v in self.status.items()]}
+        if path.endswith("/report-logs"):
+            codes = query["codes"].split(",")
+            now = self.clock() * 1000
+            rows = [{"code": e["code"], "event_time": e["event_time"], "value": e["value"]} for e in self.logs
+                    if e["code"] in codes and int(query["start_time"]) <= e["event_time"] <= int(query["end_time"])
+                    and e.get("visible_at", 0) <= now]
+            return {"success": True, "result": {"logs": list(reversed(rows)), "has_next": False}}
+        if path.startswith("/v2.0/cloud/thing/"):
+            return {"success": True, "result": {"is_online": self.online, "update_time": self.update_time,
+                                                "local_key": "LOCALKEY999", "ip": "203.0.113.9", "lat": "35.6812"}}
+        if path.endswith("/commands"):
+            if self.command_error:
+                return {"success": False, "code": 2008, "msg": self.command_error}
+            if self.apply_commands:
+                for command in body["commands"]:
+                    self.status[command["code"]] = command["value"]
+            return {"success": True, "result": True}
+        if path.endswith("/password-ticket"):
+            if not self.ticket_ok:
+                return {"success": False, "code": 2008, "msg": "command or value not support"}
+            return {"success": True, "result": {"ticket_id": "T1"}}
+        if path.endswith("/open-door"):
+            if self.lock_awake:
+                now = self.clock() * 1000
+                self.logs.append({"code": "remote_no_dp_key", "event_time": int(now + 1000), "value": "x", "visible_at": now + 1000})
+                self.logs.append({"code": "unlock_app", "event_time": int(now + 7000), "value": 0, "visible_at": now + 7000})
+            return {"success": True, "result": True}  # Tuya says success either way
+        if path.endswith("/remote-unlocks"):
+            return {"success": True, "result": []}
+        return {"success": False, "code": 404, "msg": "no such route"}
+
+
+SENSOR = {
+    "id": "dev-sensor", "name": "T & H Sensor", "protocol": {"slug": "tuya-cloud", "version": 1},
+    "features": {"status:va_temperature": "tuya.reading.temperature", "status:va_humidity": "tuya.reading.humidity"},
+    "capabilities": [{"name": "tuya.reading.temperature", "kind": "read"}, {"name": "tuya.reading.humidity", "kind": "read"}],
+    "connectionFields": {"dataCenter": {"choices": ["us"]}, "accessId": {}, "accessSecret": {"secret": True}, "deviceId": {}},
+}
+LOCK = {
+    "id": "dev-lock", "name": "Front door", "protocol": {"slug": "tuya-cloud", "version": 1},
+    "features": {"status:unlock_fingerprint": "tuya.event.unlock-fingerprint",
+                 "status:unlock_temporary": "tuya.event.unlock-temporary",
+                 "operation:door-lock-remote-unlock": "tuya.action.remote-unlock"},
+    "capabilities": [{"name": "tuya.event.unlock-fingerprint", "kind": "read", "reports": "event"},
+                     {"name": "tuya.event.unlock-temporary", "kind": "read", "reports": "event"},
+                     {"name": "tuya.action.remote-unlock", "kind": "physical_action", "sensitive": True}],
+}
+ALARM = {
+    "id": "dev-alarm", "name": "Smoke alarm", "protocol": {"slug": "tuya-cloud", "version": 1},
+    "features": {"command:muffling": "tuya.action.alarm-mute", "command:selftest": "tuya.action.alarm-test"},
+    "capabilities": [{"name": "tuya.action.alarm-mute", "kind": "physical_action", "command": {"code": "muffling", "value": True}},
+                     {"name": "tuya.action.alarm-test", "kind": "physical_action", "command": {"code": "self_checking", "value": True}}],
+}
+
+
+class TuyaCase(unittest.TestCase):
+    """A fake clock, a fake Tuya cloud, a temporary state folder and log, and every report kept."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.clock = FakeClock()
+        self.cloud = FakeTuya(self.clock)
+        self.reports = []
+        self.log_file = os.path.join(self.tmp.name, "gateway.log")
+        gw.SECRETS.clear()
+        self.addCleanup(gw.SECRETS.clear)
+        for patch in (unittest.mock.patch.object(gw, "STATE_DIR", os.path.join(self.tmp.name, "state")),
+                      unittest.mock.patch.object(gw, "LOG_FILE", self.log_file),
+                      unittest.mock.patch.object(gw, "LOGINS_DIR", os.path.join(self.tmp.name, "logins"))):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def report(self, feature, summary, picture=None, details=None, value=None, source_time=None, key=None):
+        self.reports.append({"feature": feature, "summary": summary, "details": details, "value": value,
+                             "at": source_time, "key": key})
+
+    def driver(self, device=SENSOR, settings=None, login=TUYA_LOGIN):
+        gw.add_to_secrets({**device, "connectionFields": SENSOR["connectionFields"]}, login)
+        return gw.TuyaCloudDriver(device, login, settings or {}, self.report,
+                                  http=self.cloud.http, clock=self.clock, sleep=self.clock.sleep)
+
+    def log_text(self):
+        try:
+            with open(self.log_file, encoding="utf-8") as handle:
+                return handle.read()
+        except OSError:
+            return ""
+
+    def assertNoLogin(self, text):
+        for secret in ("secretxyz", "idabc", "bf1234567890abcdef", "TOKEN123", *PRIVATE_BITS):
+            self.assertNotIn(secret, text)
+
+
+class TestTuyaSigning(TuyaCase):
+    def test_the_signature_matches_a_vector_made_with_openssl(self):
+        sign = gw.tuya_sign("secretxyz", "idabc", "tok", "1700000000000", "nonce1", "GET", "/v1.0/devices/abc/status?a=1&b=2")
+        self.assertEqual(sign, "545C6AE21E83270BF01C8F3DA0E18DA58BFCAC1285DA9C54C397666B21C7F733")
+
+    def test_query_parameters_are_sorted_in_the_signed_path(self):
+        self.assertEqual(gw.tuya_path("/p", {"size": 1, "codes": "a,b", "start_time": 5}), "/p?codes=a,b&size=1&start_time=5")
+        driver = self.driver(LOCK)
+        driver._logs(["unlock_app"], T0 * 1000 - 5000, T0 * 1000)  # the fake answers 1004 unless sorted and signed as sent
+        sent = [path for _m, path, _b in self.cloud.requests if "report-logs" in path][0]
+        self.assertTrue(sent.split("?")[1].startswith("codes=unlock_app&end_time="))
+
+    def test_the_sign_in_stays_in_memory_and_is_reused(self):
+        driver = self.driver()
+        driver.read_pass()
+        driver.read_pass()
+        self.assertEqual(sum(1 for _m, path, _b in self.cloud.requests if path.startswith("/v1.0/token")), 1)
+        self.clock.now += 7000  # near the end of the token's life: renewed
+        driver.read_pass()
+        self.assertEqual(sum(1 for _m, path, _b in self.cloud.requests if path.startswith("/v1.0/token")), 2)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "logins")))
+
+
+class TestTuyaReadings(TuyaCase):
+    def test_a_reading_is_scaled_and_carries_its_unit_and_the_devices_report_time(self):
+        self.driver().read_pass()
+        temp = next(r for r in self.reports if r["feature"] == "status:va_temperature")
+        self.assertEqual(temp["value"], 25.6)
+        self.assertEqual(temp["details"]["unit"], "\u2103")
+        self.assertEqual(temp["details"]["deviceTime"], "reported")
+        self.assertEqual(temp["at"], gw.iso_from_ms(self.cloud.update_time))
+        self.assertEqual(next(r for r in self.reports if r["feature"] == "status:va_humidity")["value"], 65)
+
+    def test_only_new_changed_or_routine_values_are_sent(self):
+        driver = self.driver(settings={"routineMinutes": 120})
+        driver.read_pass()
+        self.assertEqual(len(self.reports), 2)
+        self.clock.now += 600
+        driver.read_pass()  # nothing changed
+        self.assertEqual(len(self.reports), 2)
+        self.cloud.status["va_temperature"] = 261
+        self.clock.now += 600
+        driver.read_pass()
+        self.assertEqual([r["value"] for r in self.reports[2:]], [26.1])
+        self.clock.now += 7200  # the routine reading is due, though nothing changed
+        driver.read_pass()
+        self.assertEqual(len(self.reports), 5)
+        self.assertEqual(len({r["key"] for r in self.reports}), 5)
+
+    def test_a_code_the_device_did_not_report_sends_nothing(self):
+        del self.cloud.status["va_humidity"]
+        self.driver().read_pass()
+        self.assertEqual([r["feature"] for r in self.reports], ["status:va_temperature"])
+
+    def test_an_unknown_device_time_is_said_and_the_time_asked_is_used(self):
+        self.cloud.update_time = 0
+        self.driver().read_pass()
+        temp = self.reports[0]
+        self.assertEqual(temp["details"]["deviceTime"], "unknown")
+        self.assertIn("The device's own time was not available.", temp["summary"])
+        self.assertEqual(temp["at"], gw.iso_from_ms(T0 * 1000))
+
+    def test_an_offline_device_sends_nothing(self):
+        self.cloud.online = False
+        with self.assertRaises(gw.TuyaError) as raised:
+            self.driver().read_pass()
+        self.assertEqual(str(raised.exception), gw.MSG_OFFLINE)
+        self.assertEqual(self.reports, [])
+
+    def test_the_reporter_hands_value_time_and_key_to_the_outbox_only_when_given(self):
+        seen = []
+
+        class Box:
+            def enqueue(self, device_id, observation_type, fact, picture=None, **extra):
+                seen.append((observation_type, fact, extra))
+
+        report = gw.make_reporter({"id": "d", "features": {"status:x": "tuya.reading.x", "still": "cam.still"}}, Box())
+        report("status:x", "x: 1.", None, {"code": "x"}, 1, "2026-11-19T01:00:00Z", "k1")
+        report("still", "A still.")
+        self.assertEqual(seen[0][2], {"value": 1, "source_time": "2026-11-19T01:00:00Z", "key": "k1"})
+        self.assertEqual(seen[1][2], {})
+
+    def test_the_outbox_item_uses_the_source_time_value_and_key(self):
+        box = gw.Outbox("http://x", "t")
+        box.enqueue("d", "tuya.reading.x", {"summary": "s"}, value=3, source_time="2026-11-19T01:00:00Z", key="k9")
+        item = box._queue.get_nowait()
+        self.assertEqual((item["at"], item["fact"]["value"], item["key"]), ("2026-11-19T01:00:00Z", 3, "k9"))
+        box.enqueue("d", "cam.still", {"summary": "s"})
+        plain = box._queue.get_nowait()
+        self.assertNotIn("value", plain["fact"])
+
+
+class TestTuyaFailures(TuyaCase):
+    def check_all(self, device=SENSOR):
+        return self.driver(device).check()
+
+    def test_a_refused_login_is_said_without_the_login(self):
+        self.cloud.token_error = (1004, "sign invalid for idabc secretxyz")
+        results = self.check_all()
+        self.assertEqual({ok for ok, _ in results.values()}, {False})
+        self.assertEqual({msg for _ok, msg in results.values()}, {gw.MSG_LOGIN_REFUSED})
+        self.assertNoLogin(json.dumps(results) + self.log_text())
+
+    def test_an_ended_project_says_it_needs_renewing(self):
+        self.cloud.error = (28841002, "No permissions. Your subscription to IoT Core has expired.")
+        results = self.check_all()
+        self.assertTrue(all(msg == gw.MSG_ENDED for _ok, msg in results.values()))
+        self.assertIn("Renew", gw.MSG_ENDED)
+
+    def test_an_unreachable_cloud_and_an_offline_device_each_have_their_own_message(self):
+        self.cloud.network_down = True
+        self.assertEqual({m for _o, m in self.check_all().values()}, {gw.MSG_NETWORK})
+        self.cloud.network_down = False
+        self.cloud.online = False
+        self.assertEqual({m for _o, m in self.check_all().values()}, {gw.MSG_OFFLINE})
+
+    def test_a_refusal_carries_tuyas_reason(self):
+        self.cloud.error = (2008, "command or value not support")
+        results = self.check_all()
+        self.assertIn("Tuya refused: command or value not support", {m for _o, m in results.values()})
+
+    def test_the_loop_keeps_trying_when_tuya_cannot_be_reached(self):
+        self.cloud.network_down = True
+        driver = self.driver()
+        waits = []
+        driver._stop_event = unittest.mock.MagicMock()
+        driver._stop_event.is_set.side_effect = [False, False, False, True]
+        driver._stop_event.wait.side_effect = waits.append
+        driver._loop()
+        self.assertEqual(waits, [30, 60, 120])
+        self.assertEqual(self.reports, [])
+        self.assertNoLogin(self.log_text())
+
+
+class TestTuyaChecks(TuyaCase):
+    def test_reads_pass_and_a_missing_code_fails_with_the_reason(self):
+        del self.cloud.status["va_humidity"]
+        results = self.driver().check()
+        self.assertEqual(results["status:va_temperature"][0], True)
+        self.assertEqual(results["status:va_humidity"], (False, "The device did not report va_humidity."))
+
+    def test_a_control_passes_when_the_device_lists_its_code_and_sends_no_command(self):
+        results = self.driver(ALARM).check()
+        self.assertEqual(results["command:muffling"][0], True)
+        self.assertEqual(results["command:selftest"], (False, "The device does not offer the code self_checking."))
+        self.assertEqual([m for m, _p, _b in self.cloud.requests if m == "POST" and "token" not in _p], [])
+
+    def test_a_value_the_device_does_not_accept_fails_the_check(self):
+        alarm = {**ALARM, "capabilities": [{"name": "tuya.action.alarm-mute", "kind": "physical_action",
+                                            "command": {"code": "mode", "value": "z"}}],
+                 "features": {"command:mode": "tuya.action.alarm-mute"}}
+        self.assertEqual(self.driver(alarm).check()["command:mode"], (False, "The device does not accept that value for mode."))
+
+    def test_the_lock_check_reads_the_event_log_and_the_door_lock_service_only(self):
+        results = self.driver(LOCK).check()
+        self.assertEqual({ok for ok, _ in results.values()}, {True})
+        self.assertEqual({m for m, p, _b in self.cloud.requests if "token" not in p}, {"GET"})
+
+
+class TestTuyaEvents(TuyaCase):
+    def event(self, code, value, offset_ms, visible=True):
+        self.cloud.logs.append({"code": code, "event_time": int(T0 * 1000) + offset_ms, "value": value})
+
+    def test_each_event_is_sent_with_its_own_time_even_when_the_value_repeats(self):
+        driver = self.driver(LOCK)
+        driver.read_pass()  # a device just added starts from now
+        self.event("unlock_fingerprint", "2", 1000)
+        self.event("unlock_fingerprint", "2", 5000)
+        self.event("unlock_temporary", "7", 6000)
+        self.clock.now += 10
+        driver.read_pass()
+        sent = [(r["feature"], r["value"], r["at"]) for r in self.reports]
+        self.assertEqual(sent, [
+            ("status:unlock_fingerprint", 2, gw.iso_from_ms(T0 * 1000 + 1000)),
+            ("status:unlock_fingerprint", 2, gw.iso_from_ms(T0 * 1000 + 5000)),
+            ("status:unlock_temporary", 7, gw.iso_from_ms(T0 * 1000 + 6000))])
+        self.assertEqual(len({r["key"] for r in self.reports}), 3)
+
+    def test_the_read_point_survives_a_restart_so_nothing_is_missed_or_sent_twice(self):
+        first = self.driver(LOCK)
+        first.read_pass()
+        self.event("unlock_fingerprint", "2", 1000)
+        self.event("unlock_fingerprint", "2", 1000)  # the very same instant, kept as two
+        self.clock.now += 10
+        first.read_pass()
+        self.assertEqual(len(self.reports), 2)
+        self.event("unlock_temporary", "7", 20000)  # while the gateway was off
+        self.clock.now += 60
+        again = self.driver(LOCK)  # a restart: a new driver, the same state folder
+        again.read_pass()
+        self.assertEqual([(r["feature"], r["value"]) for r in self.reports[2:]], [("status:unlock_temporary", 7)])
+        again.read_pass()
+        self.assertEqual(len(self.reports), 3)
+
+    def test_after_a_long_absence_only_the_look_back_is_read_and_it_is_logged(self):
+        first = self.driver(LOCK, settings={"eventLookbackMinutes": 60})
+        first.read_pass()
+        self.event("unlock_fingerprint", "1", 1000)             # long ago
+        self.clock.now += 5 * 3600
+        self.event("unlock_fingerprint", "3", 5 * 3600 * 1000 - 600_000)  # ten minutes ago
+        self.driver(LOCK, settings={"eventLookbackMinutes": 60}).read_pass()
+        self.assertEqual([r["value"] for r in self.reports], [3])
+        self.assertIn("older than the look-back limit were not read", self.log_text())
+
+    def test_the_read_point_file_holds_no_login(self):
+        self.driver(LOCK).read_pass()
+        state = os.path.join(self.tmp.name, "state", "dev-lock.json")
+        self.assertEqual(oct(os.stat(state).st_mode & 0o777), "0o600")
+        with open(state, encoding="utf-8") as handle:
+            self.assertNoLogin(handle.read())
+
+
+class TestTuyaPrivateDetails(TuyaCase):
+    def test_the_local_key_address_and_location_reach_no_request_log_report_check_or_listing(self):
+        gw.add_to_secrets(SENSOR, TUYA_LOGIN)
+        driver = self.driver(SENSOR)
+        driver.read_pass()
+        checks = driver.check()
+        spec_lines = "\n".join(gw.format_codes("T & H Sensor", gw.parse_spec(self.cloud.spec)))
+        sent = json.dumps(self.cloud.requests)
+        everything = sent + json.dumps(self.reports) + json.dumps(checks) + spec_lines + self.log_text()
+        for secret in PRIVATE_BITS:
+            self.assertNotIn(secret, everything)
+        self.assertNotIn("secretxyz", sent)  # the secret is never sent as such
+        self.assertNoLogin(json.dumps(self.reports) + json.dumps(checks) + spec_lines + self.log_text())
+
+
+class TestTuyaActions(TuyaCase):
+    def test_a_claimed_command_sends_exactly_the_registrys_command_and_is_successful_when_the_reading_shows_it(self):
+        driver = self.driver(ALARM)
+        result = driver.run_action({"action": "tuya-command", "code": "muffling", "value": True})
+        self.assertEqual((result["sent"], result["outcome"]), ("sent", "successful"))
+        posts = [(p, b) for m, p, b in self.cloud.requests if m == "POST" and "/commands" in p]
+        self.assertEqual(posts[0][1], {"commands": [{"code": "muffling", "value": True}]})
+        self.assertEqual(len(posts), 1)
+
+    def test_any_other_command_is_refused_and_nothing_is_sent(self):
+        driver = self.driver(ALARM)
+        for other in ({"action": "tuya-command", "code": "muffling", "value": False},
+                      {"action": "tuya-command", "code": "siren", "value": True},
+                      {"action": "tuya-command", "code": "muffling", "value": 1},
+                      {"action": "tuya-operation", "operation": "door-lock-remote-unlock"},
+                      {"action": "movement", "code": "muffling", "value": True}, {}):
+            result = driver.run_action(other)
+            self.assertEqual((result["sent"], result["outcome"]), ("not_sent", "failed"), other)
+        self.assertEqual([r for r in self.cloud.requests if r[0] == "POST"], [])
+
+    def test_it_is_inconclusive_when_the_reading_does_not_show_the_change(self):
+        self.cloud.apply_commands = False
+        result = self.driver(ALARM).run_action({"action": "tuya-command", "code": "muffling", "value": True})
+        self.assertEqual((result["sent"], result["outcome"]), ("sent", "inconclusive"))
+        self.assertIn("no proof the device acted", result["response"]["summary"])
+
+    def test_a_command_tuya_refuses_is_not_sent_with_tuyas_reason(self):
+        self.cloud.command_error = "command or value not support"
+        result = self.driver(ALARM).run_action({"action": "tuya-command", "code": "muffling", "value": True})
+        self.assertEqual((result["sent"], result["outcome"]), ("not_sent", "failed"))
+        self.assertIn("command or value not support", result["response"]["summary"])
+
+    def test_remote_unlock_succeeds_only_after_the_lock_logs_the_command_then_the_unlock(self):
+        self.cloud.lock_awake = True
+        result = self.driver(LOCK).run_action({"action": "tuya-operation", "operation": "door-lock-remote-unlock"})
+        self.assertEqual((result["sent"], result["outcome"]), ("sent", "successful"))
+        routes = [p.split("?")[0] for m, p, _b in self.cloud.requests if m == "POST"]
+        self.assertEqual(routes, ["/v1.0/devices/bf1234567890abcdef/door-lock/password-ticket",
+                                  "/v1.0/devices/bf1234567890abcdef/door-lock/password-free/open-door"])
+        self.assertEqual([b for m, p, b in self.cloud.requests if "open-door" in p][0], {"ticket_id": "T1"})
+
+    def test_a_sleeping_lock_is_inconclusive_after_about_fifteen_seconds_though_tuya_said_success(self):
+        started = self.clock.now
+        result = self.driver(LOCK).run_action({"action": "tuya-operation", "operation": "door-lock-remote-unlock"})
+        self.assertEqual((result["sent"], result["outcome"]), ("sent", "inconclusive"))
+        self.assertIn("did not reach the lock, which may be asleep", result["response"]["summary"])
+        self.assertTrue(15 <= self.clock.now - started <= 20)
+
+    def test_the_command_reaching_the_lock_without_an_unlock_is_not_a_success(self):
+        now = self.clock.now * 1000
+        self.cloud.logs.append({"code": "remote_no_dp_key", "event_time": int(now + 500), "value": "x"})
+        result = self.driver(LOCK).run_action({"action": "tuya-operation", "operation": "door-lock-remote-unlock"})
+        self.assertEqual(result["outcome"], "inconclusive")
+        self.assertNotIn("asleep", result["response"]["summary"])
+
+    def test_an_unlock_logged_before_the_command_does_not_count(self):
+        before = int(self.clock.now * 1000) - 60_000
+        self.cloud.logs += [{"code": "remote_no_dp_key", "event_time": before, "value": "x"},
+                            {"code": "unlock_app", "event_time": before + 7000, "value": 0}]
+        result = self.driver(LOCK).run_action({"action": "tuya-operation", "operation": "door-lock-remote-unlock"})
+        self.assertIn("asleep", result["response"]["summary"])
+
+    def test_a_ticket_tuya_refuses_is_not_sent(self):
+        self.cloud.ticket_ok = False
+        result = self.driver(LOCK).run_action({"action": "tuya-operation", "operation": "door-lock-remote-unlock"})
+        self.assertEqual((result["sent"], result["outcome"]), ("not_sent", "failed"))
+        self.assertIn("command or value not support", result["response"]["summary"])
+
+
+class TestTuyaClaimLoop(TuyaCase):
+    CONFIG = {"server": "http://animates", "token": "gateway-token"}
+
+    def setUp(self):
+        super().setUp()
+        self.calls = []
+        self.action = {"actionId": "a1", "claimId": "c1", "command": {"action": "tuya-command", "code": "muffling", "value": True}}
+
+    def post(self, server, method, route, body=None, token=None):
+        self.calls.append((route, body))
+        if route.endswith("/claim"):
+            action, self.action = self.action, None
+            return {"action": action}
+        return {"status": "ok"}
+
+    def test_a_claimed_action_runs_once_and_its_result_is_reported(self):
+        driver = self.driver(ALARM)
+        gw.claim_pass(self.CONFIG, {"dev-alarm": driver}, self.post)
+        result = [b for r, b in self.calls if r.endswith("/a1/result")][0]
+        self.assertEqual((result["claimId"], result["sent"], result["outcome"]), ("c1", "sent", "successful"))
+        self.assertFalse(os.path.exists(gw.claim_path("dev-alarm")))
+        gw.claim_pass(self.CONFIG, {"dev-alarm": driver}, self.post)  # nothing left to claim
+        self.assertEqual(sum(1 for m, p, b in self.cloud.requests if p.endswith("/commands")), 1)
+
+    def test_a_device_without_controls_is_never_asked(self):
+        gw.claim_pass(self.CONFIG, {"dev-sensor": self.driver(SENSOR)}, self.post)
+        self.assertEqual(self.calls, [])
+
+    def test_a_restart_after_a_claim_reports_it_uncertain_and_never_sends_it_again(self):
+        gw.save_private_json(gw.claim_path("dev-alarm"), {"actionId": "a1", "claimId": "c1", "result": None})
+        driver = unittest.mock.MagicMock(has_controls=True)
+        gw.claim_pass(self.CONFIG, {"dev-alarm": driver}, self.post)
+        driver.run_action.assert_not_called()
+        result = [b for r, b in self.calls if r.endswith("/a1/result")][0]
+        self.assertEqual((result["sent"], result["outcome"]), ("uncertain", "inconclusive"))
+        self.assertEqual([r for r, _b in self.calls if r.endswith("/claim")], [])
+        self.assertFalse(os.path.exists(gw.claim_path("dev-alarm")))
+
+    def test_the_claim_is_written_before_anything_is_sent(self):
+        seen = []
+        driver = unittest.mock.MagicMock(has_controls=True)
+        driver.run_action.side_effect = lambda command: seen.append(gw.load_json_file(gw.claim_path("dev-alarm"))) or \
+            {"sent": "sent", "outcome": "successful", "response": {"summary": "ok"}}
+        gw.claim_pass(self.CONFIG, {"dev-alarm": driver}, self.post)
+        self.assertEqual(seen, [{"actionId": "a1", "claimId": "c1", "result": None}])
+
+    def test_a_result_that_could_not_be_reported_is_kept_and_reported_later_without_sending_again(self):
+        driver = self.driver(ALARM)
+        outages = [True]
+
+        def flaky(server, method, route, body=None, token=None):
+            if route.endswith("/result") and outages:
+                outages.pop()
+                raise gw.GatewayError(503, "down")
+            return self.post(server, method, route, body, token)
+
+        gw.claim_pass(self.CONFIG, {"dev-alarm": driver}, flaky)
+        self.assertTrue(os.path.exists(gw.claim_path("dev-alarm")))
+        gw.claim_pass(self.CONFIG, {"dev-alarm": driver}, flaky)
+        self.assertFalse(os.path.exists(gw.claim_path("dev-alarm")))
+        self.assertEqual(sum(1 for m, p, b in self.cloud.requests if p.endswith("/commands")), 1)
+        reported = [b for r, b in self.calls if r.endswith("/a1/result")]
+        self.assertEqual(reported[0]["outcome"], "successful")
+
+
+class TestTuyaLogin(TuyaCase):
+    DEVICES = [
+        {"id": "d1", "name": "Sensor", "protocol": {"slug": "tuya-cloud", "version": 1}},
+        {"id": "d2", "name": "Lock", "protocol": {"slug": "tuya-cloud", "version": 1},
+         "connectionFields": {"dataCenter": {"label": "Tuya data center", "default": "us", "choices": ["us"]},
+                              "accessId": {"label": "Access ID"}, "accessSecret": {"label": "Access secret", "secret": True},
+                              "deviceId": {"label": "Tuya device id"}}},
+    ]
+
+    def test_one_projects_login_is_offered_for_the_next_device_and_only_the_device_id_is_asked(self):
+        gw.save_login("d1", dict(TUYA_LOGIN))
+        asked = []
+
+        def fake_input(prompt=""):
+            asked.append(prompt)
+            return "bfSECONDDEVICE" if "device id" in prompt else ""
+
+        args = unittest.mock.MagicMock(missing=False)
+        args.name = "Lock"
+        with unittest.mock.patch.object(gw, "load_config", lambda: {}), \
+                unittest.mock.patch.object(gw, "_get_devices", lambda config: self.DEVICES), \
+                unittest.mock.patch("builtins.input", fake_input), \
+                unittest.mock.patch.object(gw, "getpass") as secret_prompt:
+            gw.cmd_login(args)
+        self.assertEqual(len(asked), 2)  # the offer, then the device id
+        self.assertIn("Use the same Tuya project as Sensor", asked[0])
+        secret_prompt.getpass.assert_not_called()
+        self.assertEqual(gw.load_login("d2"), {**TUYA_LOGIN, "deviceId": "bfSECONDDEVICE"})
+
+    def test_the_secret_is_hidden_when_typed_and_the_data_center_default_is_offered(self):
+        typed = iter(["", "idNEW", "bfDEVICE"])
+        args = unittest.mock.MagicMock(missing=False)
+        args.name = "Lock"
+        prompts = []
+        with unittest.mock.patch.object(gw, "load_config", lambda: {}), \
+                unittest.mock.patch.object(gw, "_get_devices", lambda config: self.DEVICES[1:]), \
+                unittest.mock.patch("builtins.input", lambda prompt="": prompts.append(prompt) or next(typed)), \
+                unittest.mock.patch.object(gw.getpass, "getpass", lambda prompt="": "hidden-secret"):
+            gw.cmd_login(args)
+        self.assertIn("[us]", prompts[0])
+        self.assertEqual(gw.load_login("d2"), {"dataCenter": "us", "accessId": "idNEW", "accessSecret": "hidden-secret", "deviceId": "bfDEVICE"})
+
+    def test_every_tuya_value_but_the_data_center_is_scrubbed_from_logs(self):
+        gw.add_to_secrets(self.DEVICES[1], TUYA_LOGIN)
+        self.assertEqual(gw.SECRETS, {"idabc", "secretxyz", "bf1234567890abcdef"})
+        self.assertEqual(gw.redact("us idabc secretxyz bf1234567890abcdef"), "us *** *** ***")
+
+
+class TestTuyaCodes(TuyaCase):
+    def test_it_prints_the_devices_own_codes_sends_nothing_to_it_and_prints_no_login_or_private_detail(self):
+        gw.save_login("d2", dict(TUYA_LOGIN))
+        device = {**SENSOR, "id": "d2", "name": "Sensor"}
+        args = unittest.mock.MagicMock()
+        args.name = None
+        out = []
+        factory = lambda login: gw.TuyaClient(login, http=self.cloud.http, clock=self.clock)  # noqa: E731
+        with unittest.mock.patch.object(gw, "load_config", lambda: {}), \
+                unittest.mock.patch.object(gw, "_get_devices", lambda config: [device]), \
+                unittest.mock.patch("builtins.print", lambda *a, **k: out.append(" ".join(str(x) for x in a))):
+            status = gw.cmd_tuya_codes(args, client_factory=factory)
+        text = "\n".join(out)
+        self.assertEqual(status, 0)
+        self.assertIn("va_temperature, Integer, scale 1, unit \u2103, -400 to 2000", text)
+        self.assertIn("mode, Enum, values a/b", text)
+        self.assertNoLogin(text)
+        paths = [p.split("?")[0] for m, p, b in self.cloud.requests]
+        self.assertEqual(paths, ["/v1.0/token", "/v1.0/iot-03/devices/bf1234567890abcdef/specification"])
+        self.assertEqual({m for m, p, b in self.cloud.requests}, {"GET"})
+
+
 if __name__ == "__main__":
     unittest.main()
