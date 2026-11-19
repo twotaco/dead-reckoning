@@ -176,7 +176,7 @@ describe("what a Gateway reports for a device", () => {
 });
 
 describe("the gateway routes", () => {
-  it("serves the installer and program, never the claim or result of an action", async () => {
+  it("serves the installer and program, and no claim or result outside one device", async () => {
     const { gateways } = harness();
     const api = createApi({
       gateways, publicOrigin: "https://animates.example",
@@ -196,7 +196,8 @@ describe("the gateway routes", () => {
     });
     expect(other.statusCode).toBe(401);
 
-    for (const url of ["/api/gateway/actions/claim", `/api/gateway/devices/${DEVICE}/actions/claim`, `/api/gateway/actions/${DEVICE}/result`]) {
+    // A claim and a result are only ever for one named device (tuya-devices-through-the-gateway 6.1), so an unscoped route stays absent.
+    for (const url of ["/api/gateway/actions/claim", `/api/gateway/actions/${DEVICE}/result`]) {
       expect((await api.inject({ method: "POST", url, headers: { authorization: `Bearer ${TOKEN}` }, payload: {} })).statusCode).toBe(404);
     }
     await api.close();

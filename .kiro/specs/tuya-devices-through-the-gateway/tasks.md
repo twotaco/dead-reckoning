@@ -43,16 +43,16 @@ Before task 1, confirm the migration number: the next free number on `origin/mai
     - _Requirements: 2.3, 2.4, 6.1, 6.10, 7.2 to 7.6, 9.4, 9.5_
   - [x] 1.6 Run the checks. Name in the report the test files that prove 1.5.
 
-- [ ] 2. The API
-  - [ ] 2.1 In `apps/api/src/gateways.ts`: `GatewayService.claim` and `finish` under the Gateway's one-device scope, pattern matching in `mergeDevice`, Controls accepted by `checks` (and refused by `observe`), and a Control's check never making it Available.
+- [x] 2. The API
+  - [x] 2.1 In `apps/api/src/gateways.ts`: `GatewayService.claim` and `finish` under the Gateway's one-device scope, pattern matching in `mergeDevice`, Controls accepted by `checks` (and refused by `observe`), and a Control's check never making it Available.
     - _Requirements: 5.1 to 5.3, 6.1, 6.3, 6.4, 9.4_
-  - [ ] 2.2 The routes `POST /api/gateway/devices/:deviceId/actions/claim` and `POST /api/gateway/devices/:deviceId/actions/:actionId/result` in `apps/api/src/app.ts`, and the owner route `PUT /api/worlds/:environmentId/devices/:providerId/capabilities/:capability/switch`.
+  - [x] 2.2 The routes `POST /api/gateway/devices/:deviceId/actions/claim` and `POST /api/gateway/devices/:deviceId/actions/:actionId/result` in `apps/api/src/app.ts`, and the owner route `PUT /api/worlds/:environmentId/devices/:providerId/capabilities/:capability/switch`.
     - _Requirements: 6.1 to 6.4, 7.1_
-  - [ ] 2.3 Carry the Control_Switch, the capability's definitions and each Reading's time through the World view the page reads, with no login field anywhere.
+  - [x] 2.3 Carry the Control_Switch, the capability's definitions and each Reading's time through the World view the page reads, with no login field anywhere.
     - _Requirements: 1.4, 4.6, 7.7_
-  - [ ] 2.4 API tests: the new routes and their one-device scope, an unauthenticated and a wrong-device call, no login or secret in the device list, pattern feature merging, a Control check leaving status as it is, a failed Control check marking it Unavailable, the owner route's role check, and every existing gateway API test passing unchanged.
+  - [x] 2.4 API tests: the new routes and their one-device scope, an unauthenticated and a wrong-device call, no login or secret in the device list, pattern feature merging, a Control check leaving status as it is, a failed Control check marking it Unavailable, the owner route's role check, and every existing gateway API test passing unchanged.
     - _Requirements: 1.4, 5.3, 6.1, 7.1, 9.4_
-  - [ ] 2.5 Run the checks. Name the test files that prove 2.4.
+  - [x] 2.5 Run the checks. Name the test files that prove 2.4.
 
 - [ ] 3. The Gateway program
   - [ ] 3.1 `TuyaCloudDriver` in `packages/gateway/animates_gateway.py`, registered in `DRIVERS` as `("tuya-cloud", 1)`: signing, sign-in and renewal in memory, the capability list, reading with scale and unit, report time as source time, change and routine reporting, and checks with each failure message. `make_reporter` and `Outbox.enqueue` gain optional `value` and `source_time`, which the camera driver does not pass.

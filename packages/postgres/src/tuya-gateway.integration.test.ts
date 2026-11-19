@@ -400,6 +400,20 @@ describeDatabase("PostgreSQL: Tuya devices through the Gateway (the database)", 
     }
   });
 
+  it("still marks a board device's passing Control check Available when its owner confirms what the board found", async () => {
+    const control = "local.action.bounded-start-stop";
+    await pool.query(`
+      INSERT INTO app.device_inventory (organization_id, environment_id, provider_id, inventory, reported_at)
+      VALUES ($1, $2, $3, $4::jsonb, now())
+      ON CONFLICT (provider_id) DO UPDATE SET inventory = EXCLUDED.inventory, reported_at = now()
+    `, [seed.organization, seed.environment, ids.robot, JSON.stringify({
+      parts: [{ model: "irobot-roomba-960", via: "board", checks: [{ capability: control, ok: true, result: "Started and stopped." }] }],
+    })]);
+    await runner.run(asOwner("tenant_admin"), (repositories) =>
+      repositories.worldSetup.confirmFound(seed.environment, ids.robot, ["irobot-roomba-960"]));
+    expect((await status(ids.robot, control)).status).toBe("available");
+  });
+
   it("changes no row-level security policy", async () => {
     const policies = await pool.query("SELECT policyname FROM pg_policies WHERE tablename = 'action_record' AND policyname = 'action_record_update_home_gateway'");
     expect(policies.rows).toHaveLength(1);
@@ -491,6 +505,7 @@ async function cleanup(pool: Pool): Promise<void> {
   const controllers = await pool.query<{ id: string; service_principal_id: string }>(
     "SELECT id, service_principal_id FROM app.controller WHERE provider_id = ANY($1)", providerIds);
   await pool.query("DELETE FROM app.action_record WHERE provider_id = ANY($1)", providerIds);
+  await pool.query("DELETE FROM app.device_inventory WHERE provider_id = ANY($1)", providerIds);
   await pool.query("DELETE FROM app.embodiment WHERE provider_id = ANY($1)", providerIds);
   await pool.query("DELETE FROM app.channel_message WHERE sender_label = 'Tuya test Mate'");
   await pool.query("DELETE FROM app.mate WHERE display_name = 'Tuya test Mate'");

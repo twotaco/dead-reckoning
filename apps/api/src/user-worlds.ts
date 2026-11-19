@@ -320,6 +320,28 @@ export class UserWorldsService {
     return this.getWorld(accessToken, environmentId);
   }
 
+  /** The owner turns one physical capability On or Off. Off expires its waiting actions; approval is not touched. */
+  async setCapabilitySwitch(
+    accessToken: string | undefined,
+    environmentId: string,
+    providerId: string,
+    capability: string,
+    enabled: unknown,
+  ): Promise<MemberWorldView> {
+    const membership = await this.#owner(accessToken, environmentId);
+    if (typeof enabled !== "boolean") throw new UserWorldsError("invalid_input", "Say whether to switch it on or off.");
+    try {
+      await this.runner.run(contextFor(membership, "action_approval"), (repositories) =>
+        repositories.deviceActions.setSwitch(environmentId, providerId, capability, enabled));
+    } catch (error) {
+      if (error instanceof DeviceActionError) {
+        throw new UserWorldsError(error.code === "not_allowed" ? "forbidden" : error.code === "not_found" ? "not_found" : "invalid_input", sentence(error.message));
+      }
+      throw error;
+    }
+    return this.getWorld(accessToken, environmentId);
+  }
+
   /** A Body's bounded movement settings, readiness and last movement, for any member of its World. */
   async getMovementCapability(accessToken: string | undefined, environmentId: string, providerId: string): Promise<MovementCapabilityView> {
     const membership = await this.#membership(accessToken, environmentId);

@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 
-import type { ObservationIngestResult, VerifiedPrincipalContext } from "@dead-reckoning/postgres";
+import type { ClaimedDeviceAction, ObservationIngestResult, VerifiedPrincipalContext } from "@dead-reckoning/postgres";
 
 import {
   ControllerError,
@@ -35,6 +35,8 @@ export type GatewayDevice = Readonly<{
   features: Readonly<Record<string, string>>;
   connectionFields: Readonly<Record<string, GatewayConnectionField>>;
   settings: Readonly<Record<string, GatewaySetting>>;
+  /** The model's capability definitions, so the Gateway can see each Control's command. No login is in them. */
+  capabilities: readonly Readonly<Record<string, unknown>>[];
 }>;
 
 export type PairedGateway = Readonly<{ token: string; worldName: string; gatewayName: string }>;
@@ -48,6 +50,7 @@ type DeviceRow = {
     slug: string; version: number; features: Record<string, { kind?: string }>;
     connectionFields: Record<string, GatewayConnectionField>; settings: Record<string, GatewaySetting>;
   };
+  capabilities?: unknown;
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
@@ -58,7 +61,7 @@ const SPEAKS = /^([a-z0-9]+(?:-[a-z0-9]+)*)@([1-9][0-9]{0,5})$/u;
  * each device request names one device that must be assigned to it. Checks,
  * Observations and Stills then run through the controller handlers, under
  * that Gateway's principal and that one device, so the database refuses
- * anything else. A Gateway never claims or runs device actions.
+ * anything else. A Gateway claims and reports only the actions of its one device.
  */
 export class GatewayService {
   constructor(
@@ -108,12 +111,12 @@ export class GatewayService {
 
   /** A device's check results, stored as its one part, so "Looks right" works as it does for a board. */
   async checks(token: string | undefined, deviceId: string, body: unknown): Promise<void> {
-    const { scope, device, checkable } = await this.#device(token, deviceId, "controller_report");
+    const { scope, device, checkable, controls } = await this.#device(token, deviceId, "controller_report");
     const input = (body ?? {}) as Record<string, unknown>;
     const checks = Array.isArray(input.checks) ? input.checks : [];
     for (const check of checks) {
       const capability = (check as { capability?: unknown } | null)?.capability;
-      if (typeof capability !== "string" || !checkable.has(capability)) {
+      if (typeof capability !== "string" || !(checkable.has(capability) || controls.has(capability))) {
         throw new ControllerError("invalid_input", "A check must name a capability this device's model maps to a feature the gateway can check.");
       }
     }
@@ -133,6 +136,18 @@ export class GatewayService {
     return this.controllers.observeFor(scope, body);
   }
 
+  /** The next approved action for one assigned device, claimed once; null when there is none. */
+  async claim(token: string | undefined, deviceId: string): Promise<ClaimedDeviceAction | null> {
+    const { scope } = await this.#device(token, deviceId, "action_claim");
+    return this.controllers.claimActionFor(scope);
+  }
+
+  /** How a claimed action went, as the Gateway saw it. */
+  async finish(token: string | undefined, deviceId: string, actionId: unknown, body: unknown): Promise<void> {
+    const { scope } = await this.#device(token, deviceId, "action_result");
+    await this.controllers.finishActionFor(scope, actionId, body);
+  }
+
   async addStill(token: string | undefined, deviceId: string, jpeg: Uint8Array): Promise<string> {
     const { scope } = await this.#device(token, deviceId, "media_upload");
     return this.controllers.addStillFor(scope, jpeg);
@@ -147,7 +162,7 @@ export class GatewayService {
   async #device(
     token: string | undefined,
     deviceId: string,
-    operation: "controller_report" | "observation_ingest" | "media_upload",
+    operation: "controller_report" | "observation_ingest" | "media_upload" | "action_claim" | "action_result",
   ): Promise<Merged & Readonly<{ scope: DeviceScope }>> {
     const digest = this.#digest(token);
     if (!UUID.test(deviceId)) throw new ControllerError("invalid_input", "That isn't a device id.");
@@ -192,21 +207,38 @@ function parseSpeaks(value: unknown): readonly Readonly<{ protocol: string; vers
 }
 
 /**
- * A device as the Gateway sees it, and the capabilities it may check or report
- * for: those mapped to a reading or an event, never an action.
+ * A device as the Gateway sees it. `checkable` is what it may check or report
+ * for: those mapped to a reading or an event. `controls` are Tuya Controls
+ * (a command or a named operation), which it may check but never report.
+ * Any other action, such as a camera's pan and tilt, is in neither.
  */
-type Merged = Readonly<{ device: GatewayDevice; checkable: ReadonlySet<string> }>;
+type Merged = Readonly<{ device: GatewayDevice; checkable: ReadonlySet<string>; controls: ReadonlySet<string> }>;
+
+type ProtocolFeatures = Record<string, { kind?: string }>;
+
+/** A feature's kind: an exact name first, then a pattern such as `status:*`, which matches any name after its colon. */
+function featureKind(features: ProtocolFeatures, feature: string): string | undefined {
+  const exact = features[feature];
+  if (exact !== undefined) return exact.kind;
+  for (const [name, declared] of Object.entries(features)) {
+    if (name.endsWith(":*") && feature.length > name.length - 1 && feature.startsWith(name.slice(0, -1))) return declared.kind;
+  }
+  return undefined;
+}
 
 function mergeDevice(row: DeviceRow): Merged {
   const defaults = (row.way.defaults !== null && typeof row.way.defaults === "object" ? row.way.defaults : {}) as Record<string, unknown>;
   const map = (row.way.features !== null && typeof row.way.features === "object" ? row.way.features : {}) as Record<string, unknown>;
   const features: Record<string, string> = {};
   const checkable = new Set<string>();
+  const controls = new Set<string>();
   for (const [feature, capability] of Object.entries(map)) {
     if (typeof capability !== "string") continue;
     features[feature] = capability;
-    // An action feature is declared so models can say they have it; the Gateway never checks or reports it.
-    if (row.protocol.features[feature]?.kind !== "action") checkable.add(capability);
+    // An action feature is declared so models can say they have it; the Gateway never reports it.
+    // Only a command or a named operation is a Control it may check; shortcut: told apart by name, not a flag.
+    if (featureKind(row.protocol.features, feature) !== "action") checkable.add(capability);
+    else if (feature.startsWith("command:") || feature.startsWith("operation:")) controls.add(capability);
   }
   const connectionFields = Object.fromEntries(Object.entries(row.protocol.connectionFields).map(([name, field]) => {
     const { default: protocolDefault, ...rest } = field;
@@ -217,8 +249,11 @@ function mergeDevice(row: DeviceRow): Merged {
   const settings = Object.fromEntries(Object.entries(row.protocol.settings).map(([name, setting]) => [
     name, name in defaults && typeof defaults[name] === "number" ? { ...setting, default: defaults[name] } : setting,
   ]));
+  const capabilities = Array.isArray(row.capabilities)
+    ? row.capabilities.filter((item): item is Record<string, unknown> => item !== null && typeof item === "object") : [];
   return {
     checkable,
+    controls,
     device: {
       id: row.provider_id,
       name: row.device_name,
@@ -227,6 +262,7 @@ function mergeDevice(row: DeviceRow): Merged {
       features,
       connectionFields,
       settings,
+      capabilities,
     },
   };
 }

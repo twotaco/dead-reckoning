@@ -56,7 +56,16 @@ export type WorldView = Readonly<{
       mateId: string | null;
       /** Paused by the owner: it wakes no one, nothing acts through it, and its Mate sleeps. */
       paused: boolean;
-      capabilities: readonly Readonly<{ name: string; kind: Kind; summary: string; status: CapabilityStatus; detail: string }>[];
+      capabilities: readonly Readonly<{
+        name: string; kind: Kind; summary: string; status: CapabilityStatus; detail: string;
+        /** The owner's On or Off for an action; true for a sense. */
+        enabled: boolean;
+        /** The device's own time of its latest Reading, or null if it has none. */
+        readingAt: string | null;
+        /** From the registry: a Control marked sensitive starts Off, and an event is a moment, not a state. */
+        sensitive: boolean;
+        reports: "state" | "event";
+      }>[];
       /** When the device last sent an Observation, or null if it never has. */
       lastReportedAt: string | null;
       /** The board it runs from, when one is paired. */
@@ -90,7 +99,10 @@ export type WorldView = Readonly<{
     connectionDetail: string;
     /** Ways to connect, such as Wi-Fi through the gateway or a serial cable from a board. */
     connections: readonly Readonly<{ via: string; summary: string; reachedBy?: readonly string[]; protocol?: string }>[];
-    capabilities: readonly Readonly<{ name: string; kind: Kind; summary: string }>[];
+    capabilities: readonly Readonly<{
+      name: string; kind: Kind; summary: string;
+      command?: Readonly<{ code: string; value: unknown }>; sensitive?: boolean; reports?: "state" | "event";
+    }>[];
     notes: string;
     origin: "curated" | "proposed";
     /** Capabilities that passed a test on at least one real device. */
@@ -381,8 +393,9 @@ export function projectWorld(
       const part = models.get(id);
       return part === undefined ? [] : [part];
     });
-    const summaries = new Map([model, ...parts].flatMap((item) => item?.capabilities ?? [])
-      .map((capability) => [capability.name, capability.summary ?? capability.name]));
+    const defined = [model, ...parts].flatMap((item) => item?.capabilities ?? []);
+    const summaries = new Map(defined.map((capability) => [capability.name, capability.summary ?? capability.name]));
+    const definitionOf = new Map(defined.map((capability) => [capability.name, capability]));
     return {
       id: device.providerId,
       alias: device.alias,
@@ -407,6 +420,10 @@ export function projectWorld(
           detail: device.status === "active"
             ? capability.observedResult ?? ""
             : "Not connected to Animates yet.",
+          enabled: capability.ownerEnabled,
+          readingAt: capability.readingAt,
+          sensitive: definitionOf.get(capability.name)?.sensitive === true,
+          reports: definitionOf.get(capability.name)?.reports === "event" ? "event" as const : "state" as const,
         })),
       lastReportedAt: lastReports.get(device.providerId) ?? null,
       board: device.controller === null ? null : {
@@ -494,6 +511,9 @@ export function projectWorld(
         name: capability.name,
         kind: toKind(capability.kind),
         summary: capability.summary ?? capability.name,
+        ...(capability.command === undefined ? {} : { command: capability.command }),
+        ...(capability.sensitive === true ? { sensitive: true } : {}),
+        ...(capability.reports === undefined ? {} : { reports: capability.reports }),
       })),
       notes: model.notes ?? "",
       origin: model.origin,

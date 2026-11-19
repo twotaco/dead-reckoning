@@ -595,6 +595,13 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
       request.params.providerId, request.body ?? {})),
   );
 
+  // The owner switches one physical capability On or Off; Off expires its waiting actions.
+  api.put<{ Params: WorldParams & { providerId: string; capability: string }; Body: Record<string, unknown> }>(
+    "/api/worlds/:environmentId/devices/:providerId/capabilities/:capability/switch",
+    (request, reply) => send(reply, () => users.setCapabilitySwitch(bearerToken(request), request.params.environmentId,
+      request.params.providerId, request.params.capability, request.body?.enabled)),
+  );
+
   // Safe Return Home: the owner reads and requests return settings; the board, not the cloud, applies them.
   api.get<{ Params: WorldParams & { providerId: string } }>(
     "/api/worlds/:environmentId/devices/:providerId/return-policy",
@@ -797,7 +804,7 @@ function registerControllerRoutes(api: FastifyInstance, options: CreateApiOption
 /**
  * What a paired Gateway talks to, beside the controller routes. A device route
  * names one device, and the service refuses it unless the device is assigned
- * to the Gateway that sent the request. Nothing here claims or runs an action.
+ * to the Gateway that sent the request. A Gateway claims and reports only that one device's actions.
  */
 function registerGatewayRoutes(api: FastifyInstance, options: CreateApiOptions): void {
   const { gateways, gatewayProgram } = options;
@@ -841,6 +848,14 @@ function registerGatewayRoutes(api: FastifyInstance, options: CreateApiOptions):
       }
       reply.code(result.disposition === "created" ? 201 : 200);
       return { status: "ok", observationId: result.observation.id, disposition: result.disposition };
+    }));
+  // A Gateway takes the next approved action for one assigned device, and says how it went.
+  api.post<DeviceParams>("/api/gateway/devices/:deviceId/actions/claim", (request, reply) =>
+    send(reply, async () => ({ action: await gateways.claim(bearerToken(request), request.params.deviceId) })));
+  api.post<{ Params: { deviceId: string; actionId: string } }>("/api/gateway/devices/:deviceId/actions/:actionId/result", (request, reply) =>
+    send(reply, async () => {
+      await gateways.finish(bearerToken(request), request.params.deviceId, request.params.actionId, request.body);
+      return { status: "ok" };
     }));
   api.register(async (stills) => {
     stills.addContentTypeParser("image/jpeg", { parseAs: "buffer", bodyLimit: MAX_STILL_BYTES },
