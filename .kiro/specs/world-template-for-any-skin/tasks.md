@@ -6,15 +6,15 @@ This plan restyles and reorganises the World_Page into a template that reads onl
 
 ## Tasks
 
-- [ ] 1. Skin styles and shared controls
-  - [ ] 1.1 Add `readableOn` and `--caution-text` to `skin.ts`, and apply the Default_Skin through `skinStyle` when a World has no Skin.
+- [x] 1. Skin styles and shared controls
+  - [x] 1.1 Add `readableOn` and `--caution-text` to `skin.ts`, and apply the Default_Skin through `skinStyle` when a World has no Skin.
     - _Requirements: 1.1, 6.2_
-  - [ ] 1.2 Add `src/world-template.css`
+  - [x] 1.2 Add `src/world-template.css`
     - Derived properties, spacing scale, Backdrop scrim and glass Surfaces, header, tabs, focus rings, all from Design, Styles and the boards. No World-specific selector or literal.
     - _Requirements: 1.1, 1.2, 1.3, 1.4, 1.5, 2.1, 2.2, 2.3, 2.4, 6.8_
-  - [ ] 1.3 Add `src/ui/`: `Button`, `Field`, `Switch`, `Status`, `Dialog`, `ConfirmDialog`, `Message`, `SaveBar`, `Avatar`.
+  - [x] 1.3 Add `src/ui/`: `Button`, `Field`, `Switch`, `Status`, `Dialog`, `ConfirmDialog`, `Message`, `SaveBar`, `Avatar`.
     - _Requirements: 6.1, 6.3, 6.4, 6.5, 6.6, 6.7, 9.1, 9.3, 9.4_
-  - [ ] 1.4 Test: Properties 1, 2 and 3; `Dialog` focus and Escape behaviour.
+  - [x] 1.4 Test: Properties 1, 2 and 3; `Dialog` focus and Escape behaviour.
     - _Requirements: 1.1, 1.2, 6.2, 6.6, 9.3, 9.4_
 
 - [ ] 2. The pages

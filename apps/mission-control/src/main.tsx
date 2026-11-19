@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { Platform } from "./Platform.js";
 import "./styles.css";
 import "./platform-look.css";
+import "./world-template.css";
 
 const rootElement = document.getElementById("root");
 

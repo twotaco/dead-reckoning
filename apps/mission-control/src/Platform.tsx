@@ -361,7 +361,7 @@ export function Skinned({ theme, children }: Readonly<{ theme: WorldTheme | null
   useSkinFonts(theme);
   const backdrop = useBackdrop(theme);
   return (
-    <div className={theme ? `world-skin${backdrop === null ? "" : " has-backdrop"}` : undefined} style={skinStyle(theme, backdrop)}>
+    <div className={`world-skin${backdrop === null ? "" : " has-backdrop"}`} style={skinStyle(theme, backdrop)}>
       <main className="platform">{children}</main>
     </div>
   );
