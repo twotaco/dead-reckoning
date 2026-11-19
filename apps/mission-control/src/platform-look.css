@@ -1,0 +1,176 @@
+/*
+ * The Animates look: the platform's own colours and fonts on pages that do
+ * not wear a World's skin. Kiroween mode (data-kiroween="on" on <html>,
+ * set before the app starts) redefines the same tokens for Halloween night.
+ * A World's skin never reads these.
+ */
+:root {
+  --pl-bg: #FFFFFF;
+  --pl-card: #F7F4EF;
+  --pl-text: #17152B;
+  --pl-soft: #55526E;
+  --pl-rule: #E6E1D8;
+  --pl-band: #17152B;
+  --pl-band-card: #23203F;
+  --pl-band-soft: #C9C5E4;
+  --pl-accent: #F2A541;
+  --pl-on-accent: #231400;
+  --pl-number: #B5650A;
+  --pl-primary: #17152B;
+  --pl-on-primary: #FFFFFF;
+  --pl-primary-glow: rgba(23, 21, 43, 0.6);
+  --pl-bubble: #FFFFFF;
+  --pl-shadow: rgba(40, 30, 10, 0.35);
+  --pl-hero-text: #17152B;
+  --pl-hero-soft: #3D3A55;
+  --pl-hero-fade: rgba(255, 249, 240, 0.92);
+  --pl-hero-fade-mid: rgba(255, 249, 240, 0.78);
+  --pl-hero-fade-end: rgba(255, 249, 240, 0);
+  --pl-glass: rgba(255, 255, 255, 0.7);
+  --pl-glass-border: rgba(23, 21, 43, 0.15);
+  --pl-toggle-bg: rgba(255, 255, 255, 0.7);
+  --pl-toggle-text: #17152B;
+  --pl-focus: #B5650A;
+  --pl-display: "Fraunces", Georgia, serif;
+  --pl-body: "Figtree", system-ui, sans-serif;
+}
+
+:root[data-kiroween="on"] {
+  --pl-bg: #0E1022;
+  --pl-card: #171A33;
+  --pl-text: #F3F0FF;
+  --pl-soft: #B9B5D6;
+  --pl-rule: #262A4A;
+  --pl-band: #07081A;
+  --pl-band-card: #1A1C38;
+  --pl-band-soft: #C9C5E4;
+  --pl-accent: #FF9A3C;
+  --pl-on-accent: #231000;
+  --pl-number: #FF9A3C;
+  --pl-primary: #FF9A3C;
+  --pl-on-primary: #231000;
+  --pl-primary-glow: rgba(255, 154, 60, 0.55);
+  --pl-bubble: #22264A;
+  --pl-shadow: rgba(0, 0, 0, 0.7);
+  --pl-hero-text: #FFFFFF;
+  --pl-hero-soft: #D6D2F0;
+  --pl-hero-fade: rgba(10, 11, 28, 0.9);
+  --pl-hero-fade-mid: rgba(10, 11, 28, 0.7);
+  --pl-hero-fade-end: rgba(10, 11, 28, 0);
+  --pl-glass: rgba(14, 16, 34, 0.55);
+  --pl-glass-border: rgba(255, 255, 255, 0.25);
+  --pl-toggle-bg: #FF9A3C;
+  --pl-toggle-text: #231000;
+  --pl-focus: #FF9A3C;
+}
+
+.platform-look {
+  background: var(--pl-bg);
+  color: var(--pl-text);
+  font-family: var(--pl-body);
+  font-size: 1.125rem;
+  line-height: 1.6;
+  transition: background 0.9s, color 0.9s;
+}
+
+.pl-display {
+  font-family: var(--pl-display);
+  font-variation-settings: "SOFT" 100;
+  font-optical-sizing: auto;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+/* The platform's top bar, on every page that does not wear a World's skin. */
+.platform-nav.pl-nav {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  padding: 1rem max(2rem, calc((100% - 80rem) / 2 + 2rem));
+  color: var(--pl-text);
+  background: color-mix(in srgb, var(--pl-bg) 88%, transparent);
+  border-bottom: 1px solid var(--pl-rule);
+  backdrop-filter: blur(10px);
+  font-family: var(--pl-body);
+  transition: background 0.9s, color 0.9s;
+}
+/* On the homepage the bar sits over the hero picture. */
+.platform-nav.pl-nav.pl-nav-over {
+  position: absolute;
+  inset: 0 0 auto 0;
+  color: var(--pl-hero-text);
+  background: transparent;
+  border-bottom-color: transparent;
+  backdrop-filter: none;
+}
+.pl-nav .brand {
+  font-family: var(--pl-display);
+  font-variation-settings: "SOFT" 100;
+  font-weight: 700;
+  font-size: 1.875rem;
+  letter-spacing: -0.02em;
+  color: inherit;
+}
+.pl-nav .brand span { display: none; }
+.pl-nav .nav-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.pl-nav .nav-links a,
+.pl-nav .nav-links .nav-button {
+  padding: 0.625rem 0.875rem;
+  color: inherit;
+  border: 0;
+  border-radius: 999px;
+  text-decoration: none;
+}
+.pl-nav .nav-links a:hover,
+.pl-nav .nav-links .nav-button:hover { background: var(--pl-glass); }
+.pl-nav .nav-links a[aria-current="page"] { background: var(--pl-glass); box-shadow: inset 0 0 0 1px var(--pl-glass-border); }
+
+.kiroween-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  margin-left: 0.25rem;
+  padding: 0 1.125rem 0 0.75rem;
+  color: var(--pl-toggle-text);
+  background: var(--pl-toggle-bg);
+  border: 1px solid var(--pl-glass-border);
+  border-radius: 999px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 6px 20px -8px rgba(0, 0, 0, 0.35);
+}
+.kiroween-switch svg { flex: none; }
+
+.platform-look a:focus-visible,
+.platform-look button:focus-visible,
+.pl-nav a:focus-visible,
+.pl-nav button:focus-visible {
+  outline: 3px solid var(--pl-focus);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .platform-look, .platform-nav.pl-nav { transition: none; }
+}
+
+@media (max-width: 700px) {
+  .platform-nav.pl-nav { padding: 0.75rem 1rem; }
+  .pl-nav .nav-links { gap: 0; }
+}

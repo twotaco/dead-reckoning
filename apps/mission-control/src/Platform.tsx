@@ -1,6 +1,7 @@
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 
 import { PublicEpisodes, type PublicEpisode } from "./Episodes.js";
+import { useKiroween } from "./kiroween.js";
 import { MyWorlds, ProposeModel, SignIn, WorldPage } from "./MakerPages.js";
 import { signOut, useSession, type SessionState } from "./session.js";
 import { skinStyle, useBackdrop, useSkinFonts, useStill, type WorldTheme } from "./skin.js";
@@ -314,9 +315,12 @@ export function Platform({
     window.scrollTo(0, 0);
   };
 
+  // A World's page wears its own skin; the Animates look and the Kiroween switch are for every other page.
+  const onWorldPage = worldAddress(route) !== null;
+  const navClass = onWorldPage ? "platform-nav" : `platform-nav pl-nav${route === "/" ? " pl-nav-over" : ""}`;
   return (
     <>
-      <nav className="platform-nav" aria-label="Animates">
+      <nav className={navClass} aria-label="Animates">
         <a className="brand" href="/" onClick={navigate("/")}>animates<span>.world</span></a>
         <div className="nav-links">
           <NavLink route={route} to="/world" onClick={navigate}>Dead Reckoning</NavLink>
@@ -326,6 +330,7 @@ export function Platform({
           {session.kind === "signed_in" && (
             <button type="button" className="link-button nav-button" onClick={() => { void signOut(); }}>Sign out</button>
           )}
+          {!onWorldPage && <KiroweenSwitch />}
         </div>
       </nav>
       {worldAddress(route) !== null ? (
@@ -361,6 +366,22 @@ export function Skinned({ theme, children }: Readonly<{ theme: WorldTheme | null
 }
 
 type Navigate = (to: Route) => (event: MouseEvent<HTMLAnchorElement>) => void;
+
+/** Turns the lights out: the Animates look's Halloween night, remembered in this browser. */
+export function KiroweenSwitch() {
+  const [on, toggle] = useKiroween();
+  return (
+    <button type="button" className="kiroween-switch" aria-pressed={on} onClick={toggle}>
+      <svg width="22" height="22" viewBox="0 0 26 26" aria-hidden="true">
+        <path d="M4 23 Q4 4 13 3 Q22 4 22 23 L19 20.5 L16 23 L13 20.5 L10 23 L7 20.5 Z" fill="currentColor" opacity=".18"
+          stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+        <ellipse cx="10" cy="11" rx="1.7" ry="2.4" fill="currentColor" />
+        <ellipse cx="16" cy="11" rx="1.7" ry="2.4" fill="currentColor" />
+      </svg>
+      {on ? "Lights on" : "Kiroween"}
+    </button>
+  );
+}
 
 function NavLink({ route, to, onClick, children }: Readonly<{ route: Route; to: Route; onClick: Navigate; children: ReactNode }>) {
   return (

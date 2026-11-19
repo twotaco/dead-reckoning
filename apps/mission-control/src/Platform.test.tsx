@@ -517,3 +517,20 @@ describe("the owner sets the life: Talkativeness and the Spend_Alarm", () => {
     expect(warningForAddress(kept, "world-b")).toBeUndefined();
   });
 });
+
+describe("the Kiroween switch", () => {
+  it("is in the Animates bar on pages without a World's skin, on by default, and over the hero on the homepage", () => {
+    const home = renderToStaticMarkup(<Platform initialRoute="/" initialWorld={world} />);
+    expect(home).toMatch(/<nav class="platform-nav pl-nav pl-nav-over"/u);
+    expect(home).toMatch(/<button type="button" class="kiroween-switch" aria-pressed="true">[\s\S]*?Lights on<\/button>/u);
+    const signIn = renderToStaticMarkup(<Platform initialRoute="/sign-in" initialWorld={world} initialSession={{ kind: "signed_out" }} />);
+    expect(signIn).toMatch(/<nav class="platform-nav pl-nav"/u);
+    expect(signIn).toContain('class="kiroween-switch"');
+  });
+
+  it("never appears on a World's page, which wears its own skin", () => {
+    const html = renderPage("channel");
+    expect(html).toMatch(/<nav class="platform-nav"/u);
+    expect(html).not.toContain("kiroween-switch");
+  });
+});
