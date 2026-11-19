@@ -90,9 +90,9 @@ Before task 1, confirm the migration number: the next free number on `origin/mai
     - _Requirements: 1.9, 2.7, 4.6, 4.7, 7.7, 9.2_
   - [x] 4.5 Run the checks. Name the tests that prove 4.4.
 
-- [ ] 5. Close the story's records
-  - [ ] 5.1 Tick tasks 1 to 4 here, set the story's line in `docs/epics/devices-and-bodies.md` to in progress while tasks 6 and 7 are open, and write in the PR the list of every table, column, function, file, setting, endpoint and command added or relied on, existing or new.
-  - [ ] 5.2 Run the checks once more on the merged result, with `npm run build` before `npm test`, and report the full test count with the database tests included.
+- [x] 5. Close the story's records
+  - [x] 5.1 Tick tasks 1 to 4 here, set the story's line in `docs/epics/devices-and-bodies.md` to in progress while tasks 6 and 7 are open, and write in the PR the list of every table, column, function, file, setting, endpoint and command added or relied on, existing or new.
+  - [x] 5.2 Run the checks once more on the merged result, with `npm run build` before `npm test`, and report the full test count with the database tests included.
 
 - [ ] 6. The owner migrates and deploys (needs the owner)
   - Apply the migration to the real database, and deploy the build.
