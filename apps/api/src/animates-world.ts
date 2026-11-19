@@ -62,6 +62,8 @@ export type WorldView = Readonly<{
         enabled: boolean;
         /** The device's own time of its latest Reading, or null if it has none. */
         readingAt: string | null;
+        /** True when the device gave no time of its own: readingAt is when it was read, and is never called old. */
+        readingTimeUnknown: boolean;
         /** From the registry: a Control marked sensitive starts Off, and an event is a moment, not a state. */
         sensitive: boolean;
         reports: "state" | "event";
@@ -422,6 +424,7 @@ export function projectWorld(
             : "Not connected to Animates yet.",
           enabled: capability.ownerEnabled,
           readingAt: capability.readingAt,
+          readingTimeUnknown: capability.readingTimeUnknown,
           sensitive: definitionOf.get(capability.name)?.sensitive === true,
           reports: definitionOf.get(capability.name)?.reports === "event" ? "event" as const : "state" as const,
         })),

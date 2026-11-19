@@ -11,6 +11,7 @@ import {
   chooseSpeaker,
   MOMENT_CAP,
   evaluateTrigger,
+  readingAge,
   scaleUrge,
   mergeDecision,
   type CheckedDecision,
@@ -464,7 +465,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         const routing = await repositories.channel.routing(job.environmentId, observation.providerId);
         if (routing === null) return;
         const decision = evaluateTrigger(observation, routing.capabilities as unknown as CapabilityDeclaration[],
-          routing.triggerSettings as TriggerSettings);
+          routing.triggerSettings as TriggerSettings, now());
         // A Look_Again always wakes its own Mate, whatever the owner's trigger settings say: its loop depends on it.
         const lookAgain = observation.observationType === LOOK_AGAIN;
         if (lookAgain) await settleLookAgain(repositories, job.environmentId, observation);
@@ -585,7 +586,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           const held = await runner.run(as("character_write"), (repositories) => repositories.channel.worldFacts(job.environmentId));
           const established = await metered(as, job.environmentId, null, () => model.establish({
             world, scenario, lines,
-            exchange: { ...citedReadings, readings: readings.map((reading) => ({ id: reading.id, at: clock(reading.at), summary: observationSummary(reading) })) },
+            exchange: { ...citedReadings, readings: readings.map((reading) => ({ id: reading.id, at: clock(reading.at), summary: observationSummary(reading, now()) })) },
             facts: held.map((fact) => ({ id: fact.id, statement: fact.statement })),
           }));
           const add = established.add.flatMap((fact) => {
@@ -662,7 +663,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             ...exchange,
             members,
             readings: readings.map((reading, index) => ({
-              id: reading.id, at: clock(reading.at), summary: observationSummary(reading), own: exchange.observations[index]!.own,
+              id: reading.id, at: clock(reading.at), summary: observationSummary(reading, now()), own: exchange.observations[index]!.own,
             })),
           },
           held,
@@ -712,7 +713,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         recent: scene.told,
         actsOnItsOwn: scene.actsOnItsOwn,
         readings: scene.readings.map((reading) => ({
-          id: reading.id, source: reading.providerAlias, summary: observationSummary(reading), at: scene.clock(reading.at),
+          id: reading.id, source: reading.providerAlias, summary: observationSummary(reading, now()), at: scene.clock(reading.at),
         })),
       }));
       const asked = scene.crew.find((member) => member.id === choice.mateId);
@@ -798,6 +799,7 @@ async function loadScene(repositories: TenantRepositories, environmentId: string
   const clock = worldClock(direction?.timeZone ?? "UTC");
   return {
     world: { name: direction?.name ?? "", description: direction?.description ?? "", now: clock(new Date(now).toISOString()) },
+    now,
     clock,
     scenario: direction?.scenario ?? "",
     situation: summary?.summary ?? "",
@@ -852,7 +854,7 @@ function mateSide(scene: Scene, mate: ChannelMate, recalled: RecallSet, movement
     ...(typeof profile.voice === "string" && profile.voice.trim() ? { voice: profile.voice.trim() } : {}),
     ...(typeof profile.lens === "string" && profile.lens.trim() ? { lens: profile.lens.trim() } : {}),
     ...(strings(profile.sampleLines).length > 0 ? { sampleLines: strings(profile.sampleLines) } : {}),
-    latestReports: (mate.body?.latest ?? []).map((report) => ({ at: scene.clock(report.at), summary: observationSummary(report) })),
+    latestReports: (mate.body?.latest ?? []).map((report) => ({ at: scene.clock(report.at), summary: observationSummary(report, scene.now) })),
     ...(movement === undefined ? {} : { movement }),
   };
 }
@@ -882,7 +884,7 @@ function speakInput(
     ...(more.unreported === undefined || more.unreported.length === 0 ? {} : { unreported: more.unreported }),
     ...(sensed === null ? {} : {
       sensed: {
-        id: sensed.id, source: sensed.providerAlias, at: scene.clock(sensed.at), summary: observationSummary(sensed),
+        id: sensed.id, source: sensed.providerAlias, at: scene.clock(sensed.at), summary: observationSummary(sensed, scene.now),
         ...(image === null ? {} : { image }),
       },
     }),
@@ -890,9 +892,9 @@ function speakInput(
 }
 
 /** The readings only this Mate's own Body reported since the member's previous line that the member has not been told. */
-function ownReadings(scene: Readonly<{ own: ReadonlyMap<string, readonly ChannelObservation[]>; clock: (iso: string) => string }>, mate: ChannelMate): OwnReading[] {
+function ownReadings(scene: Readonly<{ own: ReadonlyMap<string, readonly ChannelObservation[]>; clock: (iso: string) => string; now: number }>, mate: ChannelMate): OwnReading[] {
   return (scene.own.get(mate.id) ?? []).map((reading) => ({
-    id: reading.id, source: reading.providerAlias, at: scene.clock(reading.at), summary: observationSummary(reading),
+    id: reading.id, source: reading.providerAlias, at: scene.clock(reading.at), summary: observationSummary(reading, scene.now),
   }));
 }
 
@@ -912,7 +914,10 @@ function thoughtInput(
     crew: scene.crew.filter((member) => member.id !== mate.id).map((member) => crewMember(member, scene.actions)),
     recent: scene.told.filter((line) => line.kind !== "director"),
     perception: {
-      id: perception.id, kind: perception.kind, at: scene.clock(perception.at), source: perception.source, summary: perception.summary,
+      id: perception.id, kind: perception.kind, at: scene.clock(perception.at), source: perception.source,
+      // A reading's age is worked out now, when the Mate reads it, not when it was delivered.
+      summary: perception.from === "reading" && scene.observation?.id === perception.id
+        ? observationSummary(scene.observation, scene.now) : perception.summary,
       ...(image === null ? {} : { image }),
     },
     lastSaid: more.lastSaid,
@@ -958,7 +963,14 @@ function isFacing(value: unknown): value is NonNullable<CrewMember["senses"][num
   return typeof value === "string" && ["forward", "rear", "left", "right", "up", "down"].includes(value);
 }
 
-function observationSummary(observation: ChannelObservation): string {
+/** What a reading says; with `now`, a Tuya reading also says how long ago its device reported it, and when that is old. */
+function observationSummary(observation: ChannelObservation, now?: number): string {
+  const said = readingSays(observation);
+  const age = now === undefined ? null : readingAge(observation, now);
+  return age === null ? said : `${said} (${age.old ? "old reading, " : ""}reported ${age.text})`;
+}
+
+function readingSays(observation: ChannelObservation): string {
   const fact = typeof observation.fact === "object" && observation.fact !== null ? observation.fact as Record<string, unknown> : {};
   if (typeof fact.summary === "string" && fact.summary.trim()) return fact.summary.trim();
   const value = fact.value === undefined ? "" : ` ${String(fact.value)}${typeof fact.unit === "string" ? fact.unit : ""}`;

@@ -74,6 +74,10 @@ export type ChannelObservation = Readonly<{
   observationType: string;
   fact: unknown;
   at: string;
+  /** When the device itself reported it, if it said (a Tuya reading's own time). */
+  sourceTime?: string;
+  /** A moment the device recorded (an unlock, a doorbell), not a state. */
+  event?: true;
   mediaIds: readonly string[];
 }>;
 
@@ -425,7 +429,14 @@ export class PgChannelRepository implements ChannelRepository {
   async readingsBetween(environmentId: string, providerId: string, after: string | null, upTo: string, limit = 10): Promise<readonly ChannelObservation[]> {
     this.#assertScope(environmentId);
     const result = await this.client.query<Row>(`
-      SELECT o.id, o.provider_id, p.display_alias, o.observation_type, o.fact, o.received_at, o.media_ids
+      SELECT o.id, o.provider_id, p.display_alias, o.observation_type, o.fact, o.received_at, o.source_time, o.media_ids,
+        CASE WHEN o.fact ? 'deviceTime' THEN EXISTS (
+          SELECT 1 FROM app.installed_device AS d
+          JOIN catalog.device_model AS m
+            ON m.id = d.device_model_id
+            OR m.id IN (SELECT part.device_model_id FROM app.installed_device_part AS part WHERE part.provider_id = d.provider_id)
+          CROSS JOIN LATERAL jsonb_array_elements(m.capability_definitions) AS item
+          WHERE d.provider_id = o.provider_id AND item->>'name' = o.observation_type AND item->>'reports' = 'event') ELSE false END AS is_event
       FROM app.observation AS o
       JOIN app.provider AS p ON p.id = o.provider_id AND p.organization_id = o.organization_id AND p.environment_id = o.environment_id
       WHERE o.organization_id = $1 AND o.environment_id = $2 AND o.provider_id = $3
@@ -470,7 +481,14 @@ export class PgChannelRepository implements ChannelRepository {
   async observation(environmentId: string, observationId: string): Promise<ChannelObservation | null> {
     this.#assertScope(environmentId);
     const result = await this.client.query<Row>(`
-      SELECT o.id, o.provider_id, p.display_alias, o.observation_type, o.fact, o.received_at, o.media_ids
+      SELECT o.id, o.provider_id, p.display_alias, o.observation_type, o.fact, o.received_at, o.source_time, o.media_ids,
+        CASE WHEN o.fact ? 'deviceTime' THEN EXISTS (
+          SELECT 1 FROM app.installed_device AS d
+          JOIN catalog.device_model AS m
+            ON m.id = d.device_model_id
+            OR m.id IN (SELECT part.device_model_id FROM app.installed_device_part AS part WHERE part.provider_id = d.provider_id)
+          CROSS JOIN LATERAL jsonb_array_elements(m.capability_definitions) AS item
+          WHERE d.provider_id = o.provider_id AND item->>'name' = o.observation_type AND item->>'reports' = 'event') ELSE false END AS is_event
       FROM app.observation AS o
       JOIN app.provider AS p ON p.id = o.provider_id AND p.organization_id = o.organization_id AND p.environment_id = o.environment_id
       WHERE o.organization_id = $1 AND o.environment_id = $2 AND o.id = $3
@@ -524,7 +542,14 @@ export class PgChannelRepository implements ChannelRepository {
     this.#assertScope(environmentId);
     const result = await this.client.query<Row>(`
       SELECT DISTINCT ON (o.provider_id)
-        o.id, o.provider_id, p.display_alias, o.observation_type, o.fact, o.received_at, o.media_ids
+        o.id, o.provider_id, p.display_alias, o.observation_type, o.fact, o.received_at, o.source_time, o.media_ids,
+        CASE WHEN o.fact ? 'deviceTime' THEN EXISTS (
+          SELECT 1 FROM app.installed_device AS d
+          JOIN catalog.device_model AS m
+            ON m.id = d.device_model_id
+            OR m.id IN (SELECT part.device_model_id FROM app.installed_device_part AS part WHERE part.provider_id = d.provider_id)
+          CROSS JOIN LATERAL jsonb_array_elements(m.capability_definitions) AS item
+          WHERE d.provider_id = o.provider_id AND item->>'name' = o.observation_type AND item->>'reports' = 'event') ELSE false END AS is_event
       FROM app.observation AS o
       JOIN app.provider AS p ON p.id = o.provider_id AND p.organization_id = o.organization_id AND p.environment_id = o.environment_id
       WHERE o.organization_id = $1 AND o.environment_id = $2 AND p.removed_at IS NULL AND p.paused_at IS NULL
@@ -548,7 +573,14 @@ export class PgChannelRepository implements ChannelRepository {
 
   async #latest(environmentId: string, providerId: string): Promise<ChannelObservation[]> {
     const result = await this.client.query<Row>(`
-      SELECT o.id, o.provider_id, p.display_alias, o.observation_type, o.fact, o.received_at, o.media_ids
+      SELECT o.id, o.provider_id, p.display_alias, o.observation_type, o.fact, o.received_at, o.source_time, o.media_ids,
+        CASE WHEN o.fact ? 'deviceTime' THEN EXISTS (
+          SELECT 1 FROM app.installed_device AS d
+          JOIN catalog.device_model AS m
+            ON m.id = d.device_model_id
+            OR m.id IN (SELECT part.device_model_id FROM app.installed_device_part AS part WHERE part.provider_id = d.provider_id)
+          CROSS JOIN LATERAL jsonb_array_elements(m.capability_definitions) AS item
+          WHERE d.provider_id = o.provider_id AND item->>'name' = o.observation_type AND item->>'reports' = 'event') ELSE false END AS is_event
       FROM app.observation AS o
       JOIN app.provider AS p ON p.id = o.provider_id AND p.organization_id = o.organization_id AND p.environment_id = o.environment_id
       WHERE o.organization_id = $1 AND o.environment_id = $2 AND o.provider_id = $3
@@ -648,6 +680,8 @@ function toObservation(row: Row): ChannelObservation {
     observationType: String(row.observation_type),
     fact: row.fact,
     at: isoTime(row.received_at),
+    ...(row.source_time === null || row.source_time === undefined ? {} : { sourceTime: isoTime(row.source_time) }),
+    ...(row.is_event === true ? { event: true } : {}),
     mediaIds: Array.isArray(row.media_ids) ? row.media_ids.filter((id): id is string => typeof id === "string") : [],
   };
 }

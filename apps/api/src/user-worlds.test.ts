@@ -388,6 +388,21 @@ describe("signed-in makers", () => {
     await api.close();
   });
 
+  it("passes a Tuya Control's command, its sensitive mark and an Event's mark to the registry check", async () => {
+    const { api, directory } = setupHarness();
+    const capabilities = [
+      { name: "tuya.action.unlock", kind: "physical_action", summary: "Unlock.", command: { code: "lock_motor_state", value: false }, sensitive: true },
+      { name: "tuya.event.doorbell", kind: "read", summary: "Doorbell.", reports: "event" },
+    ];
+    const proposed = await api.inject({
+      method: "POST", url: "/api/registry/proposals", headers: auth,
+      payload: { manufacturer: "Acme", model: "Lock", connectionType: "local_bridge", capabilities },
+    });
+    expect(proposed.statusCode).toBe(201);
+    expect(directory.proposeModel).toHaveBeenCalledWith("auth-user-1", expect.objectContaining({ capabilities }));
+    await api.close();
+  });
+
   it("lets members watch episodes and only owners or operators review or make them", async () => {
     const { api, contexts, episodeRepository, media, launcher } = setupHarness();
     const listed = await api.inject({ method: "GET", url: `/api/worlds/${OWNED}/episodes`, headers: auth });
