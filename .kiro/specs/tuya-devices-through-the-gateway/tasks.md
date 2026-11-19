@@ -79,16 +79,16 @@ Before task 1, confirm the migration number: the next free number on `origin/mai
     - _Requirements: 1.3 to 1.8, 3.1 to 3.4, 4.2 to 4.5, 4.9, 6.3 to 6.8_
   - [x] 3.5 Run the checks, including `npm run test:gateway`. Name the tests that prove 3.4.
 
-- [ ] 4. What the owner and the Mates see
-  - [ ] 4.1 In `packages/application/src/channel.ts`, write each reading's age into the lines a Mate is given, mark an old Tuya reading as old, and make `evaluateTrigger` ignore a reading marked old.
+- [x] 4. What the owner and the Mates see
+  - [x] 4.1 In `packages/application/src/channel.ts`, write each reading's age into the lines a Mate is given, mark an old Tuya reading as old, and make `evaluateTrigger` ignore a reading marked old.
     - _Requirements: 4.6, 4.7_
-  - [ ] 4.2 In Mission Control: the Tuya steps on the card, the lock card's note that remote unlock works only while someone is at the lock, Reading_Age and "old", the Control_Switch row, and Try it for a Tuya Control from the capability's own summary.
+  - [x] 4.2 In Mission Control: the Tuya steps on the card, the lock card's note that remote unlock works only while someone is at the lock, Reading_Age and "old", the Control_Switch row, and Try it for a Tuya Control from the capability's own summary.
     - _Requirements: 1.9, 4.6, 4.7, 7.7_
-  - [ ] 4.3 In the "Add a device model" form: choose `tuya-cloud`, map pattern features, and write and mark a Control. The existing proposal path is the only way in.
+  - [x] 4.3 In the "Add a device model" form: choose `tuya-cloud`, map pattern features, and write and mark a Control. The existing proposal path is the only way in.
     - _Requirements: 2.6, 2.8, 2.9_
-  - [ ] 4.4 Tests: age wording and an old reading not waking anyone; the Tuya steps; the lock note; the Control_Switch row; the form's pattern features and Control; a Gateway that does not speak `tuya-cloud` showing the update command; every existing Mission Control and application test passing unchanged.
+  - [x] 4.4 Tests: age wording and an old reading not waking anyone; the Tuya steps; the lock note; the Control_Switch row; the form's pattern features and Control; a Gateway that does not speak `tuya-cloud` showing the update command; every existing Mission Control and application test passing unchanged.
     - _Requirements: 1.9, 2.7, 4.6, 4.7, 7.7, 9.2_
-  - [ ] 4.5 Run the checks. Name the tests that prove 4.4.
+  - [x] 4.5 Run the checks. Name the tests that prove 4.4.
 
 - [ ] 5. Close the story's records
   - [ ] 5.1 Tick tasks 1 to 4 here, set the story's line in `docs/epics/devices-and-bodies.md` to in progress while tasks 6 and 7 are open, and write in the PR the list of every table, column, function, file, setting, endpoint and command added or relied on, existing or new.

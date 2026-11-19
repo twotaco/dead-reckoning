@@ -45,10 +45,15 @@ export type TriggerDecision = Readonly<{ fires: boolean; capability: string | nu
  * fire, and they are on unless the owner turned them off.
  */
 export function evaluateTrigger(
-  observation: Readonly<{ observationType: string; fact: unknown }>,
+  observation: Readonly<{ observationType: string; fact: unknown }> & ReadingTime,
   capabilities: readonly CapabilityDeclaration[],
   settings: TriggerSettings = {},
+  now?: number,
 ): TriggerDecision {
+  // An old Tuya reading is not news: it wakes no one as if it were new.
+  if (now !== undefined && readingAge(observation, now)?.old === true) {
+    return { fires: false, capability: null, reason: "An old reading." };
+  }
   const fact = isRecord(observation.fact) ? observation.fact : {};
   const name = typeof fact.capability === "string" ? fact.capability : observation.observationType;
   const declaration = capabilities.find((capability) => capability.name === name);
@@ -66,6 +71,32 @@ export function evaluateTrigger(
   if (below !== undefined && value < below) return { fires: true, capability: name, reason: `${value} is below ${below}.` };
   if (above !== undefined && value > above) return { fires: true, capability: name, reason: `${value} is above ${above}.` };
   return { fires: false, capability: name, reason: "Within its normal range." };
+}
+
+/**
+ * The most a State reading from a Tuya device may age before it is called old. This is the protocol's default
+ * (`oldAfterMinutes`); shortcut: the per-device Gateway setting is not carried here, upgrade when the World carries it.
+ */
+export const OLD_READING_MINUTES = 180;
+
+/** What the age of a reading needs: when it reached us, when the device said it reported it, and whether it is an Event. */
+export type ReadingTime = Readonly<{ fact: unknown; at?: string; sourceTime?: string; event?: boolean }>;
+
+/**
+ * How long ago a Tuya device reported a reading, in plain words, and whether that makes it old. Only a reading from a
+ * Tuya device (it carries `deviceTime`) has an age; a State is old past the limit, an Event never is, and a reading whose
+ * own time the device did not give is aged from when it was read and is never called old.
+ */
+export function readingAge(reading: ReadingTime, now: number, limitMinutes = OLD_READING_MINUTES): Readonly<{ text: string; old: boolean }> | null {
+  const fact = isRecord(reading.fact) ? reading.fact : {};
+  if (fact.deviceTime !== "reported" && fact.deviceTime !== "unknown") return null;
+  const when = Date.parse(fact.deviceTime === "reported" ? reading.sourceTime ?? reading.at ?? "" : reading.at ?? "");
+  if (Number.isNaN(when)) return null;
+  const minutes = Math.max(0, Math.floor((now - when) / 60_000));
+  const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"} ago`;
+  const text = minutes < 1 ? "just now" : minutes < 60 ? count(minutes, "minute")
+    : minutes < 2880 ? count(Math.floor(minutes / 60), "hour") : count(Math.floor(minutes / 1440), "day");
+  return { text, old: reading.event !== true && fact.deviceTime === "reported" && minutes > limitMinutes };
 }
 
 /** Mates named in a message, matched as whole words regardless of case. */
