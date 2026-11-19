@@ -37,7 +37,7 @@ type WorkspaceConfig = {
   }[];
 };
 
-type CapabilityDefinition = { name: string; kind: "read" | "physical_action"; summary?: string };
+type CapabilityDefinition = { name: string; kind: "read" | "physical_action"; summary?: string; sensitive?: boolean };
 type ManifestFinding = {
   capability: string;
   status: string;
@@ -156,8 +156,8 @@ try {
       await client.query(`
         INSERT INTO app.provider_capability (
           organization_id, environment_id, provider_id, name, kind, status,
-          behavior_checked, observed_result, limitations, evidence_time
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)
+          behavior_checked, observed_result, limitations, evidence_time, owner_enabled
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $12)
         ON CONFLICT (organization_id, environment_id, provider_id, name) DO UPDATE SET
           kind = EXCLUDED.kind, removed_at = NULL, updated_at = now(),
           -- The file's finding replaces what is known only if it was really tried, and never what the device itself showed (Try it, or its board's checks).
@@ -174,6 +174,8 @@ try {
         JSON.stringify(finding?.limitations ?? []),
         finding?.attempted ? finding.evidenceTime ?? null : null,
         finding?.attempted === true,
+        // A sensitive capability starts Off, as when the owner adds a device; an existing row keeps the owner's choice.
+        definition.sensitive !== true,
       ]);
     }
   }

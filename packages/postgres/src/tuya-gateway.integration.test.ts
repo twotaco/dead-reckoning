@@ -1,5 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Pool } from "pg";
@@ -425,6 +427,58 @@ describeDatabase("PostgreSQL: Tuya devices through the Gateway (the database)", 
     ];
     for (const original of originals) expect(down, original.split("\n")[0]).toContain(original);
   });
+
+  // A throwaway database of its own, so the shared test database is never touched. It is made once and kept
+  // (migrating is a no-op the next time); the Down section runs inside a transaction that is rolled back.
+  it("puts the old state back when its Down Migration runs", async () => {
+    const admin = new Pool({ connectionString: databaseUrl, max: 1 });
+    const name = "dr_tuya_down_check";
+    try {
+      const found = await admin.query("SELECT 1 FROM pg_database WHERE datname = $1", [name]);
+      if (found.rowCount === 0) await admin.query(`CREATE DATABASE ${name}`);
+    } finally {
+      await admin.end();
+    }
+    const url = new URL(databaseUrl!);
+    url.pathname = `/${name}`;
+    execFileSync("npx", ["node-pg-migrate", "up", "--migrations-dir", "migrations", "--database-url-var", "TUYA_DOWN_CHECK_URL"], {
+      cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, TUYA_DOWN_CHECK_URL: url.toString() }, stdio: "pipe",
+    });
+
+    const sql = readFileSync(MIGRATION, "utf8");
+    const down = sql.slice(sql.indexOf("-- Down Migration"));
+    const check = new Pool({ connectionString: url.toString(), max: 1 });
+    const client = await check.connect();
+    const state = async () => ({
+      protocol: (await client.query("SELECT 1 FROM catalog.connection_protocol WHERE slug = 'tuya-cloud'")).rowCount,
+      alarm: (await client.query("SELECT 1 FROM catalog.device_model WHERE slug = 'tuya-smoke-alarm'")).rowCount,
+      lock: (await client.query<{ names: string[] }>(
+        "SELECT array(SELECT d->>'name' FROM jsonb_array_elements(capability_definitions) d) AS names FROM catalog.device_model WHERE slug = 'tuya-door-lock'")).rows[0]?.names,
+      listColumns: (await client.query<{ result: string }>(
+        "SELECT pg_get_function_result('app.list_gateway_devices(bytea)'::regprocedure) AS result")).rows[0]?.result,
+    });
+    try {
+      const before = await state();
+      expect(before.protocol).toBe(1);
+      expect(before.alarm).toBe(1);
+      expect(before.lock).toContain(UNLOCK);
+
+      await client.query("BEGIN");
+      await client.query(down);
+      const after = await state();
+      await client.query("ROLLBACK");
+
+      expect(after.protocol).toBe(0);
+      expect(after.alarm).toBe(0);
+      expect(after.lock).toEqual(["tuya.reading.lock-state"]);
+      expect(after.listColumns).toBe("TABLE(provider_id uuid, device_name text, model_slug text, way jsonb, protocol jsonb)");
+      expect(await state()).toEqual(before);
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+      client.release();
+      await check.end();
+    }
+  }, 180_000);
 });
 
 async function cleanup(pool: Pool): Promise<void> {
