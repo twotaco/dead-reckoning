@@ -314,6 +314,20 @@ describe("the Channel's work", () => {
     })]);
   });
 
+  it("works out a Tuya reading's age when the Mate reads it, not when it was delivered", async () => {
+    const reported = { ...motion, fact: { capability: "onvif.event-observation", summary: "Motion on the east rail.", deviceTime: "reported" },
+      sourceTime: "2026-11-07T02:00:00.000Z" };
+    let clock = Date.parse("2026-11-07T02:30:00.000Z");
+    const { run, queued, model } = harness({ observations: [reported], now: () => clock });
+    await run("observation", { observationId: "obs-motion" });
+    const perception = (queued[0]!.payload as { perception: { summary: string } }).perception;
+    expect(perception.summary).not.toMatch(/ago/u);
+    // Hours later the Mate reads it: the age is the age now.
+    clock = Date.parse("2026-11-07T05:30:00.000Z");
+    await run("perceive", { perception: { id: "obs-motion", kind: "sensed", source: "Deck cam", summary: perception.summary, at: reported.at, from: "reading" }, receiverMateIds: ["deep-focus"], momentId: "moment-1", mateLines: 0 });
+    expect(model.think.mock.calls[0]![0].perception.summary).toBe("Motion on the east rail. (old reading, reported 3 hours ago)");
+  });
+
   it("posts a Shared Tool's trigger as a card that every Mate perceives", async () => {
     const { run, queued, posted } = harness();
     await run("observation", { observationId: "obs-damp" });

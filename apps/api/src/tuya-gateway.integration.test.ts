@@ -108,6 +108,19 @@ describeDatabase("the Gateway API for Tuya devices against PostgreSQL", () => {
     expect(latest).toMatchObject({ id: actionId, commandStatus: "sent", outcome: "inconclusive" });
   });
 
+  it("marks a Reading whose device time was not given, so the Device_Card never calls it old", async () => {
+    const at = new Date(Date.now() - 400 * 60_000);
+    await gateways.observe(token, added.sensor, {
+      key: "temp-unknown", observationType: "tuya.reading.humidity", at: at.toISOString(),
+      fact: { capability: "tuya.reading.humidity", summary: "60 %", value: 60, unit: "%", deviceTime: "unknown" },
+    });
+    const snapshot = await runner.run(owner("tenant_read"), (repositories) => repositories.world.loadWorkspace(seed.environment));
+    const world = projectWorld(snapshot!, (id) => id);
+    const humidity = world.smallWorld.devices.find((item) => item.id === added.sensor)!.capabilities
+      .find((item) => item.name === "tuya.reading.humidity")!;
+    expect(humidity).toMatchObject({ readingAt: at.toISOString(), readingTimeUnknown: true });
+  });
+
   it("carries the switch, each capability's definition and each Reading's time into the World view", async () => {
     const at = new Date(Date.now() - 90 * 60_000);
     await gateways.observe(token, added.sensor, {
@@ -120,7 +133,7 @@ describeDatabase("the Gateway API for Tuya devices against PostgreSQL", () => {
     const unlock = device(added.lock).capabilities.find((item) => item.name === UNLOCK)!;
     expect(unlock).toMatchObject({ enabled: true, sensitive: true, readingAt: null });
     const temperature = device(added.sensor).capabilities.find((item) => item.name === "tuya.reading.temperature")!;
-    expect(temperature.readingAt).toBe(at.toISOString());
+    expect(temperature).toMatchObject({ readingAt: at.toISOString(), readingTimeUnknown: false });
     expect(device(added.lock).capabilities.find((item) => item.name === "tuya.event.unlock-fingerprint")?.reports).toBe("event");
     const model = world.registry.find((item) => item.id === "tuya-smoke-alarm")!;
     expect(model.capabilities.find((item) => item.name === ALARM_TEST)).toMatchObject({ command: { code: "self_checking", value: true } });

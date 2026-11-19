@@ -474,7 +474,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           // Its own device sensed it: only that Mate perceives it, and it need not speak.
           const crew = await repositories.channel.crew(job.environmentId);
           await deliver(repositories, job.environmentId, {
-            id: observation.id, kind: "sensed", source: routing.providerAlias, summary: observationSummary(observation, now()), at: observation.at, from: "reading",
+            id: observation.id, kind: "sensed", source: routing.providerAlias, summary: observationSummary(observation), at: observation.at, from: "reading",
           }, receiversOf({ kind: "reading", mateId: routing.mateId }, crew.map((mate) => mate.id)));
           return;
         }
@@ -914,7 +914,10 @@ function thoughtInput(
     crew: scene.crew.filter((member) => member.id !== mate.id).map((member) => crewMember(member, scene.actions)),
     recent: scene.told.filter((line) => line.kind !== "director"),
     perception: {
-      id: perception.id, kind: perception.kind, at: scene.clock(perception.at), source: perception.source, summary: perception.summary,
+      id: perception.id, kind: perception.kind, at: scene.clock(perception.at), source: perception.source,
+      // A reading's age is worked out now, when the Mate reads it, not when it was delivered.
+      summary: perception.from === "reading" && scene.observation?.id === perception.id
+        ? observationSummary(scene.observation, scene.now) : perception.summary,
       ...(image === null ? {} : { image }),
     },
     lastSaid: more.lastSaid,

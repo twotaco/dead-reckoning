@@ -1380,7 +1380,7 @@ function DeviceCard({ worldId, device, mate, waiting, registry, gateways, change
         <ul className="device-abilities" aria-label={`What ${device.alias} can do`}>
           {device.capabilities.map((capability) => {
             const age = tuya && capability.kind === "sense" && capability.readingAt
-              ? readingAge(capability.readingAt, capability.reports === "event") : null;
+              ? readingAge(capability.readingAt, capability.reports === "event", new Date(), capability.readingTimeUnknown === true) : null;
             const on = capability.enabled !== false;
             return (
               <li key={capability.name}>

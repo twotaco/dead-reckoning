@@ -69,6 +69,13 @@ describe("a Tuya device's card", () => {
     expect(readingAge(ago(181), false, NOW).old).toBe(true);
   });
 
+  it("ages a Reading with no device time from when it was read and never calls it old, as the Mates are told", () => {
+    const html = setup([device("tuya-door-lock", [capability({ name: "a", summary: "Temperature", readingAt: ago(400), readingTimeUnknown: true })])]);
+    expect(html).toContain("Reported 6 hours ago");
+    expect(html).not.toContain("old reading");
+    expect(readingAge(ago(400), false, NOW, true)).toEqual({ text: "6 hours ago", old: false });
+  });
+
   it("shows a Control_Switch on each action, Off for a sensitive one, and offers Try it only while it is On", () => {
     const off = setup([device("tuya-door-lock", [capability({ name: "tuya.action.remote-unlock", kind: "action", summary: "Unlock the door.", enabled: false })])]);
     expect(off).toMatch(/aria-pressed="false"[^>]*>Off</u);

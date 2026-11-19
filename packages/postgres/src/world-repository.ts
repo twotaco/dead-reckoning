@@ -108,6 +108,8 @@ export type WorkspaceSnapshot = Readonly<{
     ownerEnabled: boolean;
     /** The device's own time of its latest Reading of this capability, or null if it has none. */
     readingAt: string | null;
+    /** True when the device gave no time of its own, so readingAt is when the Gateway asked. */
+    readingTimeUnknown: boolean;
   }>[];
   registry: readonly RegistryDeviceModel[];
   /** The protocols a Gateway can speak, from the registry. */
@@ -185,12 +187,17 @@ export class PgWorldRepository implements WorldRepository {
       `, scope);
     const capabilities = await this.client.query<Row>(`
         SELECT c.provider_id, c.name, c.kind, c.status, c.observed_result, c.owner_enabled,
-               (SELECT max(coalesce(o.source_time, o.received_at)) FROM app.observation AS o
-                 WHERE o.organization_id = c.organization_id AND o.environment_id = c.environment_id
-                   AND o.provider_id = c.provider_id AND o.observation_type = c.name) AS reading_at
+               latest.reading_at, latest.time_unknown AS reading_time_unknown
         FROM app.provider_capability AS c
         JOIN app.provider AS p
           ON p.id = c.provider_id AND p.organization_id = c.organization_id AND p.environment_id = c.environment_id
+        LEFT JOIN LATERAL (
+          SELECT coalesce(o.source_time, o.received_at) AS reading_at, o.fact->>'deviceTime' = 'unknown' AS time_unknown
+          FROM app.observation AS o
+          WHERE o.organization_id = c.organization_id AND o.environment_id = c.environment_id
+            AND o.provider_id = c.provider_id AND o.observation_type = c.name
+          ORDER BY coalesce(o.source_time, o.received_at) DESC LIMIT 1
+        ) AS latest ON true
         WHERE c.organization_id = $1 AND c.environment_id = $2 AND p.removed_at IS NULL AND c.removed_at IS NULL
         ORDER BY c.provider_id, c.name
       `, scope);
@@ -320,6 +327,7 @@ export class PgWorldRepository implements WorldRepository {
         observedResult: nullableText(row.observed_result),
         ownerEnabled: row.owner_enabled !== false,
         readingAt: row.reading_at === null || row.reading_at === undefined ? null : isoTime(row.reading_at),
+        readingTimeUnknown: row.reading_time_unknown === true,
       })),
       registry: registry.rows.map((row) => ({
         id: String(row.id),
