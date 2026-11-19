@@ -24,6 +24,7 @@ import json
 import os
 import platform
 import queue
+import re
 import shutil
 import signal
 import subprocess
@@ -36,7 +37,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.1.7"
+VERSION = "0.1.8"
 DEVICE_LOOP_SECONDS = 300
 # How often the gateway looks for a changed login between passes, so rerunning
 # `login` (say, after a camera moves to a new address) reconnects it in seconds.
@@ -47,6 +48,9 @@ CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 LOGINS_DIR = os.path.join(CONFIG_DIR, "logins")
 SETTINGS_DIR = os.path.join(CONFIG_DIR, "settings")
 LOG_FILE = os.path.join(CONFIG_DIR, "gateway.log")
+# Every event a camera sends, one JSON line each, kept to learn what each camera reports.
+EVENTS_FILE = os.path.join(CONFIG_DIR, "camera-events.jsonl")
+EVENTS_FILE_MAX_BYTES = 20 * 1024 * 1024
 
 # Every secret field value and every username, once loaded. log() and errors pass through redact().
 SECRETS: set[str] = set()
@@ -305,16 +309,48 @@ def _find_local(root: ET.Element, tag: str) -> ET.Element | None:
     return None
 
 
-def parse_motion_reports(root: ET.Element) -> list[bool]:
-    """Extract motion values from SimpleItems in a PullMessages response."""
-    results = []
-    for el in root.iter():
-        if _local(el) == "SimpleItem":
-            name = el.get("Name", "")
-            value = el.get("Value", "")
-            if name == "IsMotion" or name.endswith("Motion"):
-                results.append(value.lower() == "true")
-    return results
+def parse_event_messages(root: ET.Element) -> list[dict]:
+    """Every notification in a PullMessages response, whatever its kind.
+
+    Each is its topic, the camera's time and operation, and its SimpleItems,
+    grouped by where they sit (source, key, data), plus the notification as sent.
+    """
+    messages = []
+    for note in root.iter():
+        if _local(note) != "NotificationMessage":
+            continue
+        topic_el = _find_local(note, "Topic")
+        inner = next((el for el in note.iter() if _local(el) == "Message" and el.get("UtcTime")), None)
+        groups: dict[str, dict[str, str]] = {}
+        for el in note.iter():
+            if _local(el) in ("Source", "Key", "Data"):
+                groups[_local(el).lower()] = {
+                    item.get("Name", ""): item.get("Value", "") for item in el.iter() if _local(item) == "SimpleItem"}
+        messages.append({
+            "topic": (topic_el.text or "").strip() if topic_el is not None else "",
+            "utcTime": inner.get("UtcTime", "") if inner is not None else "",
+            "operation": inner.get("PropertyOperation", "") if inner is not None else "",
+            "source": groups.get("source", {}),
+            "key": groups.get("key", {}),
+            "data": groups.get("data", {}),
+            "raw": ET.tostring(note, encoding="unicode")[:4000],
+        })
+    return messages
+
+
+def detections(message: dict) -> list[tuple[str, bool]]:
+    """The yes-or-no detections in one message's data, such as ("IsMotion", True)."""
+    return [(name, value.lower() == "true") for name, value in message.get("data", {}).items()
+            if value.lower() in ("true", "false")]
+
+
+def detection_summary(name: str) -> str:
+    """What a detection's start is called in the Channel, in the camera's own words."""
+    if name == "IsMotion":
+        return "Motion in view."
+    bare = name[2:] if name.startswith("Is") and len(name) > 2 else name
+    words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", bare).lower()
+    return f"The camera's own detection reported: {words}."
 
 
 #: How long a motion subscription lives without renewal. Short, so one a crash
@@ -618,7 +654,7 @@ class RtspOnvifDriver:
             renew_at = renew_deadline(root)
             self._on_subscribed()
             gap = int(self._settings.get("episodeGapSeconds", 60))
-            episodes = Episodes(gap)
+            episodes: dict[str, Episodes] = {}
 
             while not self._stop_event.is_set():
                 if time.time() >= renew_at:
@@ -641,11 +677,17 @@ class RtspOnvifDriver:
                         raise RuntimeError("The camera refused the login.") from error
                     raise
 
-                for is_motion in parse_motion_reports(root):
-                    if episodes.report(is_motion) == "start":
-                        self._on_motion_start()
+                for message in parse_event_messages(root):
+                    record_event(self._device.get("id", ""), message)
+                    for name, value in detections(message):
+                        # Each kind of detection has its own visits, so a motion
+                        # visit doesn't hide a person or an animal arriving in it.
+                        tracker = episodes.setdefault(name, Episodes(gap))
+                        if tracker.report(value) == "start":
+                            self._on_detection_start(name, message)
 
-                episodes.check_timeout()
+                for tracker in episodes.values():
+                    tracker.check_timeout()
         finally:
             self.release(timeout=10)
 
@@ -668,13 +710,14 @@ class RtspOnvifDriver:
         except Exception:  # noqa: BLE001 - best effort; a short lifetime covers a miss
             pass
 
-    def _on_motion_start(self) -> None:
+    def _on_detection_start(self, name: str, message: dict) -> None:
         self._last_motion_at = time.time()
         jpeg, _ = self._take_still()
-        if jpeg is not None:
-            self._report("motion", "Motion in view.", jpeg)
-        else:
-            self._report("motion", "Motion in view; the picture didn't come.")
+        summary = detection_summary(name)
+        if jpeg is None:
+            summary = summary[:-1] + "; the picture didn't come."
+        details = {"detection": name, "topic": message["topic"], "source": message["source"], "data": message["data"]}
+        self._report("motion", summary, jpeg, details)
 
     # ------------------------------------------------------------------ routine stills
 
@@ -782,17 +825,32 @@ class Outbox:
                 delay = min(delay * 2, 300)
 
 
+def record_event(device_id: str, message: dict) -> None:
+    """Keeps one camera event as a JSON line, starting the file over when it grows too large."""
+    line = json.dumps({"receivedAt": iso_now(), "device": device_id, **message})
+    try:
+        if os.path.exists(EVENTS_FILE) and os.path.getsize(EVENTS_FILE) > EVENTS_FILE_MAX_BYTES:
+            os.replace(EVENTS_FILE, EVENTS_FILE + ".1")
+        with open(EVENTS_FILE, "a", encoding="utf-8") as handle:
+            handle.write(redact(line) + "\n")
+    except OSError as error:
+        log(f"Couldn't keep a camera event: {error}")
+
+
 # -------------------------------------------------------- run loop ---
 
 def make_reporter(device: dict, outbox: Outbox):
     features = device.get("features", {})
     device_id = device["id"]
 
-    def report(feature: str, summary: str, picture: bytes | None = None) -> None:
+    def report(feature: str, summary: str, picture: bytes | None = None, details: dict | None = None) -> None:
         capability = features.get(feature)
         if capability is None:
             return
-        outbox.enqueue(device_id, capability, {"summary": redact(summary)}, picture)
+        fact = {"summary": redact(summary)}
+        if details:
+            fact.update(json.loads(redact(json.dumps(details))))
+        outbox.enqueue(device_id, capability, fact, picture)
 
     return report
 
