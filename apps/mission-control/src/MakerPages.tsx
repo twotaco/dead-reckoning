@@ -513,7 +513,7 @@ export function modeLine(world: MemberWorldView["world"]): string {
 }
 
 /** The World's details and how it runs. */
-function WorldSettings({ view, change }: Readonly<{ view: MemberWorldView; change: Change }>) {
+export function WorldSettings({ view, change }: Readonly<{ view: MemberWorldView; change: Change }>) {
   const { smallWorld } = view;
   const saved = { name: smallWorld.name, description: smallWorld.description, timeZone: view.world.timeZone };
   const [details, setDetails] = useState(saved);
@@ -523,20 +523,33 @@ function WorldSettings({ view, change }: Readonly<{ view: MemberWorldView; chang
     <section aria-label="Settings" className="setup">
       <div className="setup-grid">
         <DirectorSettings view={view} change={change} />
-        <form className="setup-form" onSubmit={(event) => { event.preventDefault(); void save("", "PATCH", details); }}>
-          <h3>Details</h3>
-          <label htmlFor="setup-name">Name</label>
-          <input id="setup-name" required maxLength={80} value={details.name}
-            onChange={(event) => setDetails({ ...details, name: event.target.value })} />
-          <label htmlFor="setup-description">What's there</label>
-          <textarea id="setup-description" maxLength={500} value={details.description}
-            onChange={(event) => setDetails({ ...details, description: event.target.value })} />
-          <label htmlFor="setup-time-zone">Time zone</label>
-          <select id="setup-time-zone" value={details.timeZone}
-            onChange={(event) => setDetails({ ...details, timeZone: event.target.value })}>
-            {zones.map((zone) => <option key={zone} value={zone}>{zone.replaceAll("_", " ")}</option>)}
-          </select>
-          <p className="muted">Where the world is. Its operating hours and its day for episodes follow this clock.</p>
+        <form className="setup-form wt-groups" onSubmit={(event) => { event.preventDefault(); void save("", "PATCH", details); }}>
+          <div className="wt-groups-head">
+            <h3>Details</h3>
+            <p className="muted">What visitors see about this world, and the clock it runs on.</p>
+          </div>
+          <div className="wt-group">
+            <div className="wt-group-label"><h4>About it</h4><p className="muted">Its name and what's there.</p></div>
+            <div className="wt-group-fields">
+              <label htmlFor="setup-name">Name</label>
+              <input id="setup-name" required maxLength={80} value={details.name}
+                onChange={(event) => setDetails({ ...details, name: event.target.value })} />
+              <label htmlFor="setup-description">What's there</label>
+              <textarea id="setup-description" maxLength={500} value={details.description}
+                onChange={(event) => setDetails({ ...details, description: event.target.value })} />
+            </div>
+          </div>
+          <div className="wt-group">
+            <div className="wt-group-label"><h4>Clock</h4><p className="muted">Where the world is.</p></div>
+            <div className="wt-group-fields">
+              <label htmlFor="setup-time-zone">Time zone</label>
+              <select id="setup-time-zone" value={details.timeZone}
+                onChange={(event) => setDetails({ ...details, timeZone: event.target.value })}>
+                {zones.map((zone) => <option key={zone} value={zone}>{zone.replaceAll("_", " ")}</option>)}
+              </select>
+              <p className="muted">Its operating hours and its day for episodes follow this clock.</p>
+            </div>
+          </div>
           <SaveButton state={state} dirty={JSON.stringify(details) !== JSON.stringify(saved)}>Save details</SaveButton>
         </form>
       </div>

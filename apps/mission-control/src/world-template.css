@@ -233,7 +233,7 @@
 
 /* Settings forms: a Surface with a column of fields. */
 .world-skin .setup { display: flex; flex-direction: column; gap: var(--s5); margin-bottom: var(--s7); }
-.world-skin .setup-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: var(--s5); align-items: start; }
+.world-skin .setup-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: var(--s5); align-items: start; background: none; }
 .world-skin .setup-form { display: flex; flex-direction: column; gap: var(--s2); max-width: none; padding: var(--s5); }
 .world-skin .setup-form > h3 { margin-bottom: var(--s2); font-size: 1.5rem; }
 .world-skin .setup-form > label:not(.choice) { margin-top: var(--s3); }

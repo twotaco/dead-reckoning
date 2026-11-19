@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  ActionStatus, ConnectedNote, ConnectLine, DeviceForm, DirectorSettings, EMPTY_MATE, enterSends, MateForm, modeLine, ProposeModel, SkinDesigner, SpeakBox, SpendWarning,
+  ActionStatus, ConnectedNote, ConnectLine, DeviceForm, DirectorSettings, EMPTY_MATE, enterSends, MateForm, modeLine, ProposeModel, SkinDesigner, SpeakBox, SpendWarning, WorldSettings,
   spendWarningOf, warningForAddress, sshLine, suggestSlug, WorldSetup, type MemberWorldView,
 } from "./MakerPages.js";
 import { MateCards } from "./Platform.js";
@@ -486,6 +486,16 @@ describe("the owner sets the life: Talkativeness and the Spend_Alarm", () => {
   const owner = (more: Partial<MemberWorldView["world"]> = {}): MemberWorldView => ({
     ...world,
     world: { id: "w1", role: "administrator", canEdit: true, canSpeak: true, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null, timeZone: "UTC", ...more },
+  });
+
+  it("lays out the World's details in grouped rows like the Director, each with its own save", () => {
+    const html = renderToStaticMarkup(<WorldSettings view={owner({ timeZone: "Asia/Tokyo" })} change={async () => true} />);
+    expect(html.match(/<form class="setup-form wt-groups"/gu)).toHaveLength(2);
+    const groups = [...html.matchAll(/<h4>([^<]+)<\/h4>/gu)].map((match) => match[1]);
+    expect(groups).toEqual(["Story", "Mode", "Rhythm", "Limits", "About it", "Clock"]);
+    expect(html).toContain('id="setup-name"');
+    expect(html).toContain('<option value="Asia/Tokyo" selected="">Asia/Tokyo</option>');
+    expect(html).toContain(">Save details</button>");
   });
 
   it("gives each Mate's form a Talkativeness control from quiet to chatty, at the middle for a new Mate", () => {
