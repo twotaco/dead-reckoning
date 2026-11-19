@@ -18,6 +18,7 @@ import { apiRequest, sendSignInLink, type SessionState } from "./session.js";
 import { DeviceSafety } from "./BoundedMovement.js";
 import { Avatar } from "./ui/Avatar.js";
 import { ConfirmDialog, Dialog } from "./ui/Dialog.js";
+import { PortraitDialog } from "./ui/Portrait.js";
 
 export type MemberWorld = Readonly<{
   environmentId: string;
@@ -1291,6 +1292,7 @@ function DeviceCard({ worldId, device, mate, waiting, registry, gateways, change
 }>) {
   const [mode, setMode] = useState<"view" | "edit" | "new-mate" | "try">("view");
   const [confirming, setConfirming] = useState<"remove" | "detach" | null>(null);
+  const [portraitOpen, setPortraitOpen] = useState(false);
   const [command, setCommand] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string>();
   // While a connect line is open: what the card showed before, so a fresh report from the board stands out.
@@ -1430,6 +1432,10 @@ function DeviceCard({ worldId, device, mate, waiting, registry, gateways, change
             This is <strong>{mate.name}</strong>. <span className="muted">{mate.identitySummary}</span>
             {device.paused && <span className="muted"> {mate.name} is asleep while the device is paused.</span>}
           </p>
+          <button type="button" className="link-button" onClick={() => setPortraitOpen(true)}>
+            {mate.portraitUrl ? "Change portrait" : "Make a portrait"}
+          </button>
+          <PortraitDialog worldId={worldId} mate={mate} change={change} open={portraitOpen} onClose={() => setPortraitOpen(false)} />
         </div>
       ) : (
         <div className="wt-mate-strip shared">
@@ -1560,6 +1566,8 @@ export function WorldSetup({ view, change }: Readonly<{ view: MemberWorldView; c
   const gateways = useGateways(view.world.id, smallWorld.devices.map((item) => `${item.id}:${item.gateway?.id ?? ""}`).join());
 
   const editing = waiting.find((mate) => mate.id === editingMate);
+  const [portraitFor, setPortraitFor] = useState<string | null>(null);
+  const portraitMate = waiting.find((mate) => mate.id === portraitFor);
   return (
     <section aria-label="Mates and devices" className="setup">
       <div className="devices-head">
@@ -1612,6 +1620,9 @@ export function WorldSetup({ view, change }: Readonly<{ view: MemberWorldView; c
                   <Avatar name={mate.name} portraitUrl={mate.portraitUrl} size="small" />
                   <p><strong>{mate.name}</strong>. <span className="muted">{mate.identitySummary}</span></p>
                   <button type="button" className="link-button" onClick={() => setEditingMate(mate.id)}>Edit {mate.name}</button>
+                  <button type="button" className="link-button" onClick={() => setPortraitFor(mate.id)}>
+                    {mate.portraitUrl ? "Change portrait" : "Make a portrait"}
+                  </button>
                   {freeDevices.length > 0 && (
                     <select aria-label={`Put ${mate.name} in a device`} value=""
                       onChange={(event) => {
@@ -1639,6 +1650,9 @@ export function WorldSetup({ view, change }: Readonly<{ view: MemberWorldView; c
             onSubmit={(draft) => change(`/mates/${editing.id}`, "PATCH", mateBody(draft))} onCancel={() => setEditingMate(null)} />
         )}
       </Dialog>
+      {portraitMate && (
+        <PortraitDialog worldId={view.world.id} mate={portraitMate} change={change} open onClose={() => setPortraitFor(null)} />
+      )}
       <Dialog title="Add a Mate" open={adding === "mate"} onClose={() => setAdding(null)}>
         {adding === "mate" && (
           <MateForm id="new-mate" initial={EMPTY_MATE} submitLabel="Add Mate"

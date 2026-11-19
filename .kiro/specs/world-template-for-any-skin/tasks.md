@@ -41,10 +41,10 @@ This plan restyles and reorganises the World_Page into a template that reads onl
   - [x] 3.4 Test: Properties 4 and 5; route tests for the owner-only rule, the hourly limit and a model failure; the database round-trip under RLS.
     - _Requirements: 8.1, 8.3, 8.4, 8.5, 8.6, 8.7, 9.2_
 
-- [ ] 4. Mate portraits: the page
-  - [ ] 4.1 The portrait block in the Mate form (current, draft, Save, Make another, Cancel, Remove, optional note, notice), and `Avatar` in the Channel, crew aside and device cards.
+- [x] 4. Mate portraits: the page
+  - [x] 4.1 The portrait block in the Mate form (current, draft, Save, Make another, Cancel, Remove, optional note, notice), and `Avatar` in the Channel, crew aside and device cards.
     - _Requirements: 8.2, 8.4, 8.7, 9.1, 9.3_
-  - [ ] 4.2 Test: the portrait block's states, and avatars with and without a Portrait.
+  - [x] 4.2 Test: the portrait block's states, and avatars with and without a Portrait.
     - _Requirements: 8.2, 9.1, 9.3_
 
 - [ ] 5. Owner checks (needs the owner)

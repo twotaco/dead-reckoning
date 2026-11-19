@@ -614,6 +614,7 @@ export function MateCards({ world }: Readonly<{ world: WorldView }>) {
     <div className="mate-grid">
       {world.smallWorld.mates.map((mate) => (
         <article className="mate-card" key={mate.id}>
+          <Avatar name={mate.name} portraitUrl={mate.portraitUrl} size="large" />
           <p className="card-kicker">
             {mate.bodyDeviceId === null ? "No device yet" : devices.get(mate.bodyDeviceId)?.alias ?? "Device"}
           </p>
