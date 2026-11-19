@@ -190,7 +190,7 @@ class Component extends DCLogic {
       av: { moulder: img.moulder, focus: img.focus },
       dayOpacity: s ? '0' : '1', nightOpacity: s ? '1' : '0',
       spookyStr: s ? 'true' : 'false', toggleLabel: s ? 'Lights on' : 'Kiroween',
-      headline: s ? 'Give your devices a costume and see what they get up to.' : 'Give your devices a personality and see what they get up to.',
+      headline: 'Give your devices a personality and see what they get up to.',
       toggle: () => this.setState({ spooky: !this.state.spooky })
     };
   }

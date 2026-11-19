@@ -133,7 +133,7 @@ describe("Platform", () => {
   it("opens on the Animates home with Dead Reckoning as the featured world", () => {
     const html = renderToStaticMarkup(<Platform initialRoute="/" initialWorld={world} />);
     // Kiroween is the default look for a first visit.
-    expect(html).toContain("Give your devices a costume and see what they get up to.");
+    expect(html).toContain("Give your devices a personality and see what they get up to.");
     expect(html).toContain("Watch Dead Reckoning");
     expect(html).toContain('href="/world"');
     expect(html).toContain("Live now");

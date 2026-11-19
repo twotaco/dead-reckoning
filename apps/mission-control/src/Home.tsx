@@ -106,7 +106,7 @@ export function Home({ world, session, navigate }: Readonly<{
         <div className="home-hero-fade" aria-hidden="true" />
         <div className="home-hero-copy">
           <h1 className="pl-display">
-            {kiroween ? "Give your devices a costume and see what they get up to." : "Give your devices a personality and see what they get up to."}
+            Give your devices a personality and see what they get up to.
           </h1>
           <p className="home-hero-lede">
             Animates turns the cameras, robots and sensors you already own into characters with their own voices and

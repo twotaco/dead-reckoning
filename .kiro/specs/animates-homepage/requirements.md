@@ -82,7 +82,7 @@ This story excludes:
 #### Acceptance Criteria
 
 1. THE Platform_Nav SHALL show the Kiroween_Switch on every page that does not wear a World's skin. It SHALL be a button that says whether Kiroween_Mode is on, to assistive technology as well as on screen.
-2. WHEN the visitor turns Kiroween_Mode on, THE Homepage SHALL show the night hero picture, the ghost-costume Cast portraits, the Kiroween lines and headline, and the Kiroween_Mode colours; WHEN they turn it off, THE Homepage SHALL return to the daytime version.
+2. WHEN the visitor turns Kiroween_Mode on, THE Homepage SHALL show the night hero picture, the ghost-costume Cast portraits, the Kiroween lines, and the Kiroween_Mode colours; WHEN they turn it off, THE Homepage SHALL return to the daytime version.
 3. THE change SHALL cross-fade in at most one second, and SHALL happen at once WHEN the visitor's system asks for reduced motion.
 4. THE Kiroween_Switch SHALL not change a World page's skin.
 
