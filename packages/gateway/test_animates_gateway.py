@@ -947,6 +947,7 @@ class FakeTuya:
         self.apply_commands = True
         self.lock_awake = False
         self.command_error = None
+        self.page_size = None     # when set, report-logs answers that many rows a page, newest first
 
     def http(self, method, url, headers, body, timeout=20):
         if self.network_down:
@@ -981,7 +982,13 @@ class FakeTuya:
             rows = [{"code": e["code"], "event_time": e["event_time"], "value": e["value"]} for e in self.logs
                     if e["code"] in codes and int(query["start_time"]) <= e["event_time"] <= int(query["end_time"])
                     and e.get("visible_at", 0) <= now]
-            return {"success": True, "result": {"logs": list(reversed(rows)), "has_next": False}}
+            rows = list(reversed(rows))
+            if self.page_size:
+                at = int(query.get("last_row_key", 0))
+                more = at + self.page_size < len(rows)
+                return {"success": True, "result": {"logs": rows[at:at + self.page_size], "has_next": more,
+                                                    "next_row_key": str(at + self.page_size)}}
+            return {"success": True, "result": {"logs": rows, "has_next": False}}
         if path.startswith("/v2.0/cloud/thing/"):
             return {"success": True, "result": {"is_online": self.online, "update_time": self.update_time,
                                                 "local_key": "LOCALKEY999", "ip": "203.0.113.9", "lat": "35.6812"}}
@@ -1178,6 +1185,12 @@ class TestTuyaFailures(TuyaCase):
         self.assertTrue(all(msg == gw.MSG_ENDED for _ok, msg in results.values()))
         self.assertIn("Renew", gw.MSG_ENDED)
 
+    def test_a_token_that_stays_refused_is_not_called_an_ended_project(self):
+        self.cloud.error = (1010, "token is expired")
+        messages = {m for _o, m in self.check_all().values()}
+        self.assertEqual(messages, {gw.MSG_TOKEN})
+        self.assertNotIn("ended", gw.MSG_TOKEN)
+
     def test_an_unreachable_cloud_and_an_offline_device_each_have_their_own_message(self):
         self.cloud.network_down = True
         self.assertEqual({m for _o, m in self.check_all().values()}, {gw.MSG_NETWORK})
@@ -1242,9 +1255,9 @@ class TestTuyaEvents(TuyaCase):
         driver.read_pass()
         sent = [(r["feature"], r["value"], r["at"]) for r in self.reports]
         self.assertEqual(sent, [
-            ("status:unlock_fingerprint", 2, gw.iso_from_ms(T0 * 1000 + 1000)),
-            ("status:unlock_fingerprint", 2, gw.iso_from_ms(T0 * 1000 + 5000)),
-            ("status:unlock_temporary", 7, gw.iso_from_ms(T0 * 1000 + 6000))])
+            ("status:unlock_fingerprint", "2", gw.iso_from_ms(T0 * 1000 + 1000)),
+            ("status:unlock_fingerprint", "2", gw.iso_from_ms(T0 * 1000 + 5000)),
+            ("status:unlock_temporary", "7", gw.iso_from_ms(T0 * 1000 + 6000))])
         self.assertEqual(len({r["key"] for r in self.reports}), 3)
 
     def test_the_read_point_survives_a_restart_so_nothing_is_missed_or_sent_twice(self):
@@ -1259,7 +1272,7 @@ class TestTuyaEvents(TuyaCase):
         self.clock.now += 60
         again = self.driver(LOCK)  # a restart: a new driver, the same state folder
         again.read_pass()
-        self.assertEqual([(r["feature"], r["value"]) for r in self.reports[2:]], [("status:unlock_temporary", 7)])
+        self.assertEqual([(r["feature"], r["value"]) for r in self.reports[2:]], [("status:unlock_temporary", "7")])
         again.read_pass()
         self.assertEqual(len(self.reports), 3)
 
@@ -1270,8 +1283,62 @@ class TestTuyaEvents(TuyaCase):
         self.clock.now += 5 * 3600
         self.event("unlock_fingerprint", "3", 5 * 3600 * 1000 - 600_000)  # ten minutes ago
         self.driver(LOCK, settings={"eventLookbackMinutes": 60}).read_pass()
-        self.assertEqual([r["value"] for r in self.reports], [3])
+        self.assertEqual([r["value"] for r in self.reports], ["3"])
         self.assertIn("older than the look-back limit were not read", self.log_text())
+
+    def test_an_event_tuya_logs_late_with_an_older_time_is_still_sent_once(self):
+        driver = self.driver(LOCK)
+        driver.read_pass()
+        self.event("unlock_fingerprint", "2", 5000)
+        self.clock.now += 10
+        driver.read_pass()
+        self.event("unlock_fingerprint", "4", 1000)  # older than one already sent, logged after it
+        self.clock.now += 10
+        driver.read_pass()
+        driver.read_pass()
+        self.assertEqual([r["value"] for r in self.reports], ["2", "4"])
+
+    def test_the_overlap_is_bounded_so_an_event_older_than_it_is_not_read_again(self):
+        driver = self.driver(LOCK)
+        driver.read_pass()
+        self.clock.now += 3600
+        driver.read_pass()
+        self.event("unlock_fingerprint", "9", 1000)  # an hour before the read point
+        driver.read_pass()
+        self.assertEqual(self.reports, [])
+
+    def test_a_digit_string_value_keeps_its_leading_zeros(self):
+        driver = self.driver(LOCK)
+        driver.read_pass()
+        self.event("unlock_fingerprint", "007", 1000)
+        self.clock.now += 10
+        driver.read_pass()
+        self.assertEqual([r["value"] for r in self.reports], ["007"])
+
+    def test_when_the_page_cap_cuts_the_log_short_the_oldest_events_are_read_first_and_none_is_skipped(self):
+        self.cloud.page_size = 1  # five rows at most per read
+        driver = self.driver(LOCK)
+        driver.read_pass()
+        for number in range(12):
+            self.event("unlock_fingerprint", str(number), 1000 + number * 1000)
+        self.clock.now += 20
+        for _pass in range(12):
+            driver.read_pass()
+        self.assertEqual([r["value"] for r in self.reports], [str(n) for n in range(12)])
+
+    def test_when_even_the_smallest_window_is_cut_short_the_read_point_does_not_move(self):
+        self.cloud.page_size = 1
+        driver = self.driver(LOCK)
+        driver.read_pass()
+        for _number in range(10):
+            self.event("unlock_fingerprint", "1", 10)  # ten at the very same instant
+        self.clock.now += 20
+        state = os.path.join(self.tmp.name, "state", "dev-lock.json")
+        before = gw.load_json_file(state)["readPoint"]
+        driver.read_pass()
+        self.assertEqual(self.reports, [])
+        self.assertEqual(gw.load_json_file(state)["readPoint"], before)
+        self.assertIn("too many events", self.log_text())
 
     def test_the_read_point_file_holds_no_login(self):
         self.driver(LOCK).read_pass()
@@ -1321,6 +1388,24 @@ class TestTuyaActions(TuyaCase):
         result = self.driver(ALARM).run_action({"action": "tuya-command", "code": "muffling", "value": True})
         self.assertEqual((result["sent"], result["outcome"]), ("sent", "inconclusive"))
         self.assertIn("no proof the device acted", result["response"]["summary"])
+
+    def test_a_device_that_already_held_the_value_is_inconclusive_not_a_success(self):
+        self.cloud.status["muffling"] = True
+        result = self.driver(ALARM).run_action({"action": "tuya-command", "code": "muffling", "value": True})
+        self.assertEqual((result["sent"], result["outcome"]), ("sent", "inconclusive"))
+        self.assertIn("already reported muffling", result["response"]["summary"])
+
+    def test_a_reading_that_changed_is_a_success_and_one_that_could_not_be_compared_is_not(self):
+        self.cloud.status["muffling"] = False
+        result = self.driver(ALARM).run_action({"action": "tuya-command", "code": "muffling", "value": True})
+        self.assertEqual(result["outcome"], "successful")
+        self.cloud.status["muffling"] = False
+        driver = self.driver(ALARM)
+        real = driver._status
+        calls = []
+        driver._status = lambda: calls.append(1) or (_ for _ in ()).throw(gw.TuyaError("network", "x")) if not calls else real()
+        result = driver.run_action({"action": "tuya-command", "code": "muffling", "value": True})
+        self.assertEqual(result["outcome"], "inconclusive")
 
     def test_a_command_tuya_refuses_is_not_sent_with_tuyas_reason(self):
         self.cloud.command_error = "command or value not support"

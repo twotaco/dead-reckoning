@@ -791,10 +791,15 @@ TUYA_TOKEN_CODES = {1010, 1011}
 UNLOCK_WAIT_SECONDS = 15
 UNLOCK_POLL_SECONDS = 3
 TOKEN_RENEW_MARGIN_SECONDS = 300
+#: Event_Log pages read per request, and how far back before the Read_Point each pass reads again.
+LOG_PAGES = 5
+EVENT_OVERLAP_MS = 300000
+EVENT_NARROWINGS = 6
 
 MSG_LOGIN_REFUSED = "The Tuya login was refused. Check the Access ID, Access secret and data center, then run login again."
 MSG_ENDED = ("Your Tuya cloud project's service has ended or been suspended. Renew it in the Tuya developer "
              "console (the free trial must be renewed every few months).")
+MSG_TOKEN = "Tuya would not accept its sign-in token, even after signing in again. Trying again soon."
 MSG_NETWORK = "Couldn't reach Tuya's cloud. Trying again soon."
 MSG_OFFLINE = "The device is offline in Tuya."
 MSG_ASLEEP = "did not reach the lock, which may be asleep"
@@ -885,6 +890,8 @@ class TuyaClient:
         raise self._failure(code, str(answer.get("msg") or "no reason given"), signed_in)
 
     def _failure(self, code: object, reason: str, signed_in: bool) -> TuyaError:
+        if code in TUYA_TOKEN_CODES:
+            return TuyaError("refused", MSG_TOKEN)  # a stale token, not an ended project, whatever its reason says
         if code in TUYA_ENDED_CODES or "expire" in reason.lower() or "suspend" in reason.lower():
             return TuyaError("ended", MSG_ENDED)
         if signed_in or code in TUYA_LOGIN_CODES:
@@ -1057,11 +1064,16 @@ class TuyaCloudDriver:
             return float(stamp) if stamp > 1e11 else float(stamp) * 1000
         return None
 
-    def _logs(self, codes: list[str], start_ms: float, end_ms: float, size: int = 100) -> list[dict]:
-        """The device's own Event_Log entries for these codes, oldest first."""
+    def _logs(self, codes: list[str], start_ms: float, end_ms: float, size: int = 100) -> tuple[list[dict], bool]:
+        """The device's own Event_Log entries for these codes, oldest first, and whether the page cap cut them short.
+
+        Tuya may answer newest first, so a cut-short list is missing its OLDEST entries: the caller must not
+        trust it as everything since the start.
+        """
         found: list[dict] = []
         row_key = None
-        for _page in range(5):
+        truncated = False
+        for _page in range(LOG_PAGES):
             query = {"codes": ",".join(codes), "start_time": int(start_ms), "end_time": int(end_ms), "size": size}
             if row_key:
                 query["last_row_key"] = row_key
@@ -1073,7 +1085,9 @@ class TuyaCloudDriver:
             row_key = result.get("next_row_key")
             if not (result.get("has_next") and row_key):
                 break
-        return sorted(found, key=lambda e: e["time"])
+        else:
+            truncated = True
+        return sorted(found, key=lambda e: e["time"]), truncated
 
     # ------------------------------------------------------------------ reading
 
@@ -1104,35 +1118,56 @@ class TuyaCloudDriver:
         self._read_events(now_ms)
 
     def _read_events(self, now_ms: float) -> None:
+        """Send each Event since the Read_Point once. Each pass re-reads a short overlap before the point, so an
+        Event Tuya logs late is still found, and the Events already sent in that overlap are skipped by identity.
+
+        shortcut: an Event logged more than EVENT_OVERLAP_MS late is missed; widen the overlap if that is seen.
+        """
         if not self._events:
             return
         state = load_json_file(self._state_file) or {}
         point = state.get("readPoint")
         if not isinstance(point, (int, float)):
             # A device just added has no past to read: start from now.
-            save_private_json(self._state_file, {"readPoint": int(now_ms), "atPoint": [], "checkedAt": int(now_ms)})
+            save_private_json(self._state_file, {"readPoint": int(now_ms), "sent": {}})
             return
-        seen = set(state.get("atPoint") or [])
-        checked = state.get("checkedAt")
+        sent = {m: n for m, n in (state.get("sent") or {}).items() if isinstance(m, str) and isinstance(n, int)}
         lookback = self._setting("eventLookbackMinutes", 120) * 60000
-        if now_ms - (checked if isinstance(checked, (int, float)) else point) > lookback and point < now_ms - lookback:
+        if now_ms - point > lookback:
             # After a long absence only the look-back is read.
             log("Tuya events older than the look-back limit were not read.")
-            point, seen = now_ms - lookback, set()
-        entries = [e for e in self._logs(list(self._events), point, now_ms)
-                   if e["time"] >= point and f"{e['code']}|{e['time']}|{e['value']}" not in seen]
-        newest, at_newest = int(point), set(seen)
+            point, sent = now_ms - lookback, {}
+        # The overlap is read on its own, so Events already sent there never use up the page cap of the new part.
+        codes = list(self._events)
+        late, _cut = self._logs(codes, point - EVENT_OVERLAP_MS, point)
+        end = now_ms
+        for _narrowing in range(EVENT_NARROWINGS + 1):
+            fresh, truncated = self._logs(codes, point, end)
+            if not truncated:
+                break
+            end = point + (end - point) / 2  # read the oldest part first, so no unread Event is passed
+        else:
+            log("Tuya had too many events to read at once. The read point was not moved past unread events.")
+            return
+        if end < now_ms:
+            log("Tuya had many events, so they are being read in parts.")
+        entries = [e for e in late if e["time"] < point] + [e for e in fresh if e["time"] >= point]
+        seen: dict[str, int] = {}
         for entry in entries:
             marker = f"{entry['code']}|{entry['time']}|{entry['value']}"
-            value = int(entry["value"]) if isinstance(entry["value"], str) and entry["value"].lstrip("-").isdigit() else entry["value"]
+            number = seen[marker] = seen.get(marker, 0) + 1
+            if number <= sent.get(marker, 0):
+                continue  # already sent
+            # The value is sent as Tuya gave it: a member number such as "007" keeps its zeros.
             key = re.sub(r"[^A-Za-z0-9._-]", "-", f"tuya-{entry['code']}-{entry['time']}-{entry['value']}")[:120]
-            self._report(self._events[entry["code"]], f"{pretty_code(entry['code'])}: {value}.", None,
-                         {"code": entry["code"], "deviceTime": "reported"}, value, iso_from_ms(entry["time"]), key)
-            if entry["time"] > newest:
-                newest, at_newest = entry["time"], set()
-            at_newest.add(marker)
-        # Written after the Observations are queued, so a crash sends one twice (the ingest drops it), never none.
-        save_private_json(self._state_file, {"readPoint": newest, "atPoint": sorted(at_newest), "checkedAt": int(now_ms)})
+            self._report(self._events[entry["code"]], f"{pretty_code(entry['code'])}: {entry['value']}.", None,
+                         {"code": entry["code"], "deviceTime": "reported"}, entry["value"], iso_from_ms(entry["time"]), key)
+        # Remembered while still inside the next pass's overlap. Written after the Observations are queued, so a
+        # crash sends one twice (the ingest drops it), never none.
+        keep = end - EVENT_OVERLAP_MS
+        merged = {m: max(n, seen.get(m, 0)) for m, n in {**sent, **seen}.items()}
+        kept = {m: n for m, n in merged.items() if int(m.split("|")[1]) >= keep}
+        save_private_json(self._state_file, {"readPoint": int(end), "sent": kept})
 
     # ------------------------------------------------------------------ checks
 
@@ -1201,6 +1236,10 @@ class TuyaCloudDriver:
 
     def _send_command(self, code: str, value: object) -> dict:
         try:
+            before = self._status()
+        except TuyaError:
+            before = None
+        try:
             self._client.request("POST", f"/v1.0/iot-03/devices/{self._tuya_id}/commands",
                                  body={"commands": [{"code": code, "value": value}]})
         except TuyaError as error:
@@ -1213,6 +1252,12 @@ class TuyaCloudDriver:
         except TuyaError:
             status = {}
         if code in status and same_value(status[code], value):
+            if before is None:
+                return _result("sent", "inconclusive", "Tuya accepted the command, but there is no proof the device acted: "
+                               "its reading before the command could not be read to compare.")
+            if code in before and same_value(before[code], value):
+                return _result("sent", "inconclusive", "Tuya accepted the command, but there is no proof the device acted: "
+                               f"it already reported {code} as {value} before the command.")
             return _result("sent", "successful", f"Tuya accepted the command and the device now reports {code} as {value}.")
         return _result("sent", "inconclusive",
                        "Tuya accepted the command, but there is no proof the device acted: its new reading did not show the change.")
@@ -1235,7 +1280,7 @@ class TuyaCloudDriver:
         reached = unlocked = False
         while True:
             try:
-                entries = self._logs(["remote_no_dp_key", "unlock_app"], started, self._clock() * 1000 + 60000)
+                entries, _cut = self._logs(["remote_no_dp_key", "unlock_app"], started, self._clock() * 1000 + 60000)
             except TuyaError:
                 entries = []
             keys = [e["time"] for e in entries if e["code"] == "remote_no_dp_key" and e["time"] >= started]
