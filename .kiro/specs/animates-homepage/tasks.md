@@ -6,14 +6,14 @@ This plan builds the new homepage to the approved board, adds the Kiroween switc
 
 ## Tasks
 
-- [ ] 1. Kiroween mode
-  - [ ] 1.1 Add `src/kiroween.ts`
+- [x] 1. Kiroween mode
+  - [x] 1.1 Add `src/kiroween.ts`
     - `KIROWEEN_DEFAULT`, `KIROWEEN_KEY`, `readChoice`, `kiroweenOn` and `useKiroween` as the Design describes. Wrap every `localStorage` call in `try`.
     - _Requirements: 5.1, 5.2, 5.3, 5.5_
-  - [ ] 1.2 Set the mode before React starts
+  - [x] 1.2 Set the mode before React starts
     - In `index.html`, add the inline script that sets `data-kiroween` on `<html>` and, on `/`, preloads the matching hero, with the `%KIROWEEN_DEFAULT%` placeholder and its `transformIndexHtml` plugin in `vite.config.ts`. Add the Google Fonts preconnect and stylesheet links.
     - _Requirements: 5.4, 6.2, 6.5_
-  - [ ] 1.3 Test it
+  - [x] 1.3 Test it
     - `src/kiroween.test.ts` with Properties 1 to 3, using `fast-check`. Add `fast-check` as a dev dependency of the web app if the workspace does not have it.
     - _Requirements: 5.1, 5.2, 5.3, 5.4, 5.5_
 
