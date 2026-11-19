@@ -31,6 +31,13 @@
   --pl-toggle-bg: rgba(255, 255, 255, 0.7);
   --pl-toggle-text: #17152B;
   --pl-focus: #B5650A;
+  /* Controls on the plain pages (sign-in, My worlds, the registry). */
+  --pl-field: #FFFFFF;
+  --pl-muted: #5F5C78;
+  --pl-border: #D9D3C8;
+  --pl-positive: #1F7A50;
+  --pl-caution: #B4461B;
+  --pl-on-caution: #FFFFFF;
   --pl-display: "Fraunces", Georgia, serif;
   --pl-body: "Figtree", system-ui, sans-serif;
 }
@@ -62,6 +69,12 @@
   --pl-toggle-bg: #FF9A3C;
   --pl-toggle-text: #231000;
   --pl-focus: #FF9A3C;
+  --pl-field: #10132A;
+  --pl-muted: #ABA7CB;
+  --pl-border: #3A3F68;
+  --pl-positive: #5BD39A;
+  --pl-caution: #FF8A65;
+  --pl-on-caution: #000000;
 }
 
 .platform-look {

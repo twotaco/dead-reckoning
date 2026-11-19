@@ -42,6 +42,8 @@ export type MemberWorld = Readonly<{
   experience: string | null;
   role: OrganizationRole;
   personal: boolean;
+  /** The World's painted picture for this member, or null when its skin has none. */
+  backdropUrl?: string | null;
 }>;
 
 export interface SessionVerifier {
@@ -218,7 +220,20 @@ export class UserWorldsService {
   readonly #designsByUser = new Map<string, number[]>();
 
   async listWorlds(accessToken: string | undefined): Promise<readonly MemberWorld[]> {
-    return this.directory.listWorlds(await this.#subject(accessToken));
+    const worlds = await this.directory.listWorlds(await this.#subject(accessToken));
+    return Promise.all(worlds.map(async (world) => ({ ...world, backdropUrl: await this.#backdropOf(world) })));
+  }
+
+  /** A World's painted picture, read in the member's own context; a World whose theme can't be read shows none. */
+  async #backdropOf(world: MemberWorld): Promise<string | null> {
+    try {
+      const stored = await this.runner.run(contextFor(world, "tenant_read"), (repositories) =>
+        repositories.world.readTheme(world.environmentId));
+      const imageId = parseWorldTheme(stored)?.backdrop?.imageId ?? null;
+      return imageId === null ? null : memberImagePath(world.environmentId)(imageId);
+    } catch {
+      return null;
+    }
   }
 
   async createWorld(
