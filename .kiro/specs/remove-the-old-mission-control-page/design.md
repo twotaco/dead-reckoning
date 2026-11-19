@@ -60,7 +60,21 @@ This story adds no table, column or migration, and changes no data shape; see th
 
 ## Correctness Properties
 
-This story adds no property-based tests; its checks are the build, lint, unit and API tests in Testing Strategy.
+### Property 1: The old route answers like any unknown path
+
+A request to `GET /api/mission-control` receives the same status and body shape as a request to any path the API does not know.
+
+**Validates: Requirement 2.1.**
+
+Not yet a property-based test; checked by `apps/api/src/app.test.ts`, "no longer serves the old Mission Control view".
+
+### Property 2: Nothing still reaches the deleted page or route
+
+No source file, script, Dockerfile or `package.json` imports `App.js` from the Animates_Web_App or calls `/api/mission-control`.
+
+**Validates: Requirements 1.2, 4.1.**
+
+Not yet tested; the build fails on an import of a deleted file, but no test searches for the route path.
 
 ## Error Handling
 

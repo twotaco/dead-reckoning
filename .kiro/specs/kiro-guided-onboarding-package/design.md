@@ -85,7 +85,21 @@ This story adds no data model and no migration; the files it adds are listed und
 
 ## Correctness Properties
 
-This story adds no property-based tests; its checks are the consistency tests in Testing Strategy and the owner's live run on a real Kiro (group 3).
+### Property 1: The package never holds a credential
+
+For any file in the Onboarding_Package, it contains no credential: `mcp.json` names only the `animates` server and takes its bearer token from `${ANIMATES_AGENT_TOKEN}` in the environment, and no file holds text shaped like a token or key.
+
+**Validates: Requirements 1.2, 8.3.**
+
+Not yet a property-based test; checked by `apps/api/src/mcp/animates-onboarding-power.test.ts`, "configures only the animates server with the token read from the environment" and "holds no text shaped like a credential".
+
+### Property 2: The package names only tools Animates offers
+
+For any tool name the skill or the steering file puts in backticks, that name is one of the setup tools module's exports or `animates_access_manifest`, except `draft_device_model` and `request_device_check` in a sentence saying Kiro does not use them.
+
+**Validates: Requirement 9.2.**
+
+Not yet a property-based test; checked by `apps/api/src/mcp/animates-onboarding-power.test.ts`, "names only tools that Animates offers".
 
 ## Error Handling
 

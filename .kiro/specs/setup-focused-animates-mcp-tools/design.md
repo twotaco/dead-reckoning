@@ -182,7 +182,21 @@ Both follow the shape of `app.agent_read_scope` in migration 039. The runtime ro
 
 ## Correctness Properties
 
-This story adds no property-based tests; its checks are the unit and database tests in Testing Strategy.
+### Property 1: Nothing changes without a matching approval by an Administrator
+
+For any Review Request, the World changes only when an Administrator approves it through the web app, every bound field matches the stored request, its status is `awaiting_decision`, and its connection is active at the time of the decision; otherwise nothing is applied.
+
+**Validates: Requirements 8.3, 8.6, 8.9, 11.2.**
+
+Not yet a property-based test; checked by `apps/api/src/agent-review.integration.test.ts` ("applies nothing when the digest or revision is not the one stored, or is repeated", "refuses an Observer, an Operator and an Agent Client credential on both routes", "cannot approve a revoked connection's request, but can decline it, and the list shows the state", "cannot approve an expired connection's request").
+
+### Property 2: A Setup_Tool returns nothing from another World or Organization
+
+For any Agent Connection and any Setup_Tool call, the response holds data only from the connection's own World and Organization, and a target named outside the World is refused without saying whether it exists.
+
+**Validates: Requirements 3.6, 5.4, 6.3.**
+
+Not yet a property-based test; checked by `apps/api/src/mcp/setup-tools.integration.test.ts` ("shows this World's setup from the field list, and nothing from another World or Organization") and `apps/api/src/mcp/draft-tools.integration.test.ts` ("refuses an unknown model, a Gateway outside the World, and secret-looking extra fields, storing nothing").
 
 ## Error Handling
 

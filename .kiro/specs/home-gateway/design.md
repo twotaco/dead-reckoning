@@ -298,7 +298,29 @@ Row-level security lets the World's members read Gateways, and lets owners add, 
 
 ## Correctness Properties
 
-This story adds no property-based tests; its checks are the database, API, Mission Control, Gateway program and live checks in Testing Strategy.
+### Property 1: A Gateway reports only for its own World's assigned devices
+
+For any Gateway token and any device named in a request, the report, check or still is accepted only when the device is in the Gateway's World and assigned to that Gateway at the time of the request; otherwise it is refused before anything runs.
+
+**Validates: Requirement 2.4.**
+
+Not yet a property-based test; checked by `packages/postgres/src/gateway.integration.test.ts` ("lets a Gateway report for the one device named in its request while it is assigned, and no other") and `apps/api/src/gateways.test.ts` ("refuses a device that is not assigned to it, and a malformed id, before anything runs").
+
+### Property 2: A device is reached by a Controller or one Gateway, never both
+
+For any device, at most one of its own Controller or one Gateway reaches it at any time.
+
+**Validates: Requirement 1.4.**
+
+Not yet a property-based test; checked by `packages/postgres/src/gateway.integration.test.ts` ("is reached by a Controller or a Gateway, never both").
+
+### Property 3: A Device_Login never leaves the Gateway's computer
+
+For any Device_Login and any log line, error message, Observation or check result the Gateway produces, no part of the login appears in it.
+
+**Validates: Requirement 4.3.**
+
+Not yet a property-based test; checked by `packages/gateway/test_animates_gateway.py` (`TestRedact`, and `TestLog.test_one_timestamped_line_without_secrets`).
 
 ## Error Handling
 

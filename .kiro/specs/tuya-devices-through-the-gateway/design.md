@@ -191,7 +191,29 @@ A board can never claim for a Gateway device. `app.current_controller_provider()
 
 ## Correctness Properties
 
-This story adds no property-based tests; its checks are the database, API, Mission Control, application, Gateway program and live checks in Testing Strategy.
+### Property 1: A Gateway Claims actions only for devices assigned to it
+
+For any approved action, a Gateway can Claim it only when its device is in the Gateway's World and assigned to that Gateway; an action for another World, an unassigned device, or a device reassigned or removed is refused.
+
+**Validates: Requirements 6.1, 9.4.**
+
+Not yet a property-based test; checked by `packages/postgres/src/tuya-gateway.integration.test.ts` ("refuses a Gateway an unassigned device, another World's, a reassigned one, and a removed one") and `apps/api/src/tuya-gateway.test.ts` ("refuses a claim or result for a device not assigned to it, a bad token, and a bad id").
+
+### Property 2: A Control switched off never runs
+
+For any capability whose Control_Switch is Off, every proposal and every Try it for it is refused, and no action for it is recorded to run.
+
+**Validates: Requirement 7.2.**
+
+Not yet a property-based test; checked by `packages/postgres/src/tuya-gateway.integration.test.ts` ("refuses a proposal and Try it for a capability switched off, and lets them through once it is on").
+
+### Property 3: A Claimed action is never sent twice
+
+For any action the Gateway has Claimed, a restart never sends its command again; an action Claimed and never reported is recorded as lost or uncertain.
+
+**Validates: Requirement 6.8.**
+
+Not yet a property-based test; checked by `packages/gateway/test_animates_gateway.py` ("test_a_restart_after_a_claim_reports_it_uncertain_and_never_sends_it_again" and "test_the_claim_is_written_before_anything_is_sent").
 
 ## Error Handling
 

@@ -254,7 +254,21 @@ A `world_event_seq` bigint column (nullable, default null, assigned on write) is
 
 ## Correctness Properties
 
-This story adds no property-based tests; the document names no properties to check.
+### Property 1: A connection reads only what its permissions allow
+
+For any Agent Connection and any `read_events_since` call, Channel entries appear only with a current `read_channel` grant, observations, checks and Gateway status events only with a current `read_diagnostics` grant, and picture URLs only with a current `see_pictures` grant.
+
+**Validates: Requirements 2.4, 2.6, 2.15, 7.1.**
+
+Not yet a property-based test; checked by `apps/api/src/mcp/read-tools.integration.test.ts` ("gives read_channel the World's Channel only, in order, with why each Mate spoke and what it cost", "gives read_diagnostics observations, checks and Gateway changes, and no Channel", "links pictures only with see_pictures, and never returns a storage key").
+
+### Property 2: A cursor returns only newer events from its own World
+
+For any catch-up cursor, `read_events_since` returns only events of the same World whose sequence position is strictly greater than the cursor's, and refuses a cursor from another World.
+
+**Validates: Requirements 2.8, 7.4.**
+
+Not yet a property-based test; checked by `apps/api/src/mcp/read-tools.test.ts` ("catches up from a cursor: nothing missed, nothing twice, and the same cursor when nothing is new", "refuses another World's cursor as invalid arguments") and `apps/api/src/mcp/read-tools.integration.test.ts` ("catches up: a cursor returns only newer events, and another World's cursor is refused").
 
 ## Error Handling
 

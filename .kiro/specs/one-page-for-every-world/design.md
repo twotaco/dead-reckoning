@@ -73,7 +73,29 @@ Number 049: numbers 046 to 048 are unused. One new migration, no edit to an exis
 
 ## Correctness Properties
 
-This story adds no property-based tests; its checks are the database, unit and page tests in Testing Strategy.
+### Property 1: A World's address never changes once made
+
+For any World, its Slug after creation equals its Slug at creation: renaming the World keeps it, and the Tenant_Data_Store rejects any update that changes it.
+
+**Validates: Requirements 4.6, 4.7.**
+
+Not yet a property-based test; checked by `packages/postgres/src/world-slug.integration.test.ts`, "keeps the slug when the World is renamed and refuses any change to it".
+
+### Property 2: Every Slug is valid and unique
+
+For any World stored, its Slug is 2 to 40 characters of lowercase a to z, 0 to 9 and single inner hyphens, is not UUID-shaped, is not a Reserved_Word, and no other World in any Organization has it.
+
+**Validates: Requirement 4.1.**
+
+Not yet a property-based test; checked by `packages/postgres/src/world-slug.integration.test.ts`, "has given every World that exists a unique, valid slug" and "refuses a UUID-shaped, reserved or malformed slug at the table".
+
+### Property 3: A read-only World offers no way to act
+
+Whenever the World_Page shows a World read-only, it shows no box to speak in the Channel, no Approve or Decline buttons, no setup controls and no episode review controls.
+
+**Validates: Requirement 3.2.**
+
+Not yet a property-based test; checked by `apps/mission-control/src/Platform.test.tsx`, "shows a visitor the public World read-only: no box to speak, no Approve or Decline, no setup tabs". That test does not yet check the episode review controls.
 
 ## Error Handling
 

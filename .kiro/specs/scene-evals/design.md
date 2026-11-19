@@ -59,7 +59,29 @@ The two fixtures are `cottage` (a Story_World: a deer twice, the owner asking, M
 
 ## Correctness Properties
 
-This story adds no property-based tests; it is itself a checking tool, and its checks are the Code_Checks and the Judge described in Components and Interfaces.
+### Property 1: A Run never touches the live database
+
+For any Run, storage, the clock and device actions are in-memory versions; only the Channel work handlers and model instructions are the production ones.
+
+**Validates: Requirement 2.1.**
+
+Not yet tested.
+
+### Property 2: A waiting Body takes no second proposal
+
+For any Run, while a Mate's proposed action for a Body is waiting, another proposal for the same Body is refused with the same `busy` error the database raises.
+
+**Validates: Requirement 2.3.**
+
+Not yet tested.
+
+### Property 3: The Scene Eval stays out of the test suite
+
+The Scene_Eval runs only from its own command and is never part of `npm test`, since it calls hosted models.
+
+**Validates: Requirement 7.1.**
+
+Not yet tested.
 
 ## Error Handling
 
