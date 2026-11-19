@@ -138,6 +138,17 @@
 .pl-nav .nav-links a:hover,
 .pl-nav .nav-links .nav-button:hover { background: var(--pl-glass); }
 .pl-nav .nav-links a[aria-current="page"] { background: var(--pl-glass); box-shadow: inset 0 0 0 1px var(--pl-glass-border); }
+/* Over the hero picture the links sit on a frosted pill, so they read on any part of it. */
+.pl-nav-over .nav-links {
+  padding: 0.3125rem;
+  color: var(--pl-text);
+  background: color-mix(in srgb, var(--pl-bg) 72%, transparent);
+  border: 1px solid var(--pl-glass-border);
+  border-radius: 1.75rem;
+  box-shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 0.14);
+  backdrop-filter: blur(14px) saturate(1.3);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+}
 
 .kiroween-switch {
   display: inline-flex;

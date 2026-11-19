@@ -1551,6 +1551,24 @@ function DeviceCard({ worldId, device, mate, waiting, registry, gateways, change
   );
 }
 
+type SetupDevice = MemberWorldView["smallWorld"]["devices"][number];
+
+/**
+ * Roughly how tall a device's card is: one line per capability and part, and a board's
+ * parts check and safety settings. Cards side by side share a row, so the setup lists
+ * the fullest first and similar cards end up next to each other.
+ */
+export function cardWeight(device: SetupDevice): number {
+  return device.capabilities.length + device.parts.length + (device.board ? 12 : 0) + (device.found ? 4 : 0);
+}
+
+/** The devices, fullest card first; equal ones keep their order. */
+export function byWeight(devices: readonly SetupDevice[]): SetupDevice[] {
+  return devices.map((device, index) => ({ device, index, weight: cardWeight(device) }))
+    .sort((a, b) => b.weight - a.weight || a.index - b.index)
+    .map((entry) => entry.device);
+}
+
 /**
  * Owner setup of the crew: one list of the World's devices, each with its
  * Mate or as a shared tool, then the Mates waiting for a device.
@@ -1580,7 +1598,7 @@ export function WorldSetup({ view, change }: Readonly<{ view: MemberWorldView; c
         )}
       </div>
       <ul className="setup-list">
-        {smallWorld.devices.map((device) => (
+        {byWeight(smallWorld.devices).map((device) => (
           <DeviceCard key={device.id} worldId={view.world.id} device={device}
             mate={device.mateId === null ? undefined : mates.get(device.mateId)}
             waiting={waiting} registry={view.registry} gateways={gateways.gateways} change={change} />
