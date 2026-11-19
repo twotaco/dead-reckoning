@@ -19,49 +19,9 @@ What is new:
 - A Gateways panel and a "Reached through" choice in Mission Control.
 - A Gateway program, `animates_gateway.py`, with its installer.
 
-## What we know about the first camera
+## Architecture
 
-A test on November 4, 2026, run from a Mac on the same network, established the following:
-
-- The camera's local stream played with its camera account.
-- Its local control protocol accepted the same account on port 2020.
-- It advertised a continuous pan-tilt velocity space with a movement timeout from 1 to 600 seconds.
-- Pan moved and stopped.
-- Tilt commands were accepted, but no movement was seen.
-
-Movement stays out of this story (Requirement 5.2).
-
-## Data
-
-```sql
-CREATE TABLE app.gateway (
-  id uuid PRIMARY KEY,
-  organization_id uuid NOT NULL,
-  environment_id uuid NOT NULL,          -- the World it belongs to
-  name text NOT NULL,                    -- "Study Mac", chosen by the owner
-  service_principal_id uuid NOT NULL,    -- kind 'environment_gateway', scoped to the World
-  token_hash bytea UNIQUE,               -- null until paired; SHA-256 of the token, which only the Gateway keeps
-  computer text,                         -- what it reported it runs on, such as "macOS 15"
-  last_seen_at timestamptz,
-  removed_at timestamptz,
-  created_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE TABLE app.gateway_pairing (       -- like controller_pairing, but for a Gateway, not a device
-  gateway_id uuid NOT NULL, code_hash bytea NOT NULL UNIQUE, expires_at timestamptz NOT NULL, used_at timestamptz, ...
-);
-ALTER TABLE app.installed_device ADD COLUMN gateway_id uuid NULL;   -- the Gateway that reaches it, if any
-```
-
-The constraints are as follows:
-
-- **Same World.** `installed_device.gateway_id` references a Gateway in the same organization and World.
-- **One way in.** A trigger refuses a device that has both an active `controller` and a `gateway_id`, and refuses pairing a Controller for a device that has a `gateway_id` (Requirement 1.4).
-- **Removing a Gateway** sets `removed_at`, clears its token hash, and sets `gateway_id` to null on its devices, so they show that nothing reaches them (Requirement 2.6).
-- **No Mates.** A Gateway has no row in `provider`, so it can never be a device, a Body, or a Mate (Requirement 1.2).
-
-Row-level security lets the World's members read Gateways, and lets owners add, rename and remove them, through definer functions in the style of the controller ones.
-
-## Scope: one device at a time
+### Scope: one device at a time
 
 Every policy and definer function that lets a board report for its device checks `provider_id = app.current_controller_provider()`.
 
@@ -82,7 +42,9 @@ The name is kept, so the dozen policies and functions that use it don't change. 
 
 The result: a Gateway can report for one assigned device per request, and never for another World, an unassigned device, or the Gateway itself (Requirements 2.4 and 3.4).
 
-## API
+## Components and Interfaces
+
+### API
 
 The routes under `/api/gateway/` sit beside the controller routes. The handlers for checks, Observations and Stills are the existing controller ones, run in the scope above.
 
@@ -101,11 +63,11 @@ The routes under `/api/gateway/` sit beside the controller routes. The handlers 
 
 The device setup endpoints accept `gatewayId` for a device whose model has a way to connect with `"gateway"` in `reachedBy`.
 
-## Registry
+### Registry
 
 The registry already describes each device model once: its capabilities, which ones wake a Mate, and its ways to connect. This story adds the third layer, protocols, and lets a way to connect use one.
 
-### Connection_Protocols
+#### Connection_Protocols
 
 A new table holds the protocols the Gateway speaks:
 
@@ -140,7 +102,7 @@ The first row, `rtsp-onvif`, version 1:
   - `stillMinutes`: minutes, 5 to 1440, default 30.
   - `episodeGapSeconds`: seconds, 10 to 600, default 60.
 
-### Ways to connect
+#### Ways to connect
 
 A way to connect keeps two separate facts:
 
@@ -170,7 +132,7 @@ A trigger on `catalog.device_model` and the registry proposal path apply the sam
 
 Ways without `reachedBy` keep their meaning: a board recognizes them by their `match`, exactly as now. This story changes only the camera model's way, and leaves every other registry entry untouched, including the robot vacuum's. A board reaching a robot vacuum over Wi-Fi, or over a serial cable, still finds it by the same rule, so a Body built that way keeps every part and capability it has (Requirement 1.7). Letting a Gateway reach a robot vacuum would take a protocol and driver for it, and then `"gateway"` would be added to that way's `reachedBy` next to `"board"`, never in place of it.
 
-### Adding a model
+#### Adding a model
 
 The existing "Add a device model" form gains a way to connect "Through a gateway at home". It works like this:
 
@@ -180,7 +142,7 @@ The existing "Add a device model" form gains a way to connect "Through a gateway
 
 The proposal goes through the existing review path. After that, any World owner can add the model and assign it to a Gateway, with no code written (Requirement 9.5).
 
-## Mission Control
+### Mission Control
 
 - **Gateways_Panel**, in World setup:
   - Each Gateway shows its name, online or offline (seen in the last 10 minutes), the computer it reported, and its devices.
@@ -194,7 +156,7 @@ The proposal goes through the existing review path. After that, any World owner 
   - After saving a device, the card tells the owner to enter its login on that computer, with the one command (below).
   - If the device's protocol, at its version, is not in what its Gateway last said it speaks, the card says "Study Mac needs updating to reach this device" and shows the update command (Requirement 9.8).
 
-## The Gateway program
+### The Gateway program
 
 `packages/gateway/animates_gateway.py` is one Python 3 file with the standard library only. It is separate from the board agent: the two share no code and keep separate folders. The few helpers it needs, an HTTP call and an outbox, are written again in it, small.
 
@@ -206,7 +168,7 @@ It keeps its files in `~/.animates-gateway/`:
 - `logins/<deviceId>.json`: one per device, mode `0600`.
 - `gateway.log`
 
-### Install
+#### Install
 
 `gateway-install.sh` (`curl -fsSL <origin>/gateway | sh -s -- CODE`):
 
@@ -219,7 +181,7 @@ It keeps its files in `~/.animates-gateway/`:
 
 It works on macOS and on Linux (Requirements 2.2 and 2.5).
 
-### Commands
+#### Commands
 
 - `pair`
 - `run`: the service.
@@ -228,7 +190,7 @@ It works on macOS and on Linux (Requirements 2.2 and 2.5).
 - `update`: downloads the current program, checks that it runs, replaces the old one, and restarts the service. The token and logins are kept (Requirement 9.9).
 - `status`: lists each device and whether it is reachable, never printing a login.
 
-### Drivers
+#### Drivers
 
 A driver is the code for one Connection_Protocol. Every driver fills in the same small contract:
 
@@ -260,7 +222,7 @@ One failing device never stops the others (Requirement 8.2).
 
 **Missing tools.** A driver can declare a tool it needs. If it starts and finds the tool missing, every check fails with the install line, such as "ffmpeg is missing: brew install ffmpeg" on macOS or the package line on Linux. This is also said once in the log (Requirement 2.7).
 
-### The rtsp-onvif driver
+#### The rtsp-onvif driver
 
 **Stills.** A Still is taken with:
 
@@ -302,7 +264,58 @@ ffmpeg -rtsp_transport tcp -i rtsp://USERNAME:PASSWORD@ADDRESS:STREAMPORT/STREAM
 
 The driver never builds an Observation from anything but a camera reply (Requirement 8.3).
 
-## Testing
+## Data Models
+
+### Data
+
+```sql
+CREATE TABLE app.gateway (
+  id uuid PRIMARY KEY,
+  organization_id uuid NOT NULL,
+  environment_id uuid NOT NULL,          -- the World it belongs to
+  name text NOT NULL,                    -- "Study Mac", chosen by the owner
+  service_principal_id uuid NOT NULL,    -- kind 'environment_gateway', scoped to the World
+  token_hash bytea UNIQUE,               -- null until paired; SHA-256 of the token, which only the Gateway keeps
+  computer text,                         -- what it reported it runs on, such as "macOS 15"
+  last_seen_at timestamptz,
+  removed_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE app.gateway_pairing (       -- like controller_pairing, but for a Gateway, not a device
+  gateway_id uuid NOT NULL, code_hash bytea NOT NULL UNIQUE, expires_at timestamptz NOT NULL, used_at timestamptz, ...
+);
+ALTER TABLE app.installed_device ADD COLUMN gateway_id uuid NULL;   -- the Gateway that reaches it, if any
+```
+
+The constraints are as follows:
+
+- **Same World.** `installed_device.gateway_id` references a Gateway in the same organization and World.
+- **One way in.** A trigger refuses a device that has both an active `controller` and a `gateway_id`, and refuses pairing a Controller for a device that has a `gateway_id` (Requirement 1.4).
+- **Removing a Gateway** sets `removed_at`, clears its token hash, and sets `gateway_id` to null on its devices, so they show that nothing reaches them (Requirement 2.6).
+- **No Mates.** A Gateway has no row in `provider`, so it can never be a device, a Body, or a Mate (Requirement 1.2).
+
+Row-level security lets the World's members read Gateways, and lets owners add, rename and remove them, through definer functions in the style of the controller ones.
+
+## Correctness Properties
+
+This story adds no property-based tests; its checks are the database, API, Mission Control, Gateway program and live checks in Testing Strategy.
+
+## Error Handling
+
+- **Two ways in:** a trigger refuses a device with both an active `controller` and a `gateway_id`, and refuses pairing a Controller for a device that has a `gateway_id` (Requirement 1.4).
+- **Out of scope:** a Gateway can never report for another World, an unassigned device, or the Gateway itself (Requirements 2.4 and 3.4).
+- **A bad way to connect:** the `catalog.device_model` trigger and the registry proposal path refuse it (Requirement 9.4).
+- **Unknown protocol:** each mapped capability gets a failed check, "This gateway needs updating to reach this kind of device.", and the card shows the update command (Requirement 9.8).
+- **Animates unreachable:** the outbox holds Observations and Stills and retries with a growing delay (Requirement 8.1).
+- **One failing device** never stops the others (Requirement 8.2).
+- **Missing tools:** every check fails with the install line, said once in the log (Requirement 2.7).
+- **Camera refused the login:** the `motion` check says so on a 401 or a security fault (Requirement 4.6).
+- **Event subscription failure:** it starts again from the clock step after 5 seconds, doubling up to 5 minutes, and keeps the reason for the next checks (Requirement 6.5).
+- **Still fails on motion:** the summary is "Motion in view; the picture didn't come."
+- **Removed Gateway:** its token hash is cleared and its devices show that nothing reaches them (Requirement 2.6).
+
+## Testing Strategy
+
 
 - **Database** (`POSTGRES_TEST_DATABASE_URL`):
   - Pairing and token resolution.
@@ -343,3 +356,15 @@ The driver never builds an Observation from anything but a camera reply (Require
     - The camera's Mate wakes and reacts.
     - A Routine_Still after the interval.
     - No password in the log, the card or any request.
+
+## What we know about the first camera
+
+A test on November 4, 2026, run from a Mac on the same network, established the following:
+
+- The camera's local stream played with its camera account.
+- Its local control protocol accepted the same account on port 2020.
+- It advertised a continuous pan-tilt velocity space with a movement timeout from 1 to 600 seconds.
+- Pan moved and stopped.
+- Tilt commands were accepted, but no movement was seen.
+
+Movement stays out of this story (Requirement 5.2).

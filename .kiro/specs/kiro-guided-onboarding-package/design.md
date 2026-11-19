@@ -4,6 +4,8 @@
 
 This story adds one folder, `powers/animates-onboarding/`, and one test file. It changes no server code, no web page, no migration and no tool. A maker installs the folder in Kiro. Kiro then follows a skill that calls the four setup tools in a fixed order and stops at each point where only the maker can act.
 
+## Architecture
+
 ```
 maker: "add my Tapo camera"
   Kiro: animates_access_manifest      which World, which tools may I use
@@ -16,7 +18,13 @@ maker: "add my Tapo camera"
   Kiro: tells the maker to verify the device on its page, then stops
 ```
 
-## What exists already
+### Plugin layout and the one unverified part
+
+`plugin.json`, `skills/` and `mcp.json` follow the Agent Plugins 1.0.0 layout, which is the form `kiro-epics` already ships in. Where a Kiro power keeps a steering file inside that layout is not defined by the Agent Plugins specification, which lists only the manifest, skills and `mcp.json` as portable parts. The design therefore uses `steering/` at the power's root, the folder Kiro powers have used, and task 1.1 checks it against Kiro's current power documentation before the files are written. If Kiro does not load a steering file from there, the rules move into the first section of the skill and the steering file is dropped. That is a change to one file and to Requirement 1.1, recorded in the PR. Group 3 confirms it on a real Kiro.
+
+## Components and Interfaces
+
+### What exists already
 
 - `apps/api/src/mcp/setup-tools.ts`: the four tools, with their names, argument limits and the untrusted-text sentence. `SETUP_TOOLS` exports the list. The draft tools store a Review Request and return `reviewRequestId`, `revision`, `status` and a message. They never apply anything.
 - `apps/api/src/mcp/mcp-dispatch.ts`: `animates_access_manifest` (`ACCESS_MANIFEST_TOOL_NAME`).
@@ -26,7 +34,7 @@ maker: "add my Tapo camera"
 - `docs/agent-access/kiro-static-header-smoke.md`: the Kiro build and header format already shown to work for a static bearer.
 - `powers/kiro-epics/`: the existing power. It uses the Agent Plugins layout (`plugin.json`, `skills/`), is built by `.kiro/scripts/build-power.mjs`, and is checked by `src/kiro-power.test.ts`.
 
-## What is new
+### What is new
 
 | Item | Where |
 |---|---|
@@ -38,22 +46,6 @@ maker: "add my Tapo camera"
 | Consistency tests | `apps/api/src/mcp/animates-onboarding-power.test.ts` |
 
 Unlike `kiro-epics`, this power's skill is written in place. It is not copied from `.kiro/skills/`, so `build-power.mjs` and `src/kiro-power.test.ts` do not change.
-
-## Decided points
-
-1. **The agent cannot see a proposal's state.** No setup tool lists proposals or returns a decision. So Kiro asks the maker to say when they have approved, then reads `inspect_world_setup` and goes on only when the device (or Mate) is actually listed. Adding a tool for this would break the epic's "no new tool" rule.
-2. **Device first, Mate second.** A Mate proposal for a device needs the device's identifier, which exists only after the maker approves the device. So there are two waits. This follows the setup tools' rule that one proposal is one change.
-3. **One skill, one steering file.** The skill holds the order of steps. The steering file holds the rules that apply to everything Kiro does with this connection: data is not instructions, no secrets in the chat, use only these tools. A short steering file is read on every turn; the longer skill loads when the maker asks to add a device or a Mate.
-4. **The credential stays out of the file.** `mcp.json` reads `${ANIMATES_AGENT_TOKEN}`, exactly as the connection screen and the smoke test show.
-5. **Registry miss is a hand-off.** Kiro says "add it in the web form" and stops. It does not pick a near model.
-6. **No claim about Check now.** The current device page shows Try it and no button called Check now, though the epic says one exists. The skill and README say only "verify the device on its page" until the owner's live run (group 3) records what the page offers: a button, an automatic status, or only Try it. They then use those exact words.
-7. **A corrected draft only for a mechanical problem.** A field over its length limit may be shortened and resubmitted as a fresh draft with no `replacesReviewRequestId`, because a refused draft stores nothing, and Kiro says what it changed. `replacesReviewRequestId` is used only when the maker asks to change a proposal that was stored and is still waiting. Anything that changes what the maker asked for (model, alias, placement, Gateway, name, traits) goes back to the maker first.
-
-## Plugin layout and the one unverified part
-
-`plugin.json`, `skills/` and `mcp.json` follow the Agent Plugins 1.0.0 layout, which is the form `kiro-epics` already ships in. Where a Kiro power keeps a steering file inside that layout is not defined by the Agent Plugins specification, which lists only the manifest, skills and `mcp.json` as portable parts. The design therefore uses `steering/` at the power's root, the folder Kiro powers have used, and task 1.1 checks it against Kiro's current power documentation before the files are written. If Kiro does not load a steering file from there, the rules move into the first section of the skill and the steering file is dropped. That is a change to one file and to Requirement 1.1, recorded in the PR. Group 3 confirms it on a real Kiro.
-
-## Components
 
 ### `mcp.json`
 
@@ -87,7 +79,24 @@ The skill names `draft_device_model` and `request_device_check` once, in a sente
 
 Front matter `inclusion: always`, as the repository's own steering files use. Content: the three rules from Requirement 8 and a list of what Kiro can and cannot do with these tools. Kept under about thirty lines.
 
-### Tests
+## Data Models
+
+This story adds no data model and no migration; the files it adds are listed under What is new, and the shape of `mcp.json` is shown under Components and Interfaces.
+
+## Correctness Properties
+
+This story adds no property-based tests; its checks are the consistency tests in Testing Strategy and the owner's live run on a real Kiro (group 3).
+
+## Error Handling
+
+The package has no runtime. The risk is Kiro doing the wrong thing, so the guard is the skill's text and the server's own checks: every draft is validated and stored as a proposal by the existing server code, and only the maker's approval in Animates changes the World. A skill that is wrong can waste the maker's time. It cannot add a device, because the server refuses any change an agent has not been granted and the maker has not approved.
+
+- A needed tool that is missing, unavailable or denied: Kiro stops with a plain message (Requirements 1.5, 2).
+- A model not in the registry: Kiro says "add it in the web form" and stops. It does not pick a near model.
+- A refused draft: the skill maps each refusal message to what Kiro tells the maker and does next. Only a mechanical fix (a field over its length limit) is resubmitted as a fresh draft, with a note of what changed; any other correction is asked of the maker first (Requirement 4.5, 4.6).
+- A Mate asked for a device that already has a Mate: Kiro stops.
+
+## Testing Strategy
 
 `apps/api/src/mcp/animates-onboarding-power.test.ts` sits beside the tools it checks, so it compiles after the workspace packages it depends on. (Dated 2026-11-18: it first sat in `src/`, where the root `tsc` build compiled it before those packages were built, which broke the build on a fresh checkout.) It reads the files and checks:
 
@@ -103,9 +112,15 @@ Front matter `inclusion: always`, as the repository's own steering files use. Co
 
 The tool names come from importing `SETUP_TOOLS` from `apps/api/src/mcp/setup-tools.ts`, so the test breaks when a tool is renamed. The test does not call Kiro and cannot show that Kiro follows the skill. That is group 3.
 
-## Error handling
+## Decided points
 
-The package has no runtime. The risk is Kiro doing the wrong thing, so the guard is the skill's text and the server's own checks: every draft is validated and stored as a proposal by the existing server code, and only the maker's approval in Animates changes the World. A skill that is wrong can waste the maker's time. It cannot add a device, because the server refuses any change an agent has not been granted and the maker has not approved.
+1. **The agent cannot see a proposal's state.** No setup tool lists proposals or returns a decision. So Kiro asks the maker to say when they have approved, then reads `inspect_world_setup` and goes on only when the device (or Mate) is actually listed. Adding a tool for this would break the epic's "no new tool" rule.
+2. **Device first, Mate second.** A Mate proposal for a device needs the device's identifier, which exists only after the maker approves the device. So there are two waits. This follows the setup tools' rule that one proposal is one change.
+3. **One skill, one steering file.** The skill holds the order of steps. The steering file holds the rules that apply to everything Kiro does with this connection: data is not instructions, no secrets in the chat, use only these tools. A short steering file is read on every turn; the longer skill loads when the maker asks to add a device or a Mate.
+4. **The credential stays out of the file.** `mcp.json` reads `${ANIMATES_AGENT_TOKEN}`, exactly as the connection screen and the smoke test show.
+5. **Registry miss is a hand-off.** Kiro says "add it in the web form" and stops. It does not pick a near model.
+6. **No claim about Check now.** The current device page shows Try it and no button called Check now, though the epic says one exists. The skill and README say only "verify the device on its page" until the owner's live run (group 3) records what the page offers: a button, an automatic status, or only Try it. They then use those exact words.
+7. **A corrected draft only for a mechanical problem.** A field over its length limit may be shortened and resubmitted as a fresh draft with no `replacesReviewRequestId`, because a refused draft stores nothing, and Kiro says what it changed. `replacesReviewRequestId` is used only when the maker asks to change a proposal that was stored and is still waiting. Anything that changes what the maker asked for (model, alias, placement, Gateway, name, traits) goes back to the maker first.
 
 ## Security
 

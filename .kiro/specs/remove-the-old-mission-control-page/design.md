@@ -4,14 +4,9 @@
 
 This story deletes code that nothing reaches. The old page `App` (`apps/mission-control/src/App.tsx`) is imported by no file except its own test. `Platform.tsx` stopped routing it in "One page for every World", and `main.tsx` renders only `Platform`. The route `GET /api/mission-control` (`apps/api/src/app.ts`) is called only by that page's client (`createMissionControlApiClient`) and by six API tests. The story removes the page, its test, the route, and the route's use in tests. It adds no code, no table, no endpoint and no migration.
 
-## Decided Points
+## Architecture
 
-1. **Delete, do not deprecate.** The owner decided on 2026-11-18 (Design of "One page for every World", Decided Point 8) to delete the page and the route and to keep `POST /api/observations`. Nothing else calls the route (checked by search below), so no stub or redirect is left.
-2. **The service stays.** `LocalMissionControlService` still builds the observation response for `POST /api/observations`, `PUT /api/gateway/observations` calls `acceptGenuineObservation`, and `projectWorld` uses its `authentication` type. Its `getView` method is no longer called by the app, but its own tests (`mission-control-store.test.ts`, `mission-control-memories.test.ts`) and the rewritten API tests read it. Removing it would grow the story.
-3. **Keep coverage by reading the service directly.** Tests that used the route only as a window onto the service read the same view from the service. The test that proved the interactive sign-in boundary moves to `GET /api/world`, which asks for the same `tenant_read` operation. `POST /api/observations` already has its own `observation_ingest` boundary tests.
-4. **No folder rename, no stylesheet cleanup, no message rewording.** See the Non-Goals in the requirements.
-
-## What exists already
+### What exists already
 
 - `apps/mission-control/src/App.tsx` (365 lines): exports `ContentLabel`, `MissionControlView`, `MissionControlScreenState`, `MissionControlApiClient`, `createMissionControlApiClient` and `App`. `App.test.tsx` (196 lines) imports only from `./App.js`. A search of `apps` finds no other importer.
 - `apps/mission-control/src/main.tsx` renders `Platform`. `Platform.tsx` has no import of `App` and routes `/dead-reckoning` to the World page.
@@ -20,17 +15,19 @@ This story deletes code that nothing reaches. The old page `App` (`apps/mission-
 - `apps/api/src/app.test.ts`: tests that call the route, listed in the next section.
 - The `Dockerfile`, `package.json` workspaces and `README.md` name the folder `apps/mission-control`, which stays.
 
-## What is new
+## Components and Interfaces
+
+### What is new
 
 Nothing is added. The changes are deletions and test edits.
 
-### Deleted
+#### Deleted
 
 - `apps/mission-control/src/App.tsx`
 - `apps/mission-control/src/App.test.tsx` (its tests check only the deleted page and client)
 - In `apps/api/src/app.ts`, the `api.get("/api/mission-control", ...)` block. After it goes, check that every import in the file is still used (`LocalMissionControlService`, `MissionControlInputError`, `MissionControlService`, `MissionControlView` all are, by the observation and gateway routes). Remove an import only if lint says it is unused.
 
-### Changed tests in `apps/api/src/app.test.ts`
+#### Changed tests in `apps/api/src/app.test.ts`
 
 Each line below is an existing test this story changes, with what replaces it. They are listed in the pull request.
 
@@ -47,7 +44,7 @@ The test "does not route persisted gateway data as genuine while the selected li
 
 One thing to check when writing the "interactive authentication" change: `GET /api/world` returns 503 when the `world` option is missing, so the test must pass one. Read the existing `apiWith` helper and the `WorldView` type before editing, and check the 200 body is the stub's value.
 
-### Checks that nothing still points at the deleted code
+#### Checks that nothing still points at the deleted code
 
 A task runs these searches and reports the results:
 
@@ -57,12 +54,17 @@ A task runs these searches and reports the results:
 
 Earlier specs that name the route (`one-page-for-every-world`, the frozen `dead-reckoning` spec, others) are history and stay as written.
 
-## Security
+## Data Models
 
-- The change removes an authenticated read route. It adds none and relaxes no check.
-- `POST /api/observations` keeps its sign-in rule, input checks and redaction. `POST /api/observations` has its own `observation_ingest` boundary tests, which stay. The rewritten sign-in test checks the `tenant_read` boundary on `GET /api/world`.
-- The route removed needed `tenant_read`. Nothing else depended on that path, so no permission becomes unused or loosened.
-- No row-level security policy, migration or database function changes.
+This story adds no table, column or migration, and changes no data shape; see the Overview.
+
+## Correctness Properties
+
+This story adds no property-based tests; its checks are the build, lint, unit and API tests in Testing Strategy.
+
+## Error Handling
+
+This story specifies no new failure behaviour; the existing error handling of `POST /api/observations` stays as it is (see Security and Testing Strategy).
 
 ## Testing Strategy
 
@@ -74,6 +76,20 @@ No generated test sweeps. The proof is:
 - The three searches above return nothing.
 - Before each test run, load `~/dead-reckoning-test.env` and pass `POSTGRES_TEST_DATABASE_URL` on the `npm test` command line. Report the full test count, and that the database tests ran and were not skipped. The count falls by the number of tests in the deleted `App.test.tsx`; the report gives both numbers.
 - Existing tests this story changes: only the six above and the deleted `App.test.tsx`. Each is listed in the pull request with the requirement that replaces it (Requirements 1.3, 2 and 3). The tenant-isolation and transaction-runner tests pass unchanged.
+
+## Decided Points
+
+1. **Delete, do not deprecate.** The owner decided on 2026-11-18 (Design of "One page for every World", Decided Point 8) to delete the page and the route and to keep `POST /api/observations`. Nothing else calls the route (checked by search below), so no stub or redirect is left.
+2. **The service stays.** `LocalMissionControlService` still builds the observation response for `POST /api/observations`, `PUT /api/gateway/observations` calls `acceptGenuineObservation`, and `projectWorld` uses its `authentication` type. Its `getView` method is no longer called by the app, but its own tests (`mission-control-store.test.ts`, `mission-control-memories.test.ts`) and the rewritten API tests read it. Removing it would grow the story.
+3. **Keep coverage by reading the service directly.** Tests that used the route only as a window onto the service read the same view from the service. The test that proved the interactive sign-in boundary moves to `GET /api/world`, which asks for the same `tenant_read` operation. `POST /api/observations` already has its own `observation_ingest` boundary tests.
+4. **No folder rename, no stylesheet cleanup, no message rewording.** See the Non-Goals in the requirements.
+
+## Security
+
+- The change removes an authenticated read route. It adds none and relaxes no check.
+- `POST /api/observations` keeps its sign-in rule, input checks and redaction. `POST /api/observations` has its own `observation_ingest` boundary tests, which stay. The rewritten sign-in test checks the `tenant_read` boundary on `GET /api/world`.
+- The route removed needed `tenant_read`. Nothing else depended on that path, so no permission becomes unused or loosened.
+- No row-level security policy, migration or database function changes.
 
 ## Open Questions for the Owner
 

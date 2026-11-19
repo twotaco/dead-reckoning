@@ -4,6 +4,8 @@
 
 The Home Gateway already reaches Wi-Fi cameras for a World. This story adds a second driver to it, for Tuya's cloud API, and two things the camera never needed: running approved actions, and a per-capability setting for them.
 
+## Architecture
+
 What already exists, and is reused as it is:
 
 | Part | Where | Used for |
@@ -28,7 +30,9 @@ What is new:
 
 Nothing is written for one Tuya model in code. The driver deals in Status_Codes and Command_Codes. The registry says what they mean.
 
-## Tuya's cloud, as the driver uses it
+## Components and Interfaces
+
+### Tuya's cloud, as the driver uses it
 
 Part of this was verified on 18 November 2026, read-only, against the owner's own Tuya cloud project, and is recorded in `docs/devices/tuya-cloud.md`. The rest follows Tuya's documentation ([signing requests](https://developer.tuya.com/en/docs/iot/new-singnature?id=Kbw0q34cs2e5g), [request structure](https://developer.tuya.com/en/docs/iot/api-request?id=Ka4a8uuo1j4t4)) and is marked below as not yet verified. The live check (task 7) confirms it, and the design follows what it finds.
 
@@ -49,7 +53,65 @@ Two limits are accepted and shown to the owner:
 - **Query parameters are signed in sorted order.** The signed path lists them sorted by name, or Tuya answers `1004 sign invalid`. The driver sorts them in one place, and a test covers it.
 - **Private data.** The device list carries each device's local key, address and location. The driver keeps only the id and name. Nothing else from that list is stored, logged or sent. Member numbers and alarm history are household data: they appear only in the World's Observations, never in the registry (Requirement 4.13).
 
-## Data
+### API
+
+New routes beside the existing Gateway ones. Each handler reuses the controller one (`claimAction`, `finishAction`) under the Gateway's scope, the way `checks` and `observe` do.
+
+| Route | What it does |
+|---|---|
+| `POST /api/gateway/devices/:deviceId/actions/claim` | Claims the next approved action for that one assigned device, or returns none. |
+| `POST /api/gateway/devices/:deviceId/actions/:actionId/result` | Reports how a claimed action went (sent, outcome, a short response with no login). |
+| `PUT /api/worlds/:environmentId/devices/:providerId/capabilities/:capability/switch` (owner) | The Control_Switch: `enabled`. Calls `app.set_capability_switch`. |
+
+Changes to existing code in `apps/api/src/gateways.ts`:
+
+- `GatewayService` gains `claim` and `finish`, each calling `#device` with `action_claim` or `action_result`. The `#device` operation type lists them.
+- `mergeDevice` matches pattern features. `features[feature]` is looked up exactly, then by pattern, for the `kind`. Control features are checkable for checks only: `checks` accepts a Control's capability, and `observe` still refuses it.
+- `checks` for a Control does not make it Available. It stores the check text and, on failure, marks it Unavailable, and on success leaves its status as it is (Requirement 5.3). A read capability behaves as for a camera.
+- `list_gateway_devices` gains the device model's capability definitions, so the Gateway can see each Control's `command`. The function is replaced with an added column and the same grants, in the new migration.
+- The device list never carries a login. `deviceId` and `accessSecret` are Connection_Fields, so they are asked for on the Gateway's computer and never sent (Requirement 1.4). The list says `secret: true` for the secret field and no value for either.
+
+The Observation body for a Reading is the existing one: `observationType` is the mapped capability, `at` is the device's last report time, and `fact` is `{summary, value, unit, code, deviceTime: "reported"|"unknown"}`. A threshold trigger reads `fact.value` as it does now. A device-time of `unknown` is the Requirement 4.4 note.
+
+### The Gateway program
+
+`packages/gateway/animates_gateway.py` keeps its structure. The new code:
+
+- **`TuyaCloudDriver`**, registered in `DRIVERS` as `("tuya-cloud", 1)`, filling the existing contract: `check()`, `start()`, `stop()`, and `report(feature, summary, picture=None)`. It needs a way to send a value and a time with a report, so `make_reporter` and `Outbox.enqueue` gain two optional arguments, `value` and `source_time`, which go into `fact` and `at`. The camera driver passes neither and is unchanged.
+- **Signing and requests** are small functions with a clock and an HTTP function passed in, so tests run with no network.
+- **Reading States.** A thread reads the mapped State Status_Codes every `readMinutes`. For each, it scales the value by the code's scale from the Device_Capability_List and reports it when it is new, changed, or the routine interval has passed (Requirement 4.5). It never reports a code the device did not return (Requirement 4.9).
+- **Reading Events.** For the mapped Event codes, the same thread calls `GET /v2.0/cloud/thing/{id}/report-logs` (with `codes`, `start_time`, `end_time`, `size`) from the Read_Point, which is the newest event time it has already sent. Each logged Event is sent as its own Observation: `at` is the event's own time, `fact.value` its value, and its report key is built from the code, event time and value, so a repeat of the same record is refused by the existing idempotent ingest rather than shown twice. The Read_Point is written to `~/.animates-gateway/state/<deviceId>.json` (mode `0600`, holding no login) after the Observations are queued, and the outbox holds them across a restart. After a long absence the first read starts no earlier than `eventLookbackMinutes` ago and logs that older events were not read (Requirement 4.12). Tuya's Device Status Notification could push events instead, which would need an inbound path this story does not build.
+- **Door_Lock_Operations.** The driver holds a small table of the operations the protocol declares, one function each. The only one is `door-lock-remote-unlock`, no parameters: `POST /v1.0/devices/{id}/door-lock/password-ticket` with `{}` gives a `ticket_id`, then `POST /v1.0/devices/{id}/door-lock/password-free/open-door` with `{"ticket_id": …}`. The route is verified (tested 19 November 2026, `docs/devices/tuya-cloud.md`). It works only while the lock is awake, after someone touches the keypad. A sleeping lock drops the command and Tuya still answers `success: true`, so that answer is never the outcome, and nothing in Animates can wake the lock or tell that it is asleep. Query parameters are sorted in the signed path.
+- **Checks.** A read passes when its code was returned; an Event code passes when the Event_Log call answers. A Control passes when the device's own capability list offers its code and value. A code missing from the list fails with "the device does not offer that code" (Requirement 3.4). A refused login, an ended Tuya service, and an unreachable cloud each have their own message, with no login in it.
+- **Running actions.** `run` gets a third loop beside the device pass and the outbox: every 5 seconds it asks `/actions/claim` for each device whose driver is running and whose protocol has Controls. On a claim, the Gateway:
+  1. Checks the command is `tuya-command` or `tuya-operation`, and that its code and value, or its operation, equal the device's registry-mapped Control for that capability. Anything else is refused and reported not sent.
+  2. Writes the claim id to a small file before sending, so a restart cannot send it again (Requirement 6.8).
+  3. Sends the one command.
+  4. For a command, reads the relevant Status_Code once after a short wait and compares it with the value the command should leave. For remote unlock, polls the Event_Log for about 15 seconds for `remote_no_dp_key` and then `unlock_app`, both dated after the command (Requirement 6.5). The driver asks for these two codes itself to confirm; it sends an Observation for them only if the registry entry maps them.
+  5. Posts the result: `sent` and `successful` only when the new Reading, or the two unlock Events, show the change; `inconclusive` when they do not or cannot be read (for a lock, with "did not reach the lock, which may be asleep" after about 15 seconds; inconclusive does not mark the capability Unavailable, which a failed outcome would); `not_sent` when Tuya refuses, with the reason (Requirements 6.4 to 6.7).
+- **Restart.** On start, a claim file with no result is reported `uncertain` and removed. The database already ends a claim that never reports, as for a board.
+- **Login.** `login` asks for the Connection_Fields. When another device already has a Tuya login, it offers to reuse that project's Data_Center, Access_ID and Access_Secret, and asks only for the Tuya_Device_Id (Requirement 1.5). The files are mode `0600` as now. `SECRETS` and `redact()` cover the Access_ID, Access_Secret, device id, and every token the driver holds.
+- **Listing codes.** `tuya-codes [device-name]` prints the Device_Capability_List through one specifications call and sends nothing to the device (Requirement 3). It never prints the login, and never the device's local key, address or location.
+- **Version.** The program's version is raised, so `status` and the Device_Card can say which Gateways need `update` for Tuya.
+
+### Mission Control
+
+In the existing World page and Device_Card (`apps/mission-control/src/MakerPages.tsx`, `Gateways.tsx`):
+
+- **Tuya steps** on the card of a device with a `tuya-cloud` way, naming the Tuya developer account, cloud project, linking the Smart Life account, and the free trial that must be renewed every few months (Requirement 1.9).
+- **Reading_Age** next to each Reading, using the existing `formatWhen` in `Platform.tsx`, and "old" when past `oldAfterMinutes` (Requirement 4.6, 4.7).
+- **Control_Switch** on each physical capability row: On or Off. Try it for a Tuya Control uses the same panel; `TRYABLE` in `MakerPages.tsx` gets Tuya Controls from the capability's own summary, not a list in code.
+- **Add a device model** form: the protocol choice offers `tuya-cloud`, and for a pattern feature lets the contributor type a Status_Code or a command label and pick a capability. It also lets them write a Control's code and value and mark it sensitive.
+- **Remote unlock note** on the lock's card: remote unlock works only while someone is at the lock with its keypad awake (Requirement 8.5).
+- **Gateway needs updating** (Requirement 9.2) uses the existing card text and update command.
+
+### What a Mate is given
+
+Readings reach a Mate's prompt today as `{at, summary}` lines (`latestReports` and `readings` in `packages/application/src/channel.ts`). The `at` is the Observation's source time, which for Tuya is the device's last report. The change is where those lines are written: each carries its age (such as "reported 12 minutes before now"), and a Reading past its old limit says "old reading". The Gateway also sets `deviceTime` so the prompt can say the device's own time was unknown. `evaluateTrigger` ignores a reading marked old, so an old value cannot wake anyone as if it were new (Requirement 4.7). The age is computed in the application layer from `at`, so no clock is stored.
+
+A Mate with a Control proposes it as it does any physical action, through `app.propose_device_action`. The Mate's instructions already say what its device can do from its capabilities, so no prompt text about Tuya is added.
+
+## Data Models
 
 One new migration, the next free number when it is built (057 at the time of writing, since 050 to 056 belong to the open story *Mates choose when to speak*; the number is checked against `origin/main` and the open branches before it is written). It has a `-- Down Migration` section and is described in `packages/postgres/MIGRATIONS.md` in the same commit. No existing migration is edited and no existing row-level security policy is weakened or replaced.
 
@@ -127,74 +189,20 @@ Today a Gateway is refused `action_claim` and `action_result` (migration 32 puts
 
 A board can never claim for a Gateway device. `app.current_controller_provider()` for a board returns only its own device, and a Gateway device has no board by the one-way-in rule (Requirement 6.10).
 
-## API
+## Correctness Properties
 
-New routes beside the existing Gateway ones. Each handler reuses the controller one (`claimAction`, `finishAction`) under the Gateway's scope, the way `checks` and `observe` do.
+This story adds no property-based tests; its checks are the database, API, Mission Control, application, Gateway program and live checks in Testing Strategy.
 
-| Route | What it does |
-|---|---|
-| `POST /api/gateway/devices/:deviceId/actions/claim` | Claims the next approved action for that one assigned device, or returns none. |
-| `POST /api/gateway/devices/:deviceId/actions/:actionId/result` | Reports how a claimed action went (sent, outcome, a short response with no login). |
-| `PUT /api/worlds/:environmentId/devices/:providerId/capabilities/:capability/switch` (owner) | The Control_Switch: `enabled`. Calls `app.set_capability_switch`. |
+## Error Handling
 
-Changes to existing code in `apps/api/src/gateways.ts`:
+- The driver renews its Tuya token a few minutes before it ends, and signs in again on a "token invalid" reply.
+- A Control check fails with "the device does not offer that code" when the device's capability list lacks its code; a refused login, an ended Tuya service and an unreachable cloud each have their own message, with no login in it.
+- `app.propose_device_action` and `app.try_device_action` refuse a capability whose `owner_enabled` is false, with "that is switched off".
+- The Gateway refuses, and reports not sent, a claimed action whose command, code and value, or operation do not equal the registry-mapped Control.
+- An action is `successful` only when the new Reading, or the two unlock Events, show the change; otherwise `inconclusive`, and `not_sent` when Tuya refuses, with the reason. Inconclusive does not mark the capability Unavailable; a failed outcome would.
+- On start, a claim file with no result is reported `uncertain` and removed, so a restart cannot send the action again.
 
-- `GatewayService` gains `claim` and `finish`, each calling `#device` with `action_claim` or `action_result`. The `#device` operation type lists them.
-- `mergeDevice` matches pattern features. `features[feature]` is looked up exactly, then by pattern, for the `kind`. Control features are checkable for checks only: `checks` accepts a Control's capability, and `observe` still refuses it.
-- `checks` for a Control does not make it Available. It stores the check text and, on failure, marks it Unavailable, and on success leaves its status as it is (Requirement 5.3). A read capability behaves as for a camera.
-- `list_gateway_devices` gains the device model's capability definitions, so the Gateway can see each Control's `command`. The function is replaced with an added column and the same grants, in the new migration.
-- The device list never carries a login. `deviceId` and `accessSecret` are Connection_Fields, so they are asked for on the Gateway's computer and never sent (Requirement 1.4). The list says `secret: true` for the secret field and no value for either.
-
-The Observation body for a Reading is the existing one: `observationType` is the mapped capability, `at` is the device's last report time, and `fact` is `{summary, value, unit, code, deviceTime: "reported"|"unknown"}`. A threshold trigger reads `fact.value` as it does now. A device-time of `unknown` is the Requirement 4.4 note.
-
-## The Gateway program
-
-`packages/gateway/animates_gateway.py` keeps its structure. The new code:
-
-- **`TuyaCloudDriver`**, registered in `DRIVERS` as `("tuya-cloud", 1)`, filling the existing contract: `check()`, `start()`, `stop()`, and `report(feature, summary, picture=None)`. It needs a way to send a value and a time with a report, so `make_reporter` and `Outbox.enqueue` gain two optional arguments, `value` and `source_time`, which go into `fact` and `at`. The camera driver passes neither and is unchanged.
-- **Signing and requests** are small functions with a clock and an HTTP function passed in, so tests run with no network.
-- **Reading States.** A thread reads the mapped State Status_Codes every `readMinutes`. For each, it scales the value by the code's scale from the Device_Capability_List and reports it when it is new, changed, or the routine interval has passed (Requirement 4.5). It never reports a code the device did not return (Requirement 4.9).
-- **Reading Events.** For the mapped Event codes, the same thread calls `GET /v2.0/cloud/thing/{id}/report-logs` (with `codes`, `start_time`, `end_time`, `size`) from the Read_Point, which is the newest event time it has already sent. Each logged Event is sent as its own Observation: `at` is the event's own time, `fact.value` its value, and its report key is built from the code, event time and value, so a repeat of the same record is refused by the existing idempotent ingest rather than shown twice. The Read_Point is written to `~/.animates-gateway/state/<deviceId>.json` (mode `0600`, holding no login) after the Observations are queued, and the outbox holds them across a restart. After a long absence the first read starts no earlier than `eventLookbackMinutes` ago and logs that older events were not read (Requirement 4.12). Tuya's Device Status Notification could push events instead, which would need an inbound path this story does not build.
-- **Door_Lock_Operations.** The driver holds a small table of the operations the protocol declares, one function each. The only one is `door-lock-remote-unlock`, no parameters: `POST /v1.0/devices/{id}/door-lock/password-ticket` with `{}` gives a `ticket_id`, then `POST /v1.0/devices/{id}/door-lock/password-free/open-door` with `{"ticket_id": …}`. The route is verified (tested 19 November 2026, `docs/devices/tuya-cloud.md`). It works only while the lock is awake, after someone touches the keypad. A sleeping lock drops the command and Tuya still answers `success: true`, so that answer is never the outcome, and nothing in Animates can wake the lock or tell that it is asleep. Query parameters are sorted in the signed path.
-- **Checks.** A read passes when its code was returned; an Event code passes when the Event_Log call answers. A Control passes when the device's own capability list offers its code and value. A code missing from the list fails with "the device does not offer that code" (Requirement 3.4). A refused login, an ended Tuya service, and an unreachable cloud each have their own message, with no login in it.
-- **Running actions.** `run` gets a third loop beside the device pass and the outbox: every 5 seconds it asks `/actions/claim` for each device whose driver is running and whose protocol has Controls. On a claim, the Gateway:
-  1. Checks the command is `tuya-command` or `tuya-operation`, and that its code and value, or its operation, equal the device's registry-mapped Control for that capability. Anything else is refused and reported not sent.
-  2. Writes the claim id to a small file before sending, so a restart cannot send it again (Requirement 6.8).
-  3. Sends the one command.
-  4. For a command, reads the relevant Status_Code once after a short wait and compares it with the value the command should leave. For remote unlock, polls the Event_Log for about 15 seconds for `remote_no_dp_key` and then `unlock_app`, both dated after the command (Requirement 6.5). The driver asks for these two codes itself to confirm; it sends an Observation for them only if the registry entry maps them.
-  5. Posts the result: `sent` and `successful` only when the new Reading, or the two unlock Events, show the change; `inconclusive` when they do not or cannot be read (for a lock, with "did not reach the lock, which may be asleep" after about 15 seconds; inconclusive does not mark the capability Unavailable, which a failed outcome would); `not_sent` when Tuya refuses, with the reason (Requirements 6.4 to 6.7).
-- **Restart.** On start, a claim file with no result is reported `uncertain` and removed. The database already ends a claim that never reports, as for a board.
-- **Login.** `login` asks for the Connection_Fields. When another device already has a Tuya login, it offers to reuse that project's Data_Center, Access_ID and Access_Secret, and asks only for the Tuya_Device_Id (Requirement 1.5). The files are mode `0600` as now. `SECRETS` and `redact()` cover the Access_ID, Access_Secret, device id, and every token the driver holds.
-- **Listing codes.** `tuya-codes [device-name]` prints the Device_Capability_List through one specifications call and sends nothing to the device (Requirement 3). It never prints the login, and never the device's local key, address or location.
-- **Version.** The program's version is raised, so `status` and the Device_Card can say which Gateways need `update` for Tuya.
-
-## Mission Control
-
-In the existing World page and Device_Card (`apps/mission-control/src/MakerPages.tsx`, `Gateways.tsx`):
-
-- **Tuya steps** on the card of a device with a `tuya-cloud` way, naming the Tuya developer account, cloud project, linking the Smart Life account, and the free trial that must be renewed every few months (Requirement 1.9).
-- **Reading_Age** next to each Reading, using the existing `formatWhen` in `Platform.tsx`, and "old" when past `oldAfterMinutes` (Requirement 4.6, 4.7).
-- **Control_Switch** on each physical capability row: On or Off. Try it for a Tuya Control uses the same panel; `TRYABLE` in `MakerPages.tsx` gets Tuya Controls from the capability's own summary, not a list in code.
-- **Add a device model** form: the protocol choice offers `tuya-cloud`, and for a pattern feature lets the contributor type a Status_Code or a command label and pick a capability. It also lets them write a Control's code and value and mark it sensitive.
-- **Remote unlock note** on the lock's card: remote unlock works only while someone is at the lock with its keypad awake (Requirement 8.5).
-- **Gateway needs updating** (Requirement 9.2) uses the existing card text and update command.
-
-## What a Mate is given
-
-Readings reach a Mate's prompt today as `{at, summary}` lines (`latestReports` and `readings` in `packages/application/src/channel.ts`). The `at` is the Observation's source time, which for Tuya is the device's last report. The change is where those lines are written: each carries its age (such as "reported 12 minutes before now"), and a Reading past its old limit says "old reading". The Gateway also sets `deviceTime` so the prompt can say the device's own time was unknown. `evaluateTrigger` ignores a reading marked old, so an old value cannot wake anyone as if it were new (Requirement 4.7). The age is computed in the application layer from `at`, so no clock is stored.
-
-A Mate with a Control proposes it as it does any physical action, through `app.propose_device_action`. The Mate's instructions already say what its device can do from its capabilities, so no prompt text about Tuya is added.
-
-## Safety and honesty
-
-- **Approval is the existing path.** A Control is recorded, approved or declined, expires, is claimed once, and reports, exactly as a board's action. The only new gate is `owner_enabled`, on the capability, checked where the action is created, not in the Gateway. Approval rules are unchanged.
-- **The Gateway is the last check, not the only one.** It sends only the command the registry maps to the claimed capability. An action carrying anything else is refused.
-- **A command is not an outcome.** Tuya accepting a command is recorded as sent. Success needs a new Reading showing the change. Otherwise the outcome is inconclusive, with the reason on the record.
-- **A lock starts Off.** Turning it on changes nothing about approval, which follows the existing rules. Nothing in this story adds an Auto setting, and the design makes no claim that a lock or smoke alarm protects the house.
-- **Tuya credentials never leave the computer.** They are not in the device list, the checks, the Observations, the logs or the card (Requirement 1.4).
-- **No invented readings.** A quiet sensor shows an old reading with its age, not a fresh one.
-
-## Testing
+## Testing Strategy
 
 - **Database** (`POSTGRES_TEST_DATABASE_URL`), in new files so existing tests stay unchanged:
   - A Gateway claims and finishes an action for an assigned device, and is refused for an unassigned one, another World's, a reassigned one, and a removed one.
@@ -222,6 +230,15 @@ A Mate with a Control proposes it as it does any physical action, through `app.p
   - `tuya-codes` sending nothing to the device.
   - The camera driver's existing tests passing unchanged.
 - **Live check** (owner, task 7): the sensor's real age and the alarm's state. For the lock, an unlock with the owner's temporary keypad code shows as an `unlock_temporary` event, and, after the owner turns the Control on and wakes the keypad by hand just before, one approved remote unlock is confirmed by `remote_no_dp_key` then `unlock_app`. The doorbell is not tested, because this lock has no doorbell key; its entry keeps the doorbell code.
+
+## Safety and honesty
+
+- **Approval is the existing path.** A Control is recorded, approved or declined, expires, is claimed once, and reports, exactly as a board's action. The only new gate is `owner_enabled`, on the capability, checked where the action is created, not in the Gateway. Approval rules are unchanged.
+- **The Gateway is the last check, not the only one.** It sends only the command the registry maps to the claimed capability. An action carrying anything else is refused.
+- **A command is not an outcome.** Tuya accepting a command is recorded as sent. Success needs a new Reading showing the change. Otherwise the outcome is inconclusive, with the reason on the record.
+- **A lock starts Off.** Turning it on changes nothing about approval, which follows the existing rules. Nothing in this story adds an Auto setting, and the design makes no claim that a lock or smoke alarm protects the house.
+- **Tuya credentials never leave the computer.** They are not in the device list, the checks, the Observations, the logs or the card (Requirement 1.4).
+- **No invented readings.** A quiet sensor shows an old reading with its age, not a fresh one.
 
 ## Decisions the earlier documents left open
 

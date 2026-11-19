@@ -23,21 +23,9 @@ The maker decides each Review Request on a new panel in the World page. Approvin
 - No existing RLS policy is weakened or replaced. No existing migration is edited.
 - No MCP tool decides or applies a Review Request.
 
-## Decided Points
+## Architecture
 
-Settled with the owner on 2026-11-17.
-
-1. **Scope.** `draft_device_model` and `request_device_check` stay out, as the epic says. They stay Unavailable with the reason `not_built`.
-2. **Placement.** A placement such as "deck" is fine to share with the agent. It is in the inspect field list and in the draft input.
-3. **Mates are reviewable and detachable, not removable.** A Mate added through this flow can be renamed and detached from its device (`updateMate`, `setMateBody(null)`). This story adds no remove-Mate action. The review page says "You can rename or detach this Mate later; it can't be removed." The epic wording is "reviewable and detachable", not "reversible".
-4. **Roles.** Observer for the two inspect tools. Task 2.1 checks the field list against what the web page shows an Observer, and the role is raised only if the list shows more.
-5. **Pending_Limit.** 10 open proposals per connection, a constant in code.
-6. **One proposal, one change.** A device and its Mate are two proposals. The Mate draft names a device that exists.
-7. **A failed apply.** The request stays `awaiting_decision`, nothing changes, and the page shows the reason. The agent may submit a corrected revision.
-
-No open questions remain.
-
-## What exists already
+### What exists already
 
 - `packages/domain/src/agent-connection/index.ts`: the permission catalog, `OPERATION_REGISTRY` (six setup operations, all `unavailable`, with `minimumOwnerRole`), `READ_OPERATION_REGISTRY`, and `assertOperationRegistryInvariant`.
 - `packages/domain/src/agent-connection/review-request.ts`: `ReviewRequestRecord`, `ApprovalBinding`, `canonicalJson`, `evaluateApproval`, `planResubmission`, the `AgentReviewRequestPort` interface, and `validateMateOnboardingDraft`. Nothing called them when this was written; `validateMateOnboardingDraft` was later deleted, and `validateNewMate` holds the Mate limits.
@@ -48,7 +36,96 @@ No open questions remain.
 - `packages/postgres/src/world-setup-repository.ts`: `addDevice`, `createMate`, with the web app's validation.
 - `catalog.device_model` and its capability rows, `app.installed_device`, `app.provider`, `app.provider_capability`, `app.mate`, `app.gateway`, `app.gateway_status_event`.
 
-## Database Changes
+## Components and Interfaces
+
+### Access Manifest reason
+
+`PermissionGrant` gains `unavailableReason?: "not_built" | "owner_role"`, present only when `availability` is `unavailable`. Two ways to be unavailable can be true at once. `not_built` wins, because the owner's role cannot help.
+
+`manifest.ts` builds each permission's availability from the registry plus the owner's role. The snapshot the manifest already reads includes the owner's role through the runner's `owner_role` column. The maker web view reads the role from the same function that builds the manifest, so the two always agree. `AgentAccess.tsx` shows the reason next to an Unavailable item as "Not built yet" or "Your role can't do this".
+
+The existing manifest tests that assert six unavailable setup items change only where this story replaces the behaviour (requirement 1). Every changed test is listed in the PR with the requirement that replaces it.
+
+### MCP Tools
+
+A new file `apps/api/src/mcp/setup-tools.ts` mirrors `read-tools.ts`: tool definitions with `inputSchema` and `additionalProperties: false`, argument checking that returns the offending argument name, a `SETUP_TOOL_OPERATION` map from tool to operation, and a `run` that calls the runner under that operation. `mcp-dispatch.ts` takes an optional `setup` object next to `reads`, lists the setup tools in `tools/list` when it is present, and routes `tools/call` for those names through the same runner. Authorization still happens in the runner before any handler runs.
+
+Tools carry `annotations`. The inspect tools are `readOnlyHint: true`. The draft tools are `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: false`, `openWorldHint: false`.
+
+Every description includes the untrusted-text sentence used by the read tools, adapted to the tool.
+
+#### `inspect_world_setup`
+
+No arguments. Returns:
+
+```
+{
+  world: { id, name, description, timeZone },
+  devices: [{ id, alias, model, parts: [slug], placement, paused, gatewayId, mateId,
+              capabilities: [{ name, kind, status }] }],
+  mates: [{ id, name, identitySummary, traits: [string], deviceId }],
+  gateways: [{ id, name, online }]
+}
+```
+
+The field list is the whole allowlist. Left out on purpose: pairing codes and digests, board identity and tokens, RTSP and other addresses, Tuya and other provider keys, secret references, signed links, Mate memories and beliefs, and every Security Event. `online` uses the Gateway_Online_Threshold the read tools already use.
+
+#### `inspect_registry`
+
+Arguments: `search` (string, up to 80 characters, optional) and `limit` (integer 1 to 50, default 20). Returns up to `limit` models and `more: true` when others matched.
+
+```
+{ models: [{ slug, manufacturer, model, category, connection, origin, proven,
+             capabilities: [{ name, kind, summary }] }], more }
+```
+
+`proven` is true when a real installed device of the model has a passed capability check. It is computed in the function and exposes no other World's data.
+
+#### `draft_device_setup`
+
+Arguments: `model` (registry slug, required), `alias` (required), `parts` (array of slugs, optional), `placement` (optional), `gatewayId` (uuid, optional), `replacesReviewRequestId` (uuid, optional). The tool:
+
+1. Checks the argument shape and length caps used by `deviceInput` and the repository.
+2. Resolves the model, parts and Gateway inside the authorizing transaction, using the same lookups the repository uses. An unknown model gives the "add it to the registry first" message. A Gateway outside the World gives the same generic message as a missing one.
+3. Builds `proposed_values` from the validated fields and `current_values` as `{}`. `affected_targets` is `[]`.
+4. Calls `app.submit_review_request`.
+5. Returns `{ reviewRequestId, revision, status: "awaiting_decision", message }`, where the message says nothing changes until the maker approves it in Animates and that the maker connects the device's board there.
+
+It validates by calling a shared pure function, `validateNewDevice`, that this story extracts from `PgWorldSetupRepository.addDevice` so the web app and the tool run the same rules. The extraction moves checks without changing them.
+
+#### `draft_mate_onboarding`
+
+Arguments: `name`, `identitySummary`, `traits` (array), `deviceId` (optional), `replacesReviewRequestId` (optional). It runs `validateNewMate`, extracted the same way from `createMate`. If `deviceId` is given, the function checks inside the transaction that the device is in the World and that no Mate holds it. `validateMateOnboardingDraft` in the domain package expected fields that do not match the web app's Mate fields and nothing called it, so it is deleted rather than kept as a second copy of the limits.
+
+### Reviewing and applying
+
+New service `apps/api/src/agent-review.ts`, with routes in `app.ts` next to the other World routes:
+
+- `GET /api/worlds/:environmentId/review-requests` returns the `awaiting_decision` rows with connection name. Administrator only.
+- `POST /api/worlds/:environmentId/review-requests/:id/decision` with `{ decision: "approve" | "decline", revision, digest }`.
+
+Approval in one transaction under `tenant_admin`:
+
+1. Lock the row. Run `evaluateApproval` with the stored record and the binding the page sent. A mismatch returns 409 "This request changed. Look again." and applies nothing.
+2. Check again that the targets still match (for a Mate draft, that the device is still free).
+3. Call `addDevice` or `createMate` on the repository with the stored proposed values.
+4. Set `status = 'approved'`, `decided_by_user_id`, `decided_at`, and append the Security Event.
+
+If step 3 throws a `WorldSetupError`, the transaction rolls back and the route returns its message. The page shows it in the panel.
+
+Decline sets `declined` and appends the Security Event. A repeat decision on a decided row returns 409 and changes nothing.
+
+#### Revoked and expired connections
+
+Approval joins `app.agent_connection` and locks that row with the Review Request in step 1. It reads the state the way the runner does, including `now >= expires_at` as Expired. If the connection is not Active, approval stops before step 3 and returns 409 with the reason `connection revoked` or `connection expired`. Nothing is written. Decline still works.
+
+The list route returns each row with `connectionState` (`active`, `revoked`, `expired`), computed at read time from the connection row, so a revocation shows at once and no Review Request row is rewritten. The page shows the label "Connection revoked" or "Connection expired" and hides Approve for those rows. The database does not rely on the page: the approval check above is the rule.
+
+#### Web page
+
+`apps/mission-control/src/AgentProposals.tsx`, shown by `OwnedWorld` to Administrators next to `AgentAccess`. Each card shows the agent name, what it proposes in words ("Add device: Tapo C520WS, called Deck cam, on Gateway Garage"), the current values and proposed values side by side, and Approve and Decline. Every agent-written value, including the agent name, names, identity summaries, traits, placements and messages, is rendered as plain text through React text nodes, with no `dangerouslySetInnerHTML`, markdown renderer, link or image. The card for a Mate says it can be renamed or detached later but not removed. A request whose connection is revoked or expired shows its label and no Approve button. Read the host component props from source before use. A badge on the World page shows the open count.
+
+## Data Models
 
 The first migration takes the next free number at build time (`1762100000043_agent_setup_tools.sql`; 042 was taken by Movement_Loops), with a `-- Down Migration` section. Two later groups each added one more, for what their tools needed: `1762100000044_agent_draft_lookup.sql` and `1762100000045_agent_review_decisions.sql`. `packages/postgres/MIGRATIONS.md` is updated in the same commit as each.
 
@@ -103,106 +180,19 @@ Both follow the shape of `app.agent_read_scope` in migration 039. The runtime ro
 
 `OPERATION_REGISTRY` flips four entries to `implemented`. `draft_device_model` and `request_device_check` stay `unavailable`. `assertOperationRegistryInvariant` currently demands all six be unavailable. It changes to demand exactly the four implemented and the two unavailable, and to demand that each setup operation's `minimumOwnerRole` equals the table above.
 
-## Access Manifest reason
+## Correctness Properties
 
-`PermissionGrant` gains `unavailableReason?: "not_built" | "owner_role"`, present only when `availability` is `unavailable`. Two ways to be unavailable can be true at once. `not_built` wins, because the owner's role cannot help.
+This story adds no property-based tests; its checks are the unit and database tests in Testing Strategy.
 
-`manifest.ts` builds each permission's availability from the registry plus the owner's role. The snapshot the manifest already reads includes the owner's role through the runner's `owner_role` column. The maker web view reads the role from the same function that builds the manifest, so the two always agree. `AgentAccess.tsx` shows the reason next to an Unavailable item as "Not built yet" or "Your role can't do this".
+## Error Handling
 
-The existing manifest tests that assert six unavailable setup items change only where this story replaces the behaviour (requirement 1). Every changed test is listed in the PR with the requirement that replaces it.
-
-## MCP Tools
-
-A new file `apps/api/src/mcp/setup-tools.ts` mirrors `read-tools.ts`: tool definitions with `inputSchema` and `additionalProperties: false`, argument checking that returns the offending argument name, a `SETUP_TOOL_OPERATION` map from tool to operation, and a `run` that calls the runner under that operation. `mcp-dispatch.ts` takes an optional `setup` object next to `reads`, lists the setup tools in `tools/list` when it is present, and routes `tools/call` for those names through the same runner. Authorization still happens in the runner before any handler runs.
-
-Tools carry `annotations`. The inspect tools are `readOnlyHint: true`. The draft tools are `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: false`, `openWorldHint: false`.
-
-Every description includes the untrusted-text sentence used by the read tools, adapted to the tool.
-
-### `inspect_world_setup`
-
-No arguments. Returns:
-
-```
-{
-  world: { id, name, description, timeZone },
-  devices: [{ id, alias, model, parts: [slug], placement, paused, gatewayId, mateId,
-              capabilities: [{ name, kind, status }] }],
-  mates: [{ id, name, identitySummary, traits: [string], deviceId }],
-  gateways: [{ id, name, online }]
-}
-```
-
-The field list is the whole allowlist. Left out on purpose: pairing codes and digests, board identity and tokens, RTSP and other addresses, Tuya and other provider keys, secret references, signed links, Mate memories and beliefs, and every Security Event. `online` uses the Gateway_Online_Threshold the read tools already use.
-
-### `inspect_registry`
-
-Arguments: `search` (string, up to 80 characters, optional) and `limit` (integer 1 to 50, default 20). Returns up to `limit` models and `more: true` when others matched.
-
-```
-{ models: [{ slug, manufacturer, model, category, connection, origin, proven,
-             capabilities: [{ name, kind, summary }] }], more }
-```
-
-`proven` is true when a real installed device of the model has a passed capability check. It is computed in the function and exposes no other World's data.
-
-### `draft_device_setup`
-
-Arguments: `model` (registry slug, required), `alias` (required), `parts` (array of slugs, optional), `placement` (optional), `gatewayId` (uuid, optional), `replacesReviewRequestId` (uuid, optional). The tool:
-
-1. Checks the argument shape and length caps used by `deviceInput` and the repository.
-2. Resolves the model, parts and Gateway inside the authorizing transaction, using the same lookups the repository uses. An unknown model gives the "add it to the registry first" message. A Gateway outside the World gives the same generic message as a missing one.
-3. Builds `proposed_values` from the validated fields and `current_values` as `{}`. `affected_targets` is `[]`.
-4. Calls `app.submit_review_request`.
-5. Returns `{ reviewRequestId, revision, status: "awaiting_decision", message }`, where the message says nothing changes until the maker approves it in Animates and that the maker connects the device's board there.
-
-It validates by calling a shared pure function, `validateNewDevice`, that this story extracts from `PgWorldSetupRepository.addDevice` so the web app and the tool run the same rules. The extraction moves checks without changing them.
-
-### `draft_mate_onboarding`
-
-Arguments: `name`, `identitySummary`, `traits` (array), `deviceId` (optional), `replacesReviewRequestId` (optional). It runs `validateNewMate`, extracted the same way from `createMate`. If `deviceId` is given, the function checks inside the transaction that the device is in the World and that no Mate holds it. `validateMateOnboardingDraft` in the domain package expected fields that do not match the web app's Mate fields and nothing called it, so it is deleted rather than kept as a second copy of the limits.
-
-## Reviewing and applying
-
-New service `apps/api/src/agent-review.ts`, with routes in `app.ts` next to the other World routes:
-
-- `GET /api/worlds/:environmentId/review-requests` returns the `awaiting_decision` rows with connection name. Administrator only.
-- `POST /api/worlds/:environmentId/review-requests/:id/decision` with `{ decision: "approve" | "decline", revision, digest }`.
-
-Approval in one transaction under `tenant_admin`:
-
-1. Lock the row. Run `evaluateApproval` with the stored record and the binding the page sent. A mismatch returns 409 "This request changed. Look again." and applies nothing.
-2. Check again that the targets still match (for a Mate draft, that the device is still free).
-3. Call `addDevice` or `createMate` on the repository with the stored proposed values.
-4. Set `status = 'approved'`, `decided_by_user_id`, `decided_at`, and append the Security Event.
-
-If step 3 throws a `WorldSetupError`, the transaction rolls back and the route returns its message. The page shows it in the panel.
-
-Decline sets `declined` and appends the Security Event. A repeat decision on a decided row returns 409 and changes nothing.
-
-### Revoked and expired connections
-
-Approval joins `app.agent_connection` and locks that row with the Review Request in step 1. It reads the state the way the runner does, including `now >= expires_at` as Expired. If the connection is not Active, approval stops before step 3 and returns 409 with the reason `connection revoked` or `connection expired`. Nothing is written. Decline still works.
-
-The list route returns each row with `connectionState` (`active`, `revoked`, `expired`), computed at read time from the connection row, so a revocation shows at once and no Review Request row is rewritten. The page shows the label "Connection revoked" or "Connection expired" and hides Approve for those rows. The database does not rely on the page: the approval check above is the rule.
-
-### Web page
-
-`apps/mission-control/src/AgentProposals.tsx`, shown by `OwnedWorld` to Administrators next to `AgentAccess`. Each card shows the agent name, what it proposes in words ("Add device: Tapo C520WS, called Deck cam, on Gateway Garage"), the current values and proposed values side by side, and Approve and Decline. Every agent-written value, including the agent name, names, identity summaries, traits, placements and messages, is rendered as plain text through React text nodes, with no `dangerouslySetInnerHTML`, markdown renderer, link or image. The card for a Mate says it can be renamed or detached later but not removed. A request whose connection is revoked or expired shows its label and no Approve button. Read the host component props from source before use. A badge on the World page shows the open count.
-
-## Key Design Decisions
-
-| Decision | Choice | Rationale |
-|---|---|---|
-| Who writes a Review Request | A security-definer function, not table grants | An Agent Client then has no UPDATE or SELECT on the table, and supersede stays atomic. |
-| How a change is applied | The existing `addDevice` and `createMate`, run for the Administrator | One set of rules. An approval cannot do more than the web form. |
-| Role check | The runner's existing `minimumOwnerRole` comparison | Already evaluated at the linearization point for read tools. Only the registry values and the manifest reason are new. |
-| Manifest reason | `not_built` or `owner_role`, `not_built` first | The maker learns whether to wait for a story or to change a role. |
-| One proposal, one change | A device and its Mate are two proposals | Smaller to read, and the Mate can name a device that exists. |
-| Revoked connection | Approval re-reads the connection state in its own transaction | A revoked agent's leftovers cannot be approved, whatever the page shows. |
-| Agent text | Plain text only on the review page | Names and summaries are written by the agent, so they are treated as untrusted. |
-| Secrets | None pass through an agent | The maker pairs the board in the web app. |
-| Extracted validation | `validateNewDevice` and `validateNewMate` shared with the repository | Prevents the two paths from drifting. |
+- **Pending_Limit:** `app.submit_review_request` refuses a new proposal when the connection already has 10 `awaiting_decision` rows, unless the call supersedes one of them.
+- **Unknown model or Gateway in a device draft:** an unknown model gives the "add it to the registry first" message; a Gateway outside the World gives the same generic message as a missing one.
+- **Changed binding at approval:** a mismatch from `evaluateApproval` returns 409 "This request changed. Look again." and applies nothing.
+- **A failed apply:** if `addDevice` or `createMate` throws a `WorldSetupError`, the transaction rolls back, the request stays `awaiting_decision`, the route returns its message and the page shows it in the panel.
+- **Repeat decision:** a decision on an already decided row returns 409 and changes nothing.
+- **Revoked or expired connection:** approval stops before applying and returns 409 with the reason `connection revoked` or `connection expired`; nothing is written, and Decline still works.
+- **Unknown tool names and argument fields:** they are refused; argument checking returns the offending argument name.
 
 ## Testing Strategy
 
@@ -217,3 +207,31 @@ Fast tests use fake runners and repositories. Database tests need `POSTGRES_TEST
 - Revoked and expired connections: approval is refused and writes nothing, the list shows the label, Decline still works.
 - Agent text: a name containing markup and a link renders as literal text on the page.
 - Unknown tool names and unknown argument fields are refused.
+
+## Decided Points
+
+Settled with the owner on 2026-11-17.
+
+1. **Scope.** `draft_device_model` and `request_device_check` stay out, as the epic says. They stay Unavailable with the reason `not_built`.
+2. **Placement.** A placement such as "deck" is fine to share with the agent. It is in the inspect field list and in the draft input.
+3. **Mates are reviewable and detachable, not removable.** A Mate added through this flow can be renamed and detached from its device (`updateMate`, `setMateBody(null)`). This story adds no remove-Mate action. The review page says "You can rename or detach this Mate later; it can't be removed." The epic wording is "reviewable and detachable", not "reversible".
+4. **Roles.** Observer for the two inspect tools. Task 2.1 checks the field list against what the web page shows an Observer, and the role is raised only if the list shows more.
+5. **Pending_Limit.** 10 open proposals per connection, a constant in code.
+6. **One proposal, one change.** A device and its Mate are two proposals. The Mate draft names a device that exists.
+7. **A failed apply.** The request stays `awaiting_decision`, nothing changes, and the page shows the reason. The agent may submit a corrected revision.
+
+No open questions remain.
+
+## Key Design Decisions
+
+| Decision | Choice | Rationale |
+|---|---|---|
+| Who writes a Review Request | A security-definer function, not table grants | An Agent Client then has no UPDATE or SELECT on the table, and supersede stays atomic. |
+| How a change is applied | The existing `addDevice` and `createMate`, run for the Administrator | One set of rules. An approval cannot do more than the web form. |
+| Role check | The runner's existing `minimumOwnerRole` comparison | Already evaluated at the linearization point for read tools. Only the registry values and the manifest reason are new. |
+| Manifest reason | `not_built` or `owner_role`, `not_built` first | The maker learns whether to wait for a story or to change a role. |
+| One proposal, one change | A device and its Mate are two proposals | Smaller to read, and the Mate can name a device that exists. |
+| Revoked connection | Approval re-reads the connection state in its own transaction | A revoked agent's leftovers cannot be approved, whatever the page shows. |
+| Agent text | Plain text only on the review page | Names and summaries are written by the agent, so they are treated as untrusted. |
+| Secrets | None pass through an agent | The maker pairs the board in the web app. |
+| Extracted validation | `validateNewDevice` and `validateNewMate` shared with the repository | Prevents the two paths from drifting. |

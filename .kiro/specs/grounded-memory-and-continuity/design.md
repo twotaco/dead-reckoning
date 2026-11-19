@@ -4,6 +4,8 @@
 
 Memory stays inside a Mate's `continuity` (the jsonb on `app.mate`), written in one versioned write as today. What changes is the shape of what is kept, how a turn chooses from it, and a new Consolidation step. One new table holds World_Facts. The work happens in four places:
 
+## Architecture
+
 ```
 wrap_up (channel-work.ts)
   ├─ summarize ─▶ world_summary              (unchanged)
@@ -19,7 +21,7 @@ mate_turn
 
 Model calls stay in `packages/application/src/channel.ts` (instructions, schemas, validators) behind `ChannelModel`, with `BedrockChannelModel` as the implementation. The deterministic parts (Source checks, merge, recall scoring, migration of old memories) are pure functions in a new `packages/application/src/memory.ts`, so they are unit- and property-tested without a model.
 
-## Data shapes
+## Data Models
 
 All new fields live in `continuity`, so there is no change to `app.mate`.
 
@@ -97,7 +99,9 @@ CREATE TABLE app.world_fact (
 
 It has the same row security and grants as `app.world_summary` (migration 023): the character writer inserts and retires, and the controller reads. A World holds at most 40 active World_Facts; the oldest with the fewest Sources is retired to make room. The migration has a real down migration.
 
-## Memory_Decision at wrap-up (Requirements 1, 2, 5)
+## Components and Interfaces
+
+### Memory_Decision at wrap-up (Requirements 1, 2, 5)
 
 `ReflectionInput` gains the Exchange's line ids and Observation ids, each line marked with its speaker kind. Each Mate also gets its own Body's Observation ids from the Exchange, plus its current Recall_Set for the Exchange. The reflection schema replaces `memory: string` with:
 
@@ -136,7 +140,7 @@ The function returns the counts it changed, so Scene Evals task 5 can count them
 - **The Memory.** With `sameAs` naming an active Memory, it widens that Memory's `from`/`to`, takes the higher Importance and adds the new Sources. Otherwise it appends the new Memory.
 - **People and beliefs.** People entries go to the matching `PersonRecord` (creating it only for a `memberUserId` that spoke in the Exchange: Requirement 5.4). A person seen by a device is connected to a member only through a told_by_member Source (5.2, 5.3). Beliefs merge by id as today, and keep their `sources` and `formedFrom`.
 
-## Recall (Requirement 3)
+### Recall (Requirement 3)
 
 `recall(continuity, turn, budget = 12)` is pure and deterministic. Each active Memory gets a score:
 
@@ -152,7 +156,7 @@ The Recall_Set also takes every active Belief (at most 12, by most recently revi
 
 **Why not embeddings.** Tags and words are enough at a few hundred memories per Mate, are deterministic, and need no new service. If measurement (Requirement 7) shows recall missing relevant memories, embeddings can replace `relevance` without changing anything else.
 
-## Consolidation (Requirement 4)
+### Consolidation (Requirement 4)
 
 The `consolidate` job is a new Channel work kind, deduplicated per Mate. It is queued in either of two cases:
 
@@ -180,7 +184,7 @@ The job loads the Mate's active Memories and Beliefs and calls `model.consolidat
 
 The job runs on the same versioned `saveContinuity`. If the version moved meanwhile, it re-reads and retries once, then gives up until the next trigger (8.3).
 
-## World_Facts at wrap-up (Requirement 6)
+### World_Facts at wrap-up (Requirement 6)
 
 After `summarize`, the wrap-up calls `model.establish`. It gets the Exchange (line and Observation ids with speaker kinds) and the active World_Facts, and returns:
 
@@ -189,7 +193,7 @@ After `summarize`, the wrap-up calls `model.establish`. It gets the Exchange (li
 
 `checkFactSources` keeps an addition only if it has at least one sensed Source (an Observation that a Channel message in the Exchange cited, Requirement 6.2) or one told_by_member Source. A fact with only told_by_mate or concluded Sources is dropped (6.4). Retiring a fact needs a cited Observation or member line in the Exchange. One transaction inserts and retires.
 
-## Measurement (Requirement 7)
+### Measurement (Requirement 7)
 
 These are additions to the Scene_Eval, in `apps/api/scripts/scene-test.ts`:
 
@@ -199,7 +203,48 @@ These are additions to the Scene_Eval, in `apps/api/scripts/scene-test.ts`:
 - **Baseline.** Recorded below, before task 2. After task 7, take the same two measures again and record them beside it.
 - **Live check.** `scripts/channel-freshness.mjs` reads a day of `read_events_since` through the Animates MCP with a saved credential and prints freshness per Mate, so the same measure runs on a live World.
 
-## Baseline
+## Correctness Properties
+
+Each is a property-based test over the pure functions in `memory.ts`.
+
+### Property 1: Recall is deterministic and stays within its budgets
+
+`recall` is deterministic: the same continuity and turn always give the same Recall_Set. It never exceeds its budgets. **Validates: Requirement 3.**
+
+### Property 2: Only the Mate's own Body makes a Source sensed
+
+`checkSources` never yields a sensed Source whose Observation is not from the Mate's Body in the Exchange. **Validates: Requirement 2.**
+
+### Property 3: Merging never loses an active Memory
+
+`mergeDecision` never loses an active Memory. **Validates: Requirements 1 and 5.**
+
+### Property 4: Consolidation retires only what it was given
+
+`applyConsolidation` never retires an id outside the active set. **Validates: Requirement 4.**
+
+## Error Handling
+
+- **A record the model names that doesn't exist:** short ids are mapped back to real ids before any validator runs; an unknown id stays unknown and is dropped.
+- **A Source that doesn't hold up:** `checkSources` drops it. A decision left with no Sources gets one concluded Source citing the Exchange's Observations and lines. The counts it changed are reported as Validator_Rescues.
+- **A fact without evidence:** `checkFactSources` drops an addition with only told_by_mate or concluded Sources, and retiring a fact needs a cited Observation or member line. One transaction inserts and retires.
+- **Two writers at once:** wrap-up and Consolidation both save through the versioned `saveContinuity`. If the version moved meanwhile, Consolidation re-reads and retries once, then gives up until its next trigger.
+- **Out-of-range answers:** `validateReflection` clamps lengths and Importance.
+
+## Testing Strategy
+
+- **Unit:**
+  - `upgradeContinuity`, `checkSources`, `mergeDecision`, `recall`, `applyConsolidation` and `checkFactSources`;
+  - the validators for the new schemas;
+  - the instructions contain no Mate, World or device name (8.1), checked against the workspace files' names.
+- **Property:** Properties 1–4 above.
+- **Integration (database):**
+  - `world_fact` row security: another World cannot read or write it;
+  - versioned continuity saves race correctly between a wrap-up and a consolidate job;
+  - the down migration works.
+- **Scene_Eval:** the before and after Scorecards, as above.
+
+### Baseline
 
 Taken on 16 November 2026, before any memory change, on the code at `64ea440` (main after #45). Compare the result of task 7 with this.
 
@@ -227,7 +272,7 @@ The turn facts showed the cause: each memory restated the Mate's own lines, so t
 
 **Why there is no three-run Scorecard.** One run costs about $1.80 and uses the same daily Sonnet quota as the live Mates. A two-day scene also never builds up the memories or hours of repetition that the live World shows: freshness was 83–100% in the scene and 57–70% live. So the live check is the measure of improvement, and the scene run checks that nothing got worse and that invented details go down. A three-run Scorecard can still be run later against `64ea440`, if one is wanted.
 
-## Result
+### Result
 
 Taken on 19 November 2026, after task 7. Compare with the Baseline above.
 
@@ -255,23 +300,6 @@ Taken on 19 November 2026, after task 7. Compare with the Baseline above.
 | Validator rescues | 6 | 17 |
 
 **Reading it.** The scene improved on every Judge criterion except in character, which held, and continuity, which dipped 0.1, and invented details went from 5 to 3. Freshness in the scene fell a little, as expected from a longer run with 36 Mate lines. Live, memory alone helped Moulder and not the other two, because of the World_Facts log. The rise in validator rescues isn't explained yet; the new thought step has its own validator, which may account for some of it.
-
-## Testing
-
-- **Unit:**
-  - `upgradeContinuity`, `checkSources`, `mergeDecision`, `recall`, `applyConsolidation` and `checkFactSources`;
-  - the validators for the new schemas;
-  - the instructions contain no Mate, World or device name (8.1), checked against the workspace files' names.
-- **Property:**
-  - `recall` is deterministic and never exceeds its budgets;
-  - `checkSources` never yields a sensed Source whose Observation is not from the Mate's Body in the Exchange;
-  - `mergeDecision` never loses an active Memory;
-  - `applyConsolidation` never retires an id outside the active set.
-- **Integration (database):**
-  - `world_fact` row security: another World cannot read or write it;
-  - versioned continuity saves race correctly between a wrap-up and a consolidate job;
-  - the down migration works.
-- **Scene_Eval:** the before and after Scorecards, as above.
 
 ## Not in this design
 

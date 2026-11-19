@@ -4,6 +4,8 @@
 
 `npm run scene:eval` runs `apps/api/scripts/scene-test.ts`. For each Scene_Fixture in `apps/api/scripts/scenes/`, it builds an in-memory World, plays each Step through the production Channel work handlers (`channelWorkHandlers` in `apps/api/src/channel-work.ts`) and `BedrockChannelModel`, runs the Code_Checks, asks the Judge for scores, and writes a report per Run and a Scorecard line per fixture. It calls Bedrock, so it runs by hand, not in `npm test`.
 
+## Architecture
+
 ```
 Scene_Fixture ──▶ in-memory World ──▶ real handlers + BedrockChannelModel ──▶ transcript, summaries, inner life, log
                                                                                   │
@@ -13,7 +15,38 @@ Scene_Fixture ──▶ in-memory World ──▶ real handlers + BedrockChannel
                                                report per Run + Scorecard
 ```
 
-## Scene_Fixtures
+## Components and Interfaces
+
+### Playing a Run
+
+The in-memory World implements the repository methods the handlers use: the Channel (posting, recent lines, lines since a point, crew, routing, direction, shared readings, the running summary, continuity, the conversation hold), pending work, and device actions. Device actions keep a waiting list: nobody approves in a Run, so a proposal stays waiting and another for the same Body is refused with the same `busy` error the database raises. The handlers take the Run's clock (`now`), so the Heartbeat's quiet-conversation check and every time told to a model use the Step's time in the World's time zone.
+
+Each Step queues its work, then the Run processes the queue until only the wrap-up is left, then runs the wrap-up a minute later on the Run's clock. A wrapper around the model records each Director choice, each Heartbeat decision, and each Mate that chose silence, without changing them.
+
+### Code_Checks
+
+- **Turns per Step** against the World kind's limit; **speech on quiet Steps**.
+- **Repeats**: a Mate line whose words (longer than two letters) overlap an earlier Mate line's by 80% or more.
+- **Unseen times**: an `HH:MM` in a Mate line more than two minutes from every Step and message time, or more than thirty minutes for a time on the hour or half hour.
+- **Proposals**, and **asked again**: proposals refused because one for the same Body was waiting.
+- **Validator_Rescues**: the validators in `packages/application/src/channel.ts` (`validateMateTurn`, `validateDirectorChoice`, `validateReflection`) count what they drop or clamp; the Run reads the counts per call kind.
+- **Cited beliefs**: every citation in a reflection's beliefs names an Observation from the exchange's lines.
+
+### The Judge
+
+One Bedrock call per Run, with structured output: per Step, scores from 1 to 5 for in character, grounded, purposeful, fits the World, and engaging (easy to follow, distinct voices, and in a Story_World fun to read), and the issues found, quoting lines; overall, a usability score and notes. The brief gives the World and its kind, that the World is not live and what that means, each character's profile and abilities, the Shared Tools, and per Step what was fed in and what was said. The default Judge is Claude Opus 4.6. A Judge from another family (an OpenAI, DeepSeek, or Mistral model on Bedrock) is chosen with `--judge`; the Scorecard records which was used. The Judge also reads the final summary and the reflections and lists anything in them that no Step or message gave.
+
+### Calibration
+
+The owner rates Run reports on the same criteria in a small file next to each report (`<run>.ratings.json`: per Step, the four scores). A calibration command compares those with the Judge's scores for the same Runs and reports the mean absolute difference per criterion; above 1.0, the Scorecard marks that criterion uncalibrated. Twenty rated Runs are the minimum before trusting a Judge.
+
+### Scorecard and reports
+
+`--runs N` plays each fixture N times (3 for any decision). The Scorecard line per fixture gives each criterion's average and the per-run usability scores, and the totals of each Code_Check; it adds cost (from Bedrock's reported tokens and the `PRICES` list) and time per Run. Each Run's report holds the check table, the Judge's notes, the transcript per Step with the Judge's findings under it, the Code_Check details, the final summary, each Mate's beliefs, goals, feelings, and memories, and the worker log. Reports go to `scene-results/` (ignored by git) or `--out`.
+
+## Data Models
+
+### Scene_Fixtures
 
 A fixture is JSON:
 
@@ -24,32 +57,19 @@ A fixture is JSON:
 
 The two fixtures are `cottage` (a Story_World: a deer twice, the owner asking, Moulder's run, a Heartbeat) and `house-watch` (a Watching_World: a delivery, bathroom humidity through a Shared Tool, a Heartbeat, a stuck vacuum, the owner checking in, a quiet night Heartbeat). Real days become fixtures by writing their Observations as Steps in order.
 
-## Playing a Run
+## Correctness Properties
 
-The in-memory World implements the repository methods the handlers use: the Channel (posting, recent lines, lines since a point, crew, routing, direction, shared readings, the running summary, continuity, the conversation hold), pending work, and device actions. Device actions keep a waiting list: nobody approves in a Run, so a proposal stays waiting and another for the same Body is refused with the same `busy` error the database raises. The handlers take the Run's clock (`now`), so the Heartbeat's quiet-conversation check and every time told to a model use the Step's time in the World's time zone.
+This story adds no property-based tests; it is itself a checking tool, and its checks are the Code_Checks and the Judge described in Components and Interfaces.
 
-Each Step queues its work, then the Run processes the queue until only the wrap-up is left, then runs the wrap-up a minute later on the Run's clock. A wrapper around the model records each Director choice, each Heartbeat decision, and each Mate that chose silence, without changing them.
+## Error Handling
 
-## Code_Checks
+The design specifies one failure behaviour:
 
-- **Turns per Step** against the World kind's limit; **speech on quiet Steps**.
-- **Repeats**: a Mate line whose words (longer than two letters) overlap an earlier Mate line's by 80% or more.
-- **Unseen times**: an `HH:MM` in a Mate line more than two minutes from every Step and message time, or more than thirty minutes for a time on the hour or half hour.
-- **Proposals**, and **asked again**: proposals refused because one for the same Body was waiting.
-- **Validator_Rescues**: the validators in `packages/application/src/channel.ts` (`validateMateTurn`, `validateDirectorChoice`, `validateReflection`) count what they drop or clamp; the Run reads the counts per call kind.
-- **Cited beliefs**: every citation in a reflection's beliefs names an Observation from the exchange's lines.
+- **A second proposal for a waiting Body:** the in-memory World refuses it with the same `busy` error the database raises, and the Run counts it as asked again.
 
-## The Judge
+## Testing Strategy
 
-One Bedrock call per Run, with structured output: per Step, scores from 1 to 5 for in character, grounded, purposeful, fits the World, and engaging (easy to follow, distinct voices, and in a Story_World fun to read), and the issues found, quoting lines; overall, a usability score and notes. The brief gives the World and its kind, that the World is not live and what that means, each character's profile and abilities, the Shared Tools, and per Step what was fed in and what was said. The default Judge is Claude Opus 4.6. A Judge from another family (an OpenAI, DeepSeek, or Mistral model on Bedrock) is chosen with `--judge`; the Scorecard records which was used. The Judge also reads the final summary and the reflections and lists anything in them that no Step or message gave.
-
-## Calibration
-
-The owner rates Run reports on the same criteria in a small file next to each report (`<run>.ratings.json`: per Step, the four scores). A calibration command compares those with the Judge's scores for the same Runs and reports the mean absolute difference per criterion; above 1.0, the Scorecard marks that criterion uncalibrated. Twenty rated Runs are the minimum before trusting a Judge.
-
-## Scorecard and reports
-
-`--runs N` plays each fixture N times (3 for any decision). The Scorecard line per fixture gives each criterion's average and the per-run usability scores, and the totals of each Code_Check; it adds cost (from Bedrock's reported tokens and the `PRICES` list) and time per Run. Each Run's report holds the check table, the Judge's notes, the transcript per Step with the Judge's findings under it, the Code_Check details, the final summary, each Mate's beliefs, goals, feelings, and memories, and the worker log. Reports go to `scene-results/` (ignored by git) or `--out`.
+This design lists no tests of its own: the eval calls Bedrock and runs by hand, not in `npm test` (see Overview).
 
 ## What it has decided so far (2026-11-14)
 
