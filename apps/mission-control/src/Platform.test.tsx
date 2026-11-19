@@ -132,10 +132,11 @@ afterEach(() => { vi.unstubAllGlobals(); });
 describe("Platform", () => {
   it("opens on the Animates home with Dead Reckoning as the featured world", () => {
     const html = renderToStaticMarkup(<Platform initialRoute="/" initialWorld={world} />);
-    expect(html).toContain("Give your devices a personality and see what they get up to.");
-    expect(html).toContain("Featured world");
+    // Kiroween is the default look for a first visit.
+    expect(html).toContain("Give your devices a costume and see what they get up to.");
+    expect(html).toContain("Watch Dead Reckoning");
     expect(html).toContain('href="/world"');
-    expect(html).toContain("0/2");
+    expect(html).toContain("Live now");
   });
 
   it("shows the crew, devices, honest capability status, and an empty episode state", () => {

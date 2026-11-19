@@ -25,15 +25,15 @@ This plan builds the new homepage to the approved board, adds the Kiroween switc
     - In `Platform.tsx`, add the switch (a `<button aria-pressed>` with the ghost icon from the board, labelled "Kiroween" or "Lights on") to the nav on every route that does not render `Skinned`. Style the nav with the Platform_Look; inside `.world-skin` keep its current dark bar.
     - _Requirements: 4.1, 4.4, 6.3_
 
-- [ ] 3. The homepage
-  - [ ] 3.1 Add the art
+- [x] 3. The homepage
+  - [x] 3.1 Add the art
     - Copy the pictures listed in Design, Data Models, from `docs/design/animates-look/images/` to `apps/mission-control/public/art/` with the names given there. Take `channel-still.jpg` from the Featured_World's public still the board uses, at 640 by 360.
     - _Requirements: 6.1_
-  - [ ] 3.2 Build `src/Home.tsx` and `src/home.css`
+  - [x] 3.2 Build `src/Home.tsx` and `src/home.css`
     - Move `Home` out of `Platform.tsx`. Build every section to `docs/design/animates-look/boards/Home.dc.html`: spacing, type sizes, corner sizes, shadows and copy as on the board, moved from inline styles into `home.css`, which reads the Platform_Look tokens.
     - Hero cross-fade, lazy second hero, reduced motion, World cards with the Featured_World's skin picture through `backdropOf`, Idea_Cards, steps as an `<ol>`, the error fallback from Design, Error Handling.
     - _Requirements: 1.1, 1.2, 1.3, 1.4, 2.1, 2.2, 2.3, 3.1, 3.2, 3.3, 3.4, 3.5, 4.2, 4.3, 6.1, 6.2, 6.3, 6.4_
-  - [ ] 3.3 Test it
+  - [x] 3.3 Test it
     - `src/Home.test.tsx` as Design, Testing Strategy lists, and update the old homepage assertions in `Platform.test.tsx`.
     - _Requirements: 1.2, 2.1, 2.3, 3.1, 3.2, 3.3, 3.4, 3.5, 4.1, 4.2_
 
