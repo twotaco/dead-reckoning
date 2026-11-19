@@ -201,7 +201,11 @@ export class ControllerService {
 
   /** The next approved action for the board's own device, claimed once; null when there is none. */
   async claimAction(token: string | undefined): Promise<ClaimedDeviceAction | null> {
-    const { context } = await this.#authenticate(token, "action_claim");
+    return this.claimActionFor(await this.#authenticate(token, "action_claim"));
+  }
+
+  /** The same, for a device already authenticated; the scope's operation must be action_claim. */
+  async claimActionFor({ context }: DeviceScope): Promise<ClaimedDeviceAction | null> {
     return this.runner.run(context, (repositories) => repositories.deviceActions.claimNext());
   }
 
@@ -258,7 +262,11 @@ export class ControllerService {
 
   /** How a claimed action went, as the board saw it. */
   async finishAction(token: string | undefined, actionId: unknown, body: unknown): Promise<void> {
-    const { context } = await this.#authenticate(token, "action_result");
+    await this.finishActionFor(await this.#authenticate(token, "action_result"), actionId, body);
+  }
+
+  /** The same, for a device already authenticated; the scope's operation must be action_result. */
+  async finishActionFor({ context }: DeviceScope, actionId: unknown, body: unknown): Promise<void> {
     const input = (body ?? {}) as Record<string, unknown>;
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
     const sent = input.sent === "sent" || input.sent === "not_sent" || input.sent === "uncertain" ? input.sent : null;

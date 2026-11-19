@@ -16,7 +16,11 @@ export type RegistryDeviceModel = Readonly<{
   connectionDetail: string | null;
   /** Ways to connect, and how a board recognizes the model. */
   connections: readonly Readonly<{ via: string; protocol?: string; summary?: string; reachedBy?: readonly string[] }>[];
-  capabilities: readonly Readonly<{ name: string; kind: string; summary?: string }>[];
+  capabilities: readonly Readonly<{
+    name: string; kind: string; summary?: string;
+    /** A Control's one Tuya command, or whether a read is an event; neither holds a login. */
+    command?: Readonly<{ code: string; value: unknown }>; sensitive?: boolean; reports?: "state" | "event";
+  }>[];
   notes: string | null;
   /** Curated by Animates, or proposed by a maker. */
   origin: "curated" | "proposed";
@@ -100,6 +104,10 @@ export type WorkspaceSnapshot = Readonly<{
     kind: string;
     status: "available" | "unavailable" | "unverified";
     observedResult: string | null;
+    /** The owner's On or Off for a physical capability; true for anything else. */
+    ownerEnabled: boolean;
+    /** The device's own time of its latest Reading of this capability, or null if it has none. */
+    readingAt: string | null;
   }>[];
   registry: readonly RegistryDeviceModel[];
   /** The protocols a Gateway can speak, from the registry. */
@@ -176,7 +184,10 @@ export class PgWorldRepository implements WorldRepository {
         ORDER BY p.created_at, p.display_alias
       `, scope);
     const capabilities = await this.client.query<Row>(`
-        SELECT c.provider_id, c.name, c.kind, c.status, c.observed_result
+        SELECT c.provider_id, c.name, c.kind, c.status, c.observed_result, c.owner_enabled,
+               (SELECT max(coalesce(o.source_time, o.received_at)) FROM app.observation AS o
+                 WHERE o.organization_id = c.organization_id AND o.environment_id = c.environment_id
+                   AND o.provider_id = c.provider_id AND o.observation_type = c.name) AS reading_at
         FROM app.provider_capability AS c
         JOIN app.provider AS p
           ON p.id = c.provider_id AND p.organization_id = c.organization_id AND p.environment_id = c.environment_id
@@ -307,6 +318,8 @@ export class PgWorldRepository implements WorldRepository {
         kind: String(row.kind),
         status: row.status as "available" | "unavailable" | "unverified",
         observedResult: nullableText(row.observed_result),
+        ownerEnabled: row.owner_enabled !== false,
+        readingAt: row.reading_at === null || row.reading_at === undefined ? null : isoTime(row.reading_at),
       })),
       registry: registry.rows.map((row) => ({
         id: String(row.id),
