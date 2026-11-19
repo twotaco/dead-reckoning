@@ -110,5 +110,5 @@ A one-line announcement headline may open "The epic" when the user wants words f
 - **Talk about people.** Describe who it is for and what they can do, not how it is built. Strategy, go-to-market and messaging belong here, never in a spec's `requirements.md`.
 - **No architecture section.** A story's architecture lives in its `design.md`, and product-wide architecture lives in the vision. A cross-cutting architecture change can be an epic of its own.
 - **A story can appear in more than one epic.** Stories are not nested inside epics; each epic links to the specs that deliver it.
-- **Story statuses** are `planned`, `in progress` and `done`. A story gets its link once its spec folder exists.
+- **Story statuses** are `unplanned`, `planned`, `in progress` and `done`. `unplanned` sets a story aside for later; it keeps that status even once it has a spec, until the person moves it back to `planned`. A story gets its link once its spec folder exists.
 - **Specs stay current.** When a change or a bug fix alters what a story's spec describes, update that spec. Each requirement lives in one spec; the `story` skill has the rule.
