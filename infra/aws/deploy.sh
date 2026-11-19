@@ -20,6 +20,11 @@ MATE_MODEL_ID="${MATE_MODEL_ID:-us.anthropic.claude-sonnet-4-6}"
 # The Director, who picks who speaks and runs each Heartbeat, and keeps each World's running summary.
 # Haiku 4.5 left a member's question unanswered in the house-watching scene; Sonnet didn't.
 DIRECTOR_MODEL_ID="${DIRECTOR_MODEL_ID:-us.anthropic.claude-sonnet-4-6}"
+# Mate portraits: Nano Banana on Vertex AI in Google Cloud, reached with Workload Identity Federation
+# from the animates-web-task role (no key stored). Set PORTRAIT_GCP_PROJECT="" to turn portraits off.
+PORTRAIT_GCP_PROJECT="${PORTRAIT_GCP_PROJECT-animates-world-1119}"
+PORTRAIT_GCP_AUDIENCE="${PORTRAIT_GCP_AUDIENCE:-//iam.googleapis.com/projects/763036263390/locations/global/workloadIdentityPools/animates-aws/providers/aws-ecs}"
+PORTRAIT_GCP_SERVICE_ACCOUNT="${PORTRAIT_GCP_SERVICE_ACCOUNT:-mate-portraits@animates-world-1119.iam.gserviceaccount.com}"
 # The public workspace the site shows: read by a read-only observer, with the
 # characters running as the workspace's character agent.
 WORKSPACE="${WORKSPACE:-workspaces/yamanakako-cottage.json}"
@@ -102,6 +107,9 @@ CONTAINER=$(cat <<JSON
   {"name":"BEDROCK_MODEL_ID","value":"$BEDROCK_MODEL_ID"},
   {"name":"MATE_MODEL_ID","value":"$MATE_MODEL_ID"},
   {"name":"DIRECTOR_MODEL_ID","value":"$DIRECTOR_MODEL_ID"},
+  {"name":"PORTRAIT_GCP_PROJECT","value":"$PORTRAIT_GCP_PROJECT"},
+  {"name":"PORTRAIT_GCP_AUDIENCE","value":"$PORTRAIT_GCP_AUDIENCE"},
+  {"name":"PORTRAIT_GCP_SERVICE_ACCOUNT","value":"$PORTRAIT_GCP_SERVICE_ACCOUNT"},
   {"name":"EVIDENCE_BUCKET","value":"animates-evidence-$ACCOUNT-use1"},
   {"name":"SUPABASE_AUTH_AUDIENCE","value":"authenticated"},
   {"name":"ANIMATES_ORGANIZATION_ID","value":"$ANIMATES_ORGANIZATION_ID"},
