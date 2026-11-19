@@ -227,6 +227,35 @@ The turn facts showed the cause: each memory restated the Mate's own lines, so t
 
 **Why there is no three-run Scorecard.** One run costs about $1.80 and uses the same daily Sonnet quota as the live Mates. A two-day scene also never builds up the memories or hours of repetition that the live World shows: freshness was 83–100% in the scene and 57–70% live. So the live check is the measure of improvement, and the scene run checks that nothing got worse and that invented details go down. A three-run Scorecard can still be run later against `64ea440`, if one is wanted.
 
+## Result
+
+Taken on 19 November 2026, after task 7. Compare with the Baseline above.
+
+**Live freshness**, through the Animates MCP (`npm run channel:freshness`), over the 24 hours from 07:47 UTC on 17 November, Yamanakako cottage. This was the first full day on the memory changes alone, before Mates choose when to speak was deployed. Moulder's profile was also rewritten at 12:41 UTC on 17 November, so Moulder's number shows both changes together. There were 257 Mate lines: 166 from a Mate answering another Mate, 48 from the Director's pick, 35 from device triggers, 6 from Heartbeats and 2 from members.
+
+| Mate | Baseline | Result | Most repeated phrases |
+|---|---|---|---|
+| Moulder | 57% | 80% (65 of 81) | "is not nothing that is", "that is not the same" (2 lines each) |
+| Scullery | 67% | 48% (38 of 79) | "and i am not filing" (6), "until deep focus gives me" (4) |
+| Deep Focus | 70% | 59% (57 of 97) | "east ground night mode litter" (9), "trigger east ground night mode" (9) |
+
+**What the turn facts showed.** Memories now hold events rather than the Mate's own lines, so the cause found in the Baseline is gone. A new one replaced it: World_Facts grew into a log of every camera trigger. On one turn each Mate was given 37 facts, most of them "At <time>, Deep Focus logged trigger <n>… the frame showed dense leaf litter, bare tree trunks…", and Deep Focus's and Scullery's repeated phrases come from that wording. World_Facts are kept per Observation and never merged, the way Consolidation merges memories. That is follow-up work, not part of this story.
+
+**After Mates choose when to speak** (deployed 15:54 UTC on 18 November, working from 00:01 UTC on 19 November once its migrations ran), the first six hours had 24 Mate lines: Deep Focus 86%, Moulder 92%, Scullery 100%. That is too few lines to compare, and it measures both stories together.
+
+**One Scene_Eval run of `return-visit`** on the same models, on main at `a227971`. It includes Mates choose when to speak. It cost $3.30 and took 10 minutes.
+
+| Measure | Baseline | Result |
+|---|---|---|
+| In character, grounded, purposeful, fits the World, engaging | 5.0, 4.7, 4.5, 4.5, 4.6 | 5.0, 4.8, 4.9, 4.8, 4.8 |
+| Continuity, growth, relationships, progress | 4.9, 4.3, 4.7, 4.3 | 4.8, 4.7, 4.9, 4.6 |
+| Usable | 4 | 5 |
+| Freshness | Deep Focus 100%, Moulder 83%, Scullery 94% | Deep Focus 88%, Moulder 74%, Scullery 89% |
+| Invented in the summary or reflections | 5 | 3, all beliefs that stretch an inference (one bump called a pattern; a pause read as keys) rather than details nothing sensed |
+| Validator rescues | 6 | 17 |
+
+**Reading it.** The scene improved on every Judge criterion except in character, which held, and continuity, which dipped 0.1, and invented details went from 5 to 3. Freshness in the scene fell a little, as expected from a longer run with 36 Mate lines. Live, memory alone helped Moulder and not the other two, because of the World_Facts log. The rise in validator rescues isn't explained yet; the new thought step has its own validator, which may account for some of it.
+
 ## Testing
 
 - **Unit:**

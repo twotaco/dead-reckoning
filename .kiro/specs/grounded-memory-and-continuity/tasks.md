@@ -66,7 +66,7 @@ Task 1 records the baseline before anything changes. Tasks 2 to 7 build on each 
   - Tests changed because this replaces what they checked: `Consolidation` literals gained `mergeBeliefs` in `memory.test.ts`, `channel.test.ts`, `channel-work.test.ts` and `consolidation.integration.test.ts`.
   - _Requirements: 1.7, 2.1, 4.2-4.4_
 
-- [ ] 8. Measure the result
+- [x] 8. Measure the result
   - After a day live, run `npm run channel:freshness` and read a sample of turn facts through the Animates MCP.
   - Run `return-visit` once on the same models.
   - Record both in `design.md` beside the Baseline.
