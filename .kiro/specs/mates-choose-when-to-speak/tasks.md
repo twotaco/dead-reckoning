@@ -218,7 +218,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - Replace `SAY_ONLY_WHAT_YOU_WERE_GIVEN`, `THINK_SYSTEM` and `MATE_SYSTEM` with the text in `prompts.md`, word for word. The honesty block is shared by both. The speaking instructions are the "always" section plus the pictures, actions and movement sections, each only when the Mate's Body has it (a sense that gives pictures, any action, `mate.movement`).
     - Each action in the Mate's input carries `noApproval: true` when the platform runs it without approval. Today that is the verb migration 022 runs without approval. Nothing in the instructions names a verb or a device.
     - _Requirements: 2.11, 5.1, 5.5_
-  - [ ] 11.5 Data first, task last
+  - [x] 11.5 Data first, task last
     - Each `think` and `mate_turn` request puts `task` last in its JSON and ends with the closing line in `prompts.md`. The Director, summary, reflection, facts and consolidation calls are not changed.
     - _Requirements: 5.5_
   - [ ] 11.6 Write the tests

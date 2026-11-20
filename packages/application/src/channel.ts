@@ -1217,6 +1217,10 @@ const MATE_SYSTEM_ACTIONS = `Actions: you may propose one of your own actions: p
 
 const MATE_SYSTEM_MOVING = `Moving: your device can move in short bounded steps, and mate.movement says its limits, where it is, and how many moves you have used and have left. Move only for a reason you can point to: put the ids of what you were given this turn in propose.grounds, and say in propose.intendedResult what you hope to see; for a search, name the question you are answering, without predicting the answer. If a sense of yours has a facing, that is the way its picture points relative to your front, so moving toward what you see may mean turning or reversing. After each move you get a new picture from where you stopped: look before you choose again. When you have found what you were looking for, or have nothing more to try, end the loop with propose.endLoop true and say what you found. A Director's request to move is a pointer; you may decline.`;
 
+/** The last line of each request, after its data and its task (`prompts.md`). Field names are the input's own. */
+const THINK_CLOSING = "Based on the above, think about perception as mate.name.";
+const TURN_CLOSING = "Based on the above, take your turn as mate.name, from thought.";
+
 /**
  * The instructions for one Mate's line, put together from the sections that apply to its Body: the pictures section only
  * when a sense of its gives pictures, the actions section only when it has an action, the moving section only when it can move.
@@ -1317,22 +1321,26 @@ export class BedrockChannelModel implements ChannelModel {
   async think(input: ThoughtInput): Promise<MateThought | null> {
     const { perception, ...rest } = input;
     const { image, ...shown } = perception;
-    const content: ContentBlock[] = [{ text: JSON.stringify({ task: "think_about_what_you_perceived", ...rest, perception: shown }) }];
+    // The data first, the task last: the JSON, then any picture, then the closing line.
+    const content: ContentBlock[] = [{ text: JSON.stringify({ ...rest, perception: shown, task: "think_about_what_you_perceived" }) }];
     if (image !== undefined) content.push({ image: { format: "jpeg", source: { bytes: image } } });
+    content.push({ text: THINK_CLOSING });
     const raw = await this.#call(this.#config.mateModelId, THINK_SYSTEM, content, "mate_thought", thinkSchema(input), 600);
     return validateThought(raw, input, noteRescue("think", this.#config.mateModelId));
   }
 
   async speak(input: MateTurnInput): Promise<MateTurn> {
     const { sensed, ...rest } = input;
+    // The data first, the task last: the JSON, then any picture, then the closing line.
     const content: ContentBlock[] = [{
       text: JSON.stringify({
-        task: "take_your_turn",
         ...rest,
         ...(sensed === undefined ? {} : { sensed: { id: sensed.id, source: sensed.source, at: sensed.at, summary: sensed.summary } }),
+        task: "take_your_turn",
       }),
     }];
     if (sensed?.image !== undefined) content.push({ image: { format: "jpeg", source: { bytes: sensed.image } } });
+    content.push({ text: TURN_CLOSING });
     let ended: { stopReason: string | null; text: string } = { stopReason: null, text: "" };
     const raw = await this.#call(this.#config.mateModelId, mateSystem(input.mate), content, "mate_turn", mateTurnSchema(input), 1_000, (answer) => { ended = answer; });
     const turn = validateMateTurn(raw, input, noteRescue("mate_turn", this.#config.mateModelId));
