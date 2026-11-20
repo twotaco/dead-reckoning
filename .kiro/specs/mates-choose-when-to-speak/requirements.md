@@ -2,7 +2,7 @@
 
 ## Introduction
 
-Mates Choose When to Speak changes what makes a Mate talk. Today a reading wakes the Mate whose Body sensed it, the Mate takes a turn, and the turn usually speaks. After each Channel message, the Director picks who speaks next. Every reading becomes a conversation, and similar readings make similar conversations. On a live World on 16 November 2026, 710 of 1,550 messages were Mates answering one another.
+"Mates Choose When to Speak" changes what makes a Mate talk. Today a reading wakes the Mate whose Body sensed it, the Mate takes a turn, and the turn usually speaks. After each Channel message, the Director picks who speaks next. Every reading becomes a conversation, and similar readings make similar conversations. On a live World on 16 November 2026, 710 of 1,550 messages were Mates answering one another.
 
 In this story a reading, a Channel line, and the result of a Mate's own action are each a Perception. A Mate has a short private thought about each Perception, and says how much it wants to share that thought now. It speaks only when that want passes a threshold; when it speaks unprompted, the want is first scaled by its own talkativeness. Most Perceptions end in a kept thought and no line. Nothing chooses speakers for the Mates: the platform delivers Perceptions, orders Mates who want to speak at the same moment, and keeps the honesty rules.
 
@@ -32,7 +32,8 @@ It leaves to the next story in this epic, **A Mate's day**: day plans, quiet mom
   - the result of its own action.
   Shared instruments and External_Sources post to the Channel as today, so every Mate perceives their cards.
 - **Thought**: A Mate's short private reaction to one Perception, in its own voice. It records the Mate's Urge, the reason for it, and the ids it rests on. A Thought is kept whether or not the Mate speaks.
-- **Urge**: How much a Mate wants to say something in the Channel right now, from 0 to 1, given with its Thought.
+- **Urge**: How much a Mate can add by speaking now, judged only from what it holds. The Mate gives it with its Thought as an Urge_Step, and the platform turns the step into a number from 0 to 1.
+- **Urge_Step**: One of four steps a Mate picks for its Urge: nothing; small; new (something it holds that the Channel hasn't heard); and new and matters now. Each step has one fixed number, a platform value.
 - **Talkativeness**: A per-Mate setting that scales its Urge when the Mate speaks unprompted, not when the Perception is addressed to that Mate (a member's Channel_Message, a Director's request to it, or a line that names it). A new Mate starts at the middle value, and a member who may edit the World's setup can change it.
 - **Speak_Threshold**: The scaled Urge (the Urge itself, for a Perception addressed to the Mate) at or above which a Mate speaks. One platform value.
 - **Moment**: One Perception and everything the Mates say in answer to it, before the World receives anything new from outside: a reading, a member's line, or an action result.
@@ -75,6 +76,8 @@ Replaces dead-reckoning requirement 3.12: "WHEN a Channel_Message is posted, THE
 7. WHEN a Mate gives a Thought, THE Dead_Reckoning_System SHALL give it what it said most recently and the recent Channel, so that it can tell when it would only repeat itself or someone else.
 8. A Mate MAY speak more than once in a Moment, SHALL NOT speak twice for the same Perception, and SHALL NOT speak more than the Moment_Cap allows.
 9. WHEN a member's Channel_Message says to stop, THE Dead_Reckoning_System SHALL stop the loop of every Mate that receives it and has a Body, whether or not the message names that Mate.
+10. WHEN a Mate gives a Thought, THE Mate SHALL give its Urge as one Urge_Step, judged only from what it holds: what its own Body sensed, an answer it has, a disagreement, or a decision. THE Dead_Reckoning_System SHALL turn the step into its fixed number before applying 2.1 and 2.2, and SHALL keep the step with the Thought.
+11. THE instructions SHALL NOT ask a Mate to judge what another Mate knows or whether another Mate is better placed to speak. Who speaks first is decided by 2.2, and the others hear that line before they think again.
 
 ### Requirement 3: The Mate Who Knows Answers
 
@@ -99,6 +102,8 @@ Replaces dead-reckoning requirement 3.12: "WHEN a Channel_Message is posted, THE
 3. WHEN a Mate's Body reports a picture, THE Dead_Reckoning_System SHALL give the image to that Mate's Thought, and to another Mate's Thought only after the capturing Mate has shown it in the Channel. (Replaces frozen 5.13.)
 4. WHEN a Mate describes the contents of a picture, THE Dead_Reckoning_System SHALL label the description as that Mate's interpretation or speculation, not as a Factual_Record. (Replaces frozen 8.10.)
 5. THE scene evals SHALL check every Mate line against what that Mate was given, and SHALL report each detail stated as fact that no Perception or memory contained.
+6. THE Dead_Reckoning_System SHALL give every Memory and belief to a Mate, both when it thinks and when it speaks, with where it came from as a field, in the words the Mate's instructions define: seen (its own Body sensed it), told (anyone said it), or concluded (it worked it out). The field SHALL NOT say whether a speaker is a member or a Mate.
+7. THE response format of each Thought and each line SHALL allow only the ids that request gave the Mate: the ids it may cite, the crew it may address, and its own actions.
 
 ### Requirement 5: Configuration Decides the Life
 
@@ -110,6 +115,7 @@ Replaces dead-reckoning requirement 3.12: "WHEN a Channel_Message is posted, THE
 2. THE Dead_Reckoning_System SHALL have no setting and no code path that decides a World's genre, how dramatic it is, or how much its Mates investigate.
 3. WHEN a member's configuration describes the World's people, THE Dead_Reckoning_System SHALL give that description to the Mates. WHERE it does not, the Mates SHALL learn about the people only from what really happens, as Person_Records.
 4. THE Dead_Reckoning_System SHALL keep all time in the World's own local time zone, in real time.
+5. THE instructions SHALL name each input the Mate is given by its field name, and SHALL include what to do with pictures, actions, or movement only for a Mate whose Body can do that. An action the platform runs without approval SHALL say so in its own entry, not in the instructions.
 
 ### Requirement 6: A Failing Step Never Stalls the World
 
@@ -141,7 +147,7 @@ Replaces the spending-alarm sentence of dead-reckoning requirement 3.13: "A spen
 1. THE scene evals SHALL report, for each run: Mate lines, the share of readings spoken about, Thoughts kept against lines spoken, repeated phrases, and how often a member's question was answered by a Mate that perceived the answer.
 2. THE scene evals SHALL include the simulated day with two Worlds (a calm home and a story World) on the same code, and SHALL report both side by side.
 3. FOR a live World, THE maker SHALL be able to read each Mate's Thoughts and Urges for a turn through the Animates MCP's turn facts, beside what it said.
-4. THE worker building this story SHALL NOT run Bedrock. The owner's side runs the scenes.
+4. THE worker building this story SHALL NOT call a real model (Bedrock or Vertex AI). The owner's side runs the scenes.
 
 ### Requirement 9: Record What This Story Replaced
 
