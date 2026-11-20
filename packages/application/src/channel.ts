@@ -283,19 +283,25 @@ export const MOMENT_CAP = 6;
 
 /**
  * A Mate's Urge scaled by its Talkativeness, to the three decimals it is stored with. Talkativeness scales only unprompted
- * speech: when a member's Channel_Message is the Perception, the Urge is used unscaled, so a quiet Mate still answers.
+ * speech: when the Perception is addressed to this Mate (a member's Channel_Message, a Director's request to it, or a line
+ * that names it), the Urge is used unscaled, so a quiet Mate still answers.
  */
-export function scaleUrge(urge: number, talkativeness: number, fromMember = false): number {
-  return Math.round(urge * (fromMember ? 1 : talkativeness) * 1000) / 1000;
+export function scaleUrge(urge: number, talkativeness: number, addressed = false): number {
+  return Math.round(urge * (addressed ? 1 : talkativeness) * 1000) / 1000;
 }
 
 /**
- * Who speaks for one Perception: the Mate with the highest scaled Urge, if it reaches the Speak_Threshold. Two Mates
- * with the same scaled Urge are ordered by Mate id. Nothing else chooses a speaker.
+ * Who speaks for one Perception: the Mate with the highest scaled Urge, if it reaches the Speak_Threshold. Mates with the
+ * same scaled Urge are ordered by the importance of their Thought (higher first), then by who has spoken fewest lines in
+ * this Moment (`spoken`, by Mate id; absent means none), and only then by Mate id. Nothing else chooses a speaker.
  */
-export function chooseSpeaker(thoughts: readonly Readonly<{ mateId: string; scaledUrge: number }>[]): string | null {
+export function chooseSpeaker(
+  thoughts: readonly Readonly<{ mateId: string; scaledUrge: number; importance?: number }>[],
+  spoken: ReadonlyMap<string, number> = new Map(),
+): string | null {
   const ranked = thoughts.filter((thought) => thought.scaledUrge >= SPEAK_THRESHOLD)
-    .sort((a, b) => b.scaledUrge - a.scaledUrge || (a.mateId < b.mateId ? -1 : a.mateId > b.mateId ? 1 : 0));
+    .sort((a, b) => b.scaledUrge - a.scaledUrge || (b.importance ?? 0) - (a.importance ?? 0)
+      || (spoken.get(a.mateId) ?? 0) - (spoken.get(b.mateId) ?? 0) || (a.mateId < b.mateId ? -1 : a.mateId > b.mateId ? 1 : 0));
   return ranked[0]?.mateId ?? null;
 }
 
