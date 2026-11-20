@@ -32,6 +32,9 @@ import {
   type MateTurn,
   type OwnReading,
   type ThoughtInput,
+  type UrgeStep,
+  URGE_STEPS,
+  URGE_STEP_VALUES,
   type CrewMember,
   type InnerLife,
   type MateTurnInput,
@@ -390,7 +393,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           const saved = { ...thought, mateId: mate.id, scaledUrge: scaleUrge(thought.urge, readTalkativeness(mate.profile), perception.from === "member" || perception.from === "director" || spokenToIds.includes(mate.id)) };
           await repositories.channel.recordThought({
             environmentId: job.environmentId, mateId: mate.id, perceptionId: perception.id, perceptionKind: perception.kind, momentId,
-            urge: saved.urge, scaledUrge: saved.scaledUrge, importance: saved.importance, reason: saved.reason, text: saved.text,
+            urgeStep: saved.urgeStep, urge: saved.urge, scaledUrge: saved.scaledUrge, importance: saved.importance, reason: saved.reason, text: saved.text,
             cites: saved.cites, channelMessageId: null,
           });
           held.push({ ...saved, text: saved.text });
@@ -423,7 +426,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const unreported = ownReadings(scene, mate);
       try {
         turn = await metered(as, job.environmentId, mate.id, () => model.speak(speakInput(scene, mate, recalled, scene.movements.get(mate.id), sensed, image, {
-          unreported, wake, thought: { urge: thought.urge, importance: thought.importance as MateThought["importance"], reason: thought.reason, text: thought.text, cites: thought.cites },
+          unreported, wake, thought: { urgeStep: thought.urgeStep ?? stepOf(thought.urge), urge: thought.urge, importance: thought.importance as MateThought["importance"], reason: thought.reason, text: thought.text, cites: thought.cites },
           ...(heartbeat === true ? { request: perception.summary } : {}),
         })), speaking);
       } catch (error) {
@@ -934,8 +937,13 @@ type Scene = Awaited<ReturnType<typeof loadScene>> & { actions: readonly DeviceA
 
 /** A Thought as the speaker needs it: what it thought and how much it wanted to speak. */
 type HeldThought = Readonly<{
-  mateId: string; urge: number; scaledUrge: number; importance: number; reason: string; text: string; cites: readonly string[];
+  mateId: string; urgeStep: UrgeStep | null; urge: number; scaledUrge: number; importance: number; reason: string; text: string; cites: readonly string[];
 }>;
+
+/** The highest Urge_Step whose number the Urge reaches: for a Thought kept before steps existed, which has only the number. */
+function stepOf(urge: number): UrgeStep {
+  return URGE_STEPS.filter((step) => URGE_STEP_VALUES[step] <= urge).at(-1) ?? "nothing";
+}
 
 /** The reading a Mate's own Body sensed, if that is what the scene is about. */
 function sensedBy(scene: Scene, mate: ChannelMate): ChannelObservation | null {

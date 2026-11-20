@@ -978,7 +978,7 @@ describe("a Perception: every Mate thinks, and the one who most wants to speak d
     expect(model.speak).toHaveBeenCalledTimes(1);
     const input = model.speak.mock.calls[0]![0];
     expect(input.mate.name).toBe("Deep Focus");
-    expect(input.thought).toEqual({ urge: 0.9, importance: 3, reason: "Deep Focus's reason", text: "Deep Focus thinks.", cites: [] });
+    expect(input.thought).toEqual({ urgeStep: "new_and_matters_now", urge: 0.9, importance: 3, reason: "Deep Focus's reason", text: "Deep Focus thinks.", cites: [] });
     expect(posted).toEqual([expect.objectContaining({ senderKind: "mate", senderMateId: "deep-focus", wakeReason: "member" })]);
     expect(thoughts.find((thought) => thought.mateId === "deep-focus")).toMatchObject({ spoke: true, channelMessageId: "msg-1" });
     expect(thoughts.filter((thought) => thought.spoke)).toHaveLength(1);

@@ -201,7 +201,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
   - _Requirements: 9.1_
 
 - [ ] 11. Urge from what the Mate holds, and structure in fields
-  - [ ] 11.1 Urge as a step
+  - [x] 11.1 Urge as a step
     - In `THINK_SCHEMA` (`packages/application/src/channel.ts`), `urge` becomes `{ type: "string", enum: ["nothing", "small", "new", "new_and_matters_now"] }` with the description in `prompts.md`, and `importance` becomes `{ type: "integer", enum: [1, 2, 3, 4, 5] }`.
     - `validateThought` maps the step to its number (Decision 11) and returns both. An unknown step becomes nothing and counts as one Validator_Rescue. `scaleUrge`, `SPEAK_THRESHOLD`, the addressed rule and `chooseSpeaker` are unchanged and work on the number.
     - A new migration with the next free number adds a nullable `urge_step` to `app.mate_thought`, checked against the four steps (null for older Thoughts), and adds `urgeStep` beside `urge` in `app.agent_read_turn_facts`. Its Down Migration restores both as they were. `recordThought` stores the step.

@@ -426,7 +426,7 @@ describe("a Thought", () => {
   it("keeps a citation only when it is among the ids the Mate was given, and counts each dropped one", () => {
     fc.assert(fc.property(fc.array(fc.oneof(fc.constantFrom(...given), fc.string()), { maxLength: 12 }), (cites) => {
       const heard: string[] = [];
-      const thought = validateThought({ urge: 0.5, importance: 3, reason: "r", text: "t", cites }, thoughtInput, (what) => heard.push(what));
+      const thought = validateThought({ urge: "new", importance: 3, reason: "r", text: "t", cites }, thoughtInput, (what) => heard.push(what));
       expect(thought).not.toBeNull();
       expect(thought!.cites.every((id) => given.includes(id))).toBe(true);
       expect(new Set(thought!.cites)).toEqual(new Set(cites.filter((id) => given.includes(id))));
@@ -437,7 +437,7 @@ describe("a Thought", () => {
   it("may cite a reading of its own Body it was given as unreported, and not one it was not given", () => {
     const input: ThoughtInput = { ...thoughtInput, unreported: [{ id: "r-1", source: "Deck cam", at: "Sat 7 Nov 09:00", summary: "A deer." }] };
     const heard: string[] = [];
-    const thought = validateThought({ urge: 0.5, importance: 3, reason: "r", text: "t", cites: ["r-1", "r-2"] }, input, (what) => heard.push(what));
+    const thought = validateThought({ urge: "new", importance: 3, reason: "r", text: "t", cites: ["r-1", "r-2"] }, input, (what) => heard.push(what));
     expect(thought!.cites).toEqual(["r-1"]);
     expect(heard).toHaveLength(1);
   });
@@ -483,9 +483,9 @@ describe("the Thought step", () => {
 
   it("makes one call to the Mate's model, keeps a low Urge as it is, and makes no call to write a line", async () => {
     const commands: ConverseCommand[] = [];
-    const model = modelWith(commands, { text: "Stuck again.", urge: 0.1, importance: 2, reason: "Nothing new.", cites: ["obs-1"] });
+    const model = modelWith(commands, { text: "Stuck again.", urge: "nothing", importance: 2, reason: "Nothing new.", cites: ["obs-1"] });
     const thought = await model.think(thoughtInput);
-    expect(thought).toEqual({ urge: 0.1, importance: 2, reason: "Nothing new.", text: "Stuck again.", cites: ["obs-1"] });
+    expect(thought).toEqual({ urgeStep: "nothing", urge: 0.1, importance: 2, reason: "Nothing new.", text: "Stuck again.", cites: ["obs-1"] });
     expect(commands).toHaveLength(1);
     expect(commands[0]!.input.modelId).toBe("mate-model");
     expect(JSON.stringify(commands[0]!.input.system)).toContain("You are given one perception");
@@ -493,7 +493,7 @@ describe("the Thought step", () => {
 
   it("gives the Mate a picture it perceived, and never writes the picture bytes into the text", async () => {
     const commands: ConverseCommand[] = [];
-    const model = modelWith(commands, { text: "A frame.", urge: 0.5, importance: 3, reason: "r", cites: [] });
+    const model = modelWith(commands, { text: "A frame.", urge: "new", importance: 3, reason: "r", cites: [] });
     await model.think({ ...thoughtInput, perception: { ...thoughtInput.perception, image: new Uint8Array([1, 2]) } });
     const content = commands[0]!.input.messages?.[0]?.content ?? [];
     expect(content.some((block) => "image" in block && block.image !== undefined)).toBe(true);
@@ -504,24 +504,24 @@ describe("the Thought step", () => {
     const rescues: ValidatorRescue[] = [];
     const model = modelWith([], { text: "  Hm.  ", urge: 7, importance: "high", reason: "", cites: ["nope", "obs-1"] });
     const thought = await collectValidatorRescues(rescues, () => model.think(thoughtInput));
-    expect(thought).toEqual({ urge: 1, importance: 3, reason: "No reason was given.", text: "Hm.", cites: ["obs-1"] });
+    expect(thought).toEqual({ urgeStep: "nothing", urge: 0.1, importance: 3, reason: "No reason was given.", text: "Hm.", cites: ["obs-1"] });
     expect(rescues.every((rescue) => rescue.call === "think" && rescue.modelId === "mate-model")).toBe(true);
     expect(rescues.map((rescue) => rescue.what)).toEqual([
-      "urge 7 became 1", "importance was missing, so it became 3", "the thought gave no reason", "cited \"nope\", which it was not given",
+      "urge 7 is not one of the four steps, so it became nothing", "importance was missing, so it became 3", "the thought gave no reason", "cited \"nope\", which it was not given",
     ]);
   });
 
   it("drops a Thought that says nothing, and counts it", () => {
     const heard: string[] = [];
-    expect(validateThought({ urge: 0.9, importance: 5, reason: "r", text: "  ", cites: [] }, thoughtInput, (what) => heard.push(what))).toBeNull();
+    expect(validateThought({ urge: "new_and_matters_now", importance: 5, reason: "r", text: "  ", cites: [] }, thoughtInput, (what) => heard.push(what))).toBeNull();
     expect(validateThought("not an object", thoughtInput, (what) => heard.push(what))).toBeNull();
     expect(heard).toEqual(["the thought said nothing, so it was dropped", "the thought was not an object, so it was dropped"]);
   });
 
-  it("clamps Urge and importance and keeps what is in range", () => {
+  it("clamps importance, turns an unknown Urge into nothing, and keeps what is in range", () => {
     expect(validateThought({ urge: -2, importance: 9, reason: "r", text: "t", cites: ["mem-1", "line-1"] }, thoughtInput))
-      .toEqual({ urge: 0, importance: 5, reason: "r", text: "t", cites: ["mem-1", "line-1"] });
-    expect(validateThought({ urge: 0.6, importance: 1, reason: "r", text: "t" }, thoughtInput)).toMatchObject({ urge: 0.6, importance: 1, cites: [] });
+      .toEqual({ urgeStep: "nothing", urge: 0.1, importance: 5, reason: "r", text: "t", cites: ["mem-1", "line-1"] });
+    expect(validateThought({ urge: "new", importance: 1, reason: "r", text: "t" }, thoughtInput)).toMatchObject({ urgeStep: "new", urge: 0.7, importance: 1, cites: [] });
   });
 });
 

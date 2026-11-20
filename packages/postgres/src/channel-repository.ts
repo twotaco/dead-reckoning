@@ -119,6 +119,8 @@ export type NewMateThought = Readonly<{
   perceptionId: string;
   perceptionKind: "sensed" | "told" | "result";
   momentId: string;
+  /** The step the Mate picked for its Urge; null for a Thought kept before steps. */
+  urgeStep: "nothing" | "small" | "new" | "new_and_matters_now" | null;
   urge: number;
   /** The Urge after the Mate's Talkativeness scaled it. */
   scaledUrge: number;
@@ -345,17 +347,17 @@ export class PgChannelRepository implements ChannelRepository {
     const result = await this.client.query(`
       INSERT INTO app.mate_thought (
         organization_id, environment_id, mate_id, perception_id, perception_kind, moment_id, after_sequence,
-        urge, scaled_urge, importance, reason, thought, cited_ids, spoke, channel_message_id
+        urge_step, urge, scaled_urge, importance, reason, thought, cited_ids, spoke, channel_message_id
       ) VALUES (
         $1, $2, $3, $4, $5, $6,
         (SELECT coalesce(max(sequence), 0) FROM app.channel_message WHERE organization_id = $1 AND environment_id = $2),
-        $7, $8, $9, $10, $11, $12::text[], $13, $14
+        $15, $7, $8, $9, $10, $11, $12::text[], $13, $14
       )
       ON CONFLICT (mate_id, perception_id) DO NOTHING
     `, [
       this.context.organizationId, thought.environmentId, thought.mateId, thought.perceptionId, thought.perceptionKind, thought.momentId,
       thought.urge, thought.scaledUrge, thought.importance, thought.reason, thought.text, [...thought.cites],
-      thought.channelMessageId !== null, thought.channelMessageId,
+      thought.channelMessageId !== null, thought.channelMessageId, thought.urgeStep,
     ]);
     return result.rowCount === 1;
   }
@@ -683,6 +685,7 @@ function toThought(row: Row): MateThoughtRecord {
     perceptionKind: row.perception_kind as MateThoughtRecord["perceptionKind"],
     momentId: String(row.moment_id),
     afterSequence: Number(row.after_sequence),
+    urgeStep: row.urge_step === null || row.urge_step === undefined ? null : String(row.urge_step) as MateThoughtRecord["urgeStep"],
     urge: Number(row.urge),
     scaledUrge: Number(row.scaled_urge),
     importance: Number(row.importance),

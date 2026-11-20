@@ -261,7 +261,9 @@ export type ThoughtInput = Readonly<{
 
 /** A Mate's short private reaction to one Perception, kept whether or not it speaks. */
 export type MateThought = Readonly<{
-  /** How much it wants to say something now, from 0 to 1, before its Talkativeness scales it. */
+  /** The step the Mate picked for its Urge, judged only from what it holds. */
+  urgeStep: UrgeStep;
+  /** The step's fixed number, from 0 to 1, before its Talkativeness scales it. */
   urge: number;
   /** How much the Perception matters to it, from 1 to 5. */
   importance: Importance;
@@ -272,6 +274,13 @@ export type MateThought = Readonly<{
   /** The ids of the Perceptions, lines, and memories it rests on, among those it was given. */
   cites: readonly string[];
 }>;
+
+/** The four steps a Mate picks its Urge from, least to most. */
+export const URGE_STEPS = ["nothing", "small", "new", "new_and_matters_now"] as const;
+export type UrgeStep = (typeof URGE_STEPS)[number];
+
+/** The number each Urge_Step stands for. Platform values: the Mate never sees them. */
+export const URGE_STEP_VALUES: Readonly<Record<UrgeStep, number>> = { nothing: 0.1, small: 0.4, new: 0.7, new_and_matters_now: 0.9 };
 
 /** The scaled Urge at or above which a Mate speaks. One platform value. */
 export const SPEAK_THRESHOLD = 0.6;
@@ -570,10 +579,9 @@ export function validateThought(raw: unknown, input: ThoughtInput, rescued: Resc
   const text = typeof raw.text === "string" ? raw.text.trim() : "";
   if (text === "") { rescued("the thought said nothing, so it was dropped"); return null; }
   if (text.length > 600) rescued("thought clamped to 600 characters");
-  const urge = typeof raw.urge === "number" && Number.isFinite(raw.urge) ? raw.urge : null;
-  if (urge === null) rescued("urge was missing, so it became 0");
-  const clampedUrge = Math.min(1, Math.max(0, urge ?? 0));
-  if (urge !== null && clampedUrge !== urge) rescued(`urge ${urge} became ${clampedUrge}`);
+  const step = URGE_STEPS.find((known) => known === raw.urge);
+  if (step === undefined) rescued(`urge ${JSON.stringify(raw.urge ?? null)} is not one of the four steps, so it became nothing`);
+  const urgeStep: UrgeStep = step ?? "nothing";
   const given = typeof raw.importance === "number" && Number.isFinite(raw.importance) ? raw.importance : null;
   if (given === null) rescued("importance was missing, so it became 3");
   const importance = Math.min(5, Math.max(1, Math.round(given ?? 3))) as Importance;
@@ -585,7 +593,7 @@ export function validateThought(raw: unknown, input: ThoughtInput, rescued: Resc
   const cited = (Array.isArray(raw.cites) ? raw.cites : []).filter((id): id is string => typeof id === "string");
   const cites = [...new Set(cited.filter((id) => known.has(id)))];
   for (const id of cited.filter((id) => !known.has(id))) rescued(`cited ${JSON.stringify(id)}, which it was not given`);
-  return { urge: clampedUrge, importance, reason: reasoned === "" ? "No reason was given." : reasoned.slice(0, 300), text: text.slice(0, 600), cites };
+  return { urgeStep, urge: URGE_STEP_VALUES[urgeStep], importance, reason: reasoned === "" ? "No reason was given." : reasoned.slice(0, 300), text: text.slice(0, 600), cites };
 }
 
 /** The ids of what a Mate was given this turn: its sensed Observation and the lines of the Channel. */
@@ -848,8 +856,8 @@ const THINK_SCHEMA = {
   required: ["text", "urge", "importance", "reason", "cites"],
   properties: {
     text: { type: "string", description: "What you think about this, privately, in your own voice: one or two sentences, at most 600 characters." },
-    urge: { type: "number", description: "How much you want to say something in the channel right now, from 0 (nothing) to 1 (you must). Most things are low." },
-    importance: { type: "number", description: "How much this matters to you, from 1 (routine) to 5 (it changes what you believe or want)." },
+    urge: { type: "string", enum: [...URGE_STEPS], description: "How much you can add by speaking now, from what you hold. Most things are nothing or small." },
+    importance: { type: "integer", enum: [1, 2, 3, 4, 5] },
     reason: { type: "string", description: "Why you want to speak, or why you would rather keep quiet, in your own voice: at most 300 characters." },
     cites: { type: "array", items: { type: "string" }, description: "Ids of the perception, lines, and memories this rests on, only ones you were given." },
   },
