@@ -200,7 +200,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
   - Check that each replaced requirement is restated in full in the requirement here that replaces it (3.11 and 3.12 in Requirements 1 and 2, 5.13 and 8.10 in Requirement 4, the sentence of 3.13 in Requirement 7).
   - _Requirements: 9.1_
 
-- [ ] 11. Urge from what the Mate holds, and structure in fields
+- [x] 11. Urge from what the Mate holds, and structure in fields
   - [x] 11.1 Urge as a step
     - In `THINK_SCHEMA` (`packages/application/src/channel.ts`), `urge` becomes `{ type: "string", enum: ["nothing", "small", "new", "new_and_matters_now"] }` with the description in `prompts.md`, and `importance` becomes `{ type: "integer", enum: [1, 2, 3, 4, 5] }`.
     - `validateThought` maps the step to its number (Decision 11) and returns both. An unknown step becomes nothing and counts as one Validator_Rescue. `scaleUrge`, `SPEAK_THRESHOLD`, the addressed rule and `chooseSpeaker` are unchanged and work on the number.
@@ -221,7 +221,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
   - [x] 11.5 Data first, task last
     - Each `think` and `mate_turn` request puts `task` last in its JSON and ends with the closing line in `prompts.md`. The Director, summary, reflection, facts and consolidation calls are not changed.
     - _Requirements: 5.5_
-  - [ ] 11.6 Write the tests
+  - [x] 11.6 Write the tests
     - The step-to-number mapping and its rescue; the stored step and `urgeStep` in turn facts; `from` on memories and beliefs in both inputs, with both told kinds as `"told"`; the per-request enums, including empty lists; the sections included and left out for a Mate with no Body, a Body that only takes pictures, and a moving Body with actions; `noApproval` on the action that needs no approval; `task` last.
     - Existing tests change only where this group replaces what they check, and the pull request lists each one.
     - The worker does not run the scenes. The owner's side runs the six scenes on the instructions before and after this group and compares them.

@@ -24,7 +24,7 @@ const agent = (operation = "character_write", environmentIds: readonly string[] 
 
 const thought = (overrides: Partial<NewMateThought> = {}): NewMateThought => ({
   environmentId: seed.environment, mateId: seed.moulder, perceptionId: randomUUID(), perceptionKind: "sensed", momentId: randomUUID(),
-  urge: 0.4, scaledUrge: 0.48, importance: 3, reason: "Nothing new.", text: "The same shadow again.", cites: [], channelMessageId: null,
+  urgeStep: null, urge: 0.4, scaledUrge: 0.48, importance: 3, reason: "Nothing new.", text: "The same shadow again.", cites: [], channelMessageId: null,
   ...overrides,
 });
 
@@ -107,6 +107,23 @@ describeDatabase("PostgreSQL Mate Thoughts and the Spend_Alarm", () => {
     }
     // The repository refuses a World outside the session before it asks the database.
     await expect(runner.run(agent(), (repositories) => repositories.channel.thoughtsFor(otherWorld, otherMate, -1))).rejects.toThrow();
+  });
+
+  it("keeps the Urge_Step with the Thought, null for one kept before steps, and refuses a step it does not know", async () => {
+    const stepped = thought({ urgeStep: "new", urge: 0.7, scaledUrge: 0.7 });
+    const older = thought();
+    await runner.run(agent(), async (repositories) => {
+      expect(await repositories.channel.recordThought(stepped)).toBe(true);
+      expect(await repositories.channel.recordThought(older)).toBe(true);
+    });
+    const read = await runner.run(agent(), (repositories) => repositories.channel.thoughtsFor(seed.environment, seed.moulder, -1));
+    expect(read.find((row) => row.perceptionId === stepped.perceptionId)).toMatchObject({ urgeStep: "new", urge: 0.7 });
+    expect(read.find((row) => row.perceptionId === older.perceptionId)).toMatchObject({ urgeStep: null });
+    const refused = await attempt(`
+      INSERT INTO app.mate_thought (organization_id, environment_id, mate_id, perception_id, perception_kind, moment_id, urge, scaled_urge,
+        importance, reason, thought, spoke, urge_step) VALUES ($1, $2, $3, $4, 'sensed', $4, 0.7, 0.7, 1, 'r', 't', false, 'loud')
+    `, [seed.organization, seed.environment, seed.moulder, randomUUID()]);
+    expect(refused).toMatch(/mate_thought_urge_step_valid/u);
   });
 
   it("refuses an organization it does not belong to, and a principal that is not the character agent", async () => {
