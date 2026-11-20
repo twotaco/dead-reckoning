@@ -36,14 +36,14 @@ One new test file and one manifest file in `packages/postgres/src/`, and one mig
   - [x] 3.4 Tests: each reference in the Introduction, written by the principal that wrote it in the probe, is now refused with nothing written; the same-World triggers refuse a foreign target and allow an own one; deleting a movement loop or Investigation still sets the reference to null. Existing tests pass unchanged. Run the checks. Name the tests that prove it.
     - _Requirements: 9.3, 9.4, 9.8_
 
-- [ ] 4. Ownership changes and references
-  - [ ] 4.1 Probes that set `environment_id` and `organization_id` on an own-World row to foreign values, for every table that has them. Tables with no runtime update grant carry a reason in the manifest and the probe shows the statement fails.
+- [x] 4. Ownership changes and references
+  - [x] 4.1 Probes that set `environment_id` and `organization_id` on an own-World row to foreign values, for every table that has them. Tables with no runtime update grant carry a reason in the manifest and the probe shows the statement fails.
     - _Requirements: 5.1 to 5.3_
-  - [ ] 4.2 Foreign-key check from `pg_constraint`: scoped, or listed in `unscopedReferences` with a reason and covering check (the two group 3 triggers, `app.mate_thought_line_is_own`, and the `app.app_user` references), else fail. A cross-World reference insert for each key, refused with nothing written.
+  - [x] 4.2 Foreign-key check from `pg_constraint`: scoped, or listed in `unscopedReferences` with a reason and covering check (the two group 3 triggers, `app.mate_thought_line_is_own`, and the `app.app_user` references), else fail. A cross-World reference insert for each key, refused with nothing written.
     - _Requirements: 6.1 to 6.4_
-  - [ ] 4.3 Gateway, Board and agent section: a home Gateway naming another Gateway's device; `app.resolve_controller`, `app.controller_state` and `app.pair_controller` with another World's token or code; an Agent Client of A1 against the five agent tables in A2 and B1; a revoked connection refused.
+  - [x] 4.3 Gateway, Board and agent section: a home Gateway naming another Gateway's device; `app.resolve_controller`, `app.controller_state` and `app.pair_controller` with another World's token or code; an Agent Client of A1 against the five agent tables in A2 and B1; a revoked connection refused.
     - _Requirements: 7.2 to 7.5_
-  - [ ] 4.4 Tests: ownership probes, the foreign-key check, one test each for the Gateway, Board and agent items. Confirm `tenant-isolation.integration.test.ts`, `transaction-runner.test.ts` and `agent-connection-rls.integration.test.ts` are unchanged (`git diff origin/main --stat` shows none of them) and pass. Run the checks. Name the tests that prove it.
+  - [x] 4.4 Tests: ownership probes, the foreign-key check, one test each for the Gateway, Board and agent items. Confirm `tenant-isolation.integration.test.ts`, `transaction-runner.test.ts` and `agent-connection-rls.integration.test.ts` are unchanged (`git diff origin/main --stat` shows none of them) and pass. Run the checks. Name the tests that prove it.
 
 - [ ] 5. Close the story's records
   - [ ] 5.1 Tick tasks 1 to 4 here and set the story's line in `docs/epics/keeping-worlds-private.md` to done only when the owner has merged the build PR; until then leave it in progress.

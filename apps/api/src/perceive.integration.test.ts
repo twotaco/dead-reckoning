@@ -24,6 +24,9 @@ const as = (operation: string): VerifiedPrincipalContext => ({
   principalId: seed.agent, principalType: "background_agent", organizationId: seed.organization, environmentIds: [world], operation,
 });
 
+/** The step whose number an Urge reaches, for stubs that think in numbers. */
+const stepAt = (urge: number): MateThought["urgeStep"] => (urge >= 0.9 ? "new_and_matters_now" : urge >= 0.7 ? "new" : urge >= 0.4 ? "small" : "nothing");
+
 describeDatabase("PostgreSQL perceive work", () => {
   let pool: Pool;
   let runner: PgTenantTransactionRunner;
@@ -63,7 +66,7 @@ describeDatabase("PostgreSQL perceive work", () => {
     id: "job", organizationId: seed.organization, environmentId: world, kind, payload, attempts, agentPrincipalId: seed.agent,
   });
   const thought = (urge: number) => async (input: ThoughtInput): Promise<MateThought> =>
-    ({ urge: input.mate.name === "Birch" ? urge : 0.1, importance: 3, reason: "Because.", text: `${input.mate.name} thinks.`, cites: [] });
+    ({ urgeStep: input.mate.name === "Birch" ? stepAt(urge) : "nothing", urge: input.mate.name === "Birch" ? urge : 0.1, importance: 3, reason: "Because.", text: `${input.mate.name} thinks.`, cites: [] });
 
   it("delivers a card to every Mate, keeps every Thought, and lets only the highest Urge speak, once", async () => {
     const model = {
@@ -108,7 +111,7 @@ describeDatabase("PostgreSQL perceive work", () => {
     const model = {
       think: vi.fn(async (input: ThoughtInput) => {
         if (input.mate.name === "Cedar" && failures-- > 0) throw new Error("timed out");
-        return { urge: 0.2, importance: 2, reason: "Quiet.", text: `${input.mate.name} thinks.`, cites: [] } satisfies MateThought;
+        return { urgeStep: "nothing", urge: 0.2, importance: 2, reason: "Quiet.", text: `${input.mate.name} thinks.`, cites: [] } satisfies MateThought;
       }),
       speak: vi.fn(),
     } as unknown as ChannelModel;

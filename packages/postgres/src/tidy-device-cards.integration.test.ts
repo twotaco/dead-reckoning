@@ -230,7 +230,7 @@ describeDatabase("PostgreSQL: tidy device cards (the database)", () => {
       await client.query("BEGIN");
       await client.query(down);
       const after = await client.query<{ ok: boolean }>(
-        // Migration 065 gave each definition a `verbs` list; 057 had none, so compare without it.
+        // Migration 066 gave each definition a `verbs` list; 057 had none, so compare without it.
         `SELECT (SELECT jsonb_agg(definition.value - 'verbs' ORDER BY definition.position)
                    FROM jsonb_array_elements(capability_definitions) WITH ORDINALITY AS definition(value, position)) = $1::jsonb AS ok
            FROM catalog.device_model WHERE slug = 'tuya-door-lock'`, [body]);

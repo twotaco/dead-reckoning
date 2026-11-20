@@ -368,7 +368,7 @@ describePostgres("Review Requests and the setup tools' read functions", () => {
     expect(roomba.more).toBe(false);
     expect(Object.keys(roomba.models[0]!).sort()).toEqual(
       ["capabilities", "category", "connection", "manufacturer", "model", "origin", "proven", "slug", "type"]);
-    // Migration 065: each model carries its type and each capability its verbs ([] for a battery or status reading).
+    // Migration 066: each model carries its type and each capability its verbs ([] for a battery or status reading).
     expect(roomba.models[0]).toMatchObject({ type: "robot" });
     const found = (roomba.models[0]!.capabilities as Record<string, unknown>[]).find((capability) => capability.name === "local.action.find");
     expect(found).toEqual({ name: "local.action.find", kind: "physical_action", summary: expect.any(String), verbs: ["sounds"] });

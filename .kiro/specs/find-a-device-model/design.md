@@ -24,7 +24,7 @@ One column is added, `catalog.device_model.device_type`. No table, grant on a ta
 
 What is new:
 
-- `verbs` on capability definitions, the trigger `catalog.check_verb_entries()`, the function `catalog.capability_verbs()` that returns the allowed Verbs, and the backfill, all in migration `1762100000065_capability_verbs.sql`.
+- `verbs` on capability definitions, the trigger `catalog.check_verb_entries()`, the function `catalog.capability_verbs()` that returns the allowed Verbs, and the backfill, all in migration `1762100000066_capability_verbs.sql`.
 - In the same migration: the column `catalog.device_model.device_type`, the function `catalog.device_types()`, the backfill of every curated model's type, and a ten-argument `catalog.propose_device_model` that takes the type.
 - `apps/mission-control/src/registry-find.ts` and its tests.
 - The Verb labels, `VERBS`, and the type labels, `DEVICE_TYPES`, in the same file.
@@ -165,7 +165,7 @@ These were settled with the owner on 20 November 2026.
 8. **Add a device model never clears the form.** It sets the model name only when that field is empty.
 9. **The Verb filter is chips; type and connection are selects.** The Verbs are the new idea, so they are visible without opening a menu. The card's own tags are labels, not buttons, because a `<summary>` cannot hold a control.
 10. **Cards sit in rows.** The grid changes from flowing columns to rows, so opening a card does not move the others.
-11. **The migration number is 1762100000065.** Open pull request 107 (Mates choose when to speak, group 11) adds `1762100000064_urge_step.sql`. This story takes the next number. If 107 merges first, nothing changes. If it does not, the gap is harmless to the migration tool, and the number is renumbered only if another merged story takes 065.
+11. **The migration number is 1762100000066.** Migration 064 is World isolation's `world_scoped_references`, and pull request 107 (Mates choose when to speak, group 11) took 065 for `urge_step`. node-pg-migrate refuses a migration numbered before one already run, so if another merged story takes 066 first, renumber this one before it merges.
 
 ## Error handling
 

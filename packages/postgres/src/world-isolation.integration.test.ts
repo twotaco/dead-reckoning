@@ -5,6 +5,7 @@ import {
   FIXTURE_ORGANIZATION_IDS,
   PRINCIPAL_KINDS,
   TABLE_MANIFEST,
+  UNSCOPED_REFERENCES,
   WORLD_KEYS,
   classOfColumns,
   diffTables,
@@ -829,6 +830,345 @@ describePostgres("World isolation: references stay inside their World", () => {
       await client.query("DELETE FROM app.investigation WHERE id = $1", [id("loop-probe-investigation", "A1")]);
       const loop = await client.query("SELECT investigation_id FROM app.movement_loop WHERE id = $1", [id("loop-probe", "A1")]);
       expect(loop.rows).toEqual([{ investigation_id: null }]);
+    });
+  });
+});
+
+// ── Ownership changes and references ────────────────────────────────────────
+
+type ForeignKey = Readonly<{
+  name: string;
+  table: string;
+  columns: readonly string[];
+  targetTable: string;
+  targetColumns: readonly string[];
+}>;
+
+describePostgres("World isolation: ownership cannot move and references cannot cross", () => {
+  const pool = new Pool({ connectionString: databaseUrl, max: 2 });
+  const manifest = new Map(TABLE_MANIFEST.map((entry) => [entry.table, entry]));
+  const seededRows = new Map<string, Record<string, unknown>>();
+  let foreignKeys: readonly ForeignKey[] = [];
+  let updatable = new Set<string>();
+
+  beforeAll(async () => {
+    await createFixture(pool);
+    for (const entry of TABLE_MANIFEST) {
+      for (const world of seededWorlds(entry)) {
+        const row = await pool.query<{ row: Record<string, unknown> }>(
+          `SELECT to_jsonb(t) AS row FROM app.${entry.table} AS t WHERE ${keyPredicate(entry, world)}`,
+        );
+        seededRows.set(`${entry.table}:${world}`, row.rows[0]!.row);
+      }
+    }
+    const keys = await pool.query<ForeignKey & { columns: string[]; target_columns: string[]; target_table: string }>(`
+      SELECT c.conname AS name, src.relname AS table, dst.relname AS target_table,
+        ARRAY(SELECT a.attname::text FROM unnest(c.conkey) WITH ORDINALITY AS k(attnum, n)
+              JOIN pg_catalog.pg_attribute AS a ON a.attrelid = c.conrelid AND a.attnum = k.attnum ORDER BY k.n) AS columns,
+        ARRAY(SELECT a.attname::text FROM unnest(c.confkey) WITH ORDINALITY AS k(attnum, n)
+              JOIN pg_catalog.pg_attribute AS a ON a.attrelid = c.confrelid AND a.attnum = k.attnum ORDER BY k.n) AS target_columns
+      FROM pg_catalog.pg_constraint AS c
+      JOIN pg_catalog.pg_class AS src ON src.oid = c.conrelid
+      JOIN pg_catalog.pg_class AS dst ON dst.oid = c.confrelid
+      WHERE c.contype = 'f' AND src.relnamespace = 'app'::regnamespace AND dst.relnamespace = 'app'::regnamespace
+    `);
+    foreignKeys = keys.rows.map((row) => ({
+      name: row.name,
+      table: row.table,
+      columns: row.columns,
+      targetTable: row.target_table,
+      targetColumns: row.target_columns,
+    }));
+    const grants = await pool.query<{ relname: string }>(`
+      SELECT c.relname FROM pg_catalog.pg_class AS c
+      WHERE c.relnamespace = 'app'::regnamespace AND c.relkind = 'r'
+        AND has_any_column_privilege('dead_reckoning_runtime', c.oid, 'UPDATE')
+    `);
+    updatable = new Set(grants.rows.map((row) => row.relname));
+  });
+
+  afterAll(async () => {
+    await removeFixture(pool);
+    await pool.end();
+  });
+
+  /** The reference columns of a key, without the ownership columns it shares with its target. */
+  const referenceColumns = (key: ForeignKey) =>
+    key.columns
+      .map((column, index) => ({ column, target: key.targetColumns[index]! }))
+      .filter(({ column }) => column !== "organization_id" && column !== "environment_id");
+
+  const isScoped = (key: ForeignKey) => {
+    const source = manifest.get(key.table);
+    const target = manifest.get(key.targetTable);
+    if (!key.columns.includes("organization_id")) return false;
+    return !(source?.class === "world" && target?.class === "world") || key.columns.includes("environment_id");
+  };
+
+  /** A rolled-back owner transaction whose runtime role and context can be switched inside it. */
+  async function inTransaction<T>(callback: (client: PoolClient) => Promise<T>): Promise<T> {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      return await callback(client);
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+      client.release();
+    }
+  }
+
+  describe("ownership", () => {
+    it("lists a reason for every table no runtime principal can update", () => {
+      const missing = TABLE_MANIFEST.filter(
+        (entry) => !updatable.has(entry.table) && entry.ownershipNote === undefined && entry.noRuntimeAccess === undefined,
+      ).map((entry) => entry.table);
+      expect(missing).toEqual([]);
+    });
+
+    const owned = TABLE_MANIFEST.filter((entry) => entry.class !== "account");
+
+    it.each(owned)("app.$table rows cannot be moved to another World or Organization", async (entry: TableEntry) => {
+      const findings: string[] = [];
+      const writer =
+        entry.writer?.statement === "update" ? entry.writer : { kind: "administrator" as const, operation: "tenant_admin" };
+      const world: WorldKey = "A1";
+      const own = keyPredicate(entry, ownSeedWorld(entry, world));
+      const before = seededRows.get(`${entry.table}:${ownSeedWorld(entry, world)}`);
+      const moves: string[] = [];
+      const foreignForUpdate = foreignWorlds(entry, world, writer.kind, "update");
+      if (entry.class === "world") {
+        for (const other of foreignForUpdate) moves.push(`environment_id = '${fixtureId("environment", other)}'`);
+        moves.push(`organization_id = '${fixtureId("organization", "B")}', environment_id = '${fixtureId("environment", "B1")}'`);
+      }
+      moves.push(`organization_id = '${fixtureId("organization", "B")}'`);
+
+      await inTransaction(async (client) => {
+        await establishRuntimeContext(client, contextFor(writer.kind, world, writer.operation));
+        for (const move of moves) {
+          const outcome = await attempt(client, `UPDATE app.${entry.table} SET ${move} WHERE ${own}`);
+          if (outcome.ok && outcome.rowCount > 0) findings.push(`SET ${move} by ${writer.kind} moved the row`);
+          if (!updatable.has(entry.table) && (outcome.ok || outcome.code !== "42501")) {
+            findings.push(`SET ${move}: expected a permission refusal, got ${outcome.ok ? "success" : outcome.code}`);
+          }
+        }
+        await client.query("RESET ROLE");
+        const after = await client.query<{ row: Record<string, unknown> }>(
+          `SELECT to_jsonb(t) AS row FROM app.${entry.table} AS t WHERE ${own}`,
+        );
+        expect(after.rows[0]?.row, `app.${entry.table} own row unchanged`).toEqual(before);
+      });
+      expect(findings).toEqual([]);
+    });
+  });
+
+  describe("references", () => {
+    it("every key between World or Organization rows is scoped, or listed with a reason and its check", async () => {
+      const unlisted = foreignKeys
+        .filter((key) => manifest.get(key.table)?.class !== "account")
+        .filter((key) => !isScoped(key))
+        .map((key) => `${key.table}.${referenceColumns(key).map(({ column }) => column).join(",")}`)
+        .filter((reference) => !(reference in UNSCOPED_REFERENCES));
+      expect(unlisted, "scope these keys, or list them in UNSCOPED_REFERENCES").toEqual([]);
+
+      const stillUnscoped = new Set(
+        foreignKeys.filter((key) => !isScoped(key)).map((key) => `${key.table}.${referenceColumns(key)[0]?.column}`),
+      );
+      expect(Object.keys(UNSCOPED_REFERENCES).filter((reference) => !stillUnscoped.has(reference))).toEqual([]);
+
+      const checks = await pool.query<{ name: string }>(`
+        SELECT tgname AS name FROM pg_catalog.pg_trigger WHERE NOT tgisinternal
+        UNION SELECT proname FROM pg_catalog.pg_proc WHERE pronamespace = 'app'::regnamespace
+        UNION SELECT policyname FROM pg_catalog.pg_policies WHERE schemaname = 'app'
+      `);
+      const known = new Set(checks.rows.map((row) => row.name));
+      expect(Object.values(UNSCOPED_REFERENCES).filter(({ coveredBy }) => !known.has(coveredBy))).toEqual([]);
+    });
+
+    it("refuses, for every key, a row that points at another World's or Organization's row", async () => {
+      const findings: string[] = [];
+      const probed: string[] = [];
+      for (const key of foreignKeys) {
+        const source = manifest.get(key.table);
+        const target = manifest.get(key.targetTable);
+        const references = referenceColumns(key);
+        if (!source || !target || source.class === "account" || references.length === 0) continue;
+        if (key.targetTable === "app_user") continue; // An account belongs to no one Organization.
+        const listed = UNSCOPED_REFERENCES[`${key.table}.${references[0]!.column}`];
+        const sourceWorld = ownSeedWorld(source, "A1");
+        const foreignTargets: WorldKey[] = source.class === "world" && target.class === "world" ? ["A2", "B1"] : ["B1"];
+        for (const other of foreignTargets) {
+          const targetRow = seededRows.get(`${key.targetTable}:${ownSeedWorld(target, other)}`)!;
+          const set = references
+            .map(({ column, target: targetColumn }) => `${column} = '${String(targetRow[targetColumn])}'`)
+            .join(", ");
+          // The A1 row re-pointed at the other World's target, as a runtime principal would try it.
+          const statement = `UPDATE app.${key.table} SET ${set} WHERE ${keyPredicate(source, sourceWorld)}`;
+          // As the owner: the other World's row, which already points at its own target, moved
+          // into World A1. Re-pointing the A1 row instead often meets a unique key first (one
+          // inventory per device), which would hide the reference check.
+          const moveIn =
+            source.class === "world"
+              ? `organization_id = '${fixtureId("organization", "A")}', environment_id = '${fixtureId("environment", "A1")}'`
+              : `organization_id = '${fixtureId("organization", "A")}'`;
+          const ownerStatement = listed ? statement : `UPDATE app.${key.table} SET ${moveIn} WHERE ${keyPredicate(source, other)}`;
+          const moved = seededRows.get(`${key.table}:${other}`)!;
+          if (!listed && references.some(({ column }) => moved[column] === null || moved[column] === undefined)) {
+            findings.push(`${key.name}: the seeded app.${key.table} row of ${other} does not set ${references.map((r) => r.column).join(", ")}`);
+            continue;
+          }
+          probed.push(`${key.name} -> ${other}`);
+          await inTransaction(async (client) => {
+            // As the owner, which definer functions write as. A scoped key is checked by
+            // PostgreSQL itself, so the table's own update guards are set aside for this
+            // statement; a listed reference is checked by its trigger, which stays on.
+            if (!listed) await client.query(`ALTER TABLE app.${key.table} DISABLE TRIGGER USER`);
+            const asOwner = await attempt(client, ownerStatement);
+            const expected = listed ? ["23503", "23514"] : ["23503"];
+            if (asOwner.ok || !expected.includes(asOwner.code)) {
+              findings.push(`${key.name} -> ${other} as owner: ${asOwner.ok ? "accepted" : `${asOwner.code} ${asOwner.message}`}`);
+            }
+          });
+          await inTransaction(async (client) => {
+            const runtime =
+              source.writer?.statement === "update" ? source.writer : { kind: "administrator" as const, operation: "tenant_admin" };
+            await establishRuntimeContext(client, contextFor(runtime.kind, "A1", runtime.operation));
+            const asRuntimeRole = await attempt(client, statement);
+            if (asRuntimeRole.ok && asRuntimeRole.rowCount > 0) {
+              findings.push(`${key.name} -> ${other} as ${runtime.kind}: accepted`);
+            }
+          });
+        }
+      }
+      expect(probed.length).toBeGreaterThan(20);
+      expect(findings).toEqual([]);
+    });
+  });
+
+  describe("Gateways, Boards and agent connections", () => {
+    const tokenOf = (name: string, world: WorldKey) => `sha256(convert_to('world-isolation-${name}-${world}', 'UTF8'))`;
+
+    it.each([
+      ["another World's Gateway device in the same Organization", "gateway_device", "A2"],
+      ["another Organization's Gateway device", "gateway_device", "B1"],
+      ["a device of its own World that another way reaches", "board_device", "A1"],
+    ] as const)("refuses a home Gateway naming %s", async (_label, device, world) => {
+      await inTransaction(async (client) => {
+        const context = { ...contextFor("home_gateway_device", "A1", "observation_ingest"), deviceId: fixtureId(device, world) };
+        await expect(establishRuntimeContext(client, context)).rejects.toMatchObject({ code: "42501" });
+      });
+    });
+
+    it("accepts a home Gateway naming its own device, and refuses a device id from a Board's principal", async () => {
+      await inTransaction((client) => establishRuntimeContext(client, contextFor("home_gateway_device", "A1", "observation_ingest")));
+      await inTransaction(async (client) => {
+        const context = { ...contextFor("world_gateway", "A1", "observation_ingest"), deviceId: fixtureId("board_device", "A1") };
+        await expect(establishRuntimeContext(client, context)).rejects.toMatchObject({ code: "42501" });
+      });
+    });
+
+    it("resolves a Board's token to its own World only, and an unknown or revoked token to nothing", async () => {
+      await inTransaction(async (client) => {
+        await client.query("SET LOCAL ROLE dead_reckoning_runtime");
+        for (const world of WORLD_KEYS) {
+          const resolved = await client.query(`SELECT * FROM app.resolve_controller(${tokenOf("board", world)})`);
+          expect(resolved.rows).toEqual([
+            {
+              principal_id: fixtureId("world_gateway", world),
+              organization_id: fixtureId("organization", organizationOf(world)),
+              environment_id: fixtureId("environment", world),
+              provider_id: fixtureId("board_device", world),
+            },
+          ]);
+          const state = await client.query(`SELECT app.controller_state(${tokenOf("board", world)}) AS state`);
+          expect(state.rows).toEqual([{ state: "active" }]);
+        }
+        const unknown = await client.query(`SELECT * FROM app.resolve_controller(${tokenOf("board", "B2" as WorldKey)})`);
+        expect(unknown.rows).toEqual([]);
+        const gatewayToken = await client.query(`SELECT * FROM app.resolve_controller(${tokenOf("gateway", "A1")})`);
+        expect(gatewayToken.rows).toEqual([]);
+        const unknownState = await client.query(`SELECT app.controller_state(${tokenOf("board", "B2" as WorldKey)}) AS state`);
+        expect(unknownState.rows).toEqual([{ state: "gone" }]);
+        await client.query("RESET ROLE");
+        await client.query("UPDATE app.controller SET revoked_at = now() WHERE id = $1", [fixtureId("controller", "B1")]);
+        await client.query("SET LOCAL ROLE dead_reckoning_runtime");
+        expect((await client.query(`SELECT * FROM app.resolve_controller(${tokenOf("board", "B1")})`)).rows).toEqual([]);
+        expect((await client.query(`SELECT app.controller_state(${tokenOf("board", "B1")}) AS state`)).rows).toEqual([
+          { state: "gone" },
+        ]);
+      });
+    });
+
+    it("pairs a Board only into the World its code was made in, and refuses a spent or unknown code", async () => {
+      const pair = (code: string, board: string) =>
+        `SELECT * FROM app.pair_controller(${code}, sha256(convert_to('world-isolation-new-${board}', 'UTF8')), 'Probe', NULL, NULL)`;
+      await inTransaction(async (client) => {
+        await client.query("SET LOCAL ROLE dead_reckoning_runtime");
+        const paired = await client.query(pair(tokenOf("pair-board", "B1"), "B1"));
+        expect(paired.rows).toEqual([
+          {
+            environment_id: fixtureId("environment", "B1"),
+            provider_id: fixtureId("board_device", "B1"),
+            world_name: "World B1",
+            device_alias: "Board device B1",
+            held: false,
+          },
+        ]);
+        expect(await attempt(client, pair(tokenOf("pair-board", "B1"), "B1-again"))).toMatchObject({ ok: false, code: "22023" });
+        expect(await attempt(client, pair(tokenOf("pair-board", "B2" as WorldKey), "B2"))).toMatchObject({ ok: false, code: "22023" });
+        expect(await attempt(client, pair(tokenOf("pair-gateway", "A1"), "A1"))).toMatchObject({ ok: false, code: "22023" });
+        await client.query("RESET ROLE");
+        const created = await client.query<{ organization_id: string; environment_id: string }>(
+          "SELECT organization_id, environment_id FROM app.controller WHERE token_hash = sha256(convert_to('world-isolation-new-B1', 'UTF8'))",
+        );
+        expect(created.rows).toEqual([
+          { organization_id: fixtureId("organization", "B"), environment_id: fixtureId("environment", "B1") },
+        ]);
+      });
+    });
+
+    const agentTables = [
+      "agent_connection",
+      "agent_credential",
+      "agent_connection_permission",
+      "agent_security_event",
+      "review_request",
+    ] as const;
+
+    it.each(agentTables)("an Agent Client of World A1 reads no app.%s row of World A2 or Organization B", async (table) => {
+      const entry = manifest.get(table)!;
+      for (const operation of ["read_channel", "read_diagnostics_facts", "tenant_read", "agent_connection_manage"]) {
+        await inTransaction(async (client) => {
+          await establishRuntimeContext(client, contextFor("agent_client", "A1", operation));
+          for (const other of ["A2", "B1"] as const) {
+            const rows = await client.query(`SELECT 1 FROM app.${table} WHERE ${keyPredicate(entry, other)}`);
+            expect(rows.rowCount, `${table} of ${other} under ${operation}`).toBe(0);
+          }
+          const all = await client.query<{ organization_id: string }>(`SELECT organization_id FROM app.${table}`);
+          expect(all.rows.every((row) => row.organization_id === fixtureId("organization", "A"))).toBe(true);
+        });
+      }
+    });
+
+    it.each(["revoked", "expired"])("refuses an Agent Client whose connection is %s", async (state) => {
+      await inTransaction(async (client) => {
+        await client.query("UPDATE app.agent_connection SET state = $1 WHERE id = $2", [state, fixtureId("agent_connection", "A1")]);
+        await expect(
+          establishRuntimeContext(client, contextFor("agent_client", "A1", "read_channel")),
+        ).rejects.toMatchObject({ code: "42501" });
+      });
+    });
+
+    it("refuses an Agent Client that claims another World or Organization", async () => {
+      for (const world of ["A2", "B1"] as const) {
+        await inTransaction(async (client) => {
+          const context = {
+            ...contextFor("agent_client", "A1", "read_channel"),
+            organizationId: fixtureId("organization", organizationOf(world)),
+            environmentIds: [fixtureId("environment", world)],
+          };
+          await expect(establishRuntimeContext(client, context)).rejects.toMatchObject({ code: "42501" });
+        });
+      }
     });
   });
 });

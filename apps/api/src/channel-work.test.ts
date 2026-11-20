@@ -1,4 +1,4 @@
-import { ACTIVE_MEMORIES_MAX, MATE_SYSTEM, MOMENT_CAP, noteModelUsage, THINK_SYSTEM } from "@dead-reckoning/application";
+import { ACTIVE_MEMORIES_MAX, mateSystem, MOMENT_CAP, noteModelUsage, THINK_SYSTEM } from "@dead-reckoning/application";
 import fc from "fast-check";
 import type {
   ChannelModel, Consolidation, ConsolidationInput, DirectorChoice, EstablishInput, Established, DirectorInput, MateThought, MateTurn, MateTurnInput, Reflection, ReflectionInput, SummaryInput, ThoughtInput,
@@ -235,6 +235,9 @@ function harness(options: Readonly<{
   return { run, logged, thoughts, posted, queued, proposed, model, stills, summaries, continuities, turnInputs, usage, addedFacts, retiredFacts };
 }
 
+/** The step whose number an Urge reaches, for stubs that think in numbers. */
+const stepAt = (urge: number): MateThought["urgeStep"] => (urge >= 0.9 ? "new_and_matters_now" : urge >= 0.7 ? "new" : urge >= 0.4 ? "small" : "nothing");
+
 describe("the Channel's work", () => {
   it("records each model call's usage for the Mate or the Director that made it", async () => {
     const { run, model, usage } = harness({ scenario: "Watch the house." });
@@ -294,10 +297,10 @@ describe("the Channel's work", () => {
       crew[1] = original;
     }
     const given = model.speak.mock.calls[0]![0].mate;
-    const recorded = (turnInputs[0]!.inputsJson as { kind: string; text: string }[]);
+    const recorded = (turnInputs[0]!.inputsJson as { kind: string; text: string; from?: string[] }[]);
     expect(given.memories).toHaveLength(12);
-    expect(recorded.filter((item) => item.kind === "memory").map((item) => item.text)).toEqual(given.memories);
-    expect(recorded.filter((item) => item.kind === "belief").map((item) => item.text)).toEqual(given.beliefs.map((belief) => belief.summary));
+    expect(recorded.filter((item) => item.kind === "memory").map(({ text, from }) => ({ text, from }))).toEqual(given.memories.map(({ text, from }) => ({ text, from })));
+    expect(recorded.filter((item) => item.kind === "belief").map(({ text, from }) => ({ text, from }))).toEqual(given.beliefs.map(({ summary, from }) => ({ text: summary, from })));
   });
 
   it("records a failed call's usage for its own Mate, and never carries it into the next job", async () => {
@@ -509,7 +512,7 @@ describe("the Channel's work", () => {
   it("logs a chosen speaker that said nothing, with its Thought and how the model ended, and the scene eval counts it", async () => {
     const owner = { id: "l2", kind: "told" as const, source: "Owner", summary: "What did I miss?", at: "2026-11-07T01:01:00.000Z", from: "member" as const };
     const { run, model, logged, posted } = harness();
-    model.think.mockImplementation(async (input) => ({ urge: input.mate.name === "Deep Focus" ? 0.85 : 0, importance: 3, reason: "only my camera saw the delivery", text: "A van.", cites: [] }));
+    model.think.mockImplementation(async (input) => ({ urgeStep: input.mate.name === "Deep Focus" ? "small" : "nothing", urge: input.mate.name === "Deep Focus" ? 0.85 : 0, importance: 3, reason: "only my camera saw the delivery", text: "A van.", cites: [] }));
     model.speak.mockResolvedValueOnce({ say: null, addressMateIds: [], showImage: false, picture: null, propose: null,
       silence: { stopReason: "MAX_TOKENS", answer: '{"say":""}' } });
     await run("perceive", { perception: owner, receiverMateIds: ["moulder", "deep-focus", "scullery"], momentId: "moment-1", mateLines: 0 });
@@ -541,11 +544,11 @@ describe("the Channel's work", () => {
     const input = model.speak.mock.calls[0]![0];
     expect(input).toMatchObject({ scenario: "Dead Reckoning.", situation: "Moulder suspects the deck." });
     expect(input.mate).toMatchObject({
-      // Each belief and memory says where it came from (Requirement 2.6); these predate Sources, so they read as concluded.
-      beliefs: [{ summary: "[concluded] Large things use the east rail.", disposition: "supported" }],
+      // Each belief and memory says where it came from as a field (Requirement 4.6); these predate Sources, so they read as concluded.
+      beliefs: [{ summary: "Large things use the east rail.", disposition: "supported", from: ["concluded"] }],
       goals: ["Keep the log clean"],
       feelings: [{ about: "Moulder", summary: "Asks too much." }],
-      memories: ["[concluded] 02:14, east rail. Moulder made it a case."],
+      memories: [expect.objectContaining({ text: "02:14, east rail. Moulder made it a case.", from: ["concluded"] })],
     });
   });
 
@@ -931,7 +934,7 @@ describe("a Perception: every Mate thinks, and the one who most wants to speak d
   const job = (more: Record<string, unknown> = {}) => ({ perception: owner, receiverMateIds: everyone, momentId: "moment-1", mateLines: 0, ...more });
   /** Each Mate's Urge by name. */
   const urges = (by: Record<string, number>) => async (input: ThoughtInput): Promise<MateThought> => ({
-    urge: by[input.mate.name] ?? 0, importance: 3, reason: `${input.mate.name}'s reason`, text: `${input.mate.name} thinks.`, cites: [],
+    urgeStep: stepAt(by[input.mate.name] ?? 0), urge: by[input.mate.name] ?? 0, importance: 3, reason: `${input.mate.name}'s reason`, text: `${input.mate.name} thinks.`, cites: [],
   });
 
   it("keeps a Thought for every Mate and gives no one a line when no scaled Urge reaches the Speak_Threshold", async () => {
@@ -978,7 +981,7 @@ describe("a Perception: every Mate thinks, and the one who most wants to speak d
     expect(model.speak).toHaveBeenCalledTimes(1);
     const input = model.speak.mock.calls[0]![0];
     expect(input.mate.name).toBe("Deep Focus");
-    expect(input.thought).toEqual({ urge: 0.9, importance: 3, reason: "Deep Focus's reason", text: "Deep Focus thinks.", cites: [] });
+    expect(input.thought).toEqual({ urgeStep: "new_and_matters_now", urge: 0.9, importance: 3, reason: "Deep Focus's reason", text: "Deep Focus thinks.", cites: [] });
     expect(posted).toEqual([expect.objectContaining({ senderKind: "mate", senderMateId: "deep-focus", wakeReason: "member" })]);
     expect(thoughts.find((thought) => thought.mateId === "deep-focus")).toMatchObject({ spoke: true, channelMessageId: "msg-1" });
     expect(thoughts.filter((thought) => thought.spoke)).toHaveLength(1);
@@ -1248,7 +1251,7 @@ describe("a member's line reaches every Mate, and the one who knows can answer",
   const owner = { id: "l2", kind: "told" as const, source: "Owner", summary: "Moulder, anyone awake?", at: "2026-11-07T01:01:00.000Z", from: "member" as const };
   const everyone = ["moulder", "deep-focus", "scullery"];
   const job = (more: Record<string, unknown> = {}) => ({ perception: owner, receiverMateIds: everyone, momentId: "moment-1", mateLines: 0, ...more });
-  const quiet = async (input: ThoughtInput): Promise<MateThought> => ({ urge: 0, importance: 2, reason: `${input.mate.name} is quiet.`, text: "Noted.", cites: [] });
+  const quiet = async (input: ThoughtInput): Promise<MateThought> => ({ urgeStep: "nothing", urge: 0, importance: 2, reason: `${input.mate.name} is quiet.`, text: "Noted.", cites: [] });
 
   it("tells a Thought it was spoken to only when the member's line names that Mate, and does not make it speak", async () => {
     const { run, model, posted } = harness({ memberContext: { addresseeMateIds: ["moulder"], previous: null } });
@@ -1415,7 +1418,7 @@ describe("a line cites only the Observations its Mate was given", () => {
     id, providerId: "p-cam", providerAlias: "Deck cam", observationType: "reading", fact: { summary: `Deck cam saw ${id}.` }, at, mediaIds: [],
   });
   const speaks = (cites: string[]) => async (input: ThoughtInput): Promise<MateThought> => ({
-    urge: input.mate.name === "Deep Focus" ? 0.9 : 0, importance: 3, reason: "It knows.", text: "I saw it.", cites,
+    urgeStep: input.mate.name === "Deep Focus" ? "new_and_matters_now" : "nothing", urge: input.mate.name === "Deep Focus" ? 0.9 : 0, importance: 3, reason: "It knows.", text: "I saw it.", cites,
   });
   const job = { perception: owner, receiverMateIds: ["moulder", "deep-focus", "scullery"], momentId: "moment-1", mateLines: 0 };
 
@@ -1461,7 +1464,7 @@ describe("a picture reaches only the Thoughts it was shown to", () => {
     createdAt: "2026-11-07T01:02:00.000Z", ...over,
   });
   const told = { id: "l3", kind: "told" as const, source: "Deep Focus", summary: "There.", at: "2026-11-07T01:02:00.000Z", from: "mate" as const };
-  const quiet = async (): Promise<MateThought> => ({ urge: 0, importance: 2, reason: "Quiet.", text: "Noted.", cites: [] });
+  const quiet = async (): Promise<MateThought> => ({ urgeStep: "nothing", urge: 0, importance: 2, reason: "Quiet.", text: "Noted.", cites: [] });
   const job = { perception: told, receiverMateIds: ["moulder", "scullery"], momentId: "moment-1", mateLines: 1 };
 
   it("gives the image to every other Mate's Thought once the capturing Mate has shown it in the Channel", async () => {
@@ -1510,7 +1513,7 @@ describe("a picture reaches only the Thoughts it was shown to", () => {
 
   it("tells the models a picture note is its speaker's interpretation, not a record", () => {
     expect(THINK_SYSTEM).toMatch(/interpretation/u);
-    expect(MATE_SYSTEM).toMatch(/interpretation/u);
+    expect(mateSystem({ senses: [], actions: [] })).toMatch(/interpretation/u);
   });
 
   // Property 6: A Mate is never given a picture its own Body did not capture before the capturing Mate shows it
@@ -1702,5 +1705,56 @@ describe("cardText", () => {
     expect(cardText(reading("unlock password: 1."), "Unlocked by password.")).toBe("unlock password: 1. Unlocked by password.");
     expect(cardText(reading("va humidity: 20 %."), "20 is below 30.")).toBe("va humidity: 20 %. 20 is below 30.");
     expect(cardText(reading("Motion"), "Unlocked by password.")).toBe("Motion. Unlocked by password.");
+  });
+});
+
+describe("what a Mate is given, in fields (group 11)", () => {
+  const owner = { id: "l2", kind: "told" as const, source: "Owner", summary: "Anyone awake?", at: "2026-11-07T01:01:00.000Z", from: "member" as const };
+  const stored = (id: string, text: string, kind: string) => ({
+    id, title: text, createdAt: "2026-11-06T00:00:00.000Z", importance: 3, about: [], sources: [{ kind, messageId: `${id}-line` }],
+    recollection: [{ text, label: "character_interpretation", citations: [] }], from: "2026-11-06T00:00:00.000Z", to: "2026-11-06T01:00:00.000Z",
+  });
+  const withContinuity = async <T>(continuity: Record<string, unknown>, work: () => Promise<T>): Promise<T> => {
+    const original = crew[1]!;
+    crew[1] = { ...original, continuity };
+    try { return await work(); } finally { crew[1] = original; }
+  };
+  const continuity = {
+    beliefs: [{ id: "b1", summary: "Something large uses the rail.", disposition: "supported", sources: [{ kind: "told_by_member", messageId: "b1-line" }, { kind: "concluded", ids: [] }] }],
+    memories: [
+      stored("m-mate", "The camera said it was a deer.", "told_by_mate"),
+      stored("m-member", "The owner said they were away.", "told_by_member"),
+      stored("m-both", "Seen, then told about again.", "sensed"),
+    ],
+  };
+  const fields = (items: readonly { from: readonly string[] }[]) => items.map((item) => item.from);
+
+  it("gives each memory and belief its origin as a field in the Thought and in the line, with both kinds of told as told", async () => {
+    const { run, model } = harness();
+    model.think.mockImplementation(async (input: ThoughtInput) => ({
+      urgeStep: input.mate.name === "Deep Focus" ? "new" : "nothing", urge: input.mate.name === "Deep Focus" ? 0.7 : 0.1, importance: 3, reason: "r", text: "t", cites: [],
+    }));
+    await withContinuity(continuity, () => run("perceive", { perception: owner, receiverMateIds: ["deep-focus"], momentId: "moment-1", mateLines: 0 }));
+    const thinking = model.think.mock.calls[0]![0].mate;
+    const speaking = model.speak.mock.calls[0]![0].mate;
+    for (const mate of [thinking, speaking]) {
+      const byId = new Map(mate.memories.map((memory) => [memory.id, memory]));
+      expect(byId.get("m-mate")).toMatchObject({ text: "The camera said it was a deer.", from: ["told"] });
+      expect(byId.get("m-member")).toMatchObject({ text: "The owner said they were away.", from: ["told"] });
+      expect(byId.get("m-both")).toMatchObject({ from: ["seen"] });
+      expect(mate.memories.every((memory) => !/^\[/u.test(memory.text))).toBe(true);
+      expect(fields(mate.beliefs)).toEqual([["told", "concluded"]]);
+      expect(mate.beliefs[0]!.summary).toBe("Something large uses the rail.");
+    }
+  });
+
+  it("carries noApproval on the action the platform runs without approval, and on no other", () => {
+    const body = (action: Record<string, unknown>, name: string) => ({
+      ...crew[0]!, body: { ...crew[0]!.body!, capabilities: [
+        { name, kind: "physical_action", summary: "x", status: "available", action: { label: "an action", do: "x", returns: "nothing", ...action } },
+      ] },
+    });
+    expect(crewMember(body({ do: "dock" }, "any.capability.name") as never).actions[0]).toMatchObject({ id: "any.capability.name", noApproval: true });
+    expect(crewMember(body({ do: "bounded-run" }, "local.action.dock") as never).actions[0]).not.toHaveProperty("noApproval");
   });
 });

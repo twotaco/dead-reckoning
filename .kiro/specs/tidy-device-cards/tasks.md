@@ -94,10 +94,16 @@ Rules that hold for every group:
   - [x] 5.2 Run the checks. If only Markdown changed in this group, say they were skipped for it.
   - Proved by: a diff showing only those lines changed.
 
-- [ ] 6. Owner: look at it on the real devices (needs the owner)
-  - [ ] 6.1 Deploy the story, as the owner does for any story. This step is the owner's.
-  - [ ] 6.2 Open the front door lock's card with the gateway online. Check it says connected, shows Unlocks and Alarms, and shows no login help. Hide the doorbell and check it leaves the card, then show it again.
-  - [ ] 6.3 Open Moulder's card, press "Looks right" if asked, and check a failed camera still does not ask again on the next report.
-  - [ ] 6.4 Turn the gateway off and check the lock's card shows "Not connected", and that its login help does not appear.
-  - [ ] 6.5 Record what was seen in the pull request and say which of these was not done.
+- [x] 6. Owner: look at it on the real devices (needs the owner)
+  - [x] 6.1 Deploy the story, as the owner does for any story. This step is the owner's.
+    - Result: done. Production runs the story, deployed at 22:44, with migrations 062 and 063 applied. The Study Mac runs gateway 0.2.4.
+  - [x] 6.2 Open the front door lock's card with the gateway online. Check it says connected, shows Unlocks and Alarms, and shows no login help. Hide the doorbell and check it leaves the card, then show it again.
+    - Result: the Front door says connected and shows Unlocks ("by password, member 1") and Alarms, with More (3) and no login help. Hiding the doorbell moved it to Hidden senses, and Show brought it back. The owner confirmed.
+  - [x] 6.3 Open Moulder's card, press "Looks right" if asked, and check a failed camera still does not ask again on the next report.
+    - Result: Moulder's card no longer shows "Looks right" after its reports. The owner confirmed from the page.
+  - [x] 6.4 Turn the gateway off and check the lock's card shows "Not connected", and that its login help does not appear.
+    - Result: the gateway was stopped from 23:42 to 00:19. The cards for Front door, Smokey and Humidity sensor showed "Gateway offline · offline since 40 min ago" and "Not connected" on every line, with no login help. The cards recovered after the restart.
+  - [x] 6.5 Record what the owner saw
+    - Everything in 6.1 to 6.4 was done on the owner's devices on 20 and 21 November 2026. Nothing was left undone.
+    - Also seen: after the gateway update, Smokey's senses became Available from its checks, with no "Looks right". Its mute stays unverified, because it has never been tried. Remote unlock stayed Available. The cottage gateway's devices show "A newer gateway program is available. Yamanakako iMac runs 0.2.1" (Home gateway 9.10).
   - _Requirements: 1, 2, 3, 4, 5_
