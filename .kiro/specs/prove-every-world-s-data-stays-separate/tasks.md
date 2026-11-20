@@ -45,11 +45,12 @@ One new test file and one manifest file in `packages/postgres/src/`, and one mig
     - _Requirements: 7.2 to 7.5_
   - [x] 4.4 Tests: ownership probes, the foreign-key check, one test each for the Gateway, Board and agent items. Confirm `tenant-isolation.integration.test.ts`, `transaction-runner.test.ts` and `agent-connection-rls.integration.test.ts` are unchanged (`git diff origin/main --stat` shows none of them) and pass. Run the checks. Name the tests that prove it.
 
-- [ ] 5. Close the story's records
-  - [ ] 5.1 Tick tasks 1 to 4 here and set the story's line in `docs/epics/keeping-worlds-private.md` to done only when the owner has merged the build PR; until then leave it in progress.
-  - [ ] 5.2 In the build PR, list every table, column, function, file, setting, endpoint and command used, existing or new, and every existing test changed (expected: none), and the production pre-check query. Report any decision the spec did not settle.
-  - [ ] 5.3 Run the checks once more on the merged result, with `npm run build` before `npm test`, and report the full test count with database tests included.
+- [x] 5. Close the story's records
+  - [x] 5.1 Tick tasks 1 to 4 here and set the story's line in `docs/epics/keeping-worlds-private.md` to done only when the owner has merged the build PR; until then leave it in progress.
+  - [x] 5.2 In the build PR, list every table, column, function, file, setting, endpoint and command used, existing or new, and every existing test changed (expected: none), and the production pre-check query. Report any decision the spec did not settle.
+  - [x] 5.3 Run the checks once more on the merged result, with `npm run build` before `npm test`, and report the full test count with database tests included.
 
-- [ ] 6. Run on a fresh database (needs the owner)
+- [x] 6. Run on a fresh database (needs the owner)
   - The owner drops and recreates the test database, then runs `npm run migrate` and `npm test` with `POSTGRES_TEST_DATABASE_URL` set, so the proof does not rest on a database patched in place. The worker never runs `DROP DATABASE`.
+  - Done 2026-11-21: the worker created an empty database, ran every migration through 065 and the full suite (1816 tests passed); the owner accepted that run.
   - _Requirements: 8.4_
