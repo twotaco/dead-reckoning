@@ -2,6 +2,8 @@ import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Pool } from "pg";
 
+import { PgTenantTransactionRunner } from "./transaction-runner.js";
+
 const databaseUrl = process.env.POSTGRES_TEST_DATABASE_URL;
 const describeDatabase = databaseUrl ? describe : describe.skip;
 
@@ -152,5 +154,22 @@ describeDatabase("verbs and types in the device registry", () => {
       [subject, MAKER, `Model ${counter}`, JSON.stringify([cap()])]);
     const old = await pool.query("SELECT device_type FROM catalog.device_model WHERE id = $1", [nine.rows[0]!.id]);
     expect(old.rows[0]?.device_type).toBe("other");
+  });
+
+  it("loads each model's type and each capability's verbs into the World's registry list", async () => {
+    const seed = {
+      organization: "70adca9e-1562-4f58-bc85-d810278f33c1", environment: "f6f357b8-490c-437a-83ea-f0fb88a421de",
+      owner: "f3986a6d-7f37-4da6-aa4a-b0dc74d696dc",
+    };
+    const runner = new PgTenantTransactionRunner(pool);
+    const snapshot = await runner.run({
+      principalId: seed.owner, principalType: "interactive_user", organizationRole: "administrator",
+      organizationId: seed.organization, environmentIds: [seed.environment], operation: "tenant_read",
+    }, (repositories) => repositories.world.loadWorkspace(seed.environment));
+    const lock = snapshot!.registry.find((model) => model.slug === "tuya-door-lock")!;
+    expect(lock.type).toBe("lock");
+    expect(lock.capabilities.find((capability) => capability.name === "tuya.event.unlock-card")?.verbs).toEqual(["unlocks"]);
+    expect(lock.capabilities.find((capability) => capability.name === "tuya.reading.battery-state")?.verbs).toEqual([]);
+    expect(snapshot!.registry.every((model) => typeof model.type === "string")).toBe(true);
   });
 });

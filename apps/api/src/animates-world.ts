@@ -111,6 +111,8 @@ export type WorldView = Readonly<{
     manufacturer: string;
     model: string;
     category: string;
+    /** The short type the registry filters by. */
+    type: string;
     connection: ConnectionType | null;
     connectionDetail: string;
     /** Ways to connect, such as Wi-Fi through the gateway or a serial cable from a board. */
@@ -118,6 +120,8 @@ export type WorldView = Readonly<{
     capabilities: readonly Readonly<{
       name: string; kind: Kind; summary: string;
       command?: Readonly<{ code: string; value: unknown }>; sensitive?: boolean; reports?: "state" | "event"; action?: ActionEntry;
+      /** What it does, in up to three plain verbs; empty for a battery or status reading. */
+      verbs?: readonly string[];
     }>[];
     notes: string;
     origin: "curated" | "proposed";
@@ -530,6 +534,7 @@ export function projectWorld(
       manufacturer: model.manufacturer,
       model: model.model,
       category: model.category ?? "",
+      type: model.type,
       connection: model.connectionType,
       connectionDetail: model.connectionDetail ?? "",
       connections: model.connections.map((connection) => ({
@@ -546,6 +551,7 @@ export function projectWorld(
         ...(capability.sensitive === true ? { sensitive: true } : {}),
         ...(capability.reports === undefined ? {} : { reports: capability.reports }),
         ...(actionEntryOf(capability) === undefined ? {} : { action: actionEntryOf(capability)! }),
+        ...(capability.verbs === undefined ? {} : { verbs: capability.verbs }),
       })),
       notes: model.notes ?? "",
       origin: model.origin,

@@ -42,14 +42,14 @@ Rules that hold for every group:
   - [x] 1.6 Run the checks on a database with the migrations applied from nothing, and on the existing one. Report both counts.
   - Proved by: `packages/postgres/src/capability-verbs.integration.test.ts` and `packages/postgres/src/migrations.test.ts`, and the build, lint and test counts.
 
-- [ ] 2. The view: verbs and types reach the page and the agent
-  - [ ] 2.1 Add `type` (from `device_type`) to the model and `verbs?: readonly string[]` to the capability type in `RegistryDeviceModel` (`packages/postgres/src/world-repository.ts`) and its query, to the registry types and the registry map in `apps/api/src/animates-world.ts`, and to `DeviceModel` in `apps/mission-control/src/Platform.tsx`.
+- [x] 2. The view: verbs and types reach the page and the agent
+  - [x] 2.1 Add `type` (from `device_type`) to the model and `verbs?: readonly string[]` to the capability type in `RegistryDeviceModel` (`packages/postgres/src/world-repository.ts`) and its query, to the registry types and the registry map in `apps/api/src/animates-world.ts`, and to `DeviceModel` in `apps/mission-control/src/Platform.tsx`.
     - _Requirements: 3.1, 4.1, 9.1_
-  - [ ] 2.2 In `UserWorldsService.proposeModel` (`apps/api/src/user-worlds.ts`), pass `verbs` through as `action` is, accept `type`, and call the ten-argument `catalog.propose_device_model`.
+  - [x] 2.2 In `UserWorldsService.proposeModel` (`apps/api/src/user-worlds.ts`), pass `verbs` through as `action` is, accept `type`, and call the ten-argument `catalog.propose_device_model`.
     - _Requirements: 3.7, 9.4_
-  - [ ] 2.3 Add `type` and `verbs` to `RegistryView` and `inspectRegistryProjector` (`packages/domain/src/agent-connection/setup-projectors.ts`), and one sentence to the `inspect_registry` description in `apps/api/src/mcp/setup-tools.ts`.
+  - [x] 2.3 Add `type` and `verbs` to `RegistryView` and `inspectRegistryProjector` (`packages/domain/src/agent-connection/setup-projectors.ts`), and one sentence to the `inspect_registry` description in `apps/api/src/mcp/setup-tools.ts`.
     - _Requirements: 7.1, 7.3, 7.4_
-  - [ ] 2.4 Write the API and MCP tests in Design, Testing: the registry in `getWorld` carries `type` and `verbs`; `proposeModel` passes them to the ten-argument function; `inspect_registry` returns them and its description mentions them; the projector cuts a fourth and a long Verb. Add a case to `apps/api/src/mcp/read-tools.integration.test.ts` without changing its existing cases.
+  - [x] 2.4 Write the API and MCP tests in Design, Testing: the registry in `getWorld` carries `type` and `verbs`; `proposeModel` passes them to the ten-argument function; `inspect_registry` returns them and its description mentions them; the projector cuts a fourth and a long Verb. Add a case to `apps/api/src/mcp/read-tools.integration.test.ts` without changing its existing cases.
     - _Requirements: 3.7, 7.1, 7.3, 7.4, 9.4_
   - Proved by: `apps/api/src/user-worlds.test.ts`, `apps/api/src/animates-world.test.ts`, `apps/api/src/mcp/read-tools.integration.test.ts` and a new projector test, and the build, lint and test counts.
 

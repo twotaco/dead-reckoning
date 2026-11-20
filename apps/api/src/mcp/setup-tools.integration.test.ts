@@ -188,11 +188,30 @@ describePostgres("the inspect tools, end to end", () => {
     expect(await inspectRegistry(credential, "no such device anywhere", 5)).toMatchObject({ value: { models: [], more: false } });
   });
 
+  it("returns each model's type and each capability's verbs, an empty list for a battery or status reading", async () => {
+    const credential = await connect(["inspect_registry"]);
+    const result = await inspectRegistry(credential, "roomba", 5);
+    if (result.outcome !== "ok") throw new Error("expected ok");
+    type Registry = { slug: string; type: string; capabilities: { name: string; verbs: string[] }[] }[];
+    const roomba = (result.value.models as Registry).find((model) => model.slug === "irobot-roomba-960")!;
+    expect(roomba.type).toBe("robot");
+    expect(Object.fromEntries(roomba.capabilities.map((capability) => [capability.name, capability.verbs]))).toEqual({
+      "local.telemetry.robot-state": [], "local.telemetry.robot-path": ["moves"], "local.action.bounded-start-stop": ["moves"],
+      "local.action.find": ["sounds"], "local.action.dock": ["moves"],
+    });
+    const everything = await inspectRegistry(credential, null, 50);
+    if (everything.outcome !== "ok") throw new Error("expected ok");
+    for (const model of everything.value.models as Registry) {
+      expect(typeof model.type, model.slug).toBe("string");
+      for (const capability of model.capabilities) expect(Array.isArray(capability.verbs), capability.name).toBe(true);
+    }
+  });
+
   it("returns registry fields only, with no proposer and none of this World's data", async () => {
     const result = await inspectRegistry(await connect(["inspect_registry"]), "tapo", 5);
     if (result.outcome !== "ok") throw new Error("expected ok");
     const [model] = result.value.models as Record<string, unknown>[];
-    expect(Object.keys(model!).sort()).toEqual(["capabilities", "category", "connection", "manufacturer", "model", "origin", "proven", "slug"]);
+    expect(Object.keys(model!).sort()).toEqual(["capabilities", "category", "connection", "manufacturer", "model", "origin", "proven", "slug", "type"]);
     const text = JSON.stringify(result.value);
     for (const leaked of [CANARY, "Deck cam", "Setup World", ids.organization, ids.world]) expect(text).not.toContain(leaked);
   });

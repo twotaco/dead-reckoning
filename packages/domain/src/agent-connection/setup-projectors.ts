@@ -62,7 +62,10 @@ export type RegistryView = Readonly<{
   models: readonly Readonly<{
     slug: string; manufacturer: string; model: string; category: string | null; connection: string | null;
     origin: string; proven: boolean;
-    capabilities: readonly Readonly<{ name: string; kind: string | null; summary: string | null }>[];
+    /** The model's short type (sensor, camera, lock, ...). */
+    type: string;
+    /** What each capability does, in up to three plain verbs; none for a battery or status reading. */
+    capabilities: readonly Readonly<{ name: string; kind: string | null; summary: string | null; verbs: readonly string[] }>[];
   }>[];
   more: boolean;
 }>;
@@ -79,7 +82,11 @@ export const inspectRegistryProjector: SafeProjector<RegistryView> = createSafeP
         connection: maybeText(40),
         origin: text(20),
         proven: "boolean",
-        capabilities: { maxItems: 50, array: { object: { name: text(120), kind: maybeText(40), summary: maybeText(160) } } },
+        type: text(20),
+        capabilities: {
+          maxItems: 50,
+          array: { object: { name: text(120), kind: maybeText(40), summary: maybeText(160), verbs: { maxItems: 3, array: text(20) } } },
+        },
       },
     },
   },

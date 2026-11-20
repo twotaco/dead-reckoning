@@ -44,7 +44,7 @@ describe("setup operation projectors", () => {
 
   it("cuts a text longer than the web app allows to the limit, ends it with an ellipsis, and still rejects a wrong type", () => {
     const model = {
-      slug: "s", manufacturer: "m", model: "x", category: null, connection: null, origin: "curated", proven: false, capabilities: [],
+      slug: "s", manufacturer: "m", model: "x", category: null, connection: null, origin: "curated", proven: false, type: "sensor", capabilities: [],
     };
     expect(() => inspectRegistryProjector({ models: [model], more: false })).not.toThrow();
     const long = inspectRegistryProjector({ models: [{ ...model, manufacturer: "m".repeat(61) }], more: false });
@@ -54,5 +54,23 @@ describe("setup operation projectors", () => {
     expect(exact.models[0]!.manufacturer).toBe("m".repeat(60));
     expect(() => inspectRegistryProjector({ models: [{ ...model, manufacturer: 7 }], more: false })).toThrow(ProjectionRejectedError);
     expect(() => inspectRegistryProjector({ models: [{ ...model, slug: undefined }], more: false })).toThrow(ProjectionRejectedError);
+  });
+
+  it("keeps a model's type and a capability's verbs, and rejects a fourth verb like any list over its limit, and cuts a long one", () => {
+    const model = {
+      slug: "s", manufacturer: "m", model: "x", category: null, connection: null, origin: "curated", proven: false, type: "camera",
+      capabilities: [{ name: "a.b", kind: "read", summary: null, verbs: ["sees", "hears", "moves"] }],
+    };
+    const projected = inspectRegistryProjector({ models: [model], more: false });
+    expect(projected.models[0]).toMatchObject({ type: "camera" });
+    expect(projected.models[0]!.capabilities[0]!.verbs).toEqual(["sees", "hears", "moves"]);
+    expect(() => inspectRegistryProjector({ models: [{ ...model, capabilities: [{ ...model.capabilities[0]!, verbs: ["sees", "hears", "moves", "measures"] }] }], more: false }))
+      .toThrow(ProjectionRejectedError);
+    const long = inspectRegistryProjector({ models: [{ ...model, capabilities: [{ ...model.capabilities[0]!, verbs: ["v".repeat(21)] }] }], more: false });
+    expect(long.models[0]!.capabilities[0]!.verbs).toEqual([`${"v".repeat(17)}...`]);
+    expect(inspectRegistryProjector({ models: [{ ...model, capabilities: [{ ...model.capabilities[0]!, verbs: [] }] }], more: false })
+      .models[0]!.capabilities[0]!.verbs).toEqual([]);
+    expect(() => inspectRegistryProjector({ models: [{ ...model, capabilities: [{ ...model.capabilities[0]!, verbs: "sees" }] }], more: false }))
+      .toThrow(ProjectionRejectedError);
   });
 });

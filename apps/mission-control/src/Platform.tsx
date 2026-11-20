@@ -18,11 +18,14 @@ export type DeviceModel = Readonly<{
   manufacturer: string;
   model: string;
   category: string;
+  /** The short type the registry filters by; a response from an older server has none, which reads as Other. */
+  type?: string;
   connection: ConnectionType | null;
   connectionDetail: string;
   /** Ways to connect, such as Wi-Fi through the gateway or a serial cable from a board. */
   connections?: readonly Readonly<{ via: string; summary: string; reachedBy?: readonly string[]; protocol?: string }>[];
-  capabilities: readonly Readonly<{ name: string; kind: "sense" | "action"; summary: string }>[];
+  /** What each capability does is `verbs`; a response from an older server has none. */
+  capabilities: readonly Readonly<{ name: string; kind: "sense" | "action"; summary: string; verbs?: readonly string[] }>[];
   notes: string;
   origin: "curated" | "proposed";
   provenCapabilities: number;

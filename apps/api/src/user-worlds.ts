@@ -55,9 +55,11 @@ export type ModelProposal = Readonly<{
   manufacturer: string;
   model: string;
   category: string;
+  /** One of the registry's device types; the database refuses any other. */
+  type: string;
   connectionType: "direct" | "vendor_cloud" | "local_bridge" | null;
   connectionDetail: string;
-  capabilities: readonly Readonly<{ name: string; kind: "read" | "physical_action"; summary: string; command?: unknown; sensitive?: unknown; reports?: unknown; action?: unknown }>[];
+  capabilities: readonly Readonly<{ name: string; kind: "read" | "physical_action"; summary: string; command?: unknown; sensitive?: unknown; reports?: unknown; action?: unknown; verbs?: unknown }>[];
   notes: string;
   /** Ways to connect the model, only ever reached through a gateway; none for most proposals. */
   connections: readonly Readonly<Record<string, unknown>>[];
@@ -132,9 +134,9 @@ export class PgWorldDirectory implements WorldDirectory {
 
   async proposeModel(subject: string, proposal: ModelProposal): Promise<Readonly<{ id: string }>> {
     const result = await makerQuery(() => this.database.query<{ id: string }>(
-      "SELECT catalog.propose_device_model($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::jsonb) AS id",
+      "SELECT catalog.propose_device_model($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::jsonb, $10) AS id",
       [subject, proposal.manufacturer, proposal.model, proposal.category, proposal.connectionType,
-        proposal.connectionDetail, JSON.stringify(proposal.capabilities), proposal.notes, JSON.stringify(proposal.connections)],
+        proposal.connectionDetail, JSON.stringify(proposal.capabilities), proposal.notes, JSON.stringify(proposal.connections), proposal.type],
     ));
     const id = result.rows[0]?.id;
     if (id === undefined) throw new Error("Proposal returned no model");
@@ -269,6 +271,8 @@ export class UserWorldsService {
       manufacturer: text(input.manufacturer),
       model: text(input.model),
       category: text(input.category),
+      // No type means Other, as the nine-argument registry function gives; the database refuses any other unknown value.
+      type: typeof input.type === "string" ? input.type : "other",
       connectionType: connection === "direct" || connection === "vendor_cloud" || connection === "local_bridge" ? connection : null,
       connectionDetail: text(input.connectionDetail),
       capabilities: capabilities.map((item) => {
@@ -283,6 +287,8 @@ export class UserWorldsService {
           ...(capability.reports === undefined ? {} : { reports: capability.reports }),
           // An action's entry passes through as it does a command; the registry check refuses a bad one.
           ...(capability.action === undefined ? {} : { action: capability.action }),
+          // What it does passes through the same way; the registry check refuses a bad list.
+          ...(capability.verbs === undefined ? {} : { verbs: capability.verbs }),
         };
       }),
       notes: text(input.notes),
