@@ -96,6 +96,8 @@ This story builds on, and does not redefine:
 
 ### Requirement 5: The owner can hide a sense this unit does not have
 
+*Replaced by Device cards at a glance, Requirement 7 (`.kiro/specs/device-cards-at-a-glance/`).*
+
 **User Story:** As an owner, I want to hide the doorbell on a lock that has none, so that it is not on the card and the Mates are not told about it.
 
 #### Acceptance Criteria
