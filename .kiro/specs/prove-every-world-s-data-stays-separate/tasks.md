@@ -27,13 +27,13 @@ One new test file and one manifest file in `packages/postgres/src/`, and one mig
     - _Requirements: 4.3_
   - [x] 2.4 Tests: the matrix over all 44 tables for reads; the same for writes; the rollback probe. Run the checks, report the suite's run time, and name the tests that prove it.
 
-- [ ] 3. Close the cross-World references
-  - [ ] 3.1 Write `packages/postgres/migrations/1762100000064_world_scoped_references.sql` as in design item 9: the target unique keys, the Scoped_References that replace the listed keys with the same delete behavior, the two same-World triggers, and a `-- Down` section. Add its line to `packages/postgres/MIGRATIONS.md`.
+- [x] 3. Close the cross-World references
+  - [x] 3.1 Write `packages/postgres/migrations/1762100000064_world_scoped_references.sql` as in design item 9: the target unique keys, the Scoped_References that replace the listed keys with the same delete behavior, the two same-World triggers, and a `-- Down` section. Add its line to `packages/postgres/MIGRATIONS.md`.
     - _Requirements: 8.1, 9.1 to 9.5_
-  - [ ] 3.2 Write the read-only production pre-check query (design item 10) into the PR description.
+  - [x] 3.2 Write the read-only production pre-check query (design item 10) into the PR description.
     - _Requirements: 9.7_
-  - [ ] 3.3 Apply the migration to the test database, then run the Down section and the migration again to show both work.
-  - [ ] 3.4 Tests: each reference in the Introduction, written by the principal that wrote it in the probe, is now refused with nothing written; the same-World triggers refuse a foreign target and allow an own one; deleting a movement loop or Investigation still sets the reference to null. Existing tests pass unchanged. Run the checks. Name the tests that prove it.
+  - [x] 3.3 Apply the migration to the test database, then run the Down section and the migration again to show both work.
+  - [x] 3.4 Tests: each reference in the Introduction, written by the principal that wrote it in the probe, is now refused with nothing written; the same-World triggers refuse a foreign target and allow an own one; deleting a movement loop or Investigation still sets the reference to null. Existing tests pass unchanged. Run the checks. Name the tests that prove it.
     - _Requirements: 9.3, 9.4, 9.8_
 
 - [ ] 4. Ownership changes and references
