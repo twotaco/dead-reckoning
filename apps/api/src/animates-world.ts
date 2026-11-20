@@ -1,3 +1,4 @@
+import { isOlderVersion, servedGatewayVersion } from "./gateway-version.js";
 import type {
   ConnectionProtocolRecord,
   DeviceActionSummary,
@@ -128,6 +129,10 @@ export type GatewayLink = Readonly<{
   lastSeenAt: string | null;
   /** The Gateway doesn't speak the protocol, at the version, its device's model needs. */
   needsUpdate: boolean;
+  /** The program version the Gateway last reported for this device, or null when it reported none. */
+  version: string | null;
+  /** Animates offers a newer program than the one the Gateway last reported. */
+  updateAvailable: boolean;
 }>;
 
 type ModelLabel = Readonly<{ id: string; manufacturer: string; model: string }>;
@@ -449,6 +454,7 @@ export function projectWorld(
         online: device.gateway.lastSeenAt !== null && now.getTime() - Date.parse(device.gateway.lastSeenAt) < GATEWAY_ONLINE_MS,
         lastSeenAt: device.gateway.lastSeenAt,
         needsUpdate: gatewayNeedsUpdate(device.gateway, model, snapshot.protocols ?? []),
+        ...gatewayVersion(device.found),
       },
     };
   });
@@ -536,6 +542,14 @@ export function projectWorld(
  * has not said it speaks at that version or later. A Gateway that has never
  * been seen hasn't said anything, so it isn't asked to update.
  */
+/** The program version a Gateway reported with its checks, and whether Animates offers a newer one. */
+function gatewayVersion(found: WorkspaceSnapshot["devices"][number]["found"]): { version: string | null; updateAvailable: boolean } {
+  const reported = (found?.inventory as { agentVersion?: unknown } | null | undefined)?.agentVersion;
+  const version = typeof reported === "string" && reported.length > 0 ? reported : null;
+  const current = servedGatewayVersion();
+  return { version, updateAvailable: version !== null && current !== null && isOlderVersion(version, current) };
+}
+
 function gatewayNeedsUpdate(
   gateway: NonNullable<WorkspaceSnapshot["devices"][number]["gateway"]>,
   model: WorkspaceSnapshot["registry"][number] | undefined,

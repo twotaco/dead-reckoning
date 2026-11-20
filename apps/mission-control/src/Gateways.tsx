@@ -292,9 +292,14 @@ export function GatewayReach({ device, reachedByModel, now }: Readonly<{ device:
       {failing.map((check, index) => (
         <p className="form-error" key={index}>{check.summary}: {check.result}</p>
       ))}
-      {gateway.needsUpdate && (
+      {gateway.needsUpdate ? (
         <div className="connect-line">
           <p>{gateway.name} needs updating to reach this device. On its computer, run:</p>
+          <CopyCommand command={GATEWAY_UPDATE_COMMAND} />
+        </div>
+      ) : gateway.updateAvailable && (
+        <div className="connect-line">
+          <p>A newer gateway program is available. {gateway.name} runs {gateway.version}. On its computer, run:</p>
           <CopyCommand command={GATEWAY_UPDATE_COMMAND} />
         </div>
       )}

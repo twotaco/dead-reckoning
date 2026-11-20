@@ -114,7 +114,7 @@ describe("the card for a device behind a gateway", () => {
     smallWorld: { name: "W", description: "", mates: [], devices, channel: [], timeline: [], episodes: [] },
     world: { id: "w1", role: "administrator", canEdit: true, canSpeak: true, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null, timeZone: "UTC" },
   } as unknown as MemberWorldView} />);
-  const link = (patch: Record<string, unknown> = {}) => ({ id: "g1", name: "Study Mac", online: true, lastSeenAt: "2026-11-15T00:58:00.000Z", needsUpdate: false, ...patch });
+  const link = (patch: Record<string, unknown> = {}) => ({ id: "g1", name: "Study Mac", online: true, lastSeenAt: "2026-11-15T00:58:00.000Z", needsUpdate: false, version: null, updateAvailable: false, ...patch });
   const checked = (ok: boolean) => ({ reportedAt: "2026-11-15T00:50:00.000Z", needsConfirming: false, parts: [{ model: null, candidates: [], description: "x", checks: [{ summary: "s", ok, result: "r" }] }] });
 
   it("says which gateway reaches it and asks for its login with one command, and offers no board Connect", () => {
@@ -147,6 +147,13 @@ describe("the card for a device behind a gateway", () => {
     const html = setup([device({ gateway: link(), found })]);
     expect(html).toContain("Takes a picture: ffmpeg isn&#x27;t installed on this computer. Install it with: brew install ffmpeg");
     expect(html).not.toContain("Senses motion: Event subscription");
+  });
+
+  it("offers the update command when a newer gateway program is available, saying which version the Gateway runs", () => {
+    const html = setup([device({ gateway: link({ updateAvailable: true, version: "0.2.1" }) })]);
+    expect(html).toContain("A newer gateway program is available. Study Mac runs 0.2.1.");
+    expect(html).toContain(GATEWAY_UPDATE_COMMAND);
+    expect(setup([device({ gateway: link() })])).not.toContain("A newer gateway program");
   });
 
   it("says the gateway needs updating, with the update command, only when told so", () => {

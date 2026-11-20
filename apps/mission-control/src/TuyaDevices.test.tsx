@@ -32,7 +32,7 @@ const device = (modelId: string, capabilities: unknown[], patch: Record<string, 
   id: "d1", alias: "Front door", placement: "",
   model: { id: modelId, manufacturer: "Tuya", model: "x", category: "x", connection: "vendor_cloud" as const },
   parts: [], mateId: null, paused: false, capabilities, lastReportedAt: null,
-  gateway: { id: "g1", name: "Study Mac", online: true, lastSeenAt: ago(1), needsUpdate: false }, ...patch,
+  gateway: { id: "g1", name: "Study Mac", online: true, lastSeenAt: ago(1), needsUpdate: false, version: null, updateAvailable: false }, ...patch,
 });
 const setup = (devices: unknown[]) => renderToStaticMarkup(<WorldSetup change={async () => true} view={{
   theme: null, platform: { name: "Animates", tagline: "" }, worlds: [], registry: [tuyaModel, other],
@@ -87,7 +87,7 @@ describe("a Tuya device's card", () => {
   });
 
   it("says a gateway that does not speak tuya-cloud needs updating, with the command", () => {
-    const html = setup([device("tuya-door-lock", [], { gateway: { id: "g1", name: "Study Mac", online: true, lastSeenAt: ago(1), needsUpdate: true } })]);
+    const html = setup([device("tuya-door-lock", [], { gateway: { id: "g1", name: "Study Mac", online: true, lastSeenAt: ago(1), needsUpdate: true, version: null, updateAvailable: false } })]);
     expect(html).toContain("Study Mac needs updating to reach this device");
     expect(html).toContain(GATEWAY_UPDATE_COMMAND);
   });

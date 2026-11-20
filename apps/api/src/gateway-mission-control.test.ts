@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { projectWorld } from "./animates-world.js";
 import { createApi } from "./app.js";
 import { LocalMissionControlService } from "./mission-control.js";
+import { isOlderVersion, programVersion, servedGatewayVersion } from "./gateway-version.js";
 import { publicImagePath } from "./skin-images.js";
 import { UserWorldsService, type MemberWorld, type SessionVerifier, type WorldDirectory } from "./user-worlds.js";
 
@@ -19,13 +20,15 @@ const protocol = {
 };
 const way = { via: "wifi", reachedBy: ["gateway"], protocol: "rtsp-onvif", summary: "Over Wi-Fi, through a gateway at home." };
 
-function snapshotWith(gateway: NonNullable<WorkspaceSnapshot["devices"][number]["gateway"]> | null, version = 1): WorkspaceSnapshot {
+function snapshotWith(gateway: NonNullable<WorkspaceSnapshot["devices"][number]["gateway"]> | null, version = 1, agentVersion?: string): WorkspaceSnapshot {
   return {
     environment: { id: OWNED, slug: "cottage", name: "Cottage", description: null, experience: null, timeZone: "UTC", theme: null, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null },
     channel: [], mates: [], timeline: [], deviceReports: [], capabilities: [],
     devices: [{
       providerId: "cam", alias: "Deck cam", placement: null, status: "active", paused: false, modelId: "model-cam", partModelIds: [],
-      controller: null, heldController: null, found: null, gateway,
+      controller: null, heldController: null, gateway,
+      found: agentVersion === undefined ? null
+        : { inventory: { agentVersion, parts: [], signature: "x" }, reportedAt: "2026-11-15T00:55:00.000Z", confirmedAt: null },
     }],
     registry: [{
       id: "model-cam", slug: "camera", manufacturer: "Acme", model: "Cam", category: "Camera", connectionType: "local_bridge",
@@ -41,7 +44,9 @@ describe("a device behind a Gateway in the World view", () => {
   const view = (snapshot: WorkspaceSnapshot) => projectWorld(snapshot, publicImagePath, NOW).smallWorld.devices[0]!.gateway;
 
   it("names the Gateway and whether it was seen in the last ten minutes", () => {
-    expect(view(snapshotWith(link()))).toEqual({ id: "g1", name: "Study Mac", online: true, lastSeenAt: "2026-11-15T00:55:00.000Z", needsUpdate: false });
+    expect(view(snapshotWith(link()))).toEqual({
+      id: "g1", name: "Study Mac", online: true, lastSeenAt: "2026-11-15T00:55:00.000Z", needsUpdate: false, version: null, updateAvailable: false,
+    });
     expect(view(snapshotWith(link({ lastSeenAt: "2026-11-15T00:40:00.000Z" })))?.online).toBe(false);
     expect(view(snapshotWith(null))).toBeNull();
   });
@@ -52,6 +57,25 @@ describe("a device behind a Gateway in the World view", () => {
     expect(view(snapshotWith(link(), 2))?.needsUpdate).toBe(true);
     expect(view(snapshotWith(link({ speaks: [{ protocol: "rtsp-onvif", version: 3 }] }), 2))?.needsUpdate).toBe(false);
     expect(view(snapshotWith(link({ lastSeenAt: null, speaks: [] })))?.needsUpdate).toBe(false);
+  });
+
+  it("says a newer gateway program is available only when the Gateway reported an older version than the one served", () => {
+    const served = servedGatewayVersion();
+    expect(served).toMatch(/^\d+\.\d+\.\d+$/u);
+    expect(view(snapshotWith(link(), 1, "0.0.1"))).toMatchObject({ version: "0.0.1", updateAvailable: true });
+    expect(view(snapshotWith(link(), 1, served!))).toMatchObject({ version: served, updateAvailable: false });
+    expect(view(snapshotWith(link(), 1, "999.0.0"))?.updateAvailable).toBe(false);
+    expect(view(snapshotWith(link()))?.updateAvailable).toBe(false);
+  });
+
+  it("compares versions number by number", () => {
+    expect(isOlderVersion("0.2.1", "0.2.2")).toBe(true);
+    expect(isOlderVersion("0.9.0", "0.10.0")).toBe(true);
+    expect(isOlderVersion("0.2", "0.2.0")).toBe(false);
+    expect(isOlderVersion("0.2.2", "0.2.1")).toBe(false);
+    expect(isOlderVersion("x", "0.2.1")).toBe(false);
+    expect(programVersion('A = 1\nVERSION = "1.4.2"\n')).toBe("1.4.2");
+    expect(programVersion("no version here")).toBeNull();
   });
 
   it("carries the registry's gateway ways and protocols, and never a login", () => {

@@ -149,6 +149,8 @@ export type WorldView = Readonly<{
         lastSeenAt: string | null;
         /** It doesn't speak the protocol, at the version, that this device's model needs. */
         needsUpdate: boolean;
+        version: string | null;
+        updateAvailable: boolean;
       }> | null;
       /** The latest physical action on it (Try it, or a Mate's); members only. */
       lastAction?: DeviceActionView | null;

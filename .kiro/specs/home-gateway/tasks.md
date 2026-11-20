@@ -94,3 +94,8 @@ Tasks 1 to 5 can be built and tested without the camera. Task 6 needs a migratio
 - [x] 9. Adopt a changed login without a restart (added by GoodVibes)
   - A running Gateway uses a replaced Device_Login within seconds. Built in 88e9c65 as Gateway 0.1.7.
   - _Requirements: 4.4_
+
+- [x] 10. Say when a newer gateway program is available (added by the owner's request, 20 November 2026)
+  - `apps/api/src/gateway-version.ts` reads the served program's VERSION once and compares versions number by number. The World view's gateway link carries the version the Gateway last reported with its checks and `updateAvailable`; the Device_Card shows the update command when it is true.
+  - `src/gateway-program-version.test.ts` fails when `packages/gateway/animates_gateway.py` changes without a new VERSION, using `packages/gateway/program-version.txt` (the VERSION and a hash of the rest). Gateway 0.2.2.
+  - _Requirements: 9.10, 9.11_

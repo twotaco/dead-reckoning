@@ -162,6 +162,8 @@ This story builds on, and does not redefine:
 7. THE Gateway SHALL report which Connection_Protocols, at which versions, it speaks.
 8. IF a Gateway_Device's Connection_Protocol is one its Gateway doesn't speak, THEN THE Device_Card SHALL say that the Gateway needs updating and show the command that updates it.
 9. WHEN the owner runs the Gateway's update command, THE Gateway SHALL replace its program with the current one, keep its token and every Device_Login, and start again.
+10. WHEN the program version a Gateway last reported with a device's checks is older than the program Animates offers, THE Device_Card SHALL say that a newer gateway program is available, name the version the Gateway runs, and show the command that updates it.
+11. THE Gateway program SHALL declare its version, and every change to the program SHALL raise that version, so that a Gateway running an older program can tell. A test SHALL fail when the program changes and its version does not.
 
 ## Changes from iteration
 
@@ -171,3 +173,4 @@ Requirements updated by GoodVibes from requests made while building.
 |---|---|---|---|---|
 | 2026-11-16 | 2.8 | New: the Gateways_Panel stops showing the install line once its Gateway connects. | "I would like that it now would hide that curl URL" | 253afcd |
 | 2026-11-16 | 4.4 | A running Gateway uses a replaced Device_Login within seconds, without a restart. | "can you use the animates mcp to see why our Deck cam… is not connected?" | 88e9c65 |
+| 2026-11-20 | 9.10, 9.11 | New: the card says when a newer gateway program is available, and every program change must raise its version. Gateway 0.2.1 changed twice without a new version, so the Mac never knew to update. | "rather than add a story for version stuff can you just do it now" | (this commit) |
