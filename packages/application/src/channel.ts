@@ -275,6 +275,9 @@ export type MateThought = Readonly<{
 
 /** The scaled Urge at or above which a Mate speaks. One platform value. */
 export const SPEAK_THRESHOLD = 0.6;
+
+/** The words a worker log line carries when a chosen speaker's turn came back with no line, so a scene can count them. */
+export const SILENT_SPEAKER_MARK = "was chosen to speak and said nothing";
 /** The most Mate lines one Moment may hold. */
 export const MOMENT_CAP = 6;
 
@@ -305,6 +308,8 @@ export type MateTurn = Readonly<{
   showImage: boolean;
   /** With a shown picture: what it plainly shows to this Mate, kept for the others as its interpretation and never shown in the Channel. */
   picture: string | null;
+  /** Set when `say` is null: how the model ended and the start of what it returned, for the log. */
+  silence?: Readonly<{ stopReason: string | null; answer: string }>;
   /** One of its own body's actions it asks to do; it runs once a person approves, or on its own in a live World. */
   propose: Readonly<{
     action: string;
@@ -1252,8 +1257,10 @@ export class BedrockChannelModel implements ChannelModel {
       }),
     }];
     if (sensed?.image !== undefined) content.push({ image: { format: "jpeg", source: { bytes: sensed.image } } });
-    const raw = await this.#call(this.#config.mateModelId, MATE_SYSTEM, content, "mate_turn", MATE_TURN_SCHEMA);
-    return validateMateTurn(raw, input, noteRescue("mate_turn", this.#config.mateModelId));
+    let ended: { stopReason: string | null; text: string } = { stopReason: null, text: "" };
+    const raw = await this.#call(this.#config.mateModelId, MATE_SYSTEM, content, "mate_turn", MATE_TURN_SCHEMA, 1_000, (answer) => { ended = answer; });
+    const turn = validateMateTurn(raw, input, noteRescue("mate_turn", this.#config.mateModelId));
+    return turn.say === null ? { ...turn, silence: { stopReason: ended.stopReason, answer: ended.text.slice(0, 400) } } : turn;
   }
 
   async next(input: DirectorInput): Promise<DirectorChoice> {
@@ -1296,7 +1303,8 @@ export class BedrockChannelModel implements ChannelModel {
     return validateConsolidation(real(raw), input, noteRescue("consolidate", this.#config.mateModelId));
   }
 
-  async #call(modelId: string, system: string, content: ContentBlock[], name: string, schema: object, maxTokens = 1_000): Promise<unknown> {
+  async #call(modelId: string, system: string, content: ContentBlock[], name: string, schema: object, maxTokens = 1_000,
+    answered?: (answer: { stopReason: string | null; text: string }) => void): Promise<unknown> {
     const request: ConverseCommandInput = {
       modelId,
       system: [{ text: system }],
@@ -1307,7 +1315,7 @@ export class BedrockChannelModel implements ChannelModel {
       },
     } as ConverseCommandInput;
     const start = Date.now();
-    let response: { output?: { message?: { content?: { text?: string }[] } }; usage?: { inputTokens?: number; outputTokens?: number } };
+    let response: { output?: { message?: { content?: { text?: string }[] } }; stopReason?: string; usage?: { inputTokens?: number; outputTokens?: number } };
     try {
       response = await this.#client.send(new ConverseCommand(request), {
         abortSignal: AbortSignal.timeout(this.#config.timeoutMs ?? 120_000),
@@ -1325,6 +1333,7 @@ export class BedrockChannelModel implements ChannelModel {
       elapsedMs,
     });
     const text = (response.output?.message?.content ?? []).map((block) => block.text ?? "").join("").trim();
+    answered?.({ stopReason: typeof response.stopReason === "string" ? response.stopReason : null, text });
     try {
       return JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/gu, ""));
     } catch {
