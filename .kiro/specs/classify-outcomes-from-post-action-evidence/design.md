@@ -1,0 +1,147 @@
+# Design Document: Classify Outcomes From Post-Action Evidence
+
+## Overview
+
+The outcome field and the Outcome_Line already exist. What is missing is who decides the outcome. Today the board decides: `app.finish_device_action` copies the `outcome` word the board sent. This story moves the decision to one pure function on the server, fed with evidence.
+
+1. **One classifier**, `classifyOutcome`, in `packages/domain/src/outcome-classifier.ts`. Pure: no database, clock or model.
+2. **Two places call it.** At finish, with what is known then (command status, Device_Answer, and the device's own `evidence`). Again in the `action_outcome` job, after the action's `within` time, with every fresh Observation of the device since the claim. The second result is the one stored for good.
+3. **An optional `expect`** on the action's registry entry says what a fresh reading must show. Without one, an action that returns something is judged by that thing arriving, and an action that returns nothing is honestly inconclusive.
+4. **The evidence is stored** with the action in `post_observation_ids` (it exists and is unused) and in one new text column, `outcome_reason`.
+5. **Tests close the command ledger's proof** for every action kind.
+
+```text
+board / Gateway ──▶ POST result {sent, response{summary, evidence?}, outcome (ignored)}
+                         │
+                         ▼
+        app.finish_device_action  ── classifyOutcome(no fresh evidence yet) ──▶ outcome, reason
+                         │  (enqueue action_outcome job, as today)
+                         ▼
+        action_outcome job, after `within` ── readingsBetween(claim → now)
+                         │                      + response.evidence
+                         ▼
+                 classifyOutcome(all evidence) ──▶ app.settle_action_outcome ──▶ outcome, reason, post_observation_ids
+                         ▼
+                 Outcome_Line (reason + cited Observations) ──▶ Channel, proposing Mate
+```
+
+## What already exists
+
+| Piece | Where | What this story does with it |
+|---|---|---|
+| `action_record.outcome` (`successful`, `failed`, `inconclusive`), `command_status`, `device_response`, `post_observation_ids` (never written) | `1762100000000_initial_schema.sql` | Reuses all four. `post_observation_ids` now holds the cited ids. |
+| `app.finish_device_action` copies the board's `outcome` | `1762100000019_device_actions.sql` | Stops copying it. Calls the classification (task 2). The board's word stays in `device_response`. |
+| A taken-but-never-reported action is closed `inconclusive` after 15 minutes | `app.claim_device_action`, latest in `1762100000035_bounded_movement.sql` | Unchanged. Requirement 6.3 tests it for every action. |
+| `app.record_action_result` links the device's answering Observation as `result_observation_id` | `1762100000059_general_actions.sql` | Unchanged. A linked result is an Evidence_Item. |
+| `ActionEntry`, `actionEntryOf`, `returns`, `within` | `packages/domain/src/action-entry.ts` | Adds optional `expect` to the type. |
+| `catalog.check_action_entries` | `1762100000059_general_actions.sql` | Extended to check `expect`, in the new migration. |
+| `action_outcome` job, `outcomeBody`, `readingsBetween` | `apps/api/src/channel-work.ts`, `packages/postgres/src/channel-repository.ts` | The job classifies, settles, then posts. `outcomeBody` reads the settled outcome and reason. |
+| `PgDeviceActionRepository.finish`, `outcomeOf`, `recordActionResult` | `packages/postgres/src/device-action-repository.ts` | `finish` is unchanged in shape. A new `settleOutcome` is added beside `recordActionResult`. |
+| `DeviceActionResult` (`sent`, `outcome`, `response`) | `packages/postgres/src/device-action-repository.ts`, built in `apps/api/src/controllers.ts` (line 282) and `apps/api/src/gateways.ts` | Keeps `outcome` as an accepted field and ignores it. |
+| The Tuya before-and-after check | `_send_command` and `_remote_unlock` in `packages/gateway/animates_gateway.py` | Also returns `response.evidence`. |
+| Claim and restart tests | `device-action.integration.test.ts` (claim once, closes an unreported action, Send home mid-run), `test_animates_gateway.py` (claim written first, restart reports uncertain), device-agent `test_bounded_movement_agent.py` and `test_home_and_alerts.py` | Reused. Task 5.1 lists what each already proves, and adds only the gaps. |
+
+## The classifier
+
+```ts
+type CommandStatus = "not_sent" | "sent" | "uncertain";
+
+type EvidenceItem = Readonly<{
+  id: string | null;            // an Observation id, or null for a device-reported before/after
+  capability: string;           // observation_type
+  value: unknown;               // fact.value
+  at: string;                   // ISO time the reading was taken
+  source: "observation" | "device_report";
+  before?: unknown;             // device_report only: the reading before the command
+}>;
+
+type Expectation =
+  | Readonly<{ reading: string; becomes: string | number | boolean }>
+  | Readonly<{ reading: string; changes: true }>;
+
+type ClassifyInput = Readonly<{
+  commandStatus: CommandStatus;
+  claimedAt: string | null;
+  now: string;
+  within: number;               // seconds, 0 when the entry has none
+  returns: "picture" | "reading" | "path" | "nothing";
+  expect?: Expectation;
+  evidence: readonly EvidenceItem[];
+}>;
+
+type Classification = Readonly<{
+  outcome: "successful" | "failed" | "inconclusive";
+  reason: string;               // plain words, shown to the owner and the Mate
+  cited: readonly string[];     // Observation ids that decided it
+  missing: string | null;       // for inconclusive: what would settle it
+}>;
+```
+
+The rules, in order. The first that applies decides.
+
+1. `not_sent` → `failed`, reason "Nothing was sent.", no citations (3.2).
+2. `uncertain` → `inconclusive` unless an Evidence_Item satisfies the Expectation (4.2), then as rule 5.
+3. Drop every Evidence_Item taken before `claimedAt`, and every device report whose `before` already equals the expected value (2.4, 2.5).
+4. With an `expect`: a remaining item for `expect.reading` that `becomes` the value, or differs from `before` for `changes`, → `successful`, citing it. A remaining item for the reading with another value, once `now` is past `claimedAt + within` → `failed`, citing it (3.3). Otherwise `inconclusive`, missing "a reading of `<reading>` after the command".
+5. Without an `expect`, and `returns` of `picture`, `reading` or `path`: a remaining Observation of the device that arrived after the claim and carries a linked result or the kind returned → `successful`, citing it. Otherwise `inconclusive`, missing "the device's own `<returns>` after the command".
+6. Without an `expect`, and `returns` of `nothing`: `inconclusive`, reason "Nothing the device can sense shows this.", missing "a sense that can show it".
+
+The classifier never returns `failed` for missing evidence (3.4), and never `successful` without a citation (1.3). Both are property tests.
+
+The device's own word: the Gateway's Tuya driver already reads the device before and after. It now puts that in `response.evidence` as `{ capability, value, before, at }`. The server turns it into an Evidence_Item of source `device_report`. Boards that send no `evidence` are judged on Observations alone, so the Roomba's "dock" is `inconclusive` until the Roomba's own state reading arrives and an `expect` says what it must show. That is the honest result today (see decision 2).
+
+## The registry's `expect`
+
+An action entry may carry:
+
+```json
+"expect": { "reading": "tuya.reading.switch-state", "becomes": true }
+```
+
+or `{ "reading": "<capability>", "changes": true }`. `catalog.check_action_entries` is extended (not replaced) to refuse an `expect` that is not an object, has a `reading` that is not the name of a read capability in the same model, has both or neither of `becomes` and `changes`, or has a `becomes` that is not a string, number or boolean, each with its own message. An entry with none is accepted. The names used by the existing models are read in task 1.1; no capability name is invented here.
+
+The migration adds `expect` only to entries whose reading it can read from an existing model. An entry it cannot match stays without one and is judged by rules 5 and 6.
+
+## Where it runs
+
+- `app.finish_device_action` gets a new last step. The classification at finish needs no Observation read, so it is done in TypeScript before the call: `PgDeviceActionRepository.finish` calls `classifyOutcome` with the command status, the Device_Answer's `evidence` and no Observations, and passes the result to the function in place of the board's word. The function still checks that the outcome is one of the three. A board that sends `successful` with nothing to back it is stored `inconclusive` (1.4).
+- `app.settle_action_outcome(action_id, outcome, reason, observation_ids)` is new, written like `app.record_action_result`: only the character agent (`character_write`), the action's own World, the action finished, and an outcome that is not yet settled. The first settlement stays (4.4). It sets `outcome`, `outcome_reason`, `post_observation_ids`, bumps `version`.
+- `app.action_record.outcome_reason text` is new, with a comment. `settled_at` is not added: the outcome counts as settled once `outcome_reason` is set by the job (decision 3).
+- The `action_outcome` job, after its wait, reads `readingsBetween(claim → now)`, the linked result, and the Device_Answer's `evidence`, calls `classifyOutcome`, calls `settleOutcome`, then posts the line from the settled row. It keeps its one wait and its once-only guard (`lineExists`).
+- `outcomeBody` says the reason: "Nothing came back. Not sure it happened." becomes the classifier's reason with the cited Observations attached through the line's `observationIds`. The text the Mates read keeps its present shape (`<label>: <what>`).
+- The action entry on the card reads `outcome`, `outcome_reason` and `post_observation_ids` that `DeviceActionSummary` already carries or gains one field for (`reason`).
+
+## Command ledger proof
+
+Task 5 lists, per action kind (bounded run, Find, Send home, picture, Tuya command, Tuya unlock), which of four properties are already tested, by file and test name, and adds a test for each gap: one winner for concurrent claims; a second result refused; a lost response closed inconclusive and not resent; a restart after a claim reported uncertain and not resent. The tests are written against the existing ledger. The story changes ledger code only if a test finds a gap, and then reports it (Requirement 6.6).
+
+## Decisions the epic did not settle
+
+1. **The epic's tags 8.1 and 8.2.** Frozen Requirement 8 is facts versus fiction, and no frozen requirement describes the Gateway command ledger. This story replaces 7.3, 7.4 and 7.5, which hold the classification rules, and writes the ledger proof as new Requirement 6. If the owner meant other frozen numbers, the "Replaces" line is what to change.
+2. **Find, Send home and the dock are `inconclusive` for now.** They return nothing and the Roomba reports no reading that shows them. Judging them successful would be the board grading itself, which this story ends. Roomba stories can add an `expect` when the Roomba's own state reading exists.
+3. **The outcome settles once.** A reading that arrives after the job has run does not change it (Requirement 4.4). A later correction would change what a Mate was told. If the owner wants late upgrades, the Requirement 4.4 line is the one to change.
+4. **The board's `outcome` word is ignored, not refused.** Older programs keep working. The Roomba's board program is not changed.
+5. **`expect` is data, not code.** It is set by migration or an agent's registry proposal, as `action` is. Editing a model on the registry page does not write it. shortcut: no page editing of `expect`, until the registry page edits `action` too.
+6. **No camera or Tapo entry gets an `expect` here.** Their stories add it as they add the capability. They get the classifier at no cost.
+
+## Error handling
+
+- A result whose `evidence` is malformed is stored without it and judged on Observations only.
+- A classification that cannot read the registry entry (an action with no entry) uses rule 6.
+- `settle_action_outcome` for an action in another World, an unfinished action or an already settled one raises a plain error and changes nothing. The job treats "already settled" as success.
+- A job that runs twice posts one line (the existing guard).
+
+## Testing
+
+Existing tests change only where the board's word was the outcome. Task 2 lists each: the tests in `device-action.integration.test.ts`, `controllers.test.ts` and `gateways` tests that send `outcome: "successful"` and expect `successful` stored. They are replaced by the new rule and are listed in the pull request with Requirement 1.4. The tenant-isolation, transaction-runner, Tuya, Gateway and bounded movement tests pass unchanged; if another test fails, the build stops and asks.
+
+New tests, by requirement:
+
+- Classifier table tests (1.3, 2.1 to 2.5, 3.1 to 3.4, 4.1 to 4.3): every rule, with a fixed `now`.
+- Property tests: never `successful` without a citation; never `failed` for missing evidence; a reading before the claim never changes the result.
+- Database (5.2 to 5.4): finish stores the classification; `settle_action_outcome` is once-only, scoped, and writes the ids.
+- Channel (5.3, 5.5, 7.3): the job classifies, settles, posts one line with the reason and cited Observations, and wakes the Mate once.
+- Gateway program (5.6): the Tuya result carries `evidence`; no evidence when the before-reading failed.
+- Registry (the `expect` check): accepts none, refuses each malformed form.
+- Ledger (Requirement 6): the gap tests of task 5.
+- A Mission Control component test of the reason and the cited Observations (7.1, 7.2).
