@@ -454,7 +454,7 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
     if (!isUuid(providerId)) throw new WorldSetupError("not_found", "Device not found.");
     const org = this.context.organizationId;
     const found = await this.client.query<Row>(`
-      SELECT i.inventory, i.reported_at, m.slug AS primary_slug, d.gateway_id IS NOT NULL AS via_gateway,
+      SELECT i.inventory, i.reported_at, m.slug AS primary_slug,
              coalesce((SELECT array_agg(pm.slug) FROM app.installed_device_part AS part
                JOIN catalog.device_model AS pm ON pm.id = part.device_model_id
                WHERE part.provider_id = i.provider_id
@@ -504,33 +504,16 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
 
     // Each check the board ran on a chosen part is evidence for that capability.
     const definitions = new Map([model, ...partRows].map((item) => [String(item.slug), capabilityDefinitions(item)]));
-    const viaGateway = row.via_gateway === true;
+    const named: unknown[] = [];
     for (const part of parts) {
       const slug = offered(part).find((item) => picks.includes(item));
-      const defined = slug === undefined ? [] : definitions.get(slug) ?? [];
-      const names = new Set(defined.map((definition) => definition.name));
-      const controls = new Set(defined.filter((definition) => definition.kind === "physical_action").map((definition) => definition.name));
-      for (const check of Array.isArray(part.checks) ? part.checks as { capability?: unknown; ok?: unknown; result?: unknown }[] : []) {
-        if (typeof check.capability !== "string" || !names.has(check.capability)) continue;
-        if (viaGateway && check.ok === true && controls.has(check.capability)) {
-          // A Gateway's Control that the device lists passes its check, but is only Available once a tried action is confirmed.
-          await this.#query(`
-            UPDATE app.provider_capability
-            SET observed_result = $5, evidence_time = $6, version = version + 1, updated_at = now()
-            WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3 AND name = $4 AND removed_at IS NULL
-          `, [org, environmentId, providerId, check.capability,
-            typeof check.result === "string" ? check.result.slice(0, 300) : null, row.reported_at]);
-          continue;
-        }
-        await this.#query(`
-          UPDATE app.provider_capability
-          SET status = $5, behavior_checked = 'Checked by its board when it was found', observed_result = $6,
-              evidence_time = $7, version = version + 1, updated_at = now()
-          WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3 AND name = $4 AND removed_at IS NULL
-        `, [org, environmentId, providerId, check.capability, check.ok === true ? "available" : "unavailable",
-          typeof check.result === "string" ? check.result.slice(0, 300) : null, row.reported_at]);
+      const names = new Set((slug === undefined ? [] : definitions.get(slug) ?? []).map((definition) => definition.name));
+      for (const check of Array.isArray(part.checks) ? part.checks as { capability?: unknown }[] : []) {
+        if (typeof check.capability === "string" && names.has(check.capability)) named.push(check);
       }
     }
+    // The same rule a board's report applies when it is reported (Tidy device cards 2.5).
+    await this.#query("SELECT app.apply_device_checks($1, $2::jsonb, $3)", [providerId, JSON.stringify(named), row.reported_at]);
     await this.#query(`
       UPDATE app.device_inventory SET confirmed_at = now()
       WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3

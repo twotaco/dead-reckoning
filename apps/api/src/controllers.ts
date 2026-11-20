@@ -377,7 +377,8 @@ export function parseInventory(body: unknown): DeviceInventory {
       ? part.checks.slice(0, 8).flatMap((entry) => {
           const check = (entry ?? {}) as Record<string, unknown>;
           return typeof check.capability === "string" && CAPABILITY.test(check.capability) && check.capability.length <= 80
-            ? [{ capability: check.capability, ok: check.ok === true, result: shortText(check.result, 200) ?? "" }]
+            ? [{ capability: check.capability, ok: check.ok === true, result: shortText(check.result, 200) ?? "",
+                ...(check.ok !== true && (check.reason === "unreachable" || check.reason === "login") ? { reason: check.reason } : {}) }]
             : [];
         })
       : [];
@@ -386,10 +387,9 @@ export function parseInventory(body: unknown): DeviceInventory {
       ? { facing: part.facing as NonNullable<InventoryPart["facing"]> } : {};
     return { model, candidates: model === null ? candidates : [], description: shortText(part.description, 200) ?? "", via, checks, ...facing };
   });
-  // Whether each check worked is part of it: a part that starts or stops working asks the owner again.
+  // What is attached only, never a check or its result: a flaky check must not ask the owner again.
   const signature = parts
-    .map((part) => [part.via, part.model ?? `?${part.candidates.join("|")}`, part.model === null ? part.description : "",
-      part.checks.map((check) => `${check.capability}=${check.ok ? "ok" : "failed"}`).sort().join(",")].join(":"))
+    .map((part) => [part.via, part.model ?? `?${part.candidates.join("|")}`, part.model === null ? part.description : ""].join(":"))
     .sort()
     .join("\n");
   return {

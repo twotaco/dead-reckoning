@@ -4,7 +4,13 @@ import type { RepositoryTransactionClient } from "./repositories.js";
 import type { VerifiedPrincipalContext } from "./transaction-runner.js";
 
 /** One check a Controller ran on a part when it found it. */
-export type InventoryCheck = Readonly<{ capability: string; ok: boolean; result: string }>;
+export type InventoryCheck = Readonly<{
+  capability: string;
+  ok: boolean;
+  result: string;
+  /** Why a failed check failed when the cause was not the capability: the device could not be reached, or its login was refused. */
+  reason?: "unreachable" | "login";
+}>;
 
 /** One part a Controller found wired to its board. */
 export type InventoryPart = Readonly<{
@@ -94,6 +100,9 @@ export class PgControllerRepository implements ControllerRepository {
         inventory = EXCLUDED.inventory
     `, [org, environmentId, providerId, JSON.stringify(inventory)]);
     if (written.rowCount !== 1) throw new ControllerReportError("This board is not paired to that device.");
+    // Each check marks its capability working or not working now, without waiting for the owner.
+    const checks = inventory.parts.flatMap((part) => part.checks);
+    if (checks.length > 0) await this.client.query("SELECT app.apply_device_checks($1, $2::jsonb, now())", [providerId, JSON.stringify(checks)]);
     await this.client.query(`
       UPDATE app.controller SET last_seen_at = now(), board = coalesce($4, board)
       WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3 AND revoked_at IS NULL

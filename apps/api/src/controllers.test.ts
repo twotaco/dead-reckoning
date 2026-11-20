@@ -35,10 +35,11 @@ describe("what a board sends", () => {
     }
   });
 
-  it("asks the owner again when a part's check starts or stops working", () => {
+  // Replaced by Tidy device cards Requirement 2.1: the signature holds what is attached, never a check result.
+  it("does not ask the owner again when a part's check starts or stops working", () => {
     const roomba = (ok: boolean) => parseInventory({ parts: [{ via: "wifi", model: "irobot-roomba-960", description: "Roomba",
       checks: [{ capability: "local.telemetry.robot-state", ok, result: ok ? "On the dock." : "Didn't answer." }] }] });
-    expect(roomba(true).signature).not.toBe(roomba(false).signature);
+    expect(roomba(true).signature).toBe(roomba(false).signature);
     // A different reading from a working part doesn't.
     const reading = (result: string) => parseInventory({ parts: [{ via: "wifi", model: "irobot-roomba-960", description: "Roomba",
       checks: [{ capability: "local.telemetry.robot-state", ok: true, result }] }] });
