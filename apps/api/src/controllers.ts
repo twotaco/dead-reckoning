@@ -374,12 +374,13 @@ export function parseInventory(body: unknown): DeviceInventory {
       : [];
     const via = typeof part.via === "string" && VIA.has(part.via) ? part.via : "other";
     const checks = Array.isArray(part.checks)
-      ? part.checks.slice(0, 8).flatMap((entry) => {
+      ? part.checks.slice(0, 8).flatMap((entry): InventoryPart["checks"][number][] => {
           const check = (entry ?? {}) as Record<string, unknown>;
-          return typeof check.capability === "string" && CAPABILITY.test(check.capability) && check.capability.length <= 80
-            ? [{ capability: check.capability, ok: check.ok === true, result: shortText(check.result, 200) ?? "",
-                ...(check.ok !== true && (check.reason === "unreachable" || check.reason === "login") ? { reason: check.reason } : {}) }]
-            : [];
+          if (typeof check.capability !== "string" || !CAPABILITY.test(check.capability) || check.capability.length > 80) return [];
+          const ok = check.ok === true;
+          const said = check.reason;
+          const reason = !ok && (said === "unreachable" || said === "login") ? { reason: said as "unreachable" | "login" } : {};
+          return [{ capability: check.capability, ok, result: shortText(check.result, 200) ?? "", ...reason }];
         })
       : [];
     // Not in the signature: turning the camera round changes how the Mate moves, not what the board has.
