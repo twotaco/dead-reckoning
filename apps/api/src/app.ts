@@ -121,6 +121,9 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
   const api = Fastify({
     logger: false,
     bodyLimit: 32 * 1024,
+    // Fastify answers 414 to a path part over 100 characters before any handler runs; the switch route's own
+    // 400 for an over-long capability name needs it to reach the handler.
+    maxParamLength: 300,
   });
   const missionControl = options.missionControl ?? new LocalMissionControlService();
 

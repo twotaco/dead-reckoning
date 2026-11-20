@@ -787,6 +787,8 @@ TUYA_TOKEN_CODES = {1010, 1011}
 #: How long after the command a lock may take to show its unlock in the Event_Log.
 UNLOCK_WAIT_SECONDS = 15
 UNLOCK_POLL_SECONDS = 3
+#: How far Tuya's event times may run behind the gateway's clock and still count as after the command.
+CLOCK_SLACK_MS = 5000
 TOKEN_RENEW_MARGIN_SECONDS = 300
 #: Event_Log pages read per request, and how far back before the Read_Point each pass reads again.
 LOG_PAGES = 5
@@ -1207,17 +1209,18 @@ class TuyaCloudDriver:
     # ------------------------------------------------------------------ running an action
 
     def _allowed(self, command: dict) -> bool:
-        """Whether this is exactly a command the registry maps to one of this device's Controls."""
-        if command.get("action") == "tuya-command":
-            for definition in self._controls.values():
-                mapped = definition.get("command")
-                if (isinstance(mapped, dict) and mapped.get("code") == command.get("code")
-                        and same_value(mapped.get("value"), command.get("value"))):
+        """Whether this is exactly the command one of this device's Controls maps: nothing more, nothing else."""
+        for feature, definition in self._controls.items():
+            if feature.startswith("operation:"):
+                name = feature[len("operation:"):]
+                if name in self.operations and command == {"action": "tuya-operation", "operation": name}:
                     return True
-            return False
-        if command.get("action") == "tuya-operation":
-            name = command.get("operation")
-            return name in self.operations and f"operation:{name}" in self._controls
+                continue
+            mapped = definition.get("command")
+            if (isinstance(mapped, dict) and set(command) == {"action", "code", "value"}
+                    and command["action"] == "tuya-command" and command["code"] == mapped.get("code")
+                    and same_value(mapped.get("value"), command["value"])):
+                return True
         return False
 
     def run_action(self, command: dict) -> dict:
@@ -1260,7 +1263,7 @@ class TuyaCloudDriver:
                        "Tuya accepted the command, but there is no proof the device acted: its new reading did not show the change.")
 
     def _remote_unlock(self) -> dict:
-        started = self._clock() * 1000
+        started = self._clock() * 1000 - CLOCK_SLACK_MS
         ticket = self._client.request("POST", f"/v1.0/devices/{self._tuya_id}/door-lock/password-ticket", body={})
         ticket_id = ticket.get("ticket_id") if isinstance(ticket, dict) else None
         if not ticket_id:
@@ -1513,7 +1516,7 @@ def post_checks(config: dict, device: dict, driver, driver_class) -> None:
             log(f"Check failed for {device_id}: {redact(str(error))}")
             check_results = {}
         checks = [
-            {"capability": features[feature], "ok": ok, "result": result}
+            {"capability": features[feature], "ok": ok, "result": redact(result)}
             for feature, (ok, result) in check_results.items()
             if feature in features
         ]

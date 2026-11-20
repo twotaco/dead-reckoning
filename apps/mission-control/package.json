@@ -9,6 +9,7 @@
     "type-check": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@dead-reckoning/domain": "^0.1.0",
     "@supabase/supabase-js": "2.118.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"

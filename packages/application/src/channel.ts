@@ -6,7 +6,7 @@ import {
   type ContentBlock,
   type ConverseCommandInput,
 } from "@aws-sdk/client-bedrock-runtime";
-import { BOUNDED_MOVEMENT_CAPABILITY, type ActionReturns, type ActionSettingEntry } from "@dead-reckoning/domain";
+import { BOUNDED_MOVEMENT_CAPABILITY, OLD_READING_MINUTES, type ActionReturns, type ActionSettingEntry } from "@dead-reckoning/domain";
 
 export { actionLabel } from "@dead-reckoning/domain";
 
@@ -74,12 +74,6 @@ export function evaluateTrigger(
   if (above !== undefined && value > above) return { fires: true, capability: name, reason: `${value} is above ${above}.` };
   return { fires: false, capability: name, reason: "Within its normal range." };
 }
-
-/**
- * The most a State reading from a Tuya device may age before it is called old. This is the protocol's default
- * (`oldAfterMinutes`); shortcut: the per-device Gateway setting is not carried here, upgrade when the World carries it.
- */
-export const OLD_READING_MINUTES = 180;
 
 /** What the age of a reading needs: when it reached us, when the device said it reported it, and whether it is an Event. */
 export type ReadingTime = Readonly<{ fact: unknown; at?: string; sourceTime?: string; event?: boolean }>;

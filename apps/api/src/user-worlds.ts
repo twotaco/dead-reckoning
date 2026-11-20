@@ -144,6 +144,10 @@ export class PgWorldDirectory implements WorldDirectory {
 
 export type UserWorldsErrorCode = "unauthenticated" | "not_found" | "forbidden" | "invalid_input";
 
+const DEVICE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+/** The longest capability name the switch route accepts; the registry's names are far shorter. */
+const MAX_CAPABILITY_NAME = 100;
+
 export class UserWorldsError extends Error {
   constructor(readonly code: UserWorldsErrorCode, message: string) {
     super(message);
@@ -363,6 +367,10 @@ export class UserWorldsService {
     enabled: unknown,
   ): Promise<MemberWorldView> {
     const membership = await this.#owner(accessToken, environmentId);
+    // A malformed id or name is the caller's mistake (400), not a database error (500).
+    if (!DEVICE_ID.test(providerId) || capability.length > MAX_CAPABILITY_NAME) {
+      throw new UserWorldsError("invalid_input", "That is not a device and capability of this world.");
+    }
     if (typeof enabled !== "boolean") throw new UserWorldsError("invalid_input", "Say whether to switch it on or off.");
     try {
       await this.runner.run(contextFor(membership, "action_approval"), (repositories) =>

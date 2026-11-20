@@ -18,7 +18,7 @@ const seed = Object.freeze({
 });
 const NAME = "Tuya api test";
 const UNLOCK = "tuya.action.remote-unlock";
-const ALARM_TEST = "tuya.action.alarm-test";
+const MUTE = "tuya.action.alarm-mute";
 const sha = (value: string) => createHash("sha256").update(value).digest();
 const owner = (operation = "tenant_admin"): VerifiedPrincipalContext => ({
   principalId: seed.owner, principalType: "interactive_user", organizationRole: "administrator",
@@ -73,7 +73,7 @@ describeDatabase("the Gateway API for Tuya devices against PostgreSQL", () => {
       { capability: UNLOCK, ok: true, result: "The lock offers remote unlock." },
       { capability: "tuya.reading.battery-state", ok: true, result: "high" },
     ] });
-    await gateways.checks(token, added.alarm, { checks: [{ capability: ALARM_TEST, ok: false, result: "the device does not offer that code" }] });
+    await gateways.checks(token, added.alarm, { checks: [{ capability: MUTE, ok: false, result: "the device does not offer that code" }] });
     await gateways.checks(token, added.sensor, { checks: [{ capability: "tuya.reading.temperature", ok: true, result: "21.5" }] });
     for (const [id, slug] of [[added.lock, "tuya-door-lock"], [added.alarm, "tuya-smoke-alarm"], [added.sensor, "tuya-temperature-humidity"]] as const) {
       await runner.run(owner(), (repositories) => repositories.worldSetup.confirmFound(seed.environment, id, [slug]));
@@ -82,7 +82,7 @@ describeDatabase("the Gateway API for Tuya devices against PostgreSQL", () => {
     expect((await pool.query("SELECT observed_result FROM app.provider_capability WHERE provider_id = $1 AND name = $2", [added.lock, UNLOCK]))
       .rows[0].observed_result).toBe("The lock offers remote unlock.");
     expect((await capability(added.lock, "tuya.reading.battery-state")).status).toBe("available");
-    expect((await capability(added.alarm, ALARM_TEST)).status).toBe("unavailable");
+    expect((await capability(added.alarm, MUTE)).status).toBe("unavailable");
     expect((await capability(added.sensor, "tuya.reading.temperature")).status).toBe("available");
   });
 
@@ -136,7 +136,7 @@ describeDatabase("the Gateway API for Tuya devices against PostgreSQL", () => {
     expect(temperature).toMatchObject({ readingAt: at.toISOString(), readingTimeUnknown: false });
     expect(device(added.lock).capabilities.find((item) => item.name === "tuya.event.unlock-fingerprint")?.reports).toBe("event");
     const model = world.registry.find((item) => item.id === "tuya-smoke-alarm")!;
-    expect(model.capabilities.find((item) => item.name === ALARM_TEST)).toMatchObject({ command: { code: "self_checking", value: true } });
+    expect(model.capabilities.find((item) => item.name === MUTE)).toMatchObject({ command: { code: "muffling", value: true } });
     // Nothing in what the page reads can carry a login.
     expect(JSON.stringify(world)).not.toMatch(/accessSecret"\s*:\s*"|local_key|localKey/u);
   });
