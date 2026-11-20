@@ -210,7 +210,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - The `think` and `mate_turn` inputs give each memory as `{ id, text, from }` and each belief as `{ summary, disposition, from }`, where `from` is a list of `"seen"`, `"told"` and `"concluded"`. `told_by_mate` and `told_by_member` both become `"told"`. Beliefs get it in the `think` input too, which today has none (`apps/api/src/channel-work.ts`, the `forTurn` branch).
     - Stop using `withKinds` for these inputs. Consolidation and reflection keep their own Source kinds unchanged.
     - _Requirements: 4.6_
-  - [ ] 11.3 A response format for each request
+  - [x] 11.3 A response format for each request
     - Build `THINK_SCHEMA` and `MATE_TURN_SCHEMA` for each request. `cites.items` allows only the ids that request gave; `addressMateIds.items` only the crew's ids; `propose.action` only the Mate's own action ids and the empty string for proposing nothing. Where a list is empty, send no empty enum: give the array `maxItems: 0`.
     - Keep the existing validators and their Validator_Rescues as the backstop, for the Bedrock path too. Keep checking text lengths in code: Gemini does not enforce `maxLength` while it generates.
     - _Requirements: 4.7_

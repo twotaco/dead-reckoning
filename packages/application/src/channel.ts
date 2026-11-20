@@ -856,7 +856,7 @@ const QUANTITY_SCHEMA = {
   properties: { value: { type: "number" }, unit: { type: "string" } },
 };
 
-const THINK_SCHEMA = {
+const THINK_SCHEMA_BASE = {
   type: "object",
   additionalProperties: false,
   required: ["text", "urge", "importance", "reason", "cites"],
@@ -869,7 +869,7 @@ const THINK_SCHEMA = {
   },
 };
 
-const MATE_TURN_SCHEMA = {
+const MATE_TURN_SCHEMA_BASE = {
   type: "object",
   additionalProperties: false,
   required: ["say", "addressMateIds", "showImage", "picture", "propose"],
@@ -926,6 +926,42 @@ const MATE_TURN_SCHEMA = {
     },
   },
 };
+
+/** An array of ids that allows only the ids given. With none, no empty enum is sent: the array may hold nothing. */
+function idsOnly(allowed: Iterable<string>, description: string): object {
+  const ids = [...new Set(allowed)];
+  return ids.length === 0
+    ? { type: "array", maxItems: 0, items: { type: "string" }, description }
+    : { type: "array", items: { type: "string", enum: ids }, description };
+}
+
+/** The response format of one Thought: it may cite only the ids this request gave the Mate. */
+export function thinkSchema(input: ThoughtInput): object {
+  const base = THINK_SCHEMA_BASE;
+  return { ...base, properties: { ...base.properties, cites: idsOnly(thoughtGivenIds(input), base.properties.cites.description) } };
+}
+
+/** The response format of one line: it may address only the crew, propose only the Mate's own actions, and ground a move only in ids this request gave. */
+export function mateTurnSchema(input: MateTurnInput): object {
+  const base = MATE_TURN_SCHEMA_BASE;
+  const propose = base.properties.propose;
+  const own = input.mate.actions.map((action) => action.id).filter((id): id is string => typeof id === "string");
+  return {
+    ...base,
+    properties: {
+      ...base.properties,
+      addressMateIds: idsOnly(input.crew.map((member) => member.id).filter((id) => id !== input.mate.id), base.properties.addressMateIds.description),
+      propose: {
+        ...propose,
+        properties: {
+          ...propose.properties,
+          action: { ...propose.properties.action, enum: ["", ...own] },
+          grounds: idsOnly(givenIds(input), propose.properties.grounds.description),
+        },
+      },
+    },
+  };
+}
 
 const DIRECTOR_SCHEMA = {
   type: "object",
@@ -1263,7 +1299,7 @@ export class BedrockChannelModel implements ChannelModel {
     const { image, ...shown } = perception;
     const content: ContentBlock[] = [{ text: JSON.stringify({ task: "think_about_what_you_perceived", ...rest, perception: shown }) }];
     if (image !== undefined) content.push({ image: { format: "jpeg", source: { bytes: image } } });
-    const raw = await this.#call(this.#config.mateModelId, THINK_SYSTEM, content, "mate_thought", THINK_SCHEMA, 600);
+    const raw = await this.#call(this.#config.mateModelId, THINK_SYSTEM, content, "mate_thought", thinkSchema(input), 600);
     return validateThought(raw, input, noteRescue("think", this.#config.mateModelId));
   }
 
@@ -1278,7 +1314,7 @@ export class BedrockChannelModel implements ChannelModel {
     }];
     if (sensed?.image !== undefined) content.push({ image: { format: "jpeg", source: { bytes: sensed.image } } });
     let ended: { stopReason: string | null; text: string } = { stopReason: null, text: "" };
-    const raw = await this.#call(this.#config.mateModelId, MATE_SYSTEM, content, "mate_turn", MATE_TURN_SCHEMA, 1_000, (answer) => { ended = answer; });
+    const raw = await this.#call(this.#config.mateModelId, MATE_SYSTEM, content, "mate_turn", mateTurnSchema(input), 1_000, (answer) => { ended = answer; });
     const turn = validateMateTurn(raw, input, noteRescue("mate_turn", this.#config.mateModelId));
     return turn.say === null ? { ...turn, silence: { stopReason: ended.stopReason, answer: ended.text.slice(0, 400) } } : turn;
   }

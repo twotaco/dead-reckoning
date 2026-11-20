@@ -30,7 +30,8 @@ const thoughtAnswer = (thought: unknown, extra: Record<string, unknown> = {}) =>
 });
 
 const thinkInput = {
-  mate: { id: "mate-1", name: "Moulder", personality: "Curious.", capabilities: [] },
+  mate: { id: "mate-1", name: "Moulder", personality: "Curious.", capabilities: [], memories: [] },
+  recent: [],
   perception: { id: "obs-1", summary: "A deer on the deck.", image: new Uint8Array([1, 2, 3]) },
 } as never;
 
@@ -105,14 +106,14 @@ describe("Gemini for the Channel", () => {
   it("hands a chosen speaker's empty answer and Gemini's finish reason on, so a turn with no line can be logged", async () => {
     const { client } = vertex([{ status: 200, body: thoughtAnswer({ say: "" }, { finishReason: "SAFETY" }) }]);
     const model = new BedrockChannelModel({ region: "x", mateModelId: "gemini-3.8-flash", directorModelId: "gemini-3.8-flash", client });
-    const turn = await model.speak({ mate: { id: "m", name: "Porch", actions: [] }, crew: [] } as never);
+    const turn = await model.speak({ mate: { id: "m", name: "Porch", actions: [] }, crew: [], recent: [] } as never);
     expect(turn).toMatchObject({ say: null, silence: { stopReason: "SAFETY", answer: JSON.stringify({ say: "" }) } });
   });
 
   it("keeps a turn that is not an object as no line, with what the model returned, instead of dropping it unseen", async () => {
     const { client } = vertex([{ status: 200, body: thoughtAnswer([{ say: "Rain on the deck." }]) }]);
     const model = new BedrockChannelModel({ region: "x", mateModelId: "gemini-3.8-flash", directorModelId: "gemini-3.8-flash", client });
-    const turn = await model.speak({ mate: { id: "m", name: "Porch", actions: [] }, crew: [] } as never);
+    const turn = await model.speak({ mate: { id: "m", name: "Porch", actions: [] }, crew: [], recent: [] } as never);
     expect(turn).toMatchObject({ say: null, silence: { stopReason: "STOP", answer: '[{"say":"Rain on the deck."}]' } });
   });
 });
