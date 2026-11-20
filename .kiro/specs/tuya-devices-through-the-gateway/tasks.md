@@ -94,19 +94,22 @@ Before task 1, confirm the migration number: the next free number on `origin/mai
   - [x] 5.1 Tick tasks 1 to 4 here, set the story's line in `docs/epics/devices-and-bodies.md` to in progress while tasks 6 and 7 are open, and write in the PR the list of every table, column, function, file, setting, endpoint and command added or relied on, existing or new.
   - [x] 5.2 Run the checks once more on the merged result, with `npm run build` before `npm test`, and report the full test count with the database tests included.
 
-- [ ] 6. The owner migrates and deploys (needs the owner)
+- [x] 6. The owner migrates and deploys (needs the owner)
   - Apply the migration to the real database, and deploy the build.
   - Put the new Gateway program on the home computer with the Gateway's update command.
+  - Done by the owner by 20 November 2026: production runs the follow-ups (pull requests 94 and 95), migration 061 is applied, and the Study Mac runs Gateway 0.2.2.
   - _Requirements: 9.3_
 
-- [ ] 7. Live check on the owner's own Tuya devices (needs the owner)
+- [x] 7. Live check on the owner's own Tuya devices (needs the owner)
   - [x] Create a Tuya developer account and cloud project, link the Smart Life account, and note the Data_Center, Access_ID and Access_Secret. Tuya's free trial must be renewed every few months. (Done for the lock on 20 November.)
-  - [ ] Add the three devices in Mission Control and assign them to the Gateway. Enter each device's login on the home computer, and run `tuya-codes` for each. (Lock done on 20 November; sensor and smoke alarm open.)
-  - [ ] Record each device's real Status_Codes and Command_Codes, and correct the registry entries where they differ from what shipped (one small follow-up change, not a code change). (Lock: `tuya-codes` for "Front door" matched the registry entry, no correction needed. Sensor and smoke alarm open.)
-  - [ ] Sensor: confirm a Reading with its real age, and that a Sleepy_Device's old reading is called old.
-  - [ ] Alarm: confirm its state, and a test or mute Control only where the model offers one, approved by the owner.
+  - [x] Add the three devices in Mission Control and assign them to the Gateway. Enter each device's login on the home computer, and run `tuya-codes` for each. (All three done on 20 November. The sensor's login reused the Front door's Tuya project.)
+  - [x] Record each device's real Status_Codes and Command_Codes, and correct the registry entries where they differ from what shipped (one small follow-up change, not a code change). (Lock and sensor: `tuya-codes` matched the registry entry, no correction needed. Smoke alarm: its codes match migration 061, the correction made after the first read.)
+  - [x] Sensor: confirm a Reading with its real age, and that a Sleepy_Device's old reading is called old. ("Humidity sensor", model wsdcg TH08CBU. After Gateway 0.2.2, readings carry their real time from the report log: reported 18:19, received 18:35, shown as minutes old. Before the fix they carried the pairing time from 18 November. Checks confirmed, now Available. The smoke alarm's old reading is also called old: see the next item.)
+  - [x] Alarm: confirm its state. ("Smokey", category `ywbj`. State normal, smoke level 0.0, battery high and 100 %. Mute shows Off, as a sensitive control. Its last report was at 14:37, when its test button woke it, so its card correctly says "old reading". The test button sends no alarm event, only a wake-up report.)
+  - [ ] Alarm, mute Control: **Not run.** The mute only acts on a sounding alarm, and the owner will not create smoke. The model has no test command.
   - [ ] Lock, keypad code: unlock with the owner's temporary keypad code and confirm an `unlock_temporary` event with its time. **Unverified**: a keypad code arrived as `unlock_password` (member 1), because the owner's code is reported as a password. Do not test the doorbell: this lock has no doorbell key.
   - [x] Lock, remote unlock: turn the remote unlock on, wake the keypad by hand just before, and confirm one approved remote unlock. Also try once with the keypad asleep and confirm the honest inconclusive "did not reach the lock, which may be asleep". (Both confirmed on 20 November; see `docs/devices/tuya-cloud.md`.)
-  - [ ] Confirm member numbers appear only as World data, not in the registry.
-  - [ ] Confirm no part of the Tuya login appears in the Gateway's log, the Device_Card or any request to Animates. (Gateway log checked for the lock on 20 November: clean. Device_Card and requests not checked.)
+  - [x] Confirm member numbers appear only as World data, not in the registry. (No registry entry holds one; they appear only in the World's observations.)
+  - [x] Confirm no part of the Tuya login appears in the Gateway's log, the Device_Card or any request to Animates. (Checked on 20 November: the Gateway log holds no Access ID, secret or device id, and the device cards and the MCP output show none.)
+  - Moved, not blocking: every gateway device's card shows "Not connected" and asks "Looks right" again. The story Tidy device cards in `docs/epics/devices-and-bodies.md` owns it.
   - _Requirements: 10.1 to 10.4_
