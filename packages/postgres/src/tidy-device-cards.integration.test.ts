@@ -1,0 +1,264 @@
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Pool, type PoolClient } from "pg";
+
+import { PgTenantTransactionRunner, type VerifiedPrincipalContext } from "./transaction-runner.js";
+import type { DeviceInventory } from "./controller-repository.js";
+
+const databaseUrl = process.env.POSTGRES_TEST_DATABASE_URL;
+const describeDatabase = databaseUrl ? describe : describe.skip;
+
+const MIGRATION = new URL("../migrations/1762100000062_tidy_device_cards.sql", import.meta.url);
+
+const seed = Object.freeze({
+  organization: "70adca9e-1562-4f58-bc85-d810278f33c1",
+  environment: "f6f357b8-490c-437a-83ea-f0fb88a421de",
+  owner: "f3986a6d-7f37-4da6-aa4a-b0dc74d696dc",
+});
+const ids = Object.freeze({
+  lock: "7e000000-0000-4000-8000-000000000001",
+  other: "7e000000-0000-4000-8000-000000000002",
+  foreign: "7e000000-0000-4000-8000-000000000003",
+  otherWorld: "7e000000-0000-4000-8000-0000000000e1",
+  operator: "7e000000-0000-4000-8000-0000000000f1",
+});
+const DOORBELL = "tuya.event.doorbell";
+const DURESS = "tuya.event.hijack";
+const REQUEST = "tuya.event.unlock-request";
+const BATTERY = "tuya.reading.battery-state";
+const REMOTE = "tuya.action.remote-unlock";
+const NAME = "Tidy cards test";
+
+const sha = (value: string) => createHash("sha256").update(value).digest();
+const asOwner = (operation: string): VerifiedPrincipalContext => ({
+  principalId: seed.owner, principalType: "interactive_user", organizationRole: "administrator",
+  organizationId: seed.organization, environmentIds: [seed.environment], operation,
+});
+
+describeDatabase("PostgreSQL: tidy device cards (the database)", () => {
+  let pool: Pool;
+  let runner: PgTenantTransactionRunner;
+  let boardId: string;
+
+  async function addDevice(id: string, alias: string, environment = seed.environment) {
+    await pool.query(`INSERT INTO app.provider (id, organization_id, environment_id, kind, display_alias, status)
+                      VALUES ($1, $2, $3, 'installed_device', $4, 'inactive')`, [id, seed.organization, environment, `${NAME} ${alias}`]);
+    await pool.query(`INSERT INTO app.installed_device (provider_id, organization_id, environment_id, device_model_id)
+                      VALUES ($1, $2, $3, (SELECT id FROM catalog.device_model WHERE slug = 'tuya-door-lock'))`, [id, seed.organization, environment]);
+    for (const [name, kind] of [[DOORBELL, "read"], [DURESS, "read"], [BATTERY, "read"], [REMOTE, "physical_action"]]) {
+      await pool.query(`INSERT INTO app.provider_capability (organization_id, environment_id, provider_id, name, kind)
+                        VALUES ($1, $2, $3, $4, $5)`, [seed.organization, environment, id, name, kind]);
+    }
+  }
+
+  /** Run SQL as the runtime role with a verified interactive context, in one transaction. */
+  async function asRuntime<T>(principal: string, run: (client: PoolClient) => Promise<T>, operation = "action_approval"): Promise<T> {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL ROLE dead_reckoning_runtime");
+      await client.query("SELECT set_config('app.principal_id', $1, true)", [principal]);
+      await client.query("SELECT set_config('app.principal_type', 'interactive_user', true)");
+      await client.query("SELECT set_config('app.organization_id', $1, true)", [seed.organization]);
+      await client.query("SELECT set_config('app.environment_ids', $1, true)", [JSON.stringify([seed.environment])]);
+      await client.query("SELECT set_config('app.operation', $1, true)", [operation]);
+      const result = await run(client);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+  const hide = (provider: string, name: string, hidden: boolean | null, principal = seed.owner, environment = seed.environment, operation = "action_approval") =>
+    asRuntime(principal, (client) => client.query("SELECT app.set_capability_hidden($1, $2, $3, $4)", [environment, provider, name, hidden]), operation);
+  const hiddenOf = async (provider: string, name: string) =>
+    (await pool.query("SELECT hidden_by_owner FROM app.provider_capability WHERE provider_id = $1 AND name = $2", [provider, name])).rows[0]?.hidden_by_owner as boolean;
+
+  /** Saves a definition list on the lock's model in a transaction that is rolled back; returns the refusal message, if any. */
+  async function saveDefinitions(definitions: unknown[]): Promise<string | null> {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("UPDATE catalog.device_model SET capability_definitions = $1::jsonb, connections = '[]'::jsonb WHERE slug = 'tuya-door-lock'", [JSON.stringify(definitions)]);
+      return null;
+    } catch (error) {
+      return (error as Error).message;
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+  }
+  const read = (card?: unknown, kind = "read") => ({ name: "x.event.thing", kind, summary: "A thing.", ...(card === undefined ? {} : { card }) });
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: databaseUrl, max: 4 });
+    runner = new PgTenantTransactionRunner(pool);
+    await cleanup(pool);
+    await pool.query("INSERT INTO app.environment (id, organization_id, name) VALUES ($1, $2, $3)", [ids.otherWorld, seed.organization, `${NAME} other world`]);
+    await addDevice(ids.lock, "lock");
+    await addDevice(ids.other, "other lock");
+    await addDevice(ids.foreign, "foreign lock", ids.otherWorld);
+    await pool.query("INSERT INTO app.app_user (id, auth_subject) VALUES ($1, $2)", [ids.operator, `${NAME} operator`]);
+    await pool.query("INSERT INTO app.membership (organization_id, user_id, role) VALUES ($1, $2, 'operator')", [seed.organization, ids.operator]);
+    const code = randomBytes(18).toString("base64url");
+    await runner.run(asOwner("tenant_admin"), (repositories) =>
+      repositories.worldSetup.createPairing(seed.environment, ids.lock, sha(code), new Date(Date.now() + 60_000)));
+    const token = randomBytes(32).toString("base64url");
+    await pool.query("SELECT * FROM app.pair_controller($1, $2, 'Raspberry Pi Zero W Rev 1.1')", [sha(code), sha(token)]);
+    boardId = (await pool.query<{ principal_id: string }>("SELECT principal_id FROM app.resolve_controller($1)", [sha(token)])).rows[0]!.principal_id;
+  });
+
+  afterAll(async () => {
+    await cleanup(pool);
+    await pool.end();
+  });
+
+  describe("the registry check for a card entry", () => {
+    it("accepts a definition with no card and a well-formed card", async () => {
+      expect(await saveDefinitions([read()])).toBeNull();
+      expect(await saveDefinitions([read({})])).toBeNull();
+      expect(await saveDefinitions([read({ group: "unlocks", groupLabel: "Unlocks", method: "password", more: false })])).toBeNull();
+      expect(await saveDefinitions([read({ more: true })])).toBeNull();
+    });
+
+    it.each([
+      ["a card that is not an object", "oops", "must be an object"],
+      ["a group that is not a slug", { group: "Not A Slug", groupLabel: "x" }, "must be a short slug"],
+      ["a group that is not text", { group: 4, groupLabel: "x" }, "group in the card entry of x.event.thing must be text"],
+      ["a group with no label", { group: "unlocks" }, "has a group but no groupLabel"],
+      ["a group with a blank label", { group: "unlocks", groupLabel: " " }, "has a group but no groupLabel"],
+      ["a method that is not text", { method: 3 }, "method in the card entry of x.event.thing must be text"],
+      ["text over 40 characters", { method: "m".repeat(41) }, "is over 40 characters"],
+      ["a more that is not a boolean", { more: "yes" }, "must be true or false"],
+    ])("refuses %s with its own message", async (_label, card, message) => {
+      expect(await saveDefinitions([read(card)])).toContain(message);
+    });
+
+    it("refuses a card on a physical action", async () => {
+      expect(await saveDefinitions([read({ more: true }, "physical_action")])).toContain("not a read capability");
+    });
+  });
+
+  it("describes the lock's groups, with the doorbell, duress and unlock request under More", async () => {
+    const row = await pool.query<{ definitions: Array<{ name: string; card?: Record<string, unknown> }> }>(
+      "SELECT capability_definitions AS definitions FROM catalog.device_model WHERE slug = 'tuya-door-lock'");
+    const card = (name: string) => row.rows[0]!.definitions.find((item) => item.name === name)?.card;
+    for (const [name, method] of [["fingerprint", "fingerprint"], ["password", "password"], ["temporary", "temporary code"], ["card", "card"], ["app", "app"]]) {
+      expect(card(`tuya.event.unlock-${name}`)).toEqual({ group: "unlocks", groupLabel: "Unlocks", method, more: false });
+    }
+    expect(card("tuya.event.lock-alarm")).toEqual({ group: "alarms", groupLabel: "Alarms", method: "alarm", more: false });
+    for (const name of [DOORBELL, DURESS, REQUEST]) expect(card(name)).toEqual({ more: true });
+    expect(card(BATTERY)).toBeUndefined();
+    expect(card(REMOTE)).toBeUndefined();
+    expect(row.rows[0]!.definitions).toHaveLength(11);
+  });
+
+  describe("app.set_capability_hidden", () => {
+    it("lets the owner hide and show a read capability, and leaves the others alone", async () => {
+      await hide(ids.lock, DOORBELL, true);
+      expect(await hiddenOf(ids.lock, DOORBELL)).toBe(true);
+      expect(await hiddenOf(ids.lock, DURESS)).toBe(false);
+      expect(await hiddenOf(ids.other, DOORBELL)).toBe(false);
+      await hide(ids.lock, DOORBELL, false);
+      expect(await hiddenOf(ids.lock, DOORBELL)).toBe(false);
+    });
+
+    it("refuses a physical action, a missing name, and a missing value", async () => {
+      await expect(hide(ids.lock, REMOTE, true)).rejects.toMatchObject({ code: "P0002" });
+      await expect(hide(ids.lock, "tuya.event.nothing", true)).rejects.toMatchObject({ code: "P0002" });
+      await expect(hide(ids.lock, DOORBELL, null)).rejects.toMatchObject({ code: "22023" });
+      expect(await hiddenOf(ids.lock, REMOTE)).toBe(false);
+    });
+
+    it("refuses another device's name, another World, and a missing device", async () => {
+      // The other device has the name, but a name belongs to the device it is asked for.
+      await hide(ids.other, DURESS, true);
+      expect(await hiddenOf(ids.lock, DURESS)).toBe(false);
+      await hide(ids.other, DURESS, false);
+      await expect(hide(ids.foreign, DOORBELL, true)).rejects.toMatchObject({ code: "42501" });
+      await expect(hide(ids.lock, DOORBELL, true, seed.owner, ids.otherWorld)).rejects.toMatchObject({ code: "42501" });
+      await expect(hide("7e000000-0000-4000-8000-0000000000aa", DOORBELL, true)).rejects.toMatchObject({ code: "42501" });
+      expect(await hiddenOf(ids.foreign, DOORBELL)).toBe(false);
+    });
+
+    it("refuses a member who is not the owner, and the wrong operation", async () => {
+      await expect(hide(ids.lock, DOORBELL, true, ids.operator)).rejects.toMatchObject({ code: "42501" });
+      await expect(hide(ids.lock, DOORBELL, true, seed.owner, seed.environment, "tenant_read")).rejects.toMatchObject({ code: "42501" });
+      expect(await hiddenOf(ids.lock, DOORBELL)).toBe(false);
+    });
+
+    it("keeps a hidden sense after a board reports again", async () => {
+      await hide(ids.lock, DOORBELL, true);
+      const report = (signature: string): DeviceInventory => ({
+        board: "Raspberry Pi Zero W Rev 1.1", agentVersion: "test", signature,
+        parts: [{ model: "tuya-door-lock", candidates: [], via: "cloud", description: "Lock", checks: [{ capability: DOORBELL, ok: true }] }],
+      });
+      const asBoard: VerifiedPrincipalContext = {
+        principalId: boardId, principalType: "environment_gateway", organizationId: seed.organization,
+        environmentIds: [seed.environment], operation: "controller_report",
+      };
+      await runner.run(asBoard, (repositories) => repositories.controller.report(ids.lock, report("one")));
+      await runner.run(asBoard, (repositories) => repositories.controller.report(ids.lock, report("two")));
+      expect(await hiddenOf(ids.lock, DOORBELL)).toBe(true);
+      await hide(ids.lock, DOORBELL, false);
+    });
+  });
+
+  it("changes no row-level security policy and adds no grant on a table", () => {
+    const sql = readFileSync(MIGRATION, "utf8");
+    expect(sql).not.toMatch(/\b(CREATE|ALTER|DROP) POLICY\b/);
+    expect(sql).not.toMatch(/GRANT\s+(SELECT|INSERT|UPDATE|DELETE|ALL)\b/i);
+    expect(sql).not.toMatch(/GRANT\s+\w+\s+ON\s+(TABLE\s+)?(app|catalog)\.\w+\s+TO/i);
+  });
+
+  it("restores the lock's definitions and removes what it added in its Down Migration", async () => {
+    const sql = readFileSync(MIGRATION, "utf8");
+    const down = sql.slice(sql.indexOf("-- Down Migration"));
+    const original = readFileSync(new URL("../migrations/1762100000057_tuya_cloud_gateway.sql", import.meta.url), "utf8");
+    const start = original.indexOf("capability_definitions = $$[", original.indexOf("The B509 gives events"));
+    const body = original.slice(start + "capability_definitions = $$".length, original.indexOf("]$$::jsonb", start) + 1);
+    const before = await pool.query<{ ok: boolean }>("SELECT capability_definitions = $1::jsonb AS ok FROM catalog.device_model WHERE slug = 'tuya-door-lock'", [body]);
+    expect(before.rows[0]!.ok).toBe(false); // today the lock carries its cards
+
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(down);
+      const after = await client.query<{ ok: boolean }>(
+        "SELECT capability_definitions = $1::jsonb AS ok FROM catalog.device_model WHERE slug = 'tuya-door-lock'", [body]);
+      expect(after.rows[0]!.ok).toBe(true);
+      expect((await client.query("SELECT to_regprocedure('app.set_capability_hidden(uuid, uuid, text, boolean)') AS gone")).rows[0].gone).toBeNull();
+      expect((await client.query("SELECT to_regprocedure('catalog.check_card_entries()') AS gone")).rows[0].gone).toBeNull();
+      const column = await client.query("SELECT 1 FROM information_schema.columns WHERE table_schema = 'app' AND table_name = 'provider_capability' AND column_name = 'hidden_by_owner'");
+      expect(column.rowCount).toBe(0);
+      await client.query("ROLLBACK");
+    } finally {
+      client.release();
+    }
+    // Rolled back: the new behaviour is back.
+    expect(await saveDefinitions([read({ more: "yes" })])).toContain("must be true or false");
+  });
+});
+
+async function cleanup(pool: Pool): Promise<void> {
+  const devices = [[ids.lock, ids.other, ids.foreign]];
+  const principals = await pool.query<{ service_principal_id: string }>(
+    "SELECT service_principal_id FROM app.controller WHERE provider_id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.controller WHERE provider_id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.controller_pairing WHERE provider_id = ANY($1)", devices);
+  const principalIds = [principals.rows.map((row) => row.service_principal_id)];
+  await pool.query("DELETE FROM app.service_principal_environment WHERE service_principal_id = ANY($1)", principalIds);
+  await pool.query("DELETE FROM app.service_principal WHERE id = ANY($1)", principalIds);
+  await pool.query("DELETE FROM app.device_inventory WHERE provider_id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.provider_capability WHERE provider_id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.installed_device WHERE provider_id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.provider WHERE id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.membership WHERE user_id = $1", [ids.operator]);
+  await pool.query("DELETE FROM app.app_user WHERE id = $1", [ids.operator]);
+  await pool.query("DELETE FROM app.environment WHERE id = $1", [ids.otherWorld]);
+}
