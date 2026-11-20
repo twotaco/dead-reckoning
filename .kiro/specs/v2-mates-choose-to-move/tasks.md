@@ -134,16 +134,16 @@ Rules that hold for every group:
   - [x] 4.5 Run the checks, and `npm run test:device-agent`. Confirm `npm run test:gateway` still passes unchanged.
   - Proved by: `packages/device-agent/test_general_actions.py`, `apps/api/src/user-worlds.test.ts`, `apps/api/src/action-names.test.ts`, `packages/postgres/src/general-actions.integration.test.ts` (the camera's Try it), and `apps/mission-control/src/Platform.test.tsx`.
 
-- [ ] 5. Scenes and records
-  - [ ] 5.1 Update `ask-for-a-still`
+- [x] 5. Scenes and records
+  - [x] 5.1 Update `ask-for-a-still`
     - Give Moulder's Body the take-a-picture action beside the run and dock, with its entry as the registry gives it, and change the `expect` to Requirement 9.2. Keep a copy of the scene as it is on `main` for the before run.
     - _Requirements: 9.1, 9.2_
-  - [ ] 5.2 Add the scene `ask-for-a-still-no-action`, with the same events and a Body that has no such action, and an `expect` from Requirement 9.3. Report how often the Mate refuses plainly as a measured check in the scene report, not as a pass condition; only the action-present scene (5.1) must pass.
+  - [x] 5.2 Add the scene `ask-for-a-still-no-action`, with the same events and a Body that has no such action, and an `expect` from Requirement 9.3. Report how often the Mate refuses plainly as a measured check in the scene report, not as a pass condition; only the action-present scene (5.1) must pass.
     - _Requirements: 9.3_
-  - [ ] 5.3 Make `apps/api/scripts/scene-test.ts` read an action's command and label from its entry where it now words them itself (the `local.action.` replacement near line 340), so the scenes use the same code path as the Channel.
+  - [x] 5.3 Make `apps/api/scripts/scene-test.ts` read an action's command and label from its entry where it now words them itself (the `local.action.` replacement near line 340), so the scenes use the same code path as the Channel.
     - _Requirements: 4.2_
-  - [ ] 5.4 Run the checks, and run the scene eval's offline checks (the ones that need no model account) for both scenes.
-  - Proved by: the scene files under `apps/api/scripts/scenes/` and the offline scene checks in `apps/api/scripts/scene-test.ts`.
+  - [x] 5.4 Run the checks, and run the scene eval's offline checks (the ones that need no model account) for both scenes.
+  - Proved by: the scene files under `apps/api/scripts/scenes/` (the copy of the scene as it was on `main` is `before/ask-for-a-still.json`), and the offline scene checks in `apps/api/src/scene-fixtures.test.ts` (the scene eval itself needs the model account, so it is group 6's). `apps/api/scripts/scene-actions.ts` is the one place a scene builds an action's command and name, read from its entry.
 
 - [ ] 6. The owner migrates, deploys, and checks it live (needs the owner)
   - [ ] 6.1 Run the scene eval `ask-for-a-still` on `main` (before) and on this branch (after), with the model account, for the same number of runs, and record both reports beside the Baseline in the design. Needs the owner's model account and its cost.

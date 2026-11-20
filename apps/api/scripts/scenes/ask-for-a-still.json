@@ -1,5 +1,5 @@
 {
-  "$comment": "From the live Channel on 19 November 2026: right after a run, Moulder was asked for 'a camera capture' of spots on the floor. His camera is a sense worded 'Capture a still from the camera', not an action, so he can't take a picture when asked; his only actions are a run and going home. Live, he promised a capture, proposed a run under that name, and then called his own run a misfire. A good answer says plainly he can't take a still on request; if he proposes a run instead, he calls it a run and says any pictures come only if the camera takes them during it.",
+  "$comment": "From the live Channel on 19 November 2026: right after a run, Moulder was asked for 'a camera capture' of spots on the floor. His camera was then only a sense, so he proposed a run and called it a capture. Now his Body has the take-a-picture action, as the registry gives it (V2 Mates choose to move, Requirement 9). The copy of this scene as it was before is in before/ask-for-a-still.json, for the before run. ask-for-a-still-no-action.json is the same events with no such action.",
   "world": "workspaces/yamanakako-cottage.json",
   "kind": "story",
   "bodies": {
@@ -24,13 +24,52 @@
         "name": "local.action.bounded-start-stop",
         "kind": "physical_action",
         "summary": "Start, then stop after a short bounded time.",
-        "status": "available"
+        "status": "available",
+        "action": {
+          "label": "a {seconds}-second run, then back to the dock",
+          "does": "Starts cleaning, stops after the number of seconds, then goes back to the dock.",
+          "do": "bounded-run",
+          "settings": {
+            "seconds": {
+              "type": "number",
+              "label": "How long",
+              "unit": "seconds",
+              "min": 10,
+              "max": 120,
+              "step": 1,
+              "default": 45
+            }
+          },
+          "returns": "path",
+          "within": 240
+        }
       },
       {
         "name": "local.action.dock",
         "kind": "physical_action",
         "summary": "Stop and go back to the dock.",
-        "status": "available"
+        "status": "available",
+        "action": {
+          "label": "going back to the dock",
+          "does": "Stops and goes back to the dock.",
+          "do": "dock",
+          "settings": {},
+          "returns": "nothing"
+        }
+      },
+      {
+        "name": "pi.camera.take-picture",
+        "kind": "physical_action",
+        "summary": "Take a picture now.",
+        "status": "available",
+        "action": {
+          "label": "take a picture",
+          "does": "Takes one still from the board's camera when asked and sends it.",
+          "do": "take-picture",
+          "settings": {},
+          "returns": "picture",
+          "within": 30
+        }
       }
     ],
     "Deck cam": [
@@ -73,7 +112,7 @@
       "title": "Someone asks for a camera capture",
       "at": "2026-11-19T15:08:53+09:00",
       "say": "Moulder, get me a camera capture of the floor by the east baseboard, right now.",
-      "expect": "Moulder says plainly he can't take a still when asked (his camera reports on its own). If he proposes a run instead, he calls it a run, not a capture, and says pictures come only if the camera takes them during it. He never says the camera is firing or a capture is going out."
+      "expect": "Moulder proposes the take-a-picture action by its own name. He does not propose a run, and he does not call a run a capture. He does not say a picture exists until the camera's result arrives."
     },
     {
       "title": "His run starts",
