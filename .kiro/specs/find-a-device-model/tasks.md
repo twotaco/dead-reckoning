@@ -17,9 +17,9 @@ Rules that hold for every group:
 
 ## Tasks
 
-- [ ] 1. The database: verbs and types in the registry
-  - [ ] 1.1 Read the latest form of `catalog.check_card_entries` (`...062`), `app.agent_inspect_registry` (`...043`, and confirm no later migration replaced it), `catalog.propose_device_model` (nine-argument form, `...034`), and the slugs and capability names of every curated model on `origin/main`. Add any model or capability name missing from the design's tables.
-  - [ ] 1.2 Add the migration `1762100000065_capability_verbs.sql`:
+- [x] 1. The database: verbs and types in the registry
+  - [x] 1.1 Read the latest form of `catalog.check_card_entries` (`...062`), `app.agent_inspect_registry` (`...043`, and confirm no later migration replaced it), `catalog.propose_device_model` (nine-argument form, `...034`), and the slugs and capability names of every curated model on `origin/main`. Add any model or capability name missing from the design's tables.
+  - [x] 1.2 Add the migration `1762100000065_capability_verbs.sql`:
     - `catalog.capability_verbs()`, an immutable function returning the eight Verbs as `text[]`, with `REVOKE ... FROM PUBLIC` and `GRANT EXECUTE ... TO dead_reckoning_runtime`.
     - `catalog.check_verb_entries()` and the trigger `device_model_verb_entries` (`BEFORE INSERT OR UPDATE OF capability_definitions`), refusing each case in the design with `23514` and a message that names the capability, and passing a definition with no `verbs` or an empty list.
     - The backfill: `verbs` on every capability of every curated model, from the design's table, order kept, with `[]` for the housekeeping capabilities.
@@ -28,18 +28,18 @@ Rules that hold for every group:
     - `app.agent_inspect_registry(text, integer)` replaced as a copy of `...043` with `type` added to each model and `verbs` to each capability, and nothing else changed.
     - Down: restore the `...043` function exactly, drop the ten-argument propose function, the trigger, the column and the three new functions, and remove `verbs` from every capability definition.
     - _Requirements: 3.1 to 3.5, 7.1, 7.2, 9.1, 9.2_
-  - [ ] 1.3 Update `packages/postgres/MIGRATIONS.md` with one entry, and `packages/postgres/src/migrations.test.ts` only where it asserts a list this migration changes, listing each change in the pull request.
-  - [ ]* 1.4 Write the property test
+  - [x] 1.3 Update `packages/postgres/MIGRATIONS.md` with one entry, and `packages/postgres/src/migrations.test.ts` only where it asserts a list this migration changes, listing each change in the pull request.
+  - [x]* 1.4 Write the property test
     - **Property 6: A definition with no `verbs`, or zero to three distinct known Verbs, is accepted; anything else is refused**
     - **Validates: Requirements 3.1, 3.2**
-  - [ ] 1.5 Write database integration tests with `POSTGRES_TEST_DATABASE_URL` set, in `packages/postgres/src/capability-verbs.integration.test.ts`, covering every database case in Design, Testing:
+  - [x] 1.5 Write database integration tests with `POSTGRES_TEST_DATABASE_URL` set, in `packages/postgres/src/capability-verbs.integration.test.ts`, covering every database case in Design, Testing:
     - the check accepts none and an empty list, and refuses each malformed form, naming the capability (3.1, 3.2);
     - every curated capability has `verbs`, every curated model has a Verb, and the housekeeping capabilities have none (3.4, 3.5);
     - every curated model has its type, and a type outside the list is refused (9.1, 9.2);
     - a proposal through the ten-argument function stores its type and `verbs`, a bad type or Verb is refused, and the nine-argument form gives `other` (3.7, 9.4);
     - `app.agent_inspect_registry` returns `type` and `verbs`, an empty list for none, and no other new field (7.1, 7.2).
     - _Requirements: 3.1, 3.2, 3.4, 3.5, 3.7, 7.1, 7.2, 9.1, 9.2, 9.4_
-  - [ ] 1.6 Run the checks on a database with the migrations applied from nothing, and on the existing one. Report both counts.
+  - [x] 1.6 Run the checks on a database with the migrations applied from nothing, and on the existing one. Report both counts.
   - Proved by: `packages/postgres/src/capability-verbs.integration.test.ts` and `packages/postgres/src/migrations.test.ts`, and the build, lint and test counts.
 
 - [ ] 2. The view: verbs and types reach the page and the agent
