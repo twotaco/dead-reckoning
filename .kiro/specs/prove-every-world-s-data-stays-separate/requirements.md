@@ -71,6 +71,7 @@ The first three reach agent authority: `app.lock_agent_authority_snapshot` follo
 2. WHEN the caller selects a Foreign_World's row by its id, THE Isolation_Suite SHALL show zero rows.
 3. FOR an Agent_Client the Foreign_World SHALL include another World in its own Organization, because an Agent_Client is scoped to exactly one World.
 4. THE Isolation_Suite SHALL cover an interactive user in each of the roles administrator, operator and observer, and a membership in Organization A SHALL NOT reveal any row of Organization B.
+5. WHERE a table's policies scope people to the Organization rather than the World, THE Table_Manifest SHALL list the table and statements with the reason, and for those statements only another Organization's World SHALL be foreign to an interactive user. Agent Clients, background agents and Gateways stay scoped to their World on every table. Today these are the agent connection tables (all statements), `app.service_principal_environment` (select) and `app.environment` (insert, which creates a World). A membership covers the whole Organization, so this gives a person nothing they could not reach by acting in that World; it must change before a World can be shared with someone outside the Organization.
 
 ### Requirement 4: Writes into another World fail and change nothing
 
@@ -78,7 +79,7 @@ The first three reach agent authority: `app.lock_agent_authority_snapshot` follo
 
 #### Acceptance Criteria
 
-1. FOR each World_Table, Principal_Kind and operation, WHEN the caller inserts a row naming a Foreign_World, THE Isolation_Suite SHALL show the statement is refused and that the table's row count for that World is unchanged.
+1. FOR each World_Table, Principal_Kind and operation, WHEN the caller inserts a row naming a Foreign_World, THE Isolation_Suite SHALL show the statement is refused and that the table's row count for that World is unchanged. A refusal is a permission error (`42501`), or a reference error (`23503`) from a same-World check that runs before the policy and as the caller, so it cannot see the foreign row. Any other error SHALL fail the suite.
 2. WHEN the caller updates or deletes a Foreign_World's row, THE Isolation_Suite SHALL show zero rows affected and that the row is unchanged afterwards.
 3. WHEN a refused statement ran inside a transaction that also made a valid change, THE Isolation_Suite SHALL show that rolling back leaves no part of either change, as frozen Requirement 17.21 requires.
 4. THE Isolation_Suite SHALL check an Organization_Table and an Account_Table the same way against the other Organization.

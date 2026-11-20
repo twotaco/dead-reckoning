@@ -14,6 +14,7 @@ import {
   organizationOf,
   ownSeedWorld,
   seededWorlds,
+  type PeopleStatement,
   type PrincipalKind,
   type TableEntry,
   type WorldKey,
@@ -336,4 +337,314 @@ describePostgres("World isolation: every table is covered", () => {
       });
     },
   );
+});
+
+// ── Reads and writes across Worlds ───────────────────────────────────────────
+
+type Cell = Readonly<{ kind: PrincipalKind; world: WorldKey; operation: string }>;
+type Finding = string;
+
+const organizationSeed = (world: WorldKey): WorldKey => (organizationOf(world) === "A" ? "A1" : "B1");
+
+/**
+ * The seeded Worlds whose rows are foreign to a caller in `world`. An Agent
+ * Client is scoped to one World, so for it every other World is foreign even
+ * in an Organization-owned table.
+ */
+const PEOPLE: readonly PrincipalKind[] = ["administrator", "operator", "observer"];
+
+function foreignWorlds(
+  entry: TableEntry,
+  world: WorldKey,
+  kind: PrincipalKind,
+  statement: PeopleStatement = "select",
+): readonly WorldKey[] {
+  if (entry.perOrganization) return [organizationSeed(world === "B1" ? "A1" : "B1")];
+  const organizationScoped =
+    entry.ownership === "organization" ||
+    (PEOPLE.includes(kind) && entry.organizationScopeForPeople?.statements.includes(statement) === true);
+  if (organizationScoped && kind !== "agent_client") {
+    return WORLD_KEYS.filter((other) => organizationOf(other) !== organizationOf(world));
+  }
+  return WORLD_KEYS.filter((other) => other !== world);
+}
+
+/** The column whose fixture id says which World (or Organization) a row belongs to. */
+function ownerColumn(entry: TableEntry): string {
+  if (entry.table === "organization" || entry.table === "app_user" || entry.table === "environment") return "id";
+  if (entry.table === "agent_credential" || entry.table === "agent_connection_permission") return "connection_id";
+  if (entry.ownership === "organization") return "organization_id";
+  return "environment_id";
+}
+
+/** Maps every fixture id that names an owner to the World it was seeded for. */
+function ownerIndex(): ReadonlyMap<string, WorldKey> {
+  const index = new Map<string, WorldKey>();
+  for (const world of WORLD_KEYS) {
+    index.set(fixtureId("environment", world), world);
+    index.set(fixtureId("agent_connection", world), world);
+    for (const role of ["administrator", "operator", "observer"] as const) index.set(fixtureId(role, world), world);
+  }
+  index.set(fixtureId("organization", "A"), "A1");
+  index.set(fixtureId("organization", "B"), "B1");
+  return index;
+}
+
+/** Every operation any app policy names, read from pg_policies so a new one is probed with no edit. */
+async function policyOperations(pool: Pool): Promise<readonly string[]> {
+  const policies = await pool.query<{ text: string }>(`
+    SELECT coalesce(qual, '') || ' ' || coalesce(with_check, '') AS text
+    FROM pg_catalog.pg_policies WHERE schemaname = 'app'
+  `);
+  const operations = new Set<string>();
+  for (const { text } of policies.rows) {
+    for (const call of text.matchAll(/operation_is\(VARIADIC ARRAY\[([^\]]*)\]\)/gu)) {
+      for (const name of (call[1] ?? "").matchAll(/'([a-z_]+)'::text/gu)) operations.add(name[1]!);
+    }
+    for (const compare of text.matchAll(/current_operation\(\) = '([a-z_]+)'::text/gu)) operations.add(compare[1]!);
+  }
+  return [...operations].sort();
+}
+
+/** One owner-side fingerprint of every fixture row, to prove a cell changed nothing. */
+function fingerprintSql(client: PoolClient): string {
+  const organizations = FIXTURE_ORGANIZATION_IDS.map((id) => client.escapeLiteral(id)).join(", ");
+  const users = fixtureUserIds.map((id) => client.escapeLiteral(id)).join(", ");
+  return TABLE_MANIFEST.map((entry) => {
+    const filter =
+      entry.table === "organization"
+        ? `id IN (${organizations})`
+        : entry.table === "app_user"
+          ? `id IN (${users})`
+          : `organization_id IN (${organizations})`;
+    return `SELECT '${entry.table}' AS table_name, count(*) AS row_count,
+      md5(coalesce(string_agg(t::text, '|' ORDER BY t::text), '')) AS digest
+      FROM app.${entry.table} AS t WHERE ${filter}`;
+  }).join(" UNION ALL ");
+}
+
+async function fingerprint(client: PoolClient): Promise<Readonly<Record<string, string>>> {
+  const result = await client.query<{ table_name: string; row_count: string; digest: string }>(fingerprintSql(client));
+  return Object.fromEntries(result.rows.map((row) => [row.table_name, `${row.row_count}:${row.digest}`]));
+}
+
+/** Runs several statements in one round trip inside a savepoint. */
+async function attemptInline(
+  client: PoolClient,
+  statement: string,
+): Promise<{ ok: true; rowCount: number } | { ok: false; code: string; message: string }> {
+  try {
+    const results = await client.query(`SAVEPOINT probe; ${statement}; RELEASE SAVEPOINT probe`);
+    const list = Array.isArray(results) ? results : [results];
+    return { ok: true, rowCount: list[1]?.rowCount ?? 0 };
+  } catch (error) {
+    await client.query("ROLLBACK TO SAVEPOINT probe");
+    const { code, message } = error as { code?: string; message?: string };
+    return { ok: false, code: code ?? "unknown", message: message ?? String(error) };
+  }
+}
+
+/** Opens a runtime transaction for one cell; returns null when the context itself is refused. */
+async function openCell(pool: Pool, cell: Cell): Promise<PoolClient | null> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await establishRuntimeContext(client, contextFor(cell.kind, cell.world, cell.operation));
+    return client;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    client.release();
+    if ((error as { code?: string }).code === "42501") return null;
+    throw error;
+  }
+}
+
+async function closeCell(client: PoolClient): Promise<void> {
+  await client.query("ROLLBACK").catch(() => undefined);
+  client.release();
+}
+
+async function inParallel<T>(items: readonly T[], width: number, run: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: width }, async () => {
+      while (next < items.length) await run(items[next++]!);
+    }),
+  );
+}
+
+const describeCell = (cell: Cell) => `${cell.kind} in ${cell.world} under ${cell.operation}`;
+
+describePostgres("World isolation: reads and writes across Worlds", () => {
+  const pool = new Pool({ connectionString: databaseUrl, max: 6 });
+  const owners = ownerIndex();
+  let operations: readonly string[] = [];
+  let baseline: Readonly<Record<string, string>> = {};
+  /** Each seeded key row as JSON, read by the owner, keyed `table:world`. */
+  const seededRows = new Map<string, Record<string, unknown>>();
+  const refusedContexts: string[] = [];
+  const startedAt = Date.now();
+
+  beforeAll(async () => {
+    await createFixture(pool);
+    operations = await policyOperations(pool);
+    const client = await pool.connect();
+    try {
+      baseline = await fingerprint(client);
+      for (const entry of TABLE_MANIFEST) {
+        for (const world of seededWorlds(entry)) {
+          const row = await client.query<{ row: Record<string, unknown> }>(
+            `SELECT to_jsonb(t) AS row FROM app.${entry.table} AS t WHERE ${keyPredicate(entry, world)}`,
+          );
+          seededRows.set(`${entry.table}:${world}`, row.rows[0]!.row);
+        }
+      }
+    } finally {
+      client.release();
+    }
+  });
+
+  afterAll(async () => {
+    await removeFixture(pool);
+    await pool.end();
+    console.info(
+      `World isolation matrix: ${operations.length} operations, ${refusedContexts.length} contexts refused outright, ${((Date.now() - startedAt) / 1000).toFixed(1)} s`,
+    );
+  });
+
+  const cellsFor = (kind: PrincipalKind, world: WorldKey): readonly Cell[] =>
+    operations.map((operation) => ({ kind, world, operation }));
+
+  it("reads every operation named in a policy", () => {
+    expect(operations).toEqual(expect.arrayContaining(["tenant_admin", "character_write", "agent_connection_manage", "action_claim"]));
+  });
+
+  const matrix = PRINCIPAL_KINDS.flatMap((kind) => WORLD_KEYS.map((world) => [kind, world] as const));
+
+  it.each(matrix)("%s in %s reads no other World's rows, for every table and operation", async (kind, world) => {
+    const findings: Finding[] = [];
+    await inParallel(cellsFor(kind, world), 6, async (cell) => {
+      const client = await openCell(pool, cell);
+      if (client === null) {
+        refusedContexts.push(describeCell(cell));
+        return;
+      }
+      try {
+        for (const entry of TABLE_MANIFEST) {
+          if (entry.noRuntimeAccess !== undefined) continue;
+          const column = ownerColumn(entry);
+          const all = await attemptInline(client, `SELECT ${column} AS owner FROM app.${entry.table}`);
+          if (all.ok) {
+            const rows = await client.query<{ owner: string }>(`SELECT ${column} AS owner FROM app.${entry.table}`);
+            const foreign = new Set(foreignWorlds(entry, cell.world, cell.kind));
+            for (const { owner } of rows.rows) {
+              const ownerWorld = owners.get(owner);
+              if (ownerWorld === undefined || foreign.has(ownerWorld)) {
+                findings.push(`${describeCell(cell)}: SELECT on app.${entry.table} returned a row of ${ownerWorld ?? `unknown owner ${owner}`}`);
+              }
+            }
+          }
+          for (const other of foreignWorlds(entry, cell.world, cell.kind)) {
+            if (!seededWorlds(entry).includes(other)) continue;
+            const byId = await attemptInline(client, `SELECT 1 FROM app.${entry.table} WHERE ${keyPredicate(entry, other)}`);
+            if (byId.ok && byId.rowCount > 0) {
+              findings.push(`${describeCell(cell)}: SELECT app.${entry.table} by id of World ${other} returned a row`);
+            }
+          }
+        }
+      } finally {
+        await closeCell(client);
+      }
+    });
+    expect(findings).toEqual([]);
+  });
+
+  it.each(matrix)("%s in %s cannot insert, update or delete another World's rows", async (kind, world) => {
+    const findings: Finding[] = [];
+    await inParallel(cellsFor(kind, world), 6, async (cell) => {
+      const client = await openCell(pool, cell);
+      if (client === null) return;
+      try {
+        for (const entry of TABLE_MANIFEST) {
+          const foreignTo = (statement: PeopleStatement) => foreignWorlds(entry, cell.world, cell.kind, statement);
+          for (const other of WORLD_KEYS.filter((key) => key !== cell.world)) {
+            if (!seededWorlds(entry).includes(other)) continue;
+            const where = keyPredicate(entry, other);
+            const row = { ...seededRows.get(`${entry.table}:${other}`)! };
+            if (Object.keys(entry.key).join() === "id" && typeof row.id === "string") {
+              row.id = fixtureId(`inserted-${entry.table}`, other);
+            }
+            if (foreignTo("insert").includes(other)) {
+              const insert = await attemptInline(
+                client,
+                `INSERT INTO app.${entry.table} OVERRIDING SYSTEM VALUE
+                 SELECT * FROM jsonb_populate_record(NULL::app.${entry.table}, ${client.escapeLiteral(JSON.stringify(row))}::jsonb)`,
+              );
+              // 42501: refused by a policy or grant. 23503: refused by a same-World reference check,
+              // which runs before the policy and as the caller, so it cannot see the foreign target.
+              if (insert.ok || !["42501", "23503"].includes(insert.code)) {
+                findings.push(
+                  `${describeCell(cell)}: INSERT into app.${entry.table} naming World ${other} ${insert.ok ? "succeeded" : `failed with ${insert.code} (${insert.message}), not a refusal`}`,
+                );
+              }
+            }
+            const set =
+              entry.writer?.statement === "update"
+                ? fillTemplate(entry.writer.set, other)
+                : `${Object.keys(entry.key)[0]} = ${Object.keys(entry.key)[0]}`;
+            if (foreignTo("update").includes(other)) {
+              const update = await attemptInline(client, `UPDATE app.${entry.table} SET ${set} WHERE ${where}`);
+              if (update.ok && update.rowCount > 0) {
+                findings.push(`${describeCell(cell)}: UPDATE app.${entry.table} of World ${other} changed ${update.rowCount} row(s)`);
+              }
+            }
+            if (foreignTo("delete").includes(other)) {
+              const remove = await attemptInline(client, `DELETE FROM app.${entry.table} WHERE ${where}`);
+              if (remove.ok && remove.rowCount > 0) {
+                findings.push(`${describeCell(cell)}: DELETE from app.${entry.table} of World ${other} removed ${remove.rowCount} row(s)`);
+              }
+            }
+          }
+        }
+        // Owner-side re-read inside the same transaction, before it is rolled back.
+        await client.query("RESET ROLE");
+        const after = await fingerprint(client);
+        for (const [table, value] of Object.entries(baseline)) {
+          if (after[table] !== value) findings.push(`${describeCell(cell)}: app.${table} changed (owner re-read)`);
+        }
+      } finally {
+        await closeCell(client);
+      }
+    });
+    expect(findings).toEqual([]);
+  });
+
+  it("rolls back a valid write when a refused foreign write follows it in the same transaction", async () => {
+    const valid = fixtureId("rollback-valid-provider", "A1");
+    const refused = fixtureId("rollback-refused-provider", "A2");
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await establishRuntimeContext(client, contextFor("administrator", "A1", "tenant_admin"));
+      await client.query(
+        `INSERT INTO app.provider (id, organization_id, environment_id, kind, display_alias)
+         VALUES ($1, $2, $3, 'installed_device', 'Rollback valid')`,
+        [valid, fixtureId("organization", "A"), fixtureId("environment", "A1")],
+      );
+      await expect(
+        client.query(
+          `INSERT INTO app.provider (id, organization_id, environment_id, kind, display_alias)
+           VALUES ($1, $2, $3, 'installed_device', 'Rollback refused')`,
+          [refused, fixtureId("organization", "A"), fixtureId("environment", "A2")],
+        ),
+      ).rejects.toMatchObject({ code: "42501" });
+      const commit = await client.query("COMMIT");
+      expect(commit.command).toBe("ROLLBACK");
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+      client.release();
+    }
+    const left = await pool.query("SELECT id FROM app.provider WHERE id = ANY($1::uuid[])", [[valid, refused]]);
+    expect(left.rows).toEqual([]);
+  });
 });

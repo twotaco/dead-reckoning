@@ -18,14 +18,14 @@ One new test file and one manifest file in `packages/postgres/src/`, and one mig
     - _Requirements: 2.2_
   - [x] 1.5 Tests: guard fails on a table missing from the manifest and on a manifest name with no table (test the diff function with fake lists, not the database); class check; positive control for all tables. Run the checks. Name the tests that prove it.
 
-- [ ] 2. Reads and writes across Worlds
-  - [ ] 2.1 Build the principal matrix: administrator, operator, observer, background agent, World Gateway, home Gateway with a device id, Agent Client, each in A1, A2 and B1, with operations read from `pg_policies`.
+- [x] 2. Reads and writes across Worlds
+  - [x] 2.1 Build the principal matrix: administrator, operator, observer, background agent, World Gateway, home Gateway with a device id, Agent Client, each in A1, A2 and B1, with operations read from `pg_policies`.
     - _Requirements: 3.1, 3.3, 3.4, 7.1_
-  - [ ] 2.2 Probes for select-all and select-by-id, insert, update and delete against a Foreign_World, each in a savepoint, with an owner-side re-read to prove nothing changed.
+  - [x] 2.2 Probes for select-all and select-by-id, insert, update and delete against a Foreign_World, each in a savepoint, with an owner-side re-read to prove nothing changed.
     - _Requirements: 3.1, 3.2, 4.1, 4.2, 4.4_
-  - [ ] 2.3 Rollback probe: a valid insert and a refused foreign insert in one transaction, rolled back, both gone.
+  - [x] 2.3 Rollback probe: a valid insert and a refused foreign insert in one transaction, rolled back, both gone.
     - _Requirements: 4.3_
-  - [ ] 2.4 Tests: the matrix over all 44 tables for reads; the same for writes; the rollback probe. Run the checks, report the suite's run time, and name the tests that prove it.
+  - [x] 2.4 Tests: the matrix over all 44 tables for reads; the same for writes; the rollback probe. Run the checks, report the suite's run time, and name the tests that prove it.
 
 - [ ] 3. Close the cross-World references
   - [ ] 3.1 Write `packages/postgres/migrations/1762100000064_world_scoped_references.sql` as in design item 9: the target unique keys, the Scoped_References that replace the listed keys with the same delete behavior, the two same-World triggers, and a `-- Down` section. Add its line to `packages/postgres/MIGRATIONS.md`.
