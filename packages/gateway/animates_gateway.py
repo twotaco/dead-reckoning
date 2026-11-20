@@ -39,7 +39,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.2.3"
+VERSION = "0.2.4"
 DEVICE_LOOP_SECONDS = 300
 # How often the gateway looks for a changed login between passes, so rerunning
 # `login` (say, after a camera moves to a new address) reconnects it in seconds.
@@ -591,7 +591,7 @@ class RtspOnvifDriver:
     def reach_reason(self, result: str) -> str | None:
         """Why a failed check failed when the cause was not the feature: the login, or reaching the camera."""
         text = result.lower()
-        if "refused the login" in text or "401" in text or "unauthorized" in text:
+        if "refused the login" in text or re.search(r"\bhttp(?: error)? 401\b", text):
             return "login"
         if any(phrase in text for phrase in ("timed out", "connection refused", "no route", "unreachable", "name or service", "connection reset")):
             return "unreachable"
@@ -817,7 +817,7 @@ MSG_ASLEEP = "did not reach the lock, which may be asleep"
 
 
 #: What a TuyaError says about a failed check: the login was refused, or Tuya or the device could not be reached.
-TUYA_REACH_REASONS = {"login": "login", "network": "unreachable", "refused": "unreachable", "ended": "unreachable", "offline": "unreachable"}
+TUYA_REACH_REASONS = {"login": "login", "network": "unreachable", "ended": "unreachable", "offline": "unreachable"}
 
 
 class TuyaError(Exception):

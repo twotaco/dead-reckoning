@@ -1687,6 +1687,12 @@ class TestReachReasons(TuyaCase):
         self.cloud.error = (28841002, "No permissions. Your subscription to IoT Core has expired.")
         self.assertEqual({c.get("reason") for c in self.posted(self.driver())}, {"unreachable"})
 
+    def test_a_refusal_about_permissions_or_parameters_gives_no_reason(self):
+        self.cloud.error = (2008, "command or value not support")
+        checks = self.posted(self.driver())
+        self.assertTrue(all("reason" not in c for c in checks))
+        self.assertTrue(any(not c["ok"] for c in checks))
+
     def test_a_missing_code_and_a_pass_give_no_reason(self):
         del self.cloud.status["va_humidity"]
         checks = self.posted(self.driver())
@@ -1698,6 +1704,8 @@ class TestReachReasons(TuyaCase):
         self.assertEqual(camera.reach_reason("The camera refused the login."), "login")
         self.assertEqual(camera.reach_reason("Still timed out after 15 seconds."), "unreachable")
         self.assertIsNone(camera.reach_reason("ffmpeg produced no output."))
+        self.assertEqual(camera.reach_reason("HTTP Error 401: Unauthorized"), "login")
+        self.assertIsNone(camera.reach_reason("Still saved to /tmp/cam-4012401.jpg, then ffmpeg failed."))
 
 
 if __name__ == "__main__":
