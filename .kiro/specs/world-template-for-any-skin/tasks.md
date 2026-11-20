@@ -47,7 +47,7 @@ This plan restyles and reorganises the World_Page into a template that reads onl
   - [x] 4.2 Test: the portrait block's states, and avatars with and without a Portrait.
     - _Requirements: 8.2, 9.1, 9.3_
 
-- [ ] 5. Owner checks (needs the owner)
-  - [ ] 5.1 Set up Workload Identity Federation: in `animates-world-1119`, create a workload identity pool with an AWS provider for the AWS account, and grant the API task role's principal `roles/aiplatform.user`. Save the credential configuration (no secret) for the API, and add `PORTRAIT_GCP_PROJECT`, `PORTRAIT_IMAGE_MODEL` and `GOOGLE_APPLICATION_CREDENTIALS` to the API task definition in `infra/aws/deploy.sh`.
-  - [ ] 5.2 Review the screenshots listed in Design, Testing Strategy.
-  - [ ] 5.3 Deploy with `infra/aws/cloud-deploy.sh`, apply the migration to production, make a Portrait for one Dead Reckoning Mate, and check the public World shows it.
+- [x] 5. Owner checks (needs the owner)
+  - [x] 5.1 Set up Workload Identity Federation: in `animates-world-1119`, create the workload identity pool `animates-aws` with the AWS provider `aws-ecs`, and let the API task role impersonate the `mate-portraits` service account, which holds `roles/aiplatform.user`. No key or credential file: `infra/aws/deploy.sh` gives the API task `PORTRAIT_GCP_PROJECT`, `PORTRAIT_GCP_AUDIENCE` and `PORTRAIT_GCP_SERVICE_ACCOUNT` (PR #87).
+  - [x] 5.2 Review the screenshots listed in Design, Testing Strategy.
+  - [x] 5.3 Deploy with `infra/aws/cloud-deploy.sh`, apply the migration to production, make a Portrait for one Dead Reckoning Mate, and check the public World shows it.

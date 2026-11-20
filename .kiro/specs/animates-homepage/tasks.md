@@ -37,6 +37,6 @@ This plan builds the new homepage to the approved board, adds the Kiroween switc
     - `src/Home.test.tsx` as Design, Testing Strategy lists, and update the old homepage assertions in `Platform.test.tsx`.
     - _Requirements: 1.2, 2.1, 2.3, 3.1, 3.2, 3.3, 3.4, 3.5, 4.1, 4.2_
 
-- [ ] 4. Owner checks (needs the owner)
-  - [ ] 4.1 Review the screenshots at 1280 and 390 pixels in both modes, and try the switch on a phone.
-  - [ ] 4.2 Deploy with `infra/aws/cloud-deploy.sh`, then check animates.world in a private window (Kiroween first) and again after switching it off (daytime remembered).
+- [x] 4. Owner checks (needs the owner)
+  - [x] 4.1 Review the screenshots at 1280 and 390 pixels in both modes, and try the switch on a phone.
+  - [x] 4.2 Deploy with `infra/aws/cloud-deploy.sh`, then check animates.world in a private window (Kiroween first) and again after switching it off (daytime remembered).

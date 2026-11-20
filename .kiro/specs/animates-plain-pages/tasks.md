@@ -26,6 +26,6 @@ This plan puts Sign-in, My worlds and the registry in the Platform_Look, using t
   - [x] 2.2 Test: the API test in Design, Testing Strategy.
     - _Requirements: 6.1, 6.2_
 
-- [ ] 3. Owner checks (needs the owner)
-  - [ ] 3.1 Review the screenshots listed in Design, Testing Strategy.
-  - [ ] 3.2 Deploy with `infra/aws/cloud-deploy.sh` and check the three pages on animates.world in daytime and Kiroween.
+- [x] 3. Owner checks (needs the owner)
+  - [x] 3.1 Review the screenshots listed in Design, Testing Strategy.
+  - [x] 3.2 Deploy with `infra/aws/cloud-deploy.sh` and check the three pages on animates.world in daytime and Kiroween.
