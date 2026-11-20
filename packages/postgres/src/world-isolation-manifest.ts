@@ -229,7 +229,8 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
     seed: `INSERT INTO app.installed_device (provider_id, organization_id, environment_id, device_model_id, gateway_id) VALUES
       ({{id:board_device}}, {{org}}, {{env}}, {{model}}, NULL),
       ({{id:gateway_device}}, {{org}}, {{env}}, {{model}}, {{id:gateway}})`,
-    key: { provider_id: "{{id:board_device}}" },
+    // The Gateway-reached device, so the gateway_id key can be probed.
+    key: { provider_id: "{{id:gateway_device}}" },
     reader: read("administrator"),
     writer: update("administrator", "tenant_admin", `trigger_settings = '{"changed": true}'`),
   },
@@ -250,6 +251,7 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
     key: { provider_id: "{{id:board_device}}", device_model_id: "{{model}}" },
     reader: read("administrator"),
     writer: remove("administrator", "tenant_admin"),
+    ownershipNote: "No UPDATE privilege: rows are added and removed, never changed.",
   },
   {
     table: "provider_capability",
@@ -281,6 +283,7 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
     key: { id: "{{id:controller_pairing}}" },
     reader: read("administrator"),
     writer: remove("administrator", "tenant_admin"),
+    ownershipNote: "No UPDATE privilege: rows are added and removed, never changed.",
   },
   {
     table: "gateway_pairing",
@@ -333,6 +336,7 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
     key: { id: "{{id:embodiment}}" },
     reader: read("administrator"),
     writer: remove("administrator", "tenant_admin"),
+    ownershipNote: "No UPDATE privilege: rows are added and removed, never changed.",
   },
   {
     table: "permission",
@@ -438,10 +442,11 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
     ownership: "world",
     seed: `INSERT INTO app.action_record (id, organization_id, environment_id, investigation_id, mate_id, provider_id, capability_id,
         purpose, parameters, stopping_condition, intended_result, requested_by, movement_loop_id,
-        result_observation_id, look_again_observation_id)
+        result_observation_id, look_again_observation_id, continues_action_id)
       VALUES ({{id:action}}, {{org}}, {{env}}, {{id:investigation}}, {{id:mate}}, {{id:board_device}}, {{id:board_capability}},
         'Look around {{W}}', '{}', '{}', '{}', 'mate', {{id:movement_loop}},
-        {{id:observation}}, {{id:observation}})`,
+        {{id:observation}}, {{id:observation}}, {{id:action}})`,
+    // Every reference is set, so each key can be probed; the action continues itself.
     key: { id: "{{id:action}}" },
     reader: read("administrator"),
     writer: update("background_agent", "investigation_advance", "purpose = 'changed'"),
@@ -484,8 +489,8 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
     table: "character_turn",
     class: "world",
     ownership: "world",
-    seed: `INSERT INTO app.character_turn (id, organization_id, environment_id, input_kind, record)
-      VALUES ({{id:character_turn}}, {{org}}, {{env}}, 'manual', '{}')`,
+    seed: `INSERT INTO app.character_turn (id, organization_id, environment_id, input_kind, observation_id, record)
+      VALUES ({{id:character_turn}}, {{org}}, {{env}}, 'genuine_physical', {{id:observation}}, '{}')`,
     key: { id: "{{id:character_turn}}" },
     reader: read("administrator"),
     writer: null,
@@ -618,8 +623,10 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
     class: "world",
     ownership: "world",
     seed: `INSERT INTO app.review_request (id, organization_id, environment_id, connection_id, originating_operation, affected_targets,
-        current_values, proposed_values, revision, digest)
-      VALUES ({{id:review_request}}, {{org}}, {{env}}, {{id:agent_connection}}, 'draft_device_setup', '[]', '{}', '{}', 1, repeat('b', 64))`,
+        current_values, proposed_values, revision, digest, supersedes_id)
+      VALUES ({{id:review_request}}, {{org}}, {{env}}, {{id:agent_connection}}, 'draft_device_setup', '[]', '{}', '{}', 1, repeat('b', 64),
+        {{id:review_request}})`,
+    // Supersedes itself, so the supersedes_id key can be probed.
     key: { id: "{{id:review_request}}" },
     reader: read("administrator"),
     writer: update(
@@ -629,6 +636,43 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
     ),
   },
 ];
+
+/**
+ * Foreign keys from a World or Organization table that do not include
+ * organization_id (and environment_id between World tables), keyed
+ * `table.column`, with why each is safe and the trigger, function or policy
+ * that keeps it so. Any other unscoped key fails the suite.
+ */
+export const UNSCOPED_REFERENCES: Readonly<Record<string, Readonly<{ reason: string; coveredBy: string }>>> = {
+  "action_record.movement_loop_id": {
+    reason: "Keeps ON DELETE SET NULL, which PostgreSQL 14 cannot express on a key with organization_id.",
+    coveredBy: "action_record_movement_loop_is_own",
+  },
+  "movement_loop.investigation_id": {
+    reason: "Keeps ON DELETE SET NULL, which PostgreSQL 14 cannot express on a key with organization_id.",
+    coveredBy: "movement_loop_investigation_is_own",
+  },
+  "mate_thought.channel_message_id": {
+    reason: "A Thought may point only at a line its own Mate posted in its own World (migration 052).",
+    coveredBy: "mate_thought_insert_line_is_own",
+  },
+  "agent_connection.owner_user_id": {
+    reason: "An account belongs to no one Organization; the authority snapshot requires the owner's membership in the connection's Organization.",
+    coveredBy: "lock_agent_authority_snapshot",
+  },
+  "channel_message.sender_user_id": {
+    reason: "An account belongs to no one Organization; a member's line must name the signed-in caller.",
+    coveredBy: "channel_message_insert",
+  },
+  "review_request.decided_by_user_id": {
+    reason: "An account belongs to no one Organization; only an administrator of the request's World decides it.",
+    coveredBy: "review_request_update_administrator",
+  },
+  "membership.user_id": {
+    reason: "An account belongs to no one Organization; a membership is what ties it to one.",
+    coveredBy: "membership_insert",
+  },
+};
 
 export type TemplateValues = Readonly<{ world: WorldKey }>;
 
