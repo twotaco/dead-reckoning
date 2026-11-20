@@ -53,19 +53,19 @@ Rules that hold for every group:
     - _Requirements: 3.7, 7.1, 7.3, 7.4, 9.4_
   - Proved by: `apps/api/src/user-worlds.test.ts`, `apps/api/src/animates-world.test.ts`, `apps/api/src/mcp/read-tools.integration.test.ts` and a new projector test, and the build, lint and test counts.
 
-- [ ] 3. Finding, and the page
-  - [ ] 3.1 Add `apps/mission-control/src/registry-find.ts` as in Design, Finding in the browser: `VERBS`, `DEVICE_TYPES`, `Finder`, `NO_FINDER`, `findModels`, `modelVerbs`, `modelTypes`, `verbsPresent`, `isFiltered`.
+- [x] 3. Finding, and the page
+  - [x] 3.1 Add `apps/mission-control/src/registry-find.ts` as in Design, Finding in the browser: `VERBS`, `DEVICE_TYPES`, `Finder`, `NO_FINDER`, `findModels`, `modelVerbs`, `modelTypes`, `verbsPresent`, `isFiltered`.
     - _Requirements: 1.2, 1.3, 1.5, 2.2, 2.3, 2.4, 2.5, 2.6, 5.1, 5.2_
-  - [ ] 3.2 Write the property tests in `apps/mission-control/src/registry-find.property.test.ts`
+  - [x] 3.2 Write the property tests in `apps/mission-control/src/registry-find.property.test.ts`
     - **Property 1: filter soundness. Property 2: an empty finder returns every model. Property 3: order. Property 4: search is case and order blind. Property 5: the type list.**
     - **Validates: Requirements 1.2, 1.3, 2.2 to 2.6, 5.1, 5.2**
-  - [ ] 3.3 Rebuild `Registry` in `Platform.tsx`: the search box, the Verb chips, the type and connection selects and the proven checkbox, the count line and Clear, the card as a `<details>` with the short summary and the opened body, the kicker with the type label only, the category under the name when it differs, the small "Proposed by a maker" label, the proven badge, and the empty result with Add a device model. In `plain-pages.css`, change `.pp-model-grid` from `columns` to the row grid in Design, and add `.pp-find`, `.pp-verbs` and the summary layout, in both modes, with contrast of at least 4.5:1 and no sideways scrolling at 390 pixels.
+  - [x] 3.3 Rebuild `Registry` in `Platform.tsx`: the search box, the Verb chips, the type and connection selects and the proven checkbox, the count line and Clear, the card as a `<details>` with the short summary and the opened body, the kicker with the type label only, the category under the name when it differs, the small "Proposed by a maker" label, the proven badge, and the empty result with Add a device model. In `plain-pages.css`, change `.pp-model-grid` from `columns` to the row grid in Design, and add `.pp-find`, `.pp-verbs` and the summary layout, in both modes, with contrast of at least 4.5:1 and no sideways scrolling at 390 pixels.
     - _Requirements: 1.1, 1.4, 2.1 to 2.7, 4.1 to 4.7, 5.1, 6.1, 6.2, 6.4, 6.5, 8.2, 8.3_
-  - [ ] 3.4 In `MakerPages.tsx`, add the optional `startName` prop to `ProposeModel`: when it changes and the model field is empty, set the model field to it. Do not remount the form. Make the empty result's button set it and scroll the form's title into view.
+  - [x] 3.4 In `MakerPages.tsx`, add the optional `startName` prop to `ProposeModel`: when it changes and the model field is empty, set the model field to it. Do not remount the form. Make the empty result's button set it and scroll the form's title into view.
     - _Requirements: 6.3_
-  - [ ] 3.5 In `ProposeModel`, add the required Type select and relabel the category field, add `verbs` to `CapabilityDraft` and `capabilityBody` and `type` to the body, add the "What it does" checkboxes for each capability, and refuse to submit a capability with more than three or a model with none at all.
+  - [x] 3.5 In `ProposeModel`, add the required Type select and relabel the category field, add `verbs` to `CapabilityDraft` and `capabilityBody` and `type` to the body, add the "What it does" checkboxes for each capability, and refuse to submit a capability with more than three or a model with none at all.
     - _Requirements: 3.6, 3.7, 9.3, 9.4_
-  - [ ] 3.6 Write the rendering tests in Design, Testing in `apps/mission-control/src/find-a-device-model.test.tsx`. Add no change to `Platform.test.tsx`.
+  - [x] 3.6 Write the rendering tests in Design, Testing in `apps/mission-control/src/find-a-device-model.test.tsx`. Add no change to `Platform.test.tsx`.
     - _Requirements: 1.1, 2.1 to 2.7, 3.6, 4.1 to 4.7, 5.1, 6.1 to 6.5, 9.3_
   - Proved by: `apps/mission-control/src/registry-find.property.test.ts` and `apps/mission-control/src/find-a-device-model.test.tsx`, with `apps/mission-control/src/Platform.test.tsx` passing unchanged, and the build, lint and test counts.
 

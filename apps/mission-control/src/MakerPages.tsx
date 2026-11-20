@@ -7,6 +7,7 @@ import {
 } from "./Platform.js";
 import { useBackdrop, usePortrait, type WorldTheme } from "./skin.js";
 import { useKiroween } from "./kiroween.js";
+import { DEVICE_TYPES, startingModel, VERBS } from "./registry-find.js";
 import { EpisodeReview } from "./Episodes.js";
 import { AgentAccess } from "./AgentAccess.js";
 import { AgentProposals } from "./AgentProposals.js";
@@ -1862,8 +1863,10 @@ type CapabilityDraft = {
   event?: boolean;
   /** For an action reached through a gateway: the one command code and fixed value it sends, and whether it starts Off. */
   commandCode?: string; commandValue?: string; sensitive?: boolean;
+  /** What it does, up to three of the registry's verbs; none for a battery or status reading. */
+  verbs?: readonly string[];
 };
-const EMPTY_CAPABILITY: CapabilityDraft = { name: "", kind: "read", summary: "" };
+const EMPTY_CAPABILITY: CapabilityDraft = { name: "", kind: "read", summary: "", verbs: [] };
 
 /** A command's fixed value as the registry holds it: true or false, a number, or short text. */
 function commandValue(text: string): boolean | number | string {
@@ -1877,6 +1880,7 @@ export function capabilityBody(capability: CapabilityDraft) {
   const code = capability.commandCode?.trim() ?? "";
   return {
     name, kind, summary,
+    ...((capability.verbs ?? []).length > 0 ? { verbs: capability.verbs } : {}),
     ...(kind === "physical_action" && code !== "" ? { command: { code, value: commandValue(capability.commandValue ?? "") } } : {}),
     ...(kind === "physical_action" && capability.sensitive === true ? { sensitive: true } : {}),
     ...(kind === "read" && capability.event === true ? { reports: "event" } : {}),
@@ -1884,18 +1888,20 @@ export function capabilityBody(capability: CapabilityDraft) {
 }
 
 /** Lets a signed-in maker add a Device Model to the shared registry. */
-export function ProposeModel({ session, navigate, onProposed, protocols = [] }: Readonly<{
+export function ProposeModel({ session, navigate, onProposed, protocols = [], startName }: Readonly<{
   session: SessionState;
   navigate: Navigate;
   onProposed: () => void;
   /** What a gateway can speak, from the registry, for a model reached through one. */
   protocols?: readonly ConnectionProtocol[];
+  /** What the registry search had typed when "Add a device model" was chosen; it names the model only while that field is empty. */
+  startName?: string | undefined;
 }>) {
   // A part a board found but the registry doesn't know arrives as ?found=<what the board saw>.
   const [draft, setDraft] = useState(() => {
     const found = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("found");
     return {
-      manufacturer: "", model: found?.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)$/iu, "").slice(0, 80) ?? "", category: "",
+      manufacturer: "", type: "", model: found?.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)$/iu, "").slice(0, 80) ?? "", category: "",
       connectionType: found ? "direct" : "local_bridge", connectionDetail: found ? "Wired to a board." : "",
       notes: found ? `Found by a board as: ${found}`.slice(0, 500) : "",
     };
@@ -1904,6 +1910,11 @@ export function ProposeModel({ session, navigate, onProposed, protocols = [] }: 
   const [gateway, setGateway] = useState<GatewayDraft>(EMPTY_GATEWAY_DRAFT);
   const [error, setError] = useState<string>();
   const [sending, setSending] = useState(false);
+
+  // shortcut: pressing it again with the same words after emptying the field does nothing; fix if makers ask.
+  useEffect(() => {
+    if (startName !== undefined && startName !== "") setDraft((current) => ({ ...current, model: startingModel(current.model, startName) }));
+  }, [startName]);
 
   if (session.kind !== "signed_in") {
     return (
@@ -1922,13 +1933,21 @@ export function ProposeModel({ session, navigate, onProposed, protocols = [] }: 
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (capabilities.some((capability) => (capability.verbs ?? []).length > 3)) {
+      setError("Choose at most three things for each capability.");
+      return;
+    }
+    if (capabilities.every((capability) => (capability.verbs ?? []).length === 0)) {
+      setError("Say what the device does: choose at least one thing for one capability.");
+      return;
+    }
     setSending(true);
     setError(undefined);
     try {
       // "Through a gateway at home" is a way to connect of its own, kept apart from the three kinds the registry already knows.
       const body = draft.connectionType === "gateway"
         ? { ...draft, connectionType: "local_bridge", capabilities: capabilities.map(capabilityBody), gateway: gatewayBody(gateway, protocols) }
-        : { ...draft, capabilities: capabilities.map(({ name, kind, summary }) => ({ name, kind, summary })) };
+        : { ...draft, capabilities: capabilities.map(({ name, kind, summary, verbs }) => ({ name, kind, summary, ...((verbs ?? []).length > 0 ? { verbs } : {}) })) };
       await apiRequest("/api/registry/proposals", { method: "POST", body });
       onProposed();
     } catch (failure) {
@@ -1957,7 +1976,12 @@ export function ProposeModel({ session, navigate, onProposed, protocols = [] }: 
             <label htmlFor="proposal-model">Model</label>
             <input id="proposal-model" required maxLength={80} value={draft.model}
               onChange={(event) => setDraft({ ...draft, model: event.target.value })} />
-            <label htmlFor="proposal-category">Category</label>
+            <label htmlFor="proposal-type">Type</label>
+            <select id="proposal-type" required value={draft.type} onChange={(event) => setDraft({ ...draft, type: event.target.value })}>
+              <option value="">Choose a type</option>
+              {DEVICE_TYPES.map((type) => <option key={type.slug} value={type.slug}>{type.label}</option>)}
+            </select>
+            <label htmlFor="proposal-category">Exact kind (optional detail)</label>
             <input id="proposal-category" maxLength={40} value={draft.category} placeholder="Camera"
               onChange={(event) => setDraft({ ...draft, category: event.target.value })} />
           </div>
@@ -1996,6 +2020,17 @@ export function ProposeModel({ session, navigate, onProposed, protocols = [] }: 
                 <label htmlFor={`cap-summary-${index}`}>What it does</label>
                 <input id={`cap-summary-${index}`} required maxLength={160} value={capability.summary} placeholder="Capture a still frame."
                   onChange={(event) => setCapability(index, { summary: event.target.value })} />
+                <fieldset className="pp-verb-choice">
+                  <legend>What it does (leave empty for battery or status)</legend>
+                  {VERBS.map((verb) => (
+                    <label className="choice" key={verb.slug}>
+                      <input type="checkbox" checked={(capability.verbs ?? []).includes(verb.slug)}
+                        onChange={() => setCapability(index, { verbs: (capability.verbs ?? []).includes(verb.slug)
+                          ? (capability.verbs ?? []).filter((held) => held !== verb.slug) : [...(capability.verbs ?? []), verb.slug] })} />
+                      <span>{verb.label}</span>
+                    </label>
+                  ))}
+                </fieldset>
                 {draft.connectionType === "gateway" && capability.kind === "read" && (
                   <label className="choice">
                     <input type="checkbox" checked={capability.event === true}

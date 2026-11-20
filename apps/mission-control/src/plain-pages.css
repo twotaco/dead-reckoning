@@ -120,19 +120,35 @@ body:has(.plain-page) { background: var(--pl-bg); }
 .pp-world-grid .wt-add-card { min-height: 16rem; }
 
 /* The registry: model cards in a grid, then the form to propose one. */
-/* Columns that fill evenly, so a long card doesn't leave holes beside it. */
-.pp-model-grid { columns: 20rem; column-gap: var(--s5); }
-.plain-page .pp-model {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s3);
-  margin: 0 0 var(--s5);
-  padding: var(--s5);
-  break-inside: avoid;
-}
+/* Rows, not flowing columns: opening a card makes only its own row taller, so no other card changes column. */
+.pp-model-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); gap: var(--s5); align-items: start; margin-bottom: var(--s6); }
+.plain-page .pp-model { margin: 0; padding: var(--s5); }
+.plain-page .pp-model summary { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s2); cursor: pointer; list-style: none; }
+.plain-page .pp-model summary::-webkit-details-marker { display: none; }
+.plain-page .pp-model summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 0.25rem; border-radius: var(--r); }
+.plain-page .pp-model-top { display: flex; align-items: center; justify-content: space-between; align-self: stretch; gap: var(--s3); }
+.plain-page .pp-model .card-kicker { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.plain-page .pp-by-maker { padding: 0 var(--s2); border: 1px solid var(--rule); border-radius: 999px; font-size: 0.75rem; }
+.plain-page .pp-category { color: var(--text-soft); font-size: 0.9375rem; }
+.plain-page .pp-verbs { display: flex; flex-wrap: wrap; gap: var(--s2); margin: 0; padding: 0; list-style: none; }
+.plain-page .pp-verbs li, .plain-page .pp-chip { padding: 0.1875rem var(--s3); border: 1px solid var(--rule); border-radius: 999px; color: var(--text); font-size: 0.8125rem; }
+.plain-page .pp-proven { padding: 0.1875rem var(--s3); border-radius: 999px; color: var(--positive); background: color-mix(in srgb, var(--positive) 12%, transparent); font-size: 0.8125rem; font-weight: 600; }
+.plain-page .pp-model-body { display: flex; flex-direction: column; gap: var(--s3); padding-top: var(--s3); }
+.plain-page .pp-model-body > p:not(.proof) { color: var(--text-soft); font-size: 0.9375rem; margin: 0; }
+.plain-page .pp-find { display: flex; flex-direction: column; gap: var(--s3); margin-bottom: var(--s5); }
+.plain-page .pp-find input[type="search"] { width: 100%; }
+.plain-page .pp-find-verbs, .plain-page .pp-find-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); }
+.plain-page .pp-find-row label { display: flex; align-items: center; gap: var(--s2); }
+.plain-page .pp-find-label { color: var(--text-soft); font-size: 0.875rem; }
+.plain-page .pp-chip { background: none; cursor: pointer; }
+.plain-page .pp-chip[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+.plain-page .pp-count { margin: 0; color: var(--text-soft); font-size: 0.875rem; }
+.plain-page .pp-empty { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s4); padding: var(--s5); margin-bottom: var(--s6); }
+.plain-page .pp-empty p { flex: 1 1 18rem; margin: 0; }
+.plain-page .pp-verb-choice { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); border: 0; padding: 0; margin: var(--s2) 0 0; }
+.plain-page .pp-verb-choice legend { padding: 0; font-weight: 600; }
 .plain-page .pp-model h3 { font-size: 1.375rem; }
 .plain-page .pp-model .card-kicker { color: var(--muted); font-size: 0.875rem; letter-spacing: 0; text-transform: none; }
-.plain-page .pp-model > p:not(.proof) { color: var(--text-soft); font-size: 0.9375rem; }
 .plain-page .connection-ways { margin: 0; padding-left: 1.25rem; color: var(--text-soft); font-size: 0.9375rem; }
 .plain-page .pp-model code { color: var(--muted); font-size: 0.75rem; }
 .plain-page .proof {
