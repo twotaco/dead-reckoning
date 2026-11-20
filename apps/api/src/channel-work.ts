@@ -28,6 +28,7 @@ import {
   type ChannelLine,
   type ChannelModel,
   type MateThought,
+  SILENT_SPEAKER_MARK,
   type MateTurn,
   type OwnReading,
   type ThoughtInput,
@@ -59,6 +60,17 @@ import { movementPolicyFor } from "./movement-capability.js";
 import { LOOK_AGAIN, askPointer, asksToStop, groundLabels, movementFor } from "./movement-loop-view.js";
 import { citedObservations, deliver, deliverMessage, readingsTheLinesCover, receiversOf, untoldReadings } from "./perceptions.js";
 import type { WorkHandler } from "./worker.js";
+
+/**
+ * The worker's log line for a chosen speaker whose turn came back with no line (a model can end its turn empty after a
+ * Thought that wanted to speak): who, what it perceived, its Thought's urge and reason, how the model ended, and the start
+ * of its answer. The scene eval counts these lines by SILENT_SPEAKER_MARK.
+ */
+export function silentSpeaker(name: string, turn: MateTurn, perceived: string, thought?: Readonly<{ urge: number; reason: string }>): string {
+  const why = thought === undefined ? "" : ` Its Thought: urge ${thought.urge}, "${thought.reason}".`;
+  const ended = turn.silence === undefined ? "" : ` The model ended with ${turn.silence.stopReason ?? "no stop reason"}; it answered ${JSON.stringify(turn.silence.answer)}.`;
+  return `${name} ${SILENT_SPEAKER_MARK} about ${perceived}.${why}${ended}`;
+}
 
 /** The latest lines everyone sees word for word, after the World's running summary. */
 const RECENT_LINES = 12;
@@ -416,6 +428,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         return;
       }
       if (turn.say === null) {
+        log(silentSpeaker(mate.name, turn, `${perception.id}: ${perception.summary}`, thought));
         await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
         return;
       }
@@ -580,6 +593,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         ...(job.payload.addressedBy ? { addressedBy: text(job.payload.addressedBy) } : {}),
       })), speaking);
       if (turn.say === null) {
+        log(silentSpeaker(mate.name, turn, text(job.payload.request) || `woken by ${wake}`));
         // Nothing to add: this exchange is winding down.
         await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
         return;

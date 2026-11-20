@@ -5,7 +5,7 @@
  * the details a Mate's line states that nothing it was given contained (Requirement 4.5). Pure functions over plain records, so
  * they are tested without Bedrock; scene-test.ts feeds them a Run.
  */
-import { freshness } from "@dead-reckoning/application";
+import { freshness, SILENT_SPEAKER_MARK } from "@dead-reckoning/application";
 
 export type MeasuredLine = Readonly<{
   id: string;
@@ -36,6 +36,8 @@ export type SceneMeasures = Readonly<{
   /** Member questions a Mate that perceived something the member was not told could answer, and how many such a Mate answered. */
   answerable: number;
   answered: number;
+  /** Chosen speakers that said nothing: the worker log says so for each turn that came back with no line. */
+  chosenSaidNothing: number;
 }>;
 
 /** Every measure of a Run. */
@@ -44,6 +46,8 @@ export function measureScene(input: Readonly<{
   readings: readonly MeasuredReading[];
   thoughts: readonly MeasuredThought[];
   mates: readonly MeasuredMate[];
+  /** The worker's log lines. */
+  log?: readonly string[];
 }>): SceneMeasures {
   const said = input.lines.filter((line) => line.senderKind === "mate");
   const cited = new Set(said.flatMap((line) => line.observationIds));
@@ -59,6 +63,7 @@ export function measureScene(input: Readonly<{
       .reduce((sum, speaker) => sum + speaker.repeatedPhrases.length, 0),
     answerable,
     answered,
+    chosenSaidNothing: (input.log ?? []).filter((line) => line.includes(SILENT_SPEAKER_MARK)).length,
   };
 }
 

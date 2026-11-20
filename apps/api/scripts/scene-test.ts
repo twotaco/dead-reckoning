@@ -579,7 +579,7 @@ function check(played: Played): Checks {
     budgetRefusals: played.budgetRefused, ignoredLooks, ungrounded, bodilessLeaks,
     rescues: played.rescues.length, strayCitations: played.strayCitations.length,
     measures: measureScene({
-      lines: played.messages, readings: played.readings, thoughts: played.thoughts,
+      lines: played.messages, readings: played.readings, thoughts: played.thoughts, log: played.log,
       mates: played.mates.map((mate) => ({ id: mate.id, name: mate.name, providerId: mate.body?.providerId ?? null })),
     }),
     freshness: freshness(said.map((line) => ({ speaker: line.senderLabel, text: line.body }))) };
@@ -687,6 +687,7 @@ function report(name: string, played: Played, checks: Checks, verdict: Verdict |
     `| Readings spoken about | ${share(checks.measures.readingsSpokenAbout, checks.measures.readings)} |`,
     `| Thoughts kept, and how many led to a line | ${checks.measures.thoughts}, ${checks.measures.thoughtsSpoke} (${checks.measures.mateLines} Mate lines) |`,
     `| Repeated phrases | ${checks.measures.repeatedPhrases} |`,
+    `| Chosen speakers that said nothing | ${checks.measures.chosenSaidNothing} |`,
     `| Member questions answered by a Mate that perceived the answer | ${share(checks.measures.answered, checks.measures.answerable)} |`,
     ...checks.freshness.map((speaker) => `| Freshness: ${speaker.speaker} | ${(speaker.score * 100).toFixed(0)}% (${speaker.fresh} of ${speaker.lines} lines) |`),
     `| Times no input gave | ${checks.unseenTimes.length} |`,
@@ -819,7 +820,7 @@ for (const file of sceneFiles) {
     + `Thoughts ${sum((m) => m.thoughts)} (${sum((m) => m.thoughtsSpoke)} led to a line), repeated phrases ${sum((m) => m.repeatedPhrases)}, `
     + `questions answered ${share(sum((m) => m.answered), sum((m) => m.answerable))}; over-long steps ${total((checks) => checks.tooLong.length)}, `
     + `quiet steps that spoke ${total((checks) => checks.notQuiet.length)}, repeats ${total((checks) => checks.repeats.length)}, `
-    + `freshness ${fresh || "–"}, unseen times ${total((checks) => checks.unseenTimes.length)}, ungrounded details ${total((checks) => checks.ungrounded.length)}, untold readings stated ${total((checks) => checks.bodilessLeaks.length)}, proposals ${total((checks) => checks.proposals)}, `
+    + `freshness ${fresh || "–"}, unseen times ${total((checks) => checks.unseenTimes.length)}, chosen speakers that said nothing ${total((checks) => checks.measures.chosenSaidNothing)}, ungrounded details ${total((checks) => checks.ungrounded.length)}, untold readings stated ${total((checks) => checks.bodilessLeaks.length)}, proposals ${total((checks) => checks.proposals)}, `
     + `asked again ${total((checks) => checks.askedAgain)}, groundless moves ${total((checks) => checks.groundlessMoves)}, `
     + `budget refusals ${total((checks) => checks.budgetRefusals)}, ignored looks ${total((checks) => checks.ignoredLooks.length)}, rescues ${total((checks) => checks.rescues)}, `
     + `stray citations ${total((checks) => checks.strayCitations)}, invented ${judged.reduce((sum, verdict) => sum + verdict.overall.invented.length, 0)}; `

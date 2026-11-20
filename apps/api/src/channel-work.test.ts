@@ -15,6 +15,9 @@ import type {
 import { describe, expect, it, vi } from "vitest";
 
 import { cardText, channelWorkHandlers, crewMember, deviceOutput } from "./channel-work.js";
+import { SILENT_SPEAKER_MARK } from "@dead-reckoning/application";
+
+import { measureScene } from "../scripts/scene-measures.js";
 import { citedObservations } from "./perceptions.js";
 
 const ENV = "f6f357b8-490c-437a-83ea-f0fb88a421de";
@@ -223,11 +226,12 @@ function harness(options: Readonly<{
     })),
   } satisfies ChannelModel;
   const stills = { read: vi.fn(async () => new Uint8Array([0xff, 0xd8])) };
-  const handlers = channelWorkHandlers({ runner, model, stills, ...(options.now === undefined ? {} : { now: options.now }) });
+  const logged: string[] = [];
+  const handlers = channelWorkHandlers({ runner, model, stills, log: (line) => logged.push(line), ...(options.now === undefined ? {} : { now: options.now }) });
   const run = (kind: ClaimedWork["kind"], payload: Record<string, unknown>, attempts = 1) => handlers[kind]!({
     id: "job", organizationId: "org", environmentId: ENV, kind, payload, attempts, agentPrincipalId: "agent",
   }, as);
-  return { run, thoughts, posted, queued, proposed, model, stills, summaries, continuities, turnInputs, usage, addedFacts, retiredFacts };
+  return { run, logged, thoughts, posted, queued, proposed, model, stills, summaries, continuities, turnInputs, usage, addedFacts, retiredFacts };
 }
 
 describe("the Channel's work", () => {
@@ -499,6 +503,25 @@ describe("the Channel's work", () => {
     await run("mate_turn", { mateId: "deep-focus", wake: "mention" });
     expect(queued).toEqual([expect.objectContaining({ kind: "wrap_up", dedupeKey: "wrap_up" })]);
     expect(model.next).not.toHaveBeenCalled();
+  });
+
+  it("logs a chosen speaker that said nothing, with its Thought and how the model ended, and the scene eval counts it", async () => {
+    const owner = { id: "l2", kind: "told" as const, source: "Owner", summary: "What did I miss?", at: "2026-11-07T01:01:00.000Z", from: "member" as const };
+    const { run, model, logged, posted } = harness();
+    model.think.mockImplementation(async (input) => ({ urge: input.mate.name === "Deep Focus" ? 0.85 : 0, importance: 3, reason: "only my camera saw the delivery", text: "A van.", cites: [] }));
+    model.speak.mockResolvedValueOnce({ say: null, addressMateIds: [], showImage: false, picture: null, propose: null,
+      silence: { stopReason: "MAX_TOKENS", answer: '{"say":""}' } });
+    await run("perceive", { perception: owner, receiverMateIds: ["moulder", "deep-focus", "scullery"], momentId: "moment-1", mateLines: 0 });
+    expect(posted).toEqual([]);
+    expect(logged).toEqual([`Deep Focus ${SILENT_SPEAKER_MARK} about l2: What did I miss?. Its Thought: urge 0.85, "only my camera saw the delivery". The model ended with MAX_TOKENS; it answered ${JSON.stringify('{"say":""}')}.`]);
+    expect(measureScene({ lines: [], readings: [], thoughts: [], mates: [], log: [...logged, "Heartbeat: nobody"] }).chosenSaidNothing).toBe(1);
+  });
+
+  it("logs a silent turn that no Thought led to (a Director's choice) too", async () => {
+    const { run, model, logged } = harness();
+    model.speak.mockResolvedValueOnce({ say: null, addressMateIds: [], showImage: false, picture: null, propose: null });
+    await run("mate_turn", { mateId: "deep-focus", wake: "mention" });
+    expect(logged).toEqual([`Deep Focus ${SILENT_SPEAKER_MARK} about woken by mention.`]);
   });
 
   it("gives every turn the World's situation and the Mate's own inner life", async () => {
