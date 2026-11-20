@@ -86,7 +86,7 @@ Classify outcomes from post-action evidence is a separate story. It judges what 
 #### Acceptance Criteria
 
 1. WHEN a board or Gateway reports that an action finished, THE Dead_Reckoning_System SHALL post an Outcome_Line in the Channel that names the action by its Action_Label, says how it went in the device's own words, and is tied to the action and to the line that asked for it.
-2. THE Outcome_Line SHALL be shown in the Channel for everyone, and SHALL be perceived only by the Mate that proposed the action. Other Mates SHALL learn of it only from what that Mate says. WHERE the device reports its own finish or its result as a reading that wakes the Mate (as a Roomba's "back on the dock" reading does), THAT reading SHALL be the Mate's perception, and THE Outcome_Line SHALL be shown but not delivered to the Mate, so that one finished action wakes it once.
+2. THE Outcome_Line SHALL be shown in the Channel for everyone, and SHALL be perceived only by the Mate that proposed the action. Other Mates SHALL learn of it only from what that Mate says. WHERE the device reports its own finish or its result as a reading that wakes the Mate (as a Roomba's "back on the dock" reading does), THAT reading SHALL be the Mate's perception, and THE Outcome_Line SHALL be shown but not delivered to the Mate, so that one finished action wakes it once (see criterion 10 for when it is delivered).
 3. WHEN an action returns a picture, a reading, or a path, THE acting device SHALL report it as a Result_Observation, and THE Dead_Reckoning_System SHALL link that Observation to the action it answers.
 4. WHEN an Observation carries `fact.answersAction` and `app.record_action_result` links it to that action, THE Dead_Reckoning_System SHALL wake the Mate that proposed the action with that Observation, with its own picture where it has one, whatever the owner's trigger settings say for that capability. WHEN it is not linked, THE Dead_Reckoning_System SHALL treat it as an ordinary reading under the normal trigger rules.
 5. WHEN a Result_Observation carries a picture, THE Channel SHALL show the picture with the action's line, and SHALL label it for the Mates as the device's picture and not as a description of what it holds, as for any picture a Mate senses.
@@ -94,6 +94,7 @@ Classify outcomes from post-action evidence is a separate story. It judges what 
 7. IF an action fails or is not sent, THEN THE Outcome_Line SHALL say so with the device's reason, and SHALL not claim the action happened.
 8. THE Dead_Reckoning_System SHALL treat the finished action and its Result_Observation as the result and SHALL not decide what the result means.
 9. WHEN an Observation's `fact.answersAction` is not the id of one of that device's actions in that World, THE Dead_Reckoning_System SHALL treat it as an ordinary reading and link nothing.
+10. WHEN the device's own report of an action's finish or result would not wake the proposing Mate (for example the owner has turned that trigger off, or no such report came), THE Dead_Reckoning_System SHALL deliver the Outcome_Line to that Mate as its perception, so that a finished action wakes the Mate once and never zero times.
 
 ### Requirement 6: Whatever a Device Can Do When Asked Is an Action
 

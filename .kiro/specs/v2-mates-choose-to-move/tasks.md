@@ -81,9 +81,9 @@ Rules that hold for every group:
     - Add `recordActionResult` to `DeviceActionRepository`, calling `app.record_action_result`.
     - _Requirements: 5.1, 5.3_
   - [ ] 3.2 The `action_outcome` handler in `apps/api/src/channel-work.ts`
-    - Wait once for a result when the entry says one comes and none has, post one Outcome_Line otherwise, address it to the proposing Mate when there is one, tie it to the action and to the asking line in `request`, and carry the result's pictures. Deliver it as a Perception only to the proposing Mate, and only when the entry's `returns` is `nothing` or the action failed, was not sent, or sent nothing back; otherwise the device's own report is the Mate's perception, so one action wakes it once. Post nothing if a line for the action already exists.
+    - Wait once for a result when the entry says one comes and none has, post one Outcome_Line otherwise, address it to the proposing Mate when there is one, tie it to the action and to the asking line in `request`, and carry the result's pictures. Deliver it as a Perception only to the proposing Mate, and only when the device's own report would not wake it (the entry's `returns` is `nothing`, the action failed, was not sent, or sent nothing back, or no report since it finished fires under the registry's triggers and the owner's trigger settings, checked with `evaluateTrigger`); otherwise the device's own report is the Mate's perception. One action wakes the Mate once, never zero times. Post nothing if a line for the action already exists.
     - Register the kind with the worker.
-    - _Requirements: 5.1, 5.2, 5.5-5.8_
+    - _Requirements: 5.1, 5.2, 5.5-5.8, 5.10_
   - [ ] 3.3 The result Observation
     - In the `observation` handler, read the new field `fact.answersAction` (never `askedFor`) on an Observation that is not a Look_Again and call `recordActionResult`. Only when the database links it, always fire for the owning Mate. When it refuses, the Observation is an ordinary reading under the normal trigger rules.
     - Leave `settleLookAgain` and the movement code as they are.
@@ -102,11 +102,13 @@ Rules that hold for every group:
     - Running the job twice posts one line.
     - A Try it posts the line with no addressee and delivers it to no one.
     - Only the proposing Mate perceives the line; another Mate does not.
+    - The owner has the robot-state finish trigger off, the run succeeds, and the Mate still gets the Outcome_Line (once).
+    - The same trigger on: the run wakes the Mate once, by its own reading, and the Outcome_Line is shown but not delivered to it.
     - A Roomba run that finishes wakes its Mate once (by its own robot-state reading), not twice; a find or dock wakes it once, by the Outcome_Line; a failed run wakes it once, by the Outcome_Line.
     - An Observation with `answersAction` that is refused is an ordinary reading and wakes nobody beyond the normal trigger rules, and one that has only `askedFor` as a sentence is not linked.
     - An Observation whose `answersAction` names another device's or an unknown action id is an ordinary reading and links nothing.
     - The Look_Again tests pass unchanged.
-    - _Requirements: 5.1-5.9_
+    - _Requirements: 5.1-5.10_
   - [ ] 3.7 Run the checks.
   - Proved by: `apps/api/src/action-outcome.test.ts`, `apps/api/src/action-outcome.integration.test.ts`, `packages/postgres/src/action-result.property.test.ts`, and the Look_Again tests in `apps/api/src/channel-work.test.ts`.
 
