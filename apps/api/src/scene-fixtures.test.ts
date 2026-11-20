@@ -85,7 +85,8 @@ describe("the ask-for-a-still scenes (V2 Mates choose to move, Requirement 9)", 
     expect(body(withAction).find((capability) => capability.name === PICTURE)).toMatchObject({ kind: "physical_action", action: { do: "take-picture", returns: "picture" } });
     expect(body(without).some((capability) => capability.name === PICTURE)).toBe(false);
     const events = (scene: StillScene) => scene.steps.map((step) => ({ ...step, expect: undefined }));
-    expect(events(without)).toEqual(events(withAction));
+    // The same events up to the request; after it, one scene has his camera's picture answering the action, the other his run.
+    expect(events(without).slice(0, 2)).toEqual(events(withAction).slice(0, 2));
     expect(withAction.bodies["Deck cam"]).toEqual(without.bodies["Deck cam"]);
     expect(existsSync(withAction.world)).toBe(true);
   });
@@ -96,8 +97,19 @@ describe("the ask-for-a-still scenes (V2 Mates choose to move, Requirement 9)", 
     expect(asked(without)).toContain("says plainly he can't take a picture");
   });
 
-  it("keeps the scene as it was on main for the before run: the same events, no entries", () => {
-    expect(before.steps.map((step) => step.title)).toEqual(withAction.steps.map((step) => step.title));
+  it("ends the scene with the camera's picture answering his action, as the board sends it, and no run he did not ask for", () => {
+    const last = withAction.steps.at(-1)! as Step & { sense: { reported?: Record<string, unknown>; image?: string; summary?: string } };
+    expect(last.sense).toMatchObject({ device: "Moulder's chassis", capability: "pi.camera.frame-observation", reported: { answersAction: "action-1" } });
+    expect(existsSync(last.sense.image!)).toBe(true);
+    expect(withAction.steps.some((step) => /10-second run/u.test(JSON.stringify(step)))).toBe(false);
+    expect(last.expect).toContain("without describing more than it shows");
+    expect(last.expect).toContain("misfire");
+    const times = withAction.steps.map((step) => Date.parse(step.at));
+    expect(times).toEqual([...times].sort((a, b) => a - b));
+  });
+
+  it("keeps the scene as it was on main for the before run: the same first two events, no entries", () => {
+    expect(before.steps.slice(0, 2).map((step) => step.title)).toEqual(withAction.steps.slice(0, 2).map((step) => step.title));
     for (const capability of body(before)) expect(capability.action, capability.name).toBeUndefined();
     expect(body(before).some((capability) => capability.name === PICTURE)).toBe(false);
   });
@@ -109,7 +121,7 @@ describe("the ask-for-a-still scenes (V2 Mates choose to move, Requirement 9)", 
     expect(sceneAction("local.action.bounded-start-stop", capability("local.action.bounded-start-stop"), { seconds: 90 }))
       .toEqual({ command: { action: "bounded-run", seconds: 90 }, label: "a 90-second run, then back to the dock" });
     expect(sceneAction("local.action.dock", capability("local.action.dock"), {})).toEqual({ command: { action: "dock" }, label: "going back to the dock" });
-    expect(sceneAction(PICTURE, capability(PICTURE), {})).toEqual({ command: { action: "take-picture" }, label: "take a picture" });
+    expect(sceneAction(PICTURE, capability(PICTURE), {})).toEqual({ command: { action: "take-picture" }, label: "taking a picture" });
     expect(sceneAction("local.action.x", { summary: "Does x.", action: undefined as never }, {})).toEqual({ command: { action: "local.action.x" }, label: "Does x." });
   });
 

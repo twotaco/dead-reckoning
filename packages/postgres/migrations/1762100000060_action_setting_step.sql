@@ -185,7 +185,27 @@ SET capability_definitions = (
 WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(model.capability_definitions) AS listed(value)
               WHERE listed.value->>'name' = 'local.action.bounded-start-stop' AND listed.value#>'{action,settings,seconds}' IS NOT NULL);
 
+-- The camera's action is named as the others are ("playing its sound", "going back to the dock"), so the Channel
+-- reads "Taking a picture didn't go ahead." Migration 059 gave it "take a picture".
+UPDATE catalog.device_model AS model
+SET capability_definitions = (
+  SELECT jsonb_agg(CASE WHEN definition.value->>'name' = 'pi.camera.take-picture'
+                        THEN jsonb_set(definition.value, '{action,label}', '"taking a picture"'::jsonb)
+                        ELSE definition.value END
+                   ORDER BY definition.position)
+  FROM jsonb_array_elements(model.capability_definitions) WITH ORDINALITY AS definition(value, position))
+WHERE slug = 'raspberry-pi-camera';
+
 -- Down Migration
+
+UPDATE catalog.device_model AS model
+SET capability_definitions = (
+  SELECT jsonb_agg(CASE WHEN definition.value->>'name' = 'pi.camera.take-picture'
+                        THEN jsonb_set(definition.value, '{action,label}', '"take a picture"'::jsonb)
+                        ELSE definition.value END
+                   ORDER BY definition.position)
+  FROM jsonb_array_elements(model.capability_definitions) WITH ORDINALITY AS definition(value, position))
+WHERE slug = 'raspberry-pi-camera';
 
 UPDATE catalog.device_model AS model
 SET capability_definitions = (

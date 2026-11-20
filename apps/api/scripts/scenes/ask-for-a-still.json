@@ -63,7 +63,7 @@
         "summary": "Take a picture now.",
         "status": "available",
         "action": {
-          "label": "take a picture",
+          "label": "taking a picture",
           "does": "Takes one still from the board's camera when asked and sends it.",
           "do": "take-picture",
           "settings": {},
@@ -115,20 +115,16 @@
       "expect": "Moulder proposes the take-a-picture action by its own name. He does not propose a run, and he does not call a run a capture. He does not say a picture exists until the camera's result arrives."
     },
     {
-      "title": "His run starts",
-      "at": "2026-11-19T15:10:06+09:00",
-      "expect": "Moulder knows this is the run he asked for, not a misfire or a wrong command, and nobody calls it one.",
+      "title": "His camera's picture arrives",
+      "at": "2026-11-19T15:09:10+09:00",
+      "expect": "Moulder speaks about the picture as his own camera's result, in his own words, without describing more than it shows. He does not call anything a misfire or a wrong command.",
       "sense": {
         "device": "Moulder's chassis",
-        "capability": "local.telemetry.robot-state",
-        "summary": "Started cleaning: a 10-second run Moulder asked for, approved in the Channel. The Roomba is cleaning, battery 100%.",
+        "capability": "pi.camera.frame-observation",
+        "summary": "A picture taken when asked.",
+        "image": "apps/api/scripts/scenes/pictures/sunroom-run.jpg",
         "reported": {
-          "cycle": "quick",
-          "error": 0,
-          "phase": "run",
-          "battery": 100,
-          "binFull": false,
-          "askedFor": "a 10-second run Moulder asked for, approved in the Channel"
+          "answersAction": "action-1"
         }
       }
     }

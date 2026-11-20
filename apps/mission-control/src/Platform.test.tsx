@@ -139,7 +139,7 @@ const RUN_ENTRY = {
   within: 240,
 };
 const DOCK_ENTRY = { label: "going back to the dock", do: "dock", settings: {}, returns: "nothing" as const };
-const PICTURE_ENTRY = { label: "take a picture", does: "Takes one still and sends it.", do: "take-picture", settings: {}, returns: "picture" as const, within: 30 };
+const PICTURE_ENTRY = { label: "taking a picture", does: "Takes one still and sends it.", do: "take-picture", settings: {}, returns: "picture" as const, within: 30 };
 
 describe("Platform", () => {
   it("opens on the Animates home with Dead Reckoning as the featured world", () => {
@@ -421,12 +421,12 @@ describe("Platform", () => {
       expect(plain).not.toContain("<input type=\"number\"");
       expect(plain).not.toContain("<select");
     }
-    expect(panel([picture])).toContain("Try it: take a picture");
+    expect(panel([picture])).toContain("Try it: taking a picture");
     // Several actions: one choice each, named by its label, and only the chosen one's fields.
     const several = panel([run, dock, picture]);
     expect(several).toContain("a 45-second run, then back to the dock");
     expect(several).toContain("going back to the dock");
-    expect(several).toContain("take a picture");
+    expect(several).toContain("taking a picture");
     // A choice setting is a list of its choices.
     const choosy = panel([capability("x.action.sweep", "Sweep.", { label: "sweep {mode}", do: "sweep", returns: "nothing",
       settings: { mode: { type: "choice", label: "Mode", choices: ["fast", "slow"], default: "slow" } } })]);
@@ -491,7 +491,7 @@ describe("Platform", () => {
 
     // A picture the device sent back for it shows under the asking line.
     const answered = renderToStaticMarkup(<Channel entries={[{ ...proposing, proposal: {
-      ...proposing.proposal!, what: "take a picture", state: "done", outcome: "successful", summary: "Took a picture and sent it.",
+      ...proposing.proposal!, what: "taking a picture", state: "done", outcome: "successful", summary: "Took a picture and sent it.",
       pictureUrl: "/api/world/stills/7a000000-0000-4000-8000-0000000000bb.jpg" } }]} />);
     expect(answered).toContain('<img src="/api/world/stills/7a000000-0000-4000-8000-0000000000bb.jpg" alt="What Moulder saw"');
   });

@@ -433,14 +433,14 @@ describe("the Channel's work", () => {
   });
 
   it("lists each of a Mate's actions with its label, settings, what it returns and its time, and no action its Body lacks", () => {
-    const picture = { label: "take a picture", does: "Takes one still and sends it.", do: "take-picture", settings: {}, returns: "picture" as const, within: 30 };
+    const picture = { label: "taking a picture", does: "Takes one still and sends it.", do: "take-picture", settings: {}, returns: "picture" as const, within: 30 };
     const body = { ...roomba, capabilities: [...roomba.capabilities,
       { name: "pi.camera.take-picture", kind: "physical_action", summary: "Take a picture now.", status: "available" as const, action: picture },
       { name: "local.action.find", kind: "physical_action", summary: "Play a sound so it can be found.", status: "unverified" as const }] };
     const member = crewMember({ ...crew[0]!, body });
     expect(member.actions).toEqual([
       expect.objectContaining({ id: "local.action.bounded-start-stop", label: "a 45-second run, then back to the dock", settings: RUN_ENTRY.settings, returns: "path", within: 240 }),
-      { what: "Takes one still and sends it.", working: true, id: "pi.camera.take-picture", label: "take a picture", settings: {}, returns: "picture", within: 30 },
+      { what: "Takes one still and sends it.", working: true, id: "pi.camera.take-picture", label: "taking a picture", settings: {}, returns: "picture", within: 30 },
       // No entry: the registry's summary, and nothing added in code.
       { what: "Play a sound so it can be found.", working: false, id: "local.action.find" },
     ]);
@@ -1534,7 +1534,7 @@ describe("deviceOutput", () => {
 
 describe("how an action went", () => {
   const FINISHED = "2026-11-07T03:10:00.000Z";
-  const PICTURE_ENTRY = { label: "take a picture", does: "Takes one still and sends it.", do: "take-picture", settings: {}, returns: "picture" as const, within: 30 };
+  const PICTURE_ENTRY = { label: "taking a picture", does: "Takes one still and sends it.", do: "take-picture", settings: {}, returns: "picture" as const, within: 30 };
   const FIND_ENTRY = { label: "playing its sound", do: "find", settings: {}, returns: "nothing" as const };
   const outcome = (over: Record<string, unknown> = {}, action: Record<string, unknown> = {}) => ({
     action: { id: "a1", providerId: "p-roomba", capability: "local.action.find", requestedBy: "mate", approvalStatus: "approved", commandStatus: "sent",
@@ -1590,24 +1590,24 @@ describe("how an action went", () => {
 
   it("posts a picture's line with the picture, and leaves waking the Mate to its own picture", async () => {
     const { run, posted, queued } = world(outcome({ entry: PICTURE_ENTRY, resultObservationId: "obs-pic" },
-      { capability: "pi.camera.take-picture", label: "take a picture", resultMediaIds: ["media-9"], response: { summary: "Took a picture and sent it." } }));
+      { capability: "pi.camera.take-picture", label: "taking a picture", resultMediaIds: ["media-9"], response: { summary: "Took a picture and sent it." } }));
     await run("action_outcome", job);
-    expect(posted).toEqual([expect.objectContaining({ observationIds: ["obs-pic"], mediaIds: ["media-9"], body: "Take a picture: Took a picture and sent it." })]);
+    expect(posted).toEqual([expect.objectContaining({ observationIds: ["obs-pic"], mediaIds: ["media-9"], body: "Taking a picture: Took a picture and sent it." })]);
     expect(delivered(queued)).toEqual([]);
   });
 
   it("waits once for a picture that has not come, then says plainly that nothing came, once", async () => {
-    const early = world(outcome({ entry: PICTURE_ENTRY }, { capability: "pi.camera.take-picture", label: "take a picture" }), { now: () => Date.parse(FINISHED) + 5_000 });
+    const early = world(outcome({ entry: PICTURE_ENTRY }, { capability: "pi.camera.take-picture", label: "taking a picture" }), { now: () => Date.parse(FINISHED) + 5_000 });
     await early.run("action_outcome", job);
     expect(early.posted).toEqual([]);
     expect(early.queued).toEqual([expect.objectContaining({ kind: "action_outcome", payload: { actionId: "a1", waited: true },
       dedupeKey: "outcome:a1:wait", runAfter: new Date(Date.parse(FINISHED) + 60_000) })]);
-    const late = world(outcome({ entry: PICTURE_ENTRY }, { capability: "pi.camera.take-picture", label: "take a picture" }), { now: () => Date.parse(FINISHED) + 61_000 });
+    const late = world(outcome({ entry: PICTURE_ENTRY }, { capability: "pi.camera.take-picture", label: "taking a picture" }), { now: () => Date.parse(FINISHED) + 61_000 });
     await late.run("action_outcome", { ...job, waited: true });
     expect(late.posted).toEqual([expect.objectContaining({ body: expect.stringContaining("nothing came back"), observationIds: [], mediaIds: [] })]);
     expect(delivered(late.queued)).toEqual([["moulder"]]);
     // Even asked at once, past its time, it does not wait again.
-    const asked = world(outcome({ entry: PICTURE_ENTRY }, { capability: "pi.camera.take-picture", label: "take a picture" }), { now: () => Date.parse(FINISHED) + 61_000 });
+    const asked = world(outcome({ entry: PICTURE_ENTRY }, { capability: "pi.camera.take-picture", label: "taking a picture" }), { now: () => Date.parse(FINISHED) + 61_000 });
     await asked.run("action_outcome", job);
     expect(asked.posted).toHaveLength(1);
   });

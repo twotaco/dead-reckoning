@@ -275,7 +275,7 @@ describe("naming an action", () => {
   });
 
   it("shows a proposal and a device card by the action's label, whichever action it is", () => {
-    expect(proposalView(action("take a picture")).what).toBe("take a picture");
-    expect(deviceActionView(action("take a picture")).summary).toBe("The board is doing take a picture.");
+    expect(proposalView(action("taking a picture")).what).toBe("taking a picture");
+    expect(deviceActionView(action("taking a picture")).summary).toBe("The board is doing taking a picture.");
   });
 });

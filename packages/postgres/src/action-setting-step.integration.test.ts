@@ -37,6 +37,23 @@ describeDatabase("PostgreSQL: a step on a number setting", () => {
     await expect(pool.query("SELECT app.bounded_command($1, '{\"seconds\": 47.5}')", [RUN])).rejects.toMatchObject({ code: "22023" });
   });
 
+  it("names the camera's action as the others are named, and the Down Migration restores the earlier name", async () => {
+    const label = async (client: { query: Pool["query"] }) =>
+      ((await client.query("SELECT capability_definitions FROM catalog.device_model WHERE slug = 'raspberry-pi-camera'")).rows[0].capability_definitions as
+        { name: string; action?: { label: string } }[]).find((item) => item.name === "pi.camera.take-picture")?.action?.label;
+    expect(await label(pool)).toBe("taking a picture");
+    const down = readFileSync(MIGRATION, "utf8");
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(down.slice(down.indexOf("-- Down Migration")));
+      expect(await label(client)).toBe("take a picture");
+      await client.query("ROLLBACK");
+    } finally {
+      client.release();
+    }
+  });
+
   it("refuses a step that is not above zero, and a min, max or default that is off the step, in the registry", async () => {
     const definition = (settings: unknown) => JSON.stringify([{
       name: "test.action.step", kind: "physical_action", summary: "A test.",

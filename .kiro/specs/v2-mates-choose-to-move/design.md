@@ -57,7 +57,7 @@ A physical action's definition gains an optional `action` object. Everything els
   "kind": "physical_action",
   "summary": "Take a picture now.",
   "action": {
-    "label": "take a picture",
+    "label": "taking a picture",
     "does": "Takes one still from the board's camera when asked and sends it.",
     "do": "take-picture",
     "settings": {},
