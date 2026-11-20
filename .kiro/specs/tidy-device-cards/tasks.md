@@ -71,21 +71,22 @@ Rules that hold for every group:
     - The projection and route tests are in `apps/api/src/tidy-device-cards.test.ts`, and the Channel tests in `packages/postgres/src/tidy-device-cards.integration.test.ts`. `animates-world.test.ts` is unchanged.
   - Proved by: `apps/api/src/animates-world.test.ts`, `apps/api/src/tidy-device-cards.integration.test.ts`, `packages/postgres/src/tidy-device-cards.integration.test.ts`, and the property test in `apps/api/src/tidy-device-cards.property.test.ts`.
 
-- [ ] 4. The card
-  - [ ] 4.1 In `apps/mission-control/src/Platform.tsx`, add `connected`, and `card`, `hidden`, `latestValue` on a capability, and `reason` on a check, to the types.
-  - [ ] 4.2 Add the pure function `cardRows(capabilities)` and draw it in `DeviceCard` in `apps/mission-control/src/MakerPages.tsx`: plain rows, Group_Rows, the More_List, and the folded "Hidden senses" line with "Show". Each shown plain and grouped sense has a "Hide" control for a read capability that calls the new route. A Control gets none.
-  - [ ] 4.3 In `apps/mission-control/src/Gateways.tsx`, add `needsLogin(device)` and use it in `GatewayReach` for the login command and the "Enter its login again" fold, and in `DeviceCard` for `TuyaSteps`. A Gateway device is never offered `FoundPanel`.
-  - [ ]* 4.4 Write the property test
+- [x] 4. The card
+  - [x] 4.1 In `apps/mission-control/src/Platform.tsx`, add `connected`, and `card`, `hidden`, `latestValue` on a capability, and `reason` on a check, to the types.
+  - [x] 4.2 Add the pure function `cardRows(capabilities)` and draw it in `DeviceCard` in `apps/mission-control/src/MakerPages.tsx`: plain rows, Group_Rows, the More_List, and the folded "Hidden senses" line with "Show". Each shown plain and grouped sense has a "Hide" control for a read capability that calls the new route. A Control gets none.
+  - [x] 4.3 In `apps/mission-control/src/Gateways.tsx`, add `needsLogin(device)` and use it in `GatewayReach` for the login command and the "Enter its login again" fold, and in `DeviceCard` for `TuyaSteps`. A Gateway device is never offered `FoundPanel`.
+  - [x]* 4.4 Write the property test
     - **Property 4: In `cardRows`, every shown sense appears exactly once, and no hidden sense appears**
     - **Validates: Requirements 4.3, 4.5, 5.2, 5.8**
-  - [ ] 4.5 Write the component tests:
+  - [x] 4.5 Write the component tests:
     - A connected Gateway device shows each capability's own status.
     - No login help with a passing or `unreachable` round; the help with no round and with a `login` round. The existing test "says which gateway reaches it and asks for its login with one command" in `Gateways.test.tsx` passes unchanged (its device has no round).
     - The lock shows Unlocks as "by password, member 1", Alarms, the battery and the remote unlock, and the doorbell, duress and unlock request under More. A group with no event says "Nothing reported yet". A camera-shaped entry groups too.
     - Hiding the doorbell moves it to Hidden senses; "Show" brings it back.
     - A Gateway device shows no "Looks right"; a board whose checks changed but whose parts did not shows none; a board whose parts changed does.
     - _Requirements: 1.2, 1.3, 2.3, 2.4, 3.2 to 3.4, 4.3 to 4.5, 4.8, 5.2_
-  - [ ] 4.6 Run the checks.
+  - [x] 4.6 Run the checks.
+    - `cardRows` is in `apps/mission-control/src/card-rows.ts`. The component and property tests are in `apps/mission-control/src/tidy-device-cards.test.tsx`; `Gateways.test.tsx` and `TuyaDevices.test.tsx` are unchanged.
   - Proved by: `apps/mission-control/src/Gateways.test.tsx`, `apps/mission-control/src/TuyaDevices.test.tsx`, `apps/mission-control/src/tidy-device-cards.test.tsx`, and the property test in the same folder.
 
 - [ ] 5. Close the story in the docs
