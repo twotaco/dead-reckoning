@@ -498,6 +498,14 @@ describe("the owner sets the life: Talkativeness and the Spend_Alarm", () => {
     expect(html).toContain(">Save details</button>");
   });
 
+  it("starts the long writing boxes five lines tall", () => {
+    const settings = renderToStaticMarkup(<WorldSettings view={owner()} change={async () => true} />);
+    expect(settings).toMatch(/<textarea id="director-scenario" rows="5"/u);
+    expect(settings).toMatch(/<textarea id="setup-description" rows="5"/u);
+    const mate = renderToStaticMarkup(<MateForm id="m" initial={EMPTY_MATE} submitLabel="Add Mate" onSubmit={async () => true} onCancel={() => undefined} />);
+    expect(mate).toMatch(/<textarea id="m-identity" rows="5"/u);
+  });
+
   it("gives each Mate's form a Talkativeness control from quiet to chatty, at the middle for a new Mate", () => {
     const fresh = renderToStaticMarkup(<MateForm id="m" initial={EMPTY_MATE} submitLabel="Add Mate" onSubmit={async () => true} onCancel={() => undefined} />);
     expect(fresh).toContain('type="range"');

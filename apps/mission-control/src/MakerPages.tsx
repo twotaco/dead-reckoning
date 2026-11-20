@@ -271,7 +271,7 @@ export function MyWorlds({ session, navigate, initialWorlds, initialCreating = f
             {address.trim() === "" ? " That is a suggestion; a number follows if it is taken." : ""} It can't be changed later.
           </p>
           <label htmlFor="world-description">What's there</label>
-          <textarea id="world-description" maxLength={500} value={description}
+          <textarea id="world-description" rows={5} maxLength={500} value={description}
             placeholder="A garage with a 3D printer, a webcam over the bench, and a cat who visits."
             onChange={(event) => setDescription(event.target.value)} />
           {error !== undefined && <p className="form-error" role="alert">{error}</p>}
@@ -535,7 +535,7 @@ export function WorldSettings({ view, change }: Readonly<{ view: MemberWorldView
               <input id="setup-name" required maxLength={80} value={details.name}
                 onChange={(event) => setDetails({ ...details, name: event.target.value })} />
               <label htmlFor="setup-description">What's there</label>
-              <textarea id="setup-description" maxLength={500} value={details.description}
+              <textarea id="setup-description" rows={5} maxLength={500} value={details.description}
                 onChange={(event) => setDetails({ ...details, description: event.target.value })} />
             </div>
           </div>
@@ -833,7 +833,7 @@ export function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldV
         <div className="wt-group-label"><h4>Story</h4><p className="muted">What this world is about.</p></div>
         <div className="wt-group-fields">
           <label htmlFor="director-scenario">Scenario</label>
-          <textarea id="director-scenario" maxLength={2000} value={scenario}
+          <textarea id="director-scenario" rows={5} maxLength={2000} value={scenario}
             placeholder="Keep the house safe: check the sensors and send someone to look when something seems wrong."
             onChange={(event) => setScenario(event.target.value)} />
         </div>
@@ -957,7 +957,7 @@ function MateFields({ id, value, onChange }: Readonly<{ id: string; value: MateD
       <input id={`${id}-name`} required maxLength={40} value={value.name}
         onChange={(event) => onChange({ ...value, name: event.target.value })} />
       <label htmlFor={`${id}-identity`}>Who they are</label>
-      <textarea id={`${id}-identity`} required maxLength={300} value={value.identitySummary}
+      <textarea id={`${id}-identity`} rows={5} required maxLength={300} value={value.identitySummary}
         placeholder="A fussy perfectionist who watches the printer and narrates every layer."
         onChange={(event) => onChange({ ...value, identitySummary: event.target.value })} />
       <label htmlFor={`${id}-traits`}>Traits, separated by commas</label>
