@@ -393,8 +393,9 @@ textarea, select { font: inherit; }
 .part-chips button:hover { color: var(--caution); }
 .board-line { font-size: 0.78rem; }
 .board-online::before { content: "●"; margin-right: 0.4rem; color: var(--positive); }
-.connect-line, .found-panel { display: grid; gap: 0.6rem; justify-items: start; padding: 0.9rem 1rem; background: var(--field); border: 1px solid var(--border); }
+.connect-line, .found-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; justify-items: start; padding: 0.9rem 1rem; background: var(--field); border: 1px solid var(--border); }
 .connect-command { display: flex; gap: 0.5rem; align-items: stretch; width: 100%; }
+.connect-command > button { flex: none; }
 .connect-command code { flex: 1; min-width: 0; padding: 0.5rem 0.7rem; overflow-x: auto; white-space: nowrap; background: var(--surface); border: 1px solid var(--rule); font-size: 0.8rem; }
 .found-panel h5 { margin: 0; font-size: 0.95rem; }
 .found-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }

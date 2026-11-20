@@ -1684,6 +1684,14 @@ export function WorldSetup({ view, change }: Readonly<{ view: MemberWorldView; c
   const editing = waiting.find((mate) => mate.id === editingMate);
   const [portraitFor, setPortraitFor] = useState<string | null>(null);
   const portraitMate = waiting.find((mate) => mate.id === portraitFor);
+  // The new-device form opens at the end of the list, so take the owner there and put them in its first field.
+  const newDevice = useRef<HTMLLIElement>(null);
+  const showNewDevice = () => {
+    const node = newDevice.current;
+    node?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    node?.querySelector<HTMLElement>("input, select, textarea")?.focus({ preventScroll: true });
+  };
+  useEffect(() => { if (adding === "device") showNewDevice(); }, [adding]);
   return (
     <section aria-label="Mates and devices" className="setup">
       <div className="devices-head">
@@ -1691,9 +1699,9 @@ export function WorldSetup({ view, change }: Readonly<{ view: MemberWorldView; c
           <h3>Devices and Mates</h3>
           <p>Give a device a character and it becomes a Mate. A device without one is a shared tool the whole crew can use.</p>
         </div>
-        {adding !== "device" && (
-          <button type="button" className="small-button" onClick={() => setAdding("device")}>Add a device</button>
-        )}
+        <button type="button" className="small-button" onClick={() => { if (adding === "device") showNewDevice(); else setAdding("device"); }}>
+          Add a device
+        </button>
       </div>
       <ul className="setup-list">
         {byWeight(smallWorld.devices).map((device) => (
@@ -1702,7 +1710,7 @@ export function WorldSetup({ view, change }: Readonly<{ view: MemberWorldView; c
             waiting={waiting} registry={view.registry} gateways={gateways.gateways} change={change} />
         ))}
         {adding === "device" ? (
-          <li className="device-row">
+          <li className="device-row" ref={newDevice}>
             <DeviceForm id="new-device" registry={view.registry} gateways={gateways.gateways}
               initial={{
                 model: view.registry.some((model) => model.id === BUILT_MODEL) ? BUILT_MODEL : view.registry[0]?.id ?? "",
