@@ -69,9 +69,9 @@ Rules that hold for every group:
     - _Requirements: 1.1, 2.1 to 2.7, 3.6, 4.1 to 4.7, 5.1, 6.1 to 6.5, 9.3_
   - Proved by: `apps/mission-control/src/registry-find.property.test.ts` and `apps/mission-control/src/find-a-device-model.test.tsx`, with `apps/mission-control/src/Platform.test.tsx` passing unchanged, and the build, lint and test counts.
 
-- [ ] 4. Close the story in the docs
-  - [ ] 4.1 Set the story's line in `docs/epics/animates-look.md` to done, with the build pull request number, once groups 1 to 3 are reviewed. Group 5 stays the owner's to tick.
-  - [ ] 4.2 Run the checks. If only Markdown changed in this group, say they were skipped for it.
+- [x] 4. Close the story in the docs
+  - [x] 4.1 Set the story's line in `docs/epics/animates-look.md` to done, with the build pull request number, once groups 1 to 3 are reviewed. Group 5 stays the owner's to tick.
+  - [x] 4.2 Run the checks. If only Markdown changed in this group, say they were skipped for it.
   - Proved by: a diff showing only those lines changed.
 
 - [ ] 5. Owner: look at it on the live registry (needs the owner)
