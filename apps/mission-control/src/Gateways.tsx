@@ -266,6 +266,14 @@ export function failingChecks(device: Pick<Device, "found">): readonly Readonly<
 }
 
 /**
+ * Whether the card shows the login command and the setup steps: only before any check came back,
+ * or while the last round failed because the device's login was refused.
+ */
+export function needsLogin(device: Pick<Device, "found">): boolean {
+  return device.found == null || device.found.parts.some((part) => part.checks.some((check) => check.reason === "login"));
+}
+
+/**
  * What a device card says about how a device is reached when it is reached through
  * a Gateway, in place of a board: which one, when it was last reachable, the login
  * command, and the update command when its Gateway can't speak to it yet.
@@ -303,12 +311,7 @@ export function GatewayReach({ device, reachedByModel, now }: Readonly<{ device:
           <CopyCommand command={GATEWAY_UPDATE_COMMAND} />
         </div>
       )}
-      {last?.reachable === true ? (
-        <details>
-          <summary className="muted">Enter its login again</summary>
-          <CopyCommand command={gatewayLoginCommand(device.alias)} />
-        </details>
-      ) : (
+      {needsLogin(device) && (
         <div className="connect-line">
           <p>Enter its login on {gateway.name}&apos;s computer. It stays there and never reaches Animates:</p>
           <CopyCommand command={gatewayLoginCommand(device.alias)} />

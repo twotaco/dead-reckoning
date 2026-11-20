@@ -12,9 +12,10 @@ import { AgentAccess } from "./AgentAccess.js";
 import { AgentProposals } from "./AgentProposals.js";
 import {
   EMPTY_GATEWAY_DRAFT, GatewayMapping, GatewayReach, GatewaysPanel, gatewayBody, isTuyaModel, reachedByGateway, ReachedThrough,
-  RemoteUnlockNote, REMOTE_UNLOCK, TuyaSteps, useGateways,
+  needsLogin, RemoteUnlockNote, REMOTE_UNLOCK, TuyaSteps, useGateways,
   type GatewayDraft, type GatewaySummary,
 } from "./Gateways.js";
+import { cardRows, type CardCapability } from "./card-rows.js";
 import { apiRequest, sendSignInLink, type SessionState } from "./session.js";
 import { DeviceSafety } from "./BoundedMovement.js";
 import { Avatar } from "./ui/Avatar.js";
@@ -1378,6 +1379,97 @@ function DeviceIcon({ category }: Readonly<{ category: string }>) {
   );
 }
 
+/**
+ * What a device can do, as its card lists it: plain rows, one row per group of related senses, the senses
+ * its registry entry puts under More, and the senses the owner hid. A sense can be hidden; a Control has its switch.
+ */
+function DeviceAbilities({ device, tuya, change }: Readonly<{ device: Device; tuya: boolean; change: Change }>) {
+  const { rows, more, hidden } = cardRows(device.capabilities);
+  const capabilityPath = (capability: CardCapability, what: string) =>
+    `/devices/${device.id}/capabilities/${encodeURIComponent(capability.name)}/${what}`;
+  const hide = (capability: CardCapability, hiddenNow: boolean) => {
+    void change(capabilityPath(capability, "hidden"), "PUT", { hidden: hiddenNow });
+  };
+  const hideButton = (capability: CardCapability, label = "Hide") => (
+    <button type="button" className="link-button" title="This unit has no such sense: take it off the card, and no Mate is told of it"
+      onClick={() => hide(capability, true)}>
+      {label}
+    </button>
+  );
+  const ability = (capability: CardCapability) => {
+    const age = tuya && capability.kind === "sense" && capability.readingAt
+      ? readingAge(capability.readingAt, capability.reports === "event", new Date(), capability.readingTimeUnknown === true) : null;
+    const on = capability.enabled !== false;
+    return (
+      <li key={capability.name}>
+        <span className="wt-kind">{capability.kind === "action" ? "Action" : "Sense"}</span>
+        <span>{capability.kind === "action" ? "Can " : "Senses "}{capability.summary.charAt(0).toLowerCase() + capability.summary.slice(1)}</span>
+        {age !== null && (
+          <span className="muted reading-age">Reported {age.text}{age.old && <strong> · old reading</strong>}</span>
+        )}
+        {capability.kind === "action" && (
+          <button type="button" className="small-button control-switch" aria-pressed={on}
+            title={on ? "Switch this off: it can't be tried or asked for" : "Switch this on"}
+            onClick={() => {
+              void change(capabilityPath(capability, "switch"), "PUT", { enabled: !on });
+            }}>
+            {on ? "On" : "Off"}
+          </button>
+        )}
+        {capability.kind === "sense" && hideButton(capability)}
+        <span className={`cap-status cap-${capability.status}`}>{STATUS_LABELS[capability.status]}</span>
+      </li>
+    );
+  };
+  return (
+    <>
+      <ul className="device-abilities" aria-label={`What ${device.alias} can do`}>
+        {rows.map((row) => {
+          if (row.kind === "plain") return ability(row.capability);
+          const age = row.at === null ? null : readingAge(row.at, true, new Date(), false);
+          const statuses = new Set(row.members.map((member) => member.status));
+          const status = statuses.size === 1 ? row.members[0]!.status : null;
+          return (
+            <li key={`group:${row.group}`} className="device-group">
+              <span className="wt-kind">Sense</span>
+              <span>{row.label}: {row.text}</span>
+              {age !== null && <span className="muted reading-age">Reported {age.text}</span>}
+              <details className="wt-more">
+                <summary>Hide one</summary>
+                <div className="wt-more-menu">
+                  {row.members.map((member) => (
+                    <span key={member.name}>{hideButton(member, `Hide ${member.card?.method ?? member.summary}`)}</span>
+                  ))}
+                </div>
+              </details>
+              {status !== null && <span className={`cap-status cap-${status}`}>{STATUS_LABELS[status]}</span>}
+            </li>
+          );
+        })}
+      </ul>
+      {more.length > 0 && (
+        <details className="device-more">
+          <summary>More ({more.length})</summary>
+          <ul className="device-abilities" aria-label={`More that ${device.alias} senses`}>{more.map(ability)}</ul>
+        </details>
+      )}
+      {hidden.length > 0 && (
+        <details className="device-hidden">
+          <summary>Hidden senses ({hidden.length})</summary>
+          <ul className="device-abilities" aria-label={`Senses hidden on ${device.alias}`}>
+            {hidden.map((capability) => (
+              <li key={capability.name}>
+                <span>{capability.summary}</span>
+                <button type="button" className="link-button" onClick={() => hide(capability, false)}>Show</button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
+  );
+}
+
 function DeviceCard({ worldId, device, mate, waiting, registry, gateways, change }: Readonly<{
   worldId: string;
   gateways?: readonly GatewaySummary[] | undefined;
@@ -1500,7 +1592,7 @@ function DeviceCard({ worldId, device, mate, waiting, registry, gateways, change
       </div>
       {device.board && <p className={`muted board-line${device.board.online ? " board-online" : ""}`}>{boardLine(device.board)}</p>}
       <GatewayReach device={device} reachedByModel={!device.board && reachedByGateway(registry.find((model) => model.id === device.model.id))} />
-      {tuya && <TuyaSteps />}
+      {tuya && needsLogin(device) && <TuyaSteps />}
 
       {command !== null ? (
         <ConnectLine command={command} waiting={waitingFor !== null} reach={device.board?.reach ?? null}
@@ -1516,7 +1608,7 @@ function DeviceCard({ worldId, device, mate, waiting, registry, gateways, change
       {connected && !device.board?.held && device.found && !device.found.needsConfirming && (
         <ConnectedNote found={device.found} onDone={() => setConnected(false)} />
       )}
-      {device.found?.needsConfirming && waitingFor === null && (
+      {device.found?.needsConfirming && !behindGateway && waitingFor === null && (
         <FoundPanel key={device.found.reportedAt} device={device} found={device.found} change={change} />
       )}
 
@@ -1552,32 +1644,7 @@ function DeviceCard({ worldId, device, mate, waiting, registry, gateways, change
       )}
 
       {device.capabilities.length > 0 && (
-        <ul className="device-abilities" aria-label={`What ${device.alias} can do`}>
-          {device.capabilities.map((capability) => {
-            const age = tuya && capability.kind === "sense" && capability.readingAt
-              ? readingAge(capability.readingAt, capability.reports === "event", new Date(), capability.readingTimeUnknown === true) : null;
-            const on = capability.enabled !== false;
-            return (
-              <li key={capability.name}>
-                <span className="wt-kind">{capability.kind === "action" ? "Action" : "Sense"}</span>
-                <span>{capability.kind === "action" ? "Can " : "Senses "}{capability.summary.charAt(0).toLowerCase() + capability.summary.slice(1)}</span>
-                {age !== null && (
-                  <span className="muted reading-age">Reported {age.text}{age.old && <strong> · old reading</strong>}</span>
-                )}
-                {capability.kind === "action" && (
-                  <button type="button" className="small-button control-switch" aria-pressed={on}
-                    title={on ? "Switch this off: it can't be tried or asked for" : "Switch this on"}
-                    onClick={() => {
-                      void change(`/devices/${device.id}/capabilities/${encodeURIComponent(capability.name)}/switch`, "PUT", { enabled: !on });
-                    }}>
-                    {on ? "On" : "Off"}
-                  </button>
-                )}
-                <span className={`cap-status cap-${capability.status}`}>{STATUS_LABELS[capability.status]}</span>
-              </li>
-            );
-          })}
-        </ul>
+        <DeviceAbilities device={device} tuya={tuya} change={change} />
       )}
       {device.capabilities.some((capability) => capability.name === REMOTE_UNLOCK) && <RemoteUnlockNote />}
       <p className="muted device-reported">

@@ -51,6 +51,9 @@ export type DeviceActionView = Readonly<{
   at: string;
 }>;
 
+/** A sense's place on the device card, from its registry entry. */
+export type CardEntry = Readonly<{ group?: string; groupLabel?: string; method?: string; more?: boolean }>;
+
 export type FoundParts = Readonly<{
   reportedAt: string;
   needsConfirming: boolean;
@@ -58,7 +61,8 @@ export type FoundParts = Readonly<{
     model: ModelLabel | null;
     candidates: readonly ModelLabel[];
     description: string;
-    checks: readonly Readonly<{ summary: string; ok: boolean; result: string }>[];
+    /** reason: why a failed check failed when it was not the capability, as the Gateway said. */
+    checks: readonly Readonly<{ summary: string; ok: boolean; result: string; reason?: "unreachable" | "login" }>[];
   }>[];
 }>;
 
@@ -128,7 +132,15 @@ export type WorldView = Readonly<{
           returns: "picture" | "reading" | "path" | "nothing";
           within?: number;
         }>;
+        /** For a sense: its group on the card and whether it sits under More, from the registry entry. */
+        card?: CardEntry;
+        /** The owner hid this sense: it is listed under Hidden senses and no Mate is given it. */
+        hidden?: boolean;
+        /** The value of its latest Observation, for a group row. */
+        latestValue?: string | null;
       }>[];
+      /** A board's device is active, or a Gateway's device is reachable and passed a check. */
+      connected?: boolean;
       lastReportedAt: string | null;
       /** The board it runs from, when one is paired. */
       board?: Readonly<{
