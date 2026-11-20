@@ -35,7 +35,7 @@ const ids = Object.freeze({
 });
 const NAME = "Tuya gateway test";
 const UNLOCK = "tuya.action.remote-unlock";
-const ALARM_TEST = "tuya.action.alarm-test";
+const MUTE = "tuya.action.alarm-mute";
 
 const sha = (value: string) => createHash("sha256").update(value).digest();
 const asOwner = (operation: string, role: "administrator" | "operator" = "administrator", environment = seed.environment): VerifiedPrincipalContext => ({
@@ -115,11 +115,11 @@ describeDatabase("PostgreSQL: Tuya devices through the Gateway (the database)", 
     await pool.query("INSERT INTO app.app_user (id, auth_subject) VALUES ($1, 'tuya-gateway-test-operator')", [ids.operator]);
     await pool.query("INSERT INTO app.membership (organization_id, user_id, role) VALUES ($1, $2, 'operator')", [seed.organization, ids.operator]);
     await addDevice(ids.lock, "lock", "tuya-door-lock", [[UNLOCK, "physical_action", false]]);
-    await addDevice(ids.alarm, "alarm", "tuya-smoke-alarm", [[ALARM_TEST, "physical_action"]]);
-    await addDevice(ids.spare, "spare", "tuya-smoke-alarm", [[ALARM_TEST, "physical_action"]]);
-    await addDevice(ids.moved, "moved", "tuya-smoke-alarm", [[ALARM_TEST, "physical_action"]]);
-    await addDevice(ids.removed, "removed", "tuya-smoke-alarm", [[ALARM_TEST, "physical_action"]]);
-    await addDevice(ids.foreign, "foreign", "tuya-smoke-alarm", [[ALARM_TEST, "physical_action"]], ids.otherWorld);
+    await addDevice(ids.alarm, "alarm", "tuya-smoke-alarm", [[MUTE, "physical_action"]]);
+    await addDevice(ids.spare, "spare", "tuya-smoke-alarm", [[MUTE, "physical_action"]]);
+    await addDevice(ids.moved, "moved", "tuya-smoke-alarm", [[MUTE, "physical_action"]]);
+    await addDevice(ids.removed, "removed", "tuya-smoke-alarm", [[MUTE, "physical_action"]]);
+    await addDevice(ids.foreign, "foreign", "tuya-smoke-alarm", [[MUTE, "physical_action"]], ids.otherWorld);
     await addDevice(ids.robot, "robot", "irobot-roomba-960", [["local.action.bounded-start-stop", "physical_action"]]);
     gateway = await pairedGateway(`${NAME} home`);
     other = await pairedGateway(`${NAME} other`);
@@ -159,9 +159,9 @@ describeDatabase("PostgreSQL: Tuya devices through the Gateway (the database)", 
   });
 
   it("runs a Tuya command as the one the registry gives its capability", async () => {
-    const actionId = await tryIt(ids.alarm, ALARM_TEST);
+    const actionId = await tryIt(ids.alarm, MUTE);
     const claimed = await claimAs(gateway.principalId, ids.alarm);
-    expect(claimed).toMatchObject({ actionId, command: { action: "tuya-command", code: "self_checking", value: true } });
+    expect(claimed).toMatchObject({ actionId, command: { action: "tuya-command", code: "muffling", value: true } });
     await finishAs(gateway.principalId, ids.alarm, actionId, claimed!.claimId);
   });
 
@@ -174,12 +174,12 @@ describeDatabase("PostgreSQL: Tuya devices through the Gateway (the database)", 
       await expect(refused(gateway.principalId, ids.foreign, operation, ids.otherWorld)).rejects.toMatchObject({ code: "42501" });
     }
     // Reassigned to another Gateway: the first one can no longer claim for it.
-    const waiting = await tryIt(ids.moved, ALARM_TEST);
+    const waiting = await tryIt(ids.moved, MUTE);
     await runner.run(asOwner("tenant_admin"), (repositories) => repositories.gateways.assignDevice(seed.environment, ids.moved, other.id));
     await expect(refused(gateway.principalId, ids.moved, "action_claim")).rejects.toMatchObject({ code: "42501" });
     expect(await claimAs(other.principalId, ids.moved)).toMatchObject({ actionId: waiting });
     // Removed: nothing can be claimed for it.
-    await tryIt(ids.removed, ALARM_TEST);
+    await tryIt(ids.removed, MUTE);
     await runner.run(asOwner("tenant_admin"), (repositories) => repositories.worldSetup.removeDevice(seed.environment, ids.removed));
     await expect(refused(gateway.principalId, ids.removed, "action_claim")).rejects.toMatchObject({ code: "42501" });
     // A request that names no device speaks for none.
@@ -191,7 +191,7 @@ describeDatabase("PostgreSQL: Tuya devices through the Gateway (the database)", 
     await expect(runner.run(asGateway(gateway.principalId, "action_claim", ids.robot), (repositories) =>
       repositories.deviceActions.claimNext())).rejects.toMatchObject({ code: "42501" });
     // A board claims only for its own device, so it never sees a Gateway device's action.
-    const waiting = await tryIt(ids.alarm, ALARM_TEST);
+    const waiting = await tryIt(ids.alarm, MUTE);
     expect(waiting).toBeTruthy();
     expect(await runner.run({ ...asGateway(board, "action_claim") }, (repositories) => repositories.deviceActions.claimNext())).toBeNull();
     // The Gateway's own device still has it.
@@ -224,25 +224,26 @@ describeDatabase("PostgreSQL: Tuya devices through the Gateway (the database)", 
   });
 
   it("lets only an administrator switch a capability, and expires the waiting actions when it goes Off", async () => {
-    await expect(setSwitch(ids.alarm, ALARM_TEST, false, asOwner("action_approval", "operator"))).rejects.toMatchObject({ code: "not_allowed" });
-    await expect(setSwitch(ids.alarm, ALARM_TEST, false, asOwner("read", "administrator"))).rejects.toMatchObject({ code: "not_allowed" });
+    await expect(setSwitch(ids.alarm, MUTE, false, asOwner("action_approval", "operator"))).rejects.toMatchObject({ code: "not_allowed" });
+    await expect(setSwitch(ids.alarm, MUTE, false, asOwner("read", "administrator"))).rejects.toMatchObject({ code: "not_allowed" });
     await expect(setSwitch(ids.alarm, "tuya.action.nothing", false)).rejects.toMatchObject({ code: "not_found" });
-    expect((await status(ids.alarm, ALARM_TEST)).owner_enabled).toBe(true);
+    expect((await status(ids.alarm, MUTE)).owner_enabled).toBe(true);
 
-    const waiting = await tryIt(ids.alarm, ALARM_TEST);
-    await setSwitch(ids.alarm, ALARM_TEST, false);
+    const waiting = await tryIt(ids.alarm, MUTE);
+    await setSwitch(ids.alarm, MUTE, false);
     const expired = await pool.query("SELECT approval_status, finished_at, blocked_reason FROM app.action_record WHERE id = $1", [waiting]);
     expect(expired.rows[0]).toMatchObject({ approval_status: "expired", blocked_reason: "the owner switched it off" });
     expect(expired.rows[0].finished_at).not.toBeNull();
-    expect((await status(ids.alarm, ALARM_TEST)).owner_enabled).toBe(false);
-    await setSwitch(ids.alarm, ALARM_TEST, true);
+    expect((await status(ids.alarm, MUTE)).owner_enabled).toBe(false);
+    await setSwitch(ids.alarm, MUTE, true);
   });
 
   it("gives a capability its command from the registry, and every other name what it had", async () => {
     const command = async (name: string, requested = '{"seconds": 500}') =>
       (await pool.query("SELECT app.bounded_command($1, $2::jsonb) AS command", [name, requested])).rows[0].command;
-    expect(await command(ALARM_TEST)).toEqual({ action: "tuya-command", code: "self_checking", value: true });
-    expect(await command("tuya.action.alarm-mute")).toEqual({ action: "tuya-command", code: "muffling", value: true });
+    expect(await command(MUTE)).toEqual({ action: "tuya-command", code: "muffling", value: true });
+    // This model has no test command (Tuya follow-up, migration 061): the old name gives nothing.
+    expect(await command("tuya.action.alarm-test")).toBeNull();
     expect(await command(UNLOCK)).toEqual({ action: "tuya-operation", operation: "door-lock-remote-unlock" });
     // The run's entry refuses 500 seconds instead of shortening it, and find and dock take no settings (V2 Mates choose to move, Requirement 3.3).
     expect(await command("local.action.bounded-start-stop", '{"seconds": 120}')).toEqual({ action: "bounded-run", seconds: 120 });
@@ -319,10 +320,10 @@ describeDatabase("PostgreSQL: Tuya devices through the Gateway (the database)", 
     });
 
     it("refuses two commands for one capability name, and accepts the same command twice", async () => {
-      const same = [way({ "command:test": ALARM_TEST })];
-      expect(await refusal(same, [control(ALARM_TEST, { code: "self_checking", value: true })])).toBeNull();
-      expect(await refusal(same, [control(ALARM_TEST, { code: "self_checking", value: false })])).toContain("already means a different command");
-      expect(await refusal(same, [control(ALARM_TEST, { code: "something_else", value: true })])).toContain("already means a different command");
+      const same = [way({ "command:test": MUTE })];
+      expect(await refusal(same, [control(MUTE, { code: "muffling", value: true })])).toBeNull();
+      expect(await refusal(same, [control(MUTE, { code: "muffling", value: false })])).toContain("already means a different command");
+      expect(await refusal(same, [control(MUTE, { code: "something_else", value: true })])).toContain("already means a different command");
       // The lock's remote unlock is a fixed operation: a command under its name is a different one.
       expect(await refusal([way({ "command:unlock": UNLOCK })], [control(UNLOCK, { code: "lock_motor_state", value: false })]))
         .toContain("already means a different command");
@@ -382,6 +383,38 @@ describeDatabase("PostgreSQL: Tuya devices through the Gateway (the database)", 
     }
   });
 
+  it("moves an existing smoke alarm to the corrected entry: the test goes, the mute is Off, the two readings are added", async () => {
+    const backfill = (() => {
+      const sql = readFileSync(fileURLToPath(new URL("../migrations/1762100000061_tuya_smoke_alarm_correction.sql", import.meta.url)), "utf8");
+      return sql.slice(sql.indexOf("-- backfill: begin"), sql.indexOf("-- backfill: end"));
+    })();
+    expect(backfill).toContain("tuya.action.alarm-test");
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(`INSERT INTO app.provider (id, organization_id, environment_id, kind, display_alias, status)
+                          VALUES ($1, $2, $3, 'installed_device', $4, 'inactive')`, [ids.legacy, seed.organization, seed.environment, `${NAME} old alarm`]);
+      await client.query(`INSERT INTO app.installed_device (provider_id, organization_id, environment_id, device_model_id)
+                          VALUES ($1, $2, $3, (SELECT id FROM catalog.device_model WHERE slug = 'tuya-smoke-alarm'))`, [ids.legacy, seed.organization, seed.environment]);
+      await client.query(`INSERT INTO app.provider_capability (organization_id, environment_id, provider_id, name, kind, status, owner_enabled)
+                          VALUES ($1, $2, $3, 'tuya.action.alarm-test', 'physical_action', 'available', true),
+                                 ($1, $2, $3, 'tuya.action.alarm-mute', 'physical_action', 'available', true),
+                                 ($1, $2, $3, 'tuya.reading.battery', 'read', 'available', true)`, [seed.organization, seed.environment, ids.legacy]);
+      await client.query(backfill);
+      const rows = await client.query("SELECT name, status, owner_enabled, removed_at FROM app.provider_capability WHERE provider_id = $1", [ids.legacy]);
+      const byName = new Map(rows.rows.map((row) => [row.name as string, row]));
+      expect(byName.get("tuya.action.alarm-test")?.removed_at).not.toBeNull();
+      expect(byName.get(MUTE)).toMatchObject({ status: "available", owner_enabled: false, removed_at: null });
+      expect(byName.get("tuya.reading.battery")).toMatchObject({ status: "available", owner_enabled: true });
+      for (const name of ["tuya.reading.smoke-level", "tuya.reading.battery-percentage"]) {
+        expect(byName.get(name), name).toMatchObject({ status: "unverified", owner_enabled: true, removed_at: null });
+      }
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+  });
+
   it("creates a capability Off when it is first made from a sensitive definition, and leaves an existing row alone", async () => {
     const created = await runner.run(asOwner("tenant_admin"), (repositories) =>
       repositories.worldSetup.addDevice(seed.environment, { alias: `${NAME} new lock`, placement: "", model: "tuya-door-lock", parts: [] }));
@@ -413,6 +446,29 @@ describeDatabase("PostgreSQL: Tuya devices through the Gateway (the database)", 
     await runner.run(asOwner("tenant_admin"), (repositories) =>
       repositories.worldSetup.confirmFound(seed.environment, ids.robot, ["irobot-roomba-960"]));
     expect((await status(ids.robot, control)).status).toBe("available");
+  });
+
+  it("lists the smoke alarm as the real unit does: no test command, a sensitive mute, and two more readings", async () => {
+    const model = await pool.query("SELECT capability_definitions, connections FROM catalog.device_model WHERE slug = 'tuya-smoke-alarm'");
+    const definitions = model.rows[0].capability_definitions as { name: string; kind: string; sensitive?: boolean }[];
+    const names = definitions.map((item) => item.name);
+    expect(names).not.toContain("tuya.action.alarm-test");
+    expect(names).toEqual(expect.arrayContaining(["tuya.reading.alarm-state", "tuya.reading.smoke-level", "tuya.reading.battery", "tuya.reading.battery-percentage", MUTE]));
+    expect(definitions.find((item) => item.name === MUTE)).toMatchObject({ kind: "physical_action", sensitive: true });
+    const features = (model.rows[0].connections as { features: Record<string, string> }[])[0]!.features;
+    expect(Object.keys(features)).not.toContain("command:self_checking");
+    expect(features).toMatchObject({ "status:smoke_sensor_value": "tuya.reading.smoke-level", "status:battery_percentage": "tuya.reading.battery-percentage", "command:muffling": MUTE });
+    // A new smoke alarm starts with the mute Off.
+    const created = await runner.run(asOwner("tenant_admin"), (repositories) =>
+      repositories.worldSetup.addDevice(seed.environment, { alias: `${NAME} new alarm`, placement: "", model: "tuya-smoke-alarm", parts: [] }));
+    try {
+      expect((await status(created, MUTE)).owner_enabled).toBe(false);
+      expect((await status(created, "tuya.reading.smoke-level")).owner_enabled).toBe(true);
+    } finally {
+      await pool.query("DELETE FROM app.provider_capability WHERE provider_id = $1", [created]);
+      await pool.query("DELETE FROM app.installed_device WHERE provider_id = $1", [created]);
+      await pool.query("DELETE FROM app.provider WHERE id = $1", [created]);
+    }
   });
 
   it("changes no row-level security policy", async () => {

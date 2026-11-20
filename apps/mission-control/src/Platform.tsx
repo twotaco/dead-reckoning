@@ -1,3 +1,4 @@
+import { OLD_READING_MINUTES } from "@dead-reckoning/domain/reading-age";
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 
 import { PublicEpisodes, type PublicEpisode } from "./Episodes.js";
@@ -252,9 +253,6 @@ export function formatWhen(iso: string, now: Date = new Date()): string {
   if (minutes < 24 * 60) return `${Math.round(minutes / 60)} h ago`;
   return at.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
-
-/** A Tuya State reading older than this is called old. The protocol's default `oldAfterMinutes`; shortcut: not read per device. */
-export const OLD_READING_MINUTES = 180;
 
 /** How long ago a device reported a Reading, in plain words, and whether that makes it old (a State only). */
 export function readingAge(iso: string, event: boolean, now: Date = new Date(), timeUnknown = false): { text: string; old: boolean } {

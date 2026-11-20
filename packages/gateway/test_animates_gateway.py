@@ -17,6 +17,10 @@ import xml.etree.ElementTree as ET
 
 # Add the package directory to the path so the import works from any cwd.
 sys.path.insert(0, os.path.dirname(__file__))
+# The gateway reads its folder when it is imported, so point it at a temporary one first:
+# the tests must never write to the real ~/.animates-gateway (its log, state or events).
+_TEST_HOME = tempfile.TemporaryDirectory(prefix="animates-gateway-test-")
+os.environ["ANIMATES_GATEWAY_DIR"] = _TEST_HOME.name
 import animates_gateway as gw  # noqa: E402
 
 
@@ -561,6 +565,18 @@ class TestCapabilityMapping(unittest.TestCase):
         self.assertIn("cap.event-observation", checks)
         self.assertTrue(checks["cap.frame-observation"]["ok"])
         self.assertFalse(checks["cap.event-observation"]["ok"])
+
+
+class TestCheckResultsAreRedacted(unittest.TestCase):
+    def test_a_secret_in_a_check_result_is_not_sent(self):
+        device = {"id": "d", "name": "alarm", "features": {"status:x": "cap.x"}}
+        posted = []
+        driver = unittest.mock.MagicMock()
+        driver.check.return_value = {"status:x": (False, "The login hunter2 was refused.")}
+        with unittest.mock.patch.object(gw, "SECRETS", {"hunter2"}), \
+                unittest.mock.patch.object(gw, "call", lambda s, m, r, body=None, token=None: posted.append(body) or {}):
+            gw.post_checks({"server": "http://test", "token": "tok"}, device, driver, object)
+        self.assertEqual(posted[0]["checks"][0]["result"], "The login *** was refused.")
 
 
 class TestStreamUrl(unittest.TestCase):
@@ -1443,6 +1459,30 @@ class TestTuyaActions(TuyaCase):
                             {"code": "unlock_app", "event_time": before + 7000, "value": 0}]
         result = self.driver(LOCK).run_action({"action": "tuya-operation", "operation": "door-lock-remote-unlock"})
         self.assertIn("asleep", result["response"]["summary"])
+
+    def test_a_command_with_anything_extra_is_not_the_controls_command(self):
+        driver = self.driver(ALARM)
+        for other in ({"action": "tuya-command", "code": "muffling", "value": True, "extra": 1},
+                      {"action": "tuya-command", "code": "muffling"}):
+            result = driver.run_action(other)
+            self.assertEqual((result["sent"], result["outcome"]), ("not_sent", "failed"), other)
+        result = self.driver(LOCK).run_action({"action": "tuya-operation", "operation": "door-lock-remote-unlock", "code": "x"})
+        self.assertEqual((result["sent"], result["outcome"]), ("not_sent", "failed"))
+        self.assertEqual([r for r in self.cloud.requests if r[0] == "POST"], [])
+
+    def test_tuyas_event_times_a_few_seconds_behind_our_clock_still_count(self):
+        now = int(self.clock.now * 1000)
+        self.cloud.logs += [{"code": "remote_no_dp_key", "event_time": now - 3000, "value": "x"},
+                            {"code": "unlock_app", "event_time": now - 1000, "value": 0}]
+        result = self.driver(LOCK).run_action({"action": "tuya-operation", "operation": "door-lock-remote-unlock"})
+        self.assertEqual(result["outcome"], "successful")
+
+    def test_an_unlock_logged_before_the_command_key_does_not_count_even_within_the_slack(self):
+        now = int(self.clock.now * 1000)
+        self.cloud.logs += [{"code": "unlock_app", "event_time": now - 3000, "value": 0},
+                            {"code": "remote_no_dp_key", "event_time": now - 1000, "value": "x"}]
+        result = self.driver(LOCK).run_action({"action": "tuya-operation", "operation": "door-lock-remote-unlock"})
+        self.assertEqual(result["outcome"], "inconclusive")
 
     def test_a_ticket_tuya_refuses_is_not_sent(self):
         self.cloud.ticket_ok = False

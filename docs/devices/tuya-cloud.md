@@ -110,4 +110,4 @@ Reading at the time: normal, smoke 0, battery high and 100 %.
 
 - **There is no test command.** The thing model lists `test` and `fault` as report-only, and the report log refuses those codes. So Animates cannot run the alarm's self-test; only the button on the device can.
 - **Pressing the test button does not report an alarm.** It wakes the detector, which then reports its whole state within about two seconds (`smoke_sensor_status` normal, `smoke_sensor_value`, battery, `muffling` false). A test press therefore looks like a routine report, and only a real alarm sends `smoke_sensor_status` = `alarm`.
-- **The mute is real and should be sensitive.** `muffling` silences a real alarm. The registry entry shipped in migration 057 maps it and a `self_checking` test command; the test command does not exist on this model.
+- **The mute is real, so it is sensitive.** `muffling` silences a real alarm. Migration 061 corrects the registry entry: the `self_checking` test command is gone, the mute starts Off, and the smoke level and battery percentage are readings.

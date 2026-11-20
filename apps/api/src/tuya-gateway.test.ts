@@ -184,6 +184,12 @@ describe("the owner's capability switch route", () => {
     expect((await admin.api.inject({ method: "PUT", url, headers: auth, payload: { enabled: "yes" } })).statusCode).toBe(400);
     expect((await admin.api.inject({ method: "PUT", url, payload: { enabled: true } })).statusCode).toBe(401);
     expect(admin.setSwitch).toHaveBeenCalledTimes(1);
+    // A malformed device id or an over-long capability name is a 400, and never reaches the database.
+    for (const bad of [`/api/worlds/${OWNED}/devices/not-a-uuid/capabilities/${UNLOCK}/switch`,
+                       `/api/worlds/${OWNED}/devices/${LOCK}/capabilities/${"x".repeat(101)}/switch`]) {
+      expect((await admin.api.inject({ method: "PUT", url: bad, headers: auth, payload: { enabled: true } })).statusCode).toBe(400);
+    }
+    expect(admin.setSwitch).toHaveBeenCalledTimes(1);
     for (const role of ["operator", "observer"] as const) {
       const other = owner(role);
       expect((await other.api.inject({ method: "PUT", url, headers: auth, payload: { enabled: false } })).statusCode).toBe(403);
