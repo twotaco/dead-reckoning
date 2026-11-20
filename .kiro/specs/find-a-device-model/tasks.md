@@ -19,7 +19,7 @@ Rules that hold for every group:
 
 - [ ] 1. The database: verbs and types in the registry
   - [ ] 1.1 Read the latest form of `catalog.check_card_entries` (`...062`), `app.agent_inspect_registry` (`...043`, and confirm no later migration replaced it), `catalog.propose_device_model` (nine-argument form, `...034`), and the slugs and capability names of every curated model on `origin/main`. Add any model or capability name missing from the design's tables.
-  - [ ] 1.2 Add the migration `1762100000065_capability_verbs.sql`:
+  - [ ] 1.2 Add the migration `1762100000066_capability_verbs.sql`:
     - `catalog.capability_verbs()`, an immutable function returning the eight Verbs as `text[]`, with `REVOKE ... FROM PUBLIC` and `GRANT EXECUTE ... TO dead_reckoning_runtime`.
     - `catalog.check_verb_entries()` and the trigger `device_model_verb_entries` (`BEFORE INSERT OR UPDATE OF capability_definitions`), refusing each case in the design with `23514` and a message that names the capability, and passing a definition with no `verbs` or an empty list.
     - The backfill: `verbs` on every capability of every curated model, from the design's table, order kept, with `[]` for the housekeeping capabilities.

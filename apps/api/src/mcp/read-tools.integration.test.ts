@@ -118,8 +118,8 @@ async function createFixture(pool: Pool): Promise<void> {
 
   // What the Mate thought before it said the recorded line, and a Thought in another Organization's World.
   await pool.query(`INSERT INTO app.mate_thought (organization_id, environment_id, mate_id, perception_id, perception_kind, moment_id,
-      urge, scaled_urge, importance, reason, thought, cited_ids, spoke, channel_message_id)
-    VALUES ($1, $2, $3, $4, 'sensed', $5, 0.8, 0.88, 4, 'Something moved at the rail.', 'A figure by the rail. Worth saying.', ARRAY['obs-1'], true, $6)`,
+      urge_step, urge, scaled_urge, importance, reason, thought, cited_ids, spoke, channel_message_id)
+    VALUES ($1, $2, $3, $4, 'sensed', $5, 'new_and_matters_now', 0.8, 0.88, 4, 'Something moved at the rail.', 'A figure by the rail. Worth saying.', ARRAY['obs-1'], true, $6)`,
   [ids.organization, ids.world, ids.mate, randomUUID(), randomUUID(), ids.recorded]);
   await pool.query(`INSERT INTO app.mate (id, organization_id, environment_id, display_name, profile, continuity)
     VALUES ($1, $2, $3, 'Foreign Mate', '{}'::jsonb, '{"memories":[]}'::jsonb)`, [ids.foreignMate, ids.otherOrganization, ids.foreignWorld]);
@@ -242,7 +242,7 @@ describePostgres("the read tools, end to end", () => {
     expect(facts.value).toMatchObject({
       said: "02:14. Movement.", status: "recorded", timing: { model: "mate-model" },
       thought: {
-        perceptionKind: "sensed", urge: 0.8, scaledUrge: 0.88, importance: 4,
+        perceptionKind: "sensed", urgeStep: "new_and_matters_now", urge: 0.8, scaledUrge: 0.88, importance: 4,
         reason: "Something moved at the rail.", text: "A figure by the rail. Worth saying.", citedIds: ["obs-1"],
       },
     });
