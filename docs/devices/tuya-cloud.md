@@ -84,3 +84,30 @@ Commands:
 **Events, not states.** Most of these codes are moments: an unlock, an alarm, a doorbell press. The current status only holds the last value, so reading it on a schedule misses events between reads. `GET /v2.0/cloud/thing/{id}/report-logs` (with `codes`, `start_time`, `end_time`, `size`) returned each event with its time, so a gateway can read everything since its last read. Tuya's Device Status Notification service can push them instead.
 
 **Household data.** The member numbers and alarm history describe who comes and goes. They belong to the World and must not reach the registry or another World.
+
+## The third device: smoke detector
+
+Paired with the Smart Life app and read on 20 November 2026.
+
+| Item | Value |
+|---|---|
+| Name in Smart Life | Smoke Detector |
+| Tuya category | `ywbj` (smoke alarm) |
+| Model | not given by Tuya |
+| Power | Battery; it reports only when it wakes |
+
+Standard instruction set:
+
+| Code | Meaning | Type | Access |
+|---|---|---|---|
+| `smoke_sensor_status` | `alarm` or `normal` | Enum | read |
+| `smoke_sensor_value` | Smoke level | Integer 0 to 100, scale 1 | read |
+| `battery_state` | `low`, `middle`, `high` | Enum | read |
+| `battery_percentage` | Battery % | Integer, scale 0 | read |
+| `muffling` | Mute the sounding alarm | Boolean | read and **write**: the only command |
+
+Reading at the time: normal, smoke 0, battery high and 100 %.
+
+- **There is no test command.** The thing model lists `test` and `fault` as report-only, and the report log refuses those codes. So Animates cannot run the alarm's self-test; only the button on the device can.
+- **Pressing the test button does not report an alarm.** It wakes the detector, which then reports its whole state within about two seconds (`smoke_sensor_status` normal, `smoke_sensor_value`, battery, `muffling` false). A test press therefore looks like a routine report, and only a real alarm sends `smoke_sensor_status` = `alarm`.
+- **The mute is real and should be sensitive.** `muffling` silences a real alarm. The registry entry shipped in migration 057 maps it and a `self_checking` test command; the test command does not exist on this model.
