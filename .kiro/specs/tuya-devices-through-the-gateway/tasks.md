@@ -100,12 +100,13 @@ Before task 1, confirm the migration number: the next free number on `origin/mai
   - _Requirements: 9.3_
 
 - [ ] 7. Live check on the owner's own Tuya devices (needs the owner)
-  - Create a Tuya developer account and cloud project, link the Smart Life account, and note the Data_Center, Access_ID and Access_Secret. Tuya's free trial must be renewed every few months.
-  - Add the three devices in Mission Control and assign them to the Gateway. Enter each device's login on the home computer, and run `tuya-codes` for each.
-  - Record each device's real Status_Codes and Command_Codes, and correct the registry entries where they differ from what shipped (one small follow-up change, not a code change).
-  - Sensor: confirm a Reading with its real age, and that a Sleepy_Device's old reading is called old.
-  - Alarm: confirm its state, and a test or mute Control only where the model offers one, approved by the owner.
-  - Lock: unlock with the owner's temporary keypad code and confirm an `unlock_temporary` event with its time. Do not test the doorbell: this lock has no doorbell key. Then turn the remote unlock on, wake the keypad by hand just before, and confirm one approved remote unlock confirmed by `remote_no_dp_key` then `unlock_app`. Also try once with the keypad asleep and confirm the honest inconclusive "did not reach the lock, which may be asleep".
-  - Confirm member numbers appear only as World data, not in the registry.
-  - Confirm no part of the Tuya login appears in the Gateway's log, the Device_Card or any request to Animates.
+  - [x] Create a Tuya developer account and cloud project, link the Smart Life account, and note the Data_Center, Access_ID and Access_Secret. Tuya's free trial must be renewed every few months. (Done for the lock on 20 November.)
+  - [ ] Add the three devices in Mission Control and assign them to the Gateway. Enter each device's login on the home computer, and run `tuya-codes` for each. (Lock done on 20 November; sensor and smoke alarm open.)
+  - [ ] Record each device's real Status_Codes and Command_Codes, and correct the registry entries where they differ from what shipped (one small follow-up change, not a code change). (Lock: `tuya-codes` for "Front door" matched the registry entry, no correction needed. Sensor and smoke alarm open.)
+  - [ ] Sensor: confirm a Reading with its real age, and that a Sleepy_Device's old reading is called old.
+  - [ ] Alarm: confirm its state, and a test or mute Control only where the model offers one, approved by the owner.
+  - [ ] Lock, keypad code: unlock with the owner's temporary keypad code and confirm an `unlock_temporary` event with its time. **Unverified**: a keypad code arrived as `unlock_password` (member 1), because the owner's code is reported as a password. Do not test the doorbell: this lock has no doorbell key.
+  - [x] Lock, remote unlock: turn the remote unlock on, wake the keypad by hand just before, and confirm one approved remote unlock. Also try once with the keypad asleep and confirm the honest inconclusive "did not reach the lock, which may be asleep". (Both confirmed on 20 November; see `docs/devices/tuya-cloud.md`.)
+  - [ ] Confirm member numbers appear only as World data, not in the registry.
+  - [ ] Confirm no part of the Tuya login appears in the Gateway's log, the Device_Card or any request to Animates. (Gateway log checked for the lock on 20 November: clean. Device_Card and requests not checked.)
   - _Requirements: 10.1 to 10.4_

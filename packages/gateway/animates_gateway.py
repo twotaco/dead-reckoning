@@ -793,6 +793,9 @@ TOKEN_RENEW_MARGIN_SECONDS = 300
 #: Event_Log pages read per request, and how far back before the Read_Point each pass reads again.
 LOG_PAGES = 5
 EVENT_OVERLAP_MS = 300000
+#: How far back the report log is read for a State's own report time.
+#: shortcut: a State last reported longer ago than this has its time unknown; widen it if a sleepy device needs it.
+STATE_LOOKBACK_MS = 24 * 3600 * 1000
 EVENT_NARROWINGS = 6
 
 MSG_LOGIN_REFUSED = "The Tuya login was refused. Check the Access ID, Access secret and data center, then run login again."
@@ -1047,21 +1050,24 @@ class TuyaCloudDriver:
         result = self._client.request("GET", f"/v1.0/iot-03/devices/{self._tuya_id}/status")
         return {e["code"]: e.get("value") for e in result or [] if isinstance(e, dict) and "code" in e}
 
-    def _device_time(self) -> float | None:
-        """When the device last reported, in ms, or None when Tuya does not say. Raises when it is offline.
+    def _check_online(self) -> None:
+        """Raises when Tuya says the device is offline.
 
-        Tuya's answer for one device also carries its local key, address and location: only the
-        two fields below are read, and nothing else is kept.
+        Tuya's answer for one device also carries its local key, address and location: only `is_online` is
+        read, and nothing else is kept. Its `update_time` is when the device was paired, not when it last
+        reported, so it is never a reading's time.
         """
         result = self._client.request("GET", f"/v2.0/cloud/thing/{self._tuya_id}")
-        if not isinstance(result, dict):
-            return None
-        if result.get("is_online") is False:
+        if isinstance(result, dict) and result.get("is_online") is False:
             raise TuyaError("offline", MSG_OFFLINE)
-        stamp = result.get("update_time")
-        if isinstance(stamp, (int, float)) and not isinstance(stamp, bool) and stamp > 0:
-            return float(stamp) if stamp > 1e11 else float(stamp) * 1000
-        return None
+
+    def _state_times(self, codes: list[str], now_ms: float) -> dict[str, int]:
+        """Each State code's newest report time, in ms, from the device's own report log. A code with no entry
+        in the look-back is left out, so its time is unknown."""
+        if not codes:
+            return {}
+        entries, _cut = self._logs(sorted(codes), now_ms - STATE_LOOKBACK_MS, now_ms)
+        return {entry["code"]: entry["time"] for entry in entries}  # oldest first, so the newest wins
 
     def _logs(self, codes: list[str], start_ms: float, end_ms: float, size: int = 100) -> tuple[list[dict], bool]:
         """The device's own Event_Log entries for these codes, oldest first, and whether the page cap cut them short.
@@ -1095,7 +1101,8 @@ class TuyaCloudDriver:
         now_ms = self._clock() * 1000
         spec = self._spec()
         status = self._status()
-        device_ms = self._device_time()
+        self._check_online()
+        times = self._state_times([code for code in self._states if code in status], now_ms)
         routine = self._setting("routineMinutes", 120) * 60
         for code, feature in self._states.items():
             if code not in status:
@@ -1107,6 +1114,7 @@ class TuyaCloudDriver:
             self._last_sent[code] = (value, self._clock())
             shown = f"{value} {unit}" if unit else f"{value}"
             summary = f"{pretty_code(code)}: {shown}."
+            device_ms = times.get(code)
             details: dict = {"code": code, "deviceTime": "reported" if device_ms else "unknown"}
             if unit:
                 details["unit"] = unit
@@ -1176,7 +1184,7 @@ class TuyaCloudDriver:
         try:
             spec = self._spec()
             status = self._status()
-            self._device_time()
+            self._check_online()
             if self._events:
                 now_ms = self._clock() * 1000
                 self._logs(list(self._events), now_ms - 600000, now_ms, size=1)
@@ -1763,16 +1771,20 @@ def cmd_login(args) -> int:
             label = field_def.get("label", field_name)
             default = field_def.get("default")
             is_secret = field_def.get("secret", False)
+            choices = field_def.get("choices")
             prompt = f"  {label}"
+            if choices:
+                prompt += f" ({', '.join(str(c) for c in choices)})"
             if default is not None:
                 prompt += f" [{default}]"
             prompt += ": "
-            if is_secret:
-                value = getpass.getpass(prompt)
-            else:
-                value = input(prompt).strip()
-            if not value and default is not None:
-                value = str(default)
+            while True:
+                value = getpass.getpass(prompt) if is_secret else input(prompt).strip()
+                if not value and default is not None:
+                    value = str(default)
+                if not choices or value in choices:
+                    break
+                print(f"  Choose one of: {', '.join(str(c) for c in choices)}.", flush=True)
             login[field_name] = value
         save_login(device["id"], login)
         print("  Saved. A running gateway reconnects with it within a few seconds.", flush=True)
