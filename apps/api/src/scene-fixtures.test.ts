@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { sceneAction } from "../scripts/scene-actions.js";
+import { createSceneActionLog, type SceneActionRecord } from "../scripts/scene-results.js";
 
 import { describe, expect, it } from "vitest";
 
@@ -138,5 +139,37 @@ describe("the ask-for-a-still scenes (V2 Mates choose to move, Requirement 9)", 
     } finally {
       await pool.end();
     }
+  });
+});
+
+describe("a picture that answers an action in a scene (V2 Mates choose to move, Requirement 9.2)", () => {
+  const record = (over: Partial<SceneActionRecord> = {}): SceneActionRecord => ({
+    id: "action-1", providerId: "p-0", mateId: "mate-0", action: "pi.camera.take-picture", command: { action: "take-picture" }, label: "taking a picture",
+    entry: undefined, purpose: "A picture of the baseboard.", askedIn: null, createdAt: "2026-11-19T06:08:53.000Z", finishedAt: null,
+    resultObservationId: null, resultMediaIds: [], ...over,
+  });
+  const picture = { id: "obs-1", providerId: "p-0", mediaIds: ["pictures/sunroom-run.jpg"] };
+
+  it("answers the newest open action of the device that sent it, and finishes it", () => {
+    const log = createSceneActionLog();
+    log.add(record({ id: "action-1" }));
+    log.add(record({ id: "action-2", createdAt: "2026-11-19T06:09:00.000Z" }));
+    expect(log.newestOpen("p-0")?.id).toBe("action-2");
+    expect(log.answer("action-2", picture, "2026-11-19T06:09:10.000Z")).toBe(true);
+    expect(log.newestOpen("p-0")?.id).toBe("action-1");
+    expect(log.outcomeOf("action-2", "Moulder's chassis", false)).toMatchObject({
+      mateId: "mate-0", resultObservationId: "obs-1", movement: false, lineExists: false,
+      action: { commandStatus: "sent", outcome: "successful", finishedAt: "2026-11-19T06:09:10.000Z", resultMediaIds: ["pictures/sunroom-run.jpg"] },
+    });
+  });
+
+  it("does not link a picture from another device, or to an action already answered, and has no outcome for an unknown action", () => {
+    const log = createSceneActionLog();
+    log.add(record());
+    expect(log.answer("action-1", { ...picture, providerId: "p-1" }, "2026-11-19T06:09:10.000Z")).toBe(false);
+    expect(log.answer("action-1", picture, "2026-11-19T06:09:10.000Z")).toBe(true);
+    expect(log.answer("action-1", picture, "2026-11-19T06:09:20.000Z")).toBe(false);
+    expect(log.newestOpen("p-0")).toBeUndefined();
+    expect(log.outcomeOf("action-9", "Moulder's chassis", false)).toBeNull();
   });
 });
