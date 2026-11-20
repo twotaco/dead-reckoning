@@ -1,5 +1,5 @@
 import type { QueryResultRow } from "pg";
-import { BOUNDED_MOVEMENT_CAPABILITY } from "@dead-reckoning/domain";
+import { actionLabel, BOUNDED_MOVEMENT_CAPABILITY } from "@dead-reckoning/domain";
 
 import type { RepositoryTransactionClient } from "./repositories.js";
 import type { VerifiedPrincipalContext } from "./transaction-runner.js";
@@ -63,6 +63,8 @@ export type DeviceActionSummary = Readonly<{
   /** The Channel message that proposed it, for a Mate's proposal. */
   channelMessageId: string | null;
   purpose: string;
+  /** The one name for the action, from its registry entry with its settings filled in. */
+  label: string;
 }>;
 
 /** One Body's open Movement_Loop, as the Channel work reads it. */
@@ -140,7 +142,23 @@ type Row = QueryResultRow & Record<string, unknown>;
 
 const SUMMARY_COLUMNS = `a.id, a.provider_id, c.name AS capability, a.requested_by, a.approval_status, a.command_status,
   a.outcome, a.command, a.device_response, a.blocked_reason, a.created_at, a.finished_at, a.channel_message_id, a.purpose,
-  a.expires_at`;
+  a.expires_at, found.definition`;
+
+/** The registry definition of the action's capability, found as the Channel finds a capability's. */
+const DEFINITION_JOIN = `LEFT JOIN LATERAL (
+    SELECT item AS definition
+    FROM app.installed_device AS d
+    JOIN catalog.device_model AS m
+      ON m.id = d.device_model_id
+      OR m.id IN (SELECT part.device_model_id FROM app.installed_device_part AS part WHERE part.provider_id = d.provider_id)
+    CROSS JOIN LATERAL jsonb_array_elements(m.capability_definitions) AS item
+    WHERE d.provider_id = a.provider_id AND item->>'name' = c.name
+    LIMIT 1
+  ) AS found ON true`;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 function summary(row: Row): DeviceActionSummary {
   // A proposal nobody answered in time has lapsed, even before anything marks it.
@@ -160,6 +178,8 @@ function summary(row: Row): DeviceActionSummary {
     finishedAt: row.finished_at === null || row.finished_at === undefined ? null : new Date(row.finished_at as string).toISOString(),
     channelMessageId: row.channel_message_id === null || row.channel_message_id === undefined ? null : String(row.channel_message_id),
     purpose: String(row.purpose ?? ""),
+    label: actionLabel({ name: row.capability, ...(isRecord(row.definition) ? row.definition : {}) },
+      isRecord(row.command) ? row.command : {}),
   };
 }
 
@@ -306,6 +326,7 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
       SELECT ${SUMMARY_COLUMNS}
       FROM app.action_record AS a
       JOIN app.provider_capability AS c ON c.id = a.capability_id
+      ${DEFINITION_JOIN}
       WHERE a.organization_id = $1 AND a.environment_id = $2 AND a.channel_message_id IS NOT NULL
       ORDER BY a.created_at DESC
       LIMIT 50
@@ -324,6 +345,7 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
       SELECT DISTINCT ON (a.provider_id) ${SUMMARY_COLUMNS}
       FROM app.action_record AS a
       JOIN app.provider_capability AS c ON c.id = a.capability_id
+      ${DEFINITION_JOIN}
       WHERE a.organization_id = $1 AND a.environment_id = $2
       ORDER BY a.provider_id, a.created_at DESC
     `, [this.context.organizationId, environmentId]);

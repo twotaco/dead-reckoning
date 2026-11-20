@@ -174,6 +174,21 @@ describeDatabase("PostgreSQL: general actions (the database)", () => {
     await clearActions();
   });
 
+  it("hands the Channel each action's entry, and names an action by its label with its settings filled in", async () => {
+    const crew = await runner.run(asAgent, (repositories) => repositories.channel.crew(seed.environment));
+    const body = crew.find((mate) => mate.id === ids.mate)?.body;
+    const capability = (name: string) => body?.capabilities.find((item) => item.name === name);
+    expect(capability(RUN)?.action).toMatchObject({ label: "a {seconds}-second run, then back to the dock", do: "bounded-run", returns: "path", within: 240 });
+    expect(capability(FIND)?.action).toMatchObject({ label: "playing its sound", returns: "nothing" });
+    const action = await propose(RUN, { seconds: 30 });
+    const latest = (await runner.run(asOwner("tenant_read"), (repositories) => repositories.deviceActions.latest(seed.environment)))
+      .find((item) => item.id === action);
+    expect(latest?.label).toBe("a 30-second run, then back to the dock");
+    const proposals = await runner.run(asOwner("tenant_read"), (repositories) => repositories.deviceActions.proposals(seed.environment));
+    expect(proposals.find((item) => item.id === action)?.label).toBe("a 30-second run, then back to the dock");
+    await clearActions();
+  });
+
   it("takes a missing setting's default, from nothing at all or from null", async () => {
     for (const settings of [{}, { seconds: null }]) {
       const action = await propose(RUN, settings);

@@ -2,7 +2,7 @@
 
 ## Overview
 
-Tasks 1 to 5 build the whole story and need no hardware, no deploy, and no live model account. The build runs one top-level group at a time, with a review after each. Every group from 1 to 5 ends with `npm run build`, `npm run lint`, and `npm test`, with `POSTGRES_TEST_DATABASE_URL` forwarded on the command line from `~/dead-reckoning-test.env` (sourcing the file alone has not been enough in a worker's shell), and it reports the count of tests that ran, with none skipped. Where the board program changed it also runs `npm run test:device-agent`, and where the Gateway program changed it runs `npm run test:gateway`. A group's checks must pass before the next group starts.
+Tasks 1 to 5 build the whole story and need no hardware, no deploy, and no live model account. Groups 1 to 5 are built in one go, each group's checks passing before the next; the owner reviews once, after group 5. Every group from 1 to 5 ends with `npm run build`, `npm run lint`, and `npm test`, with `POSTGRES_TEST_DATABASE_URL` forwarded on the command line from `~/dead-reckoning-test.env` (sourcing the file alone has not been enough in a worker's shell), and it reports the count of tests that ran, with none skipped. Where the board program changed it also runs `npm run test:device-agent`, and where the Gateway program changed it runs `npm run test:gateway`. A group's checks must pass before the next group starts.
 
 Task 6 needs the owner and is the last group. Nothing in tasks 1 to 5 touches production or a real device.
 
@@ -45,35 +45,36 @@ Rules that hold for every group:
   - [x] 1.6 Run the checks. Run the migration on a freshly recreated throwaway database as well as on the existing one, and say which was done. Ask the owner to drop a database; never run `DROP DATABASE` from a shell.
   - Proved by: the property tests in `packages/postgres/src/general-actions.property.test.ts`, the integration tests in `packages/postgres/src/general-actions.integration.test.ts`, and `packages/postgres/src/migrations.test.ts`.
 
-- [ ] 2. The Channel: what the Mate is given, and a proposal with settings
-  - [ ] 2.1 Carry the entry to the Channel
+- [x] 2. The Channel: what the Mate is given, and a proposal with settings
+  - [x] 2.1 Carry the entry to the Channel
     - Add `action` to `ChannelCapability` and read it in `ChannelRepository.#capabilities` from the definition it already joins.
     - Add `label`, `settings`, `returns` and `within` to `Ability` and build them in `crewMember` (`apps/api/src/channel-work.ts`) from the entry, with `what` from its `does` or its summary.
     - Add `actionLabel(definition, settings)` to `packages/application/src/channel.ts` and `label` to `DeviceActionSummary` (`packages/postgres/src/device-action-repository.ts`).
     - _Requirements: 2.1, 2.2, 4.1, 4.3_
-  - [ ] 2.2 Take settings in a proposal
+  - [x] 2.2 Take settings in a proposal
     - `MateTurn.propose` takes `settings` in place of `seconds`; the output schema carries a list of `{ name, value }` pairs (`additionalProperties: false`) and `validateMateTurn` turns it into an object, keeps the first value for a name, and counts more than 8 pairs as a Validator_Rescue. Remove the `seconds` clamp.
     - `DeviceActionRepository.propose` sends `{ settings }` as the requested values. Bounded movement is not changed.
     - _Requirements: 3.1, 3.4, 3.6_
-  - [ ] 2.3 Update the instructions
+  - [x] 2.3 Update the instructions
     - Change the `Actions:` paragraph and the sentence about asking senses for new readings as the design says. Name no action.
     - _Requirements: 2.1, 2.3-2.5_
-  - [ ] 2.4 Remove the words in code
+  - [x] 2.4 Remove the words in code
     - Replace `proposedWhat` and `proposalWhat` (`channel-work.ts`) and the capability comparisons in `proposalView` (`animates-world.ts`) with the label, so `openAction`, the refusal line, and `ProposalView.what` all read it.
     - Search the repository for the strings `local.action.bounded-start-stop`, `local.action.find` and `local.action.dock` outside migrations, tests and the movement code, and for `seconds` in the proposal path, and remove each use that names or words an action.
     - _Requirements: 4.1-4.4_
-  - [ ]* 2.5 Write the property test
+  - [x]* 2.5 Write the property test
     - **Property 3: A Mate is given an action only if its Body has it, and only the entry's words**
     - **Validates: Requirements 2.1, 2.2, 2.5**
-  - [ ] 2.6 Write tests
+  - [x] 2.6 Write tests
     - A Mate's turn input lists each action with its label, settings, returns and time, for the Roomba's three actions and the camera's, with no action it does not have.
     - A proposal with settings reaches `deviceActions.propose` as `settings`; a refused setting comes back as a Director note addressed to the Mate with the database's sentence.
     - A proposal under a line is named by its label whatever words the Mate used.
     - No test and no source line outside migrations names an action by comparing its capability name.
     - The tests listed in the design for `channel.test.ts`, `channel-work.test.ts` and `animates-world.test.ts` are changed and listed in the pull request.
     - _Requirements: 2.1-2.5, 3.1, 3.3, 4.1-4.4_
-  - [ ] 2.7 Run the checks.
-  - Proved by: `packages/application/src/channel.test.ts`, `packages/application/src/channel-actions.property.test.ts`, `apps/api/src/channel-work.test.ts` and `apps/api/src/animates-world.test.ts`.
+  - [x] 2.7 Add the optional `step` on a number setting (the owner asked for it after the spec merged; see the design's "Step on a number setting"). A new migration, `1762100000060_action_setting_step.sql`, with a `-- Down Migration` section: `catalog.check_action_entries` refuses a step that is not a number above zero, and a min, max or default that is not a multiple of it; `app.action_command` refuses a value that is not a multiple of it with a sentence, as it does one out of range; the Roomba's run gets `"step": 1`. Update `packages/postgres/MIGRATIONS.md`. Test both checks, the Roomba's step, and the Down section.
+  - [x] 2.8 Run the checks.
+  - Proved by: `packages/application/src/channel.test.ts`, `packages/application/src/channel-actions.property.test.ts`, `apps/api/src/channel-work.test.ts`, `apps/api/src/animates-world.test.ts`, `packages/postgres/src/general-actions.integration.test.ts` and `packages/postgres/src/action-setting-step.integration.test.ts`.
 
 - [ ] 3. The result path: the outcome line and the result Observation
   - [ ] 3.1 Queue the outcome

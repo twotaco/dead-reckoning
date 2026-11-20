@@ -1,0 +1,52 @@
+/**
+ * An Action_Entry: the part of a physical capability's registry definition that describes the action
+ * (the `action` object beside its name, kind and summary). The database checks it when it is saved
+ * (`catalog.check_action_entries`) and checks a proposal's settings against it (`app.action_command`).
+ */
+export type ActionSettingEntry =
+  | Readonly<{ type: "number"; label?: string; unit?: string; min: number; max: number; step?: number; default: number }>
+  | Readonly<{ type: "choice"; label?: string; choices: readonly string[]; default: string }>;
+
+export type ActionReturns = "picture" | "reading" | "path" | "nothing";
+
+export type ActionEntry = Readonly<{
+  label: string;
+  does?: string;
+  do: string;
+  settings?: Readonly<Record<string, ActionSettingEntry>>;
+  returns: ActionReturns;
+  /** Roughly how many seconds until the result, when `returns` is not `nothing`. */
+  within?: number;
+}>;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Reads an `action` object off a registry definition, or undefined when it has none (or an unusable one). */
+export function actionEntryOf(definition: unknown): ActionEntry | undefined {
+  if (!isRecord(definition) || !isRecord(definition.action)) return undefined;
+  const entry = definition.action;
+  return typeof entry.label === "string" && typeof entry.do === "string" ? entry as unknown as ActionEntry : undefined;
+}
+
+/**
+ * The one name for an action, wherever it is shown: the entry's label with each `{setting}` filled from the
+ * settings given (else the entry's default), else the definition's summary, else its capability name.
+ */
+export function actionLabel(
+  definition: Readonly<{ name?: unknown; summary?: unknown; action?: unknown }> | null | undefined,
+  settings: Readonly<Record<string, unknown>> = {},
+): string {
+  const entry = actionEntryOf(definition);
+  if (entry !== undefined) {
+    return entry.label.replace(/\{([^{}]*)\}/gu, (whole, name: string) => {
+      const given = settings[name];
+      if (typeof given === "string" || typeof given === "number") return String(given);
+      const fallback = entry.settings?.[name]?.default;
+      return fallback === undefined ? whole : String(fallback);
+    });
+  }
+  if (typeof definition?.summary === "string" && definition.summary.trim() !== "") return definition.summary;
+  return typeof definition?.name === "string" ? definition.name : "the action";
+}

@@ -307,7 +307,7 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
             label: "a {seconds}-second run, then back to the dock",
             does: "Starts cleaning, stops after the number of seconds, then goes back to the dock.",
             do: "bounded-run",
-            settings: { seconds: { type: "number", label: "How long", unit: "seconds", min: 10, max: 120, default: 45 } },
+            settings: { seconds: { type: "number", label: "How long", unit: "seconds", min: 10, max: 120, step: 1, default: 45 } },
             returns: "path",
             within: 240,
           },

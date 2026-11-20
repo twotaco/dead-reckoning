@@ -156,8 +156,7 @@ export type DeviceActionView = Readonly<{
 export function deviceActionView(action: DeviceActionSummary): DeviceActionView {
   const response = action.response ?? {};
   const said = typeof response.summary === "string" ? response.summary : null;
-  const seconds = typeof action.command?.seconds === "number" ? action.command.seconds : null;
-  const run = seconds === null ? "the action" : `a ${seconds}-second run`;
+  const run = action.label;
   const [state, summary]: [DeviceActionView["state"], string] =
     action.approvalStatus === "expired" || action.approvalStatus === "rejected"
       ? ["lapsed", action.blockedReason === null ? "It didn't run." : `It didn't run: ${action.blockedReason}.`]
@@ -206,12 +205,7 @@ export type ProposalView = Readonly<{
 }>;
 
 export function proposalView(action: DeviceActionSummary): ProposalView {
-  const seconds = typeof action.command?.seconds === "number" ? action.command.seconds : null;
-  const what = action.capability === "local.action.bounded-start-stop" && seconds !== null
-    ? `a ${seconds}-second run, then back to the dock`
-    : action.capability === "local.action.find" ? "play its sound"
-      : action.capability === "local.action.dock" ? "go back to the dock"
-        : action.capability;
+  const what = action.label;
   const said = typeof action.response?.summary === "string" ? action.response.summary : null;
   const [state, summary]: [ProposalView["state"], string] =
     action.approvalStatus === "pending" ? ["waiting_for_approval", "Waiting for someone to approve it."]

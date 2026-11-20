@@ -93,6 +93,10 @@ The Roomba's run, as it moves onto an entry:
 
 The Roomba's other two entries: dock (label "going back to the dock", `do` `dock`, no settings, returns `nothing`) and find (label "playing its sound", `do` `find`, no settings, returns `nothing`).
 
+### Step on a number setting
+
+The owner asked, after this spec merged, for an optional `step` on a number setting: `{type: "number", min, max, step, default}`. When present, it must be a number above zero, and `min`, `max` and `default` must each be a multiple of it (measured from zero). A proposal's value must be a multiple of it too, and one that is not is refused with a sentence, as a value out of range is ("seconds must be a multiple of 1 (it was 47.5)"). The Roomba's run gets `"step": 1`, so a fraction of a second is refused. It is a separate migration, `1762100000060_action_setting_step.sql`, so migration 059 stays as reviewed.
+
 ### The registry check
 
 `catalog.check_gateway_ways` (latest form in `...057`) already runs on every insert or update of `capability_definitions` and `connections`. A new trigger function `catalog.check_action_entries` runs on `capability_definitions` only, so the Gateway check is not touched. It refuses a malformed entry with a plain message for each rule in Requirement 1.4. A definition with no `action` object passes.

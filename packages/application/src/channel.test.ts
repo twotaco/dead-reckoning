@@ -89,9 +89,15 @@ describe("the Channel", () => {
 
     // A Mate proposes only its own actions, within bounds, and only while saying something.
     const run = "local.action.bounded-start-stop";
-    const withRun: MateTurnInput = { ...turnInput, mate: { ...turnInput.mate, actions: [{ what: "Short run.", working: true, id: run }] } };
-    expect(validateMateTurn({ say: "Let me look.", addressMateIds: [], showImage: false, propose: { action: run, seconds: 600 } }, withRun).propose)
-      .toEqual({ action: run, seconds: 120 });
+    const withRun: MateTurnInput = { ...turnInput, mate: { ...turnInput.mate, actions: [{
+      what: "Short run.", working: true, id: run,
+      settings: { seconds: { type: "number", min: 10, max: 120, default: 45 } },
+    }] } };
+    // Settings go through as given, a number written as digits becomes a number, and nothing is clamped: the database checks them.
+    expect(validateMateTurn({ say: "Let me look.", addressMateIds: [], showImage: false, propose: { action: run, settings: [{ name: "seconds", value: "600" }] } }, withRun).propose)
+      .toEqual({ action: run, settings: { seconds: 600 } });
+    expect(validateMateTurn({ say: "Let me look.", addressMateIds: [], showImage: false, propose: { action: run, settings: [] } }, withRun).propose)
+      .toEqual({ action: run, settings: {} });
     expect(validateMateTurn({ say: "Let me look.", addressMateIds: [], showImage: false, propose: { action: "onvif.ptz-control", seconds: 30 } }, withRun).propose)
       .toBeNull();
     expect(validateMateTurn({ say: "", addressMateIds: [], showImage: false, propose: { action: run, seconds: 30 } }, withRun).propose).toBeNull();
@@ -105,6 +111,20 @@ describe("the Channel", () => {
     expect(validateDirectorChoice({ mateId: "", request: "Anything" }, input)).toEqual({ mateId: null, request: null });
   });
 
+  it("keeps the first value for a setting, counts more than 8 settings once, and leaves bounded movement its own seconds", () => {
+    const run = "local.action.bounded-start-stop";
+    const withRun: MateTurnInput = { ...turnInput, mate: { ...turnInput.mate, actions: [{ what: "Short run.", working: true, id: run }] } };
+    const turn = (settings: unknown) => ({ say: "Go.", addressMateIds: [], showImage: false, propose: { action: run, settings } });
+    expect(validateMateTurn(turn([{ name: "seconds", value: "30" }, { name: "seconds", value: "90" }, { name: "mode", value: "fast" }]), withRun).propose)
+      .toEqual({ action: run, settings: { seconds: "30", mode: "fast" } });
+    const heard: string[] = [];
+    const many = Array.from({ length: 10 }, (_, index) => ({ name: `s${index}`, value: String(index) }));
+    const kept = validateMateTurn(turn(many), withRun, (what) => heard.push(what)).propose;
+    expect(Object.keys(kept?.settings ?? {})).toHaveLength(8);
+    expect(heard).toHaveLength(1);
+    expect(validateMateTurn(turn("nonsense"), withRun).propose).toEqual({ action: run, settings: {} });
+  });
+
   it("reports what it rescued from a Mate's turn and a Director's choice, once each", () => {
     const heard: string[] = [];
     const note = (what: string) => heard.push(what);
@@ -112,9 +132,9 @@ describe("the Channel", () => {
     const withRun: MateTurnInput = { ...turnInput, mate: { ...turnInput.mate, actions: [{ what: "Short run.", working: true, id: run }] } };
     const unsensed: MateTurnInput = { ...withRun };
     delete (unsensed as { sensed?: unknown }).sensed;
-    expect(validateMateTurn({ say: "Go.", addressMateIds: ["deep-focus", "moulder", "nobody"], showImage: true, propose: { action: run, seconds: 600 } }, unsensed, note))
-      .toEqual(validateMateTurn({ say: "Go.", addressMateIds: ["deep-focus", "moulder", "nobody"], showImage: true, propose: { action: run, seconds: 600 } }, unsensed));
-    expect(heard).toEqual(["addressed 2 who are not another crew member", "proposal seconds 600 clamped to 10–120", "showed a picture it had not sensed"]);
+    expect(validateMateTurn({ say: "Go.", addressMateIds: ["deep-focus", "moulder", "nobody"], showImage: true, propose: { action: run, settings: [{ name: "seconds", value: "600" }] } }, unsensed, note))
+      .toEqual(validateMateTurn({ say: "Go.", addressMateIds: ["deep-focus", "moulder", "nobody"], showImage: true, propose: { action: run, settings: [{ name: "seconds", value: "600" }] } }, unsensed));
+    expect(heard).toEqual(["addressed 2 who are not another crew member", "showed a picture it had not sensed"]);
     heard.length = 0;
     validateMateTurn({ say: "", addressMateIds: [], showImage: false, propose: { action: run, seconds: 30 } }, withRun, note);
     validateMateTurn({ say: "Hm.", addressMateIds: [], showImage: false, propose: { action: "onvif.ptz-control", seconds: 30 } }, withRun, note);

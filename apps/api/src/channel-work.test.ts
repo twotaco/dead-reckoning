@@ -14,7 +14,7 @@ import type {
 } from "@dead-reckoning/postgres";
 import { describe, expect, it, vi } from "vitest";
 
-import { channelWorkHandlers, deviceOutput } from "./channel-work.js";
+import { channelWorkHandlers, crewMember, deviceOutput } from "./channel-work.js";
 import { citedObservations } from "./perceptions.js";
 
 const ENV = "f6f357b8-490c-437a-83ea-f0fb88a421de";
@@ -22,11 +22,21 @@ const as = (operation: string) => ({
   principalId: "agent", principalType: "background_agent" as const, organizationId: "org", environmentIds: [ENV], operation,
 });
 
+/** The Roomba's run, as the registry gives it. */
+const RUN_ENTRY = {
+  label: "a {seconds}-second run, then back to the dock",
+  does: "Starts cleaning, stops after the number of seconds, then goes back to the dock.",
+  do: "bounded-run",
+  settings: { seconds: { type: "number" as const, label: "How long", unit: "seconds", min: 10, max: 120, step: 1, default: 45 } },
+  returns: "path" as const,
+  within: 240,
+};
+
 const roomba = {
   providerId: "p-roomba", alias: "Moulder's chassis",
   capabilities: [
     { name: "local.telemetry.robot-state", kind: "read", summary: "Battery and mission state.", status: "unverified" as const, trigger: { kind: "event" } },
-    { name: "local.action.bounded-start-stop", kind: "physical_action", summary: "Start, then stop.", status: "unverified" as const },
+    { name: "local.action.bounded-start-stop", kind: "physical_action", summary: "Start, then stop.", status: "unverified" as const, action: RUN_ENTRY },
   ],
   latest: [],
 };
@@ -54,7 +64,8 @@ const damp: ChannelObservation = {
 function harness(options: Readonly<{
   scenario?: string;
   observations?: ChannelObservation[];
-  refuseProposal?: boolean;
+  /** True: the database says the device is busy. A sentence: it refuses the proposal's settings with that sentence. */
+  refuseProposal?: boolean | string;
   /** The newest message under the conversation hold. */
   newest?: string;
   summary?: { summary: string; throughSequence: number } | null;
@@ -164,6 +175,7 @@ function harness(options: Readonly<{
       latest: async () => options.actions ?? [],
       propose: async (...args: unknown[]) => {
         proposed.push(args);
+        if (typeof options.refuseProposal === "string") throw new DeviceActionError("invalid_input", options.refuseProposal);
         if (options.refuseProposal) throw new DeviceActionError("busy", "The device already has an action waiting or running.");
         return "action-1";
       },
@@ -355,7 +367,10 @@ describe("the Channel's work", () => {
     const input = model.speak.mock.calls[0]![0];
     expect(input.mate).toMatchObject({ id: "deep-focus", body: "Deck cam", senses: [{ what: "Motion events.", working: true }],
       voice: "Clipped log entries.", lens: "The world is a frame.", sampleLines: ["I record. I don't explain."] });
-    expect(input.crew.find((member) => member.name === "Moulder")?.actions).toEqual([{ what: "Start, then stop.", working: false, id: "local.action.bounded-start-stop" }]);
+    expect(input.crew.find((member) => member.name === "Moulder")?.actions).toEqual([{
+      what: RUN_ENTRY.does, working: false, id: "local.action.bounded-start-stop", label: "a 45-second run, then back to the dock",
+      settings: RUN_ENTRY.settings, returns: "path", within: 240,
+    }]);
     expect(input.crew.map((member) => member.name)).toEqual(["Moulder", "Scullery"]);
     // The Director's direction is private stage direction, never a line to answer.
     expect(input.recent.map((line) => line.speaker)).toEqual(["Owner"]);
@@ -386,7 +401,7 @@ describe("the Channel's work", () => {
     for (const refuseProposal of [false, true]) {
       const { run, model, posted, queued, proposed } = harness({ refuseProposal });
       model.speak.mockResolvedValueOnce({ say: "Let me sweep the sunroom.", addressMateIds: [], showImage: false, picture: null,
-        propose: { action: "local.action.bounded-start-stop", seconds: 45 } });
+        propose: { action: "local.action.bounded-start-stop", settings: { seconds: 45 } } });
       await run("mate_turn", { mateId: "moulder", wake: "heartbeat", chain: 0 });
       expect(posted[0]).toMatchObject({ senderMateId: "moulder", body: "Let me sweep the sunroom." });
       // A note that it didn't go ahead is a Perception for the Mate it names, and for no one else.
@@ -397,15 +412,42 @@ describe("the Channel's work", () => {
       // A refusal is said in the Channel, to the Mate, and wakes nobody.
       expect(posted.slice(1)).toEqual(refuseProposal ? [expect.objectContaining({
         senderKind: "director", addresseeMateIds: ["moulder"], wakeReason: "none",
-        body: "Moulder: a 45-second run didn't go ahead. The device already has an action waiting or running.",
-        request: { refused: { what: "a 45-second run", reason: "The device already has an action waiting or running." } },
+        body: "Moulder: a 45-second run, then back to the dock didn't go ahead. The device already has an action waiting or running.",
+        request: { refused: { what: "a 45-second run, then back to the dock", reason: "The device already has an action waiting or running." } },
       })] : []);
     }
   });
 
+  it("says a refused setting in the Channel, to the Mate, with the database's own sentence", async () => {
+    const sentence = "Seconds must be a number from 10 to 120 (it was 500).";
+    const { run, model, posted, proposed } = harness({ refuseProposal: sentence });
+    model.speak.mockResolvedValueOnce({ say: "A long one, then.", addressMateIds: [], showImage: false, picture: null,
+      propose: { action: "local.action.bounded-start-stop", settings: { seconds: 500 } } });
+    await run("mate_turn", { mateId: "moulder", wake: "heartbeat", chain: 0 });
+    expect(proposed[0]?.[3]).toEqual({ seconds: 500 });
+    expect(posted[1]).toMatchObject({ senderKind: "director", addresseeMateIds: ["moulder"],
+      body: `Moulder: a 500-second run, then back to the dock didn't go ahead. ${sentence}` });
+  });
+
+  it("lists each of a Mate's actions with its label, settings, what it returns and its time, and no action its Body lacks", () => {
+    const picture = { label: "take a picture", does: "Takes one still and sends it.", do: "take-picture", settings: {}, returns: "picture" as const, within: 30 };
+    const body = { ...roomba, capabilities: [...roomba.capabilities,
+      { name: "pi.camera.take-picture", kind: "physical_action", summary: "Take a picture now.", status: "available" as const, action: picture },
+      { name: "local.action.find", kind: "physical_action", summary: "Play a sound so it can be found.", status: "unverified" as const }] };
+    const member = crewMember({ ...crew[0]!, body });
+    expect(member.actions).toEqual([
+      expect.objectContaining({ id: "local.action.bounded-start-stop", label: "a 45-second run, then back to the dock", settings: RUN_ENTRY.settings, returns: "path", within: 240 }),
+      { what: "Takes one still and sends it.", working: true, id: "pi.camera.take-picture", label: "take a picture", settings: {}, returns: "picture", within: 30 },
+      // No entry: the registry's summary, and nothing added in code.
+      { what: "Play a sound so it can be found.", working: false, id: "local.action.find" },
+    ]);
+    expect(crewMember({ ...crew[0]!, body: camera }).actions).toEqual([]);
+    expect(crewMember({ ...crew[0]!, body: null }).actions).toEqual([]);
+  });
+
   it("tells the Director and the other Mates whose action is underway", async () => {
     const pending = [{ providerId: "p-roomba", capability: "local.action.bounded-start-stop", approvalStatus: "approved",
-      commandStatus: "claimed", finishedAt: null, command: { action: "bounded-run", seconds: 30 } }];
+      commandStatus: "claimed", finishedAt: null, label: "a 30-second run", command: { action: "bounded-run", seconds: 30 } }];
     const { run, model } = harness({ actions: pending, scenario: "Watch the house." });
     await run("heartbeat", {});
     const crew = model.heartbeat.mock.calls[0]![0].crew;
@@ -437,7 +479,7 @@ describe("the Channel's work", () => {
   it("passes on the member's message a Mate's proposal answers, so asking counts as approving", async () => {
     const { run, model, proposed } = harness();
     model.speak.mockResolvedValueOnce({ say: "Off I go.", addressMateIds: [], showImage: false, picture: null,
-      propose: { action: "local.action.bounded-start-stop", seconds: 30 } });
+      propose: { action: "local.action.bounded-start-stop", settings: { seconds: 30 } } });
     await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0, askedIn: "owner-msg" });
     expect(proposed).toEqual([[ENV, "moulder", "local.action.bounded-start-stop", { seconds: 30 }, "Off I go.", "msg-1", "owner-msg"]]);
   });
@@ -483,7 +525,7 @@ describe("the Channel's work", () => {
   it("tells a Mate when one of its own actions is still waiting for a person, so it doesn't keep asking", async () => {
     const { run, model } = harness({ actions: [
       { providerId: "p-roomba", capability: "local.action.bounded-start-stop", approvalStatus: "pending", commandStatus: "not_claimed",
-        finishedAt: null, command: { action: "bounded-run", seconds: 45 } },
+        finishedAt: null, label: "a 45-second run", command: { action: "bounded-run", seconds: 45 } },
       { providerId: "p-cam", capability: "x", approvalStatus: "approved", commandStatus: "sent", finishedAt: "2026-11-07T01:00:00.000Z", command: null },
     ] });
     await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
@@ -1020,7 +1062,7 @@ describe("a Perception: every Mate thinks, and the one who most wants to speak d
     const { run, model, posted, proposed } = harness();
     model.think.mockImplementation(urges({ Moulder: 0.9 }));
     model.speak.mockResolvedValue({ say: "Let me sweep the sunroom.", addressMateIds: [], showImage: false, picture: null,
-      propose: { action: "local.action.bounded-start-stop", seconds: 45 } });
+      propose: { action: "local.action.bounded-start-stop", settings: { seconds: 45 } } });
     await run("perceive", job(), 1);
     await run("perceive", job(), 2);
     expect(posted).toHaveLength(1);
@@ -1147,7 +1189,7 @@ describe("a Perception: every Mate thinks, and the one who most wants to speak d
     const { run, model, posted, queued } = harness({ refuseProposal: true });
     model.think.mockImplementation(urges({ Moulder: 0.95 }));
     model.speak.mockResolvedValue({ say: "Let me sweep the sunroom.", addressMateIds: [], showImage: false, picture: null,
-      propose: { action: "local.action.bounded-start-stop", seconds: 45 } });
+      propose: { action: "local.action.bounded-start-stop", settings: { seconds: 45 } } });
     await run("perceive", job());
     const seen = new Set<unknown>();
     for (let next = queued.find((work) => work.kind === "perceive"); next !== undefined && seen.size < 30; next = queued.find((work) => work.kind === "perceive" && !seen.has(work))) {
