@@ -39,14 +39,21 @@ Each group ends with `npm run build`, `npm run lint` and `npm test` passing. Run
     - Tests that prove this group: `apps/api/src/mcp/animates-onboarding-power.test.ts` (manifest, skill frontmatter, `mcp.json`, tool names, credential shape, no cottage names, negative cases).
     - _Requirements: 9.1–9.6_
 
+  - [x] 2.3 Match Kiro's plugin loader (added 2026-11-20)
+    - The installed power showed "mcp.json has an unsupported or missing $schema, so no MCP servers were loaded" and no steering. Kiro's plugin loader loads only a `plugin.json` power's manifest, skills and `mcp.json`.
+    - Add the Agent Plugins MCP `$schema` and `"type": "streamable-http"` to `mcp.json`. Move the steering file's rules into the skill's first section, "Rules for this connection", and delete `steering/`. Update the README's file table, and add the line that a running Kiro does not see a variable set after it started.
+    - Update the test: `mcp.json` checks the `$schema`, no other top-level field and the server type; a new check that there is no `steering/` folder and the skill has its rules section; the steering file leaves the tool-name and cottage-name checks.
+    - Run `npm run build`, `npm run lint` and `npm test`.
+    - _Requirements: 1.1, 1.2, 8.1–8.4, 9.2, 9.3, 9.6_
+
 - [ ] 3. Live run in Kiro: needs the owner
   - [ ] 3.1 Install the power and run it once
-    - Owner: in the Kiro build recorded in `docs/agent-access/kiro-static-header-smoke.md`, install `powers/animates-onboarding/`, set `ANIMATES_AGENT_TOKEN` from an Agent Connection with the four setup permissions, and ask Kiro to add a device from the registry and a Mate for it. Approve each proposal in the Agent proposals panel, in the Agent access tab of the World page.
+    - Owner: in Kiro IDE (the build recorded in `docs/agent-access/kiro-static-header-smoke.md`, or the current one, recorded with the run), reinstall or update the power after task 2.3 so Kiro loads its MCP server, then install `powers/animates-onboarding/`, set `ANIMATES_AGENT_TOKEN` from an Agent Connection with the four setup permissions, and ask Kiro to add a device from the registry and a Mate for it. Approve each proposal in the Agent proposals panel, in the Agent access tab of the World page.
     - Use the default endpoint in `mcp.json`, `https://animates.world/mcp`. It is the one the Agent access tab shows.
     - This run can be the hackathon's new-device run: have Kiro add the new device from the registry and then give it a Mate in the same session, so one run covers this task and the recorded clip.
     - Record exactly what the device page offers for verifying a new device: a button (and its label), an automatic status, or only Try it.
     - Also try one device whose model is not in the registry, and one connection missing a draft permission.
-    - Note whether Kiro loaded the steering file, whether the skill started on the maker's request, and whether the skill's wording matches the page.
+    - Check that the power's page in Kiro lists the `animates` MCP server with no component issues. Note whether the skill started on the maker's request, and whether the skill's wording matches the page.
     - _Requirements: 10.1_
 
   - [ ] 3.2 Record the run
