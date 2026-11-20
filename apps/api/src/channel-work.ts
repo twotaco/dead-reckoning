@@ -386,8 +386,8 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       await runner.run(as("character_write"), async (repositories) => {
         for (const { mate, thought } of thinking) {
           if (thought === null) continue;
-          // Only the platform scales an Urge; the Mate is never told its own Talkativeness. A member's message is not scaled.
-          const saved = { ...thought, mateId: mate.id, scaledUrge: scaleUrge(thought.urge, readTalkativeness(mate.profile), perception.from === "member") };
+          // Only the platform scales an Urge; the Mate is never told its own Talkativeness. A request addressed to the Mate (a member's message, the Director's request, a line naming it) is not scaled.
+          const saved = { ...thought, mateId: mate.id, scaledUrge: scaleUrge(thought.urge, readTalkativeness(mate.profile), perception.from === "member" || perception.from === "director" || spokenToIds.includes(mate.id)) };
           await repositories.channel.recordThought({
             environmentId: job.environmentId, mateId: mate.id, perceptionId: perception.id, perceptionKind: perception.kind, momentId,
             urge: saved.urge, scaledUrge: saved.scaledUrge, importance: saved.importance, reason: saved.reason, text: saved.text,
@@ -401,7 +401,12 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       if (failed.length > 0 && !lastAttempt) throw new Error(`${failed.join(", ")} could not think about ${perception.id}`);
       if (failed.length > 0) log(`${failed.join(", ")} kept ${perception.id} with no Thought after ${job.attempts} attempts`);
 
-      const speakerId = chooseSpeaker(held);
+      // Lines each Mate has spoken in this Moment: the second tie-break, after importance.
+      const spoken = new Map<string, number>();
+      for (const kept of await runner.run(as("character_write"), (repositories) => repositories.channel.thoughtsInMoment(job.environmentId, momentId))) {
+        if (kept.spoke) spoken.set(kept.mateId, (spoken.get(kept.mateId) ?? 0) + 1);
+      }
+      const speakerId = chooseSpeaker(held, spoken);
       const mate = scene.receivers.find((member) => member.id === speakerId);
       const thought = held.find((candidate) => candidate.mateId === speakerId);
       if (mate === undefined || thought === undefined) {

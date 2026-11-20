@@ -158,6 +158,7 @@ function harness(options: Readonly<{
       holdConversation: async () => options.newest ?? "l2",
       unreflectedThoughts: async () => thoughts.slice(reflectedThoughts),
       thoughtsAbout: async (_env: string, perceptionId: string) => thoughts.filter((thought) => thought.perceptionId === perceptionId),
+      thoughtsInMoment: async (_env: string, momentId: string) => thoughts.filter((thought) => thought.momentId === momentId),
       recordThought: async (thought: Record<string, unknown>) => {
         if (thoughts.some((held) => held.mateId === thought.mateId && held.perceptionId === thought.perceptionId)) return false;
         thoughts.push({ ...thought, spoke: false });

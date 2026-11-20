@@ -177,6 +177,8 @@ export interface ChannelRepository {
   markThoughtSpoke(environmentId: string, mateId: string, perceptionId: string, messageId: string): Promise<boolean>;
   /** Every Mate's Thought about one Perception, so a retried job knows who already thought and who spoke. */
   thoughtsAbout(environmentId: string, perceptionId: string): Promise<readonly MateThoughtRecord[]>;
+  /** The Thoughts kept in one Moment, oldest first. */
+  thoughtsInMoment(environmentId: string, momentId: string): Promise<readonly MateThoughtRecord[]>;
   /** A Mate's Thoughts saved after a Channel message, oldest first. */
   thoughtsFor(environmentId: string, mateId: string, sinceSequence: number): Promise<readonly MateThoughtRecord[]>;
   /** The World's Thoughts no wrap-up has reflected on yet (newer than the summary's `thoughts_through`), oldest first. */
@@ -374,6 +376,16 @@ export class PgChannelRepository implements ChannelRepository {
       WHERE organization_id = $1 AND environment_id = $2 AND perception_id = $3
       ORDER BY created_at, id
     `, [this.context.organizationId, environmentId, perceptionId]);
+    return result.rows.map(toThought);
+  }
+
+  async thoughtsInMoment(environmentId: string, momentId: string): Promise<readonly MateThoughtRecord[]> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT * FROM app.mate_thought
+      WHERE organization_id = $1 AND environment_id = $2 AND moment_id = $3
+      ORDER BY created_at, id
+    `, [this.context.organizationId, environmentId, momentId]);
     return result.rows.map(toThought);
   }
 

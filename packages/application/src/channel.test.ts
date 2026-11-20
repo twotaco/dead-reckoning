@@ -552,6 +552,26 @@ describe("who speaks for a Perception", () => {
     expect(chooseSpeaker([{ mateId: "a", scaledUrge: scaleUrge(0.9, 0.5) }])).toBeNull();
   });
 
+  it("does not scale an Urge for a request addressed to one Mate, so a 0.7 Talkativeness Mate asked at 0.85 is chosen", () => {
+    expect(scaleUrge(0.85, 0.7)).toBe(0.595);
+    expect(scaleUrge(0.85, 0.7, true)).toBe(0.85);
+    expect(chooseSpeaker([{ mateId: "deep", scaledUrge: scaleUrge(0.85, 0.7, true), importance: 3 }])).toBe("deep");
+    expect(chooseSpeaker([{ mateId: "deep", scaledUrge: scaleUrge(0.85, 0.7), importance: 3 }])).toBeNull();
+  });
+
+  it("breaks a tie by importance, then by fewest lines in the Moment, then by Mate id", () => {
+    const tied = (importances: readonly [number, number, number]) => ["a", "b", "c"].map((mateId, at) => ({ mateId, scaledUrge: 0.85, importance: importances[at]! }));
+    expect(chooseSpeaker(tied([2, 4, 3]))).toBe("b");
+    // Equal importance: the Mate that has spoken fewest lines wins, whatever its id.
+    expect(chooseSpeaker(tied([3, 3, 3]), new Map([["a", 2], ["b", 1]]))).toBe("c");
+    expect(chooseSpeaker(tied([3, 3, 3]), new Map([["a", 1], ["b", 1], ["c", 2]]))).toBe("a");
+    // Equal on everything: Mate id.
+    expect(chooseSpeaker(tied([3, 3, 3]))).toBe("a");
+    // Importance outranks lines spoken; a higher Urge outranks both.
+    expect(chooseSpeaker(tied([3, 3, 5]), new Map([["c", 4]]))).toBe("c");
+    expect(chooseSpeaker([...tied([5, 5, 5]), { mateId: "d", scaledUrge: 0.9, importance: 1 }])).toBe("d");
+  });
+
   it("does not scale an Urge for a member's message, so a quiet Mate with Urge 0.7 speaks", () => {
     expect(scaleUrge(0.7, 0.5, true)).toBe(0.7);
     expect(chooseSpeaker([{ mateId: "a", scaledUrge: scaleUrge(0.7, 0.5, true) }])).toBe("a");

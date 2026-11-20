@@ -297,6 +297,7 @@ async function play(file: string): Promise<Played> {
       holdConversation: async () => [...messages].reverse().find((line) => line.senderKind !== "director")?.id ?? null,
       // The Thoughts the Mates kept: one per Mate and Perception, marked when its line is posted.
       thoughtsAbout: async (_env: string, perceptionId: string) => thoughts.filter((thought) => thought.perceptionId === perceptionId),
+      thoughtsInMoment: async (_env: string, momentId: string) => thoughts.filter((thought) => thought.momentId === momentId),
       recordThought: async (thought: NewMateThought) => {
         if (thoughts.some((kept) => kept.mateId === thought.mateId && kept.perceptionId === thought.perceptionId)) return false;
         thoughts.push({ ...thought, id: `thought-${thoughts.length + 1}`, afterSequence: messages.length, spoke: thought.channelMessageId !== null, createdAt: now() });
