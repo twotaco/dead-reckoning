@@ -12,7 +12,7 @@ import {
   evaluateTrigger,
   type ModelCallUsage,
   mentionedMates,
-  MATE_SYSTEM,
+  mateSystem,
   THINK_SYSTEM,
   validateDirectorChoice,
   validateMateTurn,
@@ -444,33 +444,34 @@ describe("a Thought", () => {
 });
 
 describe("the instructions for a Thought and a line", () => {
+  // A Body with every kind of ability, so the line's instructions hold every section.
+  const everything = mateSystem({
+    senses: [{ what: "Pictures", working: true, takesPictures: true }], actions: [{ what: "Go", working: true, id: "go" }], movement: {},
+  });
   it("name no genre and no World-specific word", () => {
     const worldWords = ["Moulder", "Scullery", "Deep Focus", "Roomba", "Braava", "Tapo", "Dead Reckoning", "Yamanakako", "cottage", "lightning",
       "haunt", "paranormal", "investigat", "genre", "in a story", "a story"];
-    for (const [name, text] of [["THINK_SYSTEM", THINK_SYSTEM], ["MATE_SYSTEM", MATE_SYSTEM]] as const) {
+    for (const [name, text] of [["THINK_SYSTEM", THINK_SYSTEM], ["mateSystem", everything]] as const) {
       for (const word of worldWords) expect(text.toLowerCase(), `${name} names ${word}`).not.toContain(word.toLowerCase());
     }
   });
 
-  it("carry the senses-to-interpret, told, and nothing-invented rule, and take tone from the World's configuration", () => {
-    for (const text of [THINK_SYSTEM, MATE_SYSTEM]) {
-      expect(text).toContain("Your senses are your own device and nothing else");
-      // A device's output is for the character to interpret, not to read out.
-      expect(text).toContain("None of that is words to repeat");
-      expect(text).toContain("decide from the picture what you see");
-      expect(text).toContain("Never invent a reading, a sense or a device you don't have");
-      expect(text).toContain("told by them, never as something you saw");
+  it("carry the interpret, told, and nothing-invented rule, and take tone from the World's configuration", () => {
+    for (const text of [THINK_SYSTEM, everything]) {
+      expect(text).toContain("A reading is not words to repeat: interpret it with everything else you know.");
+      expect(text).toContain("when there is a picture, decide from the picture");
+      expect(text).toContain("Never state a reading, sense, time, event or picture content that nothing you were given contains");
+      expect(text).toContain("State what others said as told by them.");
+      expect(text).toContain("from the World's description and Scenario");
     }
-    expect(THINK_SYSTEM).toContain("World's description and scenario");
-    expect(MATE_SYSTEM).toContain("World's description and Scenario");
   });
 
   it("tell a Mate that a proposal is a request, not something already happening", () => {
-    expect(MATE_SYSTEM).toContain("Say you are asking for it, not that it is happening: it happens only once it runs, and you will hear the result.");
+    expect(everything).toContain("say plainly what you are asking for and why: it is not happening until it runs.");
   });
 
   it("leave staying silent to the Thought, not the line", () => {
-    expect(MATE_SYSTEM).not.toMatch(/stay silent|empty say/u);
+    expect(everything).not.toMatch(/stay silent|empty say/u);
   });
 });
 
@@ -579,9 +580,9 @@ describe("who speaks for a Perception", () => {
   });
 
   it("tells every Mate never to say that something did not happen, beyond its own Body's senses", () => {
-    for (const text of [THINK_SYSTEM, MATE_SYSTEM]) {
-      expect(text).toContain("Never say that something did not happen");
-      expect(text).toContain("If you have no device, you know only what you were told");
+    for (const text of [THINK_SYSTEM, mateSystem({ senses: [], actions: [] })]) {
+      expect(text).toContain("never say that something did not happen unless your own device's senses cover it");
+      expect(text).toContain("If you have no device, you know only what you were told.");
     }
   });
 });

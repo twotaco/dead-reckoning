@@ -214,7 +214,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - Build `THINK_SCHEMA` and `MATE_TURN_SCHEMA` for each request. `cites.items` allows only the ids that request gave; `addressMateIds.items` only the crew's ids; `propose.action` only the Mate's own action ids and the empty string for proposing nothing. Where a list is empty, send no empty enum: give the array `maxItems: 0`.
     - Keep the existing validators and their Validator_Rescues as the backstop, for the Bedrock path too. Keep checking text lengths in code: Gemini does not enforce `maxLength` while it generates.
     - _Requirements: 4.7_
-  - [ ] 11.4 The instructions, put together for each Mate
+  - [x] 11.4 The instructions, put together for each Mate
     - Replace `SAY_ONLY_WHAT_YOU_WERE_GIVEN`, `THINK_SYSTEM` and `MATE_SYSTEM` with the text in `prompts.md`, word for word. The honesty block is shared by both. The speaking instructions are the "always" section plus the pictures, actions and movement sections, each only when the Mate's Body has it (a sense that gives pictures, any action, `mate.movement`).
     - Each action in the Mate's input carries `noApproval: true` when the platform runs it without approval. Today that is the verb migration 022 runs without approval. Nothing in the instructions names a verb or a device.
     - _Requirements: 2.11, 5.1, 5.5_

@@ -50,3 +50,6 @@ export function actionLabel(
   if (typeof definition?.summary === "string" && definition.summary.trim() !== "") return definition.summary;
   return typeof definition?.name === "string" ? definition.name : "the action";
 }
+
+/** The `do` verbs the platform runs without anyone's approval: going back to the dock (migration 022). */
+export const NO_APPROVAL_VERBS: readonly string[] = ["dock"];

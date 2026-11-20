@@ -1,4 +1,4 @@
-import { ACTIVE_MEMORIES_MAX, MATE_SYSTEM, MOMENT_CAP, noteModelUsage, THINK_SYSTEM } from "@dead-reckoning/application";
+import { ACTIVE_MEMORIES_MAX, mateSystem, MOMENT_CAP, noteModelUsage, THINK_SYSTEM } from "@dead-reckoning/application";
 import fc from "fast-check";
 import type {
   ChannelModel, Consolidation, ConsolidationInput, DirectorChoice, EstablishInput, Established, DirectorInput, MateThought, MateTurn, MateTurnInput, Reflection, ReflectionInput, SummaryInput, ThoughtInput,
@@ -1510,7 +1510,7 @@ describe("a picture reaches only the Thoughts it was shown to", () => {
 
   it("tells the models a picture note is its speaker's interpretation, not a record", () => {
     expect(THINK_SYSTEM).toMatch(/interpretation/u);
-    expect(MATE_SYSTEM).toMatch(/interpretation/u);
+    expect(mateSystem({ senses: [], actions: [] })).toMatch(/interpretation/u);
   });
 
   // Property 6: A Mate is never given a picture its own Body did not capture before the capturing Mate shows it

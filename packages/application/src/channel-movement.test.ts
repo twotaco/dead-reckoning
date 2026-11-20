@@ -153,7 +153,7 @@ describe("instructions and output schemas", () => {
       },
     };
     const model = new BedrockChannelModel({ region: "us-east-1", mateModelId: "m", directorModelId: "d", client: client as never });
-    await model.speak(turnInput);
+    await model.speak(withLoop);
     await model.next({ world: { name: "", description: "" }, scenario: "", situation: "", crew: [], recent: [], actsOnItsOwn: true });
     const [mate, director] = requests as [typeof requests[number], typeof requests[number]];
     for (const word of ["propose.grounds", "propose.intendedResult", "facing", "propose.endLoop"]) expect(mate.system[0]!.text).toContain(word);

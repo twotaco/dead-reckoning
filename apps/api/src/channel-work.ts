@@ -58,7 +58,7 @@ import type {
   TenantTransactionRunner,
   VerifiedPrincipalContext,
 } from "@dead-reckoning/postgres";
-import { actionLabel, BOUNDED_MOVEMENT_CAPABILITY } from "@dead-reckoning/domain";
+import { actionLabel, BOUNDED_MOVEMENT_CAPABILITY, NO_APPROVAL_VERBS } from "@dead-reckoning/domain";
 import { DeviceActionError, MovementCapabilityError, readTalkativeness } from "@dead-reckoning/postgres";
 
 import { movementPolicyFor } from "./movement-capability.js";
@@ -1073,6 +1073,7 @@ export function crewMember(mate: ChannelMate, actions: readonly DeviceActionSumm
     actions: capabilities.filter((capability) => capability.kind === "physical_action")
       .map((capability) => ({
         what: capability.action?.does ?? capability.summary, working: capability.status === "available", id: capability.name,
+        ...(capability.action !== undefined && NO_APPROVAL_VERBS.includes(capability.action.do) ? { noApproval: true } : {}),
         ...(capability.action === undefined ? {} : {
           label: actionLabel({ name: capability.name, summary: capability.summary, action: capability.action }),
           settings: capability.action.settings ?? {},
