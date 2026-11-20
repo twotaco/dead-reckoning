@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -56,12 +56,20 @@ function skillProblems(text: string, folder: string): string[] {
   return problems;
 }
 
-/** Problems with the MCP configuration: only the animates server, over https, with the exact header. */
-function mcpProblems(config: { mcpServers?: Record<string, { url?: string; headers?: Record<string, string> }> }): string[] {
+type McpConfig = { $schema?: string; mcpServers?: Record<string, { type?: string; url?: string; headers?: Record<string, string> }> };
+
+/**
+ * Problems with the MCP configuration: the Agent Plugins MCP schema at the manifest's version (Kiro loads no
+ * server without it), only the animates server, streamable HTTP over https, with the exact header.
+ */
+function mcpProblems(config: McpConfig): string[] {
   const problems: string[] = [];
+  if (config.$schema !== "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json") problems.push("$schema");
+  if (Object.keys(config).some((key) => key !== "$schema" && key !== "mcpServers")) problems.push("fields");
   const servers = config.mcpServers ?? {};
   if (Object.keys(servers).join() !== "animates") problems.push("servers");
   const server = servers.animates;
+  if (server?.type !== "streamable-http") problems.push("type");
   if (!server?.url?.startsWith("https://")) problems.push("url");
   if (JSON.stringify(server?.headers) !== JSON.stringify({ Authorization: "Bearer ${ANIMATES_AGENT_TOKEN}" })) problems.push("header");
   return problems;
@@ -87,12 +95,16 @@ const cottageNames = (text: string) => text.match(/moulder|scullery|deep focus|r
 
 describe("the animates-onboarding power", () => {
   const skill = read(`skills/${SKILL_NAME}/SKILL.md`);
-  const steering = read("steering/animates-onboarding.md");
   const readme = read("README.md");
 
   it("has a valid manifest", () => {
     expect(manifestProblems(JSON.parse(read("plugin.json")) as Record<string, unknown>)).toEqual([]);
     expect(manifestProblems({ name: "Bad Name" })).toEqual(["$schema", "name", "version", "description", "author", "keywords"]);
+  });
+
+  it("keeps its rules in the skill, because Kiro loads no steering folder from a plugin", () => {
+    expect(existsSync(join(POWER, "steering"))).toBe(false);
+    expect(skill).toContain("## Rules for this connection");
   });
 
   it("has skill frontmatter that follows the Agent Skills rules", () => {
@@ -102,12 +114,12 @@ describe("the animates-onboarding power", () => {
 
   it("configures only the animates server with the token read from the environment", () => {
     expect(mcpProblems(JSON.parse(read("mcp.json")))).toEqual([]);
-    expect(mcpProblems({ mcpServers: { animates: { url: "http://x/mcp", headers: { Authorization: "Bearer anm1.a.b" } }, other: {} } })).toEqual(["servers", "url", "header"]);
+    const bad = { extra: 1, mcpServers: { animates: { url: "http://x/mcp", headers: { Authorization: "Bearer anm1.a.b" } }, other: {} } };
+    expect(mcpProblems(bad as McpConfig)).toEqual(["$schema", "fields", "servers", "type", "url", "header"]);
   });
 
   it("names only tools that Animates offers", () => {
     expect(unknownTools(skill)).toEqual([]);
-    expect(unknownTools(steering)).toEqual([]);
     expect(unknownTools("Call `draft_device_model` now.")).toEqual(["draft_device_model"]);
     expect(unknownTools("Kiro does not use `draft_device_model`.")).toEqual([]);
     expect(unknownTools("Call `delete_world`.")).toEqual(["delete_world"]);
@@ -124,7 +136,7 @@ describe("the animates-onboarding power", () => {
   });
 
   it("names nothing from the cottage World", () => {
-    for (const [name, text] of [["skill", skill], ["steering", steering], ["readme", readme]] as const) expect(cottageNames(text), name).toEqual([]);
+    for (const [name, text] of [["skill", skill], ["readme", readme]] as const) expect(cottageNames(text), name).toEqual([]);
     expect(cottageNames("Moulder asks the Roomba.")).toEqual(["Moulder", "Roomba"]);
   });
 });

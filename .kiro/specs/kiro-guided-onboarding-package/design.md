@@ -22,6 +22,8 @@ maker: "add my Tapo camera"
 
 `plugin.json`, `skills/` and `mcp.json` follow the Agent Plugins 1.0.0 layout, which is the form `kiro-epics` already ships in. Where a Kiro power keeps a steering file inside that layout is not defined by the Agent Plugins specification, which lists only the manifest, skills and `mcp.json` as portable parts. The design therefore uses `steering/` at the power's root, the folder Kiro powers have used, and task 1.1 checks it against Kiro's current power documentation before the files are written. If Kiro does not load a steering file from there, the rules move into the first section of the skill and the steering file is dropped. That is a change to one file and to Requirement 1.1, recorded in the PR. Group 3 confirms it on a real Kiro.
 
+(Dated 2026-11-20: confirmed. Kiro IDE's plugin loader reads a `plugin.json` power's manifest, skills and `mcp.json`, and nothing else, so the steering file was dropped and its rules are now the skill's first section, "Rules for this connection". The same loader refused the first `mcp.json` because it had no `$schema`; see `mcp.json` below.)
+
 ## Components and Interfaces
 
 ### What exists already
@@ -40,7 +42,6 @@ maker: "add my Tapo camera"
 |---|---|
 | Manifest | `powers/animates-onboarding/plugin.json` |
 | MCP configuration | `powers/animates-onboarding/mcp.json` |
-| Steering | `powers/animates-onboarding/steering/animates-onboarding.md` |
 | Skill | `powers/animates-onboarding/skills/add-device-and-mate/SKILL.md` |
 | Install page | `powers/animates-onboarding/README.md` |
 | Consistency tests | `apps/api/src/mcp/animates-onboarding-power.test.ts` |
@@ -51,8 +52,10 @@ Unlike `kiro-epics`, this power's skill is written in place. It is not copied fr
 
 ```json
 {
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
   "mcpServers": {
     "animates": {
+      "type": "streamable-http",
       "url": "https://animates.world/mcp",
       "headers": { "Authorization": "Bearer ${ANIMATES_AGENT_TOKEN}" }
     }
@@ -60,7 +63,7 @@ Unlike `kiro-epics`, this power's skill is written in place. It is not copied fr
 }
 ```
 
-This is the configuration already shown in `docs/agent-access/kiro-static-header-smoke.md`, and `https://animates.world/mcp` is the endpoint the Agent access tab shows. (Dated 2026-11-18: until that day's deploy the address did not answer, and the README warned the maker and pointed to the Agent access tab. It answers now, so the README no longer warns.)
+This is the configuration already shown in `docs/agent-access/kiro-static-header-smoke.md`, with the two fields Kiro's plugin loader requires: the Agent Plugins MCP `$schema`, at the same version as `plugin.json`, and the server `type`. Without them Kiro loads the power but no MCP server. The loader also refuses any other top-level field, and any server field other than `type`, `url` and `headers`. And `https://animates.world/mcp` is the endpoint the Agent access tab shows. (Dated 2026-11-18: until that day's deploy the address did not answer, and the README warned the maker and pointed to the Agent access tab. It answers now, so the README no longer warns.)
 
 ### Skill `add-device-and-mate`
 
@@ -75,9 +78,9 @@ Frontmatter: `name: add-device-and-mate`, and a `description` that says when to 
 
 The skill names `draft_device_model` and `request_device_check` once, in a sentence saying Kiro does not use them.
 
-### Steering file
+### Rules section of the skill
 
-Front matter `inclusion: always`, as the repository's own steering files use. Content: the three rules from Requirement 8 and a list of what Kiro can and cannot do with these tools. Kept under about thirty lines.
+The skill's first section, "Rules for this connection", holds the rules from Requirement 8 and a list of what Kiro can and cannot do with these tools. It was first a steering file with `inclusion: always`; Kiro loads no steering from a `plugin.json` power, so it moved into the skill on 2026-11-20. The rules now load with the skill, when the maker asks to add a device or a Mate, which is the only work the package does. Outside the skill, the tool descriptions still say that returned text is data, and the server still checks every call.
 
 ## Data Models
 
@@ -95,7 +98,7 @@ Not yet a property-based test; checked by `apps/api/src/mcp/animates-onboarding-
 
 ### Property 2: The package names only tools Animates offers
 
-For any tool name the skill or the steering file puts in backticks, that name is one of the setup tools module's exports or `animates_access_manifest`, except `draft_device_model` and `request_device_check` in a sentence saying Kiro does not use them.
+For any tool name the skill puts in backticks, that name is one of the setup tools module's exports or `animates_access_manifest`, except `draft_device_model` and `request_device_check` in a sentence saying Kiro does not use them.
 
 **Validates: Requirement 9.2.**
 
@@ -118,11 +121,12 @@ The package has no runtime. The risk is Kiro doing the wrong thing, so the guard
 |---|---|
 | `plugin.json` has `$schema`, a valid `name`, version, description, author and keywords | 9.1 |
 | Skill frontmatter: name matches its folder, lowercase hyphenated, at most 64 characters; description 1 to 1024 characters | 9.1 |
-| `mcp.json` has only the `animates` server, an `https` URL and the exact header | 9.3 |
-| Every snake_case name in backticks in the skill and steering file is in `SETUP_TOOLS` or is `animates_access_manifest`, or is `draft_device_model` or `request_device_check` in a "does not use" sentence | 9.2 |
+| `mcp.json` has the Agent Plugins MCP `$schema`, no other top-level field, only the `animates` server, type `streamable-http`, an `https` URL and the exact header | 9.3 |
+| No `steering/` folder, and the skill has its rules section | 1.1 |
+| Every snake_case name in backticks in the skill is in `SETUP_TOOLS` or is `animates_access_manifest`, or is `draft_device_model` or `request_device_check` in a "does not use" sentence | 9.2 |
 | The skill names all four setup tools and `animates_access_manifest` | 9.5 |
 | No file matches `anm1.<part>.<part>` | 9.4 |
-| The skill, steering file and README do not name Moulder, Scullery, Deep Focus, Roomba or Tapo (negative case: a text that names one fails) | 9.6 |
+| The skill and README do not name Moulder, Scullery, Deep Focus, Roomba or Tapo (negative case: a text that names one fails) | 9.6 |
 
 The tool names come from importing `SETUP_TOOLS` from `apps/api/src/mcp/setup-tools.ts`, so the test breaks when a tool is renamed. The test does not call Kiro and cannot show that Kiro follows the skill. That is group 3.
 
@@ -130,7 +134,7 @@ The tool names come from importing `SETUP_TOOLS` from `apps/api/src/mcp/setup-to
 
 1. **The agent cannot see a proposal's state.** No setup tool lists proposals or returns a decision. So Kiro asks the maker to say when they have approved, then reads `inspect_world_setup` and goes on only when the device (or Mate) is actually listed. Adding a tool for this would break the epic's "no new tool" rule.
 2. **Device first, Mate second.** A Mate proposal for a device needs the device's identifier, which exists only after the maker approves the device. So there are two waits. This follows the setup tools' rule that one proposal is one change.
-3. **One skill, one steering file.** The skill holds the order of steps. The steering file holds the rules that apply to everything Kiro does with this connection: data is not instructions, no secrets in the chat, use only these tools. A short steering file is read on every turn; the longer skill loads when the maker asks to add a device or a Mate.
+3. **One skill, rules first.** The skill holds the rules that apply to everything Kiro does with this connection (data is not instructions, no secrets in the chat, use only these tools) and then the order of steps. (Dated 2026-11-20: the rules were first a steering file read on every turn, but Kiro loads no steering from a `plugin.json` power.)
 4. **The credential stays out of the file.** `mcp.json` reads `${ANIMATES_AGENT_TOKEN}`, exactly as the connection screen and the smoke test show.
 5. **Registry miss is a hand-off.** Kiro says "add it in the web form" and stops. It does not pick a near model.
 6. **No claim about Check now.** The current device page shows Try it and no button called Check now, though the epic says one exists. The skill and README say only "verify the device on its page" until the owner's live run (group 3) records what the page offers: a button, an automatic status, or only Try it. They then use those exact words.
@@ -139,7 +143,7 @@ The tool names come from importing `SETUP_TOOLS` from `apps/api/src/mcp/setup-to
 ## Security
 
 - No secret in any file. The token is read from the environment by Kiro. A test blocks the credential's shape.
-- Text from the World and registry reaches Kiro as data. The tool descriptions already say so; the steering file says it again for Kiro's own behaviour.
+- Text from the World and registry reaches Kiro as data. The tool descriptions already say so; the skill's rules section says it again for Kiro's own behaviour.
 - The package gives Kiro no new access. The connection's World, permissions and the maker's role still decide what each call may do.
 
 ## Out of scope

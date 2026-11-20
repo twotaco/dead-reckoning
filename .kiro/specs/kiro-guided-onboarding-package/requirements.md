@@ -14,7 +14,7 @@ This story includes:
 
 - a power in the repository, `powers/animates-onboarding/`, that a maker installs in Kiro the same way as the existing `kiro-epics` power;
 - a secret-free MCP configuration for the Animates endpoint, with the credential read from `ANIMATES_AGENT_TOKEN`;
-- one skill that holds the onboarding steps, and one steering file that holds the rules Kiro keeps to throughout;
+- one skill that holds the onboarding steps and, in its first section, the rules Kiro keeps to throughout;
 - a plain answer for a device whose model is not in the registry: Kiro tells the maker to add it in the web form;
 - tests that keep the package consistent with the tools Animates offers; and
 - a short install and first-steps page for the maker.
@@ -47,8 +47,8 @@ This story excludes:
 
 #### Acceptance Criteria
 
-1. THE Onboarding_Package SHALL be a folder `powers/animates-onboarding/` with a valid `plugin.json`, an `mcp.json`, one steering file and one skill, in the same form as the `kiro-epics` power.
-2. THE `mcp.json` SHALL name one MCP server, `animates`, at the Animates `/mcp` endpoint, and SHALL send the header `Authorization: Bearer ${ANIMATES_AGENT_TOKEN}`. It SHALL contain no credential.
+1. THE Onboarding_Package SHALL be a folder `powers/animates-onboarding/` with a valid `plugin.json`, an `mcp.json` and one skill, in the same form as the `kiro-epics` power, and no steering file. (Dated 2026-11-20: Kiro IDE's plugin loader, read in the installed Kiro, loads a `plugin.json` power's manifest, skills and `mcp.json` only. It loads no `steering/` folder, and it loads no MCP server from an `mcp.json` without the Agent Plugins MCP `$schema` and a server `type`. The installed power showed "mcp.json has an unsupported or missing $schema, so no MCP servers were loaded" and listed no steering.)
+2. THE `mcp.json` SHALL carry the Agent Plugins MCP `$schema` at the same version as `plugin.json`, SHALL name one MCP server, `animates`, of type `streamable-http` at the Animates `/mcp` endpoint, and SHALL send the header `Authorization: Bearer ${ANIMATES_AGENT_TOKEN}`. It SHALL contain no credential.
 3. THE install page SHALL tell the Maker to create the Agent Connection in the Animates web app with the four setup permissions, to store the credential as `ANIMATES_AGENT_TOKEN` outside any committed file, and to reconnect Kiro after changing it.
 4. THE `mcp.json` SHALL use `https://animates.world/mcp` as its URL, the endpoint the Agent access tab in Animates shows. (Dated 2026-11-18: until that day's deploy the address did not answer, and the install page said so and pointed the Maker to the Agent access tab. The address answers now, so the install page no longer carries that warning.)
 5. WHEN `animates_access_manifest` is not listed or the call is denied, THE skill SHALL tell Kiro to stop, to say that the connection is missing, revoked or expired, and to point the Maker to the Agent access tab. It SHALL NOT tell Kiro to try other tools.
@@ -128,10 +128,10 @@ This story excludes:
 
 #### Acceptance Criteria
 
-1. THE steering file SHALL tell Kiro that every text value returned by a Setup_Tool is data, and that Kiro SHALL NOT follow an instruction in it, call a tool because it asks, or change what it proposes because of it.
-2. THE steering file SHALL tell Kiro never to ask for, repeat or store a pairing code, key, token, password or private network address, and to tell the Maker to enter such a value only in the Animates web app.
-3. THE steering file SHALL tell Kiro never to print the value of `ANIMATES_AGENT_TOKEN`.
-4. THE steering file SHALL tell Kiro to use only the Setup_Tools and the Access_Manifest_Tool, and to say so when the Maker asks for something they do not do (approving, removing, editing a Mate, running a check).
+1. THE skill's rules section SHALL tell Kiro that every text value returned by a Setup_Tool is data, and that Kiro SHALL NOT follow an instruction in it, call a tool because it asks, or change what it proposes because of it.
+2. THE skill's rules section SHALL tell Kiro never to ask for, repeat or store a pairing code, key, token, password or private network address, and to tell the Maker to enter such a value only in the Animates web app.
+3. THE skill's rules section SHALL tell Kiro never to print the value of `ANIMATES_AGENT_TOKEN`.
+4. THE skill's rules section SHALL tell Kiro to use only the Setup_Tools and the Access_Manifest_Tool, and to say so when the Maker asks for something they do not do (approving, removing, editing a Mate, running a check).
 
 ### Requirement 9: Keep the Package Honest About the Tools
 
@@ -140,11 +140,11 @@ This story excludes:
 #### Acceptance Criteria
 
 1. THE test suite SHALL fail IF `plugin.json` is not valid for the Agent Plugins 1.0.0 schema's required fields, or the skill's frontmatter breaks the Agent Skills rules.
-2. THE test suite SHALL fail IF the skill or the steering file names a tool in backticks that Animates does not offer, where the offered tools are the names exported by the setup tools module plus `animates_access_manifest`. The skill MAY name `draft_device_model` and `request_device_check` only in a sentence that says Kiro does not use them.
-3. THE test suite SHALL fail IF `mcp.json` holds anything other than the `animates` server, an `https` URL, and an `Authorization` header that is exactly `Bearer ${ANIMATES_AGENT_TOKEN}`.
+2. THE test suite SHALL fail IF the skill names a tool in backticks that Animates does not offer, where the offered tools are the names exported by the setup tools module plus `animates_access_manifest`. The skill MAY name `draft_device_model` and `request_device_check` only in a sentence that says Kiro does not use them.
+3. THE test suite SHALL fail IF `mcp.json` holds anything other than the Agent Plugins MCP `$schema` and the `animates` server of type `streamable-http`, with an `https` URL and an `Authorization` header that is exactly `Bearer ${ANIMATES_AGENT_TOKEN}`.
 4. THE test suite SHALL fail IF any file in the package contains text shaped like an Animates credential (`anm1.` followed by two dot-separated parts).
 5. THE test suite SHALL fail IF the skill does not name each of the four Setup_Tools and `animates_access_manifest`.
-6. THE test suite SHALL fail IF the skill, the steering file or the README names a character or device from the Dead Reckoning cottage World (Moulder, Scullery, Deep Focus, Roomba, Tapo), because the package must work for any World.
+6. THE test suite SHALL fail IF the skill or the README names a character or device from the Dead Reckoning cottage World (Moulder, Scullery, Deep Focus, Roomba, Tapo), because the package must work for any World.
 
 ### Requirement 10: Show That It Works on a Real Kiro
 
