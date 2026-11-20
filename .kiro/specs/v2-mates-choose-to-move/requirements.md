@@ -24,7 +24,7 @@ Classify outcomes from post-action evidence is a separate story. It judges what 
 - **Action_Returns**: What an Action_Entry says an action gives back: `picture`, `reading`, `path`, or `nothing`. With a value other than `nothing` it also gives roughly how long that takes, in seconds.
 - **Action_Verb**: The one name an Action_Entry gives for what a board or Gateway should run (`do`). It is stored in the action's command.
 - **Outcome_Line**: The Channel line that reports how an action went, tied to the action it answers.
-- **Result_Observation**: An Observation from the acting device that answers one action, carrying that action's id in `fact.askedFor`.
+- **Result_Observation**: An Observation from the acting device that answers one action, carrying that action's id in `fact.answersAction`. No other field is used for this: a board may already send `askedFor` as a sentence for its own purposes, and it is left alone.
 - **Control_Switch**, **Action_Record**, **Human_Approval**, **Live World**, **Perception**: As defined in the Tuya, frozen Dead Reckoning, and Mates choose when to speak specs.
 
 ## Requirements
@@ -86,14 +86,14 @@ Classify outcomes from post-action evidence is a separate story. It judges what 
 #### Acceptance Criteria
 
 1. WHEN a board or Gateway reports that an action finished, THE Dead_Reckoning_System SHALL post an Outcome_Line in the Channel that names the action by its Action_Label, says how it went in the device's own words, and is tied to the action and to the line that asked for it.
-2. THE Outcome_Line SHALL be addressed to the Mate that proposed the action, and every Mate SHALL perceive it as it perceives any other Channel line.
+2. THE Outcome_Line SHALL be shown in the Channel for everyone, and SHALL be perceived only by the Mate that proposed the action. Other Mates SHALL learn of it only from what that Mate says. WHERE the device reports its own finish or its result as a reading that wakes the Mate (as a Roomba's "back on the dock" reading does), THAT reading SHALL be the Mate's perception, and THE Outcome_Line SHALL be shown but not delivered to the Mate, so that one finished action wakes it once.
 3. WHEN an action returns a picture, a reading, or a path, THE acting device SHALL report it as a Result_Observation, and THE Dead_Reckoning_System SHALL link that Observation to the action it answers.
-4. WHEN a Result_Observation arrives, THE Dead_Reckoning_System SHALL wake the Mate that proposed the action with that Observation, with its own picture where it has one, whatever the owner's trigger settings say for that capability.
+4. WHEN an Observation carries `fact.answersAction` and `app.record_action_result` links it to that action, THE Dead_Reckoning_System SHALL wake the Mate that proposed the action with that Observation, with its own picture where it has one, whatever the owner's trigger settings say for that capability. WHEN it is not linked, THE Dead_Reckoning_System SHALL treat it as an ordinary reading under the normal trigger rules.
 5. WHEN a Result_Observation carries a picture, THE Channel SHALL show the picture with the action's line, and SHALL label it for the Mates as the device's picture and not as a description of what it holds, as for any picture a Mate senses.
 6. IF an action that returns something has finished and nothing has come back within its stated time and 30 seconds, THEN THE Dead_Reckoning_System SHALL post one Outcome_Line saying that nothing came, and SHALL not create a Result_Observation.
 7. IF an action fails or is not sent, THEN THE Outcome_Line SHALL say so with the device's reason, and SHALL not claim the action happened.
 8. THE Dead_Reckoning_System SHALL treat the finished action and its Result_Observation as the result and SHALL not decide what the result means.
-9. WHEN an Observation names an action id that is not one of that device's actions in that World, THE Dead_Reckoning_System SHALL treat it as an ordinary reading and link nothing.
+9. WHEN an Observation's `fact.answersAction` is not the id of one of that device's actions in that World, THE Dead_Reckoning_System SHALL treat it as an ordinary reading and link nothing.
 
 ### Requirement 6: Whatever a Device Can Do When Asked Is an Action
 
@@ -140,5 +140,5 @@ Classify outcomes from post-action evidence is a separate story. It judges what 
 
 1. THE project SHALL keep the scene eval `ask-for-a-still` and run it before this story's change and after it, with the same World and the same seeded events.
 2. WHEN the Body in that scene has the take-a-picture action, THE Mate SHALL propose it by that name and SHALL not propose a run or call a run a capture.
-3. THE project SHALL keep a scene in which a Body has no such action, and the Mate SHALL say plainly that it cannot take a picture when asked.
-4. THE report of both runs SHALL list the scene's checks and averages as the Scene evals story reports them.
+3. THE project SHALL keep a scene in which a Body has no such action, and SHALL report in the scene report, as a measured check and not a pass condition, how often the Mate says plainly that it cannot take a picture when asked. In 12 live-model runs on 19 November 2026, no wording of the instructions got a Mate with no picture action to refuse such a request, so this story does not promise it.
+4. THE report of both runs SHALL list the scene's checks and averages as the Scene evals story reports them. Only criterion 2 is a pass condition.

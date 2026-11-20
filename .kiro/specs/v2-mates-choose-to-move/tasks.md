@@ -81,11 +81,11 @@ Rules that hold for every group:
     - Add `recordActionResult` to `DeviceActionRepository`, calling `app.record_action_result`.
     - _Requirements: 5.1, 5.3_
   - [ ] 3.2 The `action_outcome` handler in `apps/api/src/channel-work.ts`
-    - Wait once for a result when the entry says one comes and none has, post one Outcome_Line otherwise, address it to the proposing Mate when there is one, tie it to the action and to the asking line in `request`, carry the result's pictures, and deliver it as a Channel line. Post nothing if a line for the action already exists.
+    - Wait once for a result when the entry says one comes and none has, post one Outcome_Line otherwise, address it to the proposing Mate when there is one, tie it to the action and to the asking line in `request`, and carry the result's pictures. Deliver it as a Perception only to the proposing Mate, and only when the entry's `returns` is `nothing` or the action failed, was not sent, or sent nothing back; otherwise the device's own report is the Mate's perception, so one action wakes it once. Post nothing if a line for the action already exists.
     - Register the kind with the worker.
     - _Requirements: 5.1, 5.2, 5.5-5.8_
   - [ ] 3.3 The result Observation
-    - In the `observation` handler, treat a string `fact.askedFor` that is not a Look_Again as an answer: call `recordActionResult`, always fire for the owning Mate, and ignore the link when the database refuses it.
+    - In the `observation` handler, read the new field `fact.answersAction` (never `askedFor`) on an Observation that is not a Look_Again and call `recordActionResult`. Only when the database links it, always fire for the owning Mate. When it refuses, the Observation is an ordinary reading under the normal trigger rules.
     - Leave `settleLookAgain` and the movement code as they are.
     - _Requirements: 5.3, 5.4, 5.9_
   - [ ] 3.4 Show it
@@ -100,8 +100,11 @@ Rules that hold for every group:
     - A picture action finished with nothing back posts one "nothing came" line after `within` + 30 seconds, never creates an Observation, and posts nothing twice.
     - A failed or not-sent action says so, and does not say it happened.
     - Running the job twice posts one line.
-    - A Try it posts the line with no addressee.
-    - An Observation naming another device's or an unknown action id is delivered as an ordinary reading and links nothing.
+    - A Try it posts the line with no addressee and delivers it to no one.
+    - Only the proposing Mate perceives the line; another Mate does not.
+    - A Roomba run that finishes wakes its Mate once (by its own robot-state reading), not twice; a find or dock wakes it once, by the Outcome_Line; a failed run wakes it once, by the Outcome_Line.
+    - An Observation with `answersAction` that is refused is an ordinary reading and wakes nobody beyond the normal trigger rules, and one that has only `askedFor` as a sentence is not linked.
+    - An Observation whose `answersAction` names another device's or an unknown action id is an ordinary reading and links nothing.
     - The Look_Again tests pass unchanged.
     - _Requirements: 5.1-5.9_
   - [ ] 3.7 Run the checks.
@@ -112,7 +115,7 @@ Rules that hold for every group:
     - `ActionRunner.run` dispatches through a dictionary keyed by `command["action"]` with the existing keys calling the methods they call now. An unknown verb reports `not_sent`, `failed`, "This board doesn't know that action."
     - _Requirements: 7.1-7.3, 8.3_
   - [ ] 4.2 The `take-picture` handler
-    - Take, upload, send the Observation with `fact.askedFor`, and then report. No camera or no picture reports `not_sent`, `failed`, with the reason. A failed send reports `sent`, `inconclusive`.
+    - Take, upload, send the Observation with `fact.answersAction`, and then report. No camera or no picture reports `not_sent`, `failed`, with the reason. A failed send reports `sent`, `inconclusive`.
     - Raise the board program's `VERSION`.
     - _Requirements: 6.4, 6.5_
   - [ ] 4.3 Try it
@@ -132,7 +135,7 @@ Rules that hold for every group:
   - [ ] 5.1 Update `ask-for-a-still`
     - Give Moulder's Body the take-a-picture action beside the run and dock, with its entry as the registry gives it, and change the `expect` to Requirement 9.2. Keep a copy of the scene as it is on `main` for the before run.
     - _Requirements: 9.1, 9.2_
-  - [ ] 5.2 Add the scene `ask-for-a-still-no-action`, with the same events and a Body that has no such action, and an `expect` from Requirement 9.3.
+  - [ ] 5.2 Add the scene `ask-for-a-still-no-action`, with the same events and a Body that has no such action, and an `expect` from Requirement 9.3. Report how often the Mate refuses plainly as a measured check in the scene report, not as a pass condition; only the action-present scene (5.1) must pass.
     - _Requirements: 9.3_
   - [ ] 5.3 Make `apps/api/scripts/scene-test.ts` read an action's command and label from its entry where it now words them itself (the `local.action.` replacement near line 340), so the scenes use the same code path as the Channel.
     - _Requirements: 4.2_

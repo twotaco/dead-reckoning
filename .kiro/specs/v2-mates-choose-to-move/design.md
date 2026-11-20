@@ -184,19 +184,21 @@ The `action_outcome` handler in `apps/api/src/channel-work.ts` runs as the chara
 1. Load the action, its label, its entry's `returns` and `within`, and its proposing Mate.
 2. If the action returns a picture, reading, or path, it was sent, and no `result_observation_id` is set yet, and fewer than `within + 30` seconds have passed since it finished, enqueue the same job again with `run_after` at that time (dedupe key `outcome:<actionId>:wait`) and stop. At most one wait is queued.
 3. Otherwise post one Outcome_Line: sender kind `card`, sender label the device's name, `addresseeMateIds` the proposing Mate, `wakeReason` `trigger`, `request` `{ outcomeOf: actionId, askedIn: <the proposing line's id> }`, and a body of the Action_Label and the device's own words. The body says how it went from `outcome` and `command_status`: finished and sent; not sent, with the reason; or sent with nothing back, for a result that did not arrive (Requirement 5.6). With a Result_Observation, the line carries its media ids.
-4. Deliver the line as every Channel line is delivered (`deliverMessage`), so each Mate perceives it and the addressed Mate is told it was spoken to.
+4. The line is in the Channel, so everyone sees it. It is delivered as a Perception only to the proposing Mate (`deliver` with that Mate as the one receiver, not `deliverMessage` to everyone), and only when nothing else will wake that Mate for this action. Other Mates hear about it from that Mate.
+
+**One finished action wakes its Mate once.** An action's entry says what comes back. When `returns` is `picture`, `reading` or `path`, the device's own report is the Mate's perception: the Result_Observation for a picture, and for a Roomba run the robot-state reading it already sends when it is back on the dock (a trigger on `local.telemetry.robot-state`, `...013`/`...017`) and its path reading. The Outcome_Line for such an action is shown but not delivered, unless the action failed, was not sent, or sent nothing back, since then no device report will come. When `returns` is `nothing` (find and dock), the Outcome_Line is the Mate's perception. The handler decides this from the entry and the action's outcome, with no action named in code.
 
 The body is the device's `response.summary` as the board or Gateway sent it, with the label in front. The handler writes no words about what the result shows.
 
-An action with no proposing Mate (the owner's Try it) posts the same line without an addressee, so the owner and the Mates see what the device did.
+An action with no proposing Mate (the owner's Try it) posts the same line without an addressee and delivers it to no one, so the owner sees what the device did and the Mates' own device reports reach them as they do now.
 
 ### A Result_Observation
 
-A device that returns something reports it as an Observation from the same device with `fact.askedFor` set to the action's id. The `observation` handler in `channel-work.ts` is extended in the way it treats a Look_Again:
+A device that returns something reports it as an Observation from the same device with `fact.answersAction` set to the action's id. This is a new field. It is not `fact.askedFor`: the Roomba board already sends `askedFor` as a sentence ("a 10-second run Moulder asked for, approved in the Channel"), and the movement Look_Again uses `askedFor` for its action id, so reusing it would link the wrong things. The `observation` handler in `channel-work.ts` is extended in the way it treats a Look_Again:
 
-- `fact.askedFor` is a string that names a finished or claimed action of this device in this World, and the observation is not a Look_Again: call `app.record_action_result`, and treat it as always firing, like a Look_Again, so the owner's trigger settings do not hide an answer.
+- `fact.answersAction` is a string and the observation is not a Look_Again: call `app.record_action_result`. Only when the database links it (the id is a finished or claimed action of this device in this World), treat it as always firing, like a Look_Again, so the owner's trigger settings do not hide an answer.
 - The existing delivery to the owning Mate as `kind: "sensed"` with the picture is unchanged, so the Mate gets its own picture and the interpretation label applies as it does for any picture it senses.
-- Any other value in `askedFor`, or an id that is not this device's action, is ignored by `record_action_result` (it raises `P0002`, caught as `settleLookAgain` catches it) and the observation is delivered as an ordinary reading, subject to its trigger. That is Requirement 5.9.
+- Any other value in `answersAction`, or an id that is not this device's action, is refused by `record_action_result` (it raises `P0002`, caught as `settleLookAgain` catches it) and the observation is an ordinary reading under the normal trigger rules, so it wakes nobody extra. That is Requirement 5.9.
 
 `settleLookAgain` and the movement code are not touched.
 
@@ -210,7 +212,7 @@ A device that returns something reports it as an Observation from the same devic
 
 One handler is added:
 
-- `take-picture`: take a still with `take_still()`. With no camera or no picture, report `not_sent`, `failed`, "The camera didn't take a picture." Otherwise upload it with `upload_still()`, send an Observation of type `pi.camera.frame-observation` with `fact` `{ summary: "A picture taken when asked.", askedFor: <actionId> }` and the media id (a synchronous call to the same `/api/controller/observations` route, so the picture is in Animates before the result is), and then report `sent`, `successful`, "Took a picture and sent it." If sending the Observation fails, it reports `sent`, `inconclusive`, with the reason.
+- `take-picture`: take a still with `take_still()`. With no camera or no picture, report `not_sent`, `failed`, "The camera didn't take a picture." Otherwise upload it with `upload_still()`, send an Observation of type `pi.camera.frame-observation` with `fact` `{ summary: "A picture taken when asked.", answersAction: <actionId> }` and the media id (a synchronous call to the same `/api/controller/observations` route, so the picture is in Animates before the result is), and then report `sent`, `successful`, "Took a picture and sent it." If sending the Observation fails, it reports `sent`, `inconclusive`, with the reason.
 
 `ActionRunner` handlers run on one thread, one at a time, as they do now, so the camera's lock is not contended.
 
@@ -270,4 +272,4 @@ Every other existing test passes unchanged, including the tenant-isolation and t
 
 **Board tests** (`packages/device-agent`, Python): the handler table runs the old verbs as before; `take-picture` with no camera, with a camera, and with a failed upload.
 
-**Scene evals:** `ask-for-a-still` run on `main` before and on this branch after; a second scene, `ask-for-a-still-no-action`, where the Body has no such action.
+**Scene evals:** `ask-for-a-still` run on `main` before and on this branch after; a second scene, `ask-for-a-still-no-action`, where the Body has no such action. In that scene, how often the Mate says plainly that it cannot take a picture is a measured check in the report, not a pass condition: in 12 live-model runs on 19 November 2026 no instruction wording got such a Mate to refuse. The pass condition is only that, with the action present, the Mate proposes it by name.
