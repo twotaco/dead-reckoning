@@ -173,4 +173,4 @@ Requirements updated by GoodVibes from requests made while building.
 |---|---|---|---|---|
 | 2026-11-16 | 2.8 | New: the Gateways_Panel stops showing the install line once its Gateway connects. | "I would like that it now would hide that curl URL" | 253afcd |
 | 2026-11-16 | 4.4 | A running Gateway uses a replaced Device_Login within seconds, without a restart. | "can you use the animates mcp to see why our Deck cam… is not connected?" | 88e9c65 |
-| 2026-11-20 | 9.10, 9.11 | New: the card says when a newer gateway program is available, and every program change must raise its version. Gateway 0.2.1 changed twice without a new version, so the Mac never knew to update. | "rather than add a story for version stuff can you just do it now" | (this commit) |
+| 2026-11-20 | 9.10, 9.11 | New: the card says when a newer gateway program is available, and every program change must raise its version. Gateway 0.2.1 changed twice without a new version, so the Mac never knew to update. | "rather than add a story for version stuff can you just do it now" | 3db31b5 |
