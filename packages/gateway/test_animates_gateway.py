@@ -703,6 +703,32 @@ class TestLoginCommand(unittest.TestCase):
                 gw.CONFIG_FILE = orig_config
                 gw.CONFIG_DIR = orig_config_dir
 
+    def test_login_asks_again_until_a_choice_is_one_of_the_listed_ones(self):
+        device = {"id": "device-choice", "name": "Lock", "model": "m", "protocol": {"slug": "x", "version": 1},
+                  "features": {}, "settings": {},
+                  "connectionFields": {"dataCenter": {"label": "Data center", "default": "us", "choices": ["us", "eu"]}}}
+        answers = iter(["Western America Data Center", "eu"])
+        asked = []
+
+        def mock_input(prompt):
+            asked.append(prompt)
+            return next(answers)
+
+        class FakeArgs:
+            name = None
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.object(gw, "LOGINS_DIR", tmp), \
+                unittest.mock.patch.object(gw, "CONFIG_DIR", tmp), \
+                unittest.mock.patch.object(gw, "CONFIG_FILE", os.path.join(tmp, "config.json")), \
+                unittest.mock.patch.object(gw, "_get_devices", return_value=[device]), \
+                unittest.mock.patch("builtins.input", mock_input), \
+                unittest.mock.patch("builtins.print"):
+            gw.save_config({"server": "http://test", "token": "tok"})
+            self.assertEqual(gw.cmd_login(FakeArgs()), 0)
+            self.assertEqual(gw.load_login(device["id"])["dataCenter"], "eu")
+        self.assertEqual(len(asked), 2)
+
     def test_secret_field_uses_getpass(self):
         """Secret fields go through getpass (no echo); non-secret fields use input."""
         device = self._make_device()
@@ -1118,12 +1144,14 @@ class TestTuyaSigning(TuyaCase):
 
 class TestTuyaReadings(TuyaCase):
     def test_a_reading_is_scaled_and_carries_its_unit_and_the_devices_report_time(self):
+        reported = int(T0 * 1000) - 120_000
+        self.cloud.logs.append({"code": "va_temperature", "event_time": reported, "value": 256})
         self.driver().read_pass()
         temp = next(r for r in self.reports if r["feature"] == "status:va_temperature")
         self.assertEqual(temp["value"], 25.6)
         self.assertEqual(temp["details"]["unit"], "\u2103")
         self.assertEqual(temp["details"]["deviceTime"], "reported")
-        self.assertEqual(temp["at"], gw.iso_from_ms(self.cloud.update_time))
+        self.assertEqual(temp["at"], gw.iso_from_ms(reported))
         self.assertEqual(next(r for r in self.reports if r["feature"] == "status:va_humidity")["value"], 65)
 
     def test_only_new_changed_or_routine_values_are_sent(self):
@@ -1146,6 +1174,21 @@ class TestTuyaReadings(TuyaCase):
         del self.cloud.status["va_humidity"]
         self.driver().read_pass()
         self.assertEqual([r["feature"] for r in self.reports], ["status:va_temperature"])
+
+    def test_a_states_time_is_its_newest_report_log_entry_never_the_pairing_time(self):
+        self.cloud.update_time = int(T0 * 1000) - 2 * 86_400_000  # paired two days ago
+        older, newest = int(T0 * 1000) - 1_560_000, int(T0 * 1000) - 60_000
+        self.cloud.logs += [{"code": "va_humidity", "event_time": older, "value": 64},
+                            {"code": "va_humidity", "event_time": newest, "value": 65}]
+        self.driver().read_pass()
+        humidity = next(r for r in self.reports if r["feature"] == "status:va_humidity")
+        self.assertEqual(humidity["at"], gw.iso_from_ms(newest))
+        self.assertEqual(humidity["details"]["deviceTime"], "reported")
+        temp = next(r for r in self.reports if r["feature"] == "status:va_temperature")  # no log entry
+        self.assertEqual(temp["details"]["deviceTime"], "unknown")
+        self.assertEqual(temp["at"], gw.iso_from_ms(T0 * 1000))
+        log_query = next(p for _m, p, _b in self.cloud.requests if "/report-logs" in p)
+        self.assertIn("codes=va_humidity,va_temperature&", log_query)
 
     def test_an_unknown_device_time_is_said_and_the_time_asked_is_used(self):
         self.cloud.update_time = 0

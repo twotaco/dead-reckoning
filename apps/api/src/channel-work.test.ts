@@ -14,7 +14,7 @@ import type {
 } from "@dead-reckoning/postgres";
 import { describe, expect, it, vi } from "vitest";
 
-import { channelWorkHandlers, crewMember, deviceOutput } from "./channel-work.js";
+import { cardText, channelWorkHandlers, crewMember, deviceOutput } from "./channel-work.js";
 import { citedObservations } from "./perceptions.js";
 
 const ENV = "f6f357b8-490c-437a-83ea-f0fb88a421de";
@@ -1669,5 +1669,14 @@ describe("how an action went", () => {
         expect(delivered(queued), JSON.stringify(fact)).toEqual([]);
       }
     });
+  });
+});
+
+describe("cardText", () => {
+  const reading = (summary: string) => ({ observationType: "tuya_event", fact: { summary } }) as Parameters<typeof cardText>[0];
+  it("puts one full stop between a Tuya reading's or event's summary and the reason", () => {
+    expect(cardText(reading("unlock password: 1."), "Unlocked by password.")).toBe("unlock password: 1. Unlocked by password.");
+    expect(cardText(reading("va humidity: 20 %."), "20 is below 30.")).toBe("va humidity: 20 %. 20 is below 30.");
+    expect(cardText(reading("Motion"), "Unlocked by password.")).toBe("Motion. Unlocked by password.");
   });
 });

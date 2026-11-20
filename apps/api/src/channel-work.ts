@@ -1090,8 +1090,9 @@ export function deviceOutput(observation: Pick<ChannelObservation, "fact">): { r
   return { reported: text.length <= DEVICE_OUTPUT_MAX ? text : `${text.slice(0, DEVICE_OUTPUT_MAX - 1)}…` };
 }
 
-function cardText(observation: ChannelObservation, reason: string): string {
-  return `${observationSummary(observation)}. ${reason}`.slice(0, 2_000);
+export function cardText(observation: ChannelObservation, reason: string): string {
+  // A summary may already end in a full stop, as a Tuya event's does: one stop between the two, never two.
+  return `${observationSummary(observation).replace(/\.$/, "")}. ${reason}`.slice(0, 2_000);
 }
 
 /** One of the Mate's own actions that is still waiting for a person or running, told plainly. */

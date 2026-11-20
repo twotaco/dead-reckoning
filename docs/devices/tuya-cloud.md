@@ -85,6 +85,21 @@ Commands:
 
 **Household data.** The member numbers and alarm history describe who comes and goes. They belong to the World and must not reach the registry or another World.
 
+## Live check of the Wi-Fi door lock
+
+Run on the owner's own lock ("Front door") on 20 November 2026, through the Gateway on the Study Mac. No Access ID, secret or device id appears in the Gateway's log. This covers the lock only; the sensor and the smoke alarm are still to be checked.
+
+| Check | Result |
+|---|---|
+| Login on the Study Mac | Worked after a retry. The first entry saved "Western America Data Center" as the data center, so the Gateway's login now asks again until the answer is one of the listed data centers. |
+| `tuya-codes` for the lock | Matched the registry entry. No correction needed. |
+| Capability checks | Confirmed with "Looks right". Readings and events show Available. |
+| Keypad code unlock | Arrived as `tuya.event.unlock-password` (member 1). Lock time 14:58:27, received 15:00:14. |
+| `unlock_temporary` | **Unverified.** The owner's code is reported as a password, so the temporary-code event was not seen. |
+| Remote unlock, lock asleep | One attempt was reported "did not reach the lock, which may be asleep". |
+| Remote unlock, keypad awake | One attempt was reported "The lock logged the command, then the unlock". Now Available. |
+| Channel text for Tuya readings and events | Had a doubled full stop ("unlock password: 1.. Unlocked by password."). Fixed to one. |
+
 ## The third device: smoke detector
 
 Paired with the Smart Life app and read on 20 November 2026.
