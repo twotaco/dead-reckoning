@@ -111,3 +111,14 @@ Reading at the time: normal, smoke 0, battery high and 100 %.
 - **There is no test command.** The thing model lists `test` and `fault` as report-only, and the report log refuses those codes. So Animates cannot run the alarm's self-test; only the button on the device can.
 - **Pressing the test button does not report an alarm.** It wakes the detector, which then reports its whole state within about two seconds (`smoke_sensor_status` normal, `smoke_sensor_value`, battery, `muffling` false). A test press therefore looks like a routine report, and only a real alarm sends `smoke_sensor_status` = `alarm`.
 - **The mute is real, so it is sensitive.** `muffling` silences a real alarm. Migration 061 corrects the registry entry: the `self_checking` test command is gone, the mute starts Off, and the smoke level and battery percentage are readings.
+
+## When a reading was taken (found in the live check, 20 November 2026)
+
+The device list's `updateTime` (and `activeTime`, `createTime`) is when the device was **paired**, not when it last reported: for the sensor it still read 18 November 22:17 two days later, while the sensor had reported every few minutes since. It must not be used as a reading's time.
+
+Two sources give the real time of each value:
+
+- `GET /v2.0/cloud/thing/{id}/report-logs` with standard codes (`codes=va_humidity,va_temperature`, sorted query): each report with its `event_time`. The newest entry for a code is when that value was reported (here 14:51, then 14:25, 14:13 before it).
+- `GET /v2.0/cloud/thing/{id}/shadow/properties`: each property's latest value with its `time`, but under the thing-model codes (`temp_current`, `humidity_value`), not the standard ones.
+
+The report log uses the standard codes the registry already maps, so it fits the one-vocabulary rule. The report log refuses thing-model codes ("Parameter error").
