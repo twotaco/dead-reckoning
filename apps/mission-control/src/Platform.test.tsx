@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  ActionStatus, ConnectedNote, ConnectLine, DeviceForm, DirectorSettings, EMPTY_MATE, enterSends, MateForm, modeLine, ProposeModel, SkinDesigner, SpeakBox, SpendWarning, WorldSettings,
+  ActionStatus, ConnectedNote, ConnectLine, DeviceForm, DirectorSettings, EMPTY_MATE, enterSends, MateForm, modeLine, ProposeModel, SkinDesigner, SpeakBox, SpendWarning, TryPanel, WorldSettings,
   spendWarningOf, warningForAddress, sshLine, suggestSlug, WorldSetup, type MemberWorldView,
 } from "./MakerPages.js";
 import { MateCards } from "./Platform.js";
@@ -129,6 +129,17 @@ function renderPage(tab: string, initialWorld: WorldView = world, address = "tes
 }
 
 afterEach(() => { vi.unstubAllGlobals(); });
+
+const RUN_ENTRY = {
+  label: "a {seconds}-second run, then back to the dock",
+  does: "Starts cleaning, stops after the number of seconds, then goes back to the dock.",
+  do: "bounded-run",
+  settings: { seconds: { type: "number" as const, label: "How long", unit: "seconds", min: 10, max: 120, step: 1, default: 45 } },
+  returns: "path" as const,
+  within: 240,
+};
+const DOCK_ENTRY = { label: "going back to the dock", do: "dock", settings: {}, returns: "nothing" as const };
+const PICTURE_ENTRY = { label: "take a picture", does: "Takes one still and sends it.", do: "take-picture", settings: {}, returns: "picture" as const, within: 30 };
 
 describe("Platform", () => {
   it("opens on the Animates home with Dead Reckoning as the featured world", () => {
@@ -391,11 +402,43 @@ describe("Platform", () => {
     expect(note).toContain("✓ Took a 640×480 still.");
   });
 
+  it("asks Try it's questions from the action's registry entry: a number field for the run, none for dock and find, a plain button for the camera", () => {
+    const capability = (name: string, summary: string, action: NonNullable<Parameters<typeof TryPanel>[0]["capabilities"][number]["action"]>) =>
+      ({ name, summary, action });
+    const run = capability("local.action.bounded-start-stop", "Start, then stop.", RUN_ENTRY);
+    const dock = capability("local.action.dock", "Go home.", DOCK_ENTRY);
+    const picture = capability("pi.camera.take-picture", "Take a picture now.", PICTURE_ENTRY);
+    const device = world.smallWorld.devices[0]!;
+    const panel = (items: Parameters<typeof TryPanel>[0]["capabilities"]) => renderToStaticMarkup(<TryPanel device={device} capabilities={items} change={async () => true} onDone={() => undefined} />);
+
+    const timed = panel([run]);
+    expect(timed).toContain("Try it: a 45-second run, then back to the dock");
+    expect(timed).toContain('<input type="number" min="10" max="120" step="1" aria-label="How long" value="45"/>');
+    expect(timed).toContain("seconds (10 to 120)");
+    expect(timed).toContain("Starts cleaning, stops after the number of seconds, then goes back to the dock.");
+
+    for (const plain of [panel([dock]), panel([picture])]) {
+      expect(plain).not.toContain("<input type=\"number\"");
+      expect(plain).not.toContain("<select");
+    }
+    expect(panel([picture])).toContain("Try it: take a picture");
+    // Several actions: one choice each, named by its label, and only the chosen one's fields.
+    const several = panel([run, dock, picture]);
+    expect(several).toContain("a 45-second run, then back to the dock");
+    expect(several).toContain("going back to the dock");
+    expect(several).toContain("take a picture");
+    // A choice setting is a list of its choices.
+    const choosy = panel([capability("x.action.sweep", "Sweep.", { label: "sweep {mode}", do: "sweep", returns: "nothing",
+      settings: { mode: { type: "choice", label: "Mode", choices: ["fast", "slow"], default: "slow" } } })]);
+    expect(choosy).toContain("<option value=\"fast\">fast</option>");
+    expect(choosy).toContain("Try it: sweep slow");
+  });
+
   it("offers Try it only when the device's board can run it, and shows how the action went", () => {
     const roomba = {
       ...world.smallWorld.devices[0]!, id: "moulder", alias: "Moulder's chassis", mateId: null,
       capabilities: [{ name: "local.action.bounded-start-stop", kind: "action" as const, summary: "Start, then stop after a short bounded time.",
-        status: "unverified" as const, detail: "" }],
+        status: "unverified" as const, detail: "", action: RUN_ENTRY }],
     };
     const view = (device: typeof roomba & Record<string, unknown>): MemberWorldView => ({
       ...world,

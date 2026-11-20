@@ -115,6 +115,17 @@ export type WorldView = Readonly<{
         readingTimeUnknown?: boolean;
         /** An event is a moment the device recorded, not a state; only a state can be old. */
         reports?: "state" | "event";
+        /** For an action: its registry entry. Its settings are what Try it asks for. */
+        action?: Readonly<{
+          label: string;
+          does?: string;
+          do: string;
+          settings?: Readonly<Record<string,
+            | Readonly<{ type: "number"; label?: string; unit?: string; min: number; max: number; step?: number; default: number }>
+            | Readonly<{ type: "choice"; label?: string; choices: readonly string[]; default: string }>>>;
+          returns: "picture" | "reading" | "path" | "nothing";
+          within?: number;
+        }>;
       }>[];
       lastReportedAt: string | null;
       /** The board it runs from, when one is paired. */

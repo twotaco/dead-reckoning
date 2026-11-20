@@ -7,6 +7,7 @@ import type {
   WorkspaceSnapshot,
   WorldSetupRepository,
 } from "@dead-reckoning/postgres";
+import { DeviceActionError } from "@dead-reckoning/postgres";
 import { describe, expect, it, vi } from "vitest";
 
 import { createApi } from "./app.js";
@@ -87,6 +88,7 @@ function setupHarness(
   };
   const posted: unknown[] = [];
   const queued: unknown[] = [];
+  const tried: unknown[][] = [];
   const channel = {
     crew: vi.fn(async () => [{ id: "mate-moulder", name: "Moulder", profile: {}, continuity: {}, body: null }]),
     post: vi.fn(async (message: object) => { posted.push(message); return { id: `msg-${posted.length}`, ...message }; }),
@@ -105,7 +107,14 @@ function setupHarness(
           },
         },
         worldSetup: setup,
-        deviceActions: { latest: async () => [], proposals: async () => [] },
+        deviceActions: {
+          latest: async () => [], proposals: async () => [],
+          tryAction: async (...args: unknown[]) => {
+            tried.push(args);
+            if ((args[3] as { seconds?: number }).seconds === 500) throw new DeviceActionError("invalid_input", "Seconds must be a number from 10 to 120 (it was 500).");
+            return "a1";
+          },
+        },
         episodes: episodeRepository,
         channel,
         pendingWork,
@@ -150,7 +159,7 @@ function setupHarness(
     publicConfig: { supabaseUrl: "https://example.supabase.co", supabasePublishableKey: "sb_publishable_test" },
     showcaseEnvironmentId: SHARED,
   });
-  return { api, createCalls, setup, contexts, directory, episodeRepository, media, launcher, designTheme, paint, images, drafts, kept, posted, queued };
+  return { api, createCalls, setup, contexts, directory, episodeRepository, media, launcher, designTheme, paint, images, drafts, kept, posted, queued, tried };
 }
 
 const auth = { authorization: "Bearer good-token" };
@@ -163,6 +172,28 @@ const THEME = {
   },
   headingFont: "Fraunces", bodyFont: "Nunito", headingCase: "normal", radius: 10, backdrop: null,
 } as const;
+
+describe("Try it", () => {
+  const try_ = (api: ReturnType<typeof setupHarness>["api"], body: unknown) =>
+    api.inject({ method: "POST", url: `/api/worlds/${OWNED}/devices/p1/try`, headers: auth, payload: body as object });
+
+  it("passes the owner's settings on as they are, and an empty set when there are none", async () => {
+    const { api, tried } = setupHarness();
+    expect((await try_(api, { capability: "local.action.bounded-start-stop", settings: { seconds: 30 } })).statusCode).toBe(200);
+    expect((await try_(api, { capability: "local.action.dock" })).statusCode).toBe(200);
+    expect((await try_(api, { capability: "local.action.dock", settings: [1] })).statusCode).toBe(200);
+    expect(tried.map((call) => call.slice(1))).toEqual([
+      ["p1", "local.action.bounded-start-stop", { seconds: 30 }], ["p1", "local.action.dock", {}], ["p1", "local.action.dock", {}],
+    ]);
+  });
+
+  it("refuses a wrong setting with the database's sentence", async () => {
+    const { api } = setupHarness();
+    const refused = await try_(api, { capability: "local.action.bounded-start-stop", settings: { seconds: 500 } });
+    expect(refused.statusCode).toBe(400);
+    expect(refused.json()).toMatchObject({ status: "error", message: expect.stringContaining("Seconds must be a number from 10 to 120 (it was 500)") });
+  });
+});
 
 describe("signed-in makers", () => {
   it("serves the public sign-in config and requires a valid session for my worlds", async () => {

@@ -398,6 +398,22 @@ describeDatabase("PostgreSQL: general actions (the database)", () => {
     await clearActions();
   });
 
+  it("marks the camera's take-a-picture action Available when the owner tries it and the board reports a picture", async () => {
+    await clearActions();
+    await pool.query(`INSERT INTO app.provider_capability (organization_id, environment_id, provider_id, name, kind)
+                      VALUES ($1, $2, $3, $4, 'physical_action') ON CONFLICT DO NOTHING`, [seed.organization, seed.environment, ids.other, PICTURE]);
+    await expect(tryIt(ids.other, PICTURE, { seconds: 5 })).rejects.toMatchObject({ code: "invalid_input", message: expect.stringContaining("no setting called seconds") });
+    const action = await tryIt(ids.other, PICTURE);
+    const claimed = await claim(ids.other);
+    expect(claimed).toMatchObject({ actionId: action, command: { action: "take-picture" } });
+    await runner.run(asBoard(boards.get(ids.other)!, "action_result"), (repositories) =>
+      repositories.deviceActions.finish(action, claimed!.claimId, { sent: "sent", outcome: "successful", response: { summary: "Took a picture and sent it." } }));
+    const row = await pool.query("SELECT status, observed_result FROM app.provider_capability WHERE provider_id = $1 AND name = $2", [ids.other, PICTURE]);
+    expect(row.rows[0]).toEqual({ status: "available", observed_result: "Took a picture and sent it." });
+    await pool.query("DELETE FROM app.pending_work WHERE dedupe_key = $1", [`outcome:${action}`]);
+    await clearActions();
+  });
+
   it("shows the picture a result carried, through the repository, once it is linked", async () => {
     await clearActions();
     const action = await tryIt(ids.robot, FIND);

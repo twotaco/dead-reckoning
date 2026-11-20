@@ -113,26 +113,26 @@ Rules that hold for every group:
   - [x] 3.7 Run the checks.
   - Proved by: the `how an action went` tests in `apps/api/src/channel-work.test.ts` (in place of a separate `action-outcome.test.ts`), the finish and `outcomeOf` tests in `packages/postgres/src/general-actions.integration.test.ts` (in place of `action-outcome.integration.test.ts`), `packages/postgres/src/action-result.property.test.ts`, and the Look_Again tests in `apps/api/src/channel-work.test.ts`.
 
-- [ ] 4. The board and Try it
-  - [ ] 4.1 The handler table in `packages/device-agent/animates_agent.py`
+- [x] 4. The board and Try it
+  - [x] 4.1 The handler table in `packages/device-agent/animates_agent.py`
     - `ActionRunner.run` dispatches through a dictionary keyed by `command["action"]` with the existing keys calling the methods they call now. An unknown verb reports `not_sent`, `failed`, "This board doesn't know that action."
     - _Requirements: 7.1-7.3, 8.3_
-  - [ ] 4.2 The `take-picture` handler
+  - [x] 4.2 The `take-picture` handler
     - Take, upload, send the Observation with `fact.answersAction`, and then report. No camera or no picture reports `not_sent`, `failed`, with the reason. A failed send reports `sent`, `inconclusive`.
     - Raise the board program's `VERSION`.
     - _Requirements: 6.4, 6.5_
-  - [ ] 4.3 Try it
+  - [x] 4.3 Try it
     - `POST /api/worlds/:environmentId/devices/:providerId/try` and `UserWorlds.tryAction` take `settings`; the World view's capabilities carry `action`; registry proposals pass `action` through (`apps/api/src/user-worlds.ts`).
     - `TryPanel` (`apps/mission-control/src/MakerPages.tsx`) draws a field per setting from the entry, with its unit, range and default, and shows the entry's sentence. Remove `TRYABLE` and `SEND_HOME`'s dependence on a name by marking send-home through the entry (`do` of `dock`).
     - _Requirements: 3.7, 4.1, 6.3_
-  - [ ] 4.4 Write tests
+  - [x] 4.4 Write tests
     - Python: each existing verb runs as before; an unknown verb reports as above; `take-picture` with no camera, with a picture, with an upload that fails, and with a send that fails.
     - API: Try it takes `settings` and refuses a wrong one with the sentence; a successful camera Try it marks the capability Available.
     - Web: the Try it panel shows a number field for the Roomba's run with its range, no field for dock and find, and shows the camera action as a plain button.
     - The tests listed in the design for `Platform.test.tsx` are changed and listed in the pull request.
     - _Requirements: 3.7, 6.3-6.5, 7.2, 8.3_
-  - [ ] 4.5 Run the checks, and `npm run test:device-agent`. Confirm `npm run test:gateway` still passes unchanged.
-  - Proved by: `packages/device-agent/test_general_actions.py`, `apps/api/src/user-worlds.test.ts`, and `apps/mission-control/src/Platform.test.tsx`.
+  - [x] 4.5 Run the checks, and `npm run test:device-agent`. Confirm `npm run test:gateway` still passes unchanged.
+  - Proved by: `packages/device-agent/test_general_actions.py`, `apps/api/src/user-worlds.test.ts`, `apps/api/src/action-names.test.ts`, `packages/postgres/src/general-actions.integration.test.ts` (the camera's Try it), and `apps/mission-control/src/Platform.test.tsx`.
 
 - [ ] 5. Scenes and records
   - [ ] 5.1 Update `ask-for-a-still`

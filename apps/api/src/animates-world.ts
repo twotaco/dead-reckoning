@@ -8,6 +8,7 @@ import type {
 } from "@dead-reckoning/postgres";
 
 import { parseWorldTheme } from "@dead-reckoning/application";
+import { actionEntryOf, type ActionEntry } from "@dead-reckoning/domain";
 import { isImageId, publicImagePath, publicStillPath, themeView, type SkinImage, type SkinImageStore, type ThemeView } from "./skin-images.js";
 
 import type { MissionControlView } from "./mission-control.js";
@@ -69,6 +70,8 @@ export type WorldView = Readonly<{
         /** From the registry: a Control marked sensitive starts Off, and an event is a moment, not a state. */
         sensitive: boolean;
         reports: "state" | "event";
+        /** For an action: what its registry entry says (label, what it does, its settings and what it returns). */
+        action?: ActionEntry;
       }>[];
       /** When the device last sent an Observation, or null if it never has. */
       lastReportedAt: string | null;
@@ -105,7 +108,7 @@ export type WorldView = Readonly<{
     connections: readonly Readonly<{ via: string; summary: string; reachedBy?: readonly string[]; protocol?: string }>[];
     capabilities: readonly Readonly<{
       name: string; kind: Kind; summary: string;
-      command?: Readonly<{ code: string; value: unknown }>; sensitive?: boolean; reports?: "state" | "event";
+      command?: Readonly<{ code: string; value: unknown }>; sensitive?: boolean; reports?: "state" | "event"; action?: ActionEntry;
     }>[];
     notes: string;
     origin: "curated" | "proposed";
@@ -426,6 +429,7 @@ export function projectWorld(
           readingTimeUnknown: capability.readingTimeUnknown,
           sensitive: definitionOf.get(capability.name)?.sensitive === true,
           reports: definitionOf.get(capability.name)?.reports === "event" ? "event" as const : "state" as const,
+          ...(actionEntryOf(definitionOf.get(capability.name)) === undefined ? {} : { action: actionEntryOf(definitionOf.get(capability.name))! }),
         })),
       lastReportedAt: lastReports.get(device.providerId) ?? null,
       board: device.controller === null ? null : {
@@ -517,6 +521,7 @@ export function projectWorld(
         ...(capability.command === undefined ? {} : { command: capability.command }),
         ...(capability.sensitive === true ? { sensitive: true } : {}),
         ...(capability.reports === undefined ? {} : { reports: capability.reports }),
+        ...(actionEntryOf(capability) === undefined ? {} : { action: actionEntryOf(capability)! }),
       })),
       notes: model.notes ?? "",
       origin: model.origin,

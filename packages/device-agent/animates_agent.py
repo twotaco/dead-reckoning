@@ -52,7 +52,7 @@ except ImportError:
     bounded_movement = None  # type: ignore[assignment]
     movement_loop = None  # type: ignore[assignment]
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 SUPERVISE_SECONDS = 1  # well inside Safe Return Home's 5-second detection and start delays
 RETURN_SYNC_SECONDS = 60  # how often the board fetches the owner's return settings and reports status
 MOVEMENT_SYNC_SECONDS = 60  # how often the board fetches the owner's movement settings and reports status
@@ -1152,21 +1152,46 @@ class ActionRunner:
     def run(self, claimed: dict) -> None:
         command = claimed.get("command") or {}
         log(f"Running action {claimed['actionId']}: {command}")
-        action = command.get("action")
-        if action == "bounded-movement-sequence":
-            # Driven over USB through Safe Return Home, so the Wi-Fi link doesn't matter here.
-            return self.bounded_movement_run(claimed)
-        if action == "end-movement-loop":
-            return self.end_movement_loop(claimed)
-        if action not in ("bounded-run", "find", "dock"):
+        handler = self.handlers().get(command.get("action"))
+        if handler is None:
             return self.finish(claimed, "not_sent", "failed", "This board doesn't know that action.")
-        if self.watcher is None or not self.watcher.connected:
-            return self.finish(claimed, "not_sent", "failed", "The Roomba wasn't connected, so nothing was sent.")
-        if action == "find":
-            return self.find(claimed)
-        if action == "dock":
-            return self.send_home(claimed)
-        return self.bounded_run(claimed, command)
+        return handler(claimed, command)
+
+    def handlers(self) -> dict:
+        """What this board can do, by the verb a registry entry stores in a command (its `do`)."""
+        def on_roomba(run):
+            # These need the Roomba itself, over Wi-Fi.
+            def checked(claimed: dict, command: dict) -> None:
+                if self.watcher is None or not self.watcher.connected:
+                    return self.finish(claimed, "not_sent", "failed", "The Roomba wasn't connected, so nothing was sent.")
+                return run(claimed, command)
+            return checked
+
+        return {
+            # Driven over USB through Safe Return Home, so the Wi-Fi link doesn't matter here.
+            "bounded-movement-sequence": lambda claimed, command: self.bounded_movement_run(claimed),
+            "end-movement-loop": lambda claimed, command: self.end_movement_loop(claimed),
+            "find": on_roomba(lambda claimed, command: self.find(claimed)),
+            "dock": on_roomba(lambda claimed, command: self.send_home(claimed)),
+            "bounded-run": on_roomba(lambda claimed, command: self.bounded_run(claimed, command)),
+            "take-picture": lambda claimed, command: self.take_picture(claimed),
+        }
+
+    def take_picture(self, claimed: dict) -> None:
+        """Takes one still now, sends it as the answer to this action, and reports how that went."""
+        jpeg = take_still()
+        if jpeg is None:
+            return self.finish(claimed, "not_sent", "failed", "The camera didn't take a picture.")
+        item = {"key": f"answer-{claimed['actionId']}", "observationType": "pi.camera.frame-observation", "at": iso_now(),
+                "fact": {"capability": "pi.camera.frame-observation", "summary": "A picture taken when asked.",
+                         "answersAction": claimed["actionId"]}}
+        try:
+            item["mediaIds"] = [upload_still(self.config, jpeg)]
+            # Posted now, not queued, so the picture is in Animates before the result is.
+            call(self.config["server"], "POST", "/api/controller/observations", item, token=self.config["token"])
+        except (AgentError, urllib.error.URLError, OSError) as error:
+            return self.finish(claimed, "sent", "inconclusive", f"It took a picture, but it couldn't be sent: {error}")
+        return self.finish(claimed, "sent", "successful", "Took a picture and sent it.")
 
     def find(self, claimed: dict) -> None:
         if self.watcher.phase() == "charge":
