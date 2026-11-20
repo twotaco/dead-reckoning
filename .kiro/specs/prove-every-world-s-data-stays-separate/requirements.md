@@ -2,11 +2,24 @@
 
 ## Introduction
 
-Anyone can sign in and create a World on the hosted service, and judges will use it. This story proves that one World's data cannot be read, changed, moved, deleted or pointed at from another World, for every table that holds a World's or an Organization's data. The proof is a database test. It changes no table, policy or function.
+Anyone can sign in and create a World on the hosted service, and judges will use it. This story proves that one World's data cannot be read, changed, moved, deleted or pointed at from another World, for every table that holds a World's or an Organization's data. The proof is a database test. It also closes the cross-World references the first probes found (Requirement 9), so the story ends with the proof passing. It weakens no policy.
 
 Today `packages/postgres/src/tenant-isolation.integration.test.ts` checks about 20 tables, and a few later tests check one feature each (`agent-connection-rls.integration.test.ts`, `gateway-scope.integration.test.ts`, `mate-thought.integration.test.ts`). Nothing fails when a new table ships without a check. This story adds one test that covers every table in the `app` schema, for every kind of runtime principal, and fails when a table is added without coverage.
 
 Replaces nothing. It proves frozen Requirements 17.10, 17.14, 17.15, 17.20 and 17.21 and changes none of them.
+
+Probes run while planning the build (as `dead_reckoning_runtime` with a validated context, rolled back) found that several foreign keys check only that the target row exists, not that it belongs to the same Organization or World. The database accepted all of these:
+
+| Principal | Row written | Points at |
+|---|---|---|
+| Organization A administrator | `app.agent_credential` | Organization B's agent connection |
+| Organization A administrator | `app.agent_connection_permission` | Organization B's agent connection |
+| Organization A administrator | `app.agent_security_event` | Organization B's agent connection and World |
+| Background agent in World A1 | `app.action_record.continues_action_id`, `result_observation_id`, `look_again_observation_id` | Rows in World B1 |
+| Background agent in World A1 | `app.action_record.mate_id` | A Mate in World A2 |
+| Administrator in World A1 | `app.permission.mate_id` | A Mate in World A2 |
+
+The first three reach agent authority: `app.lock_agent_authority_snapshot` follows a credential's `connection_id`, and reads permissions and the latest state event by `connection_id`, without comparing Organizations.
 
 ## Glossary
 
@@ -20,6 +33,7 @@ Replaces nothing. It proves frozen Requirements 17.10, 17.14, 17.15, 17.20 and 1
 - **Isolation_Suite**: the new test file `packages/postgres/src/world-isolation.integration.test.ts`.
 - **Table_Manifest**: the list inside the Isolation_Suite naming every `app` table, its class (World, Organization or Account), one seed row, and the one Principal_Kind and operation that can legitimately read and write it.
 - **Foreign_World**: any World other than the caller's: a second World in the caller's Organization, or a World in another Organization.
+- **Scoped_Reference**: a foreign key whose columns include `organization_id` and, from a World_Table to a World_Table, `environment_id`, so the target must be in the same Organization and World.
 
 ## Requirements
 
@@ -43,7 +57,7 @@ Replaces nothing. It proves frozen Requirements 17.10, 17.14, 17.15, 17.20 and 1
 #### Acceptance Criteria
 
 1. THE Isolation_Suite SHALL seed, with the database owner, one row in each Table_Manifest table in each of three Worlds: World A1 and World A2 in Organization A, and World B1 in Organization B. An Account_Table or Organization_Table SHALL get one row per Organization.
-2. FOR each table, THE Isolation_Suite SHALL first show that the manifest's named reader sees the caller's own World's seeded row, and that its named writer can change that row where the table accepts writes from a runtime principal. A table whose own-World read cannot be shown SHALL fail the suite.
+2. FOR each table, THE Isolation_Suite SHALL first show that the manifest's named reader sees the caller's own World's seeded row, and that its named writer can change that row where the table accepts writes from a runtime principal. A table whose own-World read cannot be shown SHALL fail the suite, except a table the runtime role has no privilege on at all (today `app.gateway_pairing` and `app.world_event_sequence`, reached only through definer functions): the manifest SHALL say so with the reason, and the suite SHALL show that every runtime principal's select, insert, update and delete on it is refused with a permission error.
 3. THE Isolation_Suite SHALL run every check as the `dead_reckoning_runtime` role through the same context settings and `app.validate_runtime_context()` that `PgTenantTransactionRunner` uses.
 4. THE Isolation_Suite SHALL leave no rows behind and SHALL use ids that do not collide with other test files.
 
@@ -57,6 +71,7 @@ Replaces nothing. It proves frozen Requirements 17.10, 17.14, 17.15, 17.20 and 1
 2. WHEN the caller selects a Foreign_World's row by its id, THE Isolation_Suite SHALL show zero rows.
 3. FOR an Agent_Client the Foreign_World SHALL include another World in its own Organization, because an Agent_Client is scoped to exactly one World.
 4. THE Isolation_Suite SHALL cover an interactive user in each of the roles administrator, operator and observer, and a membership in Organization A SHALL NOT reveal any row of Organization B.
+5. WHERE a table's policies scope people to the Organization rather than the World, THE Table_Manifest SHALL list the table and statements with the reason, and for those statements only another Organization's World SHALL be foreign to an interactive user. Agent Clients, background agents and Gateways stay scoped to their World on every table. Today these are the agent connection tables (all statements), `app.service_principal_environment` (select) and `app.environment` (insert, which creates a World). A membership covers the whole Organization, so this gives a person nothing they could not reach by acting in that World; it must change before a World can be shared with someone outside the Organization.
 
 ### Requirement 4: Writes into another World fail and change nothing
 
@@ -64,7 +79,7 @@ Replaces nothing. It proves frozen Requirements 17.10, 17.14, 17.15, 17.20 and 1
 
 #### Acceptance Criteria
 
-1. FOR each World_Table, Principal_Kind and operation, WHEN the caller inserts a row naming a Foreign_World, THE Isolation_Suite SHALL show the statement is refused and that the table's row count for that World is unchanged.
+1. FOR each World_Table, Principal_Kind and operation, WHEN the caller inserts a row naming a Foreign_World, THE Isolation_Suite SHALL show the statement is refused and that the table's row count for that World is unchanged. A refusal is a permission error (`42501`), or a reference error (`23503`) from a same-World check that runs before the policy and as the caller, so it cannot see the foreign row. Any other error SHALL fail the suite.
 2. WHEN the caller updates or deletes a Foreign_World's row, THE Isolation_Suite SHALL show zero rows affected and that the row is unchanged afterwards.
 3. WHEN a refused statement ran inside a transaction that also made a valid change, THE Isolation_Suite SHALL show that rolling back leaves no part of either change, as frozen Requirement 17.21 requires.
 4. THE Isolation_Suite SHALL check an Organization_Table and an Account_Table the same way against the other Organization.
@@ -108,7 +123,22 @@ Replaces nothing. It proves frozen Requirements 17.10, 17.14, 17.15, 17.20 and 1
 
 #### Acceptance Criteria
 
-1. THE story SHALL add no migration, table, column, function, policy or grant.
+1. THE story SHALL add exactly one migration, and it SHALL only add or replace constraints, unique keys and same-World check triggers for Requirement 9. It SHALL add no table, column, policy or grant, and SHALL NOT weaken or remove a policy.
 2. EVERY existing test, including `tenant-isolation.integration.test.ts`, `transaction-runner.test.ts` and `agent-connection-rls.integration.test.ts`, SHALL pass unchanged.
-3. IF the Isolation_Suite finds a real leak, THEN THE builder SHALL stop, report the table, principal and statement, and SHALL NOT weaken or replace a policy. Fixing it is a separate story.
+3. IF the Isolation_Suite finds a real leak other than those listed in the Introduction, THEN THE builder SHALL stop, report the table, principal and statement, and SHALL NOT weaken or replace a policy. The owner decides whether it is fixed in this story or another.
 4. THE Isolation_Suite SHALL be skipped, like other database tests, when `POSTGRES_TEST_DATABASE_URL` is not set. The build report SHALL say whether the database tests ran.
+
+### Requirement 9: References stay inside their World
+
+**User Story:** As a maker, I want no row in another World or Organization to point at my World's rows, or to give itself authority over my agent connections.
+
+#### Acceptance Criteria
+
+1. THE migration SHALL make each reference listed in the Introduction a Scoped_Reference: `app.agent_credential.connection_id` and `app.agent_connection_permission.connection_id` with `organization_id`; `app.agent_security_event.connection_id` and its `environment_id` with `organization_id` and `environment_id`; `app.action_record` `continues_action_id`, `result_observation_id`, `look_again_observation_id` and `mate_id`, and `app.permission.mate_id`, with `organization_id` and `environment_id`.
+2. THE migration SHALL do the same for the other unscoped references between World or Organization rows found in the catalog: `app.review_request.connection_id` and `supersedes_id`, `app.movement_loop.mate_id`, and `app.world_event_sequence` to its World.
+3. WHERE a reference must keep `ON DELETE SET NULL` (`app.action_record.movement_loop_id`, `app.movement_loop.investigation_id`), which PostgreSQL 14 cannot express on a key that includes `organization_id`, THE migration SHALL keep the existing key and add a trigger that refuses an insert or update whose target is in another Organization or World, like `app.mate_thought_line_is_own` in migration 052.
+4. EVERY new or replaced key SHALL keep the existing key's delete behavior.
+5. THE migration SHALL add any unique key a Scoped_Reference needs on its target, for example `(organization_id, id)` and `(organization_id, environment_id, id)` on `app.agent_connection`.
+6. A reference to `app.app_user` SHALL stay unscoped, because a person's account belongs to no one Organization. The Table_Manifest SHALL list each one with the policy or function that keeps it safe.
+7. THE migration SHALL fail and name the constraint if an existing row breaks a new key. The build SHALL include a read-only query that counts such rows, for the owner to run against production before the migration is deployed.
+8. AFTER the migration, THE Isolation_Suite's reference probes (Requirement 6.4) SHALL show each reference in the Introduction refused with nothing written.

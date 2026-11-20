@@ -94,7 +94,19 @@ export type TableEntry = Readonly<{
   ownershipNote?: string;
   /** Set when the runtime role holds no privilege on the table at all. */
   noRuntimeAccess?: string;
+  /**
+   * Where policies scope people (administrators, operators, observers) to the
+   * Organization rather than the World, for the statements listed. For those
+   * statements only the other Organization is foreign to a person; every other
+   * principal kind stays scoped to its World. A membership covers the whole
+   * Organization, so this grants a person nothing they could not reach by
+   * acting in that World. It must narrow to the World before a World can be
+   * shared with someone outside the Organization.
+   */
+  organizationScopeForPeople?: Readonly<{ statements: readonly PeopleStatement[]; reason: string }>;
 }>;
+
+export type PeopleStatement = "select" | "insert" | "update" | "delete";
 
 const read = (kind: PrincipalKind, operation = "tenant_read"): Access => ({ kind, operation });
 const update = (kind: PrincipalKind, operation: string, set: string): Writer => ({
@@ -141,6 +153,10 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
     key: { id: "{{env}}" },
     reader: read("administrator"),
     writer: update("administrator", "tenant_admin", "description = 'changed'"),
+    organizationScopeForPeople: {
+      statements: ["insert"],
+      reason: "A new environment row is a new World: an administrator creates Worlds in its own Organization.",
+    },
   },
   {
     table: "membership",
@@ -177,6 +193,10 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
     key: { service_principal_id: "{{id:background_agent}}", environment_id: "{{env}}" },
     reader: read("administrator", "tenant_admin"),
     writer: update("administrator", "tenant_admin", "created_at = created_at - interval '1 second'"),
+    organizationScopeForPeople: {
+      statements: ["select"],
+      reason: "An administrator under tenant_admin sees every World assignment of the Organization's background agents and Gateways.",
+    },
   },
   {
     table: "gateway",
@@ -541,6 +561,10 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
     key: { id: "{{id:agent_connection}}" },
     reader: read("administrator"),
     writer: update("administrator", "agent_connection_manage", "name = 'changed'"),
+    organizationScopeForPeople: {
+      statements: ["select", "insert", "update", "delete"],
+      reason: "Agent connections are managed for the whole Organization (migration 026): its policies check the Organization only.",
+    },
   },
   {
     table: "agent_connection_permission",
@@ -553,6 +577,10 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
     reader: read("administrator"),
     writer: null,
     ownershipNote: "Granted once at setup: the runtime role has no UPDATE privilege on this table.",
+    organizationScopeForPeople: {
+      statements: ["select", "insert", "update", "delete"],
+      reason: "Agent connections are managed for the whole Organization (migration 026): its policies check the Organization only.",
+    },
   },
   {
     table: "agent_credential",
@@ -563,6 +591,10 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
     key: { id: "{{id:agent_credential}}" },
     reader: read("administrator"),
     writer: update("administrator", "agent_connection_manage", "invalidated_at = now()"),
+    organizationScopeForPeople: {
+      statements: ["select", "insert", "update", "delete"],
+      reason: "Agent connections are managed for the whole Organization (migration 026): its policies check the Organization only.",
+    },
   },
   {
     table: "agent_security_event",
@@ -576,6 +608,10 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
     reader: read("administrator"),
     writer: null,
     ownershipNote: appendOnly,
+    organizationScopeForPeople: {
+      statements: ["select", "insert", "update", "delete"],
+      reason: "Agent connections are managed for the whole Organization (migration 026): its policies check the Organization only.",
+    },
   },
   {
     table: "review_request",
