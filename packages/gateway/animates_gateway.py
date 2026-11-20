@@ -39,7 +39,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.2.2"
+VERSION = "0.2.3"
 DEVICE_LOOP_SECONDS = 300
 # How often the gateway looks for a changed login between passes, so rerunning
 # `login` (say, after a camera moves to a new address) reconnects it in seconds.
@@ -588,6 +588,15 @@ class RtspOnvifDriver:
             self._check_status["motion"] = (False, "Motion listener not started yet.")
         return dict(self._check_status)
 
+    def reach_reason(self, result: str) -> str | None:
+        """Why a failed check failed when the cause was not the feature: the login, or reaching the camera."""
+        text = result.lower()
+        if "refused the login" in text or "401" in text or "unauthorized" in text:
+            return "login"
+        if any(phrase in text for phrase in ("timed out", "connection refused", "no route", "unreachable", "name or service", "connection reset")):
+            return "unreachable"
+        return None
+
     def start(self) -> None:
         self._stop_event.clear()
         threading.Thread(target=self._motion_loop, daemon=True).start()
@@ -805,6 +814,10 @@ MSG_TOKEN = "Tuya would not accept its sign-in token, even after signing in agai
 MSG_NETWORK = "Couldn't reach Tuya's cloud. Trying again soon."
 MSG_OFFLINE = "The device is offline in Tuya."
 MSG_ASLEEP = "did not reach the lock, which may be asleep"
+
+
+#: What a TuyaError says about a failed check: the login was refused, or Tuya or the device could not be reached.
+TUYA_REACH_REASONS = {"login": "login", "network": "unreachable", "refused": "unreachable", "ended": "unreachable", "offline": "unreachable"}
 
 
 class TuyaError(Exception):
@@ -1178,9 +1191,14 @@ class TuyaCloudDriver:
 
     # ------------------------------------------------------------------ checks
 
+    def reach_reason(self, result: str) -> str | None:
+        """Set only when the whole last round failed to reach Tuya or the device, never for one missing feature."""
+        return getattr(self, "_reason", None)
+
     def check(self) -> dict[str, tuple[bool, str]]:
         """Each mapped feature's check. A Control is never sent a command to find out."""
         features = [*(f for f in self._states.values()), *self._events.values(), *self._controls]
+        self._reason = None
         try:
             spec = self._spec()
             status = self._status()
@@ -1193,6 +1211,7 @@ class TuyaCloudDriver:
                 self._client.request("GET", f"/v1.0/devices/{self._tuya_id}/door-lock/remote-unlocks")
                 lock_ok = True
         except TuyaError as error:
+            self._reason = TUYA_REACH_REASONS.get(error.kind)
             return {feature: (False, str(error)) for feature in features}
         results: dict[str, tuple[bool, str]] = {}
         for code, feature in self._states.items():
@@ -1505,6 +1524,12 @@ def make_reporter(device: dict, outbox: Outbox):
     return report
 
 
+def reach_reason_of(driver, result: str) -> str | None:
+    """Why a failed check failed when it was not the feature's fault: `login` or `unreachable`, else None."""
+    reason = getattr(driver, "reach_reason", lambda _result: None)(result)
+    return reason if reason in ("login", "unreachable") else None
+
+
 def post_checks(config: dict, device: dict, driver, driver_class) -> None:
     device_id = device["id"]
     features = device.get("features", {})
@@ -1524,7 +1549,8 @@ def post_checks(config: dict, device: dict, driver, driver_class) -> None:
             log(f"Check failed for {device_id}: {redact(str(error))}")
             check_results = {}
         checks = [
-            {"capability": features[feature], "ok": ok, "result": redact(result)}
+            {"capability": features[feature], "ok": ok, "result": redact(result),
+             **({"reason": reason} if not ok and (reason := reach_reason_of(driver, result)) else {})}
             for feature, (ok, result) in check_results.items()
             if feature in features
         ]

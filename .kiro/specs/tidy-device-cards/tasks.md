@@ -37,20 +37,21 @@ Rules that hold for every group:
   - [x] 1.6 Run the checks. Run the migration on a freshly recreated throwaway database as well as on the existing one, and say which was done. Ask the owner to drop a database; never run a drop from a shell.
   - Proved by: the property test in `packages/postgres/src/tidy-device-cards.property.test.ts`, the integration tests in `packages/postgres/src/tidy-device-cards.integration.test.ts`, and `packages/postgres/src/migrations.test.ts`.
 
-- [ ] 2. Checks: the signature, direct status, and reasons
-  - [ ] 2.1 In `apps/api/src/controllers.ts`, build the signature from each part's way, model or candidates, and description for an unknown part, with no checks. Accept `reason` on a check only when it is `unreachable` or `login`. Add `reason?` to `InventoryPart.checks` in `packages/postgres/src/controller-repository.ts`. Change `apps/api/src/controllers.test.ts` line 41 as the design says, and list it in the pull request.
-  - [ ] 2.2 In `packages/postgres/src/world-setup-repository.ts`, move the rule `confirmFound` applies to a check into one function that `confirmFound` and `ControllerRepository.report` both call. A check with reason `unreachable` changes nothing. A Gateway device's passing physical action records the result only. Add the call to `report`, after the inventory row is written.
-  - [ ] 2.3 In `packages/gateway/animates_gateway.py`, put `reason` on each failed check as the design says (Tuya `login`, `network`, `token`, `ended`, offline; the camera's login and connection errors), in `post_checks`. A check for a feature the device did not report has none. Bump nothing else; the program version is changed only if the repository's rule for a changed Gateway program says so, and then in the same commit.
-  - [ ]* 2.4 Write the property test
+- [x] 2. Checks: the signature, direct status, and reasons
+  - [x] 2.1 In `apps/api/src/controllers.ts`, build the signature from each part's way, model or candidates, and description for an unknown part, with no checks. Accept `reason` on a check only when it is `unreachable` or `login`. Add `reason?` to `InventoryPart.checks` in `packages/postgres/src/controller-repository.ts`. Change `apps/api/src/controllers.test.ts` line 41 as the design says, and list it in the pull request.
+  - [x] 2.2 In `packages/postgres/src/world-setup-repository.ts`, move the rule `confirmFound` applies to a check into one function that `confirmFound` and `ControllerRepository.report` both call. A check with reason `unreachable` changes nothing. A Gateway device's passing physical action records the result only. Add the call to `report`, after the inventory row is written.
+    - Built as the definer function `app.apply_device_checks` in migration `1762100000063_apply_device_checks.sql`: a board's principal may not write capability rows under their policies, so both calls go through it. The spec said one migration; this is the second.
+  - [x] 2.3 In `packages/gateway/animates_gateway.py`, put `reason` on each failed check as the design says (Tuya `login`, `network`, `token`, `ended`, offline; the camera's login and connection errors), in `post_checks`. A check for a feature the device did not report has none. Bump nothing else; the program version is changed only if the repository's rule for a changed Gateway program says so, and then in the same commit.
+  - [x]* 2.4 Write the property test
     - **Property 2: The signature is the same for any two reports with the same parts, whatever their checks say, and differs when a part's model, way, or presence differs**
     - **Validates: Requirements 2.1 to 2.3**
-  - [ ] 2.5 Write the tests:
+  - [x] 2.5 Write the tests:
     - Signature: a flaky check does not change it; a part added, removed or another model does.
     - Database: `confirmed_at` is kept after a report whose checks differ and cleared after a part changes. A pass sets `available`, a fail `unavailable`, `unreachable` changes nothing. A Gateway action's pass records its result without `available`. `confirmFound` still adds capabilities and applies the checks to them. A Gateway device's checks are applied without "Looks right".
     - `npm run test:gateway`: a refused login gives `login`, an unreachable cloud gives `unreachable`, a missing status code gives no reason.
     - The existing Gateway, Tuya, board and tenant-isolation tests pass unchanged.
     - _Requirements: 2.1 to 2.9, 3.1, 6.2_
-  - [ ] 2.6 Run the checks, including `npm run test:gateway`.
+  - [x] 2.6 Run the checks, including `npm run test:gateway`.
   - Proved by: `apps/api/src/controllers.test.ts`, `packages/postgres/src/tidy-device-cards.integration.test.ts`, `apps/api/src/tidy-device-cards.property.test.ts`, and `packages/gateway/test_animates_gateway.py`.
 
 - [ ] 3. The snapshot, the Channel, and the routes

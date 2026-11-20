@@ -1669,5 +1669,36 @@ class TestTuyaCodes(TuyaCase):
         self.assertEqual({m for m, p, b in self.cloud.requests}, {"GET"})
 
 
+class TestReachReasons(TuyaCase):
+    """Tidy device cards 3.1: a failed check says why when the cause was not the feature."""
+
+    def posted(self, driver, device=SENSOR):
+        sent = []
+        full = {**device, "features": {feature: f"cap.{n}" for n, feature in enumerate(device["features"])}}
+        with unittest.mock.patch.object(gw, "call", lambda s, m, r, body=None, token=None: sent.append(body) or {}):
+            gw.post_checks({"server": "http://test", "token": "tok"}, full, driver, object)
+        return sent[0]["checks"]
+
+    def test_a_refused_login_gives_login(self):
+        self.cloud.token_error = (1004, "sign invalid")
+        self.assertEqual({c.get("reason") for c in self.posted(self.driver())}, {"login"})
+
+    def test_an_unreachable_cloud_gives_unreachable(self):
+        self.cloud.error = (28841002, "No permissions. Your subscription to IoT Core has expired.")
+        self.assertEqual({c.get("reason") for c in self.posted(self.driver())}, {"unreachable"})
+
+    def test_a_missing_code_and_a_pass_give_no_reason(self):
+        del self.cloud.status["va_humidity"]
+        checks = self.posted(self.driver())
+        self.assertTrue(all("reason" not in c for c in checks))
+        self.assertTrue(any(not c["ok"] for c in checks))
+
+    def test_a_camera_tells_a_refused_login_from_a_lost_connection(self):
+        camera = gw.RtspOnvifDriver({"id": "d", "features": {}, "connectionFields": {}, "settings": {}}, {}, {}, lambda *a: None)
+        self.assertEqual(camera.reach_reason("The camera refused the login."), "login")
+        self.assertEqual(camera.reach_reason("Still timed out after 15 seconds."), "unreachable")
+        self.assertIsNone(camera.reach_reason("ffmpeg produced no output."))
+
+
 if __name__ == "__main__":
     unittest.main()

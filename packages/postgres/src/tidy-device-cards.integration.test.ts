@@ -262,3 +262,117 @@ async function cleanup(pool: Pool): Promise<void> {
   await pool.query("DELETE FROM app.app_user WHERE id = $1", [ids.operator]);
   await pool.query("DELETE FROM app.environment WHERE id = $1", [ids.otherWorld]);
 }
+
+const CHECKS_NAME = "Tidy checks test";
+const CHECKS_DEVICE = "7e000000-0000-4000-8000-0000000000c1";
+const STATE = "local.telemetry.robot-state";
+
+describeDatabase("PostgreSQL: tidy device cards (checks are applied when reported)", () => {
+  let pool: Pool;
+  let runner: PgTenantTransactionRunner;
+  let boardId: string;
+  let board: VerifiedPrincipalContext;
+
+  const parts = (model: string, checks: DeviceInventory["parts"][number]["checks"]): DeviceInventory["parts"] =>
+    [{ model, candidates: [], via: "wifi", description: "Roomba", checks }];
+  const report = (signature: string, checks: DeviceInventory["parts"][number]["checks"]) =>
+    runner.run(board, (repositories) => repositories.controller.report(CHECKS_DEVICE, {
+      board: "Raspberry Pi Zero W Rev 1.1", agentVersion: "test", signature, parts: parts("irobot-roomba-960", checks),
+    }));
+  const row = async () => (await pool.query(
+    "SELECT status, observed_result FROM app.provider_capability WHERE provider_id = $1 AND name = $2", [CHECKS_DEVICE, STATE])).rows[0];
+  const confirmedAt = async () => (await pool.query(
+    "SELECT confirmed_at FROM app.device_inventory WHERE provider_id = $1", [CHECKS_DEVICE])).rows[0]?.confirmed_at as Date | null;
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: databaseUrl, max: 4 });
+    runner = new PgTenantTransactionRunner(pool);
+    await cleanupChecks(pool);
+    await pool.query(`INSERT INTO app.provider (id, organization_id, environment_id, kind, display_alias, status)
+                      VALUES ($1, $2, $3, 'installed_device', $4, 'inactive')`, [CHECKS_DEVICE, seed.organization, seed.environment, CHECKS_NAME]);
+    await pool.query(`INSERT INTO app.installed_device (provider_id, organization_id, environment_id, device_model_id)
+                      VALUES ($1, $2, $3, (SELECT id FROM catalog.device_model WHERE slug = 'irobot-roomba-960'))`, [CHECKS_DEVICE, seed.organization, seed.environment]);
+    await pool.query(`INSERT INTO app.provider_capability (organization_id, environment_id, provider_id, name, kind)
+                      VALUES ($1, $2, $3, $4, 'read')`, [seed.organization, seed.environment, CHECKS_DEVICE, STATE]);
+    const code = randomBytes(18).toString("base64url");
+    await runner.run(asOwner("tenant_admin"), (repositories) =>
+      repositories.worldSetup.createPairing(seed.environment, CHECKS_DEVICE, sha(code), new Date(Date.now() + 60_000)));
+    const token = randomBytes(32).toString("base64url");
+    await pool.query("SELECT * FROM app.pair_controller($1, $2, 'Raspberry Pi Zero W Rev 1.1')", [sha(code), sha(token)]);
+    boardId = (await pool.query<{ principal_id: string }>("SELECT principal_id FROM app.resolve_controller($1)", [sha(token)])).rows[0]!.principal_id;
+    board = { principalId: boardId, principalType: "environment_gateway", organizationId: seed.organization,
+      environmentIds: [seed.environment], operation: "controller_report" };
+  });
+
+  afterAll(async () => {
+    await cleanupChecks(pool);
+    await pool.end();
+  });
+
+  it("marks a capability working on a pass and not working on a fail, at once", async () => {
+    await report("same", [{ capability: STATE, ok: true, result: "On the dock." }]);
+    expect(await row()).toMatchObject({ status: "available", observed_result: "On the dock." });
+    await report("same", [{ capability: STATE, ok: false, result: "Didn't answer." }]);
+    expect(await row()).toMatchObject({ status: "unavailable", observed_result: "Didn't answer." });
+  });
+
+  it("changes nothing for a check that could not reach the device", async () => {
+    await report("same", [{ capability: STATE, ok: true, result: "On the dock." }]);
+    await report("same", [{ capability: STATE, ok: false, result: "Could not reach it.", reason: "unreachable" }]);
+    expect(await row()).toMatchObject({ status: "available", observed_result: "On the dock." });
+    await report("same", [{ capability: STATE, ok: false, result: "Login refused.", reason: "login" }]);
+    expect(await row()).toMatchObject({ status: "unavailable" });
+  });
+
+  it("keeps the owner's confirmation while the signature is the same, and clears it when it differs", async () => {
+    await report("same", [{ capability: STATE, ok: true, result: "On the dock." }]);
+    await pool.query("UPDATE app.device_inventory SET confirmed_at = now() WHERE provider_id = $1", [CHECKS_DEVICE]);
+    await report("same", [{ capability: STATE, ok: false, result: "Flaky." }]);
+    expect(await confirmedAt()).not.toBeNull();
+    await report("a-part-changed", [{ capability: STATE, ok: true, result: "On the dock." }]);
+    expect(await confirmedAt()).toBeNull();
+  });
+
+  it("ignores a check for a capability the device does not have, and a board cannot record another device's checks", async () => {
+    await report("same", [{ capability: "local.telemetry.nothing", ok: true, result: "x" }]);
+    await expect(runner.run(board, (repositories) => repositories.controller.report("7e000000-0000-4000-8000-0000000000c2", {
+      board: null, agentVersion: null, signature: "x", parts: parts("irobot-roomba-960", [{ capability: STATE, ok: true, result: "x" }]),
+    }))).rejects.toThrow();
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL ROLE dead_reckoning_runtime");
+      await client.query("SELECT set_config('app.principal_id', $1, true)", [boardId]);
+      await client.query("SELECT set_config('app.principal_type', 'environment_gateway', true)");
+      await client.query("SELECT set_config('app.organization_id', $1, true)", [seed.organization]);
+      await client.query("SELECT set_config('app.environment_ids', $1, true)", [JSON.stringify([seed.environment])]);
+      await client.query("SELECT set_config('app.operation', 'action_claim', true)");
+      await expect(client.query("SELECT app.apply_device_checks($1, '[]'::jsonb, now())", [CHECKS_DEVICE])).rejects.toThrow(/only a device's board or its owner/);
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+  });
+
+  it("removes the function in its Down Migration, and adds no policy or table grant", () => {
+    const sql = readFileSync(new URL("../migrations/1762100000063_apply_device_checks.sql", import.meta.url), "utf8");
+    expect(sql.slice(sql.indexOf("-- Down Migration"))).toContain("DROP FUNCTION app.apply_device_checks(uuid, jsonb, timestamptz)");
+    expect(sql).not.toMatch(/\b(CREATE|ALTER|DROP) POLICY\b/);
+    expect(sql).not.toMatch(/GRANT\s+(SELECT|INSERT|UPDATE|DELETE|ALL)\b/i);
+  });
+});
+
+async function cleanupChecks(pool: Pool): Promise<void> {
+  const devices = [[CHECKS_DEVICE]];
+  const principals = await pool.query<{ service_principal_id: string }>(
+    "SELECT service_principal_id FROM app.controller WHERE provider_id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.controller WHERE provider_id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.controller_pairing WHERE provider_id = ANY($1)", devices);
+  const principalIds = [principals.rows.map((item) => item.service_principal_id)];
+  await pool.query("DELETE FROM app.service_principal_environment WHERE service_principal_id = ANY($1)", principalIds);
+  await pool.query("DELETE FROM app.service_principal WHERE id = ANY($1)", principalIds);
+  await pool.query("DELETE FROM app.device_inventory WHERE provider_id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.provider_capability WHERE provider_id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.installed_device WHERE provider_id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.provider WHERE id = ANY($1)", devices);
+}
