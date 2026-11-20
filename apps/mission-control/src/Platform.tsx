@@ -5,6 +5,7 @@ import { PublicEpisodes, type PublicEpisode } from "./Episodes.js";
 import { Home } from "./Home.js";
 import { useKiroween } from "./kiroween.js";
 import { Avatar } from "./ui/Avatar.js";
+import { BrandMark } from "./ui/BrandMark.js";
 import { MyWorlds, ProposeModel, SignIn, WorldPage } from "./MakerPages.js";
 import { signOut, useSession, type SessionState } from "./session.js";
 import { skinStyle, useBackdrop, useSkinFonts, useStill, type WorldTheme } from "./skin.js";
@@ -336,7 +337,7 @@ export function Platform({
   return (
     <>
       <nav className={navClass} aria-label="Animates">
-        <a className="brand" href="/" onClick={navigate("/")}>animates<span>.world</span></a>
+        <a className="brand" href="/" onClick={navigate("/")}><BrandMark />animates<span>.world</span></a>
         <div className="nav-links">
           <NavLink route={route} to="/world" onClick={navigate}>Dead Reckoning</NavLink>
           <NavLink route={route} to="/registry" onClick={navigate}>Registry</NavLink>

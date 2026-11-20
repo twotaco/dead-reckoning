@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from "react";
 
-import { KIROWEEN_KEY, kiroweenOn, type KiroweenMode } from "./kiroween-default.js";
+import { FAVICON_ID, FAVICONS, KIROWEEN_KEY, kiroweenOn, type KiroweenMode } from "./kiroween-default.js";
 
-export { KIROWEEN_DEFAULT, KIROWEEN_KEY, kiroweenOn, kiroweenScript, HERO_PICTURES, type KiroweenMode } from "./kiroween-default.js";
+export { FAVICONS, KIROWEEN_DEFAULT, KIROWEEN_KEY, kiroweenOn, kiroweenScript, HERO_PICTURES, type KiroweenMode } from "./kiroween-default.js";
 
 /** The visitor's stored choice, or null when there is none or the browser refuses. */
 export function readChoice(storage: Pick<Storage, "getItem"> | undefined = browserStorage()): KiroweenMode | null {
@@ -57,7 +57,10 @@ export function setKiroween(on: boolean): void {
   current = on;
   const mode: KiroweenMode = on ? "on" : "off";
   writeChoice(mode);
-  if (typeof document !== "undefined") document.documentElement.setAttribute("data-kiroween", mode);
+  if (typeof document !== "undefined") {
+    document.documentElement.setAttribute("data-kiroween", mode);
+    document.getElementById(FAVICON_ID)?.setAttribute("href", FAVICONS[mode]);
+  }
   for (const listener of listeners) listener();
 }
 

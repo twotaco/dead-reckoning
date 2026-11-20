@@ -7,6 +7,7 @@ import {
 } from "./MakerPages.js";
 import { MateCards } from "./Platform.js";
 import { canonicalPath, Channel, Platform, routeFor, type ChannelEntry, type WorldView } from "./Platform.js";
+import { setKiroween } from "./kiroween.js";
 import type { SessionState } from "./session.js";
 
 const world: WorldView = {
@@ -615,6 +616,18 @@ describe("the Kiroween switch", () => {
     const signIn = renderToStaticMarkup(<Platform initialRoute="/sign-in" initialWorld={world} initialSession={{ kind: "signed_out" }} />);
     expect(signIn).toMatch(/<nav class="platform-nav pl-nav"/u);
     expect(signIn).toContain('class="kiroween-switch"');
+  });
+
+  it("puts the Animates mark beside the name, as the ghost in Kiroween and the device by day", () => {
+    const ghost = renderToStaticMarkup(<Platform initialRoute="/" initialWorld={world} />);
+    expect(ghost).toMatch(/<a class="brand" href="\/"><svg class="pl-mark"[^>]*data-mark="ghost"/u);
+    setKiroween(false);
+    try {
+      const day = renderToStaticMarkup(<Platform initialRoute="/sign-in" initialWorld={world} initialSession={{ kind: "signed_out" }} />);
+      expect(day).toMatch(/<a class="brand" href="\/"><svg class="pl-mark"[^>]*data-mark="device"/u);
+    } finally {
+      setKiroween(true);
+    }
   });
 
   it("never appears on a World's page, which wears its own skin under the Animates bar", () => {

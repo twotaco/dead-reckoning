@@ -1,7 +1,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
-import { KIROWEEN_DEFAULT, KIROWEEN_KEY, kiroweenOn, kiroweenScript, readChoice, writeChoice, type KiroweenMode } from "./kiroween.js";
+import { FAVICONS, KIROWEEN_DEFAULT, KIROWEEN_KEY, kiroweenOn, kiroweenScript, readChoice, writeChoice, type KiroweenMode } from "./kiroween.js";
 
 const modes = fc.constantFrom<KiroweenMode>("on", "off");
 /** What a browser's store may hold under the key: nothing, a valid choice, or anything else. */
@@ -20,6 +20,7 @@ const throwing: Pick<Storage, "getItem" | "setItem"> = {
 function runScript(script: string, value: string | null | "throws", pathname: string) {
   const attributes: Record<string, string> = {};
   const appended: Array<Record<string, string>> = [];
+  const icon: Record<string, string> = { href: "/favicon.svg" };
   const window = {
     localStorage: value === "throws" ? throwing : storeHolding(value),
     location: { pathname },
@@ -32,9 +33,10 @@ function runScript(script: string, value: string | null | "throws", pathname: st
       return link;
     },
     head: { appendChild: (node: Record<string, string>) => { appended.push(node); } },
+    getElementById: (id: string) => (id === "favicon" ? { setAttribute: (n: string, v: string) => { icon[n] = v; } } : null),
   };
   new Function("window", "document", script)(window, document);
-  return { mode: attributes["data-kiroween"], preloads: appended };
+  return { mode: attributes["data-kiroween"], preloads: appended, icon: icon.href };
 }
 
 describe("Kiroween mode", () => {
@@ -64,9 +66,11 @@ describe("Kiroween mode", () => {
 
   it("Property 3: the start-up script and the module agree", () => {
     fc.assert(fc.property(fc.oneof(stored, fc.constant<"throws">("throws")), modes, (value, fallback) => {
-      const { mode } = runScript(kiroweenScript(fallback), value, "/");
+      const { mode, icon } = runScript(kiroweenScript(fallback), value, "/");
       const expected = kiroweenOn(value === "throws" ? null : readChoice(storeHolding(value)), fallback);
       expect(mode).toBe(expected ? "on" : "off");
+      // The tab icon is the same mode's: the device by day, the ghost in Kiroween.
+      expect(icon).toBe(FAVICONS[expected ? "on" : "off"]);
     }));
   });
 

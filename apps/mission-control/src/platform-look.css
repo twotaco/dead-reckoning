@@ -122,6 +122,10 @@
   backdrop-filter: none;
 }
 .pl-nav .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  text-decoration: none;
   font-family: var(--pl-display);
   font-variation-settings: "SOFT" 100;
   font-weight: 700;
@@ -130,6 +134,7 @@
   color: inherit;
 }
 .pl-nav .brand span { display: none; }
+.pl-nav .pl-mark { flex: none; width: 2.25rem; height: 2.25rem; }
 .pl-nav .nav-links {
   display: flex;
   flex-wrap: wrap;
