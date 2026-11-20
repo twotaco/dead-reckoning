@@ -458,6 +458,58 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       await consolidateMate(job, as, text(job.payload.mateId));
     },
 
+    // An action has finished: say how it went, once, and wake the Mate that asked once, never twice and never not at all.
+    action_outcome: async (job, as) => {
+      const actionId = text(job.payload.actionId);
+      await runner.run(as("character_write"), async (repositories) => {
+        const out = await repositories.deviceActions.outcomeOf(job.environmentId, actionId);
+        // A movement sequence reports through its Look_Again; a line is posted once.
+        if (out === null || out.movement || out.lineExists || out.action.finishedAt === null) return;
+        const { action, entry } = out;
+        const returns = entry?.returns ?? "nothing";
+        const since = out.claimedAt ?? action.createdAt;
+        const routing = await repositories.channel.routing(job.environmentId, action.providerId);
+        const readings = returns === "nothing" || routing === null ? []
+          : await repositories.channel.readingsBetween(job.environmentId, action.providerId, since, new Date(now()).toISOString(), 10);
+        const linked = out.resultObservationId !== null;
+        // Something came back: its linked Result_Observation, or (not for a picture) any report of the device's own.
+        const cameBack = linked || (returns !== "picture" && readings.length > 0);
+        const waitsForResult = returns !== "nothing" && action.commandStatus === "sent" && action.outcome !== "failed" && !cameBack;
+        if (waitsForResult) {
+          const deadline = Date.parse(action.finishedAt ?? new Date(now()).toISOString()) + ((entry?.within ?? 0) + 30) * 1_000;
+          if (now() < deadline && job.payload.waited !== true) {
+            await repositories.pendingWork.enqueue({
+              environmentId: job.environmentId, kind: "action_outcome", payload: { actionId, waited: true },
+              dedupeKey: `outcome:${actionId}:wait`, runAfter: new Date(deadline),
+            });
+            return;
+          }
+        }
+        const line = await repositories.channel.post({
+          environmentId: job.environmentId,
+          senderKind: "card",
+          senderLabel: out.deviceAlias,
+          addresseeMateIds: out.mateId === null ? [] : [out.mateId],
+          wakeReason: "trigger",
+          body: outcomeBody(action, waitsForResult),
+          observationIds: out.resultObservationId === null ? [] : [out.resultObservationId],
+          mediaIds: action.resultMediaIds,
+          request: { outcomeOf: actionId, ...(out.askedIn === null ? {} : { askedIn: out.askedIn }) },
+        });
+        if (out.mateId === null) return;
+        // Did the device's own report wake the Mate? A linked result always does; any other reading does when its trigger fires.
+        // A failed action, one not sent, or one the device is unsure of has no report to rely on: the line is the perception.
+        const reported = action.commandStatus === "sent" && action.outcome !== "failed";
+        const firing = returns !== "nothing" && returns !== "picture" && routing !== null && readings.some((reading) =>
+          evaluateTrigger(reading, routing.capabilities as unknown as CapabilityDeclaration[], routing.triggerSettings as TriggerSettings, now()).fires);
+        const woke = reported && (linked || firing);
+        if (woke) return;
+        await deliver(repositories, job.environmentId, {
+          id: line.id, kind: "result", source: out.deviceAlias, summary: line.body, at: line.createdAt, from: "card",
+        }, [out.mateId]);
+      });
+    },
+
     // A new Observation: does it wake anyone, and who?
     observation: async (job, as) => {
       const observationId = text(job.payload.observationId);
@@ -471,7 +523,9 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         // A Look_Again always wakes its own Mate, whatever the owner's trigger settings say: its loop depends on it.
         const lookAgain = observation.observationType === LOOK_AGAIN;
         if (lookAgain) await settleLookAgain(repositories, job.environmentId, observation);
-        if (!decision.fires && !lookAgain) return;
+        // A result that names its own device's action always wakes its Mate too, with its own picture: the answer to a request.
+        const answered = lookAgain ? false : await linkActionResult(repositories, job.environmentId, observation);
+        if (!decision.fires && !lookAgain && !answered) return;
         if (routing.mateId !== null) {
           // Its own device sensed it: only that Mate perceives it, and it need not speak.
           const crew = await repositories.channel.crew(job.environmentId);
@@ -762,6 +816,36 @@ export async function postMemberMessage(
   });
   await deliverMessage(repositories, input.environmentId, message);
   return message;
+}
+
+/** Links an Observation that names its own device's action to that action. True only when the database linked it. */
+async function linkActionResult(repositories: TenantRepositories, environmentId: string, observation: ChannelObservation): Promise<boolean> {
+  const fact = typeof observation.fact === "object" && observation.fact !== null ? observation.fact as Record<string, unknown> : {};
+  if (typeof fact.answersAction !== "string") return false;
+  try {
+    await repositories.deviceActions.recordActionResult(fact.answersAction, observation.id);
+  } catch (error) {
+    // Not this device's action, not in this World, or not picked up yet: an ordinary reading.
+    if (error instanceof DeviceActionError) return false;
+    throw error;
+  }
+  // The result is here: report the action now, if it has finished, instead of waiting out its time.
+  await repositories.pendingWork.enqueue({
+    environmentId, kind: "action_outcome", payload: { actionId: fact.answersAction, waited: true },
+    dedupeKey: `outcome:${fact.answersAction}:result`,
+  });
+  return true;
+}
+
+/** How an action went, in the device's own words and no others. */
+function outcomeBody(action: DeviceActionSummary, nothingCame: boolean): string {
+  const said = typeof action.response?.summary === "string" && action.response.summary.trim() !== "" ? action.response.summary.trim() : null;
+  const label = action.label.charAt(0).toUpperCase() + action.label.slice(1);
+  if (action.commandStatus === "not_sent") return `${label} didn't go ahead.${said === null ? "" : ` ${said}`}`;
+  if (action.outcome === "failed") return `${label} failed.${said === null ? "" : ` ${said}`}`;
+  if (nothingCame) return `${label} was sent, but nothing came back from the device.${said === null ? "" : ` ${said}`}`;
+  if (action.commandStatus === "uncertain" || action.outcome === "inconclusive") return `${label}: not sure it happened.${said === null ? "" : ` ${said}`}`;
+  return `${label}: ${said ?? "done"}`;
 }
 
 /**

@@ -298,7 +298,7 @@ export class UserWorldsService {
       : null;
     const world = projectWorld(snapshot, memberImagePath(environmentId), new Date(), memberStillPath(environmentId));
     const lastActions = new Map(actions.map((action) => [action.providerId, deviceActionView(action)]));
-    const byMessage = new Map(proposals.flatMap((action) => (action.channelMessageId === null ? [] : [[action.channelMessageId, proposalView(action)] as const])));
+    const byMessage = new Map(proposals.flatMap((action) => (action.channelMessageId === null ? [] : [[action.channelMessageId, proposalView(action, memberStillPath(environmentId))] as const])));
     return {
       ...world,
       smallWorld: {

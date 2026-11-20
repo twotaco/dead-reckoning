@@ -202,9 +202,11 @@ export type ProposalView = Readonly<{
   state: "waiting_for_approval" | "approved" | "running" | "done" | "declined" | "lapsed";
   outcome: "successful" | "failed" | "inconclusive" | null;
   summary: string;
+  /** The picture the device sent back for it, once one is linked. */
+  pictureUrl: string | null;
 }>;
 
-export function proposalView(action: DeviceActionSummary): ProposalView {
+export function proposalView(action: DeviceActionSummary, stillPath: (mediaId: string) => string = publicStillPath): ProposalView {
   const what = action.label;
   const said = typeof action.response?.summary === "string" ? action.response.summary : null;
   const [state, summary]: [ProposalView["state"], string] =
@@ -214,7 +216,8 @@ export function proposalView(action: DeviceActionSummary): ProposalView {
           : action.finishedAt !== null ? ["done", said ?? "Done."]
             : action.commandStatus === "claimed" ? ["running", "Running now."]
               : ["approved", "Approved; waiting for the board to pick it up."];
-  return { actionId: action.id, what, state, outcome: action.outcome, summary };
+  const picture = action.resultMediaIds[0];
+  return { actionId: action.id, what, state, outcome: action.outcome, summary, pictureUrl: picture === undefined ? null : stillPath(picture) };
 }
 
 export type PublicEpisode = Readonly<{

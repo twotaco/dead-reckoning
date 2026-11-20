@@ -170,6 +170,7 @@ export {
   type ClaimedDeviceAction,
   type DeviceActionRepository,
   type DeviceActionResult,
+  type ActionOutcomeInput,
   type DeviceActionSummary,
   type MovementLoopSummary,
   type OpenMovementLoop,

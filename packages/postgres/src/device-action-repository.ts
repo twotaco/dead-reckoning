@@ -1,5 +1,5 @@
 import type { QueryResultRow } from "pg";
-import { actionLabel, BOUNDED_MOVEMENT_CAPABILITY } from "@dead-reckoning/domain";
+import { actionEntryOf, actionLabel, BOUNDED_MOVEMENT_CAPABILITY, type ActionEntry } from "@dead-reckoning/domain";
 
 import type { RepositoryTransactionClient } from "./repositories.js";
 import type { VerifiedPrincipalContext } from "./transaction-runner.js";
@@ -65,6 +65,26 @@ export type DeviceActionSummary = Readonly<{
   purpose: string;
   /** The one name for the action, from its registry entry with its settings filled in. */
   label: string;
+  /** The pictures of the Observation that answered it, once one is linked. */
+  resultMediaIds: readonly string[];
+}>;
+
+/** Everything the worker needs to report how one action went. */
+export type ActionOutcomeInput = Readonly<{
+  action: DeviceActionSummary;
+  /** The device's name, for the line that reports it. */
+  deviceAlias: string;
+  /** The Mate that proposed it, or null for the owner's Try it. */
+  mateId: string | null;
+  /** The Channel line that proposed it. */
+  askedIn: string | null;
+  claimedAt: string | null;
+  resultObservationId: string | null;
+  /** A bounded movement sequence reports through its Look_Again, not through this. */
+  movement: boolean;
+  /** An Outcome_Line for this action is already in the Channel. */
+  lineExists: boolean;
+  entry: ActionEntry | undefined;
 }>;
 
 /** One Body's open Movement_Loop, as the Channel work reads it. */
@@ -135,6 +155,10 @@ export interface DeviceActionRepository {
   /** Mates' proposals in the Channel, newest first, for showing under the messages that made them. */
   proposals(environmentId: string): Promise<readonly DeviceActionSummary[]>;
   finish(actionId: string, claimId: string, result: DeviceActionResult): Promise<void>;
+  /** Links an Observation that names an action (fact.answersAction) to it; raises not_found when it does not belong. */
+  recordActionResult(actionId: string, observationId: string): Promise<void>;
+  /** What the worker needs to report how an action went, or null when there is no such action. */
+  outcomeOf(environmentId: string, actionId: string): Promise<ActionOutcomeInput | null>;
   latest(environmentId: string): Promise<readonly DeviceActionSummary[]>;
 }
 
@@ -142,7 +166,8 @@ type Row = QueryResultRow & Record<string, unknown>;
 
 const SUMMARY_COLUMNS = `a.id, a.provider_id, c.name AS capability, a.requested_by, a.approval_status, a.command_status,
   a.outcome, a.command, a.device_response, a.blocked_reason, a.created_at, a.finished_at, a.channel_message_id, a.purpose,
-  a.expires_at, found.definition`;
+  a.expires_at, found.definition,
+  (SELECT o.media_ids FROM app.observation AS o WHERE o.id = a.result_observation_id) AS result_media_ids`;
 
 /** The registry definition of the action's capability, found as the Channel finds a capability's. */
 const DEFINITION_JOIN = `LEFT JOIN LATERAL (
@@ -178,6 +203,7 @@ function summary(row: Row): DeviceActionSummary {
     finishedAt: row.finished_at === null || row.finished_at === undefined ? null : new Date(row.finished_at as string).toISOString(),
     channelMessageId: row.channel_message_id === null || row.channel_message_id === undefined ? null : String(row.channel_message_id),
     purpose: String(row.purpose ?? ""),
+    resultMediaIds: Array.isArray(row.result_media_ids) ? row.result_media_ids.filter((id): id is string => typeof id === "string") : [],
     label: actionLabel({ name: row.capability, ...(isRecord(row.definition) ? row.definition : {}) },
       isRecord(row.command) ? row.command : {}),
   };
@@ -337,6 +363,46 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
   async finish(actionId: string, claimId: string, result: DeviceActionResult): Promise<void> {
     await this.#call("SELECT app.finish_device_action($1, $2, $3, $4, $5)",
       [actionId, claimId, result.sent, JSON.stringify(result.response), result.outcome]);
+    // One job reports how it went, in the same transaction; the World is the one this board or Gateway is scoped to.
+    const [environmentId] = this.context.environmentIds;
+    if (this.context.environmentIds.length === 1 && environmentId !== undefined) {
+      await this.client.query("SELECT app.enqueue_pending_work($1, $2, 'action_outcome', $3::jsonb, $4, now())",
+        [this.context.organizationId, environmentId, JSON.stringify({ actionId }), `outcome:${actionId}`]);
+    }
+  }
+
+  async recordActionResult(actionId: string, observationId: string): Promise<void> {
+    await this.#call("SELECT app.record_action_result($1, $2)", [actionId, observationId]);
+  }
+
+  async outcomeOf(environmentId: string, actionId: string): Promise<ActionOutcomeInput | null> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT ${SUMMARY_COLUMNS}, a.mate_id, a.result_observation_id, a.claimed_at, a.movement_loop_id,
+             p.display_alias,
+             EXISTS (SELECT 1 FROM app.channel_message AS m
+                     WHERE m.organization_id = a.organization_id AND m.environment_id = a.environment_id
+                       AND m.request->>'outcomeOf' = a.id::text) AS line_exists
+      FROM app.action_record AS a
+      JOIN app.provider_capability AS c ON c.id = a.capability_id
+      JOIN app.provider AS p ON p.id = a.provider_id
+      ${DEFINITION_JOIN}
+      WHERE a.organization_id = $1 AND a.environment_id = $2 AND a.id = $3
+    `, [this.context.organizationId, environmentId, actionId]);
+    const row = result.rows[0];
+    if (row === undefined) return null;
+    const action = summary(row);
+    return {
+      action,
+      deviceAlias: String(row.display_alias),
+      mateId: row.mate_id === null || row.mate_id === undefined ? null : String(row.mate_id),
+      askedIn: action.channelMessageId,
+      claimedAt: row.claimed_at === null || row.claimed_at === undefined ? null : new Date(row.claimed_at as string).toISOString(),
+      resultObservationId: row.result_observation_id === null || row.result_observation_id === undefined ? null : String(row.result_observation_id),
+      movement: row.movement_loop_id !== null && row.movement_loop_id !== undefined,
+      lineExists: row.line_exists === true,
+      entry: actionEntryOf(row.definition),
+    };
   }
 
   async latest(environmentId: string): Promise<readonly DeviceActionSummary[]> {

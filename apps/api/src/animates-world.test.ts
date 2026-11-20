@@ -271,7 +271,7 @@ describe("naming an action", () => {
   const action = (label: string) => ({
     id: "a1", providerId: "p1", capability: "pi.camera.take-picture", requestedBy: "mate" as const, approvalStatus: "approved" as const,
     commandStatus: "claimed" as const, outcome: null, command: { action: "take-picture" }, response: null, blockedReason: null,
-    createdAt: "2026-11-20T01:00:00.000Z", finishedAt: null, channelMessageId: "m1", purpose: "A test.", label,
+    createdAt: "2026-11-20T01:00:00.000Z", finishedAt: null, channelMessageId: "m1", purpose: "A test.", label, resultMediaIds: [] as string[],
   });
 
   it("shows a proposal and a device card by the action's label, whichever action it is", () => {

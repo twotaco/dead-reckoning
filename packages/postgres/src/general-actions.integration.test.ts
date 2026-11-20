@@ -371,6 +371,46 @@ describeDatabase("PostgreSQL: general actions (the database)", () => {
     });
   });
 
+  it("queues one action_outcome job when the board finishes an action, and gives the worker what it needs to report it", async () => {
+    await clearActions();
+    const action = await tryIt(ids.robot, FIND);
+    const claimed = await claim(ids.robot);
+    expect(claimed?.actionId).toBe(action);
+    const finish = () => runner.run(asBoard(boards.get(ids.robot)!, "action_result"), (repositories) =>
+      repositories.deviceActions.finish(action, claimed!.claimId, { sent: "sent", outcome: "successful", response: { summary: "Played its sound." } }));
+    await finish();
+    await expect(finish()).rejects.toMatchObject({ code: "not_found" });
+    const jobs = await pool.query("SELECT kind, payload, dedupe_key FROM app.pending_work WHERE dedupe_key = $1", [`outcome:${action}`]);
+    expect(jobs.rows).toEqual([{ kind: "action_outcome", payload: { actionId: action }, dedupe_key: `outcome:${action}` }]);
+    const out = await runner.run(asAgent, (repositories) => repositories.deviceActions.outcomeOf(seed.environment, action));
+    expect(out).toMatchObject({
+      mateId: null, movement: false, lineExists: false, resultObservationId: null, deviceAlias: `${NAME} robot`,
+      action: { label: "playing its sound", commandStatus: "sent", outcome: "successful" }, entry: { returns: "nothing" },
+    });
+    // Once its line is in the Channel, the worker is told so.
+    await runner.run(asAgent, (repositories) => repositories.channel.post({
+      environmentId: seed.environment, senderKind: "card", senderLabel: "robot", addresseeMateIds: [], wakeReason: "trigger",
+      body: "Playing its sound: Played its sound.", observationIds: [], mediaIds: [], request: { outcomeOf: action },
+    }));
+    expect((await runner.run(asAgent, (repositories) => repositories.deviceActions.outcomeOf(seed.environment, action)))?.lineExists).toBe(true);
+    expect(await runner.run(asAgent, (repositories) => repositories.deviceActions.outcomeOf(seed.environment, "7d000000-0000-4000-8000-0000000000fe"))).toBeNull();
+    await pool.query("DELETE FROM app.pending_work WHERE dedupe_key = $1", [`outcome:${action}`]);
+    await clearActions();
+  });
+
+  it("shows the picture a result carried, through the repository, once it is linked", async () => {
+    await clearActions();
+    const action = await tryIt(ids.robot, FIND);
+    await claim(ids.robot);
+    const picture = await addObservation(ids.robot, "general-actions-picture");
+    await pool.query("UPDATE app.observation SET media_ids = $2::jsonb WHERE id = $1", [picture, JSON.stringify(["7d000000-0000-4000-8000-0000000000b1"])]);
+    await link(action, picture);
+    const out = await runner.run(asAgent, (repositories) => repositories.deviceActions.outcomeOf(seed.environment, action));
+    expect(out?.resultObservationId).toBe(picture);
+    expect(out?.action.resultMediaIds).toEqual(["7d000000-0000-4000-8000-0000000000b1"]);
+    await clearActions();
+  });
+
   it("changes no row-level security policy and adds no grant on a table", () => {
     const sql = readFileSync(MIGRATION, "utf8");
     expect(sql).not.toMatch(/\b(CREATE|ALTER|DROP) POLICY\b/);

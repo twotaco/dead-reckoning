@@ -445,6 +445,12 @@ describe("Platform", () => {
       ...proposing.proposal!, state: "done", outcome: "successful", summary: "Started, cleaned for 45 seconds, then went back to the dock." } }]} />);
     expect(done).toContain("Did:</strong> a 45-second run, then back to the dock (worked).");
     expect(done).not.toContain("Approve");
+
+    // A picture the device sent back for it shows under the asking line.
+    const answered = renderToStaticMarkup(<Channel entries={[{ ...proposing, proposal: {
+      ...proposing.proposal!, what: "take a picture", state: "done", outcome: "successful", summary: "Took a picture and sent it.",
+      pictureUrl: "/api/world/stills/7a000000-0000-4000-8000-0000000000bb.jpg" } }]} />);
+    expect(answered).toContain('<img src="/api/world/stills/7a000000-0000-4000-8000-0000000000bb.jpg" alt="What Moulder saw"');
   });
 
   it("tells the owner how to reach the board's terminal before pasting the line", () => {

@@ -418,6 +418,8 @@ export type ChannelEntry = Readonly<{
     state: "waiting_for_approval" | "approved" | "running" | "done" | "declined" | "lapsed";
     outcome: "successful" | "failed" | "inconclusive" | null;
     summary: string;
+    /** The picture the device sent back for it, once one is linked. */
+    pictureUrl?: string | null;
   }> | null;
 }>;
 
@@ -459,6 +461,7 @@ export function ProposalBox({ proposal, speaker, decide }: Readonly<{
         <strong>{PROPOSAL_LABELS[proposal.state]}:</strong> {proposal.what}
         {outcome ? ` (${outcome})` : ""}. <span className="muted">{proposal.summary}</span>
       </p>
+      {proposal.pictureUrl ? <ChannelPicture url={proposal.pictureUrl} speaker={speaker} /> : null}
       {proposal.state === "waiting_for_approval" && decide && (
         <div className="found-actions">
           <button type="button" className="small-button" onClick={() => decide(proposal.actionId, true)}>

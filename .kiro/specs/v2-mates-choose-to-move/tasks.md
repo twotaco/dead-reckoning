@@ -76,26 +76,26 @@ Rules that hold for every group:
   - [x] 2.8 Run the checks.
   - Proved by: `packages/application/src/channel.test.ts`, `packages/application/src/channel-actions.property.test.ts`, `apps/api/src/channel-work.test.ts`, `apps/api/src/animates-world.test.ts`, `packages/postgres/src/general-actions.integration.test.ts` and `packages/postgres/src/action-setting-step.integration.test.ts`.
 
-- [ ] 3. The result path: the outcome line and the result Observation
-  - [ ] 3.1 Queue the outcome
+- [x] 3. The result path: the outcome line and the result Observation
+  - [x] 3.1 Queue the outcome
     - `DeviceActionRepository.finish` enqueues one `action_outcome` job in the same transaction, with dedupe key `outcome:<actionId>`.
     - Add `recordActionResult` to `DeviceActionRepository`, calling `app.record_action_result`.
     - _Requirements: 5.1, 5.3_
-  - [ ] 3.2 The `action_outcome` handler in `apps/api/src/channel-work.ts`
+  - [x] 3.2 The `action_outcome` handler in `apps/api/src/channel-work.ts`
     - Wait once for a result when the entry says one comes and none has, post one Outcome_Line otherwise, address it to the proposing Mate when there is one, tie it to the action and to the asking line in `request`, and carry the result's pictures. Deliver it as a Perception only to the proposing Mate, and only when the device's own report would not wake it (the entry's `returns` is `nothing`, the action failed, was not sent, or sent nothing back, or no report since it finished fires under the registry's triggers and the owner's trigger settings, checked with `evaluateTrigger`); otherwise the device's own report is the Mate's perception. One action wakes the Mate once, never zero times. Post nothing if a line for the action already exists.
     - Register the kind with the worker.
     - _Requirements: 5.1, 5.2, 5.5-5.8, 5.10_
-  - [ ] 3.3 The result Observation
+  - [x] 3.3 The result Observation
     - In the `observation` handler, read the new field `fact.answersAction` (never `askedFor`) on an Observation that is not a Look_Again and call `recordActionResult`. Only when the database links it, always fire for the owning Mate. When it refuses, the Observation is an ordinary reading under the normal trigger rules.
     - Leave `settleLookAgain` and the movement code as they are.
     - _Requirements: 5.3, 5.4, 5.9_
-  - [ ] 3.4 Show it
+  - [x] 3.4 Show it
     - `ProposalView` takes the linked observation's picture ids; `ProposalBox` (`apps/mission-control/src/Platform.tsx`) shows the picture with the state and summary it shows today.
     - _Requirements: 4.4, 5.5_
-  - [ ]* 3.5 Write the property test
+  - [x]* 3.5 Write the property test
     - **Property 4: An Observation links to an action only when it names that device's own action in that World**
     - **Validates: Requirements 5.3, 5.9**
-  - [ ] 3.6 Write tests
+  - [x] 3.6 Write tests
     - A finished action with `returns` `nothing` posts one line with the device's words, addressed to the proposing Mate and tied to the asking line.
     - A picture action finished with a Result_Observation posts one line with the picture, and the Mate is woken with its own picture whatever its trigger settings say.
     - A picture action finished with nothing back posts one "nothing came" line after `within` + 30 seconds, never creates an Observation, and posts nothing twice.
@@ -110,8 +110,8 @@ Rules that hold for every group:
     - An Observation whose `answersAction` names another device's or an unknown action id is an ordinary reading and links nothing.
     - The Look_Again tests pass unchanged.
     - _Requirements: 5.1-5.10_
-  - [ ] 3.7 Run the checks.
-  - Proved by: `apps/api/src/action-outcome.test.ts`, `apps/api/src/action-outcome.integration.test.ts`, `packages/postgres/src/action-result.property.test.ts`, and the Look_Again tests in `apps/api/src/channel-work.test.ts`.
+  - [x] 3.7 Run the checks.
+  - Proved by: the `how an action went` tests in `apps/api/src/channel-work.test.ts` (in place of a separate `action-outcome.test.ts`), the finish and `outcomeOf` tests in `packages/postgres/src/general-actions.integration.test.ts` (in place of `action-outcome.integration.test.ts`), `packages/postgres/src/action-result.property.test.ts`, and the Look_Again tests in `apps/api/src/channel-work.test.ts`.
 
 - [ ] 4. The board and Try it
   - [ ] 4.1 The handler table in `packages/device-agent/animates_agent.py`
