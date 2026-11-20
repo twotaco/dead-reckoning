@@ -60,7 +60,7 @@ Unlike `kiro-epics`, this power's skill is written in place. It is not copied fr
 }
 ```
 
-This is the configuration already shown in `docs/agent-access/kiro-static-header-smoke.md`. `animates.world` does not point at the service yet, so this default does not answer today. The README says so plainly and tells the maker to use the endpoint shown in the Agent access tab, until the address answers.
+This is the configuration already shown in `docs/agent-access/kiro-static-header-smoke.md`, and `https://animates.world/mcp` is the endpoint the Agent access tab shows. (Dated 2026-11-18: until that day's deploy the address did not answer, and the README warned the maker and pointed to the Agent access tab. It answers now, so the README no longer warns.)
 
 ### Skill `add-device-and-mate`
 

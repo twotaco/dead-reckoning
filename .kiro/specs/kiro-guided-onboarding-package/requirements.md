@@ -50,7 +50,7 @@ This story excludes:
 1. THE Onboarding_Package SHALL be a folder `powers/animates-onboarding/` with a valid `plugin.json`, an `mcp.json`, one steering file and one skill, in the same form as the `kiro-epics` power.
 2. THE `mcp.json` SHALL name one MCP server, `animates`, at the Animates `/mcp` endpoint, and SHALL send the header `Authorization: Bearer ${ANIMATES_AGENT_TOKEN}`. It SHALL contain no credential.
 3. THE install page SHALL tell the Maker to create the Agent Connection in the Animates web app with the four setup permissions, to store the credential as `ANIMATES_AGENT_TOKEN` outside any committed file, and to reconnect Kiro after changing it.
-4. THE `mcp.json` SHALL keep `https://animates.world/mcp` as its default URL. BECAUSE `animates.world` does not yet point at the service, THE install page SHALL say plainly that this default does not answer today and SHALL tell the Maker to use the endpoint shown in the Agent access tab in Animates. THE install page SHALL drop that statement only after the address answers.
+4. THE `mcp.json` SHALL use `https://animates.world/mcp` as its URL, the endpoint the Agent access tab in Animates shows. (Dated 2026-11-18: until that day's deploy the address did not answer, and the install page said so and pointed the Maker to the Agent access tab. The address answers now, so the install page no longer carries that warning.)
 5. WHEN `animates_access_manifest` is not listed or the call is denied, THE skill SHALL tell Kiro to stop, to say that the connection is missing, revoked or expired, and to point the Maker to the Agent access tab. It SHALL NOT tell Kiro to try other tools.
 
 ### Requirement 2: Check the Connection Before Setting Anything Up

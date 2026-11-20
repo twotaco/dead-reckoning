@@ -4,7 +4,7 @@
 
 This plan adds the power folder and a test that keeps it consistent with the tools. It changes no server or web code, so no migration is needed. Group 1 writes the files, group 2 adds the tests, and group 3 is the owner's live run in Kiro.
 
-Each group ends with `npm run build`, `npm run lint` and `npm test` passing. Run `npm run build` before `npm test`. Database tests run only when `POSTGRES_TEST_DATABASE_URL` is set: load `~/dead-reckoning-test.env`, forward the variable on the `npm test` command line, and report the full count and that none were skipped. No existing test is changed.
+Each group ends with `npm run build`, `npm run lint` and `npm test` passing. Run `npm run build` before `npm test`. Database tests run only when `POSTGRES_TEST_DATABASE_URL` is set: point it at a throwaway local PostgreSQL with every migration applied (never production), forward the variable on the `npm test` command line, and report the full count and that none were skipped. No existing test is changed.
 
 ## Tasks
 
@@ -20,7 +20,7 @@ Each group ends with `npm run build`, `npm run lint` and `npm test` passing. Run
 
   - [x] 1.3 Write the steering file and the install page
     - Create `steering/animates-onboarding.md` with the rules in Requirement 8.
-    - Create `README.md`: what the power does, install steps in Kiro, creating the Agent Connection with the four setup permissions, `ANIMATES_AGENT_TOKEN`, a plain statement that the default `https://animates.world/mcp` does not answer today and the maker must use the endpoint shown in the Agent access tab, first steps, and a line that the package has not yet been run in Kiro. Name no button or status for verifying a device.
+    - Create `README.md`: what the power does, install steps in Kiro, creating the Agent Connection with the four setup permissions, `ANIMATES_AGENT_TOKEN`, a plain statement that the default `https://animates.world/mcp` does not answer today and the maker must use the endpoint shown in the Agent access tab (dropped on 2026-11-18, see 3.2), first steps, and a line that the package has not yet been run in Kiro. Name no button or status for verifying a device.
     - _Requirements: 1.3, 1.4, 7.1, 8.1–8.4, 10.3_
 
   - [x] 1.4 Checks for group 1
@@ -42,7 +42,8 @@ Each group ends with `npm run build`, `npm run lint` and `npm test` passing. Run
 - [ ] 3. Live run in Kiro: needs the owner
   - [ ] 3.1 Install the power and run it once
     - Owner: in the Kiro build recorded in `docs/agent-access/kiro-static-header-smoke.md`, install `powers/animates-onboarding/`, set `ANIMATES_AGENT_TOKEN` from an Agent Connection with the four setup permissions, and ask Kiro to add a device from the registry and a Mate for it. Approve each proposal in the Agent proposals panel, in the Agent access tab of the World page.
-    - Use the endpoint shown in the Agent access tab in Animates, not the default in `mcp.json`, because `animates.world` does not point at the service yet.
+    - Use the default endpoint in `mcp.json`, `https://animates.world/mcp`. It is the one the Agent access tab shows.
+    - This run can be the hackathon's new-device run: have Kiro add the new device from the registry and then give it a Mate in the same session, so one run covers this task and the recorded clip.
     - Record exactly what the device page offers for verifying a new device: a button (and its label), an automatic status, or only Try it.
     - Also try one device whose model is not in the registry, and one connection missing a draft permission.
     - Note whether Kiro loaded the steering file, whether the skill started on the maker's request, and whether the skill's wording matches the page.
