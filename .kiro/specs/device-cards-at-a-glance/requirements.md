@@ -4,7 +4,7 @@
 
 A device's card is hard to read. Moulder's card runs to a full screen: a status badge, a board line, a Gateway line, two "last reported" lines, the Mate's strip, one row for every sense and action each with its own switch and Hide link, the Return safety and Bounded movement tables, and a row of buttons. The owner has to read all of it to learn the two things they came for: is it working, and does it need me.
 
-This story makes the card readable in a moment and puts everything else one step away. The card shows what is true and what needs the owner: the name and model, one status line ("Online, heard 3 min ago"), any alert at the top (a missed return), the Mate living in it, what it can do as plain verb chips, one count line ("4 of 6 actions allowed, 6 of 10 tested"), the last thing that happened, and Try it, Send home where it applies, and Open. Open shows the device page: What it can do, Activity and checks, and Connection, with Advanced folded inside it. Each capability is In use, Not using or Not on this device, set from its menu on the device page.
+This story makes the card readable in a moment and puts everything else one step away. The card shows what is true and what needs the owner: the name and model, one status line ("Online, heard 3 min ago"), any alert at the top (a missed return), the Mate living in it, what it can do as plain verb chips, one count line ("4 of 6 actions allowed, 6 of 10 tested"), the last thing that happened, and Try it, Send home where it applies, and Open. Open shows the device page: What it can do, Activity and checks, and Connection, with Advanced folded inside it. Each capability is In use, Not using or Not on this device: one switch on each row turns it between In use and Not using, and its menu folds it away as Not on this device. The device page wears the World's skin like every other World page.
 
 The story is in the epic [The Animates Look](../../../docs/epics/animates-look.md). It builds on Tidy device cards (`.kiro/specs/tidy-device-cards/`), whose Requirements 1 to 4 and 6 stay as they are, and on Find a device model (`.kiro/specs/find-a-device-model/`), which gives each capability its verb tags.
 
@@ -20,7 +20,8 @@ This story includes:
 - a device page for each device, with What it can do, Activity and checks, Connection and an Advanced fold;
 - the three capability states and the menu that sets them, for senses and actions;
 - one status line in place of the board line, the Gateway line and the two "last" lines;
-- the same layout for every device, from its registry entry and the owner's choices.
+- the same layout for every device, from its registry entry and the owner's choices;
+- the safety limits shown as "Using safe defaults" until the owner asks to change them, one field for each limit.
 
 This story excludes:
 
@@ -28,7 +29,7 @@ This story excludes:
 - the Control_Switch's meaning, approval, claiming, finishing and bounded actions (Tidy device cards Requirement 6.1 still holds);
 - the Safe Return Home and Bounded movement rules and settings themselves: they move to the Advanced fold and are not changed;
 - editing a device model's registry entry, its groups or its verbs;
-- the registry page, the World page's other tabs, and the Mate cards.
+- the registry page, the World page's other tabs, and the Mate cards. A public visitor sees only the Mate cards, as today, and never a Device_Card or a Device_Page.
 
 ## Glossary
 
@@ -36,13 +37,16 @@ This story excludes:
 - **Device_Page**: The page for one device, at `/worlds/<slug>/devices/<device id>`.
 - **Status_Line**: The one line on a Device_Card that says whether the device is online and when it was last heard.
 - **Alert_Strip**: The top of a Device_Card where anything that needs the owner is shown, such as a missed return.
-- **Verb_Chip**: A short word on the card for a thing the device can do (Sees, Hears, Moves, Measures, Unlocks, Alerts, Switches), taken from the capability's `verbs` in its registry entry.
+- **Verb_Chip**: A short word on the card for a thing the device can do (Sees, Hears, Moves, Measures, Unlocks, Alerts, Switches, Sounds), taken from the capability's `verbs` in its registry entry. A housekeeping capability, such as a battery level, has no verbs.
 - **Count_Line**: The one line "N of M actions allowed, X of Y tested".
 - **Use_State**: One of `in_use`, `not_using` or `not_on_device`, set by the owner for one capability of one device.
+- **Use_Switch**: The one switch on each capability's row on the Device_Page. On is In use and off is Not using. On an action it is the Control_Switch, worded "Its Mate may do this"; on a sense it is worded "Its Mates notice this".
+- **Member**: A signed-in person the World's owner has let into the World. A public visitor is not a Member.
 - **Not_Using**: The Use_State that keeps a capability and its readings but gives it to no Mate. For an action it is the same as switching it off.
 - **Not_On_Device**: The Use_State that folds a capability away, gives it to no Mate and skips its checks.
 - **Advanced_Fold**: The folded section of the Device_Page that holds the safety limits, the capability names and the Not on this device list.
 - **Safe_Defaults**: The limits a device's model gives when the owner has changed none.
+- **Notable_Event**: A device's last action, or a reading from a capability that has at least one verb. A reading from a housekeeping capability is not a Notable_Event.
 - **Capability**, **Sense**, **Action**, **Card_Group**, **Group_Row**, **More_List**, **Gateway_Device**, **Check_Round**, **Control_Switch**: As defined in the Tidy device cards and Home gateway specs. A sense is a read capability and an action is a physical action.
 
 ## Requirements
@@ -70,7 +74,7 @@ This story excludes:
 1. THE Device_Card SHALL show an Alert_Strip above everything else when the device has a missed-return alert, and SHALL show nothing there when it has none.
 2. THE Alert_Strip SHALL say what the Return safety section says about the alert today: who missed it, why, the deadline, whether home is confirmed, and the alarm on the device.
 3. WHEN the device's last Check_Round carried the Reach_Reason `login`, THE Alert_Strip SHALL say its login was refused, with a link that opens the Connection section of the Device_Page.
-4. WHEN the device's Gateway is offline or its board is offline for longer than the cards call online today, THE Alert_Strip SHALL say so in one line.
+4. THE Alert_Strip SHALL NOT repeat the Status_Line. An offline device is told by the Status_Line alone.
 5. THE Alert_Strip SHALL NOT show anything that is only informational. Informational facts belong to the Status_Line or the Device_Page.
 
 ### Requirement 3: What it can do, in a few words
@@ -83,7 +87,7 @@ This story excludes:
 2. THE Device_Card SHALL show one Verb_Chip for each distinct verb among the capabilities that are In use, in the order the verbs are listed in the Find a device model spec, and none for a capability that is Not_Using or Not_On_Device.
 3. THE Device_Card SHALL show a Count_Line "A of B actions allowed, T of C tested", where B is the device's actions that are not Not_On_Device, A is those among them that are In use, C is all its capabilities that are not Not_On_Device, and T is those among them whose status is `available` (shown today as "Tested").
 4. WHEN the device has no actions, THE Count_Line SHALL leave out the actions part. WHEN it has no capabilities, THE Count_Line SHALL NOT be shown.
-5. A capability whose registry entry has no `verbs` SHALL add no chip and SHALL still be counted.
+5. A capability whose registry entry has no `verbs`, or an empty list, SHALL add no chip and SHALL still be counted in the Count_Line, including its tested part.
 6. THE Device_Card SHALL NOT list capabilities, their switches or their statuses.
 
 ### Requirement 4: The last thing that happened
@@ -92,9 +96,10 @@ This story excludes:
 
 #### Acceptance Criteria
 
-1. THE Device_Card SHALL show one line for the newest of the device's last action and its newest reading, with when it happened: for an action, the line the card shows today ("Moulder was asked to … and it …"), and for a reading, its capability's summary and value where it has one.
-2. WHEN the device has neither, THE line SHALL say "Nothing has happened yet." and SHALL NOT invent an event.
-3. A reading from a capability that is Not_On_Device SHALL NOT be shown. A reading from a capability that is Not_Using SHALL be shown.
+1. THE Device_Card SHALL show one line for the device's newest Notable_Event, with when it happened: for an action, the line the card shows today ("Moulder was asked to … and it …"), and for a reading, its capability's summary and value where it has one.
+2. A reading from a housekeeping capability, such as a battery level or a periodic status, SHALL NOT be the last-event line, so routine readings do not hide what happened.
+3. WHEN the device has no Notable_Event, THE line SHALL say "Nothing has happened yet." and SHALL NOT invent an event.
+4. A reading from a capability that is Not_On_Device SHALL NOT be shown. A reading from a capability that is Not_Using SHALL be shown.
 
 ### Requirement 5: The card's buttons
 
@@ -103,11 +108,12 @@ This story excludes:
 #### Acceptance Criteria
 
 1. THE Device_Card SHALL show Try it, Send home where the device has that action, and Open.
-2. THE Device_Card SHALL keep Try it's and Send home's reasons for being unavailable, as the card gives them today.
+2. THE Device_Card SHALL keep Try it's and Send home's reasons for being unavailable, as the card gives them today. WHEN the action behind Send home is Not_On_Device, THE Device_Card SHALL NOT show Send home. WHEN it is Not_Using, THE Device_Card SHALL show Send home unavailable, with the reason "Switched off".
 3. WHEN Try it is pressed, THE Try it panel SHALL open on the card as it does today.
 4. Edit, Pause or Resume, Reconnect board, Detach, Remove and Give it a character SHALL be on the Device_Page, and SHALL work as they do today.
 5. WHEN Open is pressed, THE system SHALL show the Device_Page at its own address, so that it can be linked, reloaded and reached with the browser's back button.
-6. A device a viewer who is not the World's owner can see SHALL show no button that changes it, as the card does today.
+6. A Member who is not the World's owner SHALL see the card and Open, and no button that changes the device, as the card does today.
+7. A public visitor SHALL NOT see a Device_Card or an Open button. The public World page stays as it is today: Mate cards only.
 
 ### Requirement 6: The device page
 
@@ -115,13 +121,15 @@ This story excludes:
 
 #### Acceptance Criteria
 
-1. THE Device_Page SHALL show, in order: the Device_Card's summary, What it can do, Activity and checks, Connection, and the Advanced_Fold.
-2. WHAT it can do SHALL list the device's actions and senses that are not Not_On_Device, with Card_Groups, the More_List and each capability's status as Tidy device cards Requirements 1 and 4 describe, and SHALL show on each action its "Its Mate may do this" switch, which is the Control_Switch.
-3. EACH capability in What it can do SHALL have a menu that sets its Use_State (Requirement 7).
-4. Activity and checks SHALL show the last action and its outcome, the device's recent readings with their times, and each check of the last Check_Round with its result and Reach_Reason, and the Try it panel.
+1. THE Device_Page SHALL show, in order: a way back to the World's Mates and devices tab, the Device_Card's summary, What it can do, Activity and checks, Connection, and the Advanced_Fold.
+2. WHAT it can do SHALL list the device's actions and senses that are not Not_On_Device, with Card_Groups, the More_List and each capability's status as Tidy device cards Requirements 1 and 4 describe, and SHALL show on each capability one Use_Switch.
+3. EACH capability in What it can do SHALL have a menu with one choice, "This device doesn't have it", that sets it Not_On_Device (Requirement 7). A Group_Row has one Use_Switch and one menu for all its senses.
+4. Activity and checks SHALL show the last action and its outcome, the device's recent readings with their times, each check of the last Check_Round with its result and Reach_Reason, the Return safety and Bounded movement status lines (such as "Return policy: ready" and when it was last checked on the device), and the Try it panel.
 5. Connection SHALL show how the device is reached (board, Gateway or direct), whether that is online, when it was last visited, the update command where the Gateway needs one, and the login command and setup steps only when Tidy device cards Requirement 3 says they are needed.
-6. A Device_Page for a device that does not exist in the World, or that the viewer may not see, SHALL say so and link back to the Crew list. It SHALL NOT reveal whether the device exists in another World.
+6. A Device_Page for a device that does not exist in the World, or that the viewer may not see, SHALL say so and link back to the Crew list. It SHALL NOT reveal whether the device exists in another World. A public visitor who opens a Device_Page address SHALL get the same state, with a link to the public World page.
 7. THE Device_Page SHALL be laid out in the same way for every device, from its registry entry and the owner's choices. No code SHALL name a device, a model or a capability. A test SHALL show it on a camera-shaped, a lock-shaped and a robot-shaped entry.
+8. A permission that lets the Mate use a capability, such as Bounded movement's "Let its Mate propose short moves", SHALL be shown in What it can do beside the capability it belongs to, not in the Advanced_Fold. Its behaviour SHALL NOT change.
+9. THE Device_Page SHALL be a World page: it SHALL wear the World's skin and backdrop and the Platform_Look top bar as the World's tabs do, and SHALL meet the World template's rules (A World template for any skin): legible under any valid skin, text contrast of at least 4.5:1, no sideways scrolling at 390 pixels, every control reachable with the keyboard with a visible focus, and controls at least 44 pixels tall.
 
 ### Requirement 7: In use, Not using, Not on this device
 
@@ -129,10 +137,10 @@ This story excludes:
 
 #### Acceptance Criteria
 
-1. THE owner SHALL be able to set the Use_State of any capability of one of their devices, sense or action, from its menu on the Device_Page, and to set it back.
+1. THE owner SHALL be able to set the Use_State of any capability of one of their devices, sense or action, on the Device_Page: In use and Not using with its Use_Switch, Not_On_Device with its menu, and back to In use with Put back in the Advanced_Fold.
 2. A capability SHALL start In use, except that a sensitive action starts Not_Using, as it starts Off today (Tuya devices through the gateway).
 3. A capability that is Not_Using SHALL be given to no Mate: not as an ability, not as a trigger that wakes it, not as a latest reading and not as an unreported reading. Its Observations SHALL still be stored, and its readings SHALL still show on the Device_Page.
-4. FOR an action, Not_Using SHALL mean the same as its Control_Switch being Off: it cannot be tried or asked for, and its waiting actions that are not yet claimed expire as they do when the switch is turned Off. The switch on the page and the menu SHALL always agree.
+4. FOR an action, Not_Using SHALL mean the same as its Control_Switch being Off: it cannot be tried or asked for, and its waiting actions that are not yet claimed expire as they do when the switch is turned Off. Each Use_State SHALL be set by exactly one control, so no two controls on the page can say different things about the same capability.
 5. A capability that is Not_On_Device SHALL be folded away: it SHALL NOT appear in What it can do, in a Group_Row, in the More_List, in the Count_Line, in the Verb_Chips or in the last-event line, and it SHALL be listed only in the Advanced_Fold's "Not on this device" list, each with a way to put it back.
 6. A capability that is Not_On_Device SHALL be given to no Mate, as Not_Using is, and its checks SHALL be skipped: a Check_Round that names it SHALL change nothing on it.
 7. WHEN every sense of a Card_Group is Not_On_Device, THE Device_Page SHALL NOT show the group's row.
@@ -148,10 +156,10 @@ This story excludes:
 #### Acceptance Criteria
 
 1. THE Device_Page SHALL hold the Advanced_Fold closed by default, with these in it: the device's safety limits, the capabilities' technical names (such as `tuya.event.unlock-card`), and the "Not on this device" list.
-2. THE safety limits SHALL be the Return safety and Bounded movement settings, with one field for each limit and its range as a hint, as they are today.
-3. WHILE the owner has changed none of a device's limits from the model's, THE Advanced_Fold's safety part SHALL say "Using safe defaults", and SHALL still show each limit's field and range.
-4. WHEN the owner has changed any limit, THE safety part SHALL say which limits are changed and SHALL NOT say "Using safe defaults".
-5. THE Return safety and Bounded movement rules, settings, validation, ranges and approvals SHALL NOT change. Only where they are shown changes.
+2. THE safety limits SHALL be the Return safety and Bounded movement settings, each shown as one labelled field with its unit beside it and its allowed range and default as a hint under it. THE three-column Allowed, In force and Yours table SHALL be removed.
+3. WHILE the owner has changed none of a device's limits from the model's, THE Advanced_Fold's safety part SHALL say "Using safe defaults" with a "Change limits" button, and SHALL NOT show the fields until it is pressed.
+4. WHEN the owner has changed any limit, THE safety part SHALL list the changed limits with their values and show the fields, and SHALL NOT say "Using safe defaults". WHEN a limit's value in force differs from the owner's, because the device has not yet taken the change, its field SHALL say so under it ("Waiting for the device: 30 now"), and SHALL say nothing when they are the same.
+5. THE Return safety and Bounded movement rules, settings, validation, ranges and approvals SHALL NOT change. Only where and how they are shown changes.
 6. A missed-return alert SHALL NOT be shown only inside the Advanced_Fold. It is shown in the Alert_Strip (Requirement 2) and may be repeated in Activity and checks.
 
 ### Requirement 9: Behaviour that stays as it is
