@@ -358,6 +358,24 @@ export class UserWorldsService {
     return this.getWorld(accessToken, environmentId);
   }
 
+  /** The owner hides one read capability of a device from its card and from the Mates, or shows it again. */
+  async setCapabilityHidden(
+    accessToken: string | undefined,
+    environmentId: string,
+    providerId: string,
+    capability: string,
+    hidden: unknown,
+  ): Promise<MemberWorldView> {
+    const membership = await this.#owner(accessToken, environmentId);
+    if (!DEVICE_ID.test(providerId) || capability.length > MAX_CAPABILITY_NAME) {
+      throw new UserWorldsError("invalid_input", "That is not a device and capability of this world.");
+    }
+    if (typeof hidden !== "boolean") throw new UserWorldsError("invalid_input", "Say whether to hide it or show it.");
+    await this.runner.run(contextFor(membership, "action_approval"), (repositories) =>
+      repositories.worldSetup.setCapabilityHidden(environmentId, providerId, capability, hidden));
+    return this.getWorld(accessToken, environmentId);
+  }
+
   /** The owner turns one physical capability On or Off. Off expires its waiting actions; approval is not touched. */
   async setCapabilitySwitch(
     accessToken: string | undefined,

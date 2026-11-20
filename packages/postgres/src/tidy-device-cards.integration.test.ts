@@ -376,3 +376,121 @@ async function cleanupChecks(pool: Pool): Promise<void> {
   await pool.query("DELETE FROM app.installed_device WHERE provider_id = ANY($1)", devices);
   await pool.query("DELETE FROM app.provider WHERE id = ANY($1)", devices);
 }
+
+const SENSES_NAME = "Tidy senses test";
+const SENSES = Object.freeze({
+  lock: "7e000000-0000-4000-8000-0000000000d1",
+  tool: "7e000000-0000-4000-8000-0000000000d2",
+  mate: "7e000000-0000-4000-8000-0000000000d3",
+  agent: "d504c891-d4d7-43ba-b30e-8fd9540f134b",
+});
+const PASSWORD = "tuya.event.unlock-password";
+const FINGERPRINT = "tuya.event.unlock-fingerprint";
+
+describeDatabase("PostgreSQL: a hidden sense is not given to any Mate (Requirement 5.3, 5.4)", () => {
+  let pool: Pool;
+  let runner: PgTenantTransactionRunner;
+  const asAgent: VerifiedPrincipalContext = {
+    principalId: SENSES.agent, principalType: "background_agent", organizationId: seed.organization,
+    environmentIds: [seed.environment], operation: "character_write",
+  };
+
+  async function observe(provider: string, type: string, key: string) {
+    await pool.query(`
+      INSERT INTO app.observation (organization_id, environment_id, provider_id, provider_kind, source_identity,
+        source_time_status, observation_type, fact, idempotency_key)
+      VALUES ($1, $2, $3, 'installed_device', 'tidy-test', 'unavailable', $4, $5::jsonb, $6)
+    `, [seed.organization, seed.environment, provider, type, JSON.stringify({ capability: type, summary: `${type} happened`, value: 1 }), key]);
+  }
+  const setHidden = (provider: string, name: string, hidden: boolean) =>
+    runner.run(asOwner("action_approval"), (repositories) => repositories.worldSetup.setCapabilityHidden(seed.environment, provider, name, hidden));
+  const given = () => runner.run(asAgent, async (repositories) => {
+    const crew = await repositories.channel.crew(seed.environment);
+    const body = crew.find((mate) => mate.id === SENSES.mate)?.body;
+    const routing = await repositories.channel.routing(seed.environment, SENSES.lock);
+    const between = await repositories.channel.readingsBetween(seed.environment, SENSES.lock, null, new Date(Date.now() + 60_000).toISOString(), 50);
+    const shared = await repositories.channel.sharedReadings(seed.environment);
+    return {
+      abilities: body?.capabilities.map((item) => item.name) ?? [],
+      latest: body?.latest.map((item) => item.observationType) ?? [],
+      triggers: routing?.capabilities.map((item) => item.name) ?? [],
+      unreported: between.map((item) => item.observationType),
+      shared: shared.filter((item) => item.providerId === SENSES.tool).map((item) => item.observationType),
+    };
+  });
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: databaseUrl, max: 3 });
+    runner = new PgTenantTransactionRunner(pool);
+    await cleanupSenses(pool);
+    for (const [id, alias] of [[SENSES.lock, "lock"], [SENSES.tool, "tool"]] as const) {
+      await pool.query(`INSERT INTO app.provider (id, organization_id, environment_id, kind, display_alias) VALUES ($1, $2, $3, 'installed_device', $4)`,
+        [id, seed.organization, seed.environment, `${SENSES_NAME} ${alias}`]);
+      await pool.query(`INSERT INTO app.installed_device (provider_id, organization_id, environment_id, device_model_id)
+        VALUES ($1, $2, $3, (SELECT id FROM catalog.device_model WHERE slug = 'tuya-door-lock'))`, [id, seed.organization, seed.environment]);
+      for (const name of [DOORBELL, PASSWORD, FINGERPRINT, BATTERY]) {
+        await pool.query("INSERT INTO app.provider_capability (organization_id, environment_id, provider_id, name, kind) VALUES ($1, $2, $3, $4, 'read')",
+          [seed.organization, seed.environment, id, name]);
+      }
+    }
+    await pool.query(`INSERT INTO app.mate (id, organization_id, environment_id, display_name, profile, continuity)
+      VALUES ($1, $2, $3, $4, '{}'::jsonb, '{}'::jsonb)`, [SENSES.mate, seed.organization, seed.environment, `${SENSES_NAME} Mate`]);
+    await pool.query("INSERT INTO app.embodiment (organization_id, environment_id, mate_id, provider_id) VALUES ($1, $2, $3, $4)",
+      [seed.organization, seed.environment, SENSES.mate, SENSES.lock]);
+    await observe(SENSES.lock, PASSWORD, "tidy-lock-password");
+    await observe(SENSES.lock, DOORBELL, "tidy-lock-doorbell");
+    await observe(SENSES.tool, DOORBELL, "tidy-tool-doorbell");
+  });
+
+  afterAll(async () => {
+    await cleanupSenses(pool);
+    await pool.end();
+  });
+
+  it("gives a shown sense as an ability, a trigger, a latest reading and an unreported reading, each lock event on its own", async () => {
+    const seen = await given();
+    expect(seen.abilities).toEqual(expect.arrayContaining([DOORBELL, PASSWORD, FINGERPRINT]));
+    expect(seen.triggers).toEqual(expect.arrayContaining([DOORBELL, PASSWORD, FINGERPRINT]));
+    expect(seen.latest).toEqual(expect.arrayContaining([DOORBELL, PASSWORD]));
+    expect(seen.unreported).toEqual(expect.arrayContaining([DOORBELL, PASSWORD]));
+    expect(seen.shared).toEqual([DOORBELL]);
+  });
+
+  it("leaves a hidden sense out of everything a Mate is given, keeps its Observations, and gives it back when shown", async () => {
+    await setHidden(SENSES.lock, DOORBELL, true);
+    await setHidden(SENSES.tool, DOORBELL, true);
+    const hidden = await given();
+    for (const list of Object.values(hidden)) expect(list).not.toContain(DOORBELL);
+    expect(hidden.abilities).toEqual(expect.arrayContaining([PASSWORD, FINGERPRINT]));
+    expect(hidden.latest).toContain(PASSWORD);
+    // Still stored, so showing it again loses nothing.
+    const stored = await pool.query("SELECT count(*)::int AS n FROM app.observation WHERE provider_id = ANY($1) AND observation_type = $2",
+      [[SENSES.lock, SENSES.tool], DOORBELL]);
+    expect(stored.rows[0].n).toBe(2);
+    await observe(SENSES.lock, DOORBELL, "tidy-lock-doorbell-2");
+    expect((await given()).latest).not.toContain(DOORBELL);
+
+    await setHidden(SENSES.lock, DOORBELL, false);
+    await setHidden(SENSES.tool, DOORBELL, false);
+    const shown = await given();
+    expect(shown.abilities).toContain(DOORBELL);
+    expect(shown.latest).toContain(DOORBELL);
+    expect(shown.shared).toEqual([DOORBELL]);
+  });
+
+  it("refuses to hide through the repository outside the owner's World, or a sense the device does not have", async () => {
+    await expect(runner.run(asOwner("action_approval"), (repositories) =>
+      repositories.worldSetup.setCapabilityHidden(ids.otherWorld, SENSES.lock, DOORBELL, true))).rejects.toMatchObject({ code: "not_authorized" });
+    await expect(setHidden(SENSES.lock, "tuya.event.nothing", true)).rejects.toMatchObject({ code: "not_found" });
+  });
+});
+
+async function cleanupSenses(pool: Pool): Promise<void> {
+  const devices = [[SENSES.lock, SENSES.tool]];
+  await pool.query("DELETE FROM app.embodiment WHERE mate_id = $1", [SENSES.mate]);
+  await pool.query("DELETE FROM app.mate WHERE id = $1", [SENSES.mate]);
+  await pool.query("DELETE FROM app.observation WHERE provider_id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.provider_capability WHERE provider_id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.installed_device WHERE provider_id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.provider WHERE id = ANY($1)", devices);
+}

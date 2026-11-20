@@ -54,20 +54,21 @@ Rules that hold for every group:
   - [x] 2.6 Run the checks, including `npm run test:gateway`.
   - Proved by: `apps/api/src/controllers.test.ts`, `packages/postgres/src/tidy-device-cards.integration.test.ts`, `apps/api/src/tidy-device-cards.property.test.ts`, and `packages/gateway/test_animates_gateway.py`.
 
-- [ ] 3. The snapshot, the Channel, and the routes
-  - [ ] 3.1 Find every place a Mate is given a capability or a reading: `#capabilities`, `#latest`, `sharedReadings`, the unreported-readings read, and `routing` in `packages/postgres/src/channel-repository.ts`, and anything in `apps/api/src/channel-work.ts` that reads a capability without them. List them in the PR. Skip a Hidden_Sense in each.
-  - [ ] 3.2 In `apps/api/src/animates-world.ts`, add a `connected` value for each device (a Gateway device: its Gateway online and its last round has a passing check; a board's device as today), use it for each capability's status and detail, and send it with the device. Send `card`, `hidden` and `latestValue` on each capability. `projectFound` gives `needsConfirming: false` for a device with a Gateway, and each check carries `reason`. Read `hidden_by_owner` and the latest `fact->>'value'` in `packages/postgres/src/world-repository.ts`.
-  - [ ] 3.3 Add `WorldSetupRepository.setCapabilityHidden`, the `setCapabilityHidden` call in `apps/api/src/user-worlds.ts`, and the route `PUT /api/worlds/:environmentId/devices/:providerId/capabilities/:name/hidden` in `apps/api/src/app.ts`, written as the switch route is, with `{ hidden: boolean }`.
-  - [ ]* 3.4 Write the property test
+- [x] 3. The snapshot, the Channel, and the routes
+  - [x] 3.1 Find every place a Mate is given a capability or a reading: `#capabilities`, `#latest`, `sharedReadings`, the unreported-readings read, and `routing` in `packages/postgres/src/channel-repository.ts`, and anything in `apps/api/src/channel-work.ts` that reads a capability without them. List them in the PR. Skip a Hidden_Sense in each.
+  - [x] 3.2 In `apps/api/src/animates-world.ts`, add a `connected` value for each device (a Gateway device: its Gateway online and its last round has a passing check; a board's device as today), use it for each capability's status and detail, and send it with the device. Send `card`, `hidden` and `latestValue` on each capability. `projectFound` gives `needsConfirming: false` for a device with a Gateway, and each check carries `reason`. Read `hidden_by_owner` and the latest `fact->>'value'` in `packages/postgres/src/world-repository.ts`.
+  - [x] 3.3 Add `WorldSetupRepository.setCapabilityHidden`, the `setCapabilityHidden` call in `apps/api/src/user-worlds.ts`, and the route `PUT /api/worlds/:environmentId/devices/:providerId/capabilities/:name/hidden` in `apps/api/src/app.ts`, written as the switch route is, with `{ hidden: boolean }`.
+  - [x]* 3.4 Write the property test
     - **Property 3: No Mate is ever given a Hidden_Sense, as an ability, a trigger, a latest reading or an unreported reading**
     - **Validates: Requirements 5.3**
-  - [ ] 3.5 Write the tests:
+  - [x] 3.5 Write the tests:
     - The projection, with a fixed clock: Gateway device online with a pass, online with only failures, offline, never checked; a board's device unchanged; the same fixture gives the same answer as the card's `lastReachable`.
     - Channel: a hidden event does not wake a Mate and is not an ability, a latest reading or an unreported reading; its Observation is stored; showing it again gives it back; each event of the lock is still its own capability for the Mates.
     - The route: owner only, a physical action refused, another World refused.
     - Existing `animates-world`, Channel, switch and tenant-isolation tests pass unchanged.
     - _Requirements: 1.1 to 1.5, 2.4, 4.6, 5.1 to 5.8_
-  - [ ] 3.6 Run the checks.
+  - [x] 3.6 Run the checks.
+    - The projection and route tests are in `apps/api/src/tidy-device-cards.test.ts`, and the Channel tests in `packages/postgres/src/tidy-device-cards.integration.test.ts`. `animates-world.test.ts` is unchanged.
   - Proved by: `apps/api/src/animates-world.test.ts`, `apps/api/src/tidy-device-cards.integration.test.ts`, `packages/postgres/src/tidy-device-cards.integration.test.ts`, and the property test in `apps/api/src/tidy-device-cards.property.test.ts`.
 
 - [ ] 4. The card
