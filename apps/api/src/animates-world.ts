@@ -73,7 +73,15 @@ export type WorldView = Readonly<{
         reports: "state" | "event";
         /** For an action: what its registry entry says (label, what it does, its settings and what it returns). */
         action?: ActionEntry;
+        /** For a sense: its group on the card, from the registry entry. */
+        card?: CardEntry;
+        /** The owner hid this sense: the card lists it under Hidden senses and no Mate is given it. */
+        hidden: boolean;
+        /** The value of its latest Observation, for a group row; null when there is none. */
+        latestValue: string | null;
       }>[];
+      /** Whether the card shows its capabilities as they are: a board's device is active, a Gateway's device is reachable and has passed a check. */
+      connected: boolean;
       /** When the device last sent an Observation, or null if it never has. */
       lastReportedAt: string | null;
       /** The board it runs from, when one is paired. */
@@ -120,6 +128,9 @@ export type WorldView = Readonly<{
   protocols?: readonly ConnectionProtocolRecord[];
 }>;
 
+/** A read capability's place on the card, copied from its registry entry. */
+export type CardEntry = Readonly<{ group?: string; groupLabel?: string; method?: string; more?: boolean }>;
+
 /** The Gateway that reaches a device, as the device's card shows it. */
 export type GatewayLink = Readonly<{
   id: string;
@@ -146,7 +157,7 @@ export type FoundParts = Readonly<{
     /** Models it could be, for the owner to choose. */
     candidates: readonly ModelLabel[];
     description: string;
-    checks: readonly Readonly<{ summary: string; ok: boolean; result: string }>[];
+    checks: readonly Readonly<{ summary: string; ok: boolean; result: string; reason?: "unreachable" | "login" }>[];
   }>[];
 }>;
 
@@ -407,6 +418,7 @@ export function projectWorld(
     const defined = [model, ...parts].flatMap((item) => item?.capabilities ?? []);
     const summaries = new Map(defined.map((capability) => [capability.name, capability.summary ?? capability.name]));
     const definitionOf = new Map(defined.map((capability) => [capability.name, capability]));
+    const connected = deviceConnected(device, now);
     return {
       id: device.providerId,
       alias: device.alias,
@@ -427,8 +439,8 @@ export function projectWorld(
           name: capability.name,
           kind: toKind(capability.kind),
           summary: summaries.get(capability.name) ?? capability.name,
-          status: device.status === "active" ? capability.status : "not_connected" as CapabilityStatus,
-          detail: device.status === "active"
+          status: connected ? capability.status : "not_connected" as CapabilityStatus,
+          detail: connected
             ? capability.observedResult ?? ""
             : "Not connected to Animates yet.",
           enabled: capability.ownerEnabled,
@@ -437,7 +449,11 @@ export function projectWorld(
           sensitive: definitionOf.get(capability.name)?.sensitive === true,
           reports: definitionOf.get(capability.name)?.reports === "event" ? "event" as const : "state" as const,
           ...(actionEntryOf(definitionOf.get(capability.name)) === undefined ? {} : { action: actionEntryOf(definitionOf.get(capability.name))! }),
+          ...(definitionOf.get(capability.name)?.card === undefined ? {} : { card: definitionOf.get(capability.name)!.card! }),
+          hidden: capability.hidden === true,
+          latestValue: capability.latestValue ?? null,
         })),
+      connected,
       lastReportedAt: lastReports.get(device.providerId) ?? null,
       board: device.controller === null ? null : {
         name: device.controller.board,
@@ -449,7 +465,7 @@ export function projectWorld(
           name: device.heldController.board, host: device.heldController.host, since: device.heldController.since,
         },
       },
-      found: device.found === null ? null : projectFound(device.found, label, summaryOf),
+      found: device.found === null ? null : projectFound(device.found, label, summaryOf, device.gateway != null),
       gateway: device.gateway === undefined || device.gateway === null ? null : {
         id: device.gateway.id,
         name: device.gateway.name,
@@ -603,12 +619,14 @@ function projectFound(
   found: NonNullable<WorkspaceSnapshot["devices"][number]["found"]>,
   label: (slug: unknown) => ModelLabel | null,
   summaryOf: (capability: string) => string,
+  viaGateway = false,
 ): FoundParts {
   const inventory = (found.inventory ?? {}) as { parts?: unknown };
   const parts = Array.isArray(inventory.parts) ? inventory.parts as Record<string, unknown>[] : [];
   return {
     reportedAt: found.reportedAt,
-    needsConfirming: found.confirmedAt === null,
+    // The owner chose a Gateway device's model when adding it, so there is nothing to confirm.
+    needsConfirming: !viaGateway && found.confirmedAt === null,
     parts: parts.map((part) => ({
       model: label(part.model),
       candidates: (Array.isArray(part.candidates) ? part.candidates : []).flatMap((slug) => {
@@ -620,9 +638,22 @@ function projectFound(
         summary: summaryOf(String(item.capability ?? "")),
         ok: item.ok === true,
         result: typeof item.result === "string" ? item.result : "",
+        ...(item.reason === "unreachable" || item.reason === "login" ? { reason: item.reason } : {}),
       })),
     })),
   };
+}
+
+/**
+ * A board's device is connected as it always was: its board is paired and active. A Gateway's device is connected
+ * while its Gateway is online and its last Check_Round had a passing check. Decided from what is stored, with no flag.
+ */
+function deviceConnected(device: WorkspaceSnapshot["devices"][number], now: Date): boolean {
+  if (device.gateway === undefined || device.gateway === null) return device.status === "active";
+  const online = device.gateway.lastSeenAt !== null && now.getTime() - Date.parse(device.gateway.lastSeenAt) < GATEWAY_ONLINE_MS;
+  const inventory = (device.found?.inventory ?? {}) as { parts?: unknown };
+  const parts = Array.isArray(inventory.parts) ? inventory.parts as { checks?: unknown }[] : [];
+  return online && parts.some((part) => Array.isArray(part.checks) && part.checks.some((check) => (check as { ok?: unknown })?.ok === true));
 }
 
 function toKind(kind: string): Kind {

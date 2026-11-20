@@ -23,6 +23,8 @@ export type RegistryDeviceModel = Readonly<{
     command?: Readonly<{ code: string; value: unknown }>; sensitive?: boolean; reports?: "state" | "event";
     /** A physical action's entry: label, what it does, settings, what it returns. */
     action?: ActionEntry;
+    /** A read capability's place on the device card: its group, the words for this sense, and whether it is under More. */
+    card?: Readonly<{ group?: string; groupLabel?: string; method?: string; more?: boolean }>;
   }>[];
   notes: string | null;
   /** Curated by Animates, or proposed by a maker. */
@@ -115,6 +117,10 @@ export type WorkspaceSnapshot = Readonly<{
     readingAt: string | null;
     /** True when the device gave no time of its own, so readingAt is when the Gateway asked. */
     readingTimeUnknown: boolean;
+    /** The owner hid this read capability: it is off the card and no Mate is given it. Absent means shown. */
+    hidden?: boolean;
+    /** The value of its latest Observation, when that Observation carries one. */
+    latestValue?: string | null;
   }>[];
   registry: readonly RegistryDeviceModel[];
   /** The protocols a Gateway can speak, from the registry. */
@@ -203,12 +209,13 @@ export class PgWorldRepository implements WorldRepository {
       `, scope);
     const capabilities = await this.client.query<Row>(`
         SELECT c.provider_id, c.name, c.kind, c.status, c.observed_result, c.owner_enabled,
-               latest.reading_at, latest.time_unknown AS reading_time_unknown
+               c.hidden_by_owner, latest.reading_at, latest.time_unknown AS reading_time_unknown, latest.value AS reading_value
         FROM app.provider_capability AS c
         JOIN app.provider AS p
           ON p.id = c.provider_id AND p.organization_id = c.organization_id AND p.environment_id = c.environment_id
         LEFT JOIN LATERAL (
-          SELECT coalesce(o.source_time, o.received_at) AS reading_at, o.fact->>'deviceTime' = 'unknown' AS time_unknown
+          SELECT coalesce(o.source_time, o.received_at) AS reading_at, o.fact->>'deviceTime' = 'unknown' AS time_unknown,
+                 o.fact->>'value' AS value
           FROM app.observation AS o
           WHERE o.organization_id = c.organization_id AND o.environment_id = c.environment_id
             AND o.provider_id = c.provider_id AND o.observation_type = c.name
@@ -345,6 +352,8 @@ export class PgWorldRepository implements WorldRepository {
         ownerEnabled: row.owner_enabled !== false,
         readingAt: row.reading_at === null || row.reading_at === undefined ? null : isoTime(row.reading_at),
         readingTimeUnknown: row.reading_time_unknown === true,
+        hidden: row.hidden_by_owner === true,
+        latestValue: nullableText(row.reading_value),
       })),
       registry: registry.rows.map((row) => ({
         id: String(row.id),

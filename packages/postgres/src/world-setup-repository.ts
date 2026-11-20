@@ -121,6 +121,11 @@ export interface WorldSetupRepository {
   confirmFound(environmentId: string, providerId: string, chosen: readonly string[]): Promise<void>;
   /** Removes a device from the world; its Mate, if any, stays without a Body. */
   removeDevice(environmentId: string, providerId: string): Promise<void>;
+  /**
+   * The owner hides or shows one read capability of a device. Runs in the owner's `action_approval`
+   * transaction, as the per-capability switch does; the database refuses anything else.
+   */
+  setCapabilityHidden(environmentId: string, providerId: string, capability: string, hidden: boolean): Promise<void>;
   /** The Director's Scenario and Heartbeat interval (minutes; null for none). */
   setDirector(environmentId: string, input: DirectorSettings): Promise<void>;
   /** Saves a validated skin, or clears it with null. */
@@ -388,6 +393,23 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
       WHERE organization_id = $1 AND environment_id = $2 AND id = $3 AND removed_at IS NULL
     `, [this.context.organizationId, environmentId, providerId, paused]);
     if (result.rowCount !== 1) throw new WorldSetupError("not_found", "Device not found.");
+  }
+
+  async setCapabilityHidden(environmentId: string, providerId: string, capability: string, hidden: boolean): Promise<void> {
+    if (!this.context.environmentIds.includes(environmentId)) {
+      throw new WorldSetupError("not_authorized", "That world is outside this session.");
+    }
+    if (!isUuid(providerId)) throw new WorldSetupError("not_found", "Device not found.");
+    try {
+      await this.client.query("SELECT app.set_capability_hidden($1, $2, $3, $4)", [environmentId, providerId, capability, hidden]);
+    } catch (error) {
+      const { code, message } = error as { code?: string; message?: string };
+      const text = typeof message === "string" && message ? `${message.charAt(0).toUpperCase()}${message.slice(1)}.` : "That sense can't be hidden.";
+      if (code === "42501") throw new WorldSetupError("not_authorized", text);
+      if (code === "P0002") throw new WorldSetupError("not_found", text);
+      if (code === "22023") throw new WorldSetupError("invalid_input", text);
+      throw error;
+    }
   }
 
   async removeDevice(environmentId: string, providerId: string): Promise<void> {

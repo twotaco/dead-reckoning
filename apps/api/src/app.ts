@@ -618,6 +618,13 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
       request.params.providerId, request.params.capability, request.body?.enabled)),
   );
 
+  // The owner hides one sense of a device from its card and from the Mates, or shows it again.
+  api.put<{ Params: WorldParams & { providerId: string; capability: string }; Body: Record<string, unknown> }>(
+    "/api/worlds/:environmentId/devices/:providerId/capabilities/:capability/hidden",
+    (request, reply) => send(reply, () => users.setCapabilityHidden(bearerToken(request), request.params.environmentId,
+      request.params.providerId, request.params.capability, request.body?.hidden)),
+  );
+
   // Safe Return Home: the owner reads and requests return settings; the board, not the cloud, applies them.
   api.get<{ Params: WorldParams & { providerId: string } }>(
     "/api/worlds/:environmentId/devices/:providerId/return-policy",
