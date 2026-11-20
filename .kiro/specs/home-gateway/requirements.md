@@ -110,7 +110,7 @@ This story builds on, and does not redefine:
 
 1. THE Gateway SHALL report checks for each Gateway_Device separately, one for each capability its registry entry maps to a Protocol_Feature, each passed or failed with what happened. For a Network_Camera, a Still taken checks the still feature, and an event subscription opened checks the motion feature.
 2. THE Gateway SHALL report a capability that no Protocol_Feature provides, including one that moves a device, as not checked, and SHALL send no movement command.
-3. WHEN the owner presses "Looks right" on a Gateway_Device's card, THE Device_Card SHALL record the checks, so passed capabilities become Available and failed ones Unavailable, as a Controller's checks do.
+3. WHEN a Check_Round is reported for a Gateway_Device, THE system SHALL record each check on its capability directly, so passed capabilities become Available and failed ones Unavailable, as a Controller's checks do, and the owner SHALL NOT be asked to confirm a Gateway_Device. A passing Control is recorded but becomes Available only once tried. (Changed by [Tidy device cards](../tidy-device-cards/requirements.md), Requirement 2.)
 4. THE Gateway SHALL repeat its checks on a fixed schedule, and THE Gateways_Panel and each Device_Card SHALL show from those when the Gateway and each device were last reachable.
 
 ### Requirement 6: Network cameras: send motion with a picture

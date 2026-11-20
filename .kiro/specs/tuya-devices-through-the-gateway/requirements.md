@@ -123,7 +123,7 @@ Out of scope, and kept for later: a Smart Life QR sign-in once Tuya grants Anima
 1. THE Gateway SHALL report a check for each read capability of a Tuya device: passed when its Status_Code was read, failed with the reason when it was not.
 2. THE Gateway SHALL report each Control as passed when the device's own Device_Capability_List offers its Command_Code with that value, and SHALL send no command to find out.
 3. A Control SHALL become Available only when it has been tried and its outcome confirmed, as for any physical capability, and not from a check that the command is listed.
-4. WHEN the owner presses "Looks right", THE Device_Card SHALL record the checks as it does for a camera.
+4. WHEN a Check_Round is reported, THE system SHALL record each check on its capability directly, as for a camera, and the owner SHALL NOT be asked to confirm a Gateway_Device. (Changed by [Tidy device cards](../tidy-device-cards/requirements.md), Requirement 2.)
 5. THE Gateway SHALL repeat its checks on a fixed schedule, so the card shows when the device was last reachable.
 
 ### Requirement 6: Run approved Controls through the Gateway
