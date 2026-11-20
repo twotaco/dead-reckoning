@@ -33,8 +33,8 @@ It leaves to the next story in this epic, **A Mate's day**: day plans, quiet mom
   Shared instruments and External_Sources post to the Channel as today, so every Mate perceives their cards.
 - **Thought**: A Mate's short private reaction to one Perception, in its own voice. It records the Mate's Urge, the reason for it, and the ids it rests on. A Thought is kept whether or not the Mate speaks.
 - **Urge**: How much a Mate wants to say something in the Channel right now, from 0 to 1, given with its Thought.
-- **Talkativeness**: A per-Mate setting that scales its Urge when the Mate speaks unprompted, not when a member's Channel_Message is the Perception. A new Mate starts at the middle value, and a member who may edit the World's setup can change it.
-- **Speak_Threshold**: The scaled Urge (the Urge itself, for a member's Channel_Message) at or above which a Mate speaks. One platform value.
+- **Talkativeness**: A per-Mate setting that scales its Urge when the Mate speaks unprompted, not when the Perception is addressed to that Mate (a member's Channel_Message, a Director's request to it, or a line that names it). A new Mate starts at the middle value, and a member who may edit the World's setup can change it.
+- **Speak_Threshold**: The scaled Urge (the Urge itself, for a Perception addressed to the Mate) at or above which a Mate speaks. One platform value.
 - **Moment**: One Perception and everything the Mates say in answer to it, before the World receives anything new from outside: a reading, a member's line, or an action result.
 - **Moment_Cap**: The most Mate lines one Moment may hold.
 - **Spend_Alarm**: An owner-set daily model-use limit for a World, in tokens. Passing it warns the owner and stops nothing.
@@ -66,8 +66,8 @@ Replaces dead-reckoning requirement 3.12: "WHEN a Channel_Message is posted, THE
 
 #### Acceptance Criteria
 
-1. WHEN a Mate gives a Thought, THE Dead_Reckoning_System SHALL scale its Urge by the Mate's Talkativeness and SHALL let the Mate speak only when the result reaches the Speak_Threshold, except that WHEN the Perception is a member's Channel_Message, THE Dead_Reckoning_System SHALL NOT scale the Urge and SHALL compare the Urge itself with the Speak_Threshold.
-2. WHEN more than one Mate reaches the Speak_Threshold for the same Perception, THE Dead_Reckoning_System SHALL let the one with the highest scaled Urge speak first, and the others SHALL perceive that line and give new Thoughts before anyone else speaks.
+1. WHEN a Mate gives a Thought, THE Dead_Reckoning_System SHALL scale its Urge by the Mate's Talkativeness and SHALL let the Mate speak only when the result reaches the Speak_Threshold, except that WHEN the Perception is addressed to that Mate (a member's Channel_Message, a Director's request to it, or a Channel line that names it), THE Dead_Reckoning_System SHALL NOT scale the Urge and SHALL compare the Urge itself with the Speak_Threshold.
+2. WHEN more than one Mate reaches the Speak_Threshold for the same Perception, THE Dead_Reckoning_System SHALL let the one with the highest scaled Urge speak first (WHERE scaled Urges are equal, the one whose Thought has the higher importance, then the one that has spoken fewest lines in the Moment, then the lowest Mate id), and the others SHALL perceive that line and give new Thoughts before anyone else speaks.
 3. WHEN a Mate speaks, THE Dead_Reckoning_System SHALL write its line from its Thought in a separate step, so that choosing whether to speak and choosing what to say are two decisions.
 4. THE Dead_Reckoning_System SHALL NOT choose which Mate speaks, apart from ordering Mates who reached the Speak_Threshold at the same moment.
 5. IF a Moment reaches the Moment_Cap, THEN THE Dead_Reckoning_System SHALL deliver no further Perceptions from that Moment's lines until something new reaches the World, and SHALL record that the cap was reached.

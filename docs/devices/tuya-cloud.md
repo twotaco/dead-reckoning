@@ -87,7 +87,7 @@ Commands:
 
 ## Live check of the Wi-Fi door lock
 
-Run on the owner's own lock ("Front door") on 20 November 2026, through the Gateway on the Study Mac. No Access ID, secret or device id appears in the Gateway's log. This covers the lock only; the sensor and the smoke alarm are still to be checked.
+Run on the owner's own lock ("Front door") on 20 November 2026, through the Gateway on the Study Mac. No Access ID, secret or device id appears in the Gateway's log. The sensor and the smoke alarm follow in their own sections below.
 
 | Check | Result |
 |---|---|
@@ -137,3 +137,25 @@ Two sources give the real time of each value:
 - `GET /v2.0/cloud/thing/{id}/shadow/properties`: each property's latest value with its `time`, but under the thing-model codes (`temp_current`, `humidity_value`), not the standard ones.
 
 The report log uses the standard codes the registry already maps, so it fits the one-vocabulary rule. The report log refuses thing-model codes ("Parameter error").
+
+## Live check of the sensor and the smoke alarm
+
+Run on the owner's own devices on 20 November 2026. Production ran the follow-ups (pull requests 94 and 95), migration 061 was applied, and the Study Mac ran Gateway 0.2.2. No Access ID, secret, local key or device id appears in this record.
+
+| Check | Result |
+|---|---|
+| Sensor login ("Humidity sensor", wsdcg TH08CBU) | Reused the Front door's Tuya project. |
+| `tuya-codes` for the sensor | Matched the registry entry. No correction needed. |
+| Sensor reading time | After the Gateway update, readings arrive with their real time from the report log: reported 18:19, received 18:35, shown as minutes old. Before the fix they carried the pairing time from 18 November. |
+| Sensor capability checks | Confirmed. Now Available. |
+| `tuya-codes` for the smoke alarm ("Smokey", ywbj) | Codes match migration 061. |
+| Smoke alarm state | Normal, smoke level 0.0, battery high and 100 %. The mute shows Off, as a sensitive control. |
+| Smoke alarm old reading | Its last report was at 14:37, when its test button woke it, so its card correctly says "old reading". The test button sends no alarm event, only a wake-up report. |
+| Smoke alarm mute | **Not run.** It only acts on a sounding alarm, and the owner will not create smoke. |
+| Member numbers | No registry entry holds one. They appear only in the World's observations. |
+| Login in logs, cards or output | None. The Gateway log holds no Access ID, secret or device id, and the device cards and the MCP output show none. |
+
+Still open, not blocking:
+
+- `unlock_temporary` stays unverified, because the owner's keypad code is reported as a password.
+- Every gateway device's card shows "Not connected" and asks "Looks right" again. This moved to the story Tidy device cards in `docs/epics/devices-and-bodies.md`.
