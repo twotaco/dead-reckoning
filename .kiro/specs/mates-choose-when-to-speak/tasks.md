@@ -6,7 +6,9 @@ The requirements have no design document yet, so each group names the files it c
 
 **One branch, one pull request.** The groups below are commits on one branch, `story/mates-choose-when-to-speak`, and the story ends in one pull request. They are not separate pull requests. **Nothing deploys until every group is built.** Group 3 switches the Channel to Perceptions before groups 5 and 6 add "the Mate who knows answers" and "say only what you were given". A deploy between them would ship the faults the simulated day found: invented sensor details, and a member's "what did I miss?" going unanswered. Groups 1 and 2 add things nothing uses yet.
 
-The worker building any group SHALL NOT run Bedrock (Requirement 8.4). Every model call in tests uses a stub `ChannelModel`, as `apps/api/src/channel-work.test.ts` does. Existing tests change only where this story replaces the behaviour they check (Requirement 9). The pull request lists each changed test and the requirement that replaces it. A test of behaviour that should still hold must pass unchanged.
+**Group 11 came later.** It was added on 20 November 2026, after the story went live, and is built on its own branch and pull request.
+
+The worker building any group SHALL NOT call a real model (Requirement 8.4). Every model call in tests uses a stub `ChannelModel`, as `apps/api/src/channel-work.test.ts` does. Existing tests change only where this story replaces the behaviour they check (Requirement 9). The pull request lists each changed test and the requirement that replaces it. A test of behaviour that should still hold must pass unchanged.
 
 ## Decisions
 
@@ -22,6 +24,8 @@ Owner decisions, 18 November 2026. The tasks below use them.
 8. **The Spend_Alarm** counts input plus output tokens per local day. The owner enters tokens per day. No alarm set means never warned.
 9. **A Director message "didn't go ahead"** is a Perception for the Mate it names (the result of its own action). Direction lines stay private to the Director and the owner.
 10. **A Mate with no Body** thinks about every Channel line like the others.
+11. **Urge from what the Mate holds, as a step** (owner, 20 November 2026). The scene runs on Gemini 3.8 Flash gave inconsistent Urges, and the instructions were a general cause: they asked each Mate to judge whether someone else was better placed, which it cannot know, and asked for a decimal that Gemini gives in coarse steps anyway. A Mate now picks one of four Urge_Steps from what it holds, and the platform maps them: nothing 0.1, small 0.4, new 0.7, new and matters now 0.9. With the Speak_Threshold of 0.6 and Talkativeness from 0.5 to 1.5: an addressed Mate speaks for new or above; unprompted, new speaks at Talkativeness 0.86 and above, new and matters now at 0.67 and above, and small only at 1.5. A Mate at 0.5 does not speak unprompted. Scaling and ties are unchanged.
+12. **Structure in fields, not prose** (owner, 20 November 2026). What the instructions talk about is a named field in the input: where a memory came from is a field, not a text prefix, and the ids a Mate may return are limited by the response format of each request. Free text stays free: the thought, the reason, the line and the picture note. The instructions are put together for each Mate from the sections that apply to its Body, with the exact text in `prompts.md`. Each request puts its data first and the task last, as Google's Gemini 3 guidance says. No rule is written for one situation.
 
 ## Tasks
 
@@ -196,9 +200,36 @@ Owner decisions, 18 November 2026. The tasks below use them.
   - Check that each replaced requirement is restated in full in the requirement here that replaces it (3.11 and 3.12 in Requirements 1 and 2, 5.13 and 8.10 in Requirement 4, the sentence of 3.13 in Requirement 7).
   - _Requirements: 9.1_
 
-- [ ] 11. Final checkpoint
-  - [x] Run `npm run build`, `npm run lint` and `npm test` with `POSTGRES_TEST_DATABASE_URL` set, and report the counts, including whether the database tests ran.
-  - [ ] Open the one pull request.
+- [ ] 11. Urge from what the Mate holds, and structure in fields
+  - [ ] 11.1 Urge as a step
+    - In `THINK_SCHEMA` (`packages/application/src/channel.ts`), `urge` becomes `{ type: "string", enum: ["nothing", "small", "new", "new_and_matters_now"] }` with the description in `prompts.md`, and `importance` becomes `{ type: "integer", enum: [1, 2, 3, 4, 5] }`.
+    - `validateThought` maps the step to its number (Decision 11) and returns both. An unknown step becomes nothing and counts as one Validator_Rescue. `scaleUrge`, `SPEAK_THRESHOLD`, the addressed rule and `chooseSpeaker` are unchanged and work on the number.
+    - A new migration with the next free number adds a nullable `urge_step` to `app.mate_thought`, checked against the four steps (null for older Thoughts), and adds `urgeStep` beside `urge` in `app.agent_read_turn_facts`. Its Down Migration restores both as they were. `recordThought` stores the step.
+    - _Requirements: 2.10, 8.3_
+  - [ ] 11.2 Where it came from, as a field
+    - The `think` and `mate_turn` inputs give each memory as `{ id, text, from }` and each belief as `{ summary, disposition, from }`, where `from` is a list of `"seen"`, `"told"` and `"concluded"`. `told_by_mate` and `told_by_member` both become `"told"`. Beliefs get it in the `think` input too, which today has none (`apps/api/src/channel-work.ts`, the `forTurn` branch).
+    - Stop using `withKinds` for these inputs. Consolidation and reflection keep their own Source kinds unchanged.
+    - _Requirements: 4.6_
+  - [ ] 11.3 A response format for each request
+    - Build `THINK_SCHEMA` and `MATE_TURN_SCHEMA` for each request. `cites.items` allows only the ids that request gave; `addressMateIds.items` only the crew's ids; `propose.action` only the Mate's own action ids and the empty string for proposing nothing. Where a list is empty, send no empty enum: give the array `maxItems: 0`.
+    - Keep the existing validators and their Validator_Rescues as the backstop, for the Bedrock path too. Keep checking text lengths in code: Gemini does not enforce `maxLength` while it generates.
+    - _Requirements: 4.7_
+  - [ ] 11.4 The instructions, put together for each Mate
+    - Replace `SAY_ONLY_WHAT_YOU_WERE_GIVEN`, `THINK_SYSTEM` and `MATE_SYSTEM` with the text in `prompts.md`, word for word. The honesty block is shared by both. The speaking instructions are the "always" section plus the pictures, actions and movement sections, each only when the Mate's Body has it (a sense that gives pictures, any action, `mate.movement`).
+    - Each action in the Mate's input carries `noApproval: true` when the platform runs it without approval. Today that is the verb migration 022 runs without approval. Nothing in the instructions names a verb or a device.
+    - _Requirements: 2.11, 5.1, 5.5_
+  - [ ] 11.5 Data first, task last
+    - Each `think` and `mate_turn` request puts `task` last in its JSON and ends with the closing line in `prompts.md`. The Director, summary, reflection, facts and consolidation calls are not changed.
+    - _Requirements: 5.5_
+  - [ ] 11.6 Write the tests
+    - The step-to-number mapping and its rescue; the stored step and `urgeStep` in turn facts; `from` on memories and beliefs in both inputs, with both told kinds as `"told"`; the per-request enums, including empty lists; the sections included and left out for a Mate with no Body, a Body that only takes pictures, and a moving Body with actions; `noApproval` on the action that needs no approval; `task` last.
+    - Existing tests change only where this group replaces what they check, and the pull request lists each one.
+    - The worker does not run the scenes. The owner's side runs the six scenes on the instructions before and after this group and compares them.
+    - _Requirements: 2.10, 2.11, 4.6, 4.7, 5.5_
+
+- [ ] 12. Final checkpoint
+  - [ ] Run `npm run build`, `npm run lint` and `npm test` with `POSTGRES_TEST_DATABASE_URL` set, and report the counts, including whether the database tests ran.
+  - [ ] Open the pull request for group 11.
   - [ ] Ask the owner's side to run the two-World day and the existing scenes, and compare the numbers from task 9.1 with the results in `docs/research/how-mates-live-in-a-world.md`. Only the owner's scene run can finish this.
 
 ## Notes
