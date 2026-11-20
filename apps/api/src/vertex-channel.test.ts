@@ -69,6 +69,7 @@ describe("Gemini for the Channel", () => {
     const answer = await client.send({ input: { modelId: "gemini-3.8-flash", messages: [] } });
     expect(answer).toEqual({
       output: { message: { role: "assistant", content: [{ text: JSON.stringify({ urge: 3 }) }] } },
+      stopReason: "STOP",
       usage: { inputTokens: 1200, outputTokens: 100 },
     });
   });
@@ -99,5 +100,19 @@ describe("Gemini for the Channel", () => {
     const refused = vertex([{ status: 403, body: { error: "denied" } }]);
     await expect(refused.client.send({ input: { modelId: "gemini-3.8-flash", messages: [] } })).rejects.toThrow("answered 403");
     expect(refused.sent).toHaveLength(1);
+  });
+
+  it("hands a chosen speaker's empty answer and Gemini's finish reason on, so a turn with no line can be logged", async () => {
+    const { client } = vertex([{ status: 200, body: thoughtAnswer({ say: "" }, { finishReason: "SAFETY" }) }]);
+    const model = new BedrockChannelModel({ region: "x", mateModelId: "gemini-3.8-flash", directorModelId: "gemini-3.8-flash", client });
+    const turn = await model.speak({ mate: { id: "m", name: "Porch", actions: [] }, crew: [] } as never);
+    expect(turn).toMatchObject({ say: null, silence: { stopReason: "SAFETY", answer: JSON.stringify({ say: "" }) } });
+  });
+
+  it("keeps a turn that is not an object as no line, with what the model returned, instead of dropping it unseen", async () => {
+    const { client } = vertex([{ status: 200, body: thoughtAnswer([{ say: "Rain on the deck." }]) }]);
+    const model = new BedrockChannelModel({ region: "x", mateModelId: "gemini-3.8-flash", directorModelId: "gemini-3.8-flash", client });
+    const turn = await model.speak({ mate: { id: "m", name: "Porch", actions: [] }, crew: [] } as never);
+    expect(turn).toMatchObject({ say: null, silence: { stopReason: "STOP", answer: '[{"say":"Rain on the deck."}]' } });
   });
 });

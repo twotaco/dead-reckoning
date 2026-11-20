@@ -110,6 +110,8 @@ export function bedrockAnswer(answer: GeminiResponse, modelId: string, log?: (me
   const usage = answer.usageMetadata ?? {};
   return {
     output: { message: { role: "assistant", content: [{ text }] } },
+    // Gemini's own finish reason (STOP, MAX_TOKENS, SAFETY...), where Bedrock names its stopReason.
+    ...(candidate?.finishReason === undefined ? {} : { stopReason: candidate.finishReason }),
     usage: { inputTokens: usage.promptTokenCount ?? null, outputTokens: (usage.candidatesTokenCount ?? 0) + (usage.thoughtsTokenCount ?? 0) },
   };
 }
