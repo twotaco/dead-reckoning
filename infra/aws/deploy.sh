@@ -15,11 +15,16 @@ TAG="${IMAGE_TAG:-$(git rev-parse --short HEAD)$(git diff --quiet HEAD -- . ':!.
 IMAGE="$REGISTRY/animates-web:$TAG"
 BEDROCK_MODEL_ID="${BEDROCK_MODEL_ID:-global.moonshotai.kimi-k3}"
 # The Mates' voices in the Channel and their reflections; it must take images, since Mates see their
-# devices' pictures. Chosen with apps/api/scripts/scene-test.ts: Qwen3-VL mixed up who was who.
-MATE_MODEL_ID="${MATE_MODEL_ID:-us.anthropic.claude-sonnet-4-6}"
-# The Director, who picks who speaks and runs each Heartbeat, and keeps each World's running summary.
-# Haiku 4.5 left a member's question unanswered in the house-watching scene; Sonnet didn't.
-DIRECTOR_MODEL_ID="${DIRECTOR_MODEL_ID:-us.anthropic.claude-sonnet-4-6}"
+# devices' pictures. The Director picks who speaks, runs each Heartbeat, and keeps each World's running
+# summary. Both are Gemini 3.8 Flash on Vertex AI since 20 November 2026, chosen with
+# apps/api/scripts/scene-test.ts: close to Sonnet 4.6 on quality and faster between lines, without
+# Bedrock's 50-requests-a-minute limit on Sonnet, which the Worlds kept hitting. Mates and the Director
+# use one provider: "gemini-…" ids go to Vertex AI in GEMINI_GCP_PROJECT, signed in as the portraits
+# are; any other id goes to Bedrock. GEMINI_THINKING_LEVEL "low" was faster than "medium" and no worse.
+MATE_MODEL_ID="${MATE_MODEL_ID:-gemini-3.8-flash}"
+DIRECTOR_MODEL_ID="${DIRECTOR_MODEL_ID:-gemini-3.8-flash}"
+GEMINI_GCP_PROJECT="${GEMINI_GCP_PROJECT:-animates-world-1119}"
+GEMINI_THINKING_LEVEL="${GEMINI_THINKING_LEVEL:-low}"
 # Mate portraits: Nano Banana on Vertex AI in Google Cloud, reached with Workload Identity Federation
 # from the animates-web-task role (no key stored). Set PORTRAIT_GCP_PROJECT="" to turn portraits off.
 PORTRAIT_GCP_PROJECT="${PORTRAIT_GCP_PROJECT-animates-world-1119}"
@@ -107,6 +112,8 @@ CONTAINER=$(cat <<JSON
   {"name":"BEDROCK_MODEL_ID","value":"$BEDROCK_MODEL_ID"},
   {"name":"MATE_MODEL_ID","value":"$MATE_MODEL_ID"},
   {"name":"DIRECTOR_MODEL_ID","value":"$DIRECTOR_MODEL_ID"},
+  {"name":"GEMINI_GCP_PROJECT","value":"$GEMINI_GCP_PROJECT"},
+  {"name":"GEMINI_THINKING_LEVEL","value":"$GEMINI_THINKING_LEVEL"},
   {"name":"PORTRAIT_GCP_PROJECT","value":"$PORTRAIT_GCP_PROJECT"},
   {"name":"PORTRAIT_GCP_AUDIENCE","value":"$PORTRAIT_GCP_AUDIENCE"},
   {"name":"PORTRAIT_GCP_SERVICE_ACCOUNT","value":"$PORTRAIT_GCP_SERVICE_ACCOUNT"},

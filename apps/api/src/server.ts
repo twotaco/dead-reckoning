@@ -36,6 +36,7 @@ import { PgWorldDirectory, UserWorldsService } from "./user-worlds.js";
 import { episodeServicesFromEnvironment } from "./episodes.js";
 import { S3SkinImageStore } from "./skin-images.js";
 import { styleReferencesFrom, VertexPortraitPainter } from "./vertex-portraits.js";
+import { isGeminiModel, VertexChannelClient } from "./vertex-channel.js";
 import { PendingWorkWorker } from "./worker.js";
 import { channelWorkHandlers } from "./channel-work.js";
 import { ControllerService } from "./controllers.js";
@@ -266,6 +267,34 @@ if (existsSync(missionControlDist)) {
   );
 }
 
+/**
+ * The Channel's model. Gemini model ids ("gemini-…") are asked on Vertex AI in GEMINI_GCP_PROJECT,
+ * signed in as the portraits are; any other id is asked on Bedrock. Mates and the Director use one
+ * provider, never a mix.
+ */
+function channelModel(): BedrockChannelModel {
+  // Mates see their devices' pictures, so their model must take images.
+  const mateModelId = process.env.MATE_MODEL_ID ?? process.env.BEDROCK_MODEL_ID ?? "";
+  const directorModelId = process.env.DIRECTOR_MODEL_ID ?? process.env.THEME_MODEL_ID ?? "qwen.qwen3-next-80b-a3b";
+  if (!isGeminiModel(mateModelId) && !isGeminiModel(directorModelId)) {
+    return new BedrockChannelModel({ region: awsRegion, mateModelId, directorModelId });
+  }
+  const project = process.env.GEMINI_GCP_PROJECT;
+  if (!isGeminiModel(mateModelId) || !isGeminiModel(directorModelId) || !project) {
+    throw new Error("Gemini for the Channel needs MATE_MODEL_ID and DIRECTOR_MODEL_ID both Gemini models, and GEMINI_GCP_PROJECT set.");
+  }
+  return new BedrockChannelModel({
+    region: awsRegion,
+    mateModelId,
+    directorModelId,
+    client: new VertexChannelClient({
+      project,
+      ...(process.env.GEMINI_THINKING_LEVEL ? { thinkingLevel: process.env.GEMINI_THINKING_LEVEL } : {}),
+      log: (message) => console.log(`[worker] ${message}`),
+    }),
+  });
+}
+
 // The worker carries every World's unattended work forward from PostgreSQL:
 // routing new Observations, Mate turns, the Director, and each World's Heartbeat.
 const s3 = new S3Client({ region: awsRegion });
@@ -274,12 +303,7 @@ const queue = pool ? new PgPendingWorkQueue(pool) : undefined;
 const worker = queue && runner && process.env.ANIMATES_WORKER !== "off"
   ? new PendingWorkWorker(queue, channelWorkHandlers({
       runner,
-      model: new BedrockChannelModel({
-        region: awsRegion,
-        // Mates see their devices' pictures, so their model must take images.
-        mateModelId: process.env.MATE_MODEL_ID ?? process.env.BEDROCK_MODEL_ID ?? "",
-        directorModelId: process.env.DIRECTOR_MODEL_ID ?? process.env.THEME_MODEL_ID ?? "qwen.qwen3-next-80b-a3b",
-      }),
+      model: channelModel(),
       ...(evidenceBucket ? {
         stills: {
           read: async (objectKey: string) => {

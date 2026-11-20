@@ -2,7 +2,7 @@
  * Scene eval: plays seeded events through the real Channel worker and the real
  * model instructions against an in-memory World, then grades what came out, so
  * prompt and model changes can be compared without a robot, a database, or a
- * live World. Calls Bedrock.
+ * live World. Calls Bedrock, or Gemini on Vertex AI for a "gemini-…" model id (src/vertex-channel.ts, as the server does).
  *
  *   npx tsx apps/api/scripts/scene-test.ts [--scene all|day|cottage|house-watch|FILE] [--mate MODEL] [--director MODEL]
  *                                          [--judge MODEL|none] [--runs N] [--out DIR]
@@ -25,6 +25,7 @@
  * anything in the final summary or the reflections that no step or message gave.
  * Each Run reports its model cost (from Bedrock's token counts and PRICES) and time.
  */
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
@@ -45,13 +46,33 @@ import { channelWorkHandlers, postMemberMessage, worldClock } from "../src/chann
 import { sceneAction } from "./scene-actions.js";
 import { createSceneActionLog, resultKind, sceneActionSummary } from "./scene-results.js";
 import { measureScene, share, ungroundedDetails, untoldReadingsStated, type SceneMeasures } from "./scene-measures.js";
+import { isGeminiModel, VertexChannelClient } from "../src/vertex-channel.js";
+
+/**
+ * Gemini as the server asks it, signed in with the developer's own gcloud login. A token is kept
+ * for ten minutes: gcloud can hand out one that is close to expiring, and a long run outlives it.
+ */
+function geminiClient(): VertexChannelClient {
+  let token: { value: string; at: number } | null = null;
+  return new VertexChannelClient({
+    project: process.env.GEMINI_GCP_PROJECT ?? "animates-world-1119",
+    ...(process.env.GEMINI_THINKING_LEVEL ? { thinkingLevel: process.env.GEMINI_THINKING_LEVEL } : {}),
+    tokens: async () => {
+      if (token === null || Date.now() - token.at > 10 * 60_000) {
+        token = { value: execFileSync("gcloud", ["auth", "print-access-token"], { encoding: "utf8" }).trim(), at: Date.now() };
+      }
+      return token.value;
+    },
+    log: (message) => process.stderr.write(`${message}\n`),
+  });
+}
 
 const SCENES = "apps/api/scripts/scenes";
 const REGION = process.env.AWS_REGION ?? "us-east-1";
 const args = new Map<string, string>();
 for (let index = 2; index < process.argv.length; index += 2) args.set(process.argv[index]!.replace(/^--/u, ""), process.argv[index + 1] ?? "");
-const mateModel = args.get("mate") ?? "us.anthropic.claude-sonnet-4-6";
-const directorModel = args.get("director") ?? "us.anthropic.claude-sonnet-4-6";
+const mateModel = args.get("mate") ?? "gemini-3.8-flash";
+const directorModel = args.get("director") ?? "gemini-3.8-flash";
 const judgeModel = args.get("judge") ?? "us.anthropic.claude-opus-4-6-v1";
 const outDir = args.get("out") ?? "scene-results";
 const wanted = args.get("scene") ?? "all";
@@ -83,6 +104,18 @@ const PRICES: readonly { match: string; input: number; output: number }[] = [
   { match: "claude-opus-4", input: 5, output: 25 },
   { match: "claude-sonnet-4", input: 3, output: 15 },
   { match: "claude-haiku-4-5", input: 1, output: 5 },
+  // Gemini API list prices, standard tier, as of 20 November 2026 (aistudio.google.com/docs/pricing); thinking is billed
+  // as output, and Vertex AI prices may differ. Gemini 4 Carbon and Argon double on 1 December 2026, 3.8 and 3.6 Flash on 1 January 2027.
+  { match: "gemini-4-carbon", input: 2, output: 10 },
+  { match: "gemini-4-argon", input: 2, output: 10 },
+  { match: "gemini-4-neon", input: 3, output: 15 },
+  { match: "gemini-4-hydrogen", input: 1.5, output: 7.5 },
+  { match: "gemini-3.8-flash", input: 0.75, output: 3.75 },
+  { match: "gemini-3.6-flash", input: 0.75, output: 3.75 },
+  { match: "gemini-3.5-flash-lite", input: 0.3, output: 2.5 },
+  { match: "gemini-3.1-flash-lite", input: 0.25, output: 1.5 },
+  { match: "gemini-3.1-pro", input: 2, output: 12 },
+  { match: "gemini-3-flash", input: 0.5, output: 3 },
 ];
 type Usage = { modelId: string; role: "mate" | "director" | "judge"; inputTokens: number | null; outputTokens: number | null; elapsedMs: number };
 /** A Run's cost in dollars, and the models with no price (named in the report). */
@@ -381,7 +414,12 @@ async function play(file: string): Promise<Played> {
   } as unknown as TenantRepositories;
 
   const runner: TenantTransactionRunner = { run: async (_context, operation) => operation(repositories) };
-  const bedrock = new BedrockChannelModel({ region: REGION, mateModelId: mateModel, directorModelId: directorModel });
+  // A Gemini model id ("gemini-…") is asked through Vertex AI with the same requests; the Judge stays on Bedrock.
+  if (isGeminiModel(mateModel) !== isGeminiModel(directorModel)) throw new Error("Use one provider: give --mate and --director both Gemini or both Bedrock models.");
+  const bedrock = new BedrockChannelModel({
+    region: REGION, mateModelId: mateModel, directorModelId: directorModel,
+    ...(isGeminiModel(mateModel) ? { client: geminiClient() } : {}),
+  });
   const log: string[] = [];
   const nameOf = (id: string | null) => (id === null ? "nobody" : mates.get(id)?.name ?? id);
   // The same model, noting each Thought for the report. Nothing chooses who speaks: the Mates do.
