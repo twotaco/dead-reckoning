@@ -15,26 +15,26 @@ Rules that hold for every group:
 
 ## Tasks
 
-- [ ] 1. The database: hidden senses, the registry check, and the lock's groups
-  - [ ] 1.1 Read the latest form of `app.set_capability_switch` (`...057`), `catalog.check_action_entries` (the V2 migration `...059`), and the `tuya-door-lock` capability definitions (`...057`, `...061`). Note the doorbell and duress capability names. List in the migration's header comment which migration each came from.
-  - [ ] 1.2 Add the migration `1762100000062_tidy_device_cards.sql`, with a `-- Down Migration` section that removes what it added and restores the lock's definitions exactly as they were:
+- [x] 1. The database: hidden senses, the registry check, and the lock's groups
+  - [x] 1.1 Read the latest form of `app.set_capability_switch` (`...057`), `catalog.check_action_entries` (the V2 migration `...059`), and the `tuya-door-lock` capability definitions (`...057`, `...061`). Note the doorbell and duress capability names. List in the migration's header comment which migration each came from.
+  - [x] 1.2 Add the migration `1762100000062_tidy_device_cards.sql`, with a `-- Down Migration` section that removes what it added and restores the lock's definitions exactly as they were:
     - `app.provider_capability.hidden_by_owner boolean NOT NULL DEFAULT false`, with a comment.
     - `app.set_capability_hidden(target_environment_id, target_provider_id, capability_name, hidden)`, like `app.set_capability_switch`: owner only, `kind = 'read'` only, a plain error for anything else, `REVOKE ... FROM PUBLIC`, `GRANT EXECUTE ... TO dead_reckoning_runtime`.
     - `catalog.check_card_entries`, a trigger on `catalog.device_model.capability_definitions` that refuses a malformed `card` object with a plain message for each rule in the design, and accepts a definition with none.
     - The `card` objects on the `tuya-door-lock` model in the design's table.
     - _Requirements: 4.1, 4.2, 4.7, 5.1, 5.5, 5.6, 5.7, 6.3_
-  - [ ] 1.3 Update `packages/postgres/MIGRATIONS.md` with one entry, and update `packages/postgres/src/migrations.test.ts` only where it asserts the list or the columns, listing each change.
-  - [ ]* 1.4 Write the property test
+  - [x] 1.3 Update `packages/postgres/MIGRATIONS.md` with one entry, and update `packages/postgres/src/migrations.test.ts` only where it asserts the list or the columns, listing each change.
+  - [x]* 1.4 Write the property test
     - **Property 1: A definition with no `card` is always accepted, and a `card` with a non-boolean `more` or a non-slug `group` is always refused**
     - **Validates: Requirements 4.1, 4.2**
-  - [ ] 1.5 Write database integration tests with `POSTGRES_TEST_DATABASE_URL` set:
+  - [x] 1.5 Write database integration tests with `POSTGRES_TEST_DATABASE_URL` set:
     - The registry check accepts none and refuses each malformed form, with its message.
     - The lock model carries the groups; the doorbell, duress and unlock request are `more`.
     - `app.set_capability_hidden`: the owner hides and shows a read capability; a physical action, a missing name, another device and another World are refused; a member who is not the owner is refused; a new board report does not clear it.
     - Running the Down section in a rolled-back transaction restores the lock's definitions.
     - The existing row-level security and tenant-isolation tests pass.
     - _Requirements: 4.1, 4.2, 4.7, 5.1, 5.5, 5.6, 5.7_
-  - [ ] 1.6 Run the checks. Run the migration on a freshly recreated throwaway database as well as on the existing one, and say which was done. Ask the owner to drop a database; never run a drop from a shell.
+  - [x] 1.6 Run the checks. Run the migration on a freshly recreated throwaway database as well as on the existing one, and say which was done. Ask the owner to drop a database; never run a drop from a shell.
   - Proved by: the property test in `packages/postgres/src/tidy-device-cards.property.test.ts`, the integration tests in `packages/postgres/src/tidy-device-cards.integration.test.ts`, and `packages/postgres/src/migrations.test.ts`.
 
 - [ ] 2. Checks: the signature, direct status, and reasons
