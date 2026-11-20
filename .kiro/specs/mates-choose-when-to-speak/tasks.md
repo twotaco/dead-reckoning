@@ -206,7 +206,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - `validateThought` maps the step to its number (Decision 11) and returns both. An unknown step becomes nothing and counts as one Validator_Rescue. `scaleUrge`, `SPEAK_THRESHOLD`, the addressed rule and `chooseSpeaker` are unchanged and work on the number.
     - A new migration with the next free number adds a nullable `urge_step` to `app.mate_thought`, checked against the four steps (null for older Thoughts), and adds `urgeStep` beside `urge` in `app.agent_read_turn_facts`. Its Down Migration restores both as they were. `recordThought` stores the step.
     - _Requirements: 2.10, 8.3_
-  - [ ] 11.2 Where it came from, as a field
+  - [x] 11.2 Where it came from, as a field
     - The `think` and `mate_turn` inputs give each memory as `{ id, text, from }` and each belief as `{ summary, disposition, from }`, where `from` is a list of `"seen"`, `"told"` and `"concluded"`. `told_by_mate` and `told_by_member` both become `"told"`. Beliefs get it in the `think` input too, which today has none (`apps/api/src/channel-work.ts`, the `forTurn` branch).
     - Stop using `withKinds` for these inputs. Consolidation and reflection keep their own Source kinds unchanged.
     - _Requirements: 4.6_

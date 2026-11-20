@@ -22,6 +22,7 @@ import {
   proposeBoundedMovement,
   recall,
   withKinds,
+  originsOf,
   type RecallSet,
   type RecallTurn,
   type CapabilityDeclaration,
@@ -37,6 +38,7 @@ import {
   URGE_STEP_VALUES,
   type CrewMember,
   type InnerLife,
+  type TurnInnerLife,
   type MateTurnInput,
   collectModelUsage,
   type ModelCallUsage,
@@ -961,7 +963,7 @@ function mateSide(scene: Scene, mate: ChannelMate, recalled: RecallSet, movement
   const profile = mate.profile;
   return {
     ...crewMember(mate),
-    ...innerLife(mate.continuity, scene.crew, recalled, true),
+    ...turnInnerLife(mate.continuity, scene.crew, recalled),
     traits: strings(profile.personalityTraits),
     recurringConcerns: strings(profile.recurringConcerns),
     establishedFacts: strings(profile.establishedFacts),
@@ -1023,8 +1025,7 @@ function thoughtInput(
     scenario: scene.scenario,
     situation: scene.situation,
     facts: scene.facts,
-    // Each memory carries the id a Thought may cite.
-    mate: { ...side, memories: recalled.memories.filter((memory) => memory.text !== "").map((memory) => ({ id: memory.id, account: withKinds(memory.text, memory.kinds) })) },
+    mate: side,
     crew: scene.crew.filter((member) => member.id !== mate.id).map((member) => crewMember(member, scene.actions)),
     recent: scene.told.filter((line) => line.kind !== "director"),
     perception: {
@@ -1161,15 +1162,14 @@ async function wrapUpLater(repositories: TenantRepositories, job: ClaimedWork, d
 }
 
 /**
- * What a Mate believes, wants, feels about the others, and remembers, from its stored continuity. Its memories are the
- * ones that fit the turn, each marked with where it came from; beliefs are marked too when they are for a turn.
+ * What a Mate believes, wants, feels about the others, and remembers, from its stored continuity, for its reflection. Its
+ * memories are the ones that fit the turn, each marked in its text with where it came from.
  */
 export function innerLife(
   stored: Readonly<Record<string, unknown>>,
   crew: readonly ChannelMate[],
   /** What was recalled for this turn. A caller that also records what the Mate was given passes the one result it used. */
   recalled: RecallSet = recall(stored, { now: new Date().toISOString(), tags: [], words: [], memberIds: [] }),
-  forTurn = false,
 ): InnerLife {
   const continuity = upgradeContinuity(stored);
   const records = (key: string) => (Array.isArray(continuity[key]) ? continuity[key] as unknown[] : [])
@@ -1177,7 +1177,7 @@ export function innerLife(
   const names = new Map(crew.map((mate) => [mate.id, mate.name]));
   return {
     beliefs: recalled.beliefs.map((belief) => ({
-      summary: forTurn ? withKinds(belief.summary, belief.kinds) : belief.summary,
+      summary: belief.summary,
       disposition: belief.disposition as InnerLife["beliefs"][number]["disposition"],
     })),
     goals: records("goals").flatMap((goal) => (typeof goal.summary === "string" && goal.status === "active" ? [goal.summary] : [])),
@@ -1187,6 +1187,20 @@ export function innerLife(
     }),
     memories: recalled.memories.flatMap((memory) => (memory.text === "" ? [] : [withKinds(memory.text, memory.kinds)])),
     ...(recalled.people.length === 0 ? {} : { people: recalled.people.map(({ name, learned }) => ({ name, learned })) }),
+  };
+}
+
+/** What a Mate's turn or Thought is given of its inner life: as `innerLife`, but each memory and belief carries where it came from as a field. */
+export function turnInnerLife(stored: Readonly<Record<string, unknown>>, crew: readonly ChannelMate[], recalled: RecallSet): TurnInnerLife {
+  const { goals, feelings, people } = innerLife(stored, crew, recalled);
+  return {
+    beliefs: recalled.beliefs.map((belief) => ({
+      summary: belief.summary, disposition: belief.disposition as TurnInnerLife["beliefs"][number]["disposition"], from: originsOf(belief.kinds),
+    })),
+    goals,
+    feelings,
+    memories: recalled.memories.filter((memory) => memory.text !== "").map((memory) => ({ id: memory.id, text: memory.text, from: originsOf(memory.kinds) })),
+    ...(people === undefined ? {} : { people }),
   };
 }
 
@@ -1313,8 +1327,8 @@ function turnInputsJson(
   for (const report of mate.body?.latest ?? []) {
     items.push({ kind: "observation", label: report.providerAlias, text: observationSummary(report) });
   }
-  for (const memory of recalled.memories) items.push({ kind: "memory", text: withKinds(memory.text, memory.kinds) });
-  for (const belief of recalled.beliefs) items.push({ kind: "belief", text: withKinds(belief.summary, belief.kinds) });
+  for (const memory of recalled.memories) items.push({ kind: "memory", text: memory.text, from: originsOf(memory.kinds) });
+  for (const belief of recalled.beliefs) items.push({ kind: "belief", text: belief.summary, from: originsOf(belief.kinds) });
   for (const person of recalled.people) items.push({ kind: "person", label: person.name, text: person.learned.join(" ") });
   for (const line of scene.told.filter((l) => l.kind !== "director")) {
     items.push({ kind: "message", label: line.speaker, text: line.text });

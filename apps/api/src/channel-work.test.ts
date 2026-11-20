@@ -294,10 +294,10 @@ describe("the Channel's work", () => {
       crew[1] = original;
     }
     const given = model.speak.mock.calls[0]![0].mate;
-    const recorded = (turnInputs[0]!.inputsJson as { kind: string; text: string }[]);
+    const recorded = (turnInputs[0]!.inputsJson as { kind: string; text: string; from?: string[] }[]);
     expect(given.memories).toHaveLength(12);
-    expect(recorded.filter((item) => item.kind === "memory").map((item) => item.text)).toEqual(given.memories);
-    expect(recorded.filter((item) => item.kind === "belief").map((item) => item.text)).toEqual(given.beliefs.map((belief) => belief.summary));
+    expect(recorded.filter((item) => item.kind === "memory").map(({ text, from }) => ({ text, from }))).toEqual(given.memories.map(({ text, from }) => ({ text, from })));
+    expect(recorded.filter((item) => item.kind === "belief").map(({ text, from }) => ({ text, from }))).toEqual(given.beliefs.map(({ summary, from }) => ({ text: summary, from })));
   });
 
   it("records a failed call's usage for its own Mate, and never carries it into the next job", async () => {
@@ -541,11 +541,11 @@ describe("the Channel's work", () => {
     const input = model.speak.mock.calls[0]![0];
     expect(input).toMatchObject({ scenario: "Dead Reckoning.", situation: "Moulder suspects the deck." });
     expect(input.mate).toMatchObject({
-      // Each belief and memory says where it came from (Requirement 2.6); these predate Sources, so they read as concluded.
-      beliefs: [{ summary: "[concluded] Large things use the east rail.", disposition: "supported" }],
+      // Each belief and memory says where it came from as a field (Requirement 4.6); these predate Sources, so they read as concluded.
+      beliefs: [{ summary: "Large things use the east rail.", disposition: "supported", from: ["concluded"] }],
       goals: ["Keep the log clean"],
       feelings: [{ about: "Moulder", summary: "Asks too much." }],
-      memories: ["[concluded] 02:14, east rail. Moulder made it a case."],
+      memories: [expect.objectContaining({ text: "02:14, east rail. Moulder made it a case.", from: ["concluded"] })],
     });
   });
 

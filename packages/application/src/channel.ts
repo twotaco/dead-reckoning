@@ -13,7 +13,7 @@ export { actionLabel } from "@dead-reckoning/domain";
 import {
   SOURCE_KINDS,
   type AccountLabel, type Consolidation, type ConsolidationBelief, type ConsolidationMemory,
-  type ExchangeRecords, type Importance, type PersonClaim, type SourceClaim,
+  type ExchangeRecords, type Importance, type Origin, type PersonClaim, type SourceClaim,
 } from "./memory.js";
 import { shortConsolidation, shortEstablish, shortReflection } from "./short-ids.js";
 
@@ -157,6 +157,12 @@ export type InnerLife = Readonly<{
   people?: readonly Readonly<{ name: string; learned: readonly string[] }>[];
 }>;
 
+/** What a Mate's turn or Thought is given of its inner life: each memory and belief says where it came from. */
+export type TurnInnerLife = Omit<InnerLife, "beliefs" | "memories"> & Readonly<{
+  beliefs: readonly Readonly<{ summary: string; disposition: BeliefDisposition; from: readonly Origin[] }>[];
+  memories: readonly Readonly<{ id: string; text: string; from: readonly Origin[] }>[];
+}>;
+
 export type BeliefDisposition = "suspected" | "supported" | "disputed" | "rejected" | "unresolved";
 export const BELIEF_DISPOSITIONS: readonly BeliefDisposition[] = ["suspected", "supported", "disputed", "rejected", "unresolved"];
 
@@ -169,7 +175,7 @@ export type MateTurnInput = Readonly<{
   situation: string;
   /** What the cast has established about the World from evidence, shared by everyone, one sentence each. */
   facts: readonly string[];
-  mate: CrewMember & InnerLife & Readonly<{
+  mate: CrewMember & TurnInnerLife & Readonly<{
     traits: readonly string[];
     recurringConcerns: readonly string[];
     establishedFacts: readonly string[];
@@ -242,8 +248,8 @@ export type ThoughtInput = Readonly<{
   scenario: string;
   situation: string;
   facts: readonly string[];
-  /** The Mate as a turn gives it, except that each memory carries the id a Thought may cite. */
-  mate: Omit<MateTurnInput["mate"], "memories"> & Readonly<{ memories: readonly Readonly<{ id: string; account: string }>[] }>;
+  /** The Mate as a turn gives it: each memory carries the id a Thought may cite. */
+  mate: MateTurnInput["mate"];
   crew: readonly CrewMember[];
   /** The latest lines, after the situation. */
   recent: readonly ChannelLine[];

@@ -453,7 +453,17 @@ const KIND_WORDS: Record<Source["kind"], string> = {
   sensed: "seen", told_by_mate: "told by another character", told_by_member: "told by a member", concluded: "concluded",
 };
 
-/** The Source kinds of a memory or belief as the Mate reads them, for example `[seen, concluded] …`. */
+/** Where a memory or belief came from, as a Mate's turn and Thought inputs name it (the `from` field). */
+export type Origin = "seen" | "told" | "concluded";
+
+const ORIGINS: Record<Source["kind"], Origin> = { sensed: "seen", told_by_mate: "told", told_by_member: "told", concluded: "concluded" };
+
+/** The `from` field of a memory or belief: each place it came from once. Both kinds of told are `told`; who told it is not said. */
+export function originsOf(kinds: readonly Source["kind"][]): Origin[] {
+  return [...new Set(kinds.map((kind) => ORIGINS[kind]))];
+}
+
+/** The Source kinds of a memory or belief as the Mate reads them, for example `[seen, concluded] …`. Reflection and Consolidation still read them this way. */
 export function withKinds(text: string, kinds: readonly Source["kind"][]): string {
   return kinds.length === 0 ? text : `[${kinds.map((kind) => KIND_WORDS[kind]).join(", ")}] ${text}`;
 }
