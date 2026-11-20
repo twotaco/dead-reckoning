@@ -15,6 +15,7 @@ import { WorldThemeError, type WorldTheme } from "@dead-reckoning/application";
 import { LocalMissionControlService } from "./mission-control.js";
 import type { SkinImageAddress, SkinImageStore } from "./skin-images.js";
 import {
+  PgWorldDirectory,
   UserWorldsError,
   UserWorldsService,
   type MemberWorld,
@@ -441,6 +442,41 @@ describe("signed-in makers", () => {
       capabilities: [{ name: "camera.still-frame", kind: "read", summary: "Capture a still." }],
     }));
     await api.close();
+  });
+
+  it("passes a proposal's type and each capability's verbs to the directory, and gives no type as other", async () => {
+    const { api, directory } = setupHarness();
+    const capabilities = [{ name: "x.reading.level", kind: "read", summary: "A level.", verbs: ["measures"] }];
+    const typed = await api.inject({
+      method: "POST", url: "/api/registry/proposals", headers: auth,
+      payload: { manufacturer: "Acme", model: "Gauge", type: "sensor", capabilities },
+    });
+    expect(typed.statusCode).toBe(201);
+    expect(directory.proposeModel).toHaveBeenLastCalledWith("auth-user-1", expect.objectContaining({ type: "sensor", capabilities }));
+    await api.inject({ method: "POST", url: "/api/registry/proposals", headers: auth, payload: { manufacturer: "Acme", model: "Plain", capabilities: [] } });
+    expect(directory.proposeModel).toHaveBeenLastCalledWith("auth-user-1", expect.objectContaining({ type: "other" }));
+    await api.close();
+  });
+
+  it("calls the ten-argument registry function with the type, and shows a refused type as a plain message", async () => {
+    const calls: unknown[][] = [];
+    const database = {
+      query: async (sql: string, values: readonly unknown[]) => {
+        calls.push([sql, ...values]);
+        if (values[9] === "toaster") throw Object.assign(new Error("the type must be one of: sensor, camera"), { code: "23514" });
+        return { rows: [{ id: "model-9" }] } as never;
+      },
+    };
+    const proposal = {
+      manufacturer: "Acme", model: "Gauge", category: "", type: "sensor", connectionType: null, connectionDetail: "",
+      capabilities: [{ name: "x.reading.level", kind: "read" as const, summary: "A level.", verbs: ["measures"] }], notes: "", connections: [],
+    };
+    expect(await new PgWorldDirectory(database).proposeModel("auth-user-1", proposal)).toEqual({ id: "model-9" });
+    expect(calls[0]![0]).toMatch(/propose_device_model\(\$1, \$2, \$3, \$4, \$5, \$6, \$7::jsonb, \$8, \$9::jsonb, \$10\)/u);
+    expect(calls[0]!.slice(1)).toEqual(["auth-user-1", "Acme", "Gauge", "", null, "", JSON.stringify(proposal.capabilities), "", "[]", "sensor"]);
+    const refused = new PgWorldDirectory(database).proposeModel("auth-user-1", { ...proposal, type: "toaster" });
+    await expect(refused).rejects.toThrow("The type must be one of: sensor, camera");
+    await expect(refused).rejects.toBeInstanceOf(UserWorldsError);
   });
 
   it("passes a Tuya Control's command, its sensitive mark and an Event's mark to the registry check", async () => {

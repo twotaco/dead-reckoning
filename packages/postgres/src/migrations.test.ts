@@ -280,6 +280,8 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       "proposed_by_user_id",
       // Ways to connect and how a board recognizes the model (migration 16).
       "connections",
+      // The short type the registry filters by (migration 65).
+      "device_type",
     ]);
 
     const model = await pool.query<{
@@ -299,10 +301,12 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
         {
           name: "local.telemetry.robot-state", kind: "read", summary: "Battery, mission phase, errors, and bin.",
           trigger: { kind: "event", summary: "Started, stuck, an error, bin full, or back on the dock." },
+          verbs: [],
         },
-        { name: "local.telemetry.robot-path", kind: "read", summary: "The path of a run, as positions from the dock." },
+        { name: "local.telemetry.robot-path", kind: "read", summary: "The path of a run, as positions from the dock.", verbs: ["moves"] },
         {
           name: "local.action.bounded-start-stop", kind: "physical_action", summary: "Start, then stop after a short bounded time.",
+          verbs: ["moves"],
           action: {
             label: "a {seconds}-second run, then back to the dock",
             does: "Starts cleaning, stops after the number of seconds, then goes back to the dock.",
@@ -314,10 +318,12 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
         },
         {
           name: "local.action.find", kind: "physical_action", summary: "Play a sound so it can be found (only off the dock).",
+          verbs: ["sounds"],
           action: { label: "playing its sound", does: "Plays its sound so it can be found (only off the dock).", do: "find", settings: {}, returns: "nothing" },
         },
         {
           name: "local.action.dock", kind: "physical_action", summary: "Stop and go back to the dock.",
+          verbs: ["moves"],
           action: { label: "going back to the dock", does: "Stops and goes back to the dock.", do: "dock", settings: {}, returns: "nothing" },
         },
       ],

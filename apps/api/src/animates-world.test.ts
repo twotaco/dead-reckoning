@@ -101,6 +101,23 @@ describe("projectWorld", () => {
     expect(world.registry.map((model) => [model.origin, model.provenCapabilities])).toEqual([["curated", 1], ["proposed", 0]]);
   });
 
+  it("carries each model's type and each capability's verbs into the registry view", () => {
+    const typed: WorkspaceSnapshot = {
+      ...snapshot,
+      registry: [{
+        ...snapshot.registry[0]!, type: "camera",
+        capabilities: [
+          { name: "rtsp.frame-observation", kind: "read", summary: "Capture a still frame.", verbs: ["sees"] },
+          { name: "tuya.reading.battery", kind: "read", summary: "Battery.", verbs: [] },
+          { name: "onvif.ptz-control", kind: "physical_action", summary: "Pan and tilt." },
+        ],
+      }],
+    };
+    const [camera] = projectWorld(typed, publicImagePath).registry;
+    expect(camera?.type).toBe("camera");
+    expect(camera?.capabilities.map((capability) => capability.verbs)).toEqual([["sees"], [], undefined]);
+  });
+
   it("uses stored capability status, and marks inactive devices not connected", () => {
     const [camera, sensor] = projectWorld(snapshot, publicImagePath).smallWorld.devices;
     expect(camera?.capabilities.find((c) => c.name === "rtsp.frame-observation")).toMatchObject({

@@ -56,7 +56,7 @@ export const SETUP_TOOLS = Object.freeze([
   Object.freeze({
     name: INSPECT_REGISTRY_TOOL_NAME,
     description:
-      "Search the shared device registry by manufacturer, model or category (ignoring case). Returns up to limit models, each with its slug, how it connects, whether it is curated or proposed by a maker, whether a real device of that model has passed a capability test, and its capabilities; more is true when other models matched. Use it before proposing a device, so you use a model that exists. "
+      "Search the shared device registry by manufacturer, model or category (ignoring case). Returns up to limit models, each with its slug, how it connects, whether it is curated or proposed by a maker, whether a real device of that model has passed a capability test, and its capabilities; more is true when other models matched. Each model has a type (sensor, camera, lock, alarm, robot, switch, light, board or other) and each capability carries verbs (sees, hears, moves, measures, unlocks, alerts, switches, sounds) saying what it does, none for a battery or status reading; search matches the manufacturer, model and category only, so choose by reading those. Use it before proposing a device, so you use a model that exists. "
       + UNTRUSTED_REGISTRY,
     inputSchema: Object.freeze({
       type: "object" as const,

@@ -13,6 +13,8 @@ export type RegistryDeviceModel = Readonly<{
   manufacturer: string;
   model: string;
   category: string | null;
+  /** The short type the registry filters by: sensor, camera, lock, alarm, robot, switch, light, board or other. */
+  type: string;
   connectionType: "direct" | "vendor_cloud" | "local_bridge" | null;
   connectionDetail: string | null;
   /** Ways to connect, and how a board recognizes the model. */
@@ -25,6 +27,8 @@ export type RegistryDeviceModel = Readonly<{
     action?: ActionEntry;
     /** A read capability's place on the device card: its group, the words for this sense, and whether it is under More. */
     card?: Readonly<{ group?: string; groupLabel?: string; method?: string; more?: boolean }>;
+    /** What the capability does, in up to three plain verbs; empty for a battery or status reading. */
+    verbs?: readonly string[];
   }>[];
   notes: string | null;
   /** Curated by Animates, or proposed by a maker. */
@@ -226,7 +230,7 @@ export class PgWorldRepository implements WorldRepository {
       `, scope);
     const registry = await this.client.query<Row>(`
         SELECT m.id, m.slug, m.manufacturer, m.model, m.category, m.connection_type, m.connection_detail,
-               m.connections, m.capability_definitions, m.public_notes, m.origin, coalesce(proof.proven_capabilities, 0) AS proven
+               m.connections, m.capability_definitions, m.public_notes, m.origin, m.device_type, coalesce(proof.proven_capabilities, 0) AS proven
         FROM catalog.device_model AS m
         LEFT JOIN catalog.device_model_proof() AS proof ON proof.device_model_id = m.id
         ORDER BY m.origin, m.manufacturer, m.model
@@ -361,6 +365,7 @@ export class PgWorldRepository implements WorldRepository {
         manufacturer: String(row.manufacturer),
         model: String(row.model),
         category: nullableText(row.category),
+        type: String(row.device_type ?? "other"),
         connectionType: nullableText(row.connection_type) as RegistryDeviceModel["connectionType"],
         connectionDetail: nullableText(row.connection_detail),
         connections: Array.isArray(row.connections)

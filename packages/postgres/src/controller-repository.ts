@@ -70,9 +70,9 @@ export class PgControllerRepository implements ControllerRepository {
     this.#assertController();
     const result = await this.client.query<Row>(`
       SELECT m.slug, c.value AS connection
-      FROM catalog.device_model AS m, jsonb_array_elements(m.connections) AS c
+      FROM catalog.device_model AS m, jsonb_array_elements(m.connections) WITH ORDINALITY AS c(value, position)
       WHERE m.slug IS NOT NULL AND c.value ? 'match'
-      ORDER BY m.slug
+      ORDER BY m.slug, c.position
     `);
     return result.rows.map((row) => {
       const connection = row.connection as { via?: unknown; protocol?: unknown; match?: unknown };

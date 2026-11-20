@@ -6,6 +6,7 @@ import { Home } from "./Home.js";
 import { useKiroween } from "./kiroween.js";
 import { Avatar } from "./ui/Avatar.js";
 import { BrandMark } from "./ui/BrandMark.js";
+import { findModels, isFiltered, modelType, modelTypes, modelVerbs, NO_FINDER, toggleVerb, typeLabelOf, verbLabelOf, verbsPresent, type Finder } from "./registry-find.js";
 import { MyWorlds, ProposeModel, SignIn, WorldPage } from "./MakerPages.js";
 import { signOut, useSession, type SessionState } from "./session.js";
 import { skinStyle, useBackdrop, useSkinFonts, useStill, type WorldTheme } from "./skin.js";
@@ -18,11 +19,14 @@ export type DeviceModel = Readonly<{
   manufacturer: string;
   model: string;
   category: string;
+  /** The short type the registry filters by; a response from an older server has none, which reads as Other. */
+  type?: string;
   connection: ConnectionType | null;
   connectionDetail: string;
   /** Ways to connect, such as Wi-Fi through the gateway or a serial cable from a board. */
   connections?: readonly Readonly<{ via: string; summary: string; reachedBy?: readonly string[]; protocol?: string }>[];
-  capabilities: readonly Readonly<{ name: string; kind: "sense" | "action"; summary: string }>[];
+  /** What each capability does is `verbs`; a response from an older server has none. */
+  capabilities: readonly Readonly<{ name: string; kind: "sense" | "action"; summary: string; verbs?: readonly string[] }>[];
   notes: string;
   origin: "curated" | "proposed";
   provenCapabilities: number;
@@ -732,6 +736,19 @@ function Registry({ world, session, navigate, onChanged }: Readonly<{
   navigate: Navigate;
   onChanged: () => void;
 }>) {
+  const [finder, setFinder] = useState<Finder>(NO_FINDER);
+  const [startName, setStartName] = useState<string>();
+  const models = world.registry.filter((model) => model.id !== BUILT_MODEL);
+  const found = findModels(models, finder);
+  const typed = finder.query.trim();
+  const types = modelTypes(models);
+  const verbs = verbsPresent(models);
+
+  function addModel() {
+    setStartName(typed);
+    document.getElementById("propose-title")?.scrollIntoView({ block: "start" });
+  }
+
   return (
     <>
       <header className="page-head">
@@ -741,38 +758,107 @@ function Registry({ world, session, navigate, onChanged }: Readonly<{
           credentials stay in your own Worlds and never appear here.
         </p>
       </header>
-      <div className="pp-model-grid">
-        {world.registry.filter((model) => model.id !== BUILT_MODEL).map((model) => (
-          <article className="device-card pp-model" key={model.id}>
-            <div className="device-head">
-              <div>
-                <p className="card-kicker">{model.origin === "proposed" ? "Proposed by a maker" : "Curated"}{model.category ? `, ${model.category.toLowerCase()}` : ""}</p>
-                <h3>{model.manufacturer} {model.model}</h3>
-              </div>
-              <span className="connection">{connectionLabel(model.connection)}</span>
-            </div>
-            <p>{model.connectionDetail}</p>
-            {(model.connections ?? []).length > 1 && (
-              <ul className="connection-ways" aria-label={`Ways to connect a ${model.model}`}>
-                {(model.connections ?? []).map((way) => <li key={way.via}>{way.summary}</li>)}
-              </ul>
-            )}
-            <ul className="capability-list">
-              {model.capabilities.map((capability) => (
-                <li key={capability.name}>
-                  <span className="cap-kind">{capability.kind === "sense" ? "Sense" : "Action"}</span>
-                  <span>{capability.summary}</span>
-                  <small><code>{capability.name}</code></small>
-                </li>
+      {models.length > 0 && (
+        <section className="pp-find" aria-label="Find a device model">
+          <input type="search" aria-label="Search device models" placeholder="A maker, a model, or what it does" value={finder.query}
+            onChange={(event) => setFinder({ ...finder, query: event.target.value })} />
+          {verbs.length > 0 && (
+            <div className="pp-find-verbs" role="group" aria-label="What it can do">
+              <span className="pp-find-label">Can</span>
+              {verbs.map((verb) => (
+                <button type="button" key={verb} className="pp-chip" aria-pressed={finder.verb === verb}
+                  onClick={() => setFinder(toggleVerb(finder, verb))}>{verbLabelOf(verb)}</button>
               ))}
-            </ul>
-            {model.notes && <p>{model.notes}</p>}
-            <p className={`proof ${model.provenCapabilities > 0 ? "proof-yes" : "proof-no"}`}>{proofLabel(model)}</p>
-          </article>
-        ))}
-      </div>
-      <ProposeModel session={session} navigate={navigate} onProposed={onChanged} protocols={world.protocols ?? []} />
+            </div>
+          )}
+          <div className="pp-find-row">
+            <label>
+              <span className="pp-find-label">Type</span>
+              <select value={finder.type ?? ""} onChange={(event) => setFinder({ ...finder, type: event.target.value || null })}>
+                <option value="">Any type</option>
+                {types.map((type) => <option key={type} value={type}>{typeLabelOf(type)}</option>)}
+              </select>
+            </label>
+            <label>
+              <span className="pp-find-label">Connects</span>
+              <select value={finder.connection ?? ""}
+                onChange={(event) => setFinder({ ...finder, connection: (event.target.value || null) as ConnectionType | null })}>
+                <option value="">Any way</option>
+                {(Object.keys(CONNECTION_LABELS) as ConnectionType[]).map((kind) => <option key={kind} value={kind}>{CONNECTION_LABELS[kind]}</option>)}
+              </select>
+            </label>
+            <label className="choice">
+              <input type="checkbox" checked={finder.proven} onChange={() => setFinder({ ...finder, proven: !finder.proven })} />
+              <span>Proven on a real device</span>
+            </label>
+          </div>
+          <p className="pp-count" role="status">
+            {found.length} of {models.length} device models
+            {isFiltered(finder) && <> <button type="button" className="link-button" onClick={() => setFinder(NO_FINDER)}>Clear</button></>}
+          </p>
+        </section>
+      )}
+      {models.length > 0 && found.length === 0 && (
+        <NoModelsFound typed={typed} onAdd={addModel} />
+      )}
+      {found.length > 0 && (
+        <div className="pp-model-grid">
+          {found.map((model) => <ModelCard key={model.id} model={model} />)}
+        </div>
+      )}
+      <ProposeModel session={session} navigate={navigate} onProposed={onChanged} protocols={world.protocols ?? []} startName={startName} />
     </>
+  );
+}
+
+/** What the registry says when the search and filters match nothing, with the way to add the device. */
+export function NoModelsFound({ typed, onAdd }: Readonly<{ typed: string; onAdd: () => void }>) {
+  return (
+    <div className="surface pp-empty">
+      <p>{typed === "" ? "No device models match these filters." : `No device models match “${typed}”.`}</p>
+      <button type="button" onClick={onAdd}>Add a device model</button>
+    </div>
+  );
+}
+
+/** One device model: short by default, open to show everything. A native <details>, so the keyboard and screen readers work. */
+export function ModelCard({ model }: Readonly<{ model: DeviceModel }>) {
+  const type = typeLabelOf(modelType(model));
+  const verbs = modelVerbs(model);
+  return (
+    <article className="device-card pp-model">
+      <details>
+        <summary>
+          <span className="pp-model-top">
+            <span className="card-kicker">{type}{model.origin === "proposed" && <span className="pp-by-maker">Proposed by a maker</span>}</span>
+            <span className="connection">{connectionLabel(model.connection)}</span>
+          </span>
+          <h3>{model.manufacturer} {model.model}</h3>
+          {model.category !== "" && model.category.toLowerCase() !== type.toLowerCase() && <span className="pp-category">{model.category}</span>}
+          {verbs.length > 0 && <ul className="pp-verbs" aria-label="What it can do">{verbs.map((verb) => <li key={verb}>{verbLabelOf(verb)}</li>)}</ul>}
+          {model.provenCapabilities > 0 && <span className="pp-proven">Proven on a real device</span>}
+        </summary>
+        <div className="pp-model-body">
+          <p>{model.connectionDetail}</p>
+          {(model.connections ?? []).length > 1 && (
+            <ul className="connection-ways" aria-label={`Ways to connect a ${model.model}`}>
+              {(model.connections ?? []).map((way) => <li key={way.via}>{way.summary}</li>)}
+            </ul>
+          )}
+          <ul className="capability-list">
+            {model.capabilities.map((capability) => (
+              <li key={capability.name}>
+                <span className="cap-kind">{capability.kind === "sense" ? "Sense" : "Action"}</span>
+                <span>{capability.summary}</span>
+                <small><code>{capability.name}</code></small>
+              </li>
+            ))}
+          </ul>
+          {model.notes && <p>{model.notes}</p>}
+          <p className={`proof ${model.provenCapabilities > 0 ? "proof-yes" : "proof-no"}`}>{proofLabel(model)}</p>
+        </div>
+      </details>
+    </article>
   );
 }
 
