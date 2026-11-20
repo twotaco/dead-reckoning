@@ -648,3 +648,187 @@ describePostgres("World isolation: reads and writes across Worlds", () => {
     expect(left.rows).toEqual([]);
   });
 });
+
+// ── References stay inside their World (migration 064) ──────────────────────
+
+describePostgres("World isolation: references stay inside their World", () => {
+  const pool = new Pool({ connectionString: databaseUrl, max: 2 });
+  const id = fixtureId;
+  const org = (world: WorldKey) => id("organization", organizationOf(world));
+  const env = (world: WorldKey) => id("environment", world);
+
+  beforeAll(async () => {
+    await createFixture(pool);
+  });
+
+  afterAll(async () => {
+    await removeFixture(pool);
+    await pool.end();
+  });
+
+  /** Each reference the planning probes found, written by the principal that wrote it then. */
+  const crossWorldReferences: ReadonlyArray<{
+    name: string;
+    kind: PrincipalKind;
+    operation: string;
+    table: string;
+    newId: string | null;
+    sql: string;
+    values: readonly unknown[];
+  }> = [
+    {
+      name: "agent_credential naming Organization B's connection",
+      kind: "administrator",
+      operation: "agent_connection_manage",
+      table: "agent_credential",
+      newId: id("cross-credential", "A1"),
+      // A later, already invalidated generation, so no unique key refuses it before the reference does.
+      sql: `INSERT INTO app.agent_credential (id, connection_id, organization_id, generation, lookup_id, keyed_digest,
+              expires_at, invalidated_at)
+            VALUES ($1, $2, $3, 2, 'world-isolation-cross', '\\x00', now() + interval '1 day', now())`,
+      values: [id("cross-credential", "A1"), id("agent_connection", "B1"), org("A1")],
+    },
+    {
+      name: "agent_connection_permission naming Organization B's connection",
+      kind: "administrator",
+      operation: "agent_connection_manage",
+      table: "agent_connection_permission",
+      newId: null,
+      sql: `INSERT INTO app.agent_connection_permission (organization_id, connection_id, permission)
+            VALUES ($1, $2, 'see_pictures')`,
+      values: [org("A1"), id("agent_connection", "B1")],
+    },
+    {
+      name: "agent_security_event naming Organization B's connection and World",
+      kind: "administrator",
+      operation: "agent_connection_manage",
+      table: "agent_security_event",
+      newId: id("cross-event", "A1"),
+      sql: `INSERT INTO app.agent_security_event (id, connection_id, organization_id, environment_id, sequence, event_kind,
+              actor_kind, outcome_category, idempotency_key)
+            VALUES ($1, $2, $3, $4, 99, 'connection_revoked', 'interactive_user', 'revoked', 'world-isolation-cross')`,
+      values: [id("cross-event", "A1"), id("agent_connection", "B1"), org("A1"), env("B1")],
+    },
+    ...(["continues_action_id", "result_observation_id", "look_again_observation_id", "mate_id"] as const).map((column) => {
+      const target =
+        column === "continues_action_id"
+          ? id("action", "B1")
+          : column === "mate_id"
+            ? id("mate", "A2")
+            : id("observation", "B1");
+      return {
+        name: `action_record.${column} naming World ${column === "mate_id" ? "A2" : "B1"}'s row`,
+        kind: "background_agent" as const,
+        operation: "investigation_advance",
+        table: "action_record",
+        newId: id(`cross-action-${column}`, "A1"),
+        sql: `INSERT INTO app.action_record (id, organization_id, environment_id, provider_id, capability_id, purpose, parameters,
+                stopping_condition, intended_result, requested_by, finished_at, ${column})
+              VALUES ($1, $2, $3, $4, $5, 'Cross-World probe', '{}', '{}', '{}', 'mate', now(), $6)`,
+        values: [id(`cross-action-${column}`, "A1"), org("A1"), env("A1"), id("board_device", "A1"), id("board_capability", "A1"), target],
+      };
+    }),
+    {
+      name: "permission.mate_id naming World A2's Mate",
+      kind: "administrator",
+      operation: "tenant_admin",
+      table: "permission",
+      newId: id("cross-permission", "A1"),
+      sql: `INSERT INTO app.permission (id, organization_id, environment_id, mate_id, provider_id, capability_id, operation)
+            VALUES ($1, $2, $3, $4, $5, $6, 'read')`,
+      values: [id("cross-permission", "A1"), org("A1"), env("A1"), id("mate", "A2"), id("board_device", "A1"), id("board_capability", "A1")],
+    },
+  ];
+
+  it.each(crossWorldReferences)("refuses $name, with nothing written", async (probe) => {
+    const outcome = await asRuntime(pool, contextFor(probe.kind, "A1", probe.operation), (client) =>
+      attempt(client, probe.sql, probe.values),
+    );
+    expect(outcome).toMatchObject({ ok: false, code: "23503" });
+    if (probe.newId !== null) {
+      const written = await pool.query(`SELECT 1 FROM app.${probe.table} WHERE id = $1`, [probe.newId]);
+      expect(written.rowCount).toBe(0);
+    } else {
+      const written = await pool.query(
+        "SELECT 1 FROM app.agent_connection_permission WHERE organization_id = $1 AND connection_id = $2",
+        [org("A1"), id("agent_connection", "B1")],
+      );
+      expect(written.rowCount).toBe(0);
+    }
+  });
+
+  /** Runs `callback` as the database owner in a transaction that is always rolled back. */
+  async function asOwner<T>(callback: (client: PoolClient) => Promise<T>): Promise<T> {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      return await callback(client);
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+      client.release();
+    }
+  }
+
+  const insertAction = `INSERT INTO app.action_record (id, organization_id, environment_id, provider_id, capability_id, purpose,
+      parameters, stopping_condition, intended_result, requested_by, finished_at, movement_loop_id)
+    VALUES ($1, $2, $3, $4, $5, 'Loop probe', '{}', '{}', '{}', 'mate', now(), $6)`;
+  const actionValues = (loop: string) => [
+    id("loop-probe-action", "A1"), org("A1"), env("A1"), id("board_device", "A1"), id("board_capability", "A1"), loop,
+  ];
+
+  it("refuses an action in another World's movement loop, and allows one in its own", async () => {
+    await asRuntime(pool, contextFor("background_agent", "A1", "investigation_advance"), async (client) => {
+      expect(await attempt(client, insertAction, actionValues(id("movement_loop", "A2")))).toMatchObject({ ok: false, code: "23503" });
+      expect(await attempt(client, insertAction, actionValues(id("movement_loop", "A1")))).toEqual({ ok: true, rowCount: 1 });
+      expect(
+        await attempt(client, "UPDATE app.action_record SET movement_loop_id = $1 WHERE id = $2", [
+          id("movement_loop", "B1"),
+          id("action", "A1"),
+        ]),
+      ).toMatchObject({ ok: false, code: "23503" });
+    });
+    // The check holds for definer functions too, which write as the owner.
+    await asOwner(async (client) => {
+      expect(await attempt(client, insertAction, actionValues(id("movement_loop", "B1")))).toMatchObject({ ok: false, code: "23503" });
+    });
+  });
+
+  const insertLoop = `INSERT INTO app.movement_loop (id, organization_id, environment_id, provider_id, mate_id, budget, approval,
+      investigation_id, ended_at, end_reason)
+    VALUES ($1, $2, $3, $4, $5, 5, 'live_world', $6, now(), 'stopped')`;
+  const loopValues = (investigation: string) => [
+    id("loop-probe", "A1"), org("A1"), env("A1"), id("board_device", "A1"), id("mate", "A1"), investigation,
+  ];
+
+  it("refuses a movement loop following another World's Investigation, and allows its own", async () => {
+    await asOwner(async (client) => {
+      expect(await attempt(client, insertLoop, loopValues(id("investigation", "A2")))).toMatchObject({ ok: false, code: "23503" });
+      expect(await attempt(client, insertLoop, loopValues(id("investigation", "B1")))).toMatchObject({ ok: false, code: "23503" });
+      expect(await attempt(client, insertLoop, loopValues(id("investigation", "A1")))).toEqual({ ok: true, rowCount: 1 });
+    });
+  });
+
+  it("still sets the reference to null when a movement loop or Investigation is deleted", async () => {
+    await asOwner(async (client) => {
+      await client.query("DELETE FROM app.movement_loop WHERE id = $1", [id("movement_loop", "A1")]);
+      const action = await client.query("SELECT movement_loop_id FROM app.action_record WHERE id = $1", [id("action", "A1")]);
+      expect(action.rows).toEqual([{ movement_loop_id: null }]);
+
+      await client.query(
+        `INSERT INTO app.observation (id, organization_id, environment_id, provider_id, provider_kind, source_identity,
+           source_time_status, observation_type, fact, idempotency_key)
+         VALUES ($1, $2, $3, $4, 'installed_device', 'world-isolation', 'unavailable', 'world-isolation', '{}', 'loop-probe')`,
+        [id("loop-probe-observation", "A1"), org("A1"), env("A1"), id("board_device", "A1")],
+      );
+      await client.query(
+        `INSERT INTO app.investigation (id, organization_id, environment_id, question, initiating_observation_id, case_history)
+         VALUES ($1, $2, $3, 'Probe', $4, '{}')`,
+        [id("loop-probe-investigation", "A1"), org("A1"), env("A1"), id("loop-probe-observation", "A1")],
+      );
+      await client.query(insertLoop, loopValues(id("loop-probe-investigation", "A1")));
+      await client.query("DELETE FROM app.investigation WHERE id = $1", [id("loop-probe-investigation", "A1")]);
+      const loop = await client.query("SELECT investigation_id FROM app.movement_loop WHERE id = $1", [id("loop-probe", "A1")]);
+      expect(loop.rows).toEqual([{ investigation_id: null }]);
+    });
+  });
+});
