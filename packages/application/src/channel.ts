@@ -6,7 +6,9 @@ import {
   type ContentBlock,
   type ConverseCommandInput,
 } from "@aws-sdk/client-bedrock-runtime";
-import { BOUNDED_MOVEMENT_CAPABILITY } from "@dead-reckoning/domain";
+import { BOUNDED_MOVEMENT_CAPABILITY, type ActionReturns, type ActionSettingEntry } from "@dead-reckoning/domain";
+
+export { actionLabel } from "@dead-reckoning/domain";
 
 import {
   SOURCE_KINDS,
@@ -128,6 +130,13 @@ export type Ability = Readonly<{
   facing?: ImageSenseFacing;
   /** A sense that takes pictures (an Image_Sense). */
   takesPictures?: boolean;
+  /** For an action with a registry entry: its name (the Action_Label, with its settings' defaults filled in). */
+  label?: string;
+  /** For an action with a registry entry: the settings a proposal may carry. */
+  settings?: Readonly<Record<string, ActionSettingEntry>>;
+  /** For an action with a registry entry: what it gives back, and roughly how many seconds that takes. */
+  returns?: ActionReturns;
+  within?: number;
 }>;
 
 export type CrewMember = Readonly<{
@@ -305,7 +314,10 @@ export type MateTurn = Readonly<{
   /** One of its own body's actions it asks to do; it runs once a person approves, or on its own in a live World. */
   propose: Readonly<{
     action: string;
-    seconds: number;
+    /** For any action but bounded movement: the values for its registry settings. The database checks them. */
+    settings?: Readonly<Record<string, string | number>>;
+    /** Only for bounded movement: how long, in seconds (10 to 120). */
+    seconds?: number;
     /** Only for bounded movement: the untrusted ordered sequence, validated again before anything is stored. */
     sequence?: unknown;
     /** Only for bounded movement: ids of Observations or Channel_Messages the Mate was given this turn. */
@@ -487,16 +499,19 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput, rescued: Re
   const proposal = isRecord(value.propose) ? value.propose : {};
   const asked = typeof proposal.action === "string" && proposal.action !== "" ? proposal.action : null;
   const ownActions = new Set(input.mate.actions.map((action) => action.id).filter((id): id is string => typeof id === "string"));
-  const seconds = typeof proposal.seconds === "number" && Number.isFinite(proposal.seconds) ? proposal.seconds : 30;
   const allowed = say !== null && asked !== null && ownActions.has(asked);
   if (asked !== null && !ownActions.has(asked)) rescued(`proposed ${asked}, which is not one of its own actions`);
   else if (asked !== null && say === null) rescued("proposed an action without saying anything");
-  if (allowed && Math.round(Math.min(120, Math.max(10, seconds))) !== Math.round(seconds)) rescued(`proposal seconds ${seconds} clamped to 10–120`);
   const moving = allowed && asked === BOUNDED_MOVEMENT_CAPABILITY;
   const movement = moving ? movementProposal(proposal, input, rescued) : null;
+  // Bounded movement keeps its own duration; every other action carries settings, which the database checks.
+  const seconds = typeof proposal.seconds === "number" && Number.isFinite(proposal.seconds) ? proposal.seconds : 30;
+  if (moving && Math.round(Math.min(120, Math.max(10, seconds))) !== Math.round(seconds)) rescued(`proposal seconds ${seconds} clamped to 10–120`);
   const propose = !allowed || (moving && movement === null)
     ? null
-    : { action: asked, seconds: Math.round(Math.min(120, Math.max(10, seconds))), ...movement };
+    : moving
+      ? { action: asked, seconds: Math.round(Math.min(120, Math.max(10, seconds))), ...movement }
+      : { action: asked, settings: proposedSettings(proposal.settings, input.mate.actions.find((action) => action.id === asked)?.settings, rescued) };
   if (value.showImage === true && say !== null && input.sensed?.image === undefined) rescued("showed a picture it had not sensed");
   const showImage = say !== null && value.showImage === true && input.sensed?.image !== undefined;
   return {
@@ -506,6 +521,31 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput, rescued: Re
     picture: showImage && typeof value.picture === "string" && value.picture.trim() ? value.picture.trim().slice(0, 400) : null,
     propose,
   };
+}
+
+/** The most settings a proposal may carry. */
+const MAX_PROPOSED_SETTINGS = 8;
+
+/**
+ * The settings a Mate gave, as { name, value } pairs (a fixed shape for the model's output schema) or as an object.
+ * The first value for a name stays. A value for a setting of type number that is a number written as text becomes
+ * that number; nothing else is checked here, because the database is the one place that checks a setting.
+ */
+function proposedSettings(raw: unknown, declared: Readonly<Record<string, ActionSettingEntry>> | undefined, rescued: RescueNote): Record<string, string | number> {
+  const pairs: [unknown, unknown][] = Array.isArray(raw)
+    ? raw.filter(isRecord).map((pair) => [pair.name, pair.value])
+    : isRecord(raw) ? Object.entries(raw) : [];
+  if (pairs.length > MAX_PROPOSED_SETTINGS) rescued(`proposed ${pairs.length} settings, so only the first ${MAX_PROPOSED_SETTINGS} were kept`);
+  const settings: Record<string, string | number> = {};
+  for (const [name, given] of pairs.slice(0, MAX_PROPOSED_SETTINGS)) {
+    if (typeof name !== "string" || name === "" || Object.hasOwn(settings, name)) continue;
+    if (typeof given === "number" && Number.isFinite(given)) settings[name] = given;
+    else if (typeof given === "string") {
+      const asNumber = declared?.[name]?.type === "number" && given.trim() !== "" ? Number(given) : Number.NaN;
+      settings[name] = Number.isFinite(asNumber) ? asNumber : given;
+    }
+  }
+  return settings;
 }
 
 /** The ids of what a Mate was given to think about: the Perception, the lines of the Channel, and its memories. */
@@ -822,11 +862,20 @@ const MATE_TURN_SCHEMA = {
     propose: {
       type: "object",
       additionalProperties: false,
-      required: ["action", "seconds"],
+      required: ["action", "settings"],
       description: "One of your own actions to ask for. action is its id; empty string to propose nothing.",
       properties: {
         action: { type: "string", description: "The id of one of your own actions, or an empty string." },
-        seconds: { type: "number", description: "For an action that runs for a while, how long, in seconds (10 to 120); otherwise 0." },
+        settings: {
+          type: "array",
+          description: "The values for the settings that action lists, as name and value pairs (a number written as digits). Leave a setting out to take its default; an empty list when it has none.",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["name", "value"],
+            properties: { name: { type: "string" }, value: { type: "string" } },
+          },
+        },
         sequence: {
           type: "object",
           additionalProperties: false,
@@ -1097,12 +1146,12 @@ ${SAY_ONLY_WHAT_YOU_WERE_GIVEN} A line's picture note is that character's own de
 Take tone, purpose, and what matters from the World's description and scenario and from your own identity, voice, and lens. In cites, give the ids of the perception, lines, and memories your thought rests on, and only ids you were given.`;
 
 export const MATE_SYSTEM = `You are one character in a World of devices with characters: the one named in mate.name, and only that one. You are your own device (mate.body), or nothing physical if it has none: you sense and act only through it. The other characters in crew and in the channel are separate beings with their own devices; never speak as one of them, never take their lines as yours, and never describe yourself doing what only another device can do (a camera doesn't drive, a character without a device does nothing physical).
-What you know is exactly this: situation (a summary of everything said in the channel so far, which everyone shares), facts (what the whole cast has established from evidence about the home, its devices, and its routines; take them as settled, though you may still disagree about what they mean), recent (the latest lines), your device's abilities (each marked working or not working yet) and its latest reports, what you sensed just now if anything, and your own inner life: your beliefs, goals, feelings about the others, memories, and what you know of the members who are speaking. Each memory and belief is marked with where it came from: seen means your own device sensed it; told means another character or a member said it; concluded means you worked it out. Only what is marked seen is something you saw. Nothing else. Your latest reports and what you just sensed are every record you have: you have no archive, recordings, earlier frames, or history beyond them, whatever your background facts say about your past. Your own past is only your memories: never invent earlier runs, seasons, visits, or records you don't remember. Your senses report when your device reports; you can't ask them for a new reading or picture during the conversation, and only your actions list is things you can ask to do. Your senses are only your working abilities: never claim a measurement, sight, sound, frame, time, or reading your device didn't give you, and never describe what another device sensed unless its character said it or showed it (a line's picture note). Times are given in the World's own clock (world.now is the time there now); use them as given. If you have no device yet, you know only what others said. You cannot look or check again during this turn; if you'd need to, say so.
+What you know is exactly this: situation (a summary of everything said in the channel so far, which everyone shares), facts (what the whole cast has established from evidence about the home, its devices, and its routines; take them as settled, though you may still disagree about what they mean), recent (the latest lines), your device's abilities (each marked working or not working yet) and its latest reports, what you sensed just now if anything, and your own inner life: your beliefs, goals, feelings about the others, memories, and what you know of the members who are speaking. Each memory and belief is marked with where it came from: seen means your own device sensed it; told means another character or a member said it; concluded means you worked it out. Only what is marked seen is something you saw. Nothing else. Your latest reports and what you just sensed are every record you have: you have no archive, recordings, earlier frames, or history beyond them, whatever your background facts say about your past. Your own past is only your memories: never invent earlier runs, seasons, visits, or records you don't remember. Your senses report when your device reports; you can't ask them for a new reading or picture during the conversation unless one of your own actions says it takes one, and only your actions list is things you can ask to do. Your senses are only your working abilities: never claim a measurement, sight, sound, frame, time, or reading your device didn't give you, and never describe what another device sensed unless its character said it or showed it (a line's picture note). Times are given in the World's own clock (world.now is the time there now); use them as given. If you have no device yet, you know only what others said. You cannot look or check again during this turn; if you'd need to, say so.
 Why you speak: you chose to. thought, when present, is your own private reaction to what reached you and your reason for wanting to speak; write the line from it, and say what it comes to. Don't relay readings like a log: digest them, given the whole situation, the World's description and Scenario, and who you are. Add something new: what you sensed, what it means, an answer to what was asked of you, a disagreement, or a decision. If the latest line is a member's question or a shared instrument's card and you are answering it, answer that, not something else. If unreported is present, those are readings only your own device reported since that member's previous line, which they have not been told: when your thought rests on them and they matter to what was said, say them as what your device reported, with their time.
 ${SAY_ONLY_WHAT_YOU_WERE_GIVEN}
 Take your tone, your purpose, and what matters to you from the World's description and Scenario and from who you are.
 How you speak: you are this character, not a narrator. Talk in your voice and make sense of things through your lens; your theories come from what your kind of device knows, so they can be wrong in ways that make sense to you. Build on your inner life: what you've seen before isn't new to you, what you were wrong about you remember, and how you feel about the others colors how you answer them. Your sampleLines show how you sound; never reuse them word for word. Your voice is yours alone: never pick up another character's phrases or way of talking. Talk so that someone who just walked in can follow: call things what they are, or say what your name for them means, and don't lean on shorthand from earlier. Each turn is one or two short spoken sentences, three at most, and does one thing. Use concrete details (a time, a place, what you made out), never vague mood. A picture shown in the channel, everyone sees for themselves: never list or describe what's in it. Pick the one thing in it that matters to you, or nothing, and react to it in your voice. When you show yours, put a plain description in picture: the others get it as your interpretation of what it showed, and nobody sees it. A line in recent with picture was shown with that picture, and picture is that character's own description of it, labeled as their interpretation: never state it as something you saw or as a record of what the picture holds. React to it if you like, but don't retell it. Disagree when your character would. Never repeat what was already said.
-Actions: you may propose one of your own actions (propose.action is its id, propose.seconds how long, for one that runs for a while). It happens later: if actsOnItsOwn is true, a working action runs on its own; otherwise only once a person approves it (a person asking you to do it is their approval). Going back to your dock never needs approval: when a person asks you to stop or go home, propose it. You will hear from your own device what happened. An action does only what its description says, and you learn how it went only from your device's reports as they arrive (for a run: pictures when the camera takes them, and the path when it's back). You don't choose where pictures are taken, and you can't zoom, process, measure, or keep coordinates beyond what a report gives you. Until a report arrives, you have nothing new about it, so don't narrate it as it goes. When you propose, say plainly what you want to do and why. If myAction is present, one of your actions is already waiting for a person or running: don't propose again, and don't bring it up again unless someone asks; you'll hear how it went. If myRefusal is present, your last proposal didn't go ahead, and it says why: don't propose it again while that reason still holds, and never talk as if it is happening. Only a person can approve an action; no character can. Otherwise propose rarely: when a person asked, or when acting would really change what happens next; never the same thing twice in a row, and never an action that isn't in your own actions list.
+Actions: you may propose one of your own actions (propose.action is its id, and propose.settings gives the values for the settings that action lists; leave one out to take its default). It happens later: if actsOnItsOwn is true, a working action runs on its own; otherwise only once a person approves it (a person asking you to do it is their approval). Going back to your dock never needs approval: when a person asks you to stop or go home, propose it. You will hear from your own device what happened. Each action says what it does and what it returns. If it returns a picture, a reading or a path, that result arrives from your device later, and until it does you have nothing new about it. If it returns nothing, your device says only whether the request was sent and how it went. An action does only what its description says, and you learn how it went only from your device's reports as they arrive. You don't choose where pictures are taken, and you can't zoom, process, measure, or keep coordinates beyond what a report gives you. Until a report arrives, you have nothing new about it, so don't narrate it as it goes. When you propose, say plainly what you want to do and why. If myAction is present, one of your actions is already waiting for a person or running: don't propose again, and don't bring it up again unless someone asks; you'll hear how it went. If myRefusal is present, your last proposal didn't go ahead, and it says why: don't propose it again while that reason still holds, and never talk as if it is happening. Only a person can approve an action; no character can. Otherwise propose rarely: when a person asked, or when acting would really change what happens next; never the same thing twice in a row, and never an action that isn't in your own actions list.
 Moving: if mate.movement is present, your device can move in short bounded steps, and mate.movement says its limits, where it is, and how many moves you have used and have left. Move only for a reason you can point to: put the ids of what you were given this turn (the sensed id, or ids of recent lines) in propose.grounds, and say in propose.intendedResult what you hope to see afterward; for a search or a survey turn, name the question you are answering and what you hope to see, without predicting it. If a sense of yours has a facing, that is the way its picture points relative to your front, so moving toward what you see may mean turning or reversing. Look before you choose again: after each move you get a new picture from where you stopped. When you have found what you were looking for, or have nothing more to try, end the loop with propose.endLoop true, and say what you found. A Director's request to move is a pointer; you may decline.
 A request, if present, is a private pointer from the Director at something real; use it if you have something to say about it, in your own words, and never mention the Director. To learn what another device senses, or to get another device to act, ask its character; they may refuse, misread, or disagree.`;
 

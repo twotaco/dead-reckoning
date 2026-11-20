@@ -42,6 +42,7 @@ import { DeviceActionError } from "@dead-reckoning/postgres";
 import { ROOMBA_960_BOUNDED_MOVEMENT_POLICY, resolveMovementSettings } from "@dead-reckoning/domain";
 
 import { channelWorkHandlers, postMemberMessage, worldClock } from "../src/channel-work.js";
+import { sceneAction } from "./scene-actions.js";
 import { measureScene, share, ungroundedDetails, untoldReadingsStated, type SceneMeasures } from "./scene-measures.js";
 
 const SCENES = "apps/api/scripts/scenes";
@@ -179,7 +180,7 @@ async function play(file: string): Promise<Played> {
   const summaries: string[] = [];
   const proposals: string[] = [];
   const refused: string[] = [];
-  const waiting: { providerId: string; action: string; command: Record<string, unknown> }[] = [];
+  const waiting: { providerId: string; action: string; command: Record<string, unknown>; label: string }[] = [];
   // A Movement_Loop: nobody approves in a scene, so a move counts as run once a seeded Look_Again follows it.
   const budget = config.director.moveBudget ?? 10;
   const moves: { id: string; response: Record<string, unknown> | null }[] = [];
@@ -329,18 +330,19 @@ async function play(file: string): Promise<Played> {
       linkLookAgain: async () => undefined,
       // Nobody approves in a scene, so a proposal stays waiting, and another is refused, as the database does.
       latest: async () => waiting.map((item) => ({ providerId: item.providerId, capability: item.action, approvalStatus: "pending",
-        commandStatus: "not_claimed", finishedAt: null, command: item.command })),
-      propose: async (_env: string, mateId: string, action: string, requested: { seconds?: number }, reason: string) => {
-        const providerId = crew().find((mate) => mate.id === mateId)?.body?.providerId;
+        commandStatus: "not_claimed", finishedAt: null, command: item.command, label: item.label, resultMediaIds: [] })),
+      propose: async (_env: string, mateId: string, action: string, requested: Record<string, unknown>, reason: string) => {
+        const body = crew().find((mate) => mate.id === mateId)?.body;
+        const providerId = body?.providerId;
         if (waiting.some((item) => item.providerId === providerId)) {
           refused.push(`${mates.get(mateId)?.name} asked for ${action} again while one was waiting`);
           throw new DeviceActionError("busy", "The device already has an action waiting or running.");
         }
-        waiting.push({ providerId: providerId ?? "", action, command: action === "local.action.bounded-start-stop"
-          ? { action: "bounded-run", seconds: requested.seconds ?? 45 } : { action: action.replace("local.action.", "") } });
+        const stored = sceneAction(action, body?.capabilities.find((capability) => capability.name === action), requested);
+        waiting.push({ providerId: providerId ?? "", action, ...stored });
         const name = mates.get(mateId)?.name;
         proposals.push(`${name} proposed ${action} ${JSON.stringify(requested)}: "${reason}"`);
-        record({ senderKind: "card", senderLabel: "Approvals", body: `(${name} asks to ${action.replace("local.action.", "")}; it waits for a person.)` });
+        record({ senderKind: "card", senderLabel: "Approvals", body: `(${name} asks to ${stored.label}; it waits for a person.)` });
         return `action-${proposals.length}`;
       },
     },

@@ -115,6 +115,17 @@ export type WorldView = Readonly<{
         readingTimeUnknown?: boolean;
         /** An event is a moment the device recorded, not a state; only a state can be old. */
         reports?: "state" | "event";
+        /** For an action: its registry entry. Its settings are what Try it asks for. */
+        action?: Readonly<{
+          label: string;
+          does?: string;
+          do: string;
+          settings?: Readonly<Record<string,
+            | Readonly<{ type: "number"; label?: string; unit?: string; min: number; max: number; step?: number; default: number }>
+            | Readonly<{ type: "choice"; label?: string; choices: readonly string[]; default: string }>>>;
+          returns: "picture" | "reading" | "path" | "nothing";
+          within?: number;
+        }>;
       }>[];
       lastReportedAt: string | null;
       /** The board it runs from, when one is paired. */
@@ -418,6 +429,8 @@ export type ChannelEntry = Readonly<{
     state: "waiting_for_approval" | "approved" | "running" | "done" | "declined" | "lapsed";
     outcome: "successful" | "failed" | "inconclusive" | null;
     summary: string;
+    /** The picture the device sent back for it, once one is linked. */
+    pictureUrl?: string | null;
   }> | null;
 }>;
 
@@ -459,6 +472,7 @@ export function ProposalBox({ proposal, speaker, decide }: Readonly<{
         <strong>{PROPOSAL_LABELS[proposal.state]}:</strong> {proposal.what}
         {outcome ? ` (${outcome})` : ""}. <span className="muted">{proposal.summary}</span>
       </p>
+      {proposal.pictureUrl ? <ChannelPicture url={proposal.pictureUrl} speaker={speaker} /> : null}
       {proposal.state === "waiting_for_approval" && decide && (
         <div className="found-actions">
           <button type="button" className="small-button" onClick={() => decide(proposal.actionId, true)}>

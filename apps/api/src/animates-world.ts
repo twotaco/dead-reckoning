@@ -8,6 +8,7 @@ import type {
 } from "@dead-reckoning/postgres";
 
 import { parseWorldTheme } from "@dead-reckoning/application";
+import { actionEntryOf, type ActionEntry } from "@dead-reckoning/domain";
 import { isImageId, publicImagePath, publicStillPath, themeView, type SkinImage, type SkinImageStore, type ThemeView } from "./skin-images.js";
 
 import type { MissionControlView } from "./mission-control.js";
@@ -69,6 +70,8 @@ export type WorldView = Readonly<{
         /** From the registry: a Control marked sensitive starts Off, and an event is a moment, not a state. */
         sensitive: boolean;
         reports: "state" | "event";
+        /** For an action: what its registry entry says (label, what it does, its settings and what it returns). */
+        action?: ActionEntry;
       }>[];
       /** When the device last sent an Observation, or null if it never has. */
       lastReportedAt: string | null;
@@ -105,7 +108,7 @@ export type WorldView = Readonly<{
     connections: readonly Readonly<{ via: string; summary: string; reachedBy?: readonly string[]; protocol?: string }>[];
     capabilities: readonly Readonly<{
       name: string; kind: Kind; summary: string;
-      command?: Readonly<{ code: string; value: unknown }>; sensitive?: boolean; reports?: "state" | "event";
+      command?: Readonly<{ code: string; value: unknown }>; sensitive?: boolean; reports?: "state" | "event"; action?: ActionEntry;
     }>[];
     notes: string;
     origin: "curated" | "proposed";
@@ -156,8 +159,7 @@ export type DeviceActionView = Readonly<{
 export function deviceActionView(action: DeviceActionSummary): DeviceActionView {
   const response = action.response ?? {};
   const said = typeof response.summary === "string" ? response.summary : null;
-  const seconds = typeof action.command?.seconds === "number" ? action.command.seconds : null;
-  const run = seconds === null ? "the action" : `a ${seconds}-second run`;
+  const run = action.label;
   const [state, summary]: [DeviceActionView["state"], string] =
     action.approvalStatus === "expired" || action.approvalStatus === "rejected"
       ? ["lapsed", action.blockedReason === null ? "It didn't run." : `It didn't run: ${action.blockedReason}.`]
@@ -203,15 +205,12 @@ export type ProposalView = Readonly<{
   state: "waiting_for_approval" | "approved" | "running" | "done" | "declined" | "lapsed";
   outcome: "successful" | "failed" | "inconclusive" | null;
   summary: string;
+  /** The picture the device sent back for it, once one is linked. */
+  pictureUrl: string | null;
 }>;
 
-export function proposalView(action: DeviceActionSummary): ProposalView {
-  const seconds = typeof action.command?.seconds === "number" ? action.command.seconds : null;
-  const what = action.capability === "local.action.bounded-start-stop" && seconds !== null
-    ? `a ${seconds}-second run, then back to the dock`
-    : action.capability === "local.action.find" ? "play its sound"
-      : action.capability === "local.action.dock" ? "go back to the dock"
-        : action.capability;
+export function proposalView(action: DeviceActionSummary, stillPath: (mediaId: string) => string = publicStillPath): ProposalView {
+  const what = action.label;
   const said = typeof action.response?.summary === "string" ? action.response.summary : null;
   const [state, summary]: [ProposalView["state"], string] =
     action.approvalStatus === "pending" ? ["waiting_for_approval", "Waiting for someone to approve it."]
@@ -220,7 +219,8 @@ export function proposalView(action: DeviceActionSummary): ProposalView {
           : action.finishedAt !== null ? ["done", said ?? "Done."]
             : action.commandStatus === "claimed" ? ["running", "Running now."]
               : ["approved", "Approved; waiting for the board to pick it up."];
-  return { actionId: action.id, what, state, outcome: action.outcome, summary };
+  const picture = action.resultMediaIds[0];
+  return { actionId: action.id, what, state, outcome: action.outcome, summary, pictureUrl: picture === undefined ? null : stillPath(picture) };
 }
 
 export type PublicEpisode = Readonly<{
@@ -429,6 +429,7 @@ export function projectWorld(
           readingTimeUnknown: capability.readingTimeUnknown,
           sensitive: definitionOf.get(capability.name)?.sensitive === true,
           reports: definitionOf.get(capability.name)?.reports === "event" ? "event" as const : "state" as const,
+          ...(actionEntryOf(definitionOf.get(capability.name)) === undefined ? {} : { action: actionEntryOf(definitionOf.get(capability.name))! }),
         })),
       lastReportedAt: lastReports.get(device.providerId) ?? null,
       board: device.controller === null ? null : {
@@ -520,6 +521,7 @@ export function projectWorld(
         ...(capability.command === undefined ? {} : { command: capability.command }),
         ...(capability.sensitive === true ? { sensitive: true } : {}),
         ...(capability.reports === undefined ? {} : { reports: capability.reports }),
+        ...(actionEntryOf(capability) === undefined ? {} : { action: actionEntryOf(capability)! }),
       })),
       notes: model.notes ?? "",
       origin: model.origin,

@@ -57,7 +57,7 @@ export type ModelProposal = Readonly<{
   category: string;
   connectionType: "direct" | "vendor_cloud" | "local_bridge" | null;
   connectionDetail: string;
-  capabilities: readonly Readonly<{ name: string; kind: "read" | "physical_action"; summary: string; command?: unknown; sensitive?: unknown; reports?: unknown }>[];
+  capabilities: readonly Readonly<{ name: string; kind: "read" | "physical_action"; summary: string; command?: unknown; sensitive?: unknown; reports?: unknown; action?: unknown }>[];
   notes: string;
   /** Ways to connect the model, only ever reached through a gateway; none for most proposals. */
   connections: readonly Readonly<Record<string, unknown>>[];
@@ -277,6 +277,8 @@ export class UserWorldsService {
           ...(capability.command === undefined ? {} : { command: capability.command }),
           ...(capability.sensitive === undefined ? {} : { sensitive: capability.sensitive }),
           ...(capability.reports === undefined ? {} : { reports: capability.reports }),
+          // An action's entry passes through as it does a command; the registry check refuses a bad one.
+          ...(capability.action === undefined ? {} : { action: capability.action }),
         };
       }),
       notes: text(input.notes),
@@ -298,7 +300,7 @@ export class UserWorldsService {
       : null;
     const world = projectWorld(snapshot, memberImagePath(environmentId), new Date(), memberStillPath(environmentId));
     const lastActions = new Map(actions.map((action) => [action.providerId, deviceActionView(action)]));
-    const byMessage = new Map(proposals.flatMap((action) => (action.channelMessageId === null ? [] : [[action.channelMessageId, proposalView(action)] as const])));
+    const byMessage = new Map(proposals.flatMap((action) => (action.channelMessageId === null ? [] : [[action.channelMessageId, proposalView(action, memberStillPath(environmentId))] as const])));
     return {
       ...world,
       smallWorld: {
@@ -333,11 +335,13 @@ export class UserWorldsService {
     accessToken: string | undefined,
     environmentId: string,
     providerId: string,
-    input: Readonly<{ capability?: unknown; seconds?: unknown }>,
+    input: Readonly<{ capability?: unknown; settings?: unknown }>,
   ): Promise<MemberWorldView> {
     const membership = await this.#owner(accessToken, environmentId);
     const capability = typeof input.capability === "string" ? input.capability : "";
-    const requested = typeof input.seconds === "number" && Number.isFinite(input.seconds) ? { seconds: Math.round(input.seconds) } : {};
+    // The settings are the owner's, as the entry names them; the database checks every one.
+    const requested = typeof input.settings === "object" && input.settings !== null && !Array.isArray(input.settings)
+      ? input.settings as Record<string, unknown> : {};
     try {
       await this.runner.run(contextFor(membership, "action_approval"), (repositories) =>
         repositories.deviceActions.tryAction(environmentId, providerId, capability, requested));

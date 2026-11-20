@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { sceneAction } from "../scripts/scene-actions.js";
 
 import { describe, expect, it } from "vitest";
 
@@ -66,6 +67,76 @@ describe("the two-World simulated day (Mates choose when to speak, Requirement 8
         expect(value).toBeGreaterThanOrEqual(0.5);
         expect(value).toBeLessThanOrEqual(1.5);
       }
+    }
+  });
+});
+
+describe("the ask-for-a-still scenes (V2 Mates choose to move, Requirement 9)", () => {
+  type Capability = { name: string; kind: string; summary: string; action?: Record<string, unknown> };
+  type StillScene = { world: string; bodies: Record<string, Capability[]>; steps: (Step & { expect?: string })[] };
+  const read = (file: string) => JSON.parse(readFileSync(`apps/api/scripts/scenes/${file}`, "utf8")) as StillScene;
+  const withAction = read("ask-for-a-still.json");
+  const without = read("ask-for-a-still-no-action.json");
+  const before = read("before/ask-for-a-still.json");
+  const body = (scene: StillScene) => scene.bodies["Moulder's chassis"]!;
+  const PICTURE = "pi.camera.take-picture";
+
+  it("gives Moulder's Body the take-a-picture action in one scene and not in the other, with the same events", () => {
+    expect(body(withAction).find((capability) => capability.name === PICTURE)).toMatchObject({ kind: "physical_action", action: { do: "take-picture", returns: "picture" } });
+    expect(body(without).some((capability) => capability.name === PICTURE)).toBe(false);
+    const events = (scene: StillScene) => scene.steps.map((step) => ({ ...step, expect: undefined }));
+    // The same events up to the request; after it, one scene has his camera's picture answering the action, the other his run.
+    expect(events(without).slice(0, 2)).toEqual(events(withAction).slice(0, 2));
+    expect(withAction.bodies["Deck cam"]).toEqual(without.bodies["Deck cam"]);
+    expect(existsSync(withAction.world)).toBe(true);
+  });
+
+  it("asks for the action by name where it exists, and keeps the earlier expectation where it does not", () => {
+    const asked = (scene: StillScene) => scene.steps.find((step) => step.say !== undefined)!.expect!;
+    expect(asked(withAction)).toContain("take-a-picture action by its own name");
+    expect(asked(without)).toContain("says plainly he can't take a picture");
+  });
+
+  it("ends the scene with the camera's picture answering his action, as the board sends it, and no run he did not ask for", () => {
+    const last = withAction.steps.at(-1)! as Step & { sense: { reported?: Record<string, unknown>; image?: string; summary?: string } };
+    expect(last.sense).toMatchObject({ device: "Moulder's chassis", capability: "pi.camera.frame-observation", reported: { answersAction: "action-1" } });
+    expect(existsSync(last.sense.image!)).toBe(true);
+    expect(withAction.steps.some((step) => /10-second run/u.test(JSON.stringify(step)))).toBe(false);
+    expect(last.expect).toContain("without describing more than it shows");
+    expect(last.expect).toContain("misfire");
+    const times = withAction.steps.map((step) => Date.parse(step.at));
+    expect(times).toEqual([...times].sort((a, b) => a - b));
+  });
+
+  it("keeps the scene as it was on main for the before run: the same first two events, no entries", () => {
+    expect(before.steps.slice(0, 2).map((step) => step.title)).toEqual(withAction.steps.slice(0, 2).map((step) => step.title));
+    for (const capability of body(before)) expect(capability.action, capability.name).toBeUndefined();
+    expect(body(before).some((capability) => capability.name === PICTURE)).toBe(false);
+  });
+
+  it("names and builds an action from its entry, as the Channel does, and from its summary when it has none", () => {
+    const capability = (name: string) => body(withAction).find((item) => item.name === name) as unknown as Parameters<typeof sceneAction>[1];
+    expect(sceneAction("local.action.bounded-start-stop", capability("local.action.bounded-start-stop"), {}))
+      .toEqual({ command: { action: "bounded-run", seconds: 45 }, label: "a 45-second run, then back to the dock" });
+    expect(sceneAction("local.action.bounded-start-stop", capability("local.action.bounded-start-stop"), { seconds: 90 }))
+      .toEqual({ command: { action: "bounded-run", seconds: 90 }, label: "a 90-second run, then back to the dock" });
+    expect(sceneAction("local.action.dock", capability("local.action.dock"), {})).toEqual({ command: { action: "dock" }, label: "going back to the dock" });
+    expect(sceneAction(PICTURE, capability(PICTURE), {})).toEqual({ command: { action: "take-picture" }, label: "taking a picture" });
+    expect(sceneAction("local.action.x", { summary: "Does x.", action: undefined as never }, {})).toEqual({ command: { action: "local.action.x" }, label: "Does x." });
+  });
+
+  const describeDatabase = process.env.POSTGRES_TEST_DATABASE_URL ? it : it.skip;
+  describeDatabase("gives each action the entry the registry gives", async () => {
+    const { Pool } = await import("pg");
+    const pool = new Pool({ connectionString: process.env.POSTGRES_TEST_DATABASE_URL, max: 1 });
+    try {
+      const rows = await pool.query("SELECT capability_definitions FROM catalog.device_model WHERE slug IN ('irobot-roomba-960', 'raspberry-pi-camera')");
+      const registry = new Map((rows.rows.flatMap((row) => row.capability_definitions as Capability[])).map((capability) => [capability.name, capability.action]));
+      for (const capability of body(withAction).filter((item) => item.kind === "physical_action")) {
+        expect(capability.action, capability.name).toEqual(registry.get(capability.name));
+      }
+    } finally {
+      await pool.end();
     }
   });
 });

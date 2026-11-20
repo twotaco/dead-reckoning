@@ -1157,52 +1157,67 @@ export function ConnectLine({ command, waiting, reach, onDone }: Readonly<{
   );
 }
 
-/** Actions this site can run from Try it, with what to ask for. */
-const TRYABLE: ReadonlyMap<string, Readonly<{ label: string; ask: string; timed?: boolean }>> = new Map([
-  ["local.action.bounded-start-stop", { label: "Short run", ask: "Clean for a short while, then go back to the dock.", timed: true }],
-  ["local.action.find", { label: "Find", ask: "Play its sound so you can find it. A Roomba on its dock stays quiet." }],
-  ["local.action.dock", { label: "Send home", ask: "Stop whatever it's doing and go back to the dock." }],
-]);
-const SEND_HOME = "local.action.dock";
+type TryCapability = Device["capabilities"][number];
+type ActionSetting = NonNullable<NonNullable<TryCapability["action"]>["settings"]>[string];
 
-/** Try it: one bounded action, run once by the device's board. */
+/** An action's name, from its registry entry with each setting at its default, else its summary. */
+function actionName(capability: Readonly<{ summary: string; action?: TryCapability["action"] }>): string {
+  const entry = capability.action;
+  if (entry === undefined) return capability.summary;
+  return entry.label.replace(/\{([^{}]*)\}/gu, (whole: string, name: string) => String(entry.settings?.[name]?.default ?? whole));
+}
+
+/** Where an action marks itself as the one that sends a device home (its registry verb is `dock`). */
+const isSendHome = (capability: Readonly<{ action?: TryCapability["action"] }>) => capability.action?.do === "dock";
+
+/** Try it: one bounded action, run once by the device's board. Its fields are the ones its registry entry gives. */
 export function TryPanel({ device, capabilities, change, onDone }: Readonly<{
   device: Device;
-  capabilities: readonly Readonly<{ name: string; summary: string }>[];
+  capabilities: readonly Pick<TryCapability, "name" | "summary" | "action">[];
   change: Change;
   onDone: () => void;
 }>) {
-  const [seconds, setSeconds] = useState(30);
   const [chosen, setChosen] = useState(capabilities[0]?.name ?? "");
+  const [typed, setTyped] = useState<Readonly<Record<string, string>>>({});
   const capability = capabilities.find((item) => item.name === chosen) ?? capabilities[0];
   if (capability === undefined) return null;
-  const known = TRYABLE.get(capability.name);
+  const settings = Object.entries(capability.action?.settings ?? {});
+  const valueOf = (name: string, setting: ActionSetting) => typed[`${capability.name}:${name}`] ?? String(setting.default);
   return (
     <form className="found-panel" onSubmit={(event) => {
       event.preventDefault();
-      void change(`/devices/${device.id}/try`, "POST", { capability: capability.name, seconds }).then((ok) => { if (ok) onDone(); });
+      const given = Object.fromEntries(settings.map(([name, setting]) =>
+        [name, setting.type === "number" ? Number(valueOf(name, setting)) : valueOf(name, setting)]));
+      void change(`/devices/${device.id}/try`, "POST", { capability: capability.name, settings: given }).then((ok) => { if (ok) onDone(); });
     }}>
-      <h5>Try it{capabilities.length === 1 ? `: ${known?.label ?? capability.summary}` : ""}</h5>
+      <h5>Try it{capabilities.length === 1 ? `: ${actionName(capability)}` : ""}</h5>
       {capabilities.length > 1 && (
         <div className="try-choices" role="radiogroup" aria-label="Which action">
           {capabilities.map((item) => (
             <label key={item.name} className="choice">
               <input type="radio" name={`try-${device.id}`} checked={item.name === capability.name}
                 onChange={() => setChosen(item.name)} />
-              <span>{TRYABLE.get(item.name)?.label ?? item.summary}</span>
+              <span>{actionName(item)}</span>
             </label>
           ))}
         </div>
       )}
-      <p>{known?.ask ?? capability.summary}</p>
-      {known?.timed === true && (
-        <label className="inline-field">
-          For{" "}
-          <input type="number" min={10} max={120} step={5} value={seconds}
-            onChange={(event) => setSeconds(Number(event.target.value))} aria-label="Seconds" />{" "}
-          seconds (10 to 120), then home.
+      <p>{capability.action?.does ?? capability.summary}</p>
+      {settings.map(([name, setting]) => (
+        <label key={name} className="inline-field">
+          {setting.label ?? name}{" "}
+          {setting.type === "number" ? (
+            <input type="number" min={setting.min} max={setting.max} step={setting.step ?? "any"} value={valueOf(name, setting)}
+              onChange={(event) => setTyped({ ...typed, [`${capability.name}:${name}`]: event.target.value })} aria-label={setting.label ?? name} />
+          ) : (
+            <select value={valueOf(name, setting)} aria-label={setting.label ?? name}
+              onChange={(event) => setTyped({ ...typed, [`${capability.name}:${name}`]: event.target.value })}>
+              {setting.choices.map((choice) => <option key={choice} value={choice}>{choice}</option>)}
+            </select>
+          )}
+          {setting.type === "number" && ` ${setting.unit ?? ""} (${setting.min} to ${setting.max})`}
         </label>
-      )}
+      ))}
       <p className="muted">{device.gateway == null
         ? "It runs once, as soon as the board picks it up. Make sure the floor around it is clear."
         : "It runs once, as soon as its gateway picks it up, and only if the device itself shows it happened."}</p>
@@ -1387,7 +1402,7 @@ function DeviceCard({ worldId, device, mate, waiting, registry, gateways, change
   // A Tuya Control is tried from the capability's own summary, not from a list here.
   const tuya = isTuyaModel(registry.find((model) => model.id === device.model.id));
   const behindGateway = device.gateway != null;
-  const actions = device.capabilities.filter((capability) => capability.kind === "action" && (tuya || TRYABLE.has(capability.name)));
+  const actions = device.capabilities.filter((capability) => capability.kind === "action" && (tuya || capability.action !== undefined));
   const tryables = actions.filter((capability) => capability.enabled !== false);
   const busy = device.lastAction?.state === "waiting" || device.lastAction?.state === "running";
   const unreachable = device.paused ? "Paused: nothing acts through it."
@@ -1398,8 +1413,9 @@ function DeviceCard({ worldId, device, mate, waiting, registry, gateways, change
     ? (actions.length > 0 ? "Switched off. Turn it on to try it." : "Nothing on this device can be tried from here yet.")
     : unreachable ?? (busy ? (behindGateway ? "It's still doing the last one." : "It's still doing the last one. Send home stops it.") : null);
   // Send home works even mid-action: it's how to stop the device.
-  const canGoHome = tryables.some((capability) => capability.name === SEND_HOME);
-  const homeBlocked = unreachable ?? (busy && device.lastAction?.capability === SEND_HOME ? "It's already on its way home." : null);
+  const sendHome = tryables.find(isSendHome);
+  const canGoHome = sendHome !== undefined;
+  const homeBlocked = unreachable ?? (busy && device.lastAction?.capability === sendHome?.name ? "It's already on its way home." : null);
   // After the board answers with nothing new to confirm, say so instead of closing quietly.
   const [connected, setConnected] = useState(false);
   const refresh = useRef(change);
@@ -1583,7 +1599,7 @@ function DeviceCard({ worldId, device, mate, waiting, registry, gateways, change
         </button>
         {canGoHome && (
           <button type="button" disabled={homeBlocked !== null} title={homeBlocked ?? "Stop and go back to the dock, now."}
-            onClick={() => { void change(`/devices/${device.id}/try`, "POST", { capability: SEND_HOME }); }}>
+            onClick={() => { void change(`/devices/${device.id}/try`, "POST", { capability: sendHome?.name, settings: {} }); }}>
             Send home
           </button>
         )}

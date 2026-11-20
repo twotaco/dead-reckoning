@@ -1,4 +1,5 @@
 import type { QueryResultRow } from "pg";
+import { actionEntryOf, type ActionEntry } from "@dead-reckoning/domain";
 
 import type { RepositoryTransactionClient } from "./repositories.js";
 import type { VerifiedPrincipalContext } from "./transaction-runner.js";
@@ -48,6 +49,8 @@ export type ChannelCapability = Readonly<{
   trigger?: unknown;
   /** For a sense that takes pictures with a camera on the board: which way it points relative to the Body's front. */
   facing?: string;
+  /** For a physical action: its registry entry (label, what it does, settings, what it returns). */
+  action?: ActionEntry;
 }>;
 
 export type ChannelMate = Readonly<{
@@ -621,6 +624,7 @@ export class PgChannelRepository implements ChannelRepository {
         summary: typeof definition.summary === "string" ? definition.summary : String(row.name),
         status: row.status === "available" || row.status === "unavailable" ? row.status : "unverified" as const,
         ...(definition.trigger === undefined ? {} : { trigger: definition.trigger }),
+        ...(actionEntryOf(definition) === undefined ? {} : { action: actionEntryOf(definition)! }),
         ...(facing !== undefined && String(row.name).startsWith("pi.camera.") ? { facing } : {}),
       };
     });

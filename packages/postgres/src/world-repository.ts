@@ -1,4 +1,5 @@
 import type { QueryResultRow } from "pg";
+import type { ActionEntry } from "@dead-reckoning/domain";
 
 import { PgChannelRepository, type ChannelMessageRecord } from "./channel-repository.js";
 import type { RepositoryTransactionClient } from "./repositories.js";
@@ -20,6 +21,8 @@ export type RegistryDeviceModel = Readonly<{
     name: string; kind: string; summary?: string;
     /** A Control's one Tuya command, or whether a read is an event; neither holds a login. */
     command?: Readonly<{ code: string; value: unknown }>; sensitive?: boolean; reports?: "state" | "event";
+    /** A physical action's entry: label, what it does, settings, what it returns. */
+    action?: ActionEntry;
   }>[];
   notes: string | null;
   /** Curated by Animates, or proposed by a maker. */

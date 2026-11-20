@@ -1,5 +1,6 @@
 export * from "./character-schemas.js";
 export * from "./physical-action.js";
+export * from "./action-entry.js";
 
 export type StableId = string;
 

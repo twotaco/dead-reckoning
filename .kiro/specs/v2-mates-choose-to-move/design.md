@@ -57,7 +57,7 @@ A physical action's definition gains an optional `action` object. Everything els
   "kind": "physical_action",
   "summary": "Take a picture now.",
   "action": {
-    "label": "take a picture",
+    "label": "taking a picture",
     "does": "Takes one still from the board's camera when asked and sends it.",
     "do": "take-picture",
     "settings": {},
@@ -92,6 +92,10 @@ The Roomba's run, as it moves onto an entry:
 - There is no approval field. See Decisions, point 1.
 
 The Roomba's other two entries: dock (label "going back to the dock", `do` `dock`, no settings, returns `nothing`) and find (label "playing its sound", `do` `find`, no settings, returns `nothing`).
+
+### Step on a number setting
+
+The owner asked, after this spec merged, for an optional `step` on a number setting: `{type: "number", min, max, step, default}`. When present, it must be a number above zero, and `min`, `max` and `default` must each be a multiple of it (measured from zero). A proposal's value must be a multiple of it too, and one that is not is refused with a sentence, as a value out of range is ("seconds must be a multiple of 1 (it was 47.5)"). The Roomba's run gets `"step": 1`, so a fraction of a second is refused. It is a separate migration, `1762100000060_action_setting_step.sql`, so migration 059 stays as reviewed.
 
 ### The registry check
 
