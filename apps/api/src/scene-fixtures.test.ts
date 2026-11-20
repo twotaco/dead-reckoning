@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { sceneAction } from "../scripts/scene-actions.js";
-import { createSceneActionLog, type SceneActionRecord } from "../scripts/scene-results.js";
+import { createSceneActionLog, resultKind, type SceneActionRecord } from "../scripts/scene-results.js";
 
 import { describe, expect, it } from "vitest";
 
@@ -161,6 +161,20 @@ describe("a picture that answers an action in a scene (V2 Mates choose to move, 
       mateId: "mate-0", resultObservationId: "obs-1", movement: false, lineExists: false,
       action: { commandStatus: "sent", outcome: "successful", finishedAt: "2026-11-19T06:09:10.000Z", resultMediaIds: ["pictures/sunroom-run.jpg"] },
     });
+  });
+
+  it("skips a picture when the only open action is a run, and answers the picture action once it is open", () => {
+    const run = record({ id: "action-1", action: "local.action.bounded-start-stop", label: "a run",
+      entry: { label: "a run", do: "bounded-run", settings: {}, returns: "path", within: 240 } as SceneActionRecord["entry"] });
+    const shot = record({ id: "action-2", entry: { label: "taking a picture", do: "take-picture", settings: {}, returns: "picture", within: 30 } as SceneActionRecord["entry"] });
+    const log = createSceneActionLog();
+    log.add(run);
+    const kind = resultKind({ capability: "pi.camera.frame-observation", image: "pictures/sunroom-run.jpg" });
+    expect(kind).toBe("picture");
+    expect(log.newestOpenFor("p-0", kind)).toBeUndefined();
+    expect(log.newestOpenFor("p-0", resultKind({ capability: "local.telemetry.robot-state" }))?.id).toBe("action-1");
+    log.add(shot);
+    expect(log.newestOpenFor("p-0", kind)?.id).toBe("action-2");
   });
 
   it("does not link a picture from another device, or to an action already answered, and has no outcome for an unknown action", () => {

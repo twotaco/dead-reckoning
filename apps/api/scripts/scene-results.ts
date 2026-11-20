@@ -19,6 +19,18 @@ export type SceneActionRecord = {
   resultMediaIds: readonly string[];
 };
 
+/** What a result looks like: a picture (it carries an image, or comes from a camera's frame), or another reading. */
+export type ResultKind = "picture" | "reading";
+
+export function resultKind(sense: { capability: string; image?: string }): ResultKind {
+  return sense.image !== undefined || /camera|frame/u.test(sense.capability) ? "picture" : "reading";
+}
+
+/** A picture answers only an action that returns a picture; another reading answers one that returns a reading or a path. */
+function fits(result: ResultKind, returns: string | undefined): boolean {
+  return result === "picture" ? returns === "picture" : returns === "reading" || returns === "path";
+}
+
 /** An action as the database reports it. */
 export function sceneActionSummary(action: SceneActionRecord): DeviceActionSummary {
   const finished = action.finishedAt !== null;
@@ -42,6 +54,9 @@ export function createSceneActionLog() {
     open,
     /** The newest open action of a device, or undefined when there is none. */
     newestOpen: (providerId: string): SceneActionRecord | undefined => open(providerId).at(-1),
+    /** The newest open action of a device whose entry says it returns this kind of result, or undefined. */
+    newestOpenFor: (providerId: string, result: ResultKind): SceneActionRecord | undefined =>
+      open(providerId).filter((action) => fits(result, action.entry?.returns)).at(-1),
     add: (action: SceneActionRecord) => { actions.push(action); },
     /** Links a result to its open action and finishes it, as the board's report does. False when it is not that device's open action. */
     answer: (actionId: string, observation: { id: string; providerId: string; mediaIds: readonly string[] }, at: string): boolean => {

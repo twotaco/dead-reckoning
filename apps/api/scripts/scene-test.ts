@@ -43,7 +43,7 @@ import { ROOMBA_960_BOUNDED_MOVEMENT_POLICY, resolveMovementSettings } from "@de
 
 import { channelWorkHandlers, postMemberMessage, worldClock } from "../src/channel-work.js";
 import { sceneAction } from "./scene-actions.js";
-import { createSceneActionLog, sceneActionSummary } from "./scene-results.js";
+import { createSceneActionLog, resultKind, sceneActionSummary } from "./scene-results.js";
 import { measureScene, share, ungroundedDetails, untoldReadingsStated, type SceneMeasures } from "./scene-measures.js";
 
 const SCENES = "apps/api/scripts/scenes";
@@ -441,12 +441,12 @@ async function play(file: string): Promise<Played> {
     if (step.sense) {
       const providerId = providers.get(step.sense.device);
       if (providerId === undefined) throw new Error(`${file}: step "${step.title}" names unknown device ${step.sense.device}`);
-      // A picture that answers an action answers the newest open action of its own device: as the board names the action by the id
+      // A picture that answers an action answers the newest open action of its own device that returns that kind of result: as the board names the action by the id
       // the database gave it, the scene names it by the id its own proposal got. With none open, no such picture could exist.
-      const answers = typeof step.sense.reported?.answersAction === "string" ? actions.newestOpen(providerId) : undefined;
+      const answers = typeof step.sense.reported?.answersAction === "string" ? actions.newestOpenFor(providerId, resultKind(step.sense)) : undefined;
       if (typeof step.sense.reported?.answersAction === "string" && answers === undefined) {
-        skipped.push(`"${step.title}": ${step.sense.device} had no open action for its picture to answer, so the result was not played`);
-        process.stdout.write(`  ${step.title} (skipped: no open action)\n`);
+        skipped.push(`"${step.title}": ${step.sense.device} had no open action whose result fits it, so the result was not played`);
+        process.stdout.write(`  ${step.title} (skipped: no open action that fits)\n`);
         continue;
       }
       const id = `obs-${observations.size + 1}`;
