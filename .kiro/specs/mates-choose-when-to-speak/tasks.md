@@ -227,10 +227,10 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - The worker does not run the scenes. The owner's side runs the six scenes on the instructions before and after this group and compares them.
     - _Requirements: 2.10, 2.11, 4.6, 4.7, 5.5_
 
-- [ ] 12. Final checkpoint
+- [x] 12. Final checkpoint
   - [x] Run `npm run build`, `npm run lint` and `npm test` with `POSTGRES_TEST_DATABASE_URL` set, and report the counts, including whether the database tests ran.
   - [x] Open the pull request for group 11.
-  - [ ] Ask the owner's side to run the two-World day and the existing scenes, and compare the numbers from task 9.1 with the results in `docs/research/how-mates-live-in-a-world.md`. Only the owner's scene run can finish this.
+  - [x] Ask the owner's side to run the two-World day and the existing scenes, and compare the numbers from task 9.1 with the results in `docs/research/how-mates-live-in-a-world.md`. Only the owner's scene run can finish this. Done 20 November 2026: see "Results in the real Channel" in that note.
 
 ## Notes
 
