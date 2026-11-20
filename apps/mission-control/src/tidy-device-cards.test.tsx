@@ -151,6 +151,13 @@ describe("hiding a sense (Requirement 5.2, 5.8)", () => {
     expect(html.match(/>Hide</gu)).toHaveLength(1);
   });
 
+  it("names each Hide and Show button for the sense it acts on", () => {
+    const html = render([device({ found: round([{ ok: true }]), capabilities: lockCapabilities({ doorbell: { hidden: true } }) })]);
+    expect(html).toContain('aria-label="Hide Battery level"');
+    expect(html).toContain('aria-label="Hide fingerprint"');
+    expect(html).toContain('aria-label="Show Someone rang the doorbell"');
+  });
+
   it("drops a group's row when every sense in it is hidden", () => {
     const hiddenAll = lockCapabilities().map((item) => (item.card?.group === "alarms" ? { ...item, hidden: true } : item));
     expect(render([device({ found: round([{ ok: true }]), capabilities: hiddenAll })])).not.toContain("Alarms:");

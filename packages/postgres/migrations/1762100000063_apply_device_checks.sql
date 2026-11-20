@@ -34,13 +34,18 @@ BEGIN
   SELECT d.gateway_id IS NOT NULL INTO via_gateway FROM app.installed_device AS d WHERE d.provider_id = device.id;
 
   -- A check that could not reach the device says nothing about the capability, so it changes nothing.
-  -- A Gateway's Control that passes records its result only: it is Available once a tried action is confirmed.
+  -- A Gateway's physical action that passes records its result only: it is Available once a tried action is
+  -- confirmed. One that is already Available and fails records the failure and stays Available, so one transient
+  -- failure does not take a confirmed action back. A row is written only when its status or result changes, so a
+  -- quiet device does not rewrite every row on every report.
   UPDATE app.provider_capability AS c
   SET observed_result = pg_catalog.left(r.result, 300), evidence_time = reported, version = c.version + 1, updated_at = pg_catalog.now()
   FROM pg_catalog.jsonb_to_recordset(checks) AS r(capability text, ok boolean, result text, reason text)
   WHERE c.provider_id = device.id AND c.organization_id = device.organization_id AND c.environment_id = device.environment_id
     AND c.name = r.capability AND c.removed_at IS NULL
-    AND r.ok IS TRUE AND coalesce(via_gateway, false) AND c.kind = 'physical_action';
+    AND coalesce(r.reason, '') <> 'unreachable'
+    AND coalesce(via_gateway, false) AND c.kind = 'physical_action' AND (r.ok IS TRUE OR c.status = 'available')
+    AND c.observed_result IS DISTINCT FROM pg_catalog.left(r.result, 300);
 
   UPDATE app.provider_capability AS c
   SET status = CASE WHEN r.ok IS TRUE THEN 'available' ELSE 'unavailable' END,
@@ -50,7 +55,9 @@ BEGIN
   WHERE c.provider_id = device.id AND c.organization_id = device.organization_id AND c.environment_id = device.environment_id
     AND c.name = r.capability AND c.removed_at IS NULL
     AND coalesce(r.reason, '') <> 'unreachable'
-    AND NOT (r.ok IS TRUE AND coalesce(via_gateway, false) AND c.kind = 'physical_action');
+    AND NOT (coalesce(via_gateway, false) AND c.kind = 'physical_action' AND (r.ok IS TRUE OR c.status = 'available'))
+    AND (c.status IS DISTINCT FROM CASE WHEN r.ok IS TRUE THEN 'available' ELSE 'unavailable' END
+         OR c.observed_result IS DISTINCT FROM pg_catalog.left(r.result, 300));
 END;
 $$;
 

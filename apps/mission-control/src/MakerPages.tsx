@@ -1391,7 +1391,8 @@ function DeviceAbilities({ device, tuya, change }: Readonly<{ device: Device; tu
     void change(capabilityPath(capability, "hidden"), "PUT", { hidden: hiddenNow });
   };
   const hideButton = (capability: CardCapability, label = "Hide") => (
-    <button type="button" className="link-button" title="This unit has no such sense: take it off the card, and no Mate is told of it"
+    <button type="button" className="link-button" aria-label={`Hide ${capability.card?.method ?? capability.summary}`}
+      title="This unit has no such sense: take it off the card, and no Mate is told of it"
       onClick={() => hide(capability, true)}>
       {label}
     </button>
@@ -1460,7 +1461,8 @@ function DeviceAbilities({ device, tuya, change }: Readonly<{ device: Device; tu
             {hidden.map((capability) => (
               <li key={capability.name}>
                 <span>{capability.summary}</span>
-                <button type="button" className="link-button" onClick={() => hide(capability, false)}>Show</button>
+                <button type="button" className="link-button" aria-label={`Show ${capability.card?.method ?? capability.summary}`}
+                  onClick={() => hide(capability, false)}>Show</button>
               </li>
             ))}
           </ul>

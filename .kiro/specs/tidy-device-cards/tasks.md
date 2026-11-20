@@ -89,9 +89,9 @@ Rules that hold for every group:
     - `cardRows` is in `apps/mission-control/src/card-rows.ts`. The component and property tests are in `apps/mission-control/src/tidy-device-cards.test.tsx`; `Gateways.test.tsx` and `TuyaDevices.test.tsx` are unchanged.
   - Proved by: `apps/mission-control/src/Gateways.test.tsx`, `apps/mission-control/src/TuyaDevices.test.tsx`, `apps/mission-control/src/tidy-device-cards.test.tsx`, and the property test in the same folder.
 
-- [ ] 5. Close the story in the docs
-  - [ ] 5.1 Set the story's line in `docs/epics/devices-and-bodies.md` to done. The edits to Tuya Requirement 5.4 and Home gateway Requirement 3.3 are already in the spec pull request; check they still match what was built, and change them only if the build differs.
-  - [ ] 5.2 Run the checks. If only Markdown changed in this group, say they were skipped for it.
+- [x] 5. Close the story in the docs
+  - [x] 5.1 Set the story's line in `docs/epics/devices-and-bodies.md` to done. The edits to Tuya Requirement 5.4 and Home gateway Requirement 3.3 are already in the spec pull request; check they still match what was built, and change them only if the build differs.
+  - [x] 5.2 Run the checks. If only Markdown changed in this group, say they were skipped for it.
   - Proved by: a diff showing only those lines changed.
 
 - [ ] 6. Owner: look at it on the real devices (needs the owner)

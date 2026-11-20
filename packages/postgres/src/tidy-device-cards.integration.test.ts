@@ -494,3 +494,115 @@ async function cleanupSenses(pool: Pool): Promise<void> {
   await pool.query("DELETE FROM app.installed_device WHERE provider_id = ANY($1)", devices);
   await pool.query("DELETE FROM app.provider WHERE id = ANY($1)", devices);
 }
+
+const FIX_DEVICE = "7e000000-0000-4000-8000-0000000000d1";
+const FIX_NAME = "Tidy fixes test";
+
+describeDatabase("PostgreSQL: tidy device cards (the review fixes)", () => {
+  let pool: Pool;
+  let runner: PgTenantTransactionRunner;
+
+  const capability = async (name: string) => (await pool.query(
+    "SELECT status, observed_result, version FROM app.provider_capability WHERE provider_id = $1 AND name = $2", [FIX_DEVICE, name])).rows[0];
+  async function check(checks: readonly Record<string, unknown>[]) {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL ROLE dead_reckoning_runtime");
+      await client.query("SELECT set_config('app.principal_id', $1, true)", [seed.owner]);
+      await client.query("SELECT set_config('app.principal_type', 'interactive_user', true)");
+      await client.query("SELECT set_config('app.organization_id', $1, true)", [seed.organization]);
+      await client.query("SELECT set_config('app.environment_ids', $1, true)", [JSON.stringify([seed.environment])]);
+      await client.query("SELECT set_config('app.operation', 'tenant_admin', true)");
+      await client.query("SELECT app.apply_device_checks($1, $2::jsonb, now())", [FIX_DEVICE, JSON.stringify(checks)]);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: databaseUrl, max: 4 });
+    runner = new PgTenantTransactionRunner(pool);
+    await cleanupFixes(pool);
+    await pool.query(`INSERT INTO app.provider (id, organization_id, environment_id, kind, display_alias, status)
+                      VALUES ($1, $2, $3, 'installed_device', $4, 'inactive')`, [FIX_DEVICE, seed.organization, seed.environment, FIX_NAME]);
+    await pool.query(`INSERT INTO app.installed_device (provider_id, organization_id, environment_id, device_model_id)
+                      VALUES ($1, $2, $3, (SELECT id FROM catalog.device_model WHERE slug = 'tuya-door-lock'))`, [FIX_DEVICE, seed.organization, seed.environment]);
+    for (const [name, kind] of [[DOORBELL, "read"], [BATTERY, "read"], [REMOTE, "physical_action"]]) {
+      await pool.query(`INSERT INTO app.provider_capability (organization_id, environment_id, provider_id, name, kind)
+                        VALUES ($1, $2, $3, $4, $5)`, [seed.organization, seed.environment, FIX_DEVICE, name, kind]);
+    }
+    const code = randomBytes(18).toString("base64url");
+    const token = randomBytes(32).toString("base64url");
+    const gateway = await runner.run(asOwner("tenant_admin"), (repositories) =>
+      repositories.gateways.add(seed.environment, `${FIX_NAME} Mac`, sha(code), new Date(Date.now() + 60_000)));
+    await pool.query("SELECT * FROM app.pair_gateway($1, $2, 'macOS 15', $3::jsonb)",
+      [sha(code), sha(token), JSON.stringify([{ protocol: "tuya-cloud", version: 1 }])]);
+    await runner.run(asOwner("tenant_admin"), (repositories) => repositories.gateways.assignDevice(seed.environment, FIX_DEVICE, gateway));
+  });
+
+  afterAll(async () => {
+    await cleanupFixes(pool);
+    await pool.end();
+  });
+
+  it("keeps a confirmed gateway action available after one failed check, and records the failure", async () => {
+    await pool.query("UPDATE app.provider_capability SET status = 'available' WHERE provider_id = $1 AND name = $2", [FIX_DEVICE, REMOTE]);
+    await check([{ capability: REMOTE, ok: false, result: "Tuya refused: command not supported." }]);
+    expect(await capability(REMOTE)).toMatchObject({ status: "available", observed_result: "Tuya refused: command not supported." });
+  });
+
+  it("still marks a gateway action that was never confirmed unavailable when its check fails", async () => {
+    await pool.query("UPDATE app.provider_capability SET status = 'unverified' WHERE provider_id = $1 AND name = $2", [FIX_DEVICE, REMOTE]);
+    await check([{ capability: REMOTE, ok: false, result: "Not offered." }]);
+    expect(await capability(REMOTE)).toMatchObject({ status: "unavailable", observed_result: "Not offered." });
+  });
+
+  it("writes a capability row only when its status or result changes", async () => {
+    await check([{ capability: BATTERY, ok: true, result: "Battery 80%." }]);
+    const first = await capability(BATTERY);
+    expect(first).toMatchObject({ status: "available", observed_result: "Battery 80%." });
+    await check([{ capability: BATTERY, ok: true, result: "Battery 80%." }]);
+    expect((await capability(BATTERY)).version).toBe(first.version);
+    await check([{ capability: BATTERY, ok: true, result: "Battery 79%." }]);
+    expect((await capability(BATTERY)).version).toBe(first.version + 1);
+    await check([{ capability: BATTERY, ok: false, result: "Battery 79%." }]);
+    expect(await capability(BATTERY)).toMatchObject({ status: "unavailable", version: first.version + 2 });
+  });
+
+  it("leaves a hidden sense out of the day's episode records", async () => {
+    const insert = (type: string) => pool.query(`INSERT INTO app.observation (organization_id, environment_id, provider_id, provider_kind,
+        source_identity, source_time_status, observation_type, fact, idempotency_key)
+      VALUES ($1, $2, $3, 'installed_device', 'fixes-test', 'unavailable', $4, '{}'::jsonb, $5)`,
+      [seed.organization, seed.environment, FIX_DEVICE, type, `${FIX_NAME}-${type}-${randomBytes(4).toString("hex")}`]);
+    await insert(DOORBELL);
+    await insert(BATTERY);
+    await pool.query("UPDATE app.provider_capability SET hidden_by_owner = true WHERE provider_id = $1 AND name = $2", [FIX_DEVICE, DOORBELL]);
+    const today = (await pool.query<{ day: string }>(
+      "SELECT (now() AT TIME ZONE time_zone)::date::text AS day FROM app.environment WHERE id = $1", [seed.environment])).rows[0]!.day;
+    const day = await runner.run(asOwner("tenant_admin"), (repositories) => repositories.episodes.loadDay(seed.environment, today));
+    const types = day!.observations.filter((item) => item.providerAlias === FIX_NAME).map((item) => item.observationType);
+    expect(types).toContain(BATTERY);
+    expect(types).not.toContain(DOORBELL);
+  });
+});
+
+async function cleanupFixes(pool: Pool): Promise<void> {
+  const gateways = await pool.query<{ id: string; service_principal_id: string }>(
+    "SELECT id, service_principal_id FROM app.gateway WHERE name LIKE $1", [`${FIX_NAME}%`]);
+  const ids = [gateways.rows.map((row) => row.id)];
+  const principalIds = [gateways.rows.map((row) => row.service_principal_id)];
+  await pool.query("DELETE FROM app.observation WHERE provider_id = $1", [FIX_DEVICE]);
+  await pool.query("UPDATE app.installed_device SET gateway_id = NULL WHERE provider_id = $1", [FIX_DEVICE]);
+  await pool.query("DELETE FROM app.gateway_pairing WHERE gateway_id = ANY($1)", ids);
+  await pool.query("DELETE FROM app.gateway WHERE id = ANY($1)", ids);
+  await pool.query("DELETE FROM app.service_principal_environment WHERE service_principal_id = ANY($1)", principalIds);
+  await pool.query("DELETE FROM app.service_principal WHERE id = ANY($1)", principalIds);
+  await pool.query("DELETE FROM app.provider_capability WHERE provider_id = $1", [FIX_DEVICE]);
+  await pool.query("DELETE FROM app.installed_device WHERE provider_id = $1", [FIX_DEVICE]);
+  await pool.query("DELETE FROM app.provider WHERE id = $1", [FIX_DEVICE]);
+}
