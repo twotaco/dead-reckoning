@@ -465,6 +465,10 @@ describe("the instructions for a Thought and a line", () => {
     expect(MATE_SYSTEM).toContain("World's description and Scenario");
   });
 
+  it("tell a Mate that a proposal is a request, not something already happening", () => {
+    expect(MATE_SYSTEM).toContain("Say you are asking for it, not that it is happening: it happens only once it runs, and you will hear the result.");
+  });
+
   it("leave staying silent to the Thought, not the line", () => {
     expect(MATE_SYSTEM).not.toMatch(/stay silent|empty say/u);
   });

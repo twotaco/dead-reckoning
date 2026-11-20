@@ -43,6 +43,7 @@ import { ROOMBA_960_BOUNDED_MOVEMENT_POLICY, resolveMovementSettings } from "@de
 
 import { channelWorkHandlers, postMemberMessage, worldClock } from "../src/channel-work.js";
 import { sceneAction } from "./scene-actions.js";
+import { createSceneActionLog, resultKind, sceneActionSummary } from "./scene-results.js";
 import { measureScene, share, ungroundedDetails, untoldReadingsStated, type SceneMeasures } from "./scene-measures.js";
 
 const SCENES = "apps/api/scripts/scenes";
@@ -111,6 +112,8 @@ type Played = {
   proposals: string[];
   /** Proposals refused because one was already waiting: asking again. */
   refused: string[];
+  /** Results the scene did not play, because no action of that device was open for them to answer. */
+  skipped: string[];
   mates: ChannelMate[];
   log: string[];
   seconds: number;
@@ -180,7 +183,8 @@ async function play(file: string): Promise<Played> {
   const summaries: string[] = [];
   const proposals: string[] = [];
   const refused: string[] = [];
-  const waiting: { providerId: string; action: string; command: Record<string, unknown>; label: string }[] = [];
+  const skipped: string[] = [];
+  const actions = createSceneActionLog();
   // A Movement_Loop: nobody approves in a scene, so a move counts as run once a seeded Look_Again follows it.
   const budget = config.director.moveBudget ?? 10;
   const moves: { id: string; response: Record<string, unknown> | null }[] = [];
@@ -329,21 +333,31 @@ async function play(file: string): Promise<Played> {
       closeLoop: async () => { loopOpen = false; },
       linkLookAgain: async () => undefined,
       // Nobody approves in a scene, so a proposal stays waiting, and another is refused, as the database does.
-      latest: async () => waiting.map((item) => ({ providerId: item.providerId, capability: item.action, approvalStatus: "pending",
-        commandStatus: "not_claimed", finishedAt: null, command: item.command, label: item.label, resultMediaIds: [] })),
+      latest: async () => [...new Set(actions.actions.map((item) => item.providerId))]
+        .map((providerId) => sceneActionSummary(actions.actions.filter((item) => item.providerId === providerId).at(-1)!)),
+      // A picture that answers an action: the same link and the same report the database gives (the action must be this device's, and still open).
+      recordActionResult: async (actionId: string, observationId: string) => {
+        const reading = observations.get(observationId);
+        if (reading === undefined || !actions.answer(actionId, reading, now())) throw new DeviceActionError("not_found", "No such open action for this device.");
+      },
+      outcomeOf: async (_env: string, actionId: string) => actions.outcomeOf(actionId,
+        aliasOf(actions.actions.find((item) => item.id === actionId)?.providerId ?? ""),
+        messages.some((line) => (line.request as { outcomeOf?: string } | null | undefined)?.outcomeOf === actionId)),
       propose: async (_env: string, mateId: string, action: string, requested: Record<string, unknown>, reason: string) => {
         const body = crew().find((mate) => mate.id === mateId)?.body;
         const providerId = body?.providerId;
-        if (waiting.some((item) => item.providerId === providerId)) {
+        if (actions.newestOpen(providerId ?? "") !== undefined) {
           refused.push(`${mates.get(mateId)?.name} asked for ${action} again while one was waiting`);
           throw new DeviceActionError("busy", "The device already has an action waiting or running.");
         }
         const stored = sceneAction(action, body?.capabilities.find((capability) => capability.name === action), requested);
-        waiting.push({ providerId: providerId ?? "", action, ...stored });
+        const id = `action-${proposals.length + 1}`;
+        actions.add({ id, providerId: providerId ?? "", mateId, action, ...stored, entry: body?.capabilities.find((capability) => capability.name === action)?.action,
+          purpose: reason, askedIn: null, createdAt: now(), finishedAt: null, resultObservationId: null, resultMediaIds: [] });
         const name = mates.get(mateId)?.name;
         proposals.push(`${name} proposed ${action} ${JSON.stringify(requested)}: "${reason}"`);
-        record({ senderKind: "card", senderLabel: "Approvals", body: `(${name} asks to ${stored.label}; it waits for a person.)` });
-        return `action-${proposals.length}`;
+        record({ senderKind: "card", senderLabel: "Approvals", body: `(${name} asks for ${stored.label}; it waits for a person.)` });
+        return id;
       },
     },
     events: {
@@ -427,6 +441,14 @@ async function play(file: string): Promise<Played> {
     if (step.sense) {
       const providerId = providers.get(step.sense.device);
       if (providerId === undefined) throw new Error(`${file}: step "${step.title}" names unknown device ${step.sense.device}`);
+      // A picture that answers an action answers the newest open action of its own device that returns that kind of result: as the board names the action by the id
+      // the database gave it, the scene names it by the id its own proposal got. With none open, no such picture could exist.
+      const answers = typeof step.sense.reported?.answersAction === "string" ? actions.newestOpenFor(providerId, resultKind(step.sense)) : undefined;
+      if (typeof step.sense.reported?.answersAction === "string" && answers === undefined) {
+        skipped.push(`"${step.title}": ${step.sense.device} had no open action whose result fits it, so the result was not played`);
+        process.stdout.write(`  ${step.title} (skipped: no open action that fits)\n`);
+        continue;
+      }
       const id = `obs-${observations.size + 1}`;
       const lookAgain = step.sense.capability === "local.telemetry.look-again";
       const lastMove = moves.at(-1);
@@ -436,7 +458,7 @@ async function play(file: string): Promise<Played> {
         lastMove.response = { sequenceExecutionResult: { terminalReason: "complete", stepMeasurements: measured === undefined ? [] : [
           { position: 1, linearDistance: measured.distance, turn: measured.turn }] } };
       }
-      const fact = { capability: step.sense.capability, ...(step.sense.summary ? { summary: step.sense.summary } : {}), ...step.sense.reported,
+      const fact = { capability: step.sense.capability, ...(step.sense.summary ? { summary: step.sense.summary } : {}), ...step.sense.reported, ...(answers === undefined ? {} : { answersAction: answers.id }),
         ...(step.sense.value === undefined ? {} : { value: step.sense.value, unit: step.sense.unit ?? "" }),
         ...(lookAgain ? { askedFor: lastMove?.id, terminalReason: step.sense.fact?.terminalReason ?? "completed", ...(measured ? { measured } : {}) } : {}) };
       const observation: ChannelObservation = { id, providerId, providerAlias: step.sense.device, observationType: step.sense.capability,
@@ -453,7 +475,7 @@ async function play(file: string): Promise<Played> {
     await settle();
     process.stdout.write(`  ${step.title}\n`);
   }
-  return { config, scene, messages, starts, summaries, proposals, refused, mates: crew(), log, seconds: (Date.now() - started) / 1000,
+  return { config, scene, messages, starts, summaries, proposals, refused, skipped, mates: crew(), log, seconds: (Date.now() - started) / 1000,
     usage, rescues: [], strayCitations, reflections, budgetRefused,
     readings: [...observations.values()].map((reading) => ({ id: reading.id, providerId: reading.providerId, at: reading.at,
       summary: String((reading.fact as { summary?: unknown }).summary ?? `${(reading.fact as { value?: unknown }).value ?? ""}`) })), thoughts, given };
@@ -661,7 +683,7 @@ function report(name: string, played: Played, checks: Checks, verdict: Verdict |
     "## Code check details",
     "",
     ...[...checks.repeats.map((item) => `- Repeat: ${item}`), ...checks.unseenTimes.map((item) => `- Time: ${item}`), ...checks.ungrounded.map((item) => `- Ungrounded: ${item}`), ...checks.bodilessLeaks.map((item) => `- Untold reading: ${item}`),
-      ...played.proposals.map((item) => `- Proposal: ${item}`), ...played.refused.map((item) => `- Asked again: ${item}`),
+      ...played.proposals.map((item) => `- Proposal: ${item}`), ...played.refused.map((item) => `- Asked again: ${item}`), ...played.skipped.map((item) => `- Not played: ${item}`),
       ...rescueTable(played.rescues), ...played.strayCitations.map((item) => `- Citation: ${item}`),
       ...checks.freshness.flatMap((speaker) => speaker.repeatedPhrases.map((item) => `- ${speaker.speaker} repeated "${item.phrase}" in ${item.lines} lines`))],
     "",

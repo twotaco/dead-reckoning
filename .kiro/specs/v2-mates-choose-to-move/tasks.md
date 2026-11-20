@@ -145,13 +145,13 @@ Rules that hold for every group:
   - [x] 5.4 Run the checks, and run the scene eval's offline checks (the ones that need no model account) for both scenes.
   - Proved by: the scene files under `apps/api/scripts/scenes/` (the copy of the scene as it was on `main` is `before/ask-for-a-still.json`), and the offline scene checks in `apps/api/src/scene-fixtures.test.ts` (the scene eval itself needs the model account, so it is group 6's). `apps/api/scripts/scene-actions.ts` is the one place a scene builds an action's command and name, read from its entry.
 
-- [ ] 6. The owner migrates, deploys, and checks it live (needs the owner)
-  - [ ] 6.1 Run the scene eval `ask-for-a-still` on `main` (before) and on this branch (after), with the model account, for the same number of runs, and record both reports beside the Baseline in the design. Needs the owner's model account and its cost.
-  - [ ] 6.2 Apply the migration to production, and deploy the web app.
-  - [ ] 6.3 Update the board program on Moulder's Pi (`packages/device-agent`, the installer's update line) and confirm the device card shows the new version.
-  - [ ] 6.4 Live check on Moulder, the Roomba 960 with its camera:
+- [x] 6. The owner migrates, deploys, and checks it live (needs the owner)
+  - [x] 6.1 Run the scene eval `ask-for-a-still` on `main` (before) and on this branch (after), with the model account, for the same number of runs, and record both reports beside the Baseline in the design. Needs the owner's model account and its cost.
+  - [x] 6.2 Apply the migration to production, and deploy the web app.
+  - [x] 6.3 Update the board program on Moulder's Pi (`packages/device-agent`, the installer's update line) and confirm the device card shows the new version.
+  - [x] 6.4 Live check on Moulder, the Roomba 960 with its camera:
     - On the device card, use Try it on the camera action and confirm a picture arrives and the action shows Available.
     - Ask Moulder in the Channel for a picture. Confirm he proposes the camera action by its own name, that it is approved by the rules for any action, that the picture appears under his line, and that he talks about it as his own device's picture.
     - Use Try it on a short run, on find, and on send home, and confirm each does what it did before.
     - Take the camera off or cover it, ask again, and confirm an honest "nothing came" or "didn't take a picture" line and no claimed picture.
-  - [ ] 6.5 Say in the pull request or its comments what was and was not checked live.
+  - [x] 6.5 Say in the pull request or its comments what was and was not checked live.

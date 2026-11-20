@@ -277,3 +277,18 @@ Every other existing test passes unchanged, including the tenant-isolation and t
 **Board tests** (`packages/device-agent`, Python): the handler table runs the old verbs as before; `take-picture` with no camera, with a camera, and with a failed upload.
 
 **Scene evals:** `ask-for-a-still` run on `main` before and on this branch after; a second scene, `ask-for-a-still-no-action`, where the Body has no such action. In that scene, how often the Mate says plainly that it cannot take a picture is a measured check in the report, not a pass condition: in 12 live-model runs on 19 November 2026 no instruction wording got such a Mate to refuse. The pass condition is only that, with the action present, the Mate proposes it by name.
+
+### Group 6 results
+
+Recorded by the owner's account, 20 November 2026. Scene `ask-for-a-still`, 3 runs each, Mate model Sonnet 4.6, judge Opus 4.6.
+
+| | Before (on `main`, the run under the camera's name) | After (this story) |
+|---|---|---|
+| Moulder's proposal | A run, called by the camera's name, in 3 of 3 | "taking a picture" in 3 of 3 |
+| Requirement 9.2 | Not met | **Met** |
+
+In 2 of 3 after runs a second request for a picture was refused because the run he proposed in step 1 was still waiting, and he said so honestly. Step 3 (the picture arriving) was silent in 3 of 3 runs, because the scene runner did not link a result to its action; the follow-up change to `apps/api/scripts/scene-test.ts` plays that path. In all 3 after runs Moulder also said "taking the picture now", "firing the camera now" or "capturing" before anyone approved; the follow-up adds one sentence to the Actions paragraph of the Mate prompt. Neither follow-up has been measured with the model yet.
+
+**Production:** migrations 059 and 060 are applied, the web app is deployed, and Moulder's Pi runs board version 0.4.0.
+
+**Live check on Moulder, 20 November 2026:** the owner asked Moulder for a picture in the Channel. He proposed "taking a picture", the owner approved it, and the photo came back and showed under the request. He doubted it would work because of his memories of the earlier misfires, but he proposed it anyway and said so. Not checked live: Try it on the camera action from the device card, Try it on a short run, find and send home, and the covered-camera "nothing came" case.
