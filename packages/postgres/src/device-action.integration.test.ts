@@ -82,8 +82,8 @@ describeDatabase("PostgreSQL device actions", () => {
     runner.run(asBoard(boards.get(providerId)!, "action_claim"), (repositories) => repositories.deviceActions.claimNext());
 
   it("runs a tried action once, on its own device's board, within its bounds", async () => {
-    // Asked for 10 minutes: the bounds allow two.
-    const actionId = await tryIt(ids.robot, { seconds: 600 });
+    // Asked for the most the entry allows: two minutes. (More is refused, not shortened: see general-actions.integration.test.ts.)
+    const actionId = await tryIt(ids.robot, { seconds: 120 });
     // Nothing for the other device's board.
     expect(await claim(ids.shed)).toBeNull();
     // Only under the claim operation.
@@ -243,7 +243,7 @@ describeDatabase("PostgreSQL device actions", () => {
     await pool.query("UPDATE app.provider SET paused_at = NULL WHERE id = $1", [ids.shed]);
 
     const first = await tryIt(ids.shed);
-    const second = await tryIt(ids.shed, { seconds: 1 });
+    const second = await tryIt(ids.shed, { seconds: 10 });
     const claimed = await claim(ids.shed);
     expect(claimed).toMatchObject({ actionId: second, command: { action: "bounded-run", seconds: 10 } });
     const replaced = await pool.query("SELECT approval_status FROM app.action_record WHERE id = $1", [first]);
@@ -279,7 +279,7 @@ describeDatabase("PostgreSQL device actions", () => {
       addresseeMateIds: [], wakeReason: "member", body: "Heading home.", observationIds: [], mediaIds: [],
     }));
     const propose = (capability: string) => runner.run(asAgent, (repositories) => repositories.deviceActions.propose(
-      seed.environment, ids.mate, capability, { seconds: 30 }, "Home time.", message.id));
+      seed.environment, ids.mate, capability, capability === RUN ? { seconds: 30 } : {}, "Home time.", message.id));
     const waiting = await propose(RUN);
     const homeward = await propose("local.action.dock");
     const rows = await pool.query("SELECT id, approval_status, blocked_reason, approval->>'how' AS how FROM app.action_record WHERE id = ANY($1)",

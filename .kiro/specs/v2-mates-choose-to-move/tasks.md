@@ -15,9 +15,9 @@ Rules that hold for every group:
 
 ## Tasks
 
-- [ ] 1. The database: the entry, the settings check, the link, and the first entries
-  - [ ] 1.1 Read the latest form of `app.bounded_command`, `app.try_device_action`, `app.propose_device_action` (the 14-argument form), `app.claim_device_action`, `app.finish_device_action`, `app.record_look_again` and `catalog.check_gateway_ways`, and list in the migration's header comment which migration each came from.
-  - [ ] 1.2 Add the migration `1762100000059_general_actions.sql`, with a `-- Down Migration` section that restores each replaced function exactly as it was, deletes `pending_work` rows of the new kind, and removes what it added:
+- [x] 1. The database: the entry, the settings check, the link, and the first entries
+  - [x] 1.1 Read the latest form of `app.bounded_command`, `app.try_device_action`, `app.propose_device_action` (the 14-argument form), `app.claim_device_action`, `app.finish_device_action`, `app.record_look_again` and `catalog.check_gateway_ways`, and list in the migration's header comment which migration each came from.
+  - [x] 1.2 Add the migration `1762100000059_general_actions.sql`, with a `-- Down Migration` section that restores each replaced function exactly as it was, deletes `pending_work` rows of the new kind, and removes what it added:
     - `catalog.check_action_entries`, a trigger on `catalog.device_model.capability_definitions` that refuses a malformed `action` object with a plain message for each rule in Requirement 1.4, and accepts a definition with none.
     - `app.action_command(definition, requested)`.
     - `app.bounded_command` with the entry lookup first and the three Roomba branches removed, the Tuya branches after it unchanged.
@@ -27,12 +27,12 @@ Rules that hold for every group:
     - The Action_Entries for the Roomba's `local.action.bounded-start-stop`, `local.action.find` and `local.action.dock`, giving the commands they give today.
     - The `pi.camera.take-picture` action on the `raspberry-pi-camera` model, and an untested capability row for each installed device that already has that model or part, as `...022` did for find and dock.
     - _Requirements: 1.1-1.6, 3.1-3.5, 5.3, 5.9, 6.1, 6.2, 7.1, 8.1-8.4_
-  - [ ] 1.3 Update `packages/postgres/MIGRATIONS.md` with one entry for the migration, and update `packages/postgres/src/migrations.test.ts` where it asserts the list, the columns, or the kinds, listing each change.
-  - [ ]* 1.4 Write the property tests
+  - [x] 1.3 Update `packages/postgres/MIGRATIONS.md` with one entry for the migration, and update `packages/postgres/src/migrations.test.ts` where it asserts the list, the columns, or the kinds, listing each change.
+  - [x]* 1.4 Write the property tests
     - **Property 1: A stored command's settings are within the entry's ranges and choices, and every setting is present**
     - **Property 2: A proposal with a setting outside its entry is never stored**
     - **Validates: Requirements 3.1, 3.2, 3.3, 3.5**
-  - [ ] 1.5 Write database integration tests with `POSTGRES_TEST_DATABASE_URL` set:
+  - [x] 1.5 Write database integration tests with `POSTGRES_TEST_DATABASE_URL` set:
     - The Roomba's run, dock and find store the same commands as before the migration (`{"action":"bounded-run","seconds":45}`, `{"action":"find"}`, `{"action":"dock"}`).
     - A setting out of range, of the wrong type, or unknown is refused with the sentence, in a proposal and in Try it, and nothing is stored.
     - A missing setting takes its default.
@@ -42,7 +42,7 @@ Rules that hold for every group:
     - Running the migration's Down section in a rolled-back transaction restores the replaced functions.
     - The existing row-level security tests, the tenant-isolation tests, and the existing device-action, movement, and Tuya tests pass.
     - _Requirements: 1.4, 3.1-3.5, 5.3, 5.9, 6.2, 8.3, 8.4_
-  - [ ] 1.6 Run the checks. Run the migration on a freshly recreated throwaway database as well as on the existing one, and say which was done. Ask the owner to drop a database; never run `DROP DATABASE` from a shell.
+  - [x] 1.6 Run the checks. Run the migration on a freshly recreated throwaway database as well as on the existing one, and say which was done. Ask the owner to drop a database; never run `DROP DATABASE` from a shell.
   - Proved by: the property tests in `packages/postgres/src/general-actions.property.test.ts`, the integration tests in `packages/postgres/src/general-actions.integration.test.ts`, and `packages/postgres/src/migrations.test.ts`.
 
 - [ ] 2. The Channel: what the Mate is given, and a proposal with settings

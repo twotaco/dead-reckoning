@@ -239,14 +239,15 @@ describeDatabase("PostgreSQL: Tuya devices through the Gateway (the database)", 
   });
 
   it("gives a capability its command from the registry, and every other name what it had", async () => {
-    const command = async (name: string) =>
-      (await pool.query("SELECT app.bounded_command($1, '{\"seconds\": 500}'::jsonb) AS command", [name])).rows[0].command;
+    const command = async (name: string, requested = '{"seconds": 500}') =>
+      (await pool.query("SELECT app.bounded_command($1, $2::jsonb) AS command", [name, requested])).rows[0].command;
     expect(await command(ALARM_TEST)).toEqual({ action: "tuya-command", code: "self_checking", value: true });
     expect(await command("tuya.action.alarm-mute")).toEqual({ action: "tuya-command", code: "muffling", value: true });
     expect(await command(UNLOCK)).toEqual({ action: "tuya-operation", operation: "door-lock-remote-unlock" });
-    expect(await command("local.action.bounded-start-stop")).toEqual({ action: "bounded-run", seconds: 120 });
-    expect(await command("local.action.find")).toEqual({ action: "find" });
-    expect(await command("local.action.dock")).toEqual({ action: "dock" });
+    // The run's entry refuses 500 seconds instead of shortening it, and find and dock take no settings (V2 Mates choose to move, Requirement 3.3).
+    expect(await command("local.action.bounded-start-stop", '{"seconds": 120}')).toEqual({ action: "bounded-run", seconds: 120 });
+    expect(await command("local.action.find", "{}")).toEqual({ action: "find" });
+    expect(await command("local.action.dock", "{}")).toEqual({ action: "dock" });
     expect(await command("tuya.reading.temperature")).toBeNull();
     expect(await command("no.such.action")).toBeNull();
     const volatility = await pool.query("SELECT provolatile FROM pg_proc WHERE proname = 'bounded_command'");

@@ -301,9 +301,25 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
           trigger: { kind: "event", summary: "Started, stuck, an error, bin full, or back on the dock." },
         },
         { name: "local.telemetry.robot-path", kind: "read", summary: "The path of a run, as positions from the dock." },
-        { name: "local.action.bounded-start-stop", kind: "physical_action", summary: "Start, then stop after a short bounded time." },
-        { name: "local.action.find", kind: "physical_action", summary: "Play a sound so it can be found (only off the dock)." },
-        { name: "local.action.dock", kind: "physical_action", summary: "Stop and go back to the dock." },
+        {
+          name: "local.action.bounded-start-stop", kind: "physical_action", summary: "Start, then stop after a short bounded time.",
+          action: {
+            label: "a {seconds}-second run, then back to the dock",
+            does: "Starts cleaning, stops after the number of seconds, then goes back to the dock.",
+            do: "bounded-run",
+            settings: { seconds: { type: "number", label: "How long", unit: "seconds", min: 10, max: 120, default: 45 } },
+            returns: "path",
+            within: 240,
+          },
+        },
+        {
+          name: "local.action.find", kind: "physical_action", summary: "Play a sound so it can be found (only off the dock).",
+          action: { label: "playing its sound", does: "Plays its sound so it can be found (only off the dock).", do: "find", settings: {}, returns: "nothing" },
+        },
+        {
+          name: "local.action.dock", kind: "physical_action", summary: "Stop and go back to the dock.",
+          action: { label: "going back to the dock", does: "Stops and goes back to the dock.", do: "dock", settings: {}, returns: "nothing" },
+        },
       ],
     }]);
   });
