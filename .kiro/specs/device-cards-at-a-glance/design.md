@@ -31,7 +31,7 @@ Everything a short card needs is already stored. The card is long because `Devic
 | Per-action switch | `owner_enabled`; `app.set_capability_switch` (`...057`); `PUT /api/worlds/:environmentId/devices/:id/capabilities/:name/switch` | Stays. The new function writes the same column. |
 | Hidden senses | `hidden_by_owner` and `app.set_capability_hidden` (`...062`); `PUT …/hidden`; the Channel's filters in `packages/postgres/src/channel-repository.ts` (lines 460, 575, 607, 628) and `episode-repository.ts` line 105 | The column and its filters stay and now also mean Not on this device for an action. The route and function stay, unused by the card. |
 | Checks written to capabilities | `app.apply_device_checks` (`...063`) | Skips a capability whose `hidden_by_owner` is true. |
-| Verbs per capability | `verbs` in `catalog.device_model.capability_definitions`, added by Find a device model (`.kiro/specs/find-a-device-model/`, migration `1762100000065`) | Read only. This story needs that migration merged first. |
+| Verbs per capability | `verbs` in `catalog.device_model.capability_definitions`, added by Find a device model (`.kiro/specs/find-a-device-model/`, migration `1762100000066`) | Read only. This story needs that migration merged first. |
 | Connected, login help, reach | `projectDevice` in `apps/api/src/animates-world.ts`; `GatewayReach`, `needsLogin`, `lastReachable`, `failingChecks` in `apps/mission-control/src/Gateways.tsx`; `boardLine` in `Platform.tsx` | `needsLogin` and the failing checks move to Connection. `boardLine` and the Gateway lines are no longer on the card. |
 | Safety sections and a missed-return alert | `ReturnSafetyPanel`, `ReturnSafety` (`ReturnSafety.tsx`, `GET /api/worlds/:id/devices/:id/return-policy`), `BoundedMovement.tsx`, `DeviceSafety` | Move into the Advanced fold unchanged. The alert is also read for the card (see below). |
 | A device's last action | `device.lastAction` (`DeviceActionView`) and `ActionStatus` in `MakerPages.tsx` | Used for the last-event line. |
@@ -67,7 +67,7 @@ No column is added. The two existing columns give the three states:
 | Not using | false | false |
 | Not on this device | false | true |
 
-`app.set_capability_use(target_environment_id uuid, target_provider_id uuid, capability_name text, use text)` is a new `SECURITY DEFINER` function in migration `1762100000066_device_cards_at_a_glance.sql` (the next free number after open pull request 108's `...065`; confirm at build time). It is written like `app.set_capability_switch` and `app.set_capability_hidden`:
+`app.set_capability_use(target_environment_id uuid, target_provider_id uuid, capability_name text, use text)` is a new `SECURITY DEFINER` function in migration `1762100000067_device_cards_at_a_glance.sql` (the next free number after Find a device model's `...066`; confirm at build time). It is written like `app.set_capability_switch` and `app.set_capability_hidden`:
 
 - Only the owner: `app.interactive_role_allows(organization_id, ARRAY['administrator'])`, `app.principal_has_environment_scope`, and `app.operation_is('action_approval')`, as the switch does.
 - `use` must be one of the three, else a plain error. A missing capability raises `P0002` as the switch does.

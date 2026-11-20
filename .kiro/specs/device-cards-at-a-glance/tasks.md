@@ -8,8 +8,8 @@ Task 7 needs the owner and is the last group. Nothing in tasks 1 to 6 touches pr
 
 Rules that hold for every group:
 
-- **Base first.** This story reads the `verbs` that Find a device model adds (migration `1762100000065`, `VERBS` in `apps/mission-control/src/registry-find.ts`). Before task 1, run `git fetch origin` and confirm that story's build is merged into `origin/main`, and that Mates choose when to speak group 11 (migration `...064`) is merged. If either is not, stop and ask. Do not build on a stale base.
-- Before task 1, confirm the migration number: the next free number on `origin/main` and in every open story branch. It is 1762100000066 at the time of writing. Add one migration. Never edit an existing one. Update `packages/postgres/MIGRATIONS.md` in the same commit, and give the migration a `-- Down Migration` section.
+- **Base first.** This story reads the `verbs` that Find a device model adds (migration `1762100000066`, `VERBS` in `apps/mission-control/src/registry-find.ts`). Before task 1, run `git fetch origin` and confirm that story's build is merged into `origin/main`, and that Mates choose when to speak group 11 (migration `...065`) is merged. If either is not, stop and ask. Do not build on a stale base.
+- Before task 1, confirm the migration number: the next free number on `origin/main` and in every open story branch. It is 1762100000067 at the time of writing. Add one migration. Never edit an existing one. Update `packages/postgres/MIGRATIONS.md` in the same commit, and give the migration a `-- Down Migration` section.
 - Never weaken or replace a row-level security policy, and add no grant on a table.
 - Do not change an existing test unless this story replaces the behaviour it checks. Those are the Tidy device cards tests of Requirement 5 (hide links, "Hidden senses") in `apps/mission-control/src/tidy-device-cards.test.tsx` and `packages/postgres/src/tidy-device-cards.integration.test.ts`, any card test that checks the board line, the Gateway line or the long capability list, and any Return safety or bounded movement component test that asserts the old Allowed, In force and Yours table or where the "Let its Mate propose short moves" checkbox is drawn (its requests, validation and saving stay tested unchanged). List each in the pull request with the requirement that replaces it. The tenant-isolation and transaction-runner tests, and the Tuya, Gateway, Safe Return Home and bounded movement tests pass unchanged. If any other test fails, stop and ask.
 - Before the pull request is updated, run `git fetch origin` and merge `origin/main`.
@@ -18,7 +18,7 @@ Rules that hold for every group:
 
 - [ ] 1. The database: one Use_State
   - [ ] 1.1 Read the latest form of `app.set_capability_switch` (`...057`), `app.set_capability_hidden` (`...062`), `app.apply_device_checks` (`...063`), the Channel's filters in `packages/postgres/src/channel-repository.ts` (the `hidden_by_owner` matches near lines 460, 575, 607 and 628) and the match in `episode-repository.ts` near line 105. List in the migration's header comment which migration each function came from.
-  - [ ] 1.2 Add the migration `1762100000066_device_cards_at_a_glance.sql`:
+  - [ ] 1.2 Add the migration `1762100000067_device_cards_at_a_glance.sql`:
     - `app.set_capability_use(target_environment_id, target_provider_id, capability_name, use)` as the design says: owner only, three allowed values, a plain error for anything else, both columns set, waiting unclaimed actions for that capability expired when the result is not In use, `REVOKE ... FROM PUBLIC`, `GRANT EXECUTE ... TO dead_reckoning_runtime`.
     - `app.apply_device_checks` replaced as a copy of `...063` that skips a capability with `hidden_by_owner`, and nothing else changed.
     - Down: drop `app.set_capability_use`, and restore `app.apply_device_checks` exactly as `...063` has it.
@@ -95,7 +95,7 @@ Rules that hold for every group:
   - Proved by: the full run, reported with its test count.
 
 - [ ] 7. Owner: look at it on the real devices (needs the owner)
-  - [ ] 7.1 Needs the owner. Deploy the build to the owner's environment, and apply migration `1762100000066` there. The owner does this, or asks for it.
+  - [ ] 7.1 Needs the owner. Deploy the build to the owner's environment, and apply migration `1762100000067` there. The owner does this, or asks for it.
   - [ ] 7.2 Needs the owner. Open Moulder's card and the Tuya lock's card on the live World. Check the card reads in a moment, the Status_Line is true, the Count_Line matches what is switched on, and Open reaches the page.
   - [ ] 7.3 Needs the owner. On the lock, set the doorbell Not on this device and the card, the counts and the Mates stop showing it; put it back. Set a sense Not using and check readings still show on the page and no Mate is told.
   - [ ] 7.4 Needs the owner. A missed-return alert on a real or replayed run shows at the top of Moulder's card.
