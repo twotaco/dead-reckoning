@@ -56,7 +56,7 @@ Sections in order, as on the board: hero; "Every device has a personality waitin
 
 Platform_Look tokens on `:root`: `--pl-bg #FFFFFF`, `--pl-card #F7F4EF`, `--pl-text #17152B`, `--pl-soft #55526E`, `--pl-rule #E6E1D8`, `--pl-band #17152B`, `--pl-accent #F2A541`, `--pl-on-accent #231400`, display `"Fraunces"` with `font-variation-settings: "SOFT" 100`, body `"Figtree"`. `[data-kiroween="on"]` redefines them: `#0E1022`, `#171A33`, `#F3F0FF`, `#B9B5D6`, `#262A4A`, `#07081A`, `#FF9A3C`, `#231000`. Every value is from the board. The old `:root` tokens in `styles.css` stay for pages this story does not restyle; the plain-pages story retires them.
 
-The Platform_Nav moves to these tokens on the homepage (laid over the hero) and on every other page without a skin. Inside `.world-skin` the nav keeps the platform's own dark bar, unchanged by Kiroween (Requirement 4.4).
+The Platform_Nav moves to these tokens on the homepage (laid over the hero) and on every other page without a skin. On a World's page the nav wears the Platform_Look too, without the Kiroween_Switch; the World's skin below it never reads these tokens (Requirement 4.4).
 
 ### `index.html`
 

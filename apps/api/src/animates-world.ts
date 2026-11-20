@@ -331,8 +331,10 @@ export class PgWorldService implements WorldService {
     if (this.images === undefined) return null;
     const snapshot = await this.runner.run(this.viewer, (repositories) => repositories.world.loadWorkspace(this.environmentId));
     const theme = parseWorldTheme(snapshot?.environment.theme ?? null);
-    // Only the picture the owner saved; previews never become public.
-    if (theme?.backdrop?.imageId !== imageId) return null;
+    // Only the pictures the owner kept: the skin's backdrop and each Mate's portrait. Previews never become public.
+    const kept = theme?.backdrop?.imageId === imageId
+      || (snapshot?.mates ?? []).some((mate) => mate.portraitImageId === imageId);
+    if (!kept) return null;
     return this.images.read(
       { organizationId: this.viewer.organizationId, environmentId: this.environmentId, imageId },
       { includeDraft: false },

@@ -249,6 +249,33 @@ describe("PgWorldService and /api/world", () => {
     await api.close();
   });
 
+  it("shows each public Mate's kept portrait", async () => {
+    const portrait = "3a9d1f7e-2c4b-4e8a-9f60-1b2c3d4e5f60";
+    const [first, ...rest] = snapshot.mates;
+    const withPortrait = { ...snapshot, mates: [{ ...first!, portraitImageId: portrait }, ...rest] };
+    const runner: TenantTransactionRunner = {
+      run: async (_context, operation) => operation({
+        world: { loadWorkspace: async () => withPortrait },
+        episodes: { list: async () => [] },
+      } as unknown as TenantRepositories),
+    };
+    const reads: unknown[] = [];
+    const images = {
+      putDraft: async () => undefined, keep: async () => true, remove: async () => undefined,
+      read: async (address: unknown, options: unknown) => { reads.push([address, options]); return { body: new TextEncoder().encode("jpeg") }; },
+    };
+    const api = createApi({
+      missionControl: new LocalMissionControlService(),
+      world: new PgWorldService(runner, viewerConfig!.viewer, ENV, undefined, images),
+    });
+    const view = (await api.inject({ method: "GET", url: "/api/world" })).json();
+    const url = view.smallWorld.mates[0].portraitUrl;
+    expect(url).toBe(`/api/world/skin/${portrait}.jpg`);
+    expect((await api.inject({ method: "GET", url })).statusCode).toBe(200);
+    expect(reads).toEqual([[{ organizationId: ORG, environmentId: ENV, imageId: portrait }, { includeDraft: false }]]);
+    await api.close();
+  });
+
   it("returns 503 when the workspace is missing or not configured", async () => {
     const runner: TenantTransactionRunner = {
       run: async (_context, operation) =>

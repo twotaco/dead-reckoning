@@ -617,9 +617,9 @@ describe("the Kiroween switch", () => {
     expect(signIn).toContain('class="kiroween-switch"');
   });
 
-  it("never appears on a World's page, which wears its own skin", () => {
+  it("never appears on a World's page, which wears its own skin under the Animates bar", () => {
     const html = renderPage("channel");
-    expect(html).toMatch(/<nav class="platform-nav"/u);
+    expect(html).toMatch(/<nav class="platform-nav pl-nav"/u);
     expect(html).not.toContain("kiroween-switch");
   });
 });

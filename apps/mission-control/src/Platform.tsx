@@ -330,9 +330,9 @@ export function Platform({
     window.scrollTo(0, 0);
   };
 
-  // A World's page wears its own skin; the Animates look and the Kiroween switch are for every other page.
+  // The Animates bar is on every page. A World's page wears its own skin below it, so the Kiroween switch is for every other page.
   const onWorldPage = worldAddress(route) !== null;
-  const navClass = onWorldPage ? "platform-nav" : `platform-nav pl-nav${route === "/" ? " pl-nav-over" : ""}`;
+  const navClass = `platform-nav pl-nav${route === "/" ? " pl-nav-over" : ""}`;
   return (
     <>
       <nav className={navClass} aria-label="Animates">
