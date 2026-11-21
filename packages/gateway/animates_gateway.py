@@ -26,6 +26,7 @@ import getpass
 import hashlib
 import hmac
 import json
+import logging
 import os
 import platform
 import queue
@@ -42,7 +43,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 DEVICE_LOOP_SECONDS = 300
 # How often the gateway looks for a changed login between passes, so rerunning
 # `login` (say, after a camera moves to a new address) reconnects it in seconds.
@@ -1410,6 +1411,8 @@ TAPO_UNITS = {"brightness": "percent", "saturation": "percent", "hue": "degrees"
 MSG_TAPO_LOGIN = ("The Tapo login was refused. Check the Tapo account's email and password, and turn on Third-Party Compatibility "
                   "in the Tapo app if newer firmware asks for it, then run login again.")
 MSG_TAPO_SILENT = "The device did not answer. A firmware update or a changed address are the usual causes."
+MSG_TAPO_TPAP = ("This device uses an encryption the gateway can't speak yet. In the Tapo app, turn on Me -> Third-Party Services -> "
+                 "Third-Party Compatibility, with the device online. If it is already on, turn it off and on again.")
 MSG_TAPO_ABSENT = "this device does not report that"
 MSG_TAPO_MAYBE_SENT = ("The command may have reached the device: it did not answer in time, so the gateway cannot say whether it acted. "
                        "It will not be sent again.")
@@ -1449,7 +1452,27 @@ def _import_kasa():
     except Exception as error:  # noqa: BLE001 - a broken install (a wrong build, a bad file) is as good as none
         detail = "" if isinstance(error, ImportError) else f" It would not load ({type(error).__name__})."
         raise TapoError("library", tapo_library_message() + detail) from None
+    guard_library_logging()
     return kasa
+
+
+class _LibraryLogHandler(logging.Handler):
+    """Sends the Tapo library's own warnings to the Gateway's log, through redact(): they can name the device's address."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            log(f"[{record.name}] {self.format(record)}")
+        except Exception:  # noqa: BLE001 - logging never fails the caller
+            pass
+
+
+def guard_library_logging() -> None:
+    """Make the library's log records pass through redact() and stop them reaching any other handler. Safe to call twice."""
+    library = logging.getLogger("kasa")
+    if not any(isinstance(h, _LibraryLogHandler) for h in library.handlers):
+        library.addHandler(_LibraryLogHandler(logging.WARNING))
+    library.setLevel(logging.WARNING)
+    library.propagate = False
 
 
 class _KasaDevice:
@@ -1465,6 +1488,8 @@ class _KasaDevice:
             return error
         if isinstance(error, getattr(kasa, "AuthenticationError", ())):
             return TapoError("login", MSG_TAPO_LOGIN)
+        if any(c.__name__ == "UnsupportedDeviceError" for c in type(error).__mro__) and "TPAP" in str(error):
+            return TapoError("unreachable", MSG_TAPO_TPAP)
         timed_out = getattr(getattr(kasa, "exceptions", None), "TimeoutError", ())
         if refusing and isinstance(error, getattr(kasa, "DeviceError", ())) and not isinstance(error, timed_out):
             return TapoError("refused", redact(str(error))[:200])
