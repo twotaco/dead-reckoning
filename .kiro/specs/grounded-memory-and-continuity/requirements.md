@@ -120,8 +120,10 @@ The frozen spec decided memories without numeric scoring. Recall by importance n
 #### Acceptance Criteria
 
 1. WHEN a wrap-up finds that the Exchange established a fact about the home, its devices, or its routines, with sensed or told_by_member Sources, THE system SHALL add it as a World_Fact.
+   - [Merge the World's facts](../merge-the-world-s-facts/requirements.md) Requirement 1 narrows a World_Fact to a State: something that stays true until something changes it, never a single event.
 2. THE system SHALL accept a sensed Source for a World_Fact only when a Channel message in the Exchange cited that Observation, so a World_Fact never gives a Mate a reading that did not reach the Channel.
 3. THE system SHALL give the active World_Facts to every Mate turn, after the running World summary.
+   - Replaced by [Merge the World's facts](../merge-the-world-s-facts/requirements.md) Requirement 4: each Mate is given at most 12 facts, as fields with their history.
 4. WHEN later evidence contradicts a World_Fact, THE system SHALL retire it with its reason, and SHALL keep it out of every later turn.
 5. THE system SHALL let Mates disagree about what a World_Fact means, and SHALL not let an inference become a World_Fact.
 6. THE running World summary SHALL continue as it is, and World_Facts SHALL add to it rather than replace it.

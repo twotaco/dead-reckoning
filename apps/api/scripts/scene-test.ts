@@ -36,10 +36,10 @@ import {
 } from "@dead-reckoning/application";
 import type {
   ChannelCapability, ChannelMate, ChannelMessageRecord, ChannelObservation, ClaimedWork, MateThoughtRecord, NewMateThought, PendingWorkKind, TenantRepositories,
-  TenantTransactionRunner, VerifiedPrincipalContext,
+  TenantTransactionRunner, VerifiedPrincipalContext, WorldFact,
 } from "@dead-reckoning/postgres";
 
-import { DeviceActionError } from "@dead-reckoning/postgres";
+import { DeviceActionError, FACT_HISTORY_GIVEN } from "@dead-reckoning/postgres";
 import { ROOMBA_960_BOUNDED_MOVEMENT_POLICY, resolveMovementSettings } from "@dead-reckoning/domain";
 
 import { channelWorkHandlers, postMemberMessage, worldClock } from "../src/channel-work.js";
@@ -205,7 +205,8 @@ async function play(file: string): Promise<Played> {
   const messages: ChannelMessageRecord[] = [];
   const observations = new Map<string, ChannelObservation>();
   let summary: { summary: string; throughSequence: number } | null = null;
-  const worldFacts: { id: string; statement: string; sources: unknown[]; establishedAt: string }[] = [];
+  let factCount = 0;
+  const worldFacts: WorldFact[] = [];
   const usage: Usage[] = [];
   const thoughts: MateThoughtRecord[] = [];
   const given = new Map<string, string[]>();
@@ -257,9 +258,20 @@ async function play(file: string): Promise<Played> {
       stillKey: async (_env: string, mediaIds: readonly string[]) => mediaIds[0] ?? null,
       summary: async () => summary,
       worldFacts: async () => [...worldFacts],
-      addWorldFact: async (_env: string, fact: { statement: string; sources: unknown[] }) => {
-        worldFacts.push({ id: `fact-${worldFacts.length + 1}`, ...fact, establishedAt: now() });
+      addWorldFact: async (_env: string, fact: { statement: string; sources: unknown[]; importance?: number }) => {
+        worldFacts.push({ id: `fact-${++factCount}`, statement: fact.statement, sources: fact.sources, establishedAt: now(),
+          importance: fact.importance ?? 3, history: [], changes: 0, firstAt: now() });
         return [];
+      },
+      // As the database does: the replaced fact is retired and the new one carries its chain.
+      replaceWorldFact: async (_env: string, replacedId: string, fact: { statement: string; sources: unknown[]; importance?: number }) => {
+        const at = worldFacts.findIndex((held) => held.id === replacedId);
+        if (at < 0) return false;
+        const [replaced] = worldFacts.splice(at, 1);
+        worldFacts.push({ id: `fact-${++factCount}`, statement: fact.statement, sources: fact.sources, establishedAt: now(),
+          importance: fact.importance ?? 3, changes: replaced!.changes + 1, firstAt: replaced!.firstAt,
+          history: [{ statement: replaced!.statement, establishedAt: replaced!.establishedAt, retiredAt: now() }, ...replaced!.history].slice(0, FACT_HISTORY_GIVEN) });
+        return true;
       },
       retireWorldFact: async (_env: string, id: string) => {
         const at = worldFacts.findIndex((fact) => fact.id === id);
