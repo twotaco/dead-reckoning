@@ -317,6 +317,8 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
             settings: { seconds: { type: "number", label: "How long", unit: "seconds", min: 10, max: 120, step: 1, default: 45 } },
             returns: "path",
             within: 240,
+            // Classify outcomes from post-action evidence (migration 71): its path reading is what answers it.
+            answeredBy: "local.telemetry.robot-path",
           },
         },
         {

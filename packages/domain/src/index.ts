@@ -1,6 +1,7 @@
 export * from "./character-schemas.js";
 export * from "./physical-action.js";
 export * from "./action-entry.js";
+export * from "./outcome-classifier.js";
 export * from "./reading-age.js";
 
 export type StableId = string;

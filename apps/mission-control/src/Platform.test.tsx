@@ -459,6 +459,41 @@ describe("Platform", () => {
     expect(done).toContain("Started, cleaned for 30 seconds, then went back to the dock.");
   });
 
+  it("shows what an action's outcome rests on, on the device card and in the Channel (Classify outcomes, Requirement 7)", () => {
+    const at = "2026-11-12T09:02:00.000Z";
+    const base = { id: "a1", capability: "pi.camera.take-picture", requestedBy: "owner" as const, state: "done" as const, summary: "Took a picture and sent it.", at };
+    const worked = renderToStaticMarkup(<ActionStatus action={{ ...base, outcome: "successful", evidence: {
+      reason: "Its picture came back after the command.", missing: null,
+      cited: [{ reading: "pi.camera.frame-observation", at: "2026-11-12T09:01:30.000Z", summary: "A picture taken when asked." }] } }} />);
+    expect(worked).toContain("Try it: Worked.");
+    expect(worked).toContain("Its picture came back after the command.");
+    expect(worked).not.toContain("Took a picture and sent it.");
+    expect(worked).toContain("Shown by <code>pi.camera.frame-observation</code>");
+    expect(worked).toContain("A picture taken when asked.");
+
+    const unsure = renderToStaticMarkup(<ActionStatus action={{ ...base, capability: "local.action.find", outcome: "inconclusive", evidence: {
+      reason: "Nothing the device can sense shows this.", missing: "a sense that can show it", cited: [] } }} />);
+    expect(unsure).toContain("Not sure it worked.");
+    expect(unsure).toContain("Nothing the device can sense shows this.");
+    expect(unsure).toContain("What would settle it: a sense that can show it.");
+    expect(unsure).not.toContain("Shown by");
+
+    const notSent = renderToStaticMarkup(<ActionStatus action={{ ...base, outcome: "failed", evidence: {
+      reason: "Nothing was sent.", missing: null, cited: [] } }} />);
+    expect(notSent).toContain("Didn&#x27;t work.");
+    expect(notSent).toContain("Nothing was sent.");
+    expect(notSent).not.toContain("What would settle it");
+
+    const channel = renderToStaticMarkup(<Channel entries={[{
+      id: "m1", at, kind: "mate", speaker: "Moulder", mateId: "moulder", text: "Let me look.", addressedTo: [], wake: "heartbeat", showedPicture: false,
+      proposal: { actionId: "a1", what: "taking a picture", state: "done", outcome: "inconclusive", summary: "Took a picture and sent it.",
+        evidence: { reason: "Nothing came back from the device after the command.", missing: "the device's own picture after the command", cited: [] } },
+    }]} />);
+    expect(channel).toContain("Did:</strong> taking a picture (not sure it worked).");
+    expect(channel).toContain("Nothing came back from the device after the command.");
+    expect(channel).toContain("What would settle it: the device&#x27;s own picture after the command.");
+  });
+
   it("shows a Mate's proposed run in the Channel, with Approve and Decline only for those who decide", () => {
     const proposing: ChannelEntry = {
       id: "m1", at: "2026-11-12T10:00:00.000Z", kind: "mate", speaker: "Moulder", mateId: "moulder",

@@ -1,5 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
+import { validDeviceEvidence } from "@dead-reckoning/domain";
+
 import {
   DeviceActionError,
   MovementCapabilityError,
@@ -270,16 +272,20 @@ export class ControllerService {
     const input = (body ?? {}) as Record<string, unknown>;
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
     const sent = input.sent === "sent" || input.sent === "not_sent" || input.sent === "uncertain" ? input.sent : null;
-    const outcome = input.outcome === "successful" || input.outcome === "failed" || input.outcome === "inconclusive" ? input.outcome : null;
-    const response = input.response !== null && typeof input.response === "object" && !Array.isArray(input.response)
+    // The board's own word is kept for older programs and never refused; the server decides the outcome from the evidence.
+    const said = input.outcome === "successful" || input.outcome === "failed" || input.outcome === "inconclusive" ? input.outcome : undefined;
+    const given = input.response !== null && typeof input.response === "object" && !Array.isArray(input.response)
       ? input.response as Record<string, unknown> : {};
+    // The device's own before-and-after reading, only in the shape the classifier reads; a malformed one is dropped.
+    const { evidence, ...rest } = given;
+    const response = evidence === undefined || validDeviceEvidence(evidence) === null ? rest : { ...rest, evidence };
     if (typeof actionId !== "string" || !uuid.test(actionId) || typeof input.claimId !== "string" || !uuid.test(input.claimId)
-        || sent === null || outcome === null || JSON.stringify(response).length > 4_000) {
+        || sent === null || JSON.stringify(response).length > 4_000) {
       throw new ControllerError("invalid_input", "That isn't a result for an action.");
     }
     try {
       await this.runner.run(context, (repositories) =>
-        repositories.deviceActions.finish(actionId, input.claimId as string, { sent, outcome, response }));
+        repositories.deviceActions.finish(actionId, input.claimId as string, { sent, ...(said === undefined ? {} : { outcome: said }), response }));
     } catch (error) {
       if (error instanceof DeviceActionError && error.code !== "not_allowed") throw new ControllerError("invalid_input", error.message);
       throw error;

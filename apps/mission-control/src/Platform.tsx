@@ -46,6 +46,13 @@ export type ConnectionProtocol = Readonly<{
 
 type ModelLabel = Readonly<{ id: string; manufacturer: string; model: string }>;
 
+/** What a settled outcome rests on (Classify outcomes from post-action evidence, Requirement 7). */
+export type OutcomeEvidenceView = Readonly<{
+  reason: string;
+  missing: string | null;
+  cited: readonly Readonly<{ reading: string; at: string; summary: string | null }>[];
+}>;
+
 export type DeviceActionView = Readonly<{
   id: string;
   capability: string;
@@ -54,6 +61,8 @@ export type DeviceActionView = Readonly<{
   outcome: "successful" | "failed" | "inconclusive" | null;
   summary: string;
   at: string;
+  /** What the settled outcome rests on; null or absent until it is settled. */
+  evidence?: OutcomeEvidenceView | null;
 }>;
 
 /** A sense's place on the device card, from its registry entry. */
@@ -479,6 +488,8 @@ export type ChannelEntry = Readonly<{
     summary: string;
     /** The picture the device sent back for it, once one is linked. */
     pictureUrl?: string | null;
+    /** What the settled outcome rests on; null or absent until it is settled. */
+    evidence?: OutcomeEvidenceView | null;
   }> | null;
 }>;
 
@@ -505,6 +516,27 @@ const PROPOSAL_LABELS: Readonly<Record<NonNullable<ChannelEntry["proposal"]>["st
   lapsed: "Didn't do",
 };
 
+/**
+ * What an outcome rests on: what was missing when nobody can say, and each Observation it cites with its reading and
+ * time, so the owner can check it (Classify outcomes from post-action evidence, Requirement 7).
+ */
+export function OutcomeEvidence({ evidence }: Readonly<{ evidence: OutcomeEvidenceView }>) {
+  return (
+    <div className="outcome-evidence">
+      {evidence.missing === null ? null : <p className="muted">What would settle it: {evidence.missing}.</p>}
+      {evidence.cited.length === 0 ? null : (
+        <ul className="outcome-cited">
+          {evidence.cited.map((cited, index) => (
+            <li key={`${index}-${cited.reading}-${cited.at}`} className="muted">
+              Shown by <code>{cited.reading}</code>, {formatWhen(cited.at)}{cited.summary === null ? "" : `: ${cited.summary}`}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** A Mate's proposed action under its message, with Approve and Decline while it waits. */
 export function ProposalBox({ proposal, speaker, decide }: Readonly<{
   proposal: NonNullable<ChannelEntry["proposal"]>;
@@ -518,8 +550,9 @@ export function ProposalBox({ proposal, speaker, decide }: Readonly<{
     <div className={`proposal proposal-${proposal.state}`}>
       <p>
         <strong>{PROPOSAL_LABELS[proposal.state]}:</strong> {proposal.what}
-        {outcome ? ` (${outcome})` : ""}. <span className="muted">{proposal.summary}</span>
+        {outcome ? ` (${outcome})` : ""}. <span className="muted">{proposal.evidence ? proposal.evidence.reason : proposal.summary}</span>
       </p>
+      {proposal.evidence ? <OutcomeEvidence evidence={proposal.evidence} /> : null}
       {proposal.pictureUrl ? <ChannelPicture url={proposal.pictureUrl} speaker={speaker} /> : null}
       {proposal.state === "waiting_for_approval" && decide && (
         <div className="found-actions">
