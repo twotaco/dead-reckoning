@@ -51,17 +51,17 @@ Rules that hold for every group:
   - [x] 2.4 Run the checks.
   - Proved by: `apps/api/src/device-cards-at-a-glance.test.ts`, and the unchanged API tests for the switch and hidden routes.
 
-- [ ] 3. The summary, as pure functions
-  - [ ] 3.1 Add `apps/mission-control/src/device-summary.ts` with `useOf`, `cardSummary(device, now)` and `isDefaultLimits(settings)`, as the design says. Import `VERBS` from `registry-find.ts`. Name no device, model or capability.
+- [x] 3. The summary, as pure functions
+  - [x] 3.1 Add `apps/mission-control/src/device-summary.ts` with `useOf`, `cardSummary(device, now)` and `isDefaultLimits(settings)`, as the design says. Import `VERBS` from `registry-find.ts`. Name no device, model or capability.
     - _Requirements: 1.2 to 1.6, 3.2 to 3.5, 4.1 to 4.4, 8.3, 8.4_
-  - [ ]* 3.2 Write the property tests in `apps/mission-control/src/device-summary.property.test.ts`
+  - [x]* 3.2 Write the property tests in `apps/mission-control/src/device-summary.property.test.ts`
     - **Property 2: `allowed <= actions <= all` and `tested <= all` for any capability list**
     - **Property 3: The chips are the distinct verbs of In use capabilities, in `VERBS` order, and a Not using or Not on this device capability adds none**
     - **Property 4: The Status_Line depends only on paused, connected and the newest time**
     - **Property 5: The last event is never a reading from a capability with no verbs or one that is Not on this device**
     - **Validates: Requirements 1.2 to 1.5, 3.2 to 3.4, 4.1, 4.2, 4.4**
-  - [ ] 3.3 Write unit tests in `apps/mission-control/src/device-summary.test.ts` for each Status_Line, the Count_Line with no actions and with none at all, the last-event line (action newer than a reading, reading newer, neither, a battery reading newer than both left out, a Not on this device reading left out, a Not using reading kept), and a device whose registry entry has no verbs.
-  - [ ] 3.4 Run the checks.
+  - [x] 3.3 Write unit tests in `apps/mission-control/src/device-summary.test.ts` for each Status_Line, the Count_Line with no actions and with none at all, the last-event line (action newer than a reading, reading newer, neither, a battery reading newer than both left out, a Not on this device reading left out, a Not using reading kept), and a device whose registry entry has no verbs.
+  - [x] 3.4 Run the checks.
   - Proved by: `apps/mission-control/src/device-summary.property.test.ts` and `apps/mission-control/src/device-summary.test.ts`.
 
 - [ ] 4. The card
