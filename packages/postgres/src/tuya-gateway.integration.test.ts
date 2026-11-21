@@ -104,7 +104,11 @@ describeDatabase("PostgreSQL: Tuya devices through the Gateway (the database)", 
     runner.run(asGateway(principalId, "action_claim", providerId), (repositories) => repositories.deviceActions.claimNext());
   const finishAs = (principalId: string, providerId: string, actionId: string, claimId: string) =>
     runner.run(asGateway(principalId, "action_result", providerId), (repositories) =>
-      repositories.deviceActions.finish(actionId, claimId, { sent: "sent", outcome: "successful", response: { summary: "Unlocked." } }));
+      repositories.deviceActions.finish(actionId, claimId, { sent: "sent", outcome: "successful", response: {
+        summary: "Unlocked.",
+        // The Gateway's own before-and-after: what makes it successful, not the word (Classify outcomes, Requirement 5.6).
+        evidence: { capability: "tuya.event.unlock-app", before: false, value: true, wanted: true, at: new Date().toISOString() },
+      } }));
   const status = async (providerId: string, name: string) =>
     (await pool.query("SELECT status, owner_enabled, removed_at FROM app.provider_capability WHERE provider_id = $1 AND name = $2", [providerId, name])).rows[0];
 

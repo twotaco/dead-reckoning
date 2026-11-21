@@ -385,7 +385,8 @@ describeDatabase("PostgreSQL: general actions (the database)", () => {
     const out = await runner.run(asAgent, (repositories) => repositories.deviceActions.outcomeOf(seed.environment, action));
     expect(out).toMatchObject({
       mateId: null, movement: false, lineExists: false, resultObservationId: null, deviceAlias: `${NAME} robot`,
-      action: { label: "playing its sound", commandStatus: "sent", outcome: "successful" }, entry: { returns: "nothing" },
+      // The board's "successful" is ignored: nothing the robot senses shows a sound (Classify outcomes, Requirement 1.4).
+      action: { label: "playing its sound", commandStatus: "sent", outcome: "inconclusive" }, entry: { returns: "nothing" },
     });
     // Once its line is in the Channel, the worker is told so.
     await runner.run(asAgent, (repositories) => repositories.channel.post({
@@ -398,7 +399,7 @@ describeDatabase("PostgreSQL: general actions (the database)", () => {
     await clearActions();
   });
 
-  it("marks the camera's take-a-picture action Available when the owner tries it and the board reports a picture", async () => {
+  it("marks the camera's take-a-picture action Available when the owner tries it and its picture settles the outcome", async () => {
     await clearActions();
     await pool.query(`INSERT INTO app.provider_capability (organization_id, environment_id, provider_id, name, kind)
                       VALUES ($1, $2, $3, $4, 'physical_action') ON CONFLICT DO NOTHING`, [seed.organization, seed.environment, ids.other, PICTURE]);
@@ -408,8 +409,17 @@ describeDatabase("PostgreSQL: general actions (the database)", () => {
     expect(claimed).toMatchObject({ actionId: action, command: { action: "take-picture" } });
     await runner.run(asBoard(boards.get(ids.other)!, "action_result"), (repositories) =>
       repositories.deviceActions.finish(action, claimed!.claimId, { sent: "sent", outcome: "successful", response: { summary: "Took a picture and sent it." } }));
+    // The board's word tests nothing (Classify outcomes, Requirement 1.4): the picture has not been seen yet.
+    const before = await pool.query("SELECT status FROM app.provider_capability WHERE provider_id = $1 AND name = $2", [ids.other, PICTURE]);
+    expect(before.rows[0]?.status).not.toBe("available");
+    // Its picture arrives and the outcome is settled from it: that tests it.
+    const picture = await addObservation(ids.other, "general-actions-taken-picture");
+    await runner.run(asAgent, (repositories) => repositories.deviceActions.settleOutcome(action, {
+      outcome: "successful", reason: "Its picture came back after the command.", missing: null,
+      cited: [{ id: picture, capability: "pi.camera.frame-observation", value: null, at: new Date().toISOString(), source: "observation", answersAction: true }],
+    }));
     const row = await pool.query("SELECT status, observed_result FROM app.provider_capability WHERE provider_id = $1 AND name = $2", [ids.other, PICTURE]);
-    expect(row.rows[0]).toEqual({ status: "available", observed_result: "Took a picture and sent it." });
+    expect(row.rows[0]).toEqual({ status: "available", observed_result: "Its picture came back after the command." });
     await pool.query("DELETE FROM app.pending_work WHERE dedupe_key = $1", [`outcome:${action}`]);
     await clearActions();
   });

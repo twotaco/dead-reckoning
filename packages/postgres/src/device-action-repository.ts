@@ -1,5 +1,8 @@
 import type { QueryResultRow } from "pg";
-import { actionEntryOf, actionLabel, BOUNDED_MOVEMENT_CAPABILITY, type ActionEntry } from "@dead-reckoning/domain";
+import {
+  actionEntryOf, actionLabel, BOUNDED_MOVEMENT_CAPABILITY, citedObservationIds, classifyOutcome, deviceReportOf, expectationOf,
+  type ActionEntry, type Classification,
+} from "@dead-reckoning/domain";
 
 import type { RepositoryTransactionClient } from "./repositories.js";
 import type { VerifiedPrincipalContext } from "./transaction-runner.js";
@@ -42,8 +45,24 @@ export type BoundedMovementProposalRecord = Readonly<{
 
 export type DeviceActionResult = Readonly<{
   sent: "sent" | "not_sent" | "uncertain";
-  outcome: "successful" | "failed" | "inconclusive";
+  /**
+   * The board's or Gateway's own word, kept for older programs and ignored: the outcome stored is the classifier's
+   * (Classify outcomes from post-action evidence, Requirement 5.2).
+   */
+  outcome?: "successful" | "failed" | "inconclusive" | undefined;
+  /** The Device_Answer. Its `evidence`, when present, is the device's own before-and-after reading. */
   response: Readonly<Record<string, unknown>>;
+}>;
+
+/** An Observation an outcome cites, for showing beside it. */
+export type CitedObservation = Readonly<{
+  id: string;
+  /** The read capability it is a reading of. */
+  capability: string;
+  /** When the reading was taken: the device's own time when it gave one, else when it arrived. */
+  at: string;
+  summary: string | null;
+  mediaIds: readonly string[];
 }>;
 
 /** The latest action on a device, for its card. */
@@ -55,6 +74,10 @@ export type DeviceActionSummary = Readonly<{
   approvalStatus: "pending" | "approved" | "rejected" | "expired";
   commandStatus: "not_claimed" | "claimed" | "not_sent" | "sent" | "uncertain";
   outcome: "successful" | "failed" | "inconclusive" | null;
+  /** Why, in plain words, once the outcome is settled; null before. */
+  reason: string | null;
+  /** The Observations the settled outcome cites. */
+  cited: readonly CitedObservation[];
   command: DeviceCommand | null;
   response: Readonly<Record<string, unknown>> | null;
   blockedReason: string | null;
@@ -157,6 +180,11 @@ export interface DeviceActionRepository {
   finish(actionId: string, claimId: string, result: DeviceActionResult): Promise<void>;
   /** Links an Observation that names an action (fact.answersAction) to it; raises not_found when it does not belong. */
   recordActionResult(actionId: string, observationId: string): Promise<void>;
+  /**
+   * Stores a finished action's outcome, reason and cited Observations once (the character agent, after its
+   * `within` time). True when this call settled it; false when it was already settled, which stays as it was.
+   */
+  settleOutcome(actionId: string, classification: Classification): Promise<boolean>;
   /** What the worker needs to report how an action went, or null when there is no such action. */
   outcomeOf(environmentId: string, actionId: string): Promise<ActionOutcomeInput | null>;
   latest(environmentId: string): Promise<readonly DeviceActionSummary[]>;
@@ -166,8 +194,14 @@ type Row = QueryResultRow & Record<string, unknown>;
 
 const SUMMARY_COLUMNS = `a.id, a.provider_id, c.name AS capability, a.requested_by, a.approval_status, a.command_status,
   a.outcome, a.command, a.device_response, a.blocked_reason, a.created_at, a.finished_at, a.channel_message_id, a.purpose,
-  a.expires_at, found.definition,
-  (SELECT o.media_ids FROM app.observation AS o WHERE o.id = a.result_observation_id) AS result_media_ids`;
+  a.expires_at, found.definition, a.outcome_reason,
+  (SELECT o.media_ids FROM app.observation AS o WHERE o.id = a.result_observation_id) AS result_media_ids,
+  (SELECT coalesce(jsonb_agg(jsonb_build_object('id', o.id, 'capability', o.observation_type,
+            'at', coalesce(o.source_time, o.received_at), 'summary', o.fact->>'summary', 'mediaIds', o.media_ids)
+          ORDER BY coalesce(o.source_time, o.received_at)), '[]'::jsonb)
+   FROM app.observation AS o
+   WHERE o.organization_id = a.organization_id AND o.environment_id = a.environment_id
+     AND o.id::text IN (SELECT jsonb_array_elements_text(a.post_observation_ids))) AS cited`;
 
 /** The registry definition of the action's capability, found as the Channel finds a capability's. */
 const DEFINITION_JOIN = `LEFT JOIN LATERAL (
@@ -185,6 +219,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function citedOf(value: unknown): readonly CitedObservation[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(isRecord).map((item) => ({
+    id: String(item.id),
+    capability: String(item.capability),
+    at: new Date(String(item.at)).toISOString(),
+    summary: typeof item.summary === "string" ? item.summary : null,
+    mediaIds: Array.isArray(item.mediaIds) ? item.mediaIds.filter((id): id is string => typeof id === "string") : [],
+  }));
+}
+
 function summary(row: Row): DeviceActionSummary {
   // A proposal nobody answered in time has lapsed, even before anything marks it.
   const lapsed = row.approval_status === "pending" && row.expires_at !== null && new Date(row.expires_at as string).getTime() <= Date.now();
@@ -196,6 +241,8 @@ function summary(row: Row): DeviceActionSummary {
     approvalStatus: (lapsed ? "expired" : row.approval_status) as DeviceActionSummary["approvalStatus"],
     commandStatus: row.command_status as DeviceActionSummary["commandStatus"],
     outcome: (row.outcome ?? null) as DeviceActionSummary["outcome"],
+    reason: typeof row.outcome_reason === "string" ? row.outcome_reason : null,
+    cited: citedOf(row.cited),
     command: (row.command ?? null) as DeviceCommand | null,
     response: (row.device_response ?? null) as DeviceActionSummary["response"],
     blockedReason: lapsed ? "nobody answered in time" : typeof row.blocked_reason === "string" ? row.blocked_reason : null,
@@ -361,8 +408,48 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
   }
 
   async finish(actionId: string, claimId: string, result: DeviceActionResult): Promise<void> {
+    // The outcome is the classifier's for what is known now: how far the command got and the device's own
+    // before-and-after. The board's word is never the outcome; the Observations come later, in the action_outcome job.
+    const known = await this.client.query<Row>(`
+      SELECT a.claimed_at, now() AS received_at, a.command, found.definition,
+        -- Every capability the device's registry entry (its model and its parts' models) names.
+        ARRAY(SELECT item->>'name'
+              FROM app.installed_device AS d
+              JOIN catalog.device_model AS m
+                ON m.id = d.device_model_id
+                OR m.id IN (SELECT part.device_model_id FROM app.installed_device_part AS part WHERE part.provider_id = d.provider_id)
+              CROSS JOIN LATERAL jsonb_array_elements(m.capability_definitions) AS item
+              WHERE d.provider_id = a.provider_id) AS known_capabilities
+      FROM app.action_record AS a
+      JOIN app.provider_capability AS c ON c.id = a.capability_id
+      ${DEFINITION_JOIN}
+      WHERE a.id = $1
+    `, [actionId]);
+    const row = known.rows[0];
+    const receivedAt = new Date(row === undefined ? Date.now() : row.received_at as string).toISOString();
+    const entry = row === undefined ? undefined : actionEntryOf(row.definition);
+    // The device's own evidence counts only for a capability its registry entry names; any other is dropped, here and
+    // from the Device_Answer that is stored.
+    const knownCapabilities = Array.isArray(row?.known_capabilities) ? row.known_capabilities as string[] : [];
+    const given = deviceReportOf(result.response, receivedAt);
+    const report = given !== null && knownCapabilities.includes(given.capability) ? given : null;
+    const answer = given !== null && report === null ? withoutEvidence(result.response) : result.response;
+    const classification = classifyOutcome({
+      commandStatus: result.sent,
+      claimedAt: row?.claimed_at === null || row?.claimed_at === undefined ? null : new Date(row.claimed_at as string).toISOString(),
+      now: receivedAt,
+      within: entry?.within ?? 0,
+      returns: entry?.returns ?? "nothing",
+      expect: expectationOf(entry?.expect),
+      answeredBy: typeof entry?.answeredBy === "string" ? entry.answeredBy : undefined,
+      settings: isRecord(row?.command) ? row.command : {},
+      evidence: report === null ? [] : [report],
+      deviceSaid: result.outcome ?? null,
+    });
+    // The board's own word is kept in the Device_Answer, where it is a record of what the device said (Requirement 5.2).
+    const response = result.outcome === undefined || "outcome" in answer ? answer : { ...answer, outcome: result.outcome };
     await this.#call("SELECT app.finish_device_action($1, $2, $3, $4, $5)",
-      [actionId, claimId, result.sent, JSON.stringify(result.response), result.outcome]);
+      [actionId, claimId, result.sent, JSON.stringify(response), classification.outcome]);
     // One job reports how it went, in the same transaction; the World is the one this board or Gateway is scoped to.
     const [environmentId] = this.context.environmentIds;
     if (this.context.environmentIds.length === 1 && environmentId !== undefined) {
@@ -373,6 +460,14 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
 
   async recordActionResult(actionId: string, observationId: string): Promise<void> {
     await this.#call("SELECT app.record_action_result($1, $2)", [actionId, observationId]);
+  }
+
+  async settleOutcome(actionId: string, classification: Classification): Promise<boolean> {
+    // False when it was already settled: the first settlement stays, and that is not a failure. The function returns
+    // it rather than raising, so the transaction stays usable for what the caller does next.
+    const result = await this.#call<{ settled: boolean }>("SELECT app.settle_action_outcome($1, $2, $3, $4::uuid[]) AS settled",
+      [actionId, classification.outcome, classification.reason, citedObservationIds(classification)]);
+    return result.rows[0]?.settled === true;
   }
 
   async outcomeOf(environmentId: string, actionId: string): Promise<ActionOutcomeInput | null> {
@@ -422,15 +517,7 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
     try {
       return await this.client.query<T>(sql, values as unknown[]);
     } catch (error) {
-      const code = (error as { code?: string }).code;
-      const message = error instanceof Error ? error.message : "That action can't run.";
-      // The database's own reason, as a sentence: it is what the owner and the Mate are told.
-      if (code === "42501") throw new DeviceActionError("not_allowed", sentence(message));
-      if (code === "22023") throw new DeviceActionError("invalid_input", sentence(message));
-      if (code === "55006") throw new DeviceActionError("busy", sentence(message));
-      if (code === "23505") throw new DeviceActionError("busy", "The device already has an action waiting or running.");
-      if (code === "P0002") throw new DeviceActionError("not_found", sentence(message));
-      throw error;
+      return refused(error);
     }
   }
 
@@ -439,6 +526,24 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
       throw new DeviceActionError("not_allowed", "That world is outside this request's scope.");
     }
   }
+}
+
+/** A Device_Answer without its `evidence`. */
+function withoutEvidence(response: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
+  return Object.fromEntries(Object.entries(response).filter(([key]) => key !== "evidence"));
+}
+
+/** A database refusal as a DeviceActionError with the database's own reason; anything else is thrown as it is. */
+function refused(error: unknown): never {
+  const code = (error as { code?: string }).code;
+  const message = error instanceof Error ? error.message : "That action can't run.";
+  // The database's own reason, as a sentence: it is what the owner and the Mate are told.
+  if (code === "42501") throw new DeviceActionError("not_allowed", sentence(message));
+  if (code === "22023") throw new DeviceActionError("invalid_input", sentence(message));
+  if (code === "55006") throw new DeviceActionError("busy", sentence(message));
+  if (code === "23505") throw new DeviceActionError("busy", "The device already has an action waiting or running.");
+  if (code === "P0002") throw new DeviceActionError("not_found", sentence(message));
+  throw error;
 }
 
 /** "the device is busy" → "The device is busy." */

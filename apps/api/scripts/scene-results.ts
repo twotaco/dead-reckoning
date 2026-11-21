@@ -36,8 +36,8 @@ export function sceneActionSummary(action: SceneActionRecord): DeviceActionSumma
   const finished = action.finishedAt !== null;
   return {
     id: action.id, providerId: action.providerId, capability: action.action, requestedBy: "mate",
-    approvalStatus: finished ? "approved" : "pending", commandStatus: finished ? "sent" : "not_claimed", outcome: finished ? "successful" : null,
-    command: action.command as DeviceActionSummary["command"], response: null, blockedReason: null, createdAt: action.createdAt,
+    approvalStatus: finished ? "approved" : "pending", commandStatus: finished ? "sent" : "not_claimed", outcome: finished ? "inconclusive" : null,
+    reason: null, cited: [], command: action.command as DeviceActionSummary["command"], response: null, blockedReason: null, createdAt: action.createdAt,
     finishedAt: action.finishedAt, channelMessageId: action.askedIn, purpose: action.purpose, label: action.label, resultMediaIds: action.resultMediaIds,
   };
 }

@@ -110,10 +110,11 @@ describeDatabase("PostgreSQL device actions", () => {
 
     const [latest] = (await runner.run(asOwner("tenant_read"), (repositories) =>
       repositories.deviceActions.latest(seed.environment))).filter((action) => action.providerId === ids.robot);
-    expect(latest).toMatchObject({ id: actionId, requestedBy: "owner", commandStatus: "sent", outcome: "successful" });
-    // Trying it tested it.
-    const capability = await pool.query("SELECT status, observed_result FROM app.provider_capability WHERE provider_id = $1 AND name = $2", [ids.robot, RUN]);
-    expect(capability.rows[0]).toEqual({ status: "available", observed_result: "Started, ran 120 s, back on the dock." });
+    // The board's "successful" is not the outcome: nothing has shown the run yet (Classify outcomes, Requirement 1.4).
+    // Its path arrives later and the action_outcome job settles it; until then it is inconclusive and untested.
+    expect(latest).toMatchObject({ id: actionId, requestedBy: "owner", commandStatus: "sent", outcome: "inconclusive" });
+    const capability = await pool.query("SELECT status FROM app.provider_capability WHERE provider_id = $1 AND name = $2", [ids.robot, RUN]);
+    expect(capability.rows[0]?.status).not.toBe("available");
   });
 
   it("lets a Mate propose its own body's action, which runs only once an owner approves it", async () => {

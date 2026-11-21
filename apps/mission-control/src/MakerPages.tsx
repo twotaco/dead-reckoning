@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 
 import {
-  boardLine, BUILT_MODEL, PlainPage, Channel, CrewList, DeviceCards, EarlierTurns, formatWhen, isWorldId, loadWorld, MateCards, Skinned, WorldEpisodes,
-  WorldHead, WORLD_REFRESH_MS,
+  boardLine, BUILT_MODEL, PlainPage, Channel, CrewList, DeviceCards, EarlierTurns, formatWhen, isWorldId, loadWorld, MateCards, OutcomeEvidence, Skinned,
+  WorldEpisodes, WorldHead, WORLD_REFRESH_MS,
   type DeviceActionView, type DeviceModel, type FoundParts, type Route, type WorldView,
 } from "./Platform.js";
 import { useBackdrop, usePortrait, type WorldTheme } from "./skin.js";
@@ -1275,13 +1275,15 @@ export function ActionStatus({ action }: Readonly<{ action: DeviceActionView }>)
   const label = action.state === "done" && action.outcome !== null
     ? { successful: "Worked", failed: "Didn't work", inconclusive: "Not sure it worked" }[action.outcome]
     : ACTION_STATE_LABELS[action.state];
-  return (
+  const status = (
     <p className={`muted action-status action-${action.state}${action.outcome ? ` action-${action.outcome}` : ""}`}
       role={action.state === "waiting" || action.state === "running" ? "status" : undefined}>
       <strong>{action.requestedBy === "owner" ? "Try it" : "Last action"}: {label}.</strong>{" "}
-      {action.summary} <span className="muted">{formatWhen(action.at)}</span>
+      {action.evidence ? action.evidence.reason : action.summary} <span className="muted">{formatWhen(action.at)}</span>
     </p>
   );
+  if (!action.evidence) return status;
+  return <div className="action-outcome">{status}<OutcomeEvidence evidence={action.evidence} /></div>;
 }
 
 /** The board connected and found the parts already confirmed: say so, with what each check returned. */
