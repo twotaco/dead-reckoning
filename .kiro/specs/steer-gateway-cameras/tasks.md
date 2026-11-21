@@ -86,20 +86,20 @@ Rules that hold for every group:
   - [x] 3.5 Run the checks. Name in the report the test files that prove 3.4.
   - Proved by: `apps/api/src/steer-cameras.test.ts` and `apps/api/src/steer-cameras.integration.test.ts`.
 
-- [ ] 4. The Gateway program
-  - [ ] 4.1 In `RtspOnvifDriver`, for a device that maps a turning feature: the PTZ and Media calls the design lists, with the `tptz` and `trt` namespaces, under a per-device lock, and no call that writes a preset or a home position, changes the camera's patrol or tracking, or makes a continuous move; the three checks with no move; the presets in the checks report; the position loop with own-move detection and the routine interval; the Position in every still's details; and the view name in a position summary.
+- [x] 4. The Gateway program
+  - [x] 4.1 In `RtspOnvifDriver`, for a device that maps a turning feature: the PTZ and Media calls the design lists, with the `tptz` and `trt` namespaces, under a per-device lock, and no call that writes a preset or a home position, changes the camera's patrol or tracking, or makes a continuous move; the three checks with no move; the presets in the checks report; the position loop with own-move detection and the routine interval; the Position in every still's details; and the view name in a position summary.
     - _Requirements: 1.2 to 1.5, 2.1 to 2.4, 2.6, 3.2, 3.3, 9.4, 10.1_
-  - [ ] 4.2 `has_controls`, `wants_action_id`, `background_actions`, and `run_action(command, action_id)` as the design's steps say: the refusals, the before read, one move, the wait, the after read, the still as the result with `answers_action`, the `position` Observation with `forAction`, the evidence in `response.evidence`, the outcome word always `inconclusive`, `uncertain` after a lost answer, and the Hold file. Motion detections kept in the event log and not reported while moving and for `settleSeconds` after.
+  - [x] 4.2 `has_controls`, `wants_action_id`, `background_actions`, and `run_action(command, action_id)` as the design's steps say: the refusals, the before read, one move, the wait, the after read, the still as the result with `answers_action`, the `position` Observation with `forAction`, the evidence in `response.evidence`, the outcome word always `inconclusive`, `uncertain` after a lost answer, and the Hold file. Motion detections kept in the event log and not reported while moving and for `settleSeconds` after.
     - _Requirements: 5.7, 6.1 to 6.10, 8.1_
-  - [ ] 4.3 The Hold: reads every 5 seconds while holding; an Own_Move ends it with no turn back; at its end one move to the Return_Position, a read, and the `position` Observation with `returnedAfter`; a chained look keeps the first Return_Position; a failed turn back is said and not retried; a restart deletes the Hold file and moves nothing; `stop()` cancels the timer without a move. Clamp a Hold to the device's `holdSeconds` and say so.
+  - [x] 4.3 The Hold: reads every 5 seconds while holding; an Own_Move ends it with no turn back; at its end one move to the Return_Position, a read, and the `position` Observation with `returnedAfter`; a chained look keeps the first Return_Position; a failed turn back is said and not retried; a restart deletes the Hold file and moves nothing; `stop()` cancels the timer without a move. Clamp a Hold to the device's `holdSeconds` and say so.
     - _Requirements: 7.1 to 7.7, 9.3_
-  - [ ] 4.4 Raise the program's version and update `packages/gateway/program-version.txt` by the repository's own rule, in the same commit, and set `PAN_TILT_GATEWAY_VERSION` to it.
+  - [x] 4.4 Raise the program's version and update `packages/gateway/program-version.txt` by the repository's own rule, in the same commit, and set `PAN_TILT_GATEWAY_VERSION` to it.
     - _Requirements: 10.3_
-  - [ ]* 4.5 Write the property tests
+  - [x]* 4.5 Write the property tests
     - **Property 2 (Gateway half): no move is sent for a command outside the camera's range, the owner's range in the device list, or the entry's settings**.
     - **Property 3: The camera never moves except for a claimed look and its turn back**: over generated runs of checks, reads, stills, looks, own moves and restarts against a fake camera, the only movement calls are one per claimed look and at most one turn back per Hold, none after a restart or an Own_Move, and none that writes a preset or changes the patrol.
     - **Validates: Requirements 1.3, 5.7, 6.2, 7.4, 7.6, 9.4**
-  - [ ] 4.6 Write the Gateway tests in `packages/gateway/test_animates_gateway.py` (new test classes; none of the existing tests change), with a fake ONVIF camera:
+  - [x] 4.6 Write the Gateway tests in `packages/gateway/test_animates_gateway.py` (new test classes; none of the existing tests change), with a fake ONVIF camera:
     - Checks: a camera with an absolute generic space passes; one without fails with words; one with no Position fails `position`; no move is sent.
     - The position loop: a change beyond the tolerance is sent, a smaller one is not, an own move is marked, the routine interval, the view name in the summary, the Position in a still's details.
     - A look by position and by preset: the evidence, the still with `answersAction`, the position with `forAction`, the outcome word; a refused move is `not_sent`; a lost answer is `uncertain`; a failed still keeps the evidence.
@@ -109,7 +109,7 @@ Rules that hold for every group:
     - Nothing sent or logged contains the camera's login (Property 4).
     - The camera tests for stills and motion, and the Tuya and Tapo tests, pass unchanged.
     - _Requirements: 1.2 to 1.5, 2.1 to 2.6, 5.7, 6.1 to 6.10, 7.1 to 7.7, 10.1, 10.2, 11.7_
-  - [ ] 4.7 Run the checks, including `npm run test:gateway`. Name in the report the test classes that prove 4.5 and 4.6.
+  - [x] 4.7 Run the checks, including `npm run test:gateway`. Name in the report the test classes that prove 4.5 and 4.6.
   - Proved by: the classes added to `packages/gateway/test_animates_gateway.py`.
 
 - [ ] 5. Mission Control
