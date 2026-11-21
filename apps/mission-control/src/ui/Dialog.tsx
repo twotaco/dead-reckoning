@@ -4,12 +4,14 @@ import { useEffect, useRef, type ReactNode } from "react";
  * A modal dialog on the native <dialog>: the browser traps focus and closes it
  * with Escape; focus goes back to whatever opened it.
  */
-export function Dialog({ title, open, onClose, children, footer }: Readonly<{
+export function Dialog({ title, open, onClose, children, footer, keepContent = false }: Readonly<{
   title: string;
   open: boolean;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
+  /** Keep the content in the page while closed (it stays hidden), for something read rather than pressed. */
+  keepContent?: boolean;
 }>) {
   const ref = useRef<HTMLDialogElement>(null);
   const opener = useRef<Element | null>(null);
@@ -40,7 +42,7 @@ export function Dialog({ title, open, onClose, children, footer }: Readonly<{
         <h2 id={id}>{title}</h2>
         <button type="button" className="btn-outlined" aria-label="Close" onClick={() => ref.current?.close()}>×</button>
       </div>
-      {open && <div className="wt-dialog-body">{children}</div>}
+      {(open || keepContent) && <div className="wt-dialog-body">{children}</div>}
       {open && footer !== undefined && <div className="wt-dialog-foot">{footer}</div>}
     </dialog>
   );

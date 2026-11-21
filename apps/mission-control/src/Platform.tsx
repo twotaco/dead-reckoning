@@ -1,6 +1,8 @@
 import { OLD_READING_MINUTES } from "@dead-reckoning/domain/reading-age";
-import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 
+import { channelRows, clockTime, mergeLines, type Person } from "./channel-lines.js";
+import { useChannelScroll, useLoadAtTop } from "./channel-scroll.js";
 import { PublicEpisodes, type PublicEpisode } from "./Episodes.js";
 import { SocialCallback } from "./SocialAccounts.js";
 import { Home } from "./Home.js";
@@ -191,8 +193,10 @@ export type WorldView = Readonly<{
       /** Where a camera that turns may look; null or absent for any other device, and for the public. */
       steering?: SteeringView | null;
     }>[];
-    /** The World's Channel, oldest first. */
+    /** The World's Channel: its newest lines, oldest first. */
     channel: readonly ChannelEntry[];
+    /** The World's members with their names and portraits; absent from an older server. */
+    people?: readonly Person[];
     timeline: readonly Readonly<{
       id: string;
       at: string;
@@ -482,8 +486,12 @@ export type ChannelEntry = Readonly<{
   addressedTo: readonly string[];
   wake: "trigger" | "mention" | "member" | "heartbeat" | "director" | "none";
   showedPicture: boolean;
-  /** The picture it showed, when it showed one. */
+  /** The picture it showed, when it showed one: a Mate's, or one a member showed. */
   pictureUrl?: string | null;
+  /** Its place in the Channel, for reading the lines before it; absent from an older server. */
+  sequence?: number;
+  /** The member who sent it; null for anyone else, absent from an older server. */
+  senderUserId?: string | null;
   /** An action this message proposed, and where it stands; members only. */
   proposal?: Readonly<{
     actionId: string;
@@ -512,13 +520,13 @@ export type SteeringView = Readonly<{
   recentStills: readonly Readonly<{ observationId: string; at: string; pan: number; tilt: number; url: string }>[];
 }>;
 
-/** The picture a Mate showed: loaded with the member's session where it isn't public. */
-export function ChannelPicture({ url, speaker }: Readonly<{ url: string; speaker: string }>) {
+/** A picture shown in the Channel: loaded with the member's session where it isn't public. Opens full size when pressed. */
+export function ChannelPicture({ url, speaker, alt }: Readonly<{ url: string; speaker: string; alt?: string }>) {
   const src = useStill(url);
   if (src === null) return <p className="muted">Showed the channel a picture.</p>;
   return (
     <a href={src} target="_blank" rel="noreferrer" className="channel-picture">
-      <img src={src} alt={`What ${speaker} saw`} loading="lazy" width={512} height={384} />
+      <img src={src} alt={alt ?? `What ${speaker} saw`} loading="lazy" width={512} height={384} />
     </a>
   );
 }
@@ -600,100 +608,306 @@ const WAKE_LABELS: Readonly<Record<ChannelEntry["wake"], string>> = {
   none: "",
 };
 
-/**
- * The World's shared conversation: device cards with source and time, and each speaker's words attributed to them.
- * Newest first, under the box to speak in, so what just happened is what you see.
- */
-export function Channel({ entries, speak, decide, portraits }: Readonly<{
-  entries: readonly ChannelEntry[];
-  speak?: ReactNode;
-  decide?: DecideAction | undefined;
-  /** Each Mate's portrait address by Mate id, when it has one. */
-  portraits?: ReadonlyMap<string, string | null | undefined> | undefined;
-}>) {
+/** Lines the Channel reads at a time, as the API pages them. */
+export const CHANNEL_PAGE = 60;
+
+/** A page of earlier lines, oldest first. */
+export type ChannelPage = Readonly<{ entries: readonly ChannelEntry[]; more: boolean }>;
+
+/** The reader's own line while it is on its way, or after it failed to send. */
+export type PendingLine = Readonly<{
+  id: string;
+  at: string;
+  text: string;
+  /** The chosen picture, drawn from the browser's memory. */
+  pictureUrl: string | null;
+  state: "sending" | "failed";
+  /** Why it was not sent. */
+  error?: string | undefined;
+}>;
+
+/** A picture a member showed, in their line's bubble: opens full size when pressed. */
+function MemberPicture({ url, speaker }: Readonly<{ url: string; speaker: string }>) {
   return (
-    <>
-      {speak}
-      {entries.length === 0 ? (
-        <div className="empty-state">
-          <p>The channel is quiet. Mates speak here when their devices sense something, when they are named, or when the Director sends them.</p>
-          {speak !== undefined && (
-            <p><button type="button" className="btn-filled" onClick={() => document.getElementById("speak-text")?.focus()}>Say hello</button></p>
-          )}
-        </div>
-      ) : (
-        <ol className="channel">
-          {[...entries].reverse().map((entry) => (
-            <li key={entry.id} className={`channel-${entry.kind}`}>
-              {entry.kind === "card" ? (
-                <p><span className="card-kicker">{entry.speaker}</span> <span>{entry.text}</span> <time className="wt-when" dateTime={entry.at}>{formatWhen(entry.at)}</time></p>
-              ) : entry.kind === "director" ? (
-                <p><span className="channel-meta">Director · <time dateTime={entry.at}>{formatWhen(entry.at)}</time></span> {entry.text}</p>
-              ) : entry.kind === "member" ? (
-                <>
-                  <p className="channel-meta">
-                    <strong>{entry.speaker}</strong>
-                    {entry.addressedTo.length > 0 ? ` to ${entry.addressedTo.join(", ")}` : ""}
-                    {" · "}<time dateTime={entry.at}>{formatWhen(entry.at)}</time>
-                  </p>
-                  <p className="channel-text">{entry.text}</p>
-                </>
-              ) : (
-                <div className="wt-msg">
-                  <Avatar name={entry.speaker} portraitUrl={entry.mateId === null ? null : portraits?.get(entry.mateId)} />
-                  <div className="wt-bubble">
-                    <p className="channel-meta">
-                      <strong>{entry.speaker}</strong>
-                      {entry.addressedTo.length > 0 ? ` to ${entry.addressedTo.join(", ")}` : ""}
-                      <span className="wt-when">
-                        {WAKE_LABELS[entry.wake] ? `${WAKE_LABELS[entry.wake]} · ` : ""}<time dateTime={entry.at}>{formatWhen(entry.at)}</time>
-                      </span>
-                    </p>
-                    <p className="channel-text">{entry.text}</p>
-                    {entry.pictureUrl ? (
-                      <figure className="wt-figure">
-                        <ChannelPicture url={entry.pictureUrl} speaker={entry.speaker} />
-                        <figcaption className="wt-caption">What {entry.speaker} saw, {formatWhen(entry.at)}</figcaption>
-                      </figure>
-                    ) : entry.showedPicture && <p className="muted">Showed the channel a picture.</p>}
-                    {entry.proposal && <ProposalBox proposal={entry.proposal} speaker={entry.speaker} decide={decide} />}
-                  </div>
-                </div>
-              )}
-            </li>
-          ))}
-        </ol>
-      )}
-    </>
+    <figure className="wt-figure wt-shown">
+      <ChannelPicture url={url} speaker={speaker} alt={`Shown by ${speaker}`} />
+      <figcaption className="wt-caption">Shown by {speaker}</figcaption>
+    </figure>
   );
 }
 
-/** The World's Mates beside the Channel: face, what body they are in, and whether it is awake. */
-export function CrewList({ world, portraits }: Readonly<{
+/** The picture on a line that is still being sent: it is in the browser's memory, not a World address. */
+function PendingPicture({ url, speaker }: Readonly<{ url: string; speaker: string }>) {
+  return (
+    <figure className="wt-figure wt-shown">
+      <span className="channel-picture"><img src={url} alt={`Shown by ${speaker}`} /></span>
+      <figcaption className="wt-caption">Shown by {speaker}</figcaption>
+    </figure>
+  );
+}
+
+/** "to Moulder, Deep Focus", or nothing. */
+const addressed = (entry: ChannelEntry) => (entry.addressedTo.length > 0 ? ` to ${entry.addressedTo.join(", ")}` : "");
+
+/** A line's time of day, with the full date for whoever points at it. */
+function LineTime({ at, timeZone }: Readonly<{ at: string; timeZone?: string | undefined }>) {
+  return <time dateTime={at} title={new Date(at).toLocaleString(undefined, timeZone === undefined ? {} : { timeZone })}>{clockTime(at, timeZone)}</time>;
+}
+
+/** A Mate's line, or another member's: portrait, then a bubble with the name and time on top. */
+function SpeakerLine({ entry, continued, face, timeZone, decide }: Readonly<{
+  entry: ChannelEntry;
+  continued: boolean;
+  face: string | null | undefined;
+  timeZone?: string | undefined;
+  decide?: DecideAction | undefined;
+}>) {
+  const wake = entry.kind === "mate" ? WAKE_LABELS[entry.wake] : "";
+  return (
+    <div className="wt-msg">
+      {continued ? <span className="wt-avatar-gap" aria-hidden="true" /> : <Avatar name={entry.speaker} portraitUrl={face} />}
+      <div className="wt-bubble">
+        <p className={continued ? "channel-meta visually-hidden" : "channel-meta"}>
+          <strong>{entry.speaker}</strong>
+          {addressed(entry)}
+          <span className="wt-when">{wake ? `${wake} · ` : ""}<LineTime at={entry.at} timeZone={timeZone} /></span>
+        </p>
+        {entry.text !== "" && <p className="channel-text">{entry.text}</p>}
+        {entry.kind === "member" ? (
+          entry.pictureUrl ? <MemberPicture url={entry.pictureUrl} speaker={entry.speaker} /> : null
+        ) : entry.pictureUrl ? (
+          <figure className="wt-figure">
+            <ChannelPicture url={entry.pictureUrl} speaker={entry.speaker} />
+            <figcaption className="wt-caption">What {entry.speaker} saw</figcaption>
+          </figure>
+        ) : entry.showedPicture && <p className="muted">Showed the channel a picture.</p>}
+        {entry.proposal && <ProposalBox proposal={entry.proposal} speaker={entry.speaker} decide={decide} />}
+      </div>
+    </div>
+  );
+}
+
+/** The reader's own line: on the right, in the World's accent colour, with no portrait or name. */
+function OwnLine({ entry, pending, timeZone, onRetry, onDiscard }: Readonly<{
+  entry: ChannelEntry;
+  pending?: PendingLine | undefined;
+  timeZone?: string | undefined;
+  onRetry?: ((id: string) => void) | undefined;
+  onDiscard?: ((id: string) => void) | undefined;
+}>) {
+  return (
+    <div className="wt-msg wt-own">
+      <div className="wt-bubble">
+        <p className="channel-meta visually-hidden">You{addressed(entry)}</p>
+        {entry.text !== "" && <p className="channel-text">{entry.text}</p>}
+        {pending?.pictureUrl ? <PendingPicture url={pending.pictureUrl} speaker={entry.speaker} />
+          : entry.pictureUrl ? <MemberPicture url={entry.pictureUrl} speaker={entry.speaker} /> : null}
+      </div>
+      <p className={`wt-own-meta${pending === undefined ? " is-time" : pending.state === "sending" ? " wt-sending" : ""}`}>
+        {pending === undefined ? (
+          <>{entry.addressedTo.length > 0 ? `To ${entry.addressedTo.join(", ")} · ` : ""}<LineTime at={entry.at} timeZone={timeZone} /></>
+        ) : pending.state === "sending" ? "Sending…" : (
+          <span className="wt-not-sent" role="alert">
+            Not sent{pending.error ? `: ${pending.error.replace(/\.$/u, "")}` : ""}.
+            {onRetry && <> <button type="button" className="link-button" onClick={() => onRetry(pending.id)}>Try again</button></>}
+            {onDiscard && <> <button type="button" className="link-button" onClick={() => onDiscard(pending.id)}>Remove</button></>}
+          </span>
+        )}
+      </p>
+    </div>
+  );
+}
+
+/** A pending line drawn as a member's line, so it sits and groups with the reader's sent ones. */
+function pendingEntry(line: PendingLine, ownUserId: string | null | undefined, name: string): ChannelEntry {
+  return {
+    id: line.id, at: line.at, kind: "member", speaker: name, mateId: null, text: line.text, addressedTo: [], wake: "none",
+    showedPicture: line.pictureUrl !== null, senderUserId: ownUserId ?? null,
+  };
+}
+
+/**
+ * The World's shared conversation, as a chat: oldest at the top and newest at the bottom, in a pane that scrolls by
+ * itself and opens at the newest line, with the Composer pinned under it (People in the Channel, Requirements 2 and 5).
+ * Device cards and Director notes are narrow lines across the middle; each speaker's words sit in a bubble beside their
+ * face, and the reader's own on the right.
+ */
+export function Channel({ entries, header, composer, decide, portraits, people, ownUserId, ownName, timeZone, pending, onRetry, onDiscard, loadEarlier, now }: Readonly<{
+  entries: readonly ChannelEntry[];
+  /** The Channel's header line, above its lines. */
+  header?: ReactNode;
+  /** The box to speak in, for those who may; absent for everyone else. */
+  composer?: ReactNode;
+  decide?: DecideAction | undefined;
+  /** Each Mate's portrait address by Mate id, when it has one. */
+  portraits?: ReadonlyMap<string, string | null | undefined> | undefined;
+  /** The World's members, for their portraits. */
+  people?: readonly Person[] | undefined;
+  /** The reader, when they are a member: their lines are drawn as their own. */
+  ownUserId?: string | null | undefined;
+  /** The reader's name, for their lines still being sent. */
+  ownName?: string | undefined;
+  /** The World's time zone, for the day dividers and times; the browser's when the view has none. */
+  timeZone?: string | undefined;
+  /** The reader's lines on their way, newest last. */
+  pending?: readonly PendingLine[] | undefined;
+  onRetry?: ((id: string) => void) | undefined;
+  onDiscard?: ((id: string) => void) | undefined;
+  /** Reads the lines before a sequence; absent when there is no way to. */
+  loadEarlier?: ((before: number) => Promise<ChannelPage>) | undefined;
+  /** For tests: the moment "Today" is measured from. */
+  now?: Date | undefined;
+}>) {
+  // Every line seen while the page is open, so a line never disappears from above the reader when the snapshot moves on.
+  const [kept, setKept] = useState<readonly ChannelEntry[]>([]);
+  const [more, setMore] = useState(entries.length >= CHANNEL_PAGE);
+  const [loading, setLoading] = useState<"idle" | "loading" | "failed">("idle");
+  useEffect(() => { setKept((previous) => mergeLines(previous, entries)); }, [entries]);
+  const lines = useMemo(() => mergeLines(kept, entries), [kept, entries]);
+  const waiting = pending ?? [];
+  const all = useMemo(
+    () => [...lines, ...waiting.map((line) => pendingEntry(line, ownUserId, ownName ?? "You"))],
+    [lines, waiting, ownUserId, ownName],
+  );
+  const pendingById = new Map(waiting.map((line) => [line.id, line]));
+  const rows = channelRows(all, { timeZone, ownUserId, now });
+  const faces = new Map((people ?? []).map((person) => [person.userId, person.portraitUrl]));
+
+  const paneRef = useRef<HTMLDivElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const idKey = all.map((line) => line.id).join(" ");
+  const ids = useMemo(() => (idKey === "" ? [] : idKey.split(" ")), [idKey]);
+  const { unseen, toNewest, markSent } = useChannelScroll(paneRef, ids);
+  // The reader's own new line always scrolls into view.
+  const sendingCount = waiting.filter((line) => line.state === "sending").length;
+  const lastSending = useRef(sendingCount);
+  if (sendingCount > lastSending.current) markSent();
+  lastSending.current = sendingCount;
+
+  const oldest = lines[0];
+  const canLoad = loadEarlier !== undefined && more && oldest?.sequence !== undefined && loading !== "loading";
+  const earlier = useCallback(() => {
+    if (!canLoad || oldest?.sequence === undefined) return;
+    setLoading("loading");
+    loadEarlier(oldest.sequence).then(
+      (page) => {
+        setKept((previous) => mergeLines(page.entries, previous));
+        setMore(page.more && page.entries.length > 0);
+        setLoading("idle");
+      },
+      () => setLoading("failed"),
+    );
+  }, [canLoad, loadEarlier, oldest?.sequence]);
+  useLoadAtTop(paneRef, sentinelRef, canLoad && loading === "idle" ? earlier : undefined, oldest?.id ?? null);
+
+  return (
+    <section aria-label="Channel" className="wt-channel">
+      {header}
+      <div className="wt-channel-view">
+        <div className="wt-channel-pane" ref={paneRef} tabIndex={0} aria-label="Channel lines">
+          <div className="wt-channel-lines">
+            {loadEarlier !== undefined && more && oldest?.sequence !== undefined ? (
+              <div className="wt-channel-top" ref={sentinelRef}>
+                <button type="button" className="btn-quiet" onClick={earlier} disabled={loading === "loading"} aria-busy={loading === "loading"}>
+                  {loading === "loading" ? "Loading earlier lines…" : loading === "failed" ? "Couldn't load earlier lines. Try again" : "Show earlier"}
+                </button>
+              </div>
+            ) : all.length > 0 && entries.length > 0 && !more ? <p className="wt-channel-top muted">The start of the Channel</p> : null}
+            {all.length === 0 ? (
+              <div className="wt-channel-empty">
+                <p>The channel is quiet. Mates speak here when their devices sense something, when they are named, or when the Director sends them.</p>
+                {composer !== undefined && (
+                  <p><button type="button" className="btn-filled" onClick={() => document.getElementById("speak-text")?.focus()}>Say hello</button></p>
+                )}
+              </div>
+            ) : (
+              <ol className="channel" role="log" aria-live="polite" aria-relevant="additions" aria-label="Channel">
+                {rows.map((row) => {
+                  if (row.type === "day") return <li key={`day-${row.key}`} className="channel-day"><span>{row.label}</span></li>;
+                  const { line: entry, continued, own } = row;
+                  const className = `channel-${entry.kind}${own ? " is-own" : ""}${continued ? " is-continued" : ""}`;
+                  return (
+                    <li key={entry.id} className={className}>
+                      {entry.kind === "card" ? (
+                        <p><span className="card-kicker">{entry.speaker}</span> <span>{entry.text}</span> <span className="wt-when"><LineTime at={entry.at} timeZone={timeZone} /></span></p>
+                      ) : entry.kind === "director" ? (
+                        <p><span className="channel-meta">Director · <LineTime at={entry.at} timeZone={timeZone} /></span> {entry.text}</p>
+                      ) : own ? (
+                        <OwnLine entry={entry} pending={pendingById.get(entry.id)} timeZone={timeZone} onRetry={onRetry} onDiscard={onDiscard} />
+                      ) : (
+                        <SpeakerLine entry={entry} continued={continued} timeZone={timeZone} decide={decide}
+                          face={entry.kind === "mate" ? (entry.mateId === null ? null : portraits?.get(entry.mateId))
+                            : entry.senderUserId == null ? null : faces.get(entry.senderUserId)} />
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </div>
+        </div>
+        {unseen > 0 && (
+          <button type="button" className="wt-new-lines" onClick={toNewest}>
+            New lines <span className="wt-new-count">{unseen}</span> <span aria-hidden="true">↓</span>
+          </button>
+        )}
+      </div>
+      {composer}
+    </section>
+  );
+}
+
+/** The World's people and Mates beside the Channel: faces, names, what body each Mate is in, and whether it is awake. */
+export function CrewList({ world, portraits, ownUserId, ownEntry }: Readonly<{
   world: WorldView;
   portraits?: ReadonlyMap<string, string | null | undefined> | undefined;
+  /** The reader, when they are a member. */
+  ownUserId?: string | null | undefined;
+  /** The reader's own entry, with its controls; in place of their plain one. */
+  ownEntry?: ReactNode;
 }>) {
   const devices = new Map(world.smallWorld.devices.map((device) => [device.id, device]));
-  if (world.smallWorld.mates.length === 0) return null;
+  const people = (world.smallWorld.people ?? []).filter((person) => ownEntry === undefined || person.userId !== ownUserId);
+  const hasPeople = people.length > 0 || ownEntry !== undefined;
+  if (world.smallWorld.mates.length === 0 && !hasPeople) return null;
   return (
     <section className="wt-panel" aria-labelledby="crew-list-title">
       <header><h3 id="crew-list-title">The crew</h3></header>
-      <ul className="wt-crew-list">
-        {world.smallWorld.mates.map((mate) => {
-          const device = mate.bodyDeviceId === null ? undefined : devices.get(mate.bodyDeviceId);
-          const awake = device !== undefined && !device.paused;
-          return (
-            <li key={mate.id}>
-              <Avatar name={mate.name} portraitUrl={portraits?.get(mate.id)} size="small" />
-              <span>
-                <strong>{mate.name}</strong>
-                <small>{device === undefined ? "Waiting for a device" : device.paused ? `${device.alias}, paused` : device.alias}</small>
-              </span>
-              <span className={`wt-status${awake ? " ok" : ""}`}>{awake ? "Awake" : "Asleep"}</span>
-            </li>
-          );
-        })}
-      </ul>
+      {hasPeople && (
+        <>
+          <h4 className="wt-crew-heading" id="crew-people">People</h4>
+          <ul className="wt-crew-list wt-people" aria-labelledby="crew-people">
+            {ownEntry}
+            {people.map((person) => (
+              <li key={person.userId}>
+                <Avatar name={person.displayName} portraitUrl={person.portraitUrl} size="small" />
+                <span><strong>{person.displayName}</strong></span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {world.smallWorld.mates.length > 0 && (
+        <>
+          {hasPeople && <h4 className="wt-crew-heading" id="crew-mates">Mates</h4>}
+          <ul className="wt-crew-list" {...(hasPeople ? { "aria-labelledby": "crew-mates" } : {})}>
+            {world.smallWorld.mates.map((mate) => {
+              const device = mate.bodyDeviceId === null ? undefined : devices.get(mate.bodyDeviceId);
+              const awake = device !== undefined && !device.paused;
+              return (
+                <li key={mate.id}>
+                  <Avatar name={mate.name} portraitUrl={portraits?.get(mate.id)} size="small" />
+                  <span>
+                    <strong>{mate.name}</strong>
+                    <small>{device === undefined ? "Waiting for a device" : device.paused ? `${device.alias}, paused` : device.alias}</small>
+                  </span>
+                  <span className={`wt-status${awake ? " ok" : ""}`}>{awake ? "Awake" : "Asleep"}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
     </section>
   );
 }

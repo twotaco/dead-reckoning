@@ -70,13 +70,14 @@ describe("the World template's pages", () => {
       entry({ id: "4", kind: "card", speaker: "Humidity sensor", mateId: null, text: "Humidity 86%." }),
     ]} />);
     expect(html).toMatch(/<li class="channel-mate"><div class="wt-msg"><span class="wt-avatar"[^>]*role="img" aria-label="Deep Focus">D<\/span><div class="wt-bubble">/u);
-    expect(html).toMatch(/<li class="channel-member"><p class="channel-meta"><strong>Rob<\/strong> to Deep Focus/u);
+    // Replaced by People in the Channel, Requirement 2.1: a member's line is drawn like a cast line, with a face and a bubble.
+    expect(html).toMatch(/<li class="channel-member"><div class="wt-msg"><span class="wt-avatar"[^>]*aria-label="Rob">R<\/span><div class="wt-bubble"><p class="channel-meta"><strong>Rob<\/strong> to Deep Focus/u);
     expect(html).toContain('<li class="channel-director">');
     expect(html).toMatch(/<li class="channel-card"><p><span class="card-kicker">Humidity sensor<\/span>/u);
   });
 
   it("offers to say hello in a quiet Channel, only to someone who may speak", () => {
-    expect(renderToStaticMarkup(<Channel entries={[]} speak={<form />} />)).toContain(">Say hello</button>");
+    expect(renderToStaticMarkup(<Channel entries={[]} composer={<form />} />)).toContain(">Say hello</button>");
     expect(renderToStaticMarkup(<Channel entries={[]} />)).not.toContain("Say hello");
   });
 
