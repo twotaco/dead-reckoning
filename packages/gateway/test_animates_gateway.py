@@ -1625,6 +1625,16 @@ class TestTuyaClaimLoop(TuyaCase):
         self.assertEqual([r for r, _b in self.calls if r.endswith("/claim")], [])
         self.assertFalse(os.path.exists(gw.claim_path("dev-alarm")))
 
+    def test_a_restart_after_an_unlock_claim_reports_it_uncertain_and_never_unlocks_again(self):
+        # Classify outcomes, Requirement 6.4: the unlock, as the command above, through the real driver.
+        self.action = {"actionId": "a2", "claimId": "c2", "command": {"action": "tuya-operation", "operation": "door-lock-remote-unlock"}}
+        gw.save_private_json(gw.claim_path("dev-lock"), {"actionId": "a2", "claimId": "c2", "result": None})
+        gw.claim_pass(self.CONFIG, {"dev-lock": self.driver(LOCK)}, self.post)
+        self.assertEqual([p for m, p, _b in self.cloud.requests if m == "POST"], [])
+        result = [b for r, b in self.calls if r.endswith("/a2/result")][0]
+        self.assertEqual((result["sent"], result["outcome"]), ("uncertain", "inconclusive"))
+        self.assertEqual([r for r, _b in self.calls if r.endswith("/claim")], [])
+
     def test_the_claim_is_written_before_anything_is_sent(self):
         seen = []
         driver = unittest.mock.MagicMock(has_controls=True)

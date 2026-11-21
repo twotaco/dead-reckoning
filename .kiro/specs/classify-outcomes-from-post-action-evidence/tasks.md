@@ -71,13 +71,14 @@ Rules that hold for every group:
   - [x] 4.4 Run the checks, including `npm run test:gateway`.
   - Proved by: `packages/gateway/test_animates_gateway.py` and `apps/api/src/gateways.test.ts`.
 
-- [ ] 5. The command ledger: prove it for every action
-  - [ ] 5.1 For each action kind (bounded run, Find, Send home, take a picture, a Tuya command, the Tuya unlock), list in the pull request which of four properties are already tested and in which file and test: one winner for concurrent claims; a second result refused; a lost response closed inconclusive and not resent; a restart after a claim reported uncertain and not resent. Start from `device-action.integration.test.ts`, `test_animates_gateway.py`, `test_bounded_movement_agent.py` and `test_home_and_alerts.py`.
-  - [ ] 5.2 Add a test for each gap the list shows, for example: two simultaneous `app.claim_device_action` calls for one Find action give one claim; a second `finish` with the same claim is refused and the outcome is unchanged; a claimed Send home never reported is closed inconclusive; the device agent reports a claim it took before a restart as uncertain for Find and Send home and does not run it again.
-  - [ ] 5.3 If a test finds a gap in the ledger itself, report it with the failing test and stop for the owner's decision. Do not fix the ledger in this story without it.
-  - [ ] 5.4 Run the checks, including `npm run test:device-agent`.
+- [x] 5. The command ledger: prove it for every action
+  - [x] 5.1 For each action kind (bounded run, Find, Send home, take a picture, a Tuya command, the Tuya unlock), list in the pull request which of four properties are already tested and in which file and test: one winner for concurrent claims; a second result refused; a lost response closed inconclusive and not resent; a restart after a claim reported uncertain and not resent. Start from `device-action.integration.test.ts`, `test_animates_gateway.py`, `test_bounded_movement_agent.py` and `test_home_and_alerts.py`.
+  - [x] 5.2 Add a test for each gap the list shows, for example: two simultaneous `app.claim_device_action` calls for one Find action give one claim; a second `finish` with the same claim is refused and the outcome is unchanged; a claimed Send home never reported is closed inconclusive; the device agent reports a claim it took before a restart as uncertain for Find and Send home and does not run it again.
+  - [x] 5.3 If a test finds a gap in the ledger itself, report it with the failing test and stop for the owner's decision. Do not fix the ledger in this story without it.
+  - [x] 5.4 Run the checks, including `npm run test:device-agent`.
     - _Requirements: 6.1 to 6.6_
   - Proved by: the new tests, named in the pull request next to the old ones that already prove the rest.
+  - As built: `packages/postgres/src/command-ledger.integration.test.ts` proves 6.1 to 6.3 for all seven action kinds (the six above and the Tapo control, which reached main after the spec). `packages/gateway/test_animates_gateway.py` adds the restart test for the unlock. `packages/device-agent/test_command_ledger.py` found the one gap (5.3): the board keeps no ledger entry for Find, Send home or Take a picture, so a restart between the claim and the result is never resent but is not reported uncertain either; the server closes it inconclusive after 15 minutes. The three tests that show it are marked expected failures, and the ledger is unchanged until the owner decides.
 
 - [ ] 6. Show the evidence, and close the story in the docs
   - [ ] 6.1 In `apps/mission-control/src/`, show the outcome, its reason and the cited Observations (source and time) on the device's action entry, and what was missing when it is inconclusive. Read the exact component and its props from source first.
