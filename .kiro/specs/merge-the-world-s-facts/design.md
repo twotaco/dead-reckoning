@@ -2,157 +2,158 @@
 
 ## Overview
 
-World facts already exist, are shared by every Mate, and are kept by the wrap-up that follows each Exchange. What they lack is any way to say "this again". Each trigger that settles the same routine adds another row, the only trim is a cap of 40 that retires the oldest, and every turn is given all of them. This story adds three things:
+World facts already exist, are shared by every Mate, and are kept by the wrap-up that follows each Exchange (`model.establish`). The instructions ask for each fact to say "a reading's time", so every trigger becomes a new sentence, the duplicate rule never matches, and the list fills with events until the cap of 40 retires the oldest. This story changes four things:
 
-1. **A count.** Each fact gets `seen_count` and `last_seen_at`. The wrap-up's model can name a held fact as borne out, and the code counts it instead of adding a copy.
-2. **A Merge_Job.** A new work kind, `merge_facts`, retires Stale_Facts by rule and asks the model which facts say the same thing, then merges each group in one transaction.
-3. **A short list for each turn.** The turn is given the best 12 facts, each with its count, instead of all of them.
+1. **The instructions.** A fact is a State, with no time in its words.
+2. **A link.** A new fact can name the held fact whose State it changed (`replaces`). The held fact is retired in the same change, so each State keeps its history as a chain.
+3. **What a Mate is given.** Each fact as fields: `text`, `importance`, `since`, `changes`, `first` and `before`, the 12 that matter most.
+4. **A clean start.** The facts written as events are retired once at deploy, and kept.
 
 ```text
- wrap-up ── establish(model) ── add ─────────────▶ addWorldFact ──▶ (≥10 active?) ──▶ enqueue merge_facts
-                          ├──── retire (contradicted) ─▶ retireWorldFact
-                          └──── seenAgain (new) ──▶ checkFactSources ──▶ bumpWorldFacts (+1, last_seen_at)
+ wrap-up ── establish(model, ids limited per request)
+              ├─ add (new State) ─────────────────────▶ addWorldFact
+              ├─ add with replaces: f3 ───────────────▶ replaceWorldFact (retire f3 + add, one change)
+              └─ retire f5 (contradicted, nothing new) ▶ retireWorldFact
 
- heartbeat ── a Stale_Fact? ──▶ enqueue merge_facts
- merge_facts job ── retireStaleWorldFacts (30 days, no model)
-                 └─ ≥10 left? ─▶ model.mergeFacts ─▶ validateFactMerge ─▶ mergeWorldFacts (one transaction per group)
-
- loadScene ── worldFacts ──▶ factsGiven (rank, top 12, "(seen N times, last at …)") ──▶ turn + turn input record
+ loadScene ── worldFacts (active, each with its chain) ──▶ givenFacts (12 by importance, then newest; fields, World clock)
+                                                             └─▶ Thought input and turn input
 ```
+
+The trend a Mate can read is the chain itself: "The deck light is on, since Fri 21 Nov 19:02; changes 31; first Mon 3 Nov 18:40; before: off from 07:10 to 19:02, on from 18:55 Thu to 07:10 Fri…". Nothing in code says what the pattern means. The Mate does that, as it does with everything else it is given.
 
 ## What already exists
 
 | Piece | Where | What this story does with it |
 |---|---|---|
-| `app.world_fact` | `packages/postgres/migrations/1762100000040_world_fact.sql` | Gains two columns. Its RLS policies, grants and the world isolation entry are not touched. |
-| `app.world_fact_retire_only()` and its trigger | the same migration | Replaced by a trigger function that also allows the new columns to move one way and Sources to grow. |
-| `WorldFact`, `WORLD_FACTS_MAX` (40), `worldFacts`, `addWorldFact`, `retireWorldFact` | `packages/postgres/src/channel-repository.ts` | `WorldFact` gains `seenCount` and `lastSeenAt`. `addWorldFact` and `retireWorldFact` stay as they are. Two methods are added. |
-| `ChannelModel.establish`, `EstablishInput`, `Established`, `validateEstablished`, `ESTABLISH_SCHEMA`, `ESTABLISH_SYSTEM`, `FACTS_ADDED_MAX` | `packages/application/src/channel.ts` | `Established` gains `seenAgain`. The schema, validator and instructions gain it. |
-| `checkFactSources`, `ExchangeRecords` | `packages/application/src/memory.ts` | Reused unchanged to check a Borne_Out claim's Sources. |
-| `shortEstablish` (short ids for the model) | `packages/application/src/short-ids.ts` | Reads `seenAgain` ids and Sources back to real ids, as it does for `retire`. |
-| The wrap-up's facts step | `apps/api/src/channel-work.ts` (the `try` around `model.establish`) | Counts Borne_Out claims, and enqueues the Merge_Job after an add. |
-| The `consolidate` work kind, its `enqueue` with a dedupe key, `consolidateMate` | `channel-work.ts`, `1762100000041_consolidate_work.sql`, `packages/postgres/src/pending-work.ts` | The pattern the Merge_Job copies: a kind of its own, one waiting job per key. |
-| `heartbeat` handler | `channel-work.ts` | Gains one check for a Stale_Fact. |
-| `loadScene`, `turnInputsJson` (`facts: facts.map(f => f.statement)`; each is listed as `{ kind: "fact", text }`) | `channel-work.ts` | `loadScene` passes the ranked, shortened list. `turnInputsJson` is unchanged. |
-| `MateTurnInput.facts: readonly string[]` | `packages/application/src/channel.ts` | Unchanged. The count is written into the string. |
-| The freshness measure and the scene runner | `npm run channel:freshness` (`apps/api/scripts/channel-freshness.ts`), `apps/api/scripts/scene-test.ts`, `packages/application` `freshness` | Used as they are for the checks. |
-| Tests | `packages/postgres/src/world-fact.integration.test.ts`, `apps/api/src/channel-work.test.ts`, `packages/postgres/src/world-isolation-manifest.ts` | Keep passing unchanged. New tests sit beside them. |
+| `app.world_fact` | `packages/postgres/migrations/1762100000040_world_fact.sql` | Gains `replaces`. Its policies, grants and row security are not touched. |
+| `app.world_fact_retire_only()` and its trigger | the same migration | Replaced by the same function with `replaces` added to the columns that never change. |
+| `world_fact` in the isolation manifest | `packages/postgres/src/world-isolation-manifest.ts` | Unchanged entry; the new key is checked by the isolation tests that check every scoped reference. |
+| `WorldFact`, `WORLD_FACTS_MAX` (40), `worldFacts`, `addWorldFact`, `retireWorldFact` | `packages/postgres/src/channel-repository.ts` | `WorldFact` gains its chain. `replaceWorldFact` is added. The others stay. |
+| `EstablishInput`, `Established`, `validateEstablished`, `ESTABLISH_SCHEMA`, `ESTABLISH_SYSTEM` | `packages/application/src/channel.ts` | `add` gains `replaces`. The schema is built per request. The instructions are replaced by the text below. |
+| `shortEstablish` | `packages/application/src/short-ids.ts` | Maps `replaces` back to the real id, as it does for `retire`. |
+| `checkFactSources`, `ExchangeRecords` | `packages/application/src/memory.ts` | Reused unchanged. |
+| The wrap-up's facts step | `apps/api/src/channel-work.ts` (the `try` around `model.establish`) | Saves a replacing add with `replaceWorldFact`. |
+| `loadScene` (`facts: facts.map(f => f.statement)`), `turnInputsJson` (each fact `{ kind: "fact", text }`) | `channel-work.ts` | `loadScene` passes `givenFacts`. The record keeps `{ kind: "fact", text }`. |
+| `ThoughtInput.facts` and `MateTurnInput.facts`, both `readonly string[]` | `packages/application/src/channel.ts` lines 179 and 252 | Both become `readonly GivenFact[]`. |
+| `HONESTY` | `channel.ts`, word for word `.kiro/specs/mates-choose-when-to-speak/prompts.md` | Its facts clause names the fields. Both files change together. |
+| The scene runner's in-memory facts | `apps/api/scripts/scene-test.ts` (`worldFacts`, add, retire) | Gains `replaceWorldFact` and the chain. |
+| `worldClock` | `channel-work.ts` | Formats every time given, such as "Fri 21 Nov 19:02". |
 
 ## What is new
 
 ### The database (one migration, the next free number)
 
-At the time of writing the next free number is `1762100000068`: `...067` is held by Device cards at a glance, which is specced and not yet built. Confirm it at build time on `origin/main` and every open story branch.
+At the time of writing the next free number is `1762100000068`. `...067` is held by Device cards at a glance, and Tapo plugs and lights also plans `068`. Confirm it at build time on `origin/main` and every open story branch.
 
-In order, because the old trigger refuses an update to a retired row:
+In order:
 
-1. Replace `app.world_fact_retire_only()` (same name, so the trigger stays). The new body refuses, with `integrity_constraint_violation`, any update unless all of these hold:
-   - the old row was not retired (a retired row never changes);
-   - `id`, `organization_id`, `environment_id`, `statement` and `established_at` are unchanged;
-   - `NEW.sources @> OLD.sources` (Sources only grow), and `jsonb_array_length(NEW.sources) <= 20`;
-   - `NEW.seen_count >= OLD.seen_count` and `NEW.last_seen_at >= OLD.last_seen_at`.
-   Retiring (`retired_at` and `retired_reason` set) stays allowed as before.
-2. `ALTER TABLE app.world_fact ADD COLUMN seen_count integer NOT NULL DEFAULT 1 CHECK (seen_count >= 1)` and `ADD COLUMN last_seen_at timestamptz` (nullable at first).
-3. Backfill: `UPDATE app.world_fact SET last_seen_at = established_at`. Then `SET DEFAULT clock_timestamp()` and `SET NOT NULL` on `last_seen_at`. The backfill passes the new trigger because `last_seen_at` moves from null to a value. The trigger must treat an old null as allowed.
-4. `consolidate`-style work kind: drop and re-add `pending_work_kind_check` with `merge_facts` added to the list as it stands on `origin/main` at build time (read the latest form, as `...053` and `...041` did).
-5. Replace the table comment to mention the count.
+1. `ALTER TABLE app.world_fact ADD CONSTRAINT world_fact_world_id_key UNIQUE (organization_id, environment_id, id)`.
+2. `ADD COLUMN replaces uuid`, and `ADD CONSTRAINT world_fact_replaces_same_world_fkey FOREIGN KEY (organization_id, environment_id, replaces) REFERENCES app.world_fact (organization_id, environment_id, id)`. A null `replaces` skips the check, as every key with a null column does.
+3. `ADD COLUMN changes integer NOT NULL DEFAULT 0 CHECK (changes >= 0)` and `ADD COLUMN first_at timestamptz`, then fill `first_at = established_at` on every row with the trigger disabled for that one statement (`ALTER TABLE app.world_fact DISABLE TRIGGER world_fact_retire_only`, the `UPDATE`, `ENABLE TRIGGER`), because the trigger refuses any change to a retired fact; then `first_at` `SET NOT NULL` and `SET DEFAULT clock_timestamp()`. Also `ADD COLUMN importance smallint NOT NULL DEFAULT 3 CHECK (importance BETWEEN 1 AND 5)`; the default only fills the facts this migration retires. `changes` and `first_at` hold the length and start of a fact's chain, set once when the fact is added, so reading them never walks the chain (Requirement 4.7).
+4. `CREATE UNIQUE INDEX world_fact_replaced_once ON app.world_fact (replaces) WHERE replaces IS NOT NULL`, so a fact is replaced at most once (Requirement 2.3).
+5. Replace `app.world_fact_retire_only()` (same name, so the trigger stays) with the same body plus `replaces`, `importance`, `changes` and `first_at` in the refused changes.
+6. Retire every active fact: `UPDATE app.world_fact SET retired_at = now(), retired_reason = 'Kept before facts were states.' WHERE retired_at IS NULL` (Requirement 3.1). The migration runs as the owner of the table, which row security does not limit, as the earlier backfills did.
+7. Replace the table comment: facts are States; `replaces` links a State to the one it changed.
 
-No grant, no policy and no RLS setting changes. The existing `INSERT` and `UPDATE` policies for `background_agent` in `character_write` cover every write here, and the select policy covers every read. Down: delete `merge_facts` work, restore the check without it, restore the old trigger function exactly, drop both columns. `packages/postgres/MIGRATIONS.md` gets one entry in the same commit.
-
-A Source in `sources` that a merge adds is copied from another fact of the same World in the same transaction, so it already passed `checkFactSources`. The trigger cannot check that, so the repository does, and a test proves it (Requirement 4.3).
+No grant, policy or row security setting changes. The existing insert policy for `background_agent` in `character_write` covers the new column. Down, in order: `ALTER TABLE app.world_fact DISABLE TRIGGER world_fact_retire_only`; set `retired_at` and `retired_reason` to null where `retired_reason = 'Kept before facts were states.'`; `ENABLE TRIGGER`; restore the original function body exactly; drop the index, the key, the four columns and the unique constraint; restore the comment. `packages/postgres/MIGRATIONS.md` gets one entry in the same commit.
 
 ### The repository
 
 `packages/postgres/src/channel-repository.ts`:
 
-- `WorldFact` gains `seenCount: number` and `lastSeenAt: string`. `worldFacts` selects them. Order stays `established_at, id`; ranking is done in the application (below).
-- `bumpWorldFacts(environmentId, ids, at)`: one `UPDATE … SET seen_count = seen_count + 1, last_seen_at = GREATEST(last_seen_at, $at) WHERE id = ANY($ids) AND retired_at IS NULL`, scoped by organization and World. Returns the number changed. Ids are de-duplicated by the caller (Requirement 1.3).
-- `retireStaleWorldFacts(environmentId, before, reason)`: retires every active fact with `last_seen_at < before`. Returns the ids.
-- `mergeWorldFacts(environmentId, keepId, retireIds, reason)`: in the caller's transaction, takes the same advisory lock as `addWorldFact`, reads the kept fact and the others (all must be active and in this World, else it changes nothing and returns false), then updates the kept fact (`seen_count` = sum, `sources` = kept first then the others', de-duplicated, newest first, at most 20, `last_seen_at` = the greatest) and retires the others.
+- `WorldFact` gains `importance`, `history: { statement, establishedAt, retiredAt }[]` (at most `FACT_HISTORY_GIVEN`, newest first), `changes: number` and `firstAt: string`. In `worldFacts`, `changes` and `firstAt` are read from the fact's own row. `history` follows `replaces` at most `FACT_HISTORY_GIVEN` steps, with one recursive query scoped by Organization and World at every step, so it never reads further back however long the chain is. Order stays `established_at, id`.
+- `replaceWorldFact(environmentId, replacedId, fact)`: takes the same advisory lock as `addWorldFact`, retires `replacedId` with the reason "Replaced by a newer state." only if it is active in this World, and then adds the new fact with `replaces = replacedId`, `changes` one more than the replaced fact's and `first_at` the replaced fact's, applying the cap as `addWorldFact` does. If the replaced fact is not active, it changes nothing and returns false. The caller runs it inside the wrap-up's transaction, so it is all or nothing (Requirement 2.1).
 
-The `ChannelRepository` interface and its in-memory stand-in in `channel-work.test.ts` get the three methods.
+The `ChannelRepository` interface and its in-memory stand-ins gain `replaceWorldFact`.
 
 ### The model
 
 `packages/application/src/channel.ts`:
 
-- `Established` gains `seenAgain: readonly { id: string; sources: readonly SourceClaim[] }[]`. `validateEstablished` keeps an entry only when its id is held, and drops the rest with a rescue note, as it does for `retire`. `ESTABLISH_SCHEMA` gains the array, and `ESTABLISH_SYSTEM` gains two sentences: when an exchange settles again what a held fact says, name that fact in `seenAgain` with the reading or line it rests on and do not add a second; and add only what no held fact already says. `shortEstablish` maps the ids and Sources back, as for `retire`. Nothing in `ESTABLISH_SYSTEM` that forbids guesses or invented events changes.
-- A new call `ChannelModel.mergeFacts(input): Promise<FactMerge>` where `FactMergeInput = { world, facts: { id, statement, seenCount, lastSeen }[] }` and `FactMerge = { groups: { ids: string[] }[] }`. It runs on the Director's model, as `establish` does. It has a schema, `FACT_MERGE_SYSTEM` instructions (a difference in place, device, time of day or value makes facts different; when unsure leave them apart; never reword, never invent), `shortFactMerge` for short ids, and `validateFactMerge`, which keeps at most 10 groups of 2 to 12 held ids, with no id in two groups. The rescue-note call name gains `"merge_facts"`.
-- `factsGiven(facts, now, clock)` (pure, new, in `packages/application/src/memory.ts`): sorts by Fact_Rank, takes `FACTS_GIVEN_MAX = 12`, and writes each as `statement` or `statement (seen N times, last at <clock time>)`. Ties break by id so the result is stable (Requirement 6.4). `loadScene` uses it in place of `facts.map(f => f.statement)`.
+- `Established.add` items gain `replaces: string`, the empty string when the fact replaces none, and `importance`, a whole number from 1 to 5 (in the schema an integer enum `[1, 2, 3, 4, 5]`, as group 11 limits the Urge_Step). `addWorldFact` and `replaceWorldFact` store it.
+- `establishSchema(input)` builds `ESTABLISH_SCHEMA` for one request, as `thinkSchema` does: `add[].replaces` is an enum of `""` and the held fact ids, and `retire[].id` is an enum of the held ids, with `maxItems: 0` for `retire` when none is held (Requirement 2.5). `validateEstablished` still drops an id not held, with a rescue, in case a model ignores the format.
+- `ESTABLISH_SYSTEM` becomes this text, word for word:
 
-The wording of the count uses the World's own clock, as `reading.at` already does.
+```text
+You keep a World's shared record of facts: how its home, its devices and the people it knows stand now, settled from evidence. Every character in the World is given these facts.
+You are given an exchange from the channel (lines, each with its id and who spoke, and readings, each with its id and time), and the facts already held (facts, each with its id).
+A fact is a state: something that stays true until something changes it, such as where a thing is, whether a device is on or off, who is away, or a routine a member said is so. A single event is not a fact: a motion, a visit, one reading at one time. The readings are already kept with their times. Never put a time or a date in a fact's words; its sources carry when it was settled.
+Add a fact only when the exchange settles a state that no held fact says, and it rests on a reading that a line in the exchange cited (kind sensed) or on a line a member spoke (kind told_by_member). Give those ids as its sources. Write it as one plain sentence, and give its importance from 1 to 5 for this World, from its description and scenario: weigh how much the state bears on the home and the people it knows, on what the World is for, and how likely the cast is to need it later. A state that changes often and bears on little is low. A new state of a held fact is judged again.
+When the exchange shows that the state of a held fact has changed, add the new state and give the held fact's id as replaces; otherwise replaces is empty. Retire a held fact only when the exchange shows it was never true, or no longer holds and nothing takes its place: name it by id, say what shows it, and cite the reading or member line.
+Never add a guess, a theory, a character's opinion, what only a character said, or something concluded by reasoning. Characters may still disagree about what a fact means; the fact is only what was sensed or told. Most exchanges add and retire nothing; then return empty lists. Never invent events, readings, or visitors.
+```
+
+- `GivenFact = { text: string; importance: number; since: string; changes: number; first: string; before: { text: string; from: string; until: string }[] }`. `ThoughtInput.facts` and `MateTurnInput.facts` become `readonly GivenFact[]`.
+- In `HONESTY`, the clause `facts (what the cast has established from evidence: take them as settled, though you may disagree about what they mean)` becomes, word for word:
+
+```text
+facts (how things stand, as the cast established from evidence: each has text; importance, from 1 to 5; since, when it became so; changes, how many states came before it; first, when the first of those began; and before, the latest of them, newest first, each with from and until. Take them as settled, though you may disagree about what they mean)
+```
+
+  `.kiro/specs/mates-choose-when-to-speak/prompts.md` changes in the same commit, so the two stay word for word.
 
 ### The worker
 
 `apps/api/src/channel-work.ts`:
 
-- In the wrap-up's facts step: after `checkFactSources`, `seenAgain` claims with at least one Source are de-duplicated by id and passed to `bumpWorldFacts` in the same transaction as the add and retire. After the transaction, if at least one fact was added, the count of active facts is read and, at or above `FACTS_MERGE_AT = 10`, a `merge_facts` job is enqueued with dedupe key `merge_facts:<environmentId>`. The step keeps its `try` and its log line, so a failure never costs the Mates their reflections (Requirement 1.6).
-- A `merge_facts` handler beside `consolidate`: read the facts; `retireStaleWorldFacts` with `FACT_STALE_MS = 30 days` and the reason in Requirement 3.1; if at least `FACTS_MERGE_AT` remain, ask `model.mergeFacts` through `metered` (so its tokens count against the World's spend like every other call), validate, and for each group choose the keeper (latest `lastSeenAt`, then latest `establishedAt`) and call `mergeWorldFacts`. Each group is its own transaction. A thrown model error is logged and ends the job without retrying forever.
-- In `heartbeat`: if any active fact is stale, enqueue `merge_facts` with the same dedupe key. This is one extra read of facts the heartbeat already loads through `loadScene`.
-
-`PendingWorkKind` in `packages/postgres/src/pending-work.ts` gains `"merge_facts"`.
+- `givenFacts(facts, clock)` (pure, new, in `packages/application/src/memory.ts`): sorts by `importance` highest first, then `establishedAt` newest first, then id; takes `FACTS_GIVEN_MAX = 12`; writes each as a `GivenFact` with every time through `clock`. `loadScene` passes `givenFacts(facts, clock)` in place of `facts.map(f => f.statement)`.
+- `turnInputsJson` lists each given fact as `{ kind: "fact", text }`, as now.
+- In the wrap-up's facts step: an `add` with a non-empty `replaces` that passed `checkFactSources` goes to `replaceWorldFact`, the others to `addWorldFact`, and `retire` to `retireWorldFact`, all in the one transaction the step already uses. If `replaceWorldFact` returns false, the step logs it and counts one rescue. The step keeps its `try` and its log line.
 
 ### Constants
 
 | Name | Value | Where |
 |---|---|---|
 | `FACTS_GIVEN_MAX` | 12 | `memory.ts` |
-| `FACTS_MERGE_AT` | 10 | `memory.ts` |
-| `FACT_STALE_MS` | 30 days | `memory.ts` |
-| `FACT_SOURCES_MAX` | 20 | `memory.ts` and the trigger |
+| `FACT_HISTORY_GIVEN` | 5 | `memory.ts`, read by the repository |
 | `WORLD_FACTS_MAX` | 40, unchanged | `channel-repository.ts` |
 
-## Data flow for one repeated trigger
+## Data flow for a light going on and off
 
-The hallway sensor fires. A wrap-up's `establish` sees held fact "f3: Someone passes the hallway sensor around 7:40." and returns `seenAgain: [{ id: f3, sources: [sensed r2] }]` and no `add`. The code checks the Source against the Exchange, then `f3` goes from seen 4 to 5 and its last seen moves to now. The World still holds one fact for it.
+At 07:10 a reading says the deck light is off and Porch cites it. The wrap-up holds f7, "The deck light is on", and returns `add: [{ statement: "The deck light is off", replaces: f7, importance: 1, sources: [sensed r12] }]`. The code checks the Source, retires f7 ("Replaced by a newer state.") and adds f8 with `replaces = f7`, in one change. The next turn gives Porch `{ text: "The deck light is off", importance: 1, since: "Sat 22 Nov 07:10", changes: 31, first: "Mon 3 Nov 18:40", before: [{ text: "The deck light is on", from: "Fri 21 Nov 19:02", until: "Sat 22 Nov 07:10" }, …] }`. The World holds one active fact about the deck light.
 
 ## Error handling
 
-- A `seenAgain` id the World does not hold, or with no Source that passes, is dropped and noted. The wrap-up goes on.
-- A model that returns a group with an id it does not hold, or an id in two groups, loses only that group.
-- A merge whose facts changed since they were read (another job retired one) changes nothing for that group, because `mergeWorldFacts` checks they are all still active.
-- The Merge_Job is one waiting job per World by dedupe key. A crash leaves it in the queue, as for Consolidation.
+- A `replaces` or `retire` id that is not held is dropped with a rescue. With the per-request format it should not happen.
+- A `replaces` fact retired by another wrap-up since it was read: `replaceWorldFact` changes nothing and returns false. The step logs it.
+- A failure anywhere in the step is logged and costs the Mates nothing, as now.
 
 ## Testing
 
-Existing tests change in no place. `world-fact.integration.test.ts`, `channel-work.test.ts` and the tenant isolation manifest pass unchanged. Their in-memory repository stand-ins gain the new methods (listed in the pull request).
+Existing tests change only where this story replaces what they check, and the pull request lists each one with the requirement that replaces it. Expected: tests that build `facts` as strings for a Thought or a turn input, and tests that check the text of `ESTABLISH_SYSTEM` or `HONESTY`.
 
 Property tests (`packages/application`):
 
-- **Rank and cut.** `factsGiven` never returns more than 12, returns all when there are 12 or fewer, is ordered by Fact_Rank, is the same for the same input in any input order, and writes no count for a fact seen once.
-- **Merge validation.** `validateFactMerge` never returns an id twice, an id not held, or a group under two ids.
-- **Keeper.** For any group, the kept fact has the greatest `lastSeenAt`, and the merged count is the sum.
+- **Given facts.** `givenFacts` never returns more than 12, returns all when there are 12 or fewer, never leaves out a fact for one of lower importance, is ordered by importance then newest, is the same for any input order, and gives each fact `changes` equal to its chain's length and at most 5 in `before`.
+- **Schema.** For any held ids, `establishSchema` allows exactly `""` and those ids as `replaces`, exactly those ids to retire, and only 1 to 5 as importance.
 
-Unit tests (`apps/api/src/channel-work.test.ts`, new file `channel-work.facts.test.ts` if the first grows too big):
+Unit tests (`apps/api/src/channel-work.test.ts`, or a new `channel-work.facts.test.ts`):
 
-- A `seenAgain` claim with a good Source bumps one fact and adds none; with a bad Source or an unheld id it changes nothing; two claims for one id bump once (1.1 to 1.3).
-- A wrap-up that adds a fact to a World holding 10 enqueues one `merge_facts`; one that adds nothing does not; a second does not enqueue while one waits (2.1).
-- The heartbeat enqueues one only when a fact is stale (2.2).
-- The handler retires stale facts without calling the model, calls it only at 10 or more left, merges an accepted group, and drops a bad group (2.3 to 2.5, 3.1).
-- A failed model call leaves every fact unchanged and logs (2.8).
-- A seeded run of the same trigger 30 times ends with one fact whose count is above one (7.1), and no turn input lists more than 12 facts (7.2). This runs on the code's own stand-in model, with no cost.
+- An add with `replaces` and a good Source retires the held fact and adds the new one, linked; with a bad Source, or an id not held, it changes nothing (2.1, 2.2).
+- A retire with no new fact still works as today (2.4).
+- A seeded run of one State changing back and forth 30 times ends with one active fact, `changes` 29 and five in `before` (6.1), on the code's own stand-in model, at no cost.
+- No Thought or turn input carries more than 12 facts (6.2).
+- The Thought input and the turn input carry the same `GivenFact` fields, in the World's clock.
 
-Database integration tests with `POSTGRES_TEST_DATABASE_URL` set, in `packages/postgres/src/world-fact-merge.integration.test.ts`:
+Database integration tests with `POSTGRES_TEST_DATABASE_URL` set, in `packages/postgres/src/world-fact-history.integration.test.ts`:
 
-- The migration backfills `seen_count` 1 and `last_seen_at = established_at` on facts that existed (5.1).
-- The trigger refuses a change to words, id, World, `established_at`; a lower count; an earlier last seen; Sources that shrink or pass 20; any change to a retired fact; a second retire (4.1, 4.2). It allows a bump, a growth of Sources and a retire.
-- `bumpWorldFacts`, `retireStaleWorldFacts` and `mergeWorldFacts` change only the caller's World and organization, and a merge naming a fact of another World, or a retired fact, changes nothing (4.3, 4.5).
-- A merge is all or nothing: a failure part-way leaves the kept fact and the others as they were (2.7).
-- The Down migration removes both columns and `merge_facts`, and the original trigger refuses a changed statement again (5.3).
-- `migrations.test.ts` is changed only where it lists columns or kinds this migration changes, and each change is listed in the pull request.
+- The migration retires every active fact with "Kept before facts were states." and keeps it; the Down returns exactly those to active (3.1, 3.3).
+- The database refuses a `replaces` that names another World's or another Organization's fact, a second fact replacing the same fact, and any change to `replaces` after insert (2.3, 2.6, 5.2).
+- `replaceWorldFact` is all or nothing, changes only the caller's World, and does nothing when the replaced fact is not active (2.1, 5.1).
+- `worldFacts` returns the chain newest first, at most 5, with `changes` and `firstAt` right for a chain of 30, and never follows a link into another World.
+- The database refuses any change to `changes` or `first_at`, and `replaceWorldFact` sets them from the replaced fact.
+- The isolation manifest tests pass, including the check that every reference between World rows includes the World.
 
-Checks that need the owner are in the last group: the live freshness measure and the facts per turn before and after, and the scene evals.
+## Decisions
 
-## Decisions the epic did not settle
-
-These are the choices the spec makes. The owner may change any of them at review.
-
-1. **How "the same thing" is decided.** By the model, shown every active fact, asked for groups. A rule on words would miss "walks past the shelf" and "passes the shelf" and would merge "the deck light is on" with "the deck light is off". The model is told to leave facts apart when unsure, and a wrong merge costs one sentence, not a belief.
-2. **Merging keeps the newest fact's words and does not reword.** Facts never change their words (Grounded memory's rule, kept). A reworded summary would need a new check against Sources. shortcut: a merged fact keeps the wording of its newest member, upgrade if the owner wants a model-written summary.
-3. **Borne out is the model's claim, checked in code.** The same Source check as a new fact applies, so a count cannot rise on a reading no one cited.
-4. **Stale means 30 days, by rule.** "A long time" is 30 days since last seen. It is a constant, not a setting. shortcut: no owner setting, add one if Worlds with slow routines need it.
-5. **A Merge_Job starts only when it can help.** After a wrap-up that added a fact to a World holding 10 or more, and when the heartbeat finds a stale fact. It never starts on a timer alone, so a World of 10 unrelated facts is not asked every heartbeat.
-6. **The Mate sees 12.** The number is a guess and is recorded by the freshness and facts-per-turn measures. shortcut: 12 is a constant, tune it from the after measure.
-7. **The count is written into the fact's sentence.** `MateTurnInput.facts` stays a list of strings, so no prompt, test or turn input record shape changes.
-8. **No web app view.** Owners do not see counts. Character continuity views may later.
-9. **Migration number.** `1762100000068`, after Device cards at a glance's `...067`. Confirm before building.
+1. **A fact is a State, and the time lives in its fields.** The instruction that put a reading's time in a fact's words is the cause of the log. The time a State began is `since`, from the stored row.
+2. **History is a chain of facts, not a count.** A count of how often a fact was talked about measures the Mates' chattiness, not the World. A chain of settled States, each with when it began and ended, is the World's own record.
+3. **Code gives the history, the Mate reads the trend.** `changes`, `first` and `before` are computed from stored rows. No code decides what a pattern means, so nothing is written for one kind of device or routine.
+4. **No merging and no retiring for age.** With States, one thing has one active fact. A State that nobody re-settles stays true until evidence changes it, and its `since` tells the Mate how old it is.
+5. **A long-running World costs the same per turn as a new one.** A Mate is given at most 12 facts with at most 5 earlier States each. One thing has one active fact however often it changes, so a busy light takes one place. The full chain is kept, and its length and start are stored on each fact, so a turn never reads more than 5 back. If a World ever tracks more than 12 things, the ones that matter least are left out, the oldest of those first; the facts-per-turn measure shows whether that happens.
+6. **Importance decides which facts are given, and the World decides importance.** It is judged once per fact, for the whole World, by the wrap-up's existing `establish` call on the Director's model, the call that already decides whether the fact exists. It is weighed against the World's description and scenario, the way a Memory's importance is weighed against the character, so the same reading can matter in one World and not in another: soil moisture in a greenhouse World, a door left open in a house-watch World. Each Mate does not judge it, because the fact is shared; each Mate's own sense of what matters is already in its Thoughts and Memories. The device and its registry entry do not judge it, because they know what a device can do, not what matters where it is. A busy temperature reading can never push out what affects the safety of the home. Events, such as an earthquake, are not facts: they reach a Mate through the running summary, the recent lines and its own memories, which Grounded memory already ranks by importance.
+7. **12 facts, with 5 earlier States each.** Both are guesses, checked with the measures in task 5. The cap of 40 stays.
+8. **The old facts are retired at deploy, and kept.** They were written as events, so none can be replaced or given in the new shape. Nothing is deleted, the readings behind them are untouched, and the Down returns them. Owner to confirm.
+9. **Patterns in the readings are a later story.** "Someone passes the hallway around 7:40 most mornings" is a pattern in events, not a State. Readings are kept in full, and Consolidation already lets each Mate form a belief from memories that repeat.
+10. **The story keeps its name and folder,** so its card and links stay. Its epic line says what it now does.
+11. **Migration number.** The next free number at build time, `1762100000068` at the time of writing.
