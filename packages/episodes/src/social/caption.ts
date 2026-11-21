@@ -1,7 +1,7 @@
-import type { PlatformFacts, PostFormat } from "./platforms.js";
+import type { PostFormat } from "./platforms.js";
 
 /** What a Platform's text rules need: no model call, no new words. */
-export type CaptionRules = Pick<PlatformFacts, "captionLimit" | "hashtagLimit"> & Readonly<{ format: PostFormat }>;
+export type CaptionRules = Readonly<{ captionLimit: number; hashtagLimit?: number | undefined; format: PostFormat }>;
 
 export type PostDraft = Readonly<{ caption: string; hashtags: readonly string[]; format: PostFormat }>;
 

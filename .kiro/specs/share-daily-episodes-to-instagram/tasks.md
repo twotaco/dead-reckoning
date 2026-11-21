@@ -75,14 +75,14 @@ Rules that hold for every group:
   - [x] 2.6 Run the checks.
   - Proved by: `packages/episodes/src/social/social.property.test.ts`, `packages/application/src/social-credentials.property.test.ts`, and the unit tests in `packages/episodes/src/social/`.
 
-- [ ] 3. The Instagram adapter
-  - [ ] 3.1 Add the `SocialPlatform` interface and `PostError` in `packages/episodes/src/social/platform.ts`, and the Instagram adapter in `packages/episodes/src/social/instagram.ts`, using `fetch` with an injected `fetch` argument for tests and no new dependency. It implements `authorizeUrl`, `exchange` (with the long-lived token swap), `refresh`, `refreshDueAt`, `start` (create the Reels container from the video link) and `check` (read the container's status, and publish it once it is finished). It has no `revoke`, since Instagram offers none. It turns a Platform answer into a `PostError` with the right `kind` as the design defines it, and a reason in plain words, with the Platform's reason where it gives one. The "app is not approved" case is named (Requirement 9.4). No error carries a request URL.
+- [x] 3. The Instagram adapter
+  - [x] 3.1 Add the `SocialPlatform` interface and `PostError` in `packages/episodes/src/social/platform.ts`, and the Instagram adapter in `packages/episodes/src/social/instagram.ts`, using `fetch` with an injected `fetch` argument for tests and no new dependency. It implements `authorizeUrl`, `exchange` (with the long-lived token swap), `refresh`, `refreshDueAt`, `start` (create the Reels container from the video link) and `check` (read the container's status, and publish it once it is finished). It has no `revoke`, since Instagram offers none. It turns a Platform answer into a `PostError` with the right `kind` as the design defines it, and a reason in plain words, with the Platform's reason where it gives one. The "app is not approved" case is named (Requirement 9.4). No error carries a request URL.
     - _Requirements: 1.2, 1.3, 1.5, 2.4, 2.5, 6.5, 7.2, 7.3, 7.5, 9.4_
-  - [ ] 3.2 Make `start` return as soon as the Platform has the video, with a `ref` when the Platform is still processing, and `check` make one status call. Neither waits or sleeps.
+  - [x] 3.2 Make `start` return as soon as the Platform has the video, with a `ref` when the Platform is still processing, and `check` make one status call. Neither waits or sleeps.
     - _Requirements: 7.1, 7.4_
-  - [ ] 3.3 Write unit tests for the adapter against recorded responses kept in `packages/episodes/src/social/fixtures/`: a successful exchange with the long-lived swap, and a post; a refused consent; an account type that cannot publish; a refresh, and one refused because the token is under 24 hours old; a revoked login (`login_dead`, error code 190); a 429, a 5xx, a rate-limit error code and a 200 with an error body (`temporary`); a refusal because the app is not approved; a container still processing, then finished and published; a container that failed processing; and the daily publishing limit reached. Assert in each failure case that the reason holds no token.
+  - [x] 3.3 Write unit tests for the adapter against recorded responses kept in `packages/episodes/src/social/fixtures/`: a successful exchange with the long-lived swap, and a post; a refused consent; an account type that cannot publish; a refresh, and one refused because the token is under 24 hours old; a revoked login (`login_dead`, error code 190); a 429, a 5xx, a rate-limit error code and a 200 with an error body (`temporary`); a refusal because the app is not approved; a container still processing, then finished and published; a container that failed processing; and the daily publishing limit reached. Assert in each failure case that the reason holds no token.
     - _Requirements: 1.5, 2.2, 2.5, 6.5, 7.4, 7.5, 9.4, 10.2_
-  - [ ] 3.4 Run the checks.
+  - [x] 3.4 Run the checks.
   - Proved by: `packages/episodes/src/social/instagram.test.ts`.
 
 - [ ] 4. The sender
