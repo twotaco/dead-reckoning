@@ -12,13 +12,16 @@ themselves. Each assigned device keeps its own card, capabilities, and Mate.
     python3 animates_gateway.py status        # list devices and reachability
     python3 animates_gateway.py update        # download and restart
 
-Standard library only, Python 3.9 or later.
+Standard library only, Python 3.9 or later. A Tapo device also needs Python 3.11 or later and the
+Tapo library, installed into ~/.animates-gateway/lib by `tools --offer`.
 """
 from __future__ import annotations
 
 import argparse
+import asyncio
 import base64
 import calendar
+import concurrent.futures
 import getpass
 import hashlib
 import hmac
@@ -39,7 +42,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.2.4"
+VERSION = "0.3.0"
 DEVICE_LOOP_SECONDS = 300
 # How often the gateway looks for a changed login between passes, so rerunning
 # `login` (say, after a camera moves to a new address) reconnects it in seconds.
@@ -212,11 +215,12 @@ def device_settings(device: dict) -> dict:
 
 def add_to_secrets(device: dict, login: dict) -> None:
     """Record secret field values and usernames so redact() can scrub them."""
-    tuya = device.get("protocol", {}).get("slug") == "tuya-cloud"
+    tuya = device.get("protocol", {}).get("slug") in ("tuya-cloud", "tapo-local")
     for field_name, field_def in device.get("connectionFields", {}).items():
         value = login.get(field_name)
         if value and isinstance(value, str):
-            # Every Tuya value but a choice from a list (the data center) is private to the owner.
+            # Every Tuya or Tapo value but a choice from a list (the data center) is private to the owner:
+            # for Tapo that includes the device's address, which says where in the home it is.
             if field_def.get("secret") or field_name == "username" or (tuya and "choices" not in field_def):
                 SECRETS.add(value)
 
@@ -451,10 +455,47 @@ def missing_tools(which=shutil.which) -> dict[str, str]:
     return missing
 
 
-def cmd_tools(offer: bool, ask=input, which=shutil.which, run=subprocess.run) -> int:
+def tapo_library_missing(devices: list | None, import_kasa=None) -> bool:
+    """True when a Tapo device is assigned to this gateway and its library can't be imported."""
+    if not any(d.get("protocol", {}).get("slug") == "tapo-local" for d in devices or []):
+        return False
+    try:
+        (import_kasa or _import_kasa)()
+        return False
+    except TapoError:
+        return True
+
+
+def tapo_install_command() -> list[str]:
+    """Installs the pinned Tapo library into the gateway's own folder, with the Python that runs the gateway."""
+    return [sys.executable or "python3", "-m", "pip", "install", "--target", TAPO_LIB_DIR, TAPO_LIBRARY]
+
+
+def cmd_tapo_tools(offer: bool, ask, run, version_info=None) -> None:
+    print("This gateway needs the Tapo library for its Tapo devices, and it isn't installed.", flush=True)
+    if tuple(version_info or sys.version_info)[:2] < TAPO_MIN_PYTHON:
+        print(tapo_python_message(version_info), flush=True)
+        return
+    command = tapo_install_command()
+    if offer:
+        try:
+            answer = ask(f"Install it now with: {' '.join(command)} ? [Y/n] ").strip().lower()
+        except EOFError:
+            answer = "n"
+        if answer in ("", "y", "yes"):
+            if run(command).returncode == 0:
+                print("Installed the Tapo library.", flush=True)
+                return
+            print("Installing the Tapo library didn't finish.", flush=True)
+    print(f"To install it later: {' '.join(command)}", flush=True)
+
+
+def cmd_tools(offer: bool, ask=input, which=shutil.which, run=subprocess.run, devices: list | None = None,
+              import_kasa=None, version_info=None) -> int:
     """Says which programs are missing and, with offer, offers to install each one."""
     missing = missing_tools(which)
-    if not missing:
+    tapo_missing = tapo_library_missing(devices, import_kasa)
+    if not missing and not tapo_missing:
         print("Everything this gateway needs is installed.", flush=True)
         return 0
     for tool, purpose in missing.items():
@@ -471,6 +512,8 @@ def cmd_tools(offer: bool, ask=input, which=shutil.which, run=subprocess.run) ->
                     continue
                 print(f"Installing {tool} didn't finish.", flush=True)
         print(f"To install it later: {install_hint(tool, which=which)}", flush=True)
+    if tapo_missing:
+        cmd_tapo_tools(offer, ask, run, version_info)
     return 0
 
 
@@ -1350,6 +1393,402 @@ def _result(sent: str, outcome: str, summary: str) -> dict:
     return {"sent": sent, "outcome": outcome, "response": {"summary": redact(summary)[:500]}}
 
 
+# ------------------------------------------------------- tapo-local driver ---
+
+#: Where the Tapo library is installed: a folder of its own, so a Gateway with no Tapo device needs nothing.
+TAPO_LIB_DIR = os.path.join(CONFIG_DIR, "lib")
+#: The library the registry's State_Fields were read from (docs/devices/tapo-local.md). Pinned, so an update never changes the Gateway by itself.
+TAPO_LIBRARY = "python-kasa>=0.12,<0.13"
+TAPO_MIN_PYTHON = (3, 11)
+#: A problem that stays the same is said again only this often.
+TAPO_NOTICE_SECONDS = 3600
+TAPO_CALL_SECONDS = 20
+TAPO_BACKOFF_LIMIT_SECONDS = 900
+#: The unit a State_Field is read in, for the reading's words.
+TAPO_UNITS = {"brightness": "percent", "saturation": "percent", "hue": "degrees", "color_temp": "K"}
+
+MSG_TAPO_LOGIN = ("The Tapo login was refused. Check the Tapo account's email and password, and turn on Third-Party Compatibility "
+                  "in the Tapo app if newer firmware asks for it, then run login again.")
+MSG_TAPO_SILENT = "The device did not answer. A firmware update or a changed address are the usual causes."
+MSG_TAPO_ABSENT = "this device does not report that"
+
+
+def tapo_python_message(version_info=None) -> str:
+    major, minor = tuple(version_info or sys.version_info)[:2]
+    return (f"Tapo devices need Python {TAPO_MIN_PYTHON[0]}.{TAPO_MIN_PYTHON[1]} or later, and this computer's gateway runs Python "
+            f"{major}.{minor}. Install a newer Python (on a Mac, from python.org), start the gateway with it, then run: "
+            "python3 ~/.animates-gateway/animates_gateway.py tools --offer. Cameras and Tuya devices are not affected.")
+
+
+def tapo_library_message() -> str:
+    return ("The Tapo library isn't installed on this computer. Install it with: "
+            "python3 ~/.animates-gateway/animates_gateway.py tools --offer")
+
+
+class TapoError(Exception):
+    """kind: login, unreachable, refused (the device said no), python (too old) or library (not installed)."""
+
+    def __init__(self, kind: str, message: str):
+        super().__init__(message)
+        self.kind = kind
+
+
+def _import_kasa():
+    """The Tapo library, from the Gateway's own folder. Only a Tapo device ever calls this."""
+    if TAPO_LIB_DIR not in sys.path:
+        sys.path.insert(0, TAPO_LIB_DIR)
+    try:
+        import kasa  # type: ignore  # noqa: PLC0415
+    except ImportError:
+        raise TapoError("library", tapo_library_message()) from None
+    return kasa
+
+
+class _KasaDevice:
+    """The one place the Tapo library is touched: update(), state() and set(fields), and its errors as TapoError."""
+
+    def __init__(self, kasa, device) -> None:
+        self._kasa = kasa
+        self._device = device
+
+    def _error(self, error: Exception, refusing: bool) -> TapoError:
+        kasa = self._kasa
+        if isinstance(error, TapoError):
+            return error
+        if isinstance(error, getattr(kasa, "AuthenticationError", ())):
+            return TapoError("login", MSG_TAPO_LOGIN)
+        timed_out = getattr(getattr(kasa, "exceptions", None), "TimeoutError", ())
+        if refusing and isinstance(error, getattr(kasa, "DeviceError", ())) and not isinstance(error, timed_out):
+            return TapoError("refused", redact(str(error))[:200])
+        return TapoError("unreachable", MSG_TAPO_SILENT)
+
+    async def update(self) -> None:
+        try:
+            await self._device.update()
+        except Exception as error:  # noqa: BLE001
+            raise self._error(error, False) from None
+
+    def state(self) -> dict:
+        return dict(self._device.sys_info)
+
+    async def set(self, fields: dict) -> None:
+        payload = dict(fields)
+        # The library sets a colour with color_temp 0: a colour only counts when no white temperature is set.
+        if "hue" in payload and "saturation" in payload and "color_temp" not in payload:
+            payload["color_temp"] = 0
+        try:
+            await self._device.protocol.query({"set_device_info": payload})
+        except Exception as error:  # noqa: BLE001
+            raise self._error(error, True) from None
+
+
+def _kasa_connector(import_kasa):
+    async def connect(address: str, email: str, password: str):
+        kasa = import_kasa()
+        try:
+            device = await kasa.Discover.discover_single(address, credentials=kasa.Credentials(email, password), timeout=15)
+        except Exception as error:  # noqa: BLE001
+            raise _KasaDevice(kasa, None)._error(error, False) from None
+        if device is None:
+            raise TapoError("unreachable", MSG_TAPO_SILENT)
+        wrapped = _KasaDevice(kasa, device)
+        await wrapped.update()
+        return wrapped
+    return connect
+
+
+class TapoLocalDriver:
+    """Reads a Tapo plug's or bulb's State_Fields and runs its approved controls over the home network.
+
+    It deals only in State_Fields and Set_Templates: the registry says what they mean. The library is
+    reached through one `connect(address, email, password)` function, which tests replace. The device
+    it returns has `async update()`, `state()` (a dict) and `async set(fields)`.
+    """
+
+    protocol = "tapo-local"
+    version = 1
+    #: _claim_one passes the claimed action's id to a driver that asks for it.
+    wants_action_id = True
+
+    def __init__(self, device: dict, login: dict, settings: dict, report, connect=None, clock=None, sleep=None,
+                 version_info=None, import_kasa=None) -> None:
+        self._device = device
+        self._login = login
+        self._settings = settings
+        self._report = report
+        self._clock = clock or time.time
+        self._stop_event = threading.Event()
+        self._sleep = sleep or self._stop_event.wait
+        self._version_info = version_info or sys.version_info
+        self._connect = connect or _kasa_connector(import_kasa or _import_kasa)
+        definitions = {d.get("name"): d for d in device.get("capabilities", []) if isinstance(d, dict)}
+        self._reads: dict[str, str] = {}      # State_Field -> feature
+        self._controls: dict[str, dict] = {}  # feature -> the capability definition
+        for feature, capability in device.get("features", {}).items():
+            if feature.startswith("state:"):
+                self._reads[feature[len("state:"):]] = feature
+            elif feature.startswith("set:"):
+                self._controls[feature] = definitions.get(capability, {})
+        self._lock = threading.Lock()
+        self._last_call = float("-inf")
+        self._dev = None
+        self._loop = None
+        self._loop_lock = threading.Lock()
+        self._last: dict[str, tuple[object, float]] = {}
+        self._reason: str | None = None
+        self._failures = 0
+        self._noticed: dict[str, float] = {}
+
+    @property
+    def has_controls(self) -> bool:
+        return bool(self._controls)
+
+    def _setting(self, name: str, default: float) -> float:
+        return float(self._settings.get(name, default))
+
+    # ------------------------------------------------------------------ calling the device
+
+    def _ensure_loop(self):
+        with self._loop_lock:
+            if self._loop is None:
+                self._loop = asyncio.new_event_loop()
+                threading.Thread(target=self._loop.run_forever, daemon=True).start()
+            return self._loop
+
+    def _call(self, make, seconds: float = TAPO_CALL_SECONDS):
+        """Run one coroutine on this driver's loop, with a time limit on it."""
+        future = asyncio.run_coroutine_threadsafe(make(), self._ensure_loop())
+        try:
+            return future.result(seconds)
+        except (concurrent.futures.TimeoutError, asyncio.TimeoutError):
+            future.cancel()
+            raise TapoError("unreachable", MSG_TAPO_SILENT) from None
+        except TapoError:
+            raise
+        except OSError:
+            raise TapoError("unreachable", MSG_TAPO_SILENT) from None
+        except Exception as error:  # noqa: BLE001 - the library's own errors are mapped by its wrapper
+            raise TapoError("unreachable", redact(str(error))[:200] or MSG_TAPO_SILENT) from None
+
+    def _exclusive(self, work):
+        """One call to this device at a time, never closer together than minGapMillis."""
+        with self._lock:
+            wait = self._setting("minGapMillis", 500) / 1000 - (self._clock() - self._last_call)
+            if wait > 0:
+                self._sleep(wait)
+            try:
+                return work()
+            finally:
+                self._last_call = self._clock()
+
+    def _check_runtime(self) -> None:
+        if tuple(self._version_info)[:2] < TAPO_MIN_PYTHON:
+            raise TapoError("python", tapo_python_message(self._version_info))
+
+    def _connected(self):
+        if self._dev is None:
+            self._dev = self._call(lambda: self._connect(
+                str(self._login.get("address", "")), str(self._login.get("email", "")), str(self._login.get("password", ""))), 30)
+        return self._dev
+
+    def _read_now(self) -> dict:
+        """The device's State_Fields, read once. Holds the device lock. Drops a connection that failed."""
+        self._check_runtime()
+        try:
+            fresh = self._dev is None
+            dev = self._connected()
+            if not fresh:
+                self._call(dev.update)
+            return dict(dev.state())
+        except TapoError:
+            self._dev = None
+            raise
+
+    def _read(self) -> dict:
+        return self._exclusive(self._read_now)
+
+    # ------------------------------------------------------------------ readings
+
+    def _words(self, field: str, value: object) -> str:
+        capability = self._device.get("features", {}).get(f"state:{field}", field)
+        label = str(capability).split(".")[-1].replace("-", " ").capitalize()
+        if isinstance(value, bool):
+            return f"{label} is {'on' if value else 'off'}"
+        unit = TAPO_UNITS.get(field)
+        return f"{label} {value}{' ' + unit if unit else ''}"
+
+    def _send(self, field: str, value: object, answers_action: str | None = None, extra: str = "") -> None:
+        details = {"deviceTime": "unknown", **({"unit": TAPO_UNITS[field]} if field in TAPO_UNITS else {})}
+        summary = self._words(field, value) + (f". {extra}" if extra else "")
+        extras = {"answers_action": answers_action} if answers_action is not None else {}
+        self._report(self._reads[field], summary, None, details, value, iso_from_ms(self._clock() * 1000), None, **extras)
+        self._last[field] = (value, self._clock())
+
+    def read_pass(self) -> None:
+        state = self._read()
+        now = self._clock()
+        routine = self._setting("routineMinutes", 120) * 60
+        for field in self._reads:
+            if field not in state:
+                continue  # never invent a reading
+            value = state[field]
+            last = self._last.get(field)
+            if last is None or last[0] != value or now - last[1] >= routine:
+                self._send(field, value)
+
+    def step(self) -> float:
+        """One read, and how many seconds to wait before the next: the read interval, or a growing wait when the device is silent."""
+        base = max(self._setting("readSeconds", 60), 1)
+        try:
+            self.read_pass()
+            self._reason, self._failures = None, 0
+            return base
+        except TapoError as error:
+            self._reason = "login" if error.kind == "login" else "unreachable"
+            self._failures += 1
+            if self._notice_due(error.kind):
+                log(f"Tapo read failed ({error.kind}): {redact(str(error))[:200]}")
+        except Exception as error:  # noqa: BLE001 - one device never stops the others
+            self._reason = "unreachable"
+            self._failures += 1
+            log(f"Tapo read failed: {redact(str(error))[:200]}")
+        return min(base * (2 ** self._failures), TAPO_BACKOFF_LIMIT_SECONDS)
+
+    def _notice_due(self, kind: str) -> bool:
+        """A setup problem that stays the same is said once an hour; a login or a silent device is said each time."""
+        if kind not in ("python", "library"):
+            return True
+        now = self._clock()
+        if now - self._noticed.get(kind, float("-inf")) >= TAPO_NOTICE_SECONDS:
+            self._noticed[kind] = now
+            return True
+        return False
+
+    # ------------------------------------------------------------------ checks
+
+    def reach_reason(self, result: str) -> str | None:
+        """Set only when the whole last round failed to reach the device, never for one missing field."""
+        return self._reason
+
+    def check(self) -> dict[str, tuple[bool, str]]:
+        """Each mapped feature's check. A control is never sent a command to find out."""
+        features = [*self._reads.values(), *self._controls]
+        try:
+            state = self._read()
+        except TapoError as error:
+            self._reason = "login" if error.kind == "login" else "unreachable"
+            if not self._notice_due(error.kind):
+                return {}
+            return {feature: (False, str(error)) for feature in features}
+        self._reason = None
+        results: dict[str, tuple[bool, str]] = {}
+        for field, feature in self._reads.items():
+            results[feature] = (True, self._words(field, state[field])) if field in state else (False, MSG_TAPO_ABSENT)
+        for feature, definition in self._controls.items():
+            fields = (definition.get("tapo") or {}).get("fields", {})
+            missing = [name for name in fields if name not in state]
+            results[feature] = (False, MSG_TAPO_ABSENT) if missing else (
+                True, "The device reports the fields this control sets. A command is not sent to find out.")
+        return results
+
+    # ------------------------------------------------------------------ running an action
+
+    def _control_for(self, command: dict) -> dict | None:
+        for definition in self._controls.values():
+            if (definition.get("action") or {}).get("do") == command.get("action"):
+                return definition
+        return None
+
+    @staticmethod
+    def _setting_ok(spec: dict, value: object) -> bool:
+        if spec.get("type") == "number":
+            return (isinstance(value, (int, float)) and not isinstance(value, bool)
+                    and spec.get("min") <= value <= spec.get("max"))
+        return spec.get("type") == "choice" and value in (spec.get("choices") or [])
+
+    def _fields_for(self, definition: dict, command: dict) -> dict | None:
+        """The exact fields to send, or None when the command is not what the registry maps for this control."""
+        specs = (definition.get("action") or {}).get("settings") or {}
+        template = (definition.get("tapo") or {}).get("fields")
+        if not isinstance(template, dict) or set(command) != {"action", *specs}:
+            return None
+        if not all(self._setting_ok(spec, command[name]) for name, spec in specs.items()):
+            return None
+        fields: dict = {}
+        for name, wanted in template.items():
+            match = re.fullmatch(r"\{(\w+)\}", wanted) if isinstance(wanted, str) else None
+            if match is None:
+                fields[name] = wanted
+                continue
+            value = command[match.group(1)]
+            if isinstance(value, str) and value in ("on", "off"):
+                value = value == "on"  # the device reports a switch as true or false
+            elif isinstance(value, float) and value.is_integer():
+                value = int(value)
+            fields[name] = value
+        return fields
+
+    @staticmethod
+    def _same(wanted: object, got: object) -> bool:
+        if isinstance(wanted, bool) or isinstance(got, bool):
+            return wanted is got
+        if isinstance(wanted, (int, float)) and isinstance(got, (int, float)):
+            # shortcut: a fixed tolerance of 1; a model that rounds wider needs its own, when a unit shows one
+            return abs(wanted - got) <= 1
+        return wanted == got
+
+    def run_action(self, command: dict, action_id: str | None = None) -> dict:
+        """Send the one claimed command and say how it went: {sent, outcome, response}."""
+        definition = self._control_for(command)
+        fields = self._fields_for(definition, command) if definition is not None else None
+        if fields is None:
+            return _result("not_sent", "failed", "The gateway refused it: that is not a command the registry maps to this device.")
+
+        def send() -> None:
+            self._check_runtime()
+            dev = self._connected()
+            self._call(lambda: dev.set(fields))
+
+        try:
+            self._exclusive(send)
+        except TapoError as error:
+            self._dev = None
+            if error.kind in ("refused", "login", "python", "library"):
+                return _result("not_sent", "failed", str(error))
+            return _result("not_sent", "failed", f"{MSG_TAPO_SILENT} Nothing was sent.")
+        self._sleep(self._setting("settleSeconds", 2))
+        try:
+            state = self._read()
+        except TapoError:
+            return _result("sent", "inconclusive",
+                           "The device took the command, but it did not answer afterwards, so there is no proof it acted.")
+        answer = (definition.get("tapo") or {}).get("answer")
+        if action_id is not None and answer in self._reads and answer in state:
+            others = ", ".join(self._words(name, state[name]) for name in fields if name != answer and name in self._reads and name in state)
+            self._send(answer, state[answer], answers_action=action_id, extra=others)
+        if all(name in state and self._same(wanted, state[name]) for name, wanted in fields.items()):
+            return _result("sent", "successful", "The device's fresh reading shows the change.")
+        return _result("sent", "inconclusive",
+                       "The device took the command, but its fresh reading does not show the change, so there is no proof it acted.")
+
+    # ------------------------------------------------------------------ start / stop
+
+    def start(self) -> None:
+        self._stop_event.clear()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        with self._loop_lock:
+            if self._loop is not None:
+                self._loop.call_soon_threadsafe(self._loop.stop)
+                self._loop = None
+
+    def _run(self) -> None:
+        while not self._stop_event.is_set():
+            self._stop_event.wait(self.step())
+
+
 # ------------------------------------------------------ running actions ---
 
 def claim_path(device_id: str) -> str:
@@ -1397,7 +1836,11 @@ def _claim_one(config: dict, device_id: str, driver, post) -> None:
         return
     held = {"actionId": action["actionId"], "claimId": action["claimId"], "result": None}
     save_private_json(claim_path(device_id), held)  # before sending, so a restart cannot send it twice
-    held["result"] = driver.run_action(action.get("command") or {})
+    # Only a driver that says it wants the id gets it; the camera and Tuya drivers are called as before.
+    if getattr(driver, "wants_action_id", False) is True:
+        held["result"] = driver.run_action(action.get("command") or {}, action["actionId"])
+    else:
+        held["result"] = driver.run_action(action.get("command") or {})
     save_private_json(claim_path(device_id), held)
     log(f"Ran an approved action: {held['result']['response']['summary']}")
     _report_result(config, device_id, held, post)
@@ -1413,6 +1856,7 @@ def claim_loop(config: dict) -> None:
 DRIVERS: dict[tuple[str, int], type] = {
     (RtspOnvifDriver.protocol, RtspOnvifDriver.version): RtspOnvifDriver,
     (TuyaCloudDriver.protocol, TuyaCloudDriver.version): TuyaCloudDriver,
+    (TapoLocalDriver.protocol, TapoLocalDriver.version): TapoLocalDriver,
 }
 
 
@@ -1509,13 +1953,16 @@ def make_reporter(device: dict, outbox: Outbox):
     device_id = device["id"]
 
     def report(feature: str, summary: str, picture: bytes | None = None, details: dict | None = None,
-               value: object = None, source_time: str | None = None, key: str | None = None) -> None:
+               value: object = None, source_time: str | None = None, key: str | None = None,
+               answers_action: str | None = None) -> None:
         capability = features.get(feature)
         if capability is None:
             return
         fact = {"summary": redact(summary)}
         if details:
             fact.update(json.loads(redact(json.dumps(details))))
+        if answers_action is not None:
+            fact["answersAction"] = answers_action
         # Only a device that knows its own value, time or key passes them.
         extra = {name: given for name, given in (("value", redact(value) if isinstance(value, str) else value),
                                                  ("source_time", source_time), ("key", key)) if given is not None}
@@ -1791,6 +2238,10 @@ def cmd_login(args) -> int:
         if project is not None and input(
                 f"  Use the same Tuya project as {project[0]}? [Y/n] ").strip().lower() in ("", "y", "yes"):
             login.update(project[1])
+        account = tapo_account_to_reuse(device, devices)
+        if account is not None and input(
+                f"  Use the same Tapo account as {account[0]}? [Y/n] ").strip().lower() in ("", "y", "yes"):
+            login.update(account[1])
         for field_name, field_def in device.get("connectionFields", {}).items():
             if field_name in login:
                 continue
@@ -1831,6 +2282,22 @@ def tuya_project_to_reuse(device: dict, devices: list) -> tuple[str, dict] | Non
         saved = load_login(other["id"])
         if saved and all(saved.get(name) for name in TUYA_PROJECT_FIELDS):
             return other["name"], {name: saved[name] for name in TUYA_PROJECT_FIELDS}
+    return None
+
+
+TAPO_ACCOUNT_FIELDS = ("email", "password")
+
+
+def tapo_account_to_reuse(device: dict, devices: list) -> tuple[str, dict] | None:
+    """Another Tapo device's saved account (never its address), to offer for this one."""
+    if device.get("protocol", {}).get("slug") != "tapo-local":
+        return None
+    for other in devices:
+        if other["id"] == device["id"] or other.get("protocol", {}).get("slug") != "tapo-local":
+            continue
+        saved = load_login(other["id"])
+        if saved and all(saved.get(name) for name in TAPO_ACCOUNT_FIELDS):
+            return other["name"], {name: saved[name] for name in TAPO_ACCOUNT_FIELDS}
     return None
 
 
@@ -2032,7 +2499,11 @@ def main() -> int:
     if args.command == "tuya-codes":
         return cmd_tuya_codes(args)
     if args.command == "tools":
-        return cmd_tools(args.offer)
+        try:
+            assigned = _get_devices(load_config())
+        except Exception:  # noqa: BLE001 - no pairing yet: nothing is assigned
+            assigned = []
+        return cmd_tools(args.offer, devices=assigned)
     if args.command == "update":
         try:
             config = load_config()
