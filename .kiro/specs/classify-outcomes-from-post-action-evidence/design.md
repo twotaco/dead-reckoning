@@ -97,6 +97,11 @@ The classifier never returns `failed` for missing evidence (3.4), and never `suc
 - **A miss needs the reading itself taken after `claimedAt + within`** (Requirement 3.3), not only `now` past it.
 - **`uncertain` stays `inconclusive` unless something shows success.** A later miss does not make it `failed`: the command may never have arrived.
 - **A device report's `at` is the server's time for the result**, the only clock comparable with the claim's. The device's own time stays in the Device_Answer.
+- **An inconclusive reason names what is missing in the reason itself**, ending "Missing: <what>." (Requirement 4.1), so the one `outcome_reason` column holds both; `splitReason` gives them back for the card.
+- **An Observation's time is the device's own time when it gave one** (`source_time`), else when it arrived: a reading that arrives after the claim but was taken before it is not evidence.
+- **`app.settle_action_outcome` also tests an owner's Try it**, as `app.finish_device_action` does at finish: without it, a picture or a reading shown only after finish would never mark its capability working. A consequence the owner should know: Find and Send home tried from the card no longer mark their capability working, because nothing shows them (decision 2), so a live World asks before running them.
+- **The board's word is stored in the Device_Answer as `outcome`** when the response does not already carry one, and the result route no longer requires it.
+- **A bounded movement sequence is not settled by the job**: it reports through its Look_Again, as before, so its outcome is the one classified at finish.
 
 The device's own word: the Gateway's Tuya driver already reads the device before and after. It now puts that in `response.evidence` as `{ capability, value, before, at }`. The server turns it into an Evidence_Item of source `device_report`. Boards that send no `evidence` are judged on Observations alone, so the Roomba's "dock" is `inconclusive` until the Roomba's own state reading arrives and an `expect` says what it must show. That is the honest result today (see decision 2).
 
