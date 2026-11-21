@@ -39,7 +39,7 @@ A sunlit maker's living room and workbench: plants, wood floor, a pegboard of to
 | SPROUT | `images/sprout-1.jpg` | Every shot with the homemade robot |
 | HERO | `images/hero-day.jpg` | The night hero and the ghost portraits are conditioned on this, so the room stays the same |
 
-The night hero was made from HERO; each ghost portrait from its anchor plus `hero-night.jpg`. The world cards were made from one anchor each.
+The night hero was made from HERO; each ghost portrait from its anchor plus `hero-night.jpg`. The world cards were made from one anchor each. `card-home.jpg` (Home Guardian, 2026-11-21) was made with `card-garden.jpg` and `card-workshop.jpg` as style references: a cube indoor camera with one cartoon eye on a living-room shelf, watching a ginger cat nudge a mug off the coffee table.
 
 ## How they were made
 

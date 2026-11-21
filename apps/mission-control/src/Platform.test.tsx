@@ -17,7 +17,7 @@ const world: WorldView = {
   platform: { name: "Animates", tagline: "Bring your devices to life together." },
   worlds: [
     { id: "dead-reckoning", name: "Dead Reckoning", status: "live", featured: true, route: "/world", summary: "Forgotten machines wake up." },
-    { id: "cottage-guardian", name: "Cottage Guardian", status: "planned", featured: false, route: null, summary: "A practical assessment." },
+    { id: "home_guardian", name: "Home Guardian", status: "planned", featured: false, route: null, summary: "A practical assessment." },
   ],
   smallWorld: {
     name: "Test cottage",
