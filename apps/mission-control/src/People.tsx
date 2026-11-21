@@ -60,7 +60,7 @@ export function OwnEntry({ me, onPortrait, onRename, initialEditing = false }: R
       ) : (
         <span>
           <strong>{shown}</strong>
-          <small>You · <button type="button" className="btn-quiet" onClick={() => setEditing(true)}>{me.displayName === null ? "Choose your name" : "Change name"}</button></small>
+          <small>You · <button type="button" className="btn-quiet" onClick={() => { setName(me.displayName ?? ""); setError(undefined); setEditing(true); }}>{me.displayName === null ? "Choose your name" : "Change name"}</button></small>
         </span>
       )}
     </li>

@@ -1,15 +1,16 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { channelRows, dayKey, dayLabel, mergeLines } from "./channel-lines.js";
-import { afterChange, atNewestAfterScroll, countAfter, heldScrollTop, isAtNewest, type Before } from "./channel-scroll.js";
-import { ChannelTab } from "./ChannelTab.js";
-import { canSend, Composer, enterSends, NameFirst, nameProblem } from "./Composer.js";
+import { channelRows, dayKey, dayLabel, gapBefore, mergeLines, newestSequence, reachesKept, storedCopy } from "./channel-lines.js";
+import { afterChange, anchoredScrollTop, atNewestAfterScroll, countAfter, heldScrollTop, isAtNewest, type Before } from "./channel-scroll.js";
+import { ChannelTab, failedLine } from "./ChannelTab.js";
+import { canSend, Composer, enterSends, NameFirst, nameProblem, placeholderFor } from "./Composer.js";
 import type { MemberWorldView } from "./MakerPages.js";
 import { OwnEntry } from "./People.js";
-import { Channel, CrewList, type ChannelEntry, type WorldView } from "./Platform.js";
+import { announceLines, Channel, CrewList, type ChannelEntry, type WorldView } from "./Platform.js";
+import { ApiError } from "./session.js";
 import { centreSquare, fitWithin, shrinkPicture, squarePicture, UNREADABLE_PICTURE, type PictureTools } from "./shrink-picture.js";
-import { MemberPortraitBlock } from "./ui/Portrait.js";
+import { MemberPortraitBlock, MemberPortraitDialog } from "./ui/Portrait.js";
 
 const WORLD = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4e";
 const ME = "11111111-2222-4333-8444-555555555555";
@@ -126,14 +127,16 @@ describe("the Channel as a chat (Requirements 2, 3.7, 5)", () => {
     expect(html.indexOf("First, a Mate.")).toBeLessThan(html.indexOf("Robin&#x27;s line."));
     expect(html.indexOf("Robin&#x27;s line.")).toBeLessThan(html.indexOf("Asked Pebble to look."));
     expect(html.indexOf("Asked Pebble to look.")).toBeLessThan(html.indexOf('id="composer"'));
-    expect(html).toContain('role="log" aria-live="polite"');
-    expect(html).toContain('class="wt-channel-pane" tabindex="0" aria-label="Channel lines"');
+    // New lines are read out by a polite status of their own, not by the whole list, and the pane is a labelled region.
+    expect(html).toContain('<p class="visually-hidden" role="status"></p>');
+    expect(html).toContain('<ol class="channel">');
+    expect(html).toContain('class="wt-channel-pane" tabindex="0" role="region" aria-label="Channel lines"');
   });
 
   it("draws another member's line with their portrait, name and bubble, and the reader's own on the right without them", () => {
     const html = renderToStaticMarkup(<Channel entries={entries} people={people} ownUserId={ME} timeZone="UTC" now={NOW} />);
-    expect(html).toMatch(new RegExp(`<li class="channel-member"><div class="wt-msg"><span class="wt-avatar"[^>]*><img src="${FACE}" alt="Robin"[^>]*></span><div class="wt-bubble"><p class="channel-meta"><strong>Robin</strong>`, "u"));
-    expect(html).toMatch(/<li class="channel-member is-own"><div class="wt-msg wt-own"><div class="wt-bubble">/u);
+    expect(html).toMatch(new RegExp(`<li class="channel-member" data-line="[^"]+"><div class="wt-msg"><span class="wt-avatar"[^>]*><img src="${FACE}" alt="Robin"[^>]*></span><div class="wt-bubble"><p class="channel-meta"><strong>Robin</strong>`, "u"));
+    expect(html).toMatch(/<li class="channel-member is-own" data-line="[^"]+"><div class="wt-msg wt-own"><div class="wt-bubble">/u);
     expect(html).not.toMatch(/aria-label="Sam">S<\/span>/u);
   });
 
@@ -146,7 +149,7 @@ describe("the Channel as a chat (Requirements 2, 3.7, 5)", () => {
 
   it("drops the portrait and name on a continued line", () => {
     const html = renderToStaticMarkup(<Channel entries={[line({ at: at(0) }), line({ at: at(2), text: "Again." })]} now={NOW} />);
-    expect(html).toMatch(/<li class="channel-mate is-continued"><div class="wt-msg"><span class="wt-avatar-gap" aria-hidden="true"><\/span><div class="wt-bubble"><p class="channel-meta visually-hidden">/u);
+    expect(html).toMatch(/<li class="channel-mate is-continued" data-line="[^"]+"><div class="wt-msg"><span class="wt-avatar-gap" aria-hidden="true"><\/span><div class="wt-bubble"><p class="channel-meta visually-hidden">/u);
   });
 
   it("gives a public visitor no Composer and no own lines", () => {
@@ -295,5 +298,106 @@ describe("the People section (Requirement 1.5 to 1.7)", () => {
     expect(html).toContain(">Remove portrait</button>");
     // Painting needs a description.
     expect(html).toMatch(/<button type="button" class="btn-filled" disabled=""[^>]*>Make a new portrait<\/button>/u);
+  });
+});
+
+describe("review fixes: sending from Japan, and lines that failed (Requirements 3, 5.8)", () => {
+  const enter = { key: "Enter", shiftKey: false, isComposing: false };
+
+  it("never sends with the Enter that confirms an input method's text, as Safari reports it", () => {
+    expect(enterSends({ ...enter, keyCode: 13 }, true)).toBe(true);
+    // Safari ends the composition first, then sends the Enter with keyCode 229 and isComposing false.
+    expect(enterSends({ ...enter, keyCode: 229 }, true)).toBe(false);
+    // Or an Enter in the same tick as compositionend.
+    expect(enterSends({ ...enter, keyCode: 13, justComposed: true }, true)).toBe(false);
+    expect(enterSends({ ...enter, isComposing: true }, true)).toBe(false);
+  });
+
+  it("says less in the box on a phone", () => {
+    expect(placeholderFor(true)).toBe("Say something…");
+    expect(placeholderFor(false)).toBe("Say something. Name a Mate to ask them directly.");
+  });
+
+  it("forgets a refused picture's id, so Try again uploads it again, and keeps it for any other failure", () => {
+    expect(failedLine("m1", new ApiError("That picture was chosen over an hour ago.", {}, 400)))
+      .toEqual({ state: "failed", error: "That picture was chosen over an hour ago.", mediaId: undefined });
+    expect(failedLine("m1", new ApiError("The World isn't taking lines right now.", {}, 503)).mediaId).toBe("m1");
+    expect(failedLine("m1", new TypeError("Failed to fetch")).mediaId).toBe("m1");
+    expect(failedLine(undefined, new ApiError("No.", {}, 400)).mediaId).toBeUndefined();
+  });
+
+  it("knows a line that failed is in the Channel after all: the reader's, same words and picture, after it was sent", () => {
+    const sent = { text: "Is that the fox?", hasPicture: false, afterSequence: 10 };
+    const mine = (sequence: number, more: Partial<ChannelEntry> = {}) =>
+      line({ sequence, kind: "member", speaker: "Sam", mateId: null, senderUserId: ME, text: "Is that the fox?", ...more });
+    expect(storedCopy(sent, [mine(11)], ME)?.sequence).toBe(11);
+    // The same words said before it was sent, by someone else, or with a picture it didn't have, are other lines.
+    expect(storedCopy(sent, [mine(9)], ME)).toBeUndefined();
+    expect(storedCopy(sent, [mine(12, { senderUserId: OTHER })], ME)).toBeUndefined();
+    expect(storedCopy(sent, [mine(12, { showedPicture: true })], ME)).toBeUndefined();
+    expect(storedCopy(sent, [mine(12)], undefined)).toBeUndefined();
+  });
+});
+
+describe("review fixes: a long time away, and holding the view (Requirement 5)", () => {
+  const run = (from: number, count: number) => Array.from({ length: count }, (_, i) => line({ sequence: from + i }));
+
+  it("sees a hole when a full snapshot starts after the newest line kept, and none when they meet", () => {
+    const kept = run(100, 60);
+    expect(gapBefore(kept, run(130, 60), 60)).toBeNull();
+    expect(gapBefore(kept, run(160, 60), 60)).toBe(160);
+    expect(gapBefore(kept, run(300, 60), 60)).toBe(300);
+    // A snapshot shorter than a page is the whole Channel.
+    expect(gapBefore(kept, run(300, 20), 60)).toBeNull();
+    expect(gapBefore([], run(300, 60), 60)).toBeNull();
+  });
+
+  it("stops reading earlier pages once one reaches the lines kept", () => {
+    const kept = run(100, 60);
+    expect(reachesKept(run(200, 60), kept)).toBe(false);
+    expect(reachesKept(run(140, 60), kept)).toBe(true);
+    expect(newestSequence(kept)).toBe(159);
+  });
+
+  it("puts the line the reader was looking at back where it was", () => {
+    // It was 40px below the pane's top; a picture above it arrived and pushed it to 280px.
+    expect(anchoredScrollTop(1000, { id: "l5", offset: 40 }, 280)).toBe(1240);
+    expect(anchoredScrollTop(1000, { id: "l5", offset: 40 }, 40)).toBe(1000);
+  });
+
+  it("reads out a new line, or how many came and the newest", () => {
+    expect(announceLines([line({ speaker: "Quill", text: "Logged." })])).toBe("Quill: Logged.");
+    expect(announceLines([line({}), line({ speaker: "Pebble", text: "" })])).toBe("2 new lines. The newest, Pebble: showed a picture.");
+  });
+
+  it("draws each line with its id, so the view can be held on it, and keeps a picture's box while it loads", () => {
+    const member = `/api/worlds/${WORLD}/stills/7a000000-0000-4000-8000-0000000000bb.jpg`;
+    const html = renderToStaticMarkup(<Channel entries={[line({ id: "held", showedPicture: true, pictureUrl: member })]} now={NOW} />);
+    expect(html).toContain('data-line="held"');
+    expect(html).toContain('<span class="channel-picture is-loading" aria-hidden="true"></span>');
+  });
+});
+
+describe("review fixes: names, portraits and the World's time (Requirements 1, 2)", () => {
+  it("asks a member with no name for one inside the portrait dialog, before the portrait", () => {
+    const props = { worldId: WORLD, change: async () => true, upload: async () => true, onRename: async () => null, open: true, onClose: () => undefined };
+    const unnamed = renderToStaticMarkup(<MemberPortraitDialog {...props} me={{ userId: ME, displayName: null, portraitUrl: null }} />);
+    expect(unnamed).toContain("First, what should the Mates call you?");
+    expect(unnamed).not.toContain("Describe yourself for the painter");
+    const named = renderToStaticMarkup(<MemberPortraitDialog {...props} me={{ userId: ME, displayName: "Sam", portraitUrl: null }} />);
+    expect(named).toContain("Describe yourself for the painter");
+  });
+
+  it("splits a public World's days in the World's own time zone, from the view's top level", () => {
+    // 23:30 UTC on 21 November 2025 is the 22nd in Tokyo and still the 21st in London.
+    const view = {
+      worldId: WORLD, worldSlug: "test", theme: null, platform: { name: "Animates", tagline: "" }, worlds: [], registry: [], timeZone: "Asia/Tokyo",
+      smallWorld: { name: "Test", description: "", timeline: [], episodes: [], mates: [], devices: [], people: [],
+        channel: [line({ at: "2025-11-21T23:30:00.000Z" })] },
+    } as unknown as WorldView;
+    const render = (shown: WorldView) => renderToStaticMarkup(
+      <ChannelTab view={shown} environmentId={WORLD} change={async () => true} setView={() => undefined} portraits={new Map()} />);
+    expect(render(view)).toMatch(/class="channel-day"><span>[^<]*22[^<]*<\/span>/u);
+    expect(render({ ...view, timeZone: "Europe/London" })).toMatch(/class="channel-day"><span>[^<]*21[^<]*<\/span>/u);
   });
 });

@@ -1,7 +1,7 @@
 import { OLD_READING_MINUTES } from "@dead-reckoning/domain/reading-age";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 
-import { channelRows, clockTime, mergeLines, type Person } from "./channel-lines.js";
+import { channelRows, clockTime, gapBefore, mergeLines, reachesKept, type Person } from "./channel-lines.js";
 import { useChannelScroll, useLoadAtTop } from "./channel-scroll.js";
 import { PublicEpisodes, type PublicEpisode } from "./Episodes.js";
 import { SocialCallback } from "./SocialAccounts.js";
@@ -12,7 +12,7 @@ import { BrandMark } from "./ui/BrandMark.js";
 import { findModels, isFiltered, modelType, modelTypes, modelVerbs, NO_FINDER, toggleVerb, typeLabelOf, verbLabelOf, verbsPresent, type Finder } from "./registry-find.js";
 import { MyWorlds, SignIn, WorldPage } from "./MakerPages.js";
 import { signOut, useSession, type SessionState } from "./session.js";
-import { skinStyle, useBackdrop, useSkinFonts, useStill, type WorldTheme } from "./skin.js";
+import { skinStyle, useBackdrop, useSkinFonts, useStillState, type WorldTheme } from "./skin.js";
 
 export type CapabilityStatus = "available" | "unverified" | "unavailable" | "not_connected";
 export type ConnectionType = "direct" | "vendor_cloud" | "local_bridge";
@@ -89,6 +89,8 @@ export type WorldView = Readonly<{
   platform: Readonly<{ name: string; tagline: string }>;
   /** The world's skin, or null for the default look. */
   theme: WorldTheme | null;
+  /** The World's time zone, for the Channel's days and times; null or absent when it has none or from an older server. */
+  timeZone?: string | null;
   worlds: readonly Readonly<{
     id: string;
     name: string;
@@ -522,7 +524,9 @@ export type SteeringView = Readonly<{
 
 /** A picture shown in the Channel: loaded with the member's session where it isn't public. Opens full size when pressed. */
 export function ChannelPicture({ url, speaker, alt }: Readonly<{ url: string; speaker: string; alt?: string }>) {
-  const src = useStill(url);
+  const { src, loading } = useStillState(url);
+  // Until it arrives, the picture's box is kept, so the lines around it stay where they are.
+  if (loading) return <span className="channel-picture is-loading" aria-hidden="true" />;
   if (src === null) return <p className="muted">Showed the channel a picture.</p>;
   return (
     <a href={src} target="_blank" rel="noreferrer" className="channel-picture">
@@ -718,6 +722,17 @@ function OwnLine({ entry, pending, timeZone, onRetry, onDiscard }: Readonly<{
   );
 }
 
+/** Pages read at most to fill a hole after a long time away; past that the Channel starts again from the newest lines. */
+const FILL_PAGES = 5;
+
+/** What a screen reader hears when lines arrive: the line itself, or how many came and the newest. */
+export function announceLines(fresh: readonly ChannelEntry[]): string {
+  const newest = fresh[fresh.length - 1];
+  if (newest === undefined) return "";
+  const said = `${newest.speaker}: ${newest.text !== "" ? newest.text : "showed a picture."}`;
+  return fresh.length === 1 ? said : `${fresh.length} new lines. The newest, ${said}`;
+}
+
 /** A pending line drawn as a member's line, so it sits and groups with the reader's sent ones. */
 function pendingEntry(line: PendingLine, ownUserId: string | null | undefined, name: string): ChannelEntry {
   return {
@@ -759,11 +774,52 @@ export function Channel({ entries, header, composer, decide, portraits, people, 
   now?: Date | undefined;
 }>) {
   // Every line seen while the page is open, so a line never disappears from above the reader when the snapshot moves on.
-  const [kept, setKept] = useState<readonly ChannelEntry[]>([]);
+  const [kept, setKept] = useState<readonly ChannelEntry[]>(entries);
   const [more, setMore] = useState(entries.length >= CHANNEL_PAGE);
   const [loading, setLoading] = useState<"idle" | "loading" | "failed">("idle");
-  useEffect(() => { setKept((previous) => mergeLines(previous, entries)); }, [entries]);
-  const lines = useMemo(() => mergeLines(kept, entries), [kept, entries]);
+  // While a hole between the kept lines and a new snapshot is being filled, the new lines wait, so none is skipped.
+  const [filling, setFilling] = useState(false);
+  const keptRef = useRef(kept);
+  keptRef.current = kept;
+  useEffect(() => {
+    const gap = gapBefore(keptRef.current, entries, CHANNEL_PAGE);
+    if (gap === null) {
+      setKept((previous) => mergeLines(previous, entries));
+      setFilling(false);
+      return;
+    }
+    // Starting again from the new lines, with Show earlier above them, is better than a silent hole.
+    const startOver = (lines: readonly ChannelEntry[]) => { setKept(lines); setMore(true); };
+    if (loadEarlier === undefined) { startOver(entries); return; }
+    let active = true;
+    setFilling(true);
+    void (async () => {
+      let found: readonly ChannelEntry[] = entries;
+      let before = gap;
+      try {
+        for (let read = 0; read < FILL_PAGES; read += 1) {
+          const page = await loadEarlier(before);
+          if (!active) return;
+          found = mergeLines(page.entries, found);
+          const first = page.entries[0]?.sequence;
+          if (!page.more || first === undefined || reachesKept(page.entries, keptRef.current)) {
+            setKept((previous) => mergeLines(previous, found));
+            return;
+          }
+          before = first;
+        }
+        startOver(found);
+      } catch {
+        if (active) startOver(entries);
+      } finally {
+        if (active) setFilling(false);
+      }
+    })();
+    return () => { active = false; };
+  }, [entries, loadEarlier]);
+  // From the first frame a hole is seen, not only once the filling starts, so the hole is never drawn.
+  const holding = filling || gapBefore(kept, entries, CHANNEL_PAGE) !== null;
+  const lines = useMemo(() => (holding ? kept : mergeLines(kept, entries)), [holding, kept, entries]);
   const waiting = pending ?? [];
   const all = useMemo(
     () => [...lines, ...waiting.map((line) => pendingEntry(line, ownUserId, ownName ?? "You"))],
@@ -775,14 +831,29 @@ export function Channel({ entries, header, composer, decide, portraits, people, 
 
   const paneRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
-  const idKey = all.map((line) => line.id).join(" ");
+  // Only stored lines count as new; the reader's lines on their way only move the pane when they are sent.
+  const idKey = lines.map((line) => line.id).join(" ");
   const ids = useMemo(() => (idKey === "" ? [] : idKey.split(" ")), [idKey]);
-  const { unseen, toNewest, markSent } = useChannelScroll(paneRef, ids);
+  const { unseen, toNewest, markSent } = useChannelScroll(paneRef, ids, waiting.map((line) => `${line.id}:${line.state}`).join(" "));
   // The reader's own new line always scrolls into view.
   const sendingCount = waiting.filter((line) => line.state === "sending").length;
   const lastSending = useRef(sendingCount);
   if (sendingCount > lastSending.current) markSent();
   lastSending.current = sendingCount;
+
+  // New lines from others are read out once, briefly. The list itself isn't live, so a page of earlier lines,
+  // or the reader's own line turning from sending to sent, isn't read out at all.
+  const [announcement, setAnnouncement] = useState("");
+  const heard = useRef<string | null>(lines.at(-1)?.id ?? null);
+  useEffect(() => {
+    const previous = heard.current;
+    heard.current = lines.at(-1)?.id ?? null;
+    if (previous === null || heard.current === previous) return;
+    const from = lines.findIndex((line) => line.id === previous);
+    if (from === -1) return;
+    const fresh = lines.slice(from + 1).filter((line) => !(line.kind === "member" && ownUserId != null && line.senderUserId === ownUserId));
+    if (fresh.length > 0) setAnnouncement(announceLines(fresh));
+  }, [lines, ownUserId]);
 
   const oldest = lines[0];
   const canLoad = loadEarlier !== undefined && more && oldest?.sequence !== undefined && loading !== "loading";
@@ -804,7 +875,8 @@ export function Channel({ entries, header, composer, decide, portraits, people, 
     <section aria-label="Channel" className="wt-channel">
       {header}
       <div className="wt-channel-view">
-        <div className="wt-channel-pane" ref={paneRef} tabIndex={0} aria-label="Channel lines">
+        <div className="wt-channel-pane" ref={paneRef} tabIndex={0} role="region" aria-label="Channel lines"
+          aria-busy={loading === "loading" || filling ? true : undefined}>
           <div className="wt-channel-lines">
             {loadEarlier !== undefined && more && oldest?.sequence !== undefined ? (
               <div className="wt-channel-top" ref={sentinelRef}>
@@ -821,13 +893,13 @@ export function Channel({ entries, header, composer, decide, portraits, people, 
                 )}
               </div>
             ) : (
-              <ol className="channel" role="log" aria-live="polite" aria-relevant="additions" aria-label="Channel">
+              <ol className="channel">
                 {rows.map((row) => {
                   if (row.type === "day") return <li key={`day-${row.key}`} className="channel-day"><span>{row.label}</span></li>;
                   const { line: entry, continued, own } = row;
                   const className = `channel-${entry.kind}${own ? " is-own" : ""}${continued ? " is-continued" : ""}`;
                   return (
-                    <li key={entry.id} className={className}>
+                    <li key={entry.id} className={className} data-line={entry.id}>
                       {entry.kind === "card" ? (
                         <p><span className="card-kicker">{entry.speaker}</span> <span>{entry.text}</span> <span className="wt-when"><LineTime at={entry.at} timeZone={timeZone} /></span></p>
                       ) : entry.kind === "director" ? (
@@ -851,6 +923,7 @@ export function Channel({ entries, header, composer, decide, portraits, people, 
             New lines <span className="wt-new-count">{unseen}</span> <span aria-hidden="true">↓</span>
           </button>
         )}
+        <p className="visually-hidden" role="status">{announcement}</p>
       </div>
       {composer}
     </section>

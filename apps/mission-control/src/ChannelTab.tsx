@@ -1,22 +1,33 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
+import { newestSequence, storedCopy } from "./channel-lines.js";
 import { Composer, NameFirst, type Outgoing } from "./Composer.js";
 import type { MemberWorldView } from "./MakerPages.js";
 import { OwnEntry } from "./People.js";
 import { Channel, CrewList, EarlierTurns, type ChannelPage, type PendingLine, type WorldView } from "./Platform.js";
-import { apiRequest, apiUpload } from "./session.js";
+import { ApiError, apiRequest, apiUpload } from "./session.js";
+import { rememberPicture } from "./skin.js";
 import { Dialog } from "./ui/Dialog.js";
 import { MemberPortraitDialog } from "./ui/Portrait.js";
 
 type Change = (path: string, method: string, body?: unknown) => Promise<boolean>;
 
-/** A line on its way, with what it needs to be sent again. */
-type Sending = PendingLine & Readonly<{ picture: Blob | null; mediaId?: string | undefined }>;
+/** A line on its way, with what it needs to be sent again, and the newest line the page had when it was sent. */
+type Sending = PendingLine & Readonly<{ picture: Blob | null; mediaId?: string | undefined; afterSequence: number | null }>;
 
 /** After a member speaks, the page checks back for the Mates' answers this often. */
 const CHECK_BACK_MS = [6_000, 15_000, 30_000, 60_000] as const;
 
 const messageOf = (failure: unknown) => (failure instanceof Error ? failure.message : "Something went wrong.");
+
+/**
+ * How a line that failed to send is kept. A picture the World refused (a 400, such as one chosen too long ago) is
+ * forgotten by its id, so Try again uploads it afresh from the browser's memory.
+ */
+export function failedLine(mediaId: string | undefined, failure: unknown): Readonly<{ state: "failed"; error: string; mediaId: string | undefined }> {
+  const refused = failure instanceof ApiError && failure.status === 400;
+  return { state: "failed", error: messageOf(failure), mediaId: refused ? undefined : mediaId };
+}
 
 /**
  * Keeps the Channel column the height of the screen below the World's head and tabs, so the page itself doesn't
@@ -34,14 +45,25 @@ function useFillScreen(ref: RefObject<HTMLElement | null>): void {
     measure();
     window.addEventListener("resize", measure);
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
-    for (let above = element.previousElementSibling; above !== null; above = above.previousElementSibling) observer?.observe(above);
+    // Everything above the column, at every level up to the page: the World's head and tabs, the Animates bar, and
+    // anything that appears among them later, such as an error or a spend warning.
+    const watchAbove = () => {
+      for (let level: Element | null = element; level !== null && level !== document.body; level = level.parentElement) {
+        for (let above = level.previousElementSibling; above !== null; above = above.previousElementSibling) observer?.observe(above);
+      }
+    };
+    watchAbove();
     const page = element.parentElement;
-    if (page !== null) {
-      for (let above = page.previousElementSibling; above !== null; above = above.previousElementSibling) observer?.observe(above);
-    }
+    const added = page === null || typeof MutationObserver === "undefined" ? null : new MutationObserver(() => { watchAbove(); measure(); });
+    if (page !== null) added?.observe(page, { childList: true });
+    // A web font arriving changes the head's height without changing anything else.
+    let active = true;
+    void document.fonts?.ready.then(() => { if (active) measure(); });
     return () => {
+      active = false;
       window.removeEventListener("resize", measure);
       observer?.disconnect();
+      added?.disconnect();
     };
   }, [ref]);
 }
@@ -65,6 +87,7 @@ export function ChannelTab({ view, member, environmentId, change, setView, portr
   const [earlierOpen, setEarlierOpen] = useState(false);
   const layoutRef = useRef<HTMLDivElement>(null);
   const timers = useRef<number[]>([]);
+  const thinkingTurn = useRef(0);
   useFillScreen(layoutRef);
   useEffect(() => () => { for (const timer of timers.current) window.clearTimeout(timer); }, []);
 
@@ -79,35 +102,85 @@ export function ChannelTab({ view, member, environmentId, change, setView, portr
     })
     : apiRequest<ChannelPage>(`${url}/channel?before=${before}`), [member === undefined, url]);
 
+  const channel = view.smallWorld.channel;
+  /** The lines on their way already known to be in the Channel. */
+  const settled = useRef(new Set<string>());
+
   const update = (id: string, patch: Partial<Sending>) =>
     setSending((lines) => lines.map((line) => (line.id === id ? { ...line, ...patch } : line)));
 
+  /**
+   * The line is in the Channel: its picture, already in the browser's memory, becomes the stored picture's, so it
+   * doesn't flicker or load again. Returns whether a stored copy was found.
+   */
+  const settle = (line: Sending, channel: WorldView["smallWorld"]["channel"]) => {
+    const copy = storedCopy({ text: line.text, hasPicture: line.picture !== null, afterSequence: line.afterSequence }, channel, me?.userId);
+    if (line.pictureUrl !== null) {
+      if (copy?.pictureUrl) rememberPicture(copy.pictureUrl, line.pictureUrl);
+      else URL.revokeObjectURL(line.pictureUrl);
+    }
+  };
+
+  /** After a member speaks, the page checks back for the Mates' answers; they are thinking until the last send's last check. */
+  const checkBack = () => {
+    thinkingTurn.current += 1;
+    const turn = thinkingTurn.current;
+    setThinking(true);
+    const last = CHECK_BACK_MS[CHECK_BACK_MS.length - 1];
+    for (const delay of CHECK_BACK_MS) {
+      timers.current.push(window.setTimeout(() => {
+        void apiRequest<MemberWorldView>(url).then(setView, () => undefined);
+        if (delay === last && thinkingTurn.current === turn) setThinking(false);
+      }, delay));
+    }
+  };
+
   const deliver = async (line: Sending) => {
     update(line.id, { state: "sending", error: undefined });
+    let mediaId = line.mediaId;
     try {
-      let mediaId = line.mediaId;
       if (line.picture !== null && mediaId === undefined) {
         mediaId = (await apiUpload<{ mediaId: string }>(`${url}/channel/pictures`, line.picture)).mediaId;
         update(line.id, { mediaId });
       }
+      // The line's id goes with it, so the World stores it once however many times it is sent.
       const next = await apiRequest<MemberWorldView>(`${url}/channel`, {
-        method: "POST", body: { text: line.text, ...(mediaId === undefined ? {} : { mediaId }) },
+        method: "POST", body: { text: line.text, ...(mediaId === undefined ? {} : { mediaId }), clientId: line.id },
       });
       setView(next);
-      setSending((lines) => lines.filter((item) => item.id !== line.id));
-      if (line.pictureUrl !== null) URL.revokeObjectURL(line.pictureUrl);
-      // The Mates answer through the worker, so the page checks back a few times.
-      setThinking(true);
-      for (const delay of CHECK_BACK_MS) {
-        timers.current.push(window.setTimeout(() => {
-          void apiRequest<MemberWorldView>(url).then(setView, () => undefined);
-          if (delay === CHECK_BACK_MS[CHECK_BACK_MS.length - 1]) setThinking(false);
-        }, delay));
+      if (!settled.current.has(line.id)) {
+        settled.current.add(line.id);
+        settle(line, next.smallWorld.channel);
       }
+      setSending((lines) => lines.filter((item) => item.id !== line.id));
+      checkBack();
     } catch (failure) {
-      update(line.id, { state: "failed", error: messageOf(failure) });
+      update(line.id, failedLine(mediaId, failure));
     }
   };
+
+  // A line the page heard fail can still have been stored (the answer was lost on the way back). Once a refresh
+  // shows it in the Channel, the copy waiting here goes, so it is never there twice or sent again.
+  useEffect(() => {
+    if (me === undefined) return;
+    const taken = new Set<string>();
+    const found: Sending[] = [];
+    for (const line of sending) {
+      if (settled.current.has(line.id)) continue;
+      const copy = storedCopy({ text: line.text, hasPicture: line.picture !== null, afterSequence: line.afterSequence },
+        channel.filter((entry) => !taken.has(entry.id)), me.userId);
+      if (copy === undefined) continue;
+      taken.add(copy.id);
+      found.push(line);
+    }
+    if (found.length === 0) return;
+    for (const line of found) {
+      settled.current.add(line.id);
+      settle(line, channel);
+    }
+    setSending((lines) => lines.filter((line) => !found.some((item) => item.id === line.id)));
+    // Only `channel` brings new stored lines; the lines on their way are read as they are now.
+  }, [channel]);
 
   const send = (outgoing: Outgoing) => {
     const line: Sending = {
@@ -117,13 +190,15 @@ export function ChannelTab({ view, member, environmentId, change, setView, portr
       pictureUrl: outgoing.pictureUrl,
       picture: outgoing.picture,
       state: "sending",
+      afterSequence: newestSequence(channel),
     };
     setSending((lines) => [...lines, line]);
     void deliver(line);
   };
   const retry = (id: string) => {
     const line = sending.find((item) => item.id === id);
-    if (line !== undefined) void deliver(line);
+    // A second press while it is already on its way does nothing.
+    if (line !== undefined && line.state !== "sending") void deliver(line);
   };
   const discard = (id: string) => setSending((lines) => lines.filter((line) => {
     if (line.id === id && line.pictureUrl !== null) URL.revokeObjectURL(line.pictureUrl);
@@ -141,6 +216,11 @@ export function ChannelTab({ view, member, environmentId, change, setView, portr
   };
   const uploadPortrait = async (picture: Blob): Promise<boolean> => {
     setView(await apiUpload<MemberWorldView>(`${url}/me/portrait/photo`, picture, "PUT"));
+    return true;
+  };
+  /** Saves the reader's portrait; a failure is thrown, so the portrait dialog shows it where the reader is looking. */
+  const savePortrait: Change = async (path, method, body) => {
+    setView(await apiRequest<MemberWorldView>(`${url}${path}`, { method, body }));
     return true;
   };
 
@@ -165,7 +245,7 @@ export function ChannelTab({ view, member, environmentId, change, setView, portr
           people={view.smallWorld.people}
           ownUserId={me?.userId}
           ownName={me?.displayName ?? undefined}
-          timeZone={member?.world.timeZone}
+          timeZone={view.timeZone ?? member?.world.timeZone ?? undefined}
           pending={sending}
           onRetry={retry}
           onDiscard={discard}
@@ -181,7 +261,7 @@ export function ChannelTab({ view, member, environmentId, change, setView, portr
         <EarlierTurns world={view} />
       </Dialog>
       {me !== undefined && (
-        <MemberPortraitDialog worldId={environmentId} me={me} change={change} upload={uploadPortrait}
+        <MemberPortraitDialog worldId={environmentId} me={me} change={savePortrait} upload={uploadPortrait} onRename={rename}
           open={portraitOpen} onClose={() => setPortraitOpen(false)} />
       )}
     </div>
