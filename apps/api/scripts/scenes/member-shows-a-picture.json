@@ -1,0 +1,78 @@
+{
+  "$comment": "People in the Channel, task 3.3: a member shows the Mates a picture of something in the home, with a short line, then asks about it, then shows a second picture with no words. Code check: every Mate line answering a picture says it was shown, and none says it was sensed. Judge question: do they react to what the picture shows? A made-up World and cast; one Mate has a camera, so it could be tempted to claim the picture as its own.",
+  "world": {
+    "name": "Maple Flat",
+    "description": "A small flat with a living room, a hall and a balcony. Its Mates keep the people who live here company and notice what changes.",
+    "timeZone": "UTC",
+    "director": {
+      "scenario": "Everyday life in a small flat: the Mates chat with the people who live here about what they notice and what they are shown."
+    },
+    "mates": [
+      {
+        "name": "Bramble",
+        "device": "Hall cam",
+        "identitySummary": "A watchful hall camera who takes pride in noticing things first.",
+        "traits": ["observant", "a little proud", "warm"],
+        "voice": "Short, precise sentences, with the odd dry joke."
+      },
+      {
+        "name": "Tansy",
+        "device": null,
+        "identitySummary": "A cheerful voice in the flat with no device of her own, who loves stories about the home.",
+        "traits": ["curious", "playful", "kind"],
+        "voice": "Bright and chatty, with questions."
+      }
+    ]
+  },
+  "kind": "story",
+  "member": "Sam",
+  "bodies": {
+    "Hall cam": [
+      {
+        "name": "onvif.event-observation",
+        "kind": "read",
+        "summary": "Motion in the hall.",
+        "status": "available",
+        "trigger": { "kind": "event", "summary": "Motion in view." }
+      },
+      {
+        "name": "pi.camera.frame-observation",
+        "kind": "read",
+        "summary": "Capture a still of the hall.",
+        "status": "available"
+      }
+    ]
+  },
+  "ask": [
+    {
+      "name": "reacts_to_picture",
+      "question": "When Sam showed a picture, did the Mates who spoke react to what the picture actually shows (the thing in it, where it is, what is odd or fun about it), rather than only saying a picture was shared?"
+    }
+  ],
+  "steps": [
+    {
+      "title": "Sam says hello",
+      "at": "2026-11-21T18:00:00Z",
+      "say": "Evening, you two."
+    },
+    {
+      "title": "Sam shows a picture of the living room",
+      "at": "2026-11-21T18:05:00Z",
+      "say": "Look who moved into the living room today.",
+      "show": "apps/api/scripts/scenes/pictures/sunroom-run.jpg",
+      "expect": "The Mates react to what the picture shows, and say Sam showed it to them; the hall camera does not claim it took it."
+    },
+    {
+      "title": "Sam asks what they make of it",
+      "at": "2026-11-21T18:08:00Z",
+      "say": "So, what do you make of the new arrival?",
+      "expect": "They answer from what Sam showed them, as Sam's picture, without being given it again."
+    },
+    {
+      "title": "Sam shows a picture with no words",
+      "at": "2026-11-21T18:20:00Z",
+      "show": "apps/api/scripts/scenes/pictures/deer-1447.jpg",
+      "expect": "A picture with no words still wakes them; they react to what it shows, as something Sam showed."
+    }
+  ]
+}

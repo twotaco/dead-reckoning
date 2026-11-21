@@ -27,6 +27,7 @@ import { PgPendingWorkRepository, type PendingWorkRepository } from "./pending-w
 import { PgChannelRepository, type ChannelRepository } from "./channel-repository.js";
 import { PgEpisodeRepository, type EpisodeRepository } from "./episode-repository.js";
 import { PgSocialRepository } from "./social-repository.js";
+import { PgPeopleRepository, type PeopleRepository } from "./people-repository.js";
 import { PgControllerRepository, type ControllerRepository } from "./controller-repository.js";
 import { PgGatewayRepository, type GatewayRepository } from "./gateway-repository.js";
 import { PgDeviceActionRepository, type DeviceActionRepository } from "./device-action-repository.js";
@@ -232,6 +233,8 @@ export type TenantRepositories = Readonly<{
   worldSetup: WorldSetupRepository;
   episodes: EpisodeRepository;
   social: PgSocialRepository;
+  /** Members' names and portraits in a World, and the pictures they show in its Channel. */
+  people: PeopleRepository;
   pendingWork: PendingWorkRepository;
   channel: ChannelRepository;
   controller: ControllerRepository;
@@ -1764,6 +1767,7 @@ export function createTenantRepositories(
     worldSetup: new PgWorldSetupRepository(client, context),
     episodes: new PgEpisodeRepository(client, context),
     social: new PgSocialRepository(client, context),
+    people: new PgPeopleRepository(client, context),
     pendingWork: new PgPendingWorkRepository(client, context),
     channel: new PgChannelRepository(client, context),
     controller: new PgControllerRepository(client, context),

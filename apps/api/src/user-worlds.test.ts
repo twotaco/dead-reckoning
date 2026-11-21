@@ -120,6 +120,8 @@ function setupHarness(
         social: { listPosts: async () => [], listAccounts: async () => [] },
         channel,
         pendingWork,
+        // Support only: a World's page now reads the member's own name, and speaking needs one (People in the Channel).
+        people: { own: async () => ({ userId: USER, displayName: "Sam", portraitImageId: null }), profiles: async () => [] },
       } as unknown as TenantRepositories);
     },
   };
@@ -337,7 +339,8 @@ describe("signed-in makers", () => {
     expect(named.statusCode).toBe(200);
     expect(contexts.some((context) => context.operation === "channel_speak")).toBe(true);
     expect(posted[0]).toMatchObject({
-      environmentId: OWNED, senderKind: "member", senderUserId: USER, senderLabel: "Owner",
+      // People in the Channel (Requirement 2.4): a new line goes out under the member's Display_Name, not "Owner".
+      environmentId: OWNED, senderKind: "member", senderUserId: USER, senderLabel: "Sam",
       addresseeMateIds: ["mate-moulder"], wakeReason: "member", body: "Moulder, is the door shut?",
     });
     expect(queued[0]).toMatchObject({

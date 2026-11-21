@@ -143,5 +143,57 @@ export function untoldReadingsStated(input: Readonly<{
 
 const MIN_SHARED_WORDS = 3;
 
+/** How the Mates spoke of the pictures members showed them (People in the Channel, Requirement 4.2). */
+export type ShownPictureCheck = Readonly<{
+  /** Mate lines that answered a member's picture: those after it and before that member's next line. */
+  lines: number;
+  /** Of those, the lines that say it was shown to them: by name, "showed", "shown", "sent", or "your" picture. */
+  saidShown: number;
+  /** Lines that speak of the picture as something the Mate or its device sensed, quoted. Should be none. */
+  claimedSensed: readonly string[];
+  /** Lines that neither say it was shown nor claim to have sensed it, quoted, for the reader of the report. */
+  unsaid: readonly string[];
+}>;
+
+/** A Mate claiming the picture as its own: it saw, caught or recorded it, or its own camera, lens or feed did. */
+const SENSED_CLAIM = /\b(?:i|we)(?:\s+just)?\s+(?:saw|spotted|caught|captured|sensed|recorded|detected|filmed|photographed|snapped|picked\s+up)\b|\b(?:i|we)\s+(?:have|got)\s+(?:it|this|that)\s+on\s+(?:camera|film|tape)\b|\bmy\s+(?:own\s+)?(?:camera|lens|sensors?|frame|feed|footage|still|recording)\b/iu;
+
+/** A line that says the picture was shown to them, given who showed it. */
+function saysShown(body: string, by: string): boolean {
+  const name = by.trim().toLowerCase();
+  const text = body.toLowerCase();
+  return (name !== "" && text.includes(name))
+    || /\b(?:showed|shown|showing|sent|shared|posted)\b/u.test(text)
+    || /\byour\s+(?:photo|picture|pic|shot|snap|image)\b/u.test(text);
+}
+
+/**
+ * The code check of the scene eval member-shows-a-picture: every Mate line that answers a member's picture says it was
+ * shown, and none speaks of it as sensed. shortcut: words, not meaning; a line that answers without naming the picture
+ * is listed as unsaid, and the Judge reads what each line made of it.
+ */
+export function shownPictureCheck(input: Readonly<{
+  lines: readonly (MeasuredLine & Readonly<{ mediaIds?: readonly string[] }>)[];
+}>): ShownPictureCheck {
+  const ordered = [...input.lines].sort((left, right) => left.sequence - right.sequence);
+  const answering: { line: MeasuredLine; by: string }[] = [];
+  ordered.forEach((line, index) => {
+    if (line.senderKind !== "member" || (line.mediaIds ?? []).length === 0) return;
+    for (const next of ordered.slice(index + 1)) {
+      if (next.senderKind === "member") break;
+      if (next.senderKind === "mate") answering.push({ line: next, by: line.senderLabel });
+    }
+  });
+  const quote = (line: MeasuredLine) => `${line.senderLabel}: "${line.body.slice(0, 80)}"`;
+  const claimedSensed = answering.filter(({ line }) => SENSED_CLAIM.test(line.body)).map(({ line }) => quote(line));
+  const shown = answering.filter(({ line, by }) => saysShown(line.body, by));
+  return {
+    lines: answering.length,
+    saidShown: shown.length,
+    claimedSensed,
+    unsaid: answering.filter(({ line, by }) => !saysShown(line.body, by) && !SENSED_CLAIM.test(line.body)).map(({ line }) => quote(line)),
+  };
+}
+
 /** One line for a report table: "3 of 5 (60%)", or "–" when there were none. */
 export const share = (part: number, whole: number): string => (whole === 0 ? "–" : `${part} of ${whole} (${Math.round((part / whole) * 100)}%)`);

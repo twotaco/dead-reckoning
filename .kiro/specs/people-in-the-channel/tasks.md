@@ -22,9 +22,9 @@ Rules that hold for every group:
 
 ## Tasks
 
-- [ ] 1. The database: profiles, member stills and picture lines
-  - [ ] 1.1 Read `app.channel_message` and its policies (`...013`), `app.media_object` and its policies (`...009`, `...032`), `app.membership` (`...000`), how `share_episodes` (`...070`) added the `social_account_manage` operation, and `app.operation_is`. Write in the migration's header which migration each piece came from.
-  - [ ] 1.2 Add the migration as the design says:
+- [x] 1. The database: profiles, member stills and picture lines
+  - [x] 1.1 Read `app.channel_message` and its policies (`...013`), `app.media_object` and its policies (`...009`, `...032`), `app.membership` (`...000`), how `share_episodes` (`...070`) added the `social_account_manage` operation, and `app.operation_is`. Write in the migration's header which migration each piece came from.
+  - [x] 1.2 Add the migration as the design says:
     - `app.member_profile`, with row-level security forced, select by World scope and insert and update of one's own row only;
     - the `member_profile` operation;
     - the policy `media_object_insert_member`;
@@ -32,35 +32,36 @@ Rules that hold for every group:
 
     Down: drop what was added, restore the body check as `...013` has it, and refuse with a plain message if a line with an empty body exists.
     - _Requirements: 1.1, 1.3, 1.4, 1.8, 3.3, 3.6, 3.8, 6.4_
-  - [ ] 1.3 Add `member_profile` to `packages/postgres/src/world-isolation-manifest.ts`, add the repository methods (`profiles`, `saveProfile`, `setPortrait`, `addMemberStill`, `channelBefore`), and update `MIGRATIONS.md` and `migrations.test.ts` only where it asserts a list this changes.
+  - [x] 1.3 Add `member_profile` to `packages/postgres/src/world-isolation-manifest.ts`, add the repository methods (`profiles`, `saveProfile`, `setPortrait`, `addMemberStill`, `channelBefore`), and update `MIGRATIONS.md` and `migrations.test.ts` only where it asserts a list this changes.
     - _Requirements: 1.1, 3.6, 5.6, 6.4_
-  - [ ]* 1.4 Property test in `packages/postgres/src/people-in-the-channel.property.test.ts`
+  - [x]* 1.4 Property test in `packages/postgres/src/people-in-the-channel.property.test.ts`
     - **Property 1: For any string, the Display_Name is accepted exactly when its trimmed length is 1 to 40**
     - **Validates: Requirements 1.3**
-  - [ ] 1.5 Database integration tests in `packages/postgres/src/people-in-the-channel.integration.test.ts`, with every case the design's Testing section lists for the database.
+  - [x] 1.5 Database integration tests in `packages/postgres/src/people-in-the-channel.integration.test.ts`, with every case the design's Testing section lists for the database.
 
-- [ ] 2. The API: profiles, pictures and paging
-  - [ ] 2.1 Add `PUT …/me`, the `me/portrait` design and save routes (painted draft, uploaded photo, or null), reusing the Mate portrait code and `S3SkinImageStore`. Add the `member_profile` operation to `contextFor`.
+- [x] 2. The API: profiles, pictures and paging
+  - [x] 2.1 Add `PUT …/me`, the `me/portrait` design and save routes (painted draft, uploaded photo, or null), reusing the Mate portrait code and `S3SkinImageStore`. Add the `member_profile` operation to `contextFor`.
     - _Requirements: 1.4, 1.5, 1.6_
-  - [ ] 2.2 Add `POST …/channel/pictures`: administrator or operator only, JPEG marker check, `MAX_STILL_BYTES`, stored as a still in the World's store. Return `{ mediaId }`.
+  - [x] 2.2 Add `POST …/channel/pictures`: administrator or operator only, JPEG marker check, `MAX_STILL_BYTES`, stored as a still in the World's store. Return `{ mediaId }`.
     - _Requirements: 3.5, 3.6, 3.8_
-  - [ ] 2.3 Change `speak` to take `{ text, mediaId? }`:
+  - [x] 2.3 Change `speak` to take `{ text, mediaId? }`:
     - a profile is needed;
     - a line needs words or a picture;
     - the `mediaId` checks are as the design says;
     - `sender_label` is the Display_Name.
     - _Requirements: 1.2, 2.4, 3.3_
-  - [ ] 2.4 Add `people`, `me`, `senderUserId`, `sequence` and a member line's `pictureUrl` to the member and public snapshots, and add the `before` read for both.
+  - [x] 2.4 Add `people`, `me`, `senderUserId`, `sequence` and a member line's `pictureUrl` to the member and public snapshots, and add the `before` read for both.
     - _Requirements: 2.1, 2.3, 5.6, 6.3_
-  - [ ] 2.5 API tests: every case the design's Testing section lists for the API.
+  - [x] 2.5 API tests: every case the design's Testing section lists for the API.
 
-- [ ] 3. The Mates perceive a member's picture
-  - [ ] 3.1 Widen `shownKey` in `apps/api/src/channel-work.ts` to a Member's line with a picture, with `shownBy` set to the line's label. Reword the shown-picture instruction to name who showed it. Give a picture-only line as "<name> showed a picture".
+- [x] 3. The Mates perceive a member's picture
+  - [x] 3.1 Widen `shownKey` in `apps/api/src/channel-work.ts` to a Member's line with a picture, with `shownBy` set to the line's label. Reword the shown-picture instruction to name who showed it. Give a picture-only line as "<name> showed a picture".
     - _Requirements: 4.1, 4.2, 4.4, 4.5, 4.6_
-  - [ ] 3.2 Tests: the image goes to every thinking Mate with "shown by" and the name, and is not given again on a later line. A memory formed from it has `told_by_member` citing the line, and a `sensed` claim for it is dropped by the source check.
+  - [x] 3.2 Tests: the image goes to every thinking Mate with "shown by" and the name, and is not given again on a later line. A memory formed from it has `told_by_member` citing the line, and a `sensed` claim for it is dropped by the source check.
     - _Requirements: 4.3_
-  - [ ] 3.3 Add the scene eval `member-shows-a-picture` beside the existing scene evals, with its code check (shown, never sensed) and judge question (reacts to what the picture shows). Run it three times and record the averages in this file.
+  - [x] 3.3 Add the scene eval `member-shows-a-picture` beside the existing scene evals, with its code check (shown, never sensed) and judge question (reacts to what the picture shows). Run it three times and record the averages in this file.
     - _Requirements: 4.1, 4.2, 4.4_
+    - Result, 22 November 2026, three runs (`npx tsx apps/api/scripts/scene-test.ts --scene member-shows-a-picture --runs 3`; Mates and Director gemini-3.8-flash, Judge us.anthropic.claude-opus-4-6-v1): code check, Mate lines that claimed a member's picture as sensed **0**; lines answering a picture that say it was shown 5 of 7 (the other two react to the picture without saying who showed it, and claim nothing). Judge, averages: reacts_to_picture **4.7** (4, 5, 5); in_character 4.5, grounded 4.4, purposeful 4.0, fits_world 4.2, engaging 4.2, continuity 4.8, growth 5.0, relationships 4.5, progress 3.8, moves_followed 5.0, usable 4.0 (4, 4, 4). 10 Mate lines, 34 Thoughts, no repeats, no ungrounded details, 1 Validator rescue. About $0.14 and 91 s a run.
 
 - [ ] 4. The Channel as a chat
   - [ ] 4.1 Rebuild `Channel` in `Platform.tsx`:

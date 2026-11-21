@@ -25,7 +25,7 @@ import {
   type MissionControlView,
   type SubmitObservationInput,
 } from "./mission-control.js";
-import type { WorldService } from "./animates-world.js";
+import { channelCursor, type WorldService } from "./animates-world.js";
 import { UserWorldsError, type UserWorldsService } from "./user-worlds.js";
 import { AgentAccessError, type AgentAccessManagement } from "./agent-access.js";
 import type { AgentReviewManagement } from "./agent-review.js";
@@ -181,6 +181,23 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
     } catch (error) {
       // The response stays generic; the log says what failed.
       console.error(`[api/world] ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`);
+      return reply.code(503).send(serviceError());
+    }
+  });
+
+  // Earlier lines of the public world's Channel, read the way the World itself is.
+  api.get<{ Querystring: { before?: string } }>("/api/world/channel", async (request, reply) => {
+    if (options.world?.channelBefore === undefined) {
+      return reply.code(503).send({ status: "error", message: "The Animates world view is not configured." });
+    }
+    const authentication = await authenticateRequest(request, options.authentication, "tenant_read", true);
+    if (authentication === undefined) return reply.code(401).send(authenticationError());
+    const before = channelCursor(request.query.before);
+    if (before === null) return reply.code(400).send({ status: "error", message: "Say which line to read before." });
+    try {
+      return await options.world.channelBefore(before);
+    } catch (error) {
+      console.error(`[api/world/channel] ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`);
       return reply.code(503).send(serviceError());
     }
   });
@@ -567,8 +584,48 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
       }))),
   );
 
-  api.post<{ Params: WorldParams; Body: { text?: unknown } }>("/api/worlds/:environmentId/channel", (request, reply) =>
-    send(reply, () => users.speak(bearerToken(request), request.params.environmentId, request.body?.text)));
+  // A member speaks: words, a picture they showed (its id from the pictures route), or both.
+  api.post<{ Params: WorldParams; Body: { text?: unknown; mediaId?: unknown } }>("/api/worlds/:environmentId/channel", (request, reply) =>
+    send(reply, () => users.speak(bearerToken(request), request.params.environmentId, request.body ?? {})));
+
+  // Earlier lines of the Channel, up to 60 before a sequence, oldest first.
+  api.get<{ Params: WorldParams; Querystring: { before?: string } }>("/api/worlds/:environmentId/channel", (request, reply) =>
+    send(reply, async () => {
+      const before = channelCursor(request.query.before);
+      if (before === null) throw new UserWorldsError("invalid_input", "Say which line to read before.");
+      return users.channelBefore(bearerToken(request), request.params.environmentId, before);
+    }));
+
+  // The signed-in member in this World: what the Mates call them, and their portrait (painted, a photo, or none).
+  api.put<{ Params: WorldParams; Body: { displayName?: unknown } }>("/api/worlds/:environmentId/me", (request, reply) =>
+    send(reply, () => users.saveMyName(bearerToken(request), request.params.environmentId, request.body?.displayName)));
+
+  api.post<{ Params: WorldParams; Body: { description?: unknown } }>("/api/worlds/:environmentId/me/portrait/design", (request, reply) =>
+    send(reply, () => users.designMyPortrait(bearerToken(request), request.params.environmentId, request.body?.description)));
+
+  api.put<{ Params: WorldParams; Body: { imageId?: unknown } }>("/api/worlds/:environmentId/me/portrait", (request, reply) =>
+    send(reply, () => users.saveMyPortrait(bearerToken(request), request.params.environmentId, request.body?.imageId ?? null)));
+
+  // Pictures sent as raw JPEG: a portrait photo, and a picture to show in the Channel. Refusals are plain sentences.
+  api.register(async (pictures) => {
+    pictures.addContentTypeParser("image/jpeg", { parseAs: "buffer", bodyLimit: MAX_STILL_BYTES },
+      (_request, body, done) => { done(null, body); });
+    pictures.setErrorHandler((error, _request, reply) => {
+      const code = (error as { code?: unknown }).code;
+      if (code === "FST_ERR_CTP_BODY_TOO_LARGE") {
+        return reply.code(400).send({ status: "error", message: "That picture is too large. Pictures are at most 1.5 MB." });
+      }
+      if (code === "FST_ERR_CTP_INVALID_MEDIA_TYPE" || code === "FST_ERR_CTP_EMPTY_JSON_BODY" || code === "FST_ERR_CTP_INVALID_CONTENT_LENGTH") {
+        return reply.code(400).send({ status: "error", message: "That picture isn't a JPEG. Try a photo or a screenshot." });
+      }
+      return reply.send(error);
+    });
+    const jpeg = (body: unknown) => (Buffer.isBuffer(body) ? new Uint8Array(body) : null);
+    pictures.put<{ Params: WorldParams; Body: Buffer }>("/api/worlds/:environmentId/me/portrait/photo", { bodyLimit: MAX_STILL_BYTES }, (request, reply) =>
+      send(reply, () => users.saveMyPortraitPhoto(bearerToken(request), request.params.environmentId, jpeg(request.body))));
+    pictures.post<{ Params: WorldParams; Body: Buffer }>("/api/worlds/:environmentId/channel/pictures", { bodyLimit: MAX_STILL_BYTES }, (request, reply) =>
+      send(reply, () => users.addChannelPicture(bearerToken(request), request.params.environmentId, jpeg(request.body))));
+  });
 
   api.put<{ Params: WorldParams; Body: Record<string, unknown> }>(
     "/api/worlds/:environmentId/director",

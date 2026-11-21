@@ -82,6 +82,7 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       { table_schema: "app", table_name: "mate" },
       { table_schema: "app", table_name: "mate_thought" },
       { table_schema: "app", table_name: "media_object" },
+      { table_schema: "app", table_name: "member_profile" },
       { table_schema: "app", table_name: "membership" },
       { table_schema: "app", table_name: "model_usage_record" },
       { table_schema: "app", table_name: "movement_capability_configuration" },
@@ -466,8 +467,8 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       ORDER BY relation.relname
     `);
 
-    // 49 since Steer gateway cameras (migration 72) added device_view and action_setting_range.
-    expect(tables.rows).toHaveLength(49);
+    // 50 since People in the Channel (migration 73) added member_profile.
+    expect(tables.rows).toHaveLength(50);
     for (const table of tables.rows) {
       expect(table, table.table_name).toMatchObject({
         row_security: true,

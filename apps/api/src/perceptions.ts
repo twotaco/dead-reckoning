@@ -25,13 +25,24 @@ export function receiversOf(source: PerceptionSource, crewIds: readonly string[]
   return crewIds.filter((id) => id !== senderMateId);
 }
 
+/**
+ * A line's words as the Mates are told them. A member's line that only shows a picture says so, under the member's
+ * name: "<name> showed a picture".
+ */
+export function lineText(message: Pick<ChannelMessageRecord, "senderKind" | "senderLabel" | "body" | "mediaIds">): string {
+  // A line read back from older records may carry no media list at all.
+  const pictures: readonly string[] | undefined = message.mediaIds;
+  return message.senderKind === "member" && message.body.trim() === "" && (pictures?.length ?? 0) > 0
+    ? `${message.senderLabel} showed a picture` : message.body;
+}
+
 /** A line in the Channel as a Perception: the result of its own action for a "didn't go ahead" note, otherwise something told. */
 export function perceptionOfMessage(message: ChannelMessageRecord): Perception {
   return {
     id: message.id,
     kind: message.senderKind === "director" && isRefusal(message.request) ? "result" : "told",
     source: message.senderLabel,
-    summary: message.body,
+    summary: lineText(message),
     at: message.createdAt,
     from: message.senderKind,
   };

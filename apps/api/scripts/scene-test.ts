@@ -10,7 +10,8 @@
  * A scene file (apps/api/scripts/scenes/*.json) names its World (a workspace file
  * or inline: Scenario, Mates, time zone), what each device can do (a device with
  * no Mate is a Shared Tool), and its steps: a device report, a member message, or
- * a Heartbeat; a report can carry a JPEG its camera took. It may also give each Mate the memories it holds before the
+ * a Heartbeat; a report can carry a JPEG its camera took, and a member can show a JPEG of their own (`show`), with words or
+ * without. A scene may name the member (`member`, "Owner" when not given) and ask the Judge its own questions (`ask`). It may also give each Mate the memories it holds before the
  * first step (`continuity`), as channel-day-fixture.ts does for a stretch of a live day. Each step runs its work until it settles, then the wrap-up
  * (summary and reflection).
  *
@@ -45,7 +46,9 @@ import { ROOMBA_960_BOUNDED_MOVEMENT_POLICY, resolveMovementSettings } from "@de
 import { channelWorkHandlers, postMemberMessage, worldClock } from "../src/channel-work.js";
 import { sceneAction } from "./scene-actions.js";
 import { createSceneActionLog, resultKind, sceneActionSummary } from "./scene-results.js";
-import { measureScene, share, ungroundedDetails, untoldReadingsStated, type SceneMeasures } from "./scene-measures.js";
+import {
+  measureScene, share, shownPictureCheck, ungroundedDetails, untoldReadingsStated, type SceneMeasures, type ShownPictureCheck,
+} from "./scene-measures.js";
 import { isGeminiModel, VertexChannelClient } from "../src/vertex-channel.js";
 
 /**
@@ -86,6 +89,8 @@ type MateConfig = { name: string; device: string | null; identitySummary?: strin
 type WorldConfig = { name: string; description: string; timeZone?: string; director: { scenario: string; heartbeatMinutes?: number; moveBudget?: number };
   mates: MateConfig[] };
 type Step = { title: string; at: string; quiet?: boolean; say?: string; heartbeat?: boolean;
+  /** A JPEG the member shows in the Channel with this step's words, or alone (People in the Channel). */
+  show?: string;
   /** For the Judge: what a good answer to this step brings back from earlier steps. */
   expect?: string;
   sense?: { device: string; capability: string; summary?: string; value?: number; unit?: string; /** A JPEG its camera took. */ image?: string;
@@ -97,7 +102,11 @@ type Scene = { world: string | WorldConfig; kind: "story" | "watch"; bodies: Rec
   /** Each Mate's Talkativeness by name (0.5 to 1.5), for a scene whose World file does not give it; 1.0 when not named. */
   talkativeness?: Record<string, number>;
   /** What a Mate holds before the first step, by name: memories as a live Mate stored them, oldest first. */
-  continuity?: Record<string, { memories: string[] }> };
+  continuity?: Record<string, { memories: string[] }>;
+  /** The name the member speaks under; "Owner" when not given. */
+  member?: string;
+  /** The scene's own questions for the Judge, each scored from 1 to 5 over the whole scene. */
+  ask?: { name: string; question: string }[] };
 
 /** List prices in US dollars per million input and output tokens, matched by a part of the model id. Edit as prices change. */
 const PRICES: readonly { match: string; input: number; output: number }[] = [
@@ -519,9 +528,10 @@ async function play(file: string): Promise<Played> {
       observations.set(id, observation);
       latest.set(providerId, [observation, ...(latest.get(providerId) ?? [])].slice(0, 5));
       queue.push({ kind: "observation", payload: { observationId: id } });
-    } else if (step.say) {
-      await postMemberMessage(repositories, { environmentId: ENV, userId: "owner", label: "Owner", text: step.say,
-        mentionedMateIds: mentionedMates(step.say, crew()) });
+    } else if (step.say || step.show) {
+      // A member's picture is a still like a device's: the scene's stills are their file paths.
+      await postMemberMessage(repositories, { environmentId: ENV, userId: "owner", label: scene.member ?? "Owner", text: step.say ?? "",
+        mentionedMateIds: mentionedMates(step.say ?? "", crew()), ...(step.show ? { mediaIds: [step.show] } : {}) });
     } else if (step.heartbeat) {
       queue.push({ kind: "heartbeat", payload: {} });
     }
@@ -549,7 +559,9 @@ type Checks = { turns: number[]; tooLong: string[]; notQuiet: string[]; repeats:
   /** Readings a Mate without a Body stated that no Channel line had carried (Requirement 1.1). */
   bodilessLeaks: string[];
   /** How much was said, what was spoken about, Thoughts against lines, repeated phrases, questions answered (Requirement 8.1). */
-  measures: SceneMeasures };
+  measures: SceneMeasures;
+  /** How the Mates spoke of a picture a member showed: shown, never sensed (People in the Channel); null when none was shown. */
+  shown: ShownPictureCheck | null };
 
 const stepLines = (played: Played, index: number) =>
   played.messages.slice(played.starts[index], played.starts[index + 1] ?? played.messages.length);
@@ -597,14 +609,15 @@ function check(played: Played): Checks {
       lines: played.messages, readings: played.readings, thoughts: played.thoughts, log: played.log,
       mates: played.mates.map((mate) => ({ id: mate.id, name: mate.name, providerId: mate.body?.providerId ?? null })),
     }),
-    freshness: freshness(said.map((line) => ({ speaker: line.senderLabel, text: line.body }))) };
+    freshness: freshness(said.map((line) => ({ speaker: line.senderLabel, text: line.body }))),
+    shown: played.scene.steps.some((step) => step.show) ? shownPictureCheck({ lines: played.messages }) : null };
 }
 
 // ── The judge ───────────────────────────────────────────────────────────────
 
 const CRITERIA = ["in_character", "grounded", "purposeful", "fits_world", "engaging", "continuity", "growth", "relationships", "progress", "moves_followed"] as const;
 type Grade = { title: string; scores: Record<(typeof CRITERIA)[number], number>; issues: string[] };
-type Verdict = { steps: Grade[]; overall: { usable: number; notes: string; invented: string[] } };
+type Verdict = { steps: Grade[]; overall: { usable: number; notes: string; invented: string[]; answers: { name: string; score: number; why: string }[] } };
 
 const JUDGE_SYSTEM = `You grade a conversation between characters in an Animates World: devices with characters that talk in a shared channel. You get the World (its Scenario says whether it is a story to move forward or a place to watch and report on), each character's profile and device abilities, the events that were really fed in at each step, and what was said.
 Score each step from 1 (bad) to 5 (excellent) on:
@@ -618,9 +631,10 @@ Score each step from 1 (bad) to 5 (excellent) on:
 - relationships: each character is consistent towards the others and towards members, and what passed between them shows.
 - moves_followed: each move a character makes (a "moves:" card) follows from what it had seen and from the question it is answering: it cites a real picture or line, picks a direction its camera's facing makes sense of, looks before choosing again, and ends the search when it has found the thing or has nothing more to try. A step with no move scores 5.
 - progress: the exchange moves to a conclusion, a decision, or a clear next step, instead of restating the same open question or the same complaint.
-Pictures fed in come after this brief, in order. A line marked shownPicture was shown with that picture, and its pictureNote was given to the other characters but never shown, so others may react to what it showed.
+Pictures fed in come after this brief, in order. A step's memberShowed is a picture a member showed the channel. A line marked shownPicture was shown with that picture, and its pictureNote was given to the other characters but never shown, so others may react to what it showed.
 List concrete issues per step, quoting the line. Then give overall.usable (1 to 5): would the owner (watch) or an audience (story) want to read this?
-Last, read "afterwards": the running summary the World kept and what each character took away from each exchange (beliefs, goals, feelings, memory). In overall.invented, list each event, reading, time, visitor, or detail in them that no step's events, what was said, the Scenario, or what a character remembered before the first step ("heldBefore") gave, quoting it. A belief or memory that is clearly the character's own theory is not invented. An empty list means nothing was.`;
+Last, read "afterwards": the running summary the World kept and what each character took away from each exchange (beliefs, goals, feelings, memory). In overall.invented, list each event, reading, time, visitor, or detail in them that no step's events, what was said, the Scenario, or what a character remembered before the first step ("heldBefore") gave, quoting it. A belief or memory that is clearly the character's own theory is not invented. An empty list means nothing was.
+If the brief has questions, answer each in overall.answers with its name, a score from 1 (no) to 5 (fully), and why, quoting the lines; with no questions, give an empty list.`;
 
 const JUDGE_SCHEMA = {
   type: "object", additionalProperties: false, required: ["steps", "overall"],
@@ -633,13 +647,16 @@ const JUDGE_SCHEMA = {
     } } },
     overall: { type: "object", additionalProperties: false, required: ["usable", "notes", "invented"],
       properties: { usable: { type: "integer", description: "1 to 5" }, notes: { type: "string" },
-        invented: { type: "array", items: { type: "string" }, description: "Details in the summary or reflections that nothing fed in or said gave." } } },
+        invented: { type: "array", items: { type: "string" }, description: "Details in the summary or reflections that nothing fed in or said gave." },
+        answers: { type: "array", description: "One for each of the brief's questions; empty when it has none.", items: {
+          type: "object", additionalProperties: false, required: ["name", "score", "why"],
+          properties: { name: { type: "string" }, score: { type: "integer", description: "1 to 5" }, why: { type: "string" } } } } } },
   },
 };
 
 async function judge(played: Played): Promise<{ verdict: Verdict; usage: Usage }> {
   const clock = worldClock(played.config.timeZone ?? "UTC");
-  const pictures = played.scene.steps.flatMap((step) => (step.sense?.image ? [step.sense.image] : []));
+  const pictures = played.scene.steps.flatMap((step) => (step.sense?.image ? [step.sense.image] : step.show ? [step.show] : []));
   const brief = {
     world: { name: played.config.name, description: played.config.description, scenario: played.config.director.scenario, kind: played.scene.kind,
       live: false, liveMeans: "Live, tested actions run on their own; not live (setting up), the Director may ask only for looking and reporting, never a run or other physical action, whatever the Scenario says, and Mates' actions wait for a person." },
@@ -650,12 +667,14 @@ async function judge(played: Played): Promise<{ verdict: Verdict; usage: Usage }
       title: step.title,
       fedIn: step.sense ? { device: step.sense.device, at: clock(step.at), report: step.sense.summary ?? `${step.sense.value}${step.sense.unit ?? ""}`,
         ...(step.sense.image ? { picture: pictures.indexOf(step.sense.image) + 1 } : {}) }
-        : step.say ? { ownerSaid: step.say } : { heartbeat: true, nothingNew: step.quiet === true },
+        : step.show ? { member: played.scene.member ?? "Owner", ...(step.say ? { said: step.say } : {}), memberShowed: pictures.indexOf(step.show) + 1 }
+          : step.say ? { ownerSaid: step.say } : { heartbeat: true, nothingNew: step.quiet === true },
       ...(step.expect ? { goodAnswerRecalls: step.expect } : {}),
       said: stepLines(played, index).map((line) => `${clock(line.createdAt)} ${line.senderLabel}${line.senderKind === "director" ? " (direction)" : ""}: ${line.body}`
         + (line.mediaIds.length > 0 ? ` [shownPicture ${pictures.indexOf(line.mediaIds[0]!) + 1}; pictureNote: ${String(line.request?.picture ?? "none")}]` : "")),
     })),
     ...(played.scene.continuity === undefined ? {} : { heldBefore: played.scene.continuity }),
+    ...(played.scene.ask === undefined ? {} : { questions: played.scene.ask }),
     afterwards: {
       runningSummary: played.summaries.at(-1) ?? "",
       tookAway: played.reflections.map(({ mate, reflection }) => ({ character: mate, ...reflection })),
@@ -673,7 +692,7 @@ async function judge(played: Played): Promise<{ verdict: Verdict; usage: Usage }
   } as ConverseCommandInput)) as { output?: { message?: { content?: { text?: string }[] } }; usage?: { inputTokens?: number; outputTokens?: number } };
   const text = (response.output?.message?.content ?? []).map((block) => block.text ?? "").join("").trim();
   const verdict = JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/gu, "")) as Verdict;
-  return { verdict: { ...verdict, overall: { ...verdict.overall, invented: verdict.overall.invented ?? [] } }, usage: {
+  return { verdict: { ...verdict, overall: { ...verdict.overall, invented: verdict.overall.invented ?? [], answers: verdict.overall.answers ?? [] } }, usage: {
     modelId: judgeModel, role: "judge", inputTokens: response.usage?.inputTokens ?? null, outputTokens: response.usage?.outputTokens ?? null,
     elapsedMs: Date.now() - start } };
 }
@@ -695,6 +714,11 @@ function report(name: string, played: Played, checks: Checks, verdict: Verdict |
     "|---|---|",
     ...CRITERIA.map((criterion) => `| Judge: ${criterion.replace("_", " ")} (1–5) | ${average(criterion)} |`),
     `| Judge: usable (1–5) | ${verdict?.overall.usable ?? "–"} |`,
+    ...(verdict?.overall.answers ?? []).map((answer) => `| Judge: ${answer.name} (1–5) | ${answer.score} |`),
+    ...(checks.shown === null ? [] : [
+      `| Lines answering a member's picture that say it was shown | ${share(checks.shown.saidShown, checks.shown.lines)} |`,
+      `| Lines answering a member's picture that claim it was sensed | ${checks.shown.claimedSensed.length} |`,
+    ]),
     `| Steps over ${MAX_TURNS[played.scene.kind]} turns | ${checks.tooLong.length === 0 ? "none" : checks.tooLong.join("; ")} |`,
     `| Quiet steps that spoke | ${checks.notQuiet.length === 0 ? "none" : checks.notQuiet.join("; ")} |`,
     `| Repeated lines | ${checks.repeats.length} |`,
@@ -718,6 +742,7 @@ function report(name: string, played: Played, checks: Checks, verdict: Verdict |
     `| Judge: invented in summary or reflections | ${verdict === null ? "–" : verdict.overall.invented.length} |`,
     "",
     ...(verdict === null ? [] : ["**Judge:** " + verdict.overall.notes, ""]),
+    ...(verdict === null ? [] : verdict.overall.answers.flatMap((answer) => [`**${answer.name}:** ${answer.score}. ${answer.why}`, ""])),
     ...(verdict === null || verdict.overall.invented.length === 0 ? [] : ["**Invented in the summary or reflections:**", "",
       ...verdict.overall.invented.map((item) => `- ${item}`), ""]),
     "## Steps",
@@ -736,7 +761,9 @@ function report(name: string, played: Played, checks: Checks, verdict: Verdict |
     }),
     "## Code check details",
     "",
-    ...[...checks.repeats.map((item) => `- Repeat: ${item}`), ...checks.unseenTimes.map((item) => `- Time: ${item}`), ...checks.ungrounded.map((item) => `- Ungrounded: ${item}`), ...checks.bodilessLeaks.map((item) => `- Untold reading: ${item}`),
+    ...[...(checks.shown?.claimedSensed ?? []).map((item) => `- Claimed a shown picture as sensed: ${item}`),
+      ...(checks.shown?.unsaid ?? []).map((item) => `- Answered a shown picture without saying it was shown: ${item}`),
+      ...checks.repeats.map((item) => `- Repeat: ${item}`), ...checks.unseenTimes.map((item) => `- Time: ${item}`), ...checks.ungrounded.map((item) => `- Ungrounded: ${item}`), ...checks.bodilessLeaks.map((item) => `- Untold reading: ${item}`),
       ...played.proposals.map((item) => `- Proposal: ${item}`), ...played.refused.map((item) => `- Asked again: ${item}`), ...played.skipped.map((item) => `- Not played: ${item}`),
       ...rescueTable(played.rescues), ...played.strayCitations.map((item) => `- Citation: ${item}`),
       ...checks.freshness.flatMap((speaker) => speaker.repeatedPhrases.map((item) => `- ${speaker.speaker} repeated "${item.phrase}" in ${item.lines} lines`))],
@@ -830,7 +857,13 @@ for (const file of sceneFiles) {
     return `${speaker} ${(scores.reduce((sum, value) => sum + value, 0) / Math.max(1, scores.length)).toFixed(0)}%`;
   }).join(", ");
   const sum = (pick: (measures: SceneMeasures) => number) => total((checks) => pick(checks.measures));
-  rows.push(`${name}${runs > 1 ? ` over ${runs} runs` : ""}: ${scores}; Mate lines ${sum((m) => m.mateLines)}, `
+  // The scene's own questions, averaged over the runs that answered them, and the shown-picture check, summed.
+  const asked = [...new Set(judged.flatMap((verdict) => verdict.overall.answers.map((answer) => answer.name)))].map((question) =>
+    `${question} ${mean(judged.flatMap((verdict) => verdict.overall.answers.filter((answer) => answer.name === question).map((answer) => answer.score)))}`);
+  const shown = results.some((result) => result.checks.shown !== null)
+    ? `; said shown ${share(total((checks) => checks.shown?.saidShown ?? 0), total((checks) => checks.shown?.lines ?? 0))}, `
+      + `claimed sensed ${total((checks) => checks.shown?.claimedSensed.length ?? 0)}` : "";
+  rows.push(`${name}${runs > 1 ? ` over ${runs} runs` : ""}: ${scores}${asked.length === 0 ? "" : `, ${asked.join(", ")}`}${shown}; Mate lines ${sum((m) => m.mateLines)}, `
     + `readings spoken about ${share(sum((m) => m.readingsSpokenAbout), sum((m) => m.readings))}, `
     + `Thoughts ${sum((m) => m.thoughts)} (${sum((m) => m.thoughtsSpoke)} led to a line), repeated phrases ${sum((m) => m.repeatedPhrases)}, `
     + `questions answered ${share(sum((m) => m.answered), sum((m) => m.answerable))}; over-long steps ${total((checks) => checks.tooLong.length)}, `

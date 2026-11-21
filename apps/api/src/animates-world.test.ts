@@ -130,10 +130,11 @@ describe("projectWorld", () => {
   it("shows the Channel with who spoke, who they addressed, and device cards", () => {
     const { channel } = projectWorld(snapshot, publicImagePath).smallWorld;
     expect(channel).toEqual([
-      { id: "c1", at: "2026-11-06T05:02:00.000Z", kind: "mate", speaker: "Scullery", mateId: "m2", text: "Moulder, that is a deer.",
-        addressedTo: ["Moulder"], wake: "director", showedPicture: false, pictureUrl: null },
-      { id: "c2", at: "2026-11-06T05:03:00.000Z", kind: "card", speaker: "Bench sensor", mateId: null, text: "Humidity 86%. 86 is above 80.",
-        addressedTo: [], wake: "trigger", showedPicture: false, pictureUrl: null },
+      // People in the Channel (task 2.4): each line also carries its sequence, and who sent it on a member's line.
+      { id: "c1", sequence: 1, at: "2026-11-06T05:02:00.000Z", kind: "mate", speaker: "Scullery", mateId: "m2", senderUserId: null,
+        text: "Moulder, that is a deer.", addressedTo: ["Moulder"], wake: "director", showedPicture: false, pictureUrl: null },
+      { id: "c2", sequence: 2, at: "2026-11-06T05:03:00.000Z", kind: "card", speaker: "Bench sensor", mateId: null, senderUserId: null,
+        text: "Humidity 86%. 86 is above 80.", addressedTo: [], wake: "trigger", showedPicture: false, pictureUrl: null },
     ]);
   });
 
