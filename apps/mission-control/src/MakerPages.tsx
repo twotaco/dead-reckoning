@@ -514,7 +514,7 @@ export function WorldPage({ session, navigate, address, initialWorld, deviceId }
 }
 
 type WorldTab = "channel" | "crew" | "episodes" | "access" | "settings";
-const WORLD_TABS: readonly Readonly<{ id: WorldTab; label: string }>[] = [
+export const WORLD_TABS: readonly Readonly<{ id: WorldTab; label: string }>[] = [
   { id: "channel", label: "Channel" },
   { id: "crew", label: "Mates & devices" },
   { id: "episodes", label: "Episodes" },

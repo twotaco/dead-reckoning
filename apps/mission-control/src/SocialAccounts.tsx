@@ -52,6 +52,9 @@ export function hashtagsFrom(text: string): string[] {
   return text.split(/[\s,]+/u).filter((tag) => tag !== "");
 }
 
+/** The Accounts section lives on the Episodes tab, so a link to it uses the tab's own address form (#episodes). */
+export const ACCOUNTS_LINK = "#episodes";
+
 /** Which question is open before an owner's change goes through. */
 export type Confirm = Readonly<{ kind: "auto" | "disconnect" | "replace"; platform: string }>;
 
@@ -192,7 +195,7 @@ export function PostLines({ episodeStatus, posts, accounts, canReview, editing, 
     && !posts.some((post) => post.accountId === row.account?.id && post.state !== "cancelled") ? [{ id: row.account.id, label: row.label, name: row.account.name }] : []);
   const canOffer = canReview && (episodeStatus === "draft" || episodeStatus === "approved");
   if (posts.length === 0 && !(canOffer && withoutPost.length > 0)) return null;
-  const shown = posts.filter((post) => post.state !== "cancelled" || canReview);
+  const shown = posts;
   return (
     <div className="episode-posts">
       {shown.length > 0 && (
@@ -207,7 +210,7 @@ export function PostLines({ episodeStatus, posts, accounts, canReview, editing, 
                   {" · "}<span className="muted">{new Date(post.updatedAt).toLocaleString()}</span>
                 </p>
                 {(post.state === "waiting" || post.state === "failed") && post.accountStatus === "needs_reconnect" && (
-                  <p className="form-error">Needs reconnecting. <a href="#social-accounts">Open Accounts</a></p>
+                  <p className="form-error">Needs reconnecting. <a href={ACCOUNTS_LINK}>Open Accounts</a></p>
                 )}
                 {post.state === "posted" && (
                   <p>
@@ -247,7 +250,7 @@ export function PostLines({ episodeStatus, posts, accounts, canReview, editing, 
                           {episodeStatus === "draft" ? "Approve and post" : "Post now"}
                         </button>
                         <button type="button" className="secondary" onClick={() => { actions.edit(post); }}>Edit</button>
-                        <button type="button" className="secondary" onClick={() => { actions.cancel(post); }}>Don&rsquo;t post</button>
+                        <button type="button" className="secondary" onClick={() => { actions.cancel(post); }}>{"Don't post"}</button>
                       </>
                     )}
                     {post.state === "failed" && (
@@ -257,7 +260,7 @@ export function PostLines({ episodeStatus, posts, accounts, canReview, editing, 
                       </>
                     )}
                     {post.state === "queued" && (
-                      <button type="button" className="secondary" onClick={() => { actions.cancel(post); }}>Don&rsquo;t post</button>
+                      <button type="button" className="secondary" onClick={() => { actions.cancel(post); }}>{"Don't post"}</button>
                     )}
                   </div>
                 )}
@@ -277,6 +280,20 @@ export function PostLines({ episodeStatus, posts, accounts, canReview, editing, 
       )}
     </div>
   );
+}
+
+/** What the owner's "yes" does after a question: the call to make, or the sign-in to start. */
+export type ConfirmedStep =
+  | Readonly<{ kind: "mode"; accountId: string; mode: "auto" }>
+  | Readonly<{ kind: "disconnect"; accountId: string }>
+  | Readonly<{ kind: "connect"; platform: string }>;
+
+export function confirmedStep(confirm: Confirm | null, rows: readonly SocialPlatformView[]): ConfirmedStep | null {
+  const account = rows.find((row) => row.platform === confirm?.platform)?.account;
+  if (confirm === null || account === null || account === undefined) return null;
+  if (confirm.kind === "auto") return { kind: "mode", accountId: account.id, mode: "auto" };
+  if (confirm.kind === "disconnect") return { kind: "disconnect", accountId: account.id };
+  return { kind: "connect", platform: confirm.platform };
 }
 
 /** The sentence under the make-an-episode button: which accounts, if any, are set to Auto. */
@@ -299,6 +316,22 @@ export function stateWorld(state: string): string | null {
   }
 }
 
+/**
+ * What the callback sends for a return from the Platform: the code, or the Platform's refusal, with the sign-in state.
+ * A state that does not name a World gives the plain message instead, and nothing is sent.
+ */
+export function callbackRequest(search: string): Readonly<{ environmentId: string; body: Readonly<Record<string, string>> }> | Readonly<{ message: string }> {
+  const params = new URLSearchParams(search);
+  const state = params.get("state") ?? "";
+  const environmentId = stateWorld(state);
+  if (environmentId === null) return { message: "That sign-in is not valid or has run out. Start again from Connect." };
+  const error = params.get("error");
+  return {
+    environmentId,
+    body: error === null ? { code: params.get("code") ?? "", state } : { error, errorDescription: params.get("error_description") ?? "", state },
+  };
+}
+
 /** The screen the Platform sends the owner back to: it finishes the connection and returns to the Episodes tab. */
 export function SocialCallback({ platform, search, signedIn, signedOut }: Readonly<{
   platform: string;
@@ -306,9 +339,8 @@ export function SocialCallback({ platform, search, signedIn, signedOut }: Readon
   signedIn: boolean;
   signedOut: boolean;
 }>) {
-  const params = new URLSearchParams(search);
-  const state = params.get("state") ?? "";
-  const environmentId = stateWorld(state);
+  const request = callbackRequest(search);
+  const environmentId = "environmentId" in request ? request.environmentId : null;
   const back = environmentId === null ? "/my-worlds" : `/worlds/${environmentId}#episodes`;
   const [message, setMessage] = useState<string>();
   const started = useRef(false);
@@ -317,15 +349,11 @@ export function SocialCallback({ platform, search, signedIn, signedOut }: Readon
     // A sign-in is good once, so it is sent once, even when React runs this effect twice.
     if (!signedIn || started.current) return;
     started.current = true;
-    if (environmentId === null) {
-      setMessage("That sign-in is not valid or has run out. Start again from Connect.");
+    if (!("environmentId" in request)) {
+      setMessage(request.message);
       return;
     }
-    const error = params.get("error");
-    const body = error === null
-      ? { code: params.get("code") ?? "", state }
-      : { error, errorDescription: params.get("error_description") ?? "", state };
-    apiRequest(`/api/worlds/${environmentId}/social/${platform}/complete`, { method: "POST", body }).then(
+    apiRequest(`/api/worlds/${request.environmentId}/social/${platform}/complete`, { method: "POST", body: request.body }).then(
       () => { window.location.replace(back); },
       (failure: unknown) => { setMessage(failure instanceof Error ? failure.message : "That didn't work."); },
     );

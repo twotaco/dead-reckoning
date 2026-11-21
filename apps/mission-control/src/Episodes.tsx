@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import { apiRequest } from "./session.js";
 import {
-  AccountsSection, hashtagsFrom, PostLines, postsLine,
+  AccountsSection, confirmedStep, hashtagsFrom, PostLines, postsLine,
   type AccountActions, type Confirm, type PostActions, type PostEdit, type PostView, type SocialPlatformView,
 } from "./SocialAccounts.js";
 
@@ -161,13 +161,12 @@ export function EpisodeReview({ environmentId, canReview, isOwner = false }: Rea
     ask: setConfirm,
     cancel: () => { setConfirm(null); },
     confirmed: () => {
-      const asking = confirm;
+      const step = confirmedStep(confirm, social);
       setConfirm(null);
-      const account = social.find((row) => row.platform === asking?.platform)?.account;
-      if (asking === null || account === null || account === undefined) return;
-      if (asking.kind === "auto") void socialCall(() => apiRequest(`${socialBase}/${account.id}/mode`, { method: "PUT", body: { mode: "auto" } }));
-      else if (asking.kind === "disconnect") void socialCall(() => apiRequest(`${socialBase}/${account.id}`, { method: "DELETE" }));
-      else connect(asking.platform);
+      if (step === null) return;
+      if (step.kind === "mode") void socialCall(() => apiRequest(`${socialBase}/${step.accountId}/mode`, { method: "PUT", body: { mode: step.mode } }));
+      else if (step.kind === "disconnect") void socialCall(() => apiRequest(`${socialBase}/${step.accountId}`, { method: "DELETE" }));
+      else connect(step.platform);
     },
   };
   const postActions = (episodeId: string): PostActions => ({

@@ -1,10 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { WORLD_TABS } from "./MakerPages.js";
 import { postsInFlight, PublicEpisodes, type EpisodeView } from "./Episodes.js";
 import { routeFor, socialCallbackOf } from "./Platform.js";
 import {
-  AccountsSection, charsLeftOf, hashtagsFrom, PostLines, postsLine, SocialCallback, stateWorld,
+  ACCOUNTS_LINK, AccountsSection, callbackRequest, charsLeftOf, confirmedStep, hashtagsFrom, PostLines, postsLine, SocialCallback, stateWorld,
   type AccountActions, type PostActions, type PostEdit, type PostView, type SocialPlatformView,
 } from "./SocialAccounts.js";
 
@@ -99,7 +100,7 @@ describe("the Accounts section (Requirements 1.1, 1.7, 1.8, 2.5, 3.2, 3.3, 9.1)"
 describe("the post lines (Requirements 4.5, 5.4, 6.6, 8.1 to 8.7, 10.3)", () => {
   it("shows a waiting post with its caption, Post now, Edit and Don't post", () => {
     const html = lines([post()]);
-    for (const text of ["Instagram", "moulder.at.home", "Waiting for you", "A deer came to the window.", "#DeadReckoning", ">Post now<", ">Edit<", "Don’t post", "data-state=\"waiting\""]) {
+    for (const text of ["Instagram", "moulder.at.home", "Waiting for you", "A deer came to the window.", "#DeadReckoning", ">Post now<", ">Edit<", "Don&#x27;t post", "data-state=\"waiting\""]) {
       expect(html, text).toContain(text);
     }
   });
@@ -154,9 +155,31 @@ describe("the post lines (Requirements 4.5, 5.4, 6.6, 8.1 to 8.7, 10.3)", () => 
     for (const state of ["waiting", "failed"] as const) {
       const html = lines([post({ state, accountStatus: "needs_reconnect", failureReason: state === "failed" ? "This account needs to be connected again." : null })]);
       expect(html, state).toContain("Needs reconnecting");
-      expect(html, state).toContain("href=\"#social-accounts\"");
+      expect(html, state).toContain("href=\"#episodes\"");
     }
     expect(lines([post({ state: "posted", accountStatus: "needs_reconnect" })])).not.toContain("Needs reconnecting");
+  });
+
+  it("links to Accounts by the Episodes tab's own address, so the tab opens and the section is there", () => {
+    expect(ACCOUNTS_LINK).toBe("#episodes");
+    expect(WORLD_TABS.map((tab) => tab.id)).toContain(ACCOUNTS_LINK.slice(1));
+    expect(lines([post({ accountStatus: "needs_reconnect" })])).toContain(`href="${ACCOUNTS_LINK}"`);
+    expect(accounts([connected])).toContain('id="social-accounts"');
+  });
+
+  it("words the button Don't post with a straight apostrophe", () => {
+    expect(lines([post()])).toContain(">Don&#x27;t post<");
+    expect(lines([post({ state: "queued" })])).toContain(">Don&#x27;t post<");
+  });
+
+  it("shows every member a line for each post, a cancelled one included", () => {
+    const all = [post({ id: "a", state: "posted" }), post({ id: "b", state: "cancelled" }), post({ id: "c", state: "failed", failureReason: "no" })];
+    for (const canReview of [true, false]) {
+      const html = lines(all, { canReview, accounts: [] });
+      expect(html.match(/<li /gu), String(canReview)).toHaveLength(3);
+      expect(html, String(canReview)).toContain("Cancelled");
+    }
+    expect(lines(all, { canReview: false, accounts: [] })).not.toContain("<button");
   });
 
   it("shows a cancelled post as Cancelled to a Reviewer, with no button", () => {
@@ -198,6 +221,14 @@ describe("the callback screen and its address (Requirements 1.3 to 1.5)", () => 
   const environmentId = "7f500000-0000-4000-8000-000000000a01";
   const state = `${Buffer.from(JSON.stringify({ environmentId, platform: "instagram" })).toString("base64url")}.signature`;
 
+  it("sends the code with the state, or the Platform's refusal with the state, and a plain message for a state that names no World", () => {
+    expect(callbackRequest(`?code=abc&state=${state}`)).toEqual({ environmentId, body: { code: "abc", state } });
+    expect(callbackRequest(`?error=access_denied&error_description=The+user+denied+your+request&state=${state}`))
+      .toEqual({ environmentId, body: { error: "access_denied", errorDescription: "The user denied your request", state } });
+    expect(callbackRequest("?code=abc&state=nope")).toEqual({ message: "That sign-in is not valid or has run out. Start again from Connect." });
+    expect(callbackRequest("")).toEqual({ message: "That sign-in is not valid or has run out. Start again from Connect." });
+  });
+
   it("is its own address, for the Platform it names", () => {
     expect(routeFor("/social/instagram/callback")).toBe("/social/instagram/callback");
     expect(routeFor("/social/instagram/callback/")).toBe("/social/instagram/callback");
@@ -217,6 +248,20 @@ describe("the callback screen and its address (Requirements 1.3 to 1.5)", () => 
     expect(html(true, false)).toContain("Finishing the connection");
     expect(html(false, true)).toContain("Sign in to finish connecting your account");
     expect(html(false, true)).not.toContain("Finishing the connection");
+  });
+});
+
+describe("what the owner's yes does after a question", () => {
+  const autoRow = row({ account: { id: "a1", name: "moulder.at.home", mode: "ask", status: "connected" } });
+  it("sets Auto, deletes the account, or starts the sign-in again, for that account only", () => {
+    expect(confirmedStep({ kind: "auto", platform: "instagram" }, [autoRow])).toEqual({ kind: "mode", accountId: "a1", mode: "auto" });
+    expect(confirmedStep({ kind: "disconnect", platform: "instagram" }, [autoRow])).toEqual({ kind: "disconnect", accountId: "a1" });
+    expect(confirmedStep({ kind: "replace", platform: "instagram" }, [autoRow])).toEqual({ kind: "connect", platform: "instagram" });
+  });
+  it("does nothing when nothing is asked, or the account is gone", () => {
+    expect(confirmedStep(null, [autoRow])).toBeNull();
+    expect(confirmedStep({ kind: "auto", platform: "instagram" }, [row()])).toBeNull();
+    expect(confirmedStep({ kind: "auto", platform: "threads" }, [autoRow])).toBeNull();
   });
 });
 
