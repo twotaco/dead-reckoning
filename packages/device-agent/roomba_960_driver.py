@@ -8,6 +8,9 @@ nothing: the ReturnSupervisor owns policy, persistence, and Home confirmation.
 
 - Start/Passive for sensors; Safe mode for Drive Direct. Never Full mode, so
   the Roomba's own cliff and wheel-drop protection always applies.
+- Safe mode stops charging. On the home base, with nothing moving, the Driver
+  returns to Passive (rest_at_home). Off the home base Safe mode is kept,
+  because an idle Passive Roomba falls asleep and USB cannot wake it.
 - Drive Direct (145) starts motion; a Stop Effect sets both wheels to zero.
 - Encoders (43, 44) at 0.4446 mm per tick and a 235 mm wheelbase measure a
   step transiently; only model-neutral distance and turn leave the Driver.
@@ -78,6 +81,12 @@ WAKE_POLL_SECONDS = 0.2
 SENSOR_WAKE_SECONDS = 0.6
 # After Safe, wait this long before a song or LEDs, or the Roomba drops them.
 MODE_SETTLE_SECONDS = 0.2
+# The Roomba charges only in Passive: entering Safe stops charging at once, and
+# Start (Passive) brings it back within seconds (verified on the 960 on
+# 2026-11-21, after Safe mode left on the dock drained the battery flat). On the
+# home base, once Safe mode has been unused this long, the Driver returns to
+# Passive. Long enough for a song to finish playing.
+REST_AFTER_SECONDS = 10.0
 # After a late reply, wait this long for its remaining bytes before the next query.
 RESYNC_SECONDS = 0.1
 # Rear floor sensors read about 2,100 over the floor and under 100 with that corner lifted.
@@ -89,9 +98,6 @@ MAX_STEP_TRAVEL_MM = 2000.0
 DOCK_IR_CODES = range(160, 256)
 
 BATTERY_MIN_MV, BATTERY_MAX_MV = 10000, 18000
-# On the home base the 960 reports the charger's supply (about 21.6 V seen on
-# 2026-11-21), not the pack, so the upper bound is higher there.
-BATTERY_MAX_ON_HOME_BASE_MV = 23000
 CHARGING_FAULT = 5
 
 # Route return planning.
@@ -222,6 +228,7 @@ class Roomba960Driver(DeviceDriver):
         self._link = None  # type: Any
         self._driving = False  # Safe mode was entered for propulsion
         self._resync = False  # a reply came late; its bytes may still arrive
+        self._safe_at = None  # type: Optional[float]  # when Safe mode was last entered or used
         # Safe Return Home's supervision and a bounded movement's monitoring run in
         # different threads over one serial link: one query or command at a time.
         self._io = threading.RLock()
@@ -293,6 +300,8 @@ class Roomba960Driver(DeviceDriver):
     def _write_locked(self, data: bytes) -> bool:
         try:
             self._connection().write(data)
+            if data[:1] in (bytes([OP_SAFE]), bytes([OP_DRIVE_DIRECT]), bytes([OP_SONG]), bytes([OP_PLAY]), bytes([OP_LEDS])):
+                self._safe_at = self._monotonic()
             return True
         except OSError:
             self._drop_link()
@@ -313,13 +322,12 @@ class Roomba960Driver(DeviceDriver):
 
     def read_battery(self, rule: Dict[str, Any], timeout_seconds: float) -> Dict[str, Any]:
         started = self._monotonic()
-        values = self._query([21, 22, 25, 26, 34], timeout_seconds)
+        values = self._query([21, 22, 25, 26], timeout_seconds)
         if values is None:
             return unavailable("the battery packets did not answer in time")
         charging, voltage, charge, capacity = values[21], values[22], values[25], values[26]
-        max_mv = BATTERY_MAX_ON_HOME_BASE_MV if values[34] & 0x02 else BATTERY_MAX_MV
         valid = (capacity > 0 and 0 <= charge <= capacity
-                 and BATTERY_MIN_MV <= voltage <= max_mv
+                 and BATTERY_MIN_MV <= voltage <= BATTERY_MAX_MV
                  and charging != CHARGING_FAULT)
         return {
             "available": True,
@@ -543,6 +551,24 @@ class Roomba960Driver(DeviceDriver):
         """Raw infrared values, for the supervised validation only."""
         values = self._query([17, 53], 0.05)
         return None if values is None else {"ir17": values[17], "ir53": values[53]}
+
+    @_serialized
+    def rest_at_home(self) -> Dict[str, Any]:
+        """
+        On the home base, with nothing driving and Safe mode unused for
+        REST_AFTER_SECONDS, returns the Roomba to Passive so it charges. Never
+        opens the link: an unopened link means this Driver has not changed modes.
+        """
+        if self._link is None or self._driving:
+            return {"rested": False}
+        if self._safe_at is not None and self._monotonic() - self._safe_at < REST_AFTER_SECONDS:
+            return {"rested": False}
+        values = self._query([34, 35], 0.1)
+        if values is None or not values[34] & 0x02 or values[35] != MODE_SAFE:
+            return {"rested": False}
+        rested = self._write(bytes([OP_START]))
+        self._safe_at = None
+        return {"rested": rested}
 
     @_serialized
     def close(self) -> None:
