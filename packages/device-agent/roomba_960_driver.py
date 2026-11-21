@@ -89,6 +89,9 @@ MAX_STEP_TRAVEL_MM = 2000.0
 DOCK_IR_CODES = range(160, 256)
 
 BATTERY_MIN_MV, BATTERY_MAX_MV = 10000, 18000
+# On the home base the 960 reports the charger's supply (about 21.6 V seen on
+# 2026-11-21), not the pack, so the upper bound is higher there.
+BATTERY_MAX_ON_HOME_BASE_MV = 23000
 CHARGING_FAULT = 5
 
 # Route return planning.
@@ -310,12 +313,13 @@ class Roomba960Driver(DeviceDriver):
 
     def read_battery(self, rule: Dict[str, Any], timeout_seconds: float) -> Dict[str, Any]:
         started = self._monotonic()
-        values = self._query([21, 22, 25, 26], timeout_seconds)
+        values = self._query([21, 22, 25, 26, 34], timeout_seconds)
         if values is None:
             return unavailable("the battery packets did not answer in time")
         charging, voltage, charge, capacity = values[21], values[22], values[25], values[26]
+        max_mv = BATTERY_MAX_ON_HOME_BASE_MV if values[34] & 0x02 else BATTERY_MAX_MV
         valid = (capacity > 0 and 0 <= charge <= capacity
-                 and BATTERY_MIN_MV <= voltage <= BATTERY_MAX_MV
+                 and BATTERY_MIN_MV <= voltage <= max_mv
                  and charging != CHARGING_FAULT)
         return {
             "available": True,
