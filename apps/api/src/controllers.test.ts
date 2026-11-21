@@ -83,3 +83,37 @@ describe("what a board sends", () => {
     expect(inventory.parts[0]).toMatchObject({ via: "wifi", model: "irobot-roomba-960" });
   });
 });
+
+describe("a board's result (Classify outcomes from post-action evidence)", () => {
+  const ACTION = "7c200000-0000-4000-8000-000000000001";
+  const CLAIM = "7c200000-0000-4000-8000-000000000002";
+  const scope = { context: { operation: "action_result" } } as never;
+  const service = (finished: unknown[]) => new ControllerService({ query: async () => ({ rows: [] as never[] }) }, {
+    run: async (_context: unknown, work: (repositories: TenantRepositories) => Promise<unknown>) =>
+      work({ deviceActions: { finish: async (...args: unknown[]) => { finished.push(args); } } } as unknown as TenantRepositories),
+  } as unknown as TenantTransactionRunner);
+  const evidence = { capability: "tuya.action.alarm-mute", before: false, value: true, at: "2026-11-21T10:00:00Z" };
+
+  it("passes the device's own before-and-after through, and the board's word only as a word", async () => {
+    const finished: unknown[] = [];
+    await service(finished).finishActionFor(scope, ACTION, { claimId: CLAIM, sent: "sent", outcome: "successful", response: { summary: "Muted.", evidence } });
+    expect(finished).toEqual([[ACTION, CLAIM, { sent: "sent", outcome: "successful", response: { summary: "Muted.", evidence } }]]);
+  });
+
+  it("drops a malformed evidence object and still accepts the result", async () => {
+    for (const bad of ["yes", { capability: "x.y", value: { nested: 1 }, at: "2026-11-21T10:00:00Z" }, { ...evidence, at: "soon" }, { ...evidence, extra: 1 }]) {
+      const finished: unknown[] = [];
+      await service(finished).finishActionFor(scope, ACTION, { claimId: CLAIM, sent: "sent", outcome: "successful", response: { summary: "Muted.", evidence: bad } });
+      expect(finished, JSON.stringify(bad)).toEqual([[ACTION, CLAIM, { sent: "sent", outcome: "successful", response: { summary: "Muted." } }]]);
+    }
+  });
+
+  it("accepts a result with no outcome word, or one it does not know, and never refuses it for that (5.7)", async () => {
+    for (const outcome of [undefined, "maybe", 3]) {
+      const finished: unknown[] = [];
+      await service(finished).finishActionFor(scope, ACTION, { claimId: CLAIM, sent: "uncertain", outcome, response: {} });
+      expect(finished).toEqual([[ACTION, CLAIM, { sent: "uncertain", response: {} }]]);
+    }
+    await expect(service([]).finishActionFor(scope, ACTION, { claimId: CLAIM, sent: "perhaps", response: {} })).rejects.toThrow(ControllerError);
+  });
+});

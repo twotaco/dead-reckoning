@@ -63,12 +63,12 @@ Rules that hold for every group:
   - [x] 3.4 Run the checks.
   - Proved by: the tests in 3.3 and the existing `action_outcome` tests, which pass unchanged except those listed in 2.5.
 
-- [ ] 4. The Gateway program: the device's own before-and-after
-  - [ ] 4.1 In `packages/gateway/animates_gateway.py`, make `_send_command` and `_remote_unlock` add `response.evidence` (`capability`, `value`, `before`, `at`) when the device's reading was read both before and after. Add none when the before-reading failed. Keep `outcome` in the result unchanged. Change the program version only if the repository's rule for a changed Gateway program says so, and then in the same commit.
-  - [ ] 4.2 In `apps/api/src/gateways.ts` and `controllers.ts`, pass `evidence` through to the Device_Answer after validating its shape; drop a malformed one.
+- [x] 4. The Gateway program: the device's own before-and-after
+  - [x] 4.1 In `packages/gateway/animates_gateway.py`, make `_send_command` and `_remote_unlock` add `response.evidence` (`capability`, `value`, `before`, `at`) when the device's reading was read both before and after. Add none when the before-reading failed. Keep `outcome` in the result unchanged. Change the program version only if the repository's rule for a changed Gateway program says so, and then in the same commit.
+  - [x] 4.2 In `apps/api/src/gateways.ts` and `controllers.ts`, pass `evidence` through to the Device_Answer after validating its shape; drop a malformed one.
     - _Requirements: 5.6, 5.7_
-  - [ ] 4.3 Write the tests: the Tuya result carries `evidence` when both readings exist; none when the before-reading failed; a malformed `evidence` is dropped by the server and the result is still accepted. The existing Tuya tests pass unchanged.
-  - [ ] 4.4 Run the checks, including `npm run test:gateway`.
+  - [x] 4.3 Write the tests: the Tuya result carries `evidence` when both readings exist; none when the before-reading failed; a malformed `evidence` is dropped by the server and the result is still accepted. The existing Tuya tests pass unchanged.
+  - [x] 4.4 Run the checks, including `npm run test:gateway`.
   - Proved by: `packages/gateway/test_animates_gateway.py` and `apps/api/src/gateways.test.ts`.
 
 - [ ] 5. The command ledger: prove it for every action

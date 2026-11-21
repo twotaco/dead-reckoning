@@ -1527,6 +1527,59 @@ class TestTuyaActions(TuyaCase):
         result = self.driver(LOCK).run_action({"action": "tuya-operation", "operation": "door-lock-remote-unlock"})
         self.assertEqual(result["outcome"], "inconclusive")
 
+    def test_a_command_carries_the_devices_before_and_after_reading_as_evidence(self):
+        self.cloud.status["muffling"] = False
+        result = self.driver(ALARM).run_action({"action": "tuya-command", "code": "muffling", "value": True})
+        evidence = result["response"]["evidence"]
+        self.assertEqual({k: evidence[k] for k in ("capability", "before", "value")},
+                         {"capability": "tuya.action.alarm-mute", "before": False, "value": True})
+        self.assertRegex(evidence["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        # The program's own word is still sent, unchanged, for older servers.
+        self.assertEqual(result["outcome"], "successful")
+
+    def test_evidence_names_the_read_capability_when_the_registry_maps_the_code(self):
+        mapped = {**ALARM, "features": {**ALARM["features"], "status:muffling": "tuya.reading.muted"},
+                  "capabilities": [*ALARM["capabilities"], {"name": "tuya.reading.muted", "kind": "read"}]}
+        self.cloud.status["muffling"] = False
+        result = self.driver(mapped).run_action({"action": "tuya-command", "code": "muffling", "value": True})
+        self.assertEqual(result["response"]["evidence"]["capability"], "tuya.reading.muted")
+
+    def test_a_reading_that_already_held_the_value_or_did_not_change_is_reported_as_it_was(self):
+        self.cloud.status["muffling"] = True
+        result = self.driver(ALARM).run_action({"action": "tuya-command", "code": "muffling", "value": True})
+        self.assertEqual((result["response"]["evidence"]["before"], result["response"]["evidence"]["value"]), (True, True))
+        self.cloud.status["muffling"] = False
+        self.cloud.apply_commands = False
+        result = self.driver(ALARM).run_action({"action": "tuya-command", "code": "muffling", "value": True})
+        self.assertEqual((result["response"]["evidence"]["before"], result["response"]["evidence"]["value"]), (False, False))
+
+    def test_no_evidence_when_the_reading_before_the_command_failed(self):
+        self.cloud.status["muffling"] = False
+        driver = self.driver(ALARM)
+        real = driver._status
+        calls = []
+        driver._status = lambda: calls.append(1) or (_ for _ in ()).throw(gw.TuyaError("network", "x")) if not calls else real()
+        result = driver.run_action({"action": "tuya-command", "code": "muffling", "value": True})
+        self.assertEqual(result["outcome"], "inconclusive")
+        self.assertNotIn("evidence", result["response"])
+
+    def test_no_evidence_for_a_command_that_was_not_sent(self):
+        self.cloud.command_error = "command or value not support"
+        result = self.driver(ALARM).run_action({"action": "tuya-command", "code": "muffling", "value": True})
+        self.assertNotIn("evidence", result["response"])
+
+    def test_the_unlock_carries_the_locks_log_as_evidence(self):
+        self.cloud.lock_awake = True
+        result = self.driver(LOCK).run_action({"action": "tuya-operation", "operation": "door-lock-remote-unlock"})
+        evidence = result["response"]["evidence"]
+        self.assertEqual({k: evidence[k] for k in ("capability", "before", "value")},
+                         {"capability": "tuya.action.remote-unlock", "before": False, "value": True})
+
+    def test_a_sleeping_lock_reports_its_log_showed_no_unlock(self):
+        result = self.driver(LOCK).run_action({"action": "tuya-operation", "operation": "door-lock-remote-unlock"})
+        self.assertEqual(result["outcome"], "inconclusive")
+        self.assertEqual((result["response"]["evidence"]["before"], result["response"]["evidence"]["value"]), (False, False))
+
     def test_a_ticket_tuya_refuses_is_not_sent(self):
         self.cloud.ticket_ok = False
         result = self.driver(LOCK).run_action({"action": "tuya-operation", "operation": "door-lock-remote-unlock"})
