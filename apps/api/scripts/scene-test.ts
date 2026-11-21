@@ -386,6 +386,8 @@ async function play(file: string): Promise<Played> {
         const reading = observations.get(observationId);
         if (reading === undefined || !actions.answer(actionId, reading, now())) throw new DeviceActionError("not_found", "No such open action for this device.");
       },
+      // The outcome handler settles each finished action once; the line it posts is what the scene reads.
+      settleOutcome: async () => true,
       outcomeOf: async (_env: string, actionId: string) => actions.outcomeOf(actionId,
         aliasOf(actions.actions.find((item) => item.id === actionId)?.providerId ?? ""),
         messages.some((line) => (line.request as { outcomeOf?: string } | null | undefined)?.outcomeOf === actionId)),

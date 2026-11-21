@@ -59,7 +59,10 @@ import type {
   TenantTransactionRunner,
   VerifiedPrincipalContext,
 } from "@dead-reckoning/postgres";
-import { actionLabel, BOUNDED_MOVEMENT_CAPABILITY, NO_APPROVAL_VERBS } from "@dead-reckoning/domain";
+import {
+  actionLabel, BOUNDED_MOVEMENT_CAPABILITY, classifyOutcome, citedObservationIds, deviceReportOf, expectationOf, NO_APPROVAL_VERBS,
+  type ActionOutcome, type CommandStatus, type EvidenceItem,
+} from "@dead-reckoning/domain";
 import { DeviceActionError, MovementCapabilityError, readTalkativeness } from "@dead-reckoning/postgres";
 
 import { movementPolicyFor } from "./movement-capability.js";
@@ -486,7 +489,8 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       await consolidateMate(job, as, text(job.payload.mateId));
     },
 
-    // An action has finished: say how it went, once, and wake the Mate that asked once, never twice and never not at all.
+    // An action has finished: judge how it went from what showed it, settle that once, say it once, and wake the Mate that
+    // asked once, never twice and never not at all.
     action_outcome: async (job, as) => {
       const actionId = text(job.payload.actionId);
       await runner.run(as("character_write"), async (repositories) => {
@@ -495,16 +499,33 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         if (out === null || out.movement || out.lineExists || out.action.finishedAt === null) return;
         const { action, entry } = out;
         const returns = entry?.returns ?? "nothing";
+        const expectation = expectationOf(entry?.expect);
         const since = out.claimedAt ?? action.createdAt;
+        const at = new Date(now()).toISOString();
+        const finishedAt = action.finishedAt ?? at;
         const routing = await repositories.channel.routing(job.environmentId, action.providerId);
-        const readings = returns === "nothing" || routing === null ? []
-          : await repositories.channel.readingsBetween(job.environmentId, action.providerId, since, new Date(now()).toISOString(), 10);
-        const linked = out.resultObservationId !== null;
-        // Something came back: its linked Result_Observation, or (not for a picture) any report of the device's own.
-        const cameBack = linked || (returns !== "picture" && readings.length > 0);
-        const waitsForResult = returns !== "nothing" && action.commandStatus === "sent" && action.outcome !== "failed" && !cameBack;
-        if (waitsForResult) {
-          const deadline = Date.parse(action.finishedAt ?? new Date(now()).toISOString()) + ((entry?.within ?? 0) + 30) * 1_000;
+        // Every fresh reading of the device since the claim, and its linked result, is evidence the classifier may use.
+        const readings = (returns === "nothing" && expectation === undefined) || routing === null ? []
+          : await repositories.channel.readingsBetween(job.environmentId, action.providerId, since, at, 10);
+        const linkedResult = out.resultObservationId === null || readings.some((reading) => reading.id === out.resultObservationId) ? null
+          : await repositories.channel.observation(job.environmentId, out.resultObservationId);
+        const observed = linkedResult === null ? readings : [...readings, linkedResult];
+        const report = deviceReportOf(action.response, finishedAt);
+        const commandStatus: CommandStatus = action.commandStatus === "sent" || action.commandStatus === "uncertain" ? action.commandStatus : "not_sent";
+        const classification = classifyOutcome({
+          commandStatus,
+          claimedAt: out.claimedAt,
+          now: at,
+          within: entry?.within ?? 0,
+          returns,
+          expect: expectation,
+          evidence: [...observed.map((reading) => evidenceOf(reading, out.resultObservationId)), ...(report === null ? [] : [report])],
+          deviceSaid: typeof action.response?.outcome === "string" ? action.response.outcome : null,
+        });
+        // Not shown yet, and the device may still show it: wait once, until its time has passed.
+        const mayStillShow = classification.outcome === "inconclusive" && commandStatus === "sent" && (returns !== "nothing" || expectation !== undefined);
+        if (mayStillShow) {
+          const deadline = Date.parse(finishedAt) + ((entry?.within ?? 0) + 30) * 1_000;
           if (now() < deadline && job.payload.waited !== true) {
             await repositories.pendingWork.enqueue({
               environmentId: job.environmentId, kind: "action_outcome", payload: { actionId, waited: true },
@@ -513,24 +534,38 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             return;
           }
         }
+        // The first settlement stays. If another run settled it first, say what was stored, not what this run found.
+        let settled: Readonly<{ outcome: ActionOutcome; reason: string; observationIds: readonly string[] }> = {
+          outcome: classification.outcome, reason: classification.reason, observationIds: citedObservationIds(classification),
+        };
+        if (!await repositories.deviceActions.settleOutcome(actionId, classification)) {
+          const stored = await repositories.deviceActions.outcomeOf(job.environmentId, actionId);
+          if (stored === null || stored.lineExists) return;
+          settled = {
+            outcome: stored.action.outcome ?? classification.outcome, reason: stored.action.reason ?? classification.reason,
+            observationIds: stored.action.cited.map((cited) => cited.id),
+          };
+        }
+        const pictures = [...new Set([...action.resultMediaIds,
+          ...observed.filter((reading) => settled.observationIds.includes(reading.id)).flatMap((reading) => reading.mediaIds)])];
         const line = await repositories.channel.post({
           environmentId: job.environmentId,
           senderKind: "card",
           senderLabel: out.deviceAlias,
           addresseeMateIds: out.mateId === null ? [] : [out.mateId],
           wakeReason: "trigger",
-          body: outcomeBody(action, waitsForResult),
-          observationIds: out.resultObservationId === null ? [] : [out.resultObservationId],
-          mediaIds: action.resultMediaIds,
+          body: outcomeBody(action, settled.outcome, settled.reason),
+          observationIds: settled.observationIds,
+          mediaIds: pictures,
           request: { outcomeOf: actionId, ...(out.askedIn === null ? {} : { askedIn: out.askedIn }) },
         });
         if (out.mateId === null) return;
         // Did the device's own report wake the Mate? A linked result always does; any other reading does when its trigger fires.
         // A failed action, one not sent, or one the device is unsure of has no report to rely on: the line is the perception.
-        const reported = action.commandStatus === "sent" && action.outcome !== "failed";
+        const reported = commandStatus === "sent" && settled.outcome !== "failed";
         const firing = returns !== "nothing" && returns !== "picture" && routing !== null && readings.some((reading) =>
           evaluateTrigger(reading, routing.capabilities as unknown as CapabilityDeclaration[], routing.triggerSettings as TriggerSettings, now()).fires);
-        const woke = reported && (linked || firing);
+        const woke = reported && (out.resultObservationId !== null || firing);
         if (woke) return;
         await deliver(repositories, job.environmentId, {
           id: line.id, kind: "result", source: out.deviceAlias, summary: line.body, at: line.createdAt, from: "card",
@@ -870,15 +905,27 @@ async function linkActionResult(repositories: TenantRepositories, environmentId:
   return true;
 }
 
-/** How an action went, in the device's own words and no others. */
-function outcomeBody(action: DeviceActionSummary, nothingCame: boolean): string {
+/**
+ * How an action went: the classifier's reason, in place of the device's own summary (Classify outcomes, Requirement 7.3).
+ * Only an action that did not go ahead keeps the device's words too, because they say why it was not sent.
+ */
+function outcomeBody(action: DeviceActionSummary, outcome: ActionOutcome, reason: string): string {
   const said = typeof action.response?.summary === "string" && action.response.summary.trim() !== "" ? action.response.summary.trim() : null;
   const label = action.label.charAt(0).toUpperCase() + action.label.slice(1);
-  if (action.commandStatus === "not_sent") return `${label} didn't go ahead.${said === null ? "" : ` ${said}`}`;
-  if (action.outcome === "failed") return `${label} failed.${said === null ? "" : ` ${said}`}`;
-  if (nothingCame) return `${label} was sent, but nothing came back from the device.${said === null ? "" : ` ${said}`}`;
-  if (action.commandStatus === "uncertain" || action.outcome === "inconclusive") return `${label}: not sure it happened.${said === null ? "" : ` ${said}`}`;
-  return `${label}: ${said ?? "done"}`;
+  if (action.commandStatus === "not_sent") return `${label} didn't go ahead. ${reason}${said === null ? "" : ` ${said}`}`;
+  if (outcome === "failed") return `${label} failed. ${reason}`;
+  if (outcome === "inconclusive") return `${label}: not sure it happened. ${reason}`;
+  return `${label}: ${reason}`;
+}
+
+/** A reading of the action's own device as an Evidence_Item: taken at the device's own time when it gave one. */
+function evidenceOf(reading: ChannelObservation, resultObservationId: string | null): EvidenceItem {
+  const fact = typeof reading.fact === "object" && reading.fact !== null ? reading.fact as Record<string, unknown> : {};
+  return {
+    id: reading.id, capability: reading.observationType, value: "value" in fact ? fact.value : null,
+    at: reading.sourceTime ?? reading.at, source: "observation",
+    answersAction: reading.id === resultObservationId, hasPicture: reading.mediaIds.length > 0,
+  };
 }
 
 /**

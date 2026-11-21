@@ -50,17 +50,17 @@ Rules that hold for every group:
   - [x] 2.7 Run the checks, on a freshly recreated throwaway database and on the existing one, and say which was done.
   - Proved by: `packages/postgres/src/classify-outcomes.integration.test.ts`, the changed tests listed in the pull request, and `packages/postgres/src/migrations.test.ts`.
 
-- [ ] 3. The Channel: classify, settle, then say it
-  - [ ] 3.1 In `apps/api/src/channel-work.ts`, make the `action_outcome` job read the device's fresh Observations since the claim, the linked result and the Device_Answer's `evidence`, call `classifyOutcome`, call `settleOutcome`, then post the line. Keep the one wait, the once-only guard and the proposing-Mate delivery exactly as they are. Treat "already settled" as success.
-  - [ ] 3.2 Change `outcomeBody` to say the reason, and pass the cited Observation ids as the line's `observationIds`.
+- [x] 3. The Channel: classify, settle, then say it
+  - [x] 3.1 In `apps/api/src/channel-work.ts`, make the `action_outcome` job read the device's fresh Observations since the claim, the linked result and the Device_Answer's `evidence`, call `classifyOutcome`, call `settleOutcome`, then post the line. Keep the one wait, the once-only guard and the proposing-Mate delivery exactly as they are. Treat "already settled" as success.
+  - [x] 3.2 Change `outcomeBody` to say the reason, and pass the cited Observation ids as the line's `observationIds`.
     - _Requirements: 5.3, 5.5, 7.3_
-  - [ ] 3.3 Write the tests, in `apps/api/src/channel-work.test.ts` or the file beside the existing outcome tests:
+  - [x] 3.3 Write the tests, in `apps/api/src/channel-work.test.ts` or the file beside the existing outcome tests:
     - An action with an `expect` met by a fresh Observation posts "successful" citing it.
     - The same action with no reading after `within` posts "inconclusive" naming what was missing.
     - A reading before the claim is not cited.
     - A job that runs twice posts one line and settles once.
     - The proposing Mate is woken once, and no Mate is told "successful" the classifier did not return.
-  - [ ] 3.4 Run the checks.
+  - [x] 3.4 Run the checks.
   - Proved by: the tests in 3.3 and the existing `action_outcome` tests, which pass unchanged except those listed in 2.5.
 
 - [ ] 4. The Gateway program: the device's own before-and-after

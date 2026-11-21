@@ -431,8 +431,10 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
       evidence: report === null ? [] : [report],
       deviceSaid: result.outcome ?? null,
     });
+    // The board's own word is kept in the Device_Answer, where it is a record of what the device said (Requirement 5.2).
+    const response = result.outcome === undefined || "outcome" in result.response ? result.response : { ...result.response, outcome: result.outcome };
     await this.#call("SELECT app.finish_device_action($1, $2, $3, $4, $5)",
-      [actionId, claimId, result.sent, JSON.stringify(result.response), classification.outcome]);
+      [actionId, claimId, result.sent, JSON.stringify(response), classification.outcome]);
     // One job reports how it went, in the same transaction; the World is the one this board or Gateway is scoped to.
     const [environmentId] = this.context.environmentIds;
     if (this.context.environmentIds.length === 1 && environmentId !== undefined) {
