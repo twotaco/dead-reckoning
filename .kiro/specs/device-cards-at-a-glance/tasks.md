@@ -16,7 +16,7 @@ Rules that hold for every group:
 
 ## Tasks
 
-- [ ] 1. The database: one Use_State
+- [x] 1. The database: one Use_State
   - [ ] 1.1 Read the latest form of `app.set_capability_switch` (`...057`), `app.set_capability_hidden` (`...062`), `app.apply_device_checks` (`...063`), the Channel's filters in `packages/postgres/src/channel-repository.ts` (the `hidden_by_owner` matches near lines 460, 575, 607 and 628) and the match in `episode-repository.ts` near line 105. List in the migration's header comment which migration each function came from.
   - [ ] 1.2 Add the migration `1762100000067_device_cards_at_a_glance.sql`:
     - `app.set_capability_use(target_environment_id, target_provider_id, capability_name, use)` as the design says: owner only, three allowed values, a plain error for anything else, both columns set, waiting unclaimed actions for that capability expired when the result is not In use, `REVOKE ... FROM PUBLIC`, `GRANT EXECUTE ... TO dead_reckoning_runtime`.
