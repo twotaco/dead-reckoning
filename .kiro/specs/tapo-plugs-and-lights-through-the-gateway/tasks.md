@@ -49,12 +49,12 @@ Rules that hold for every group:
   - [x] 2.5 Run the checks. Run the migration on a freshly recreated throwaway database as well as on the existing one, and say which was done. Name in the report the test files that prove 2.4.
   - Proved by: the property test in `packages/postgres/src/tapo-local.property.test.ts`, the integration tests in `packages/postgres/src/tapo-local.integration.test.ts`, and `packages/postgres/src/migrations.test.ts`.
 
-- [ ] 3. The API
-  - [ ] 3.1 In `apps/api/src/gateways.ts`: make `mergeDevice` match `state:*` and `set:*` (only if task 1.4 found the prefixes named in code), accept a `set:` capability in `checks` without making it Available, and let `observe` pass `fact.answersAction` through unchanged.
+- [x] 3. The API
+  - [x] 3.1 In `apps/api/src/gateways.ts`: make `mergeDevice` match `state:*` and `set:*` (only if task 1.4 found the prefixes named in code), accept a `set:` capability in `checks` without making it Available, and let `observe` pass `fact.answersAction` through unchanged.
     - _Requirements: 4.1 to 4.3, 5.8, 7.4_
-  - [ ] 3.2 In `apps/api/src/gateway-version.ts` and the Gateway device card data, report all three protocols and their versions, and let a Gateway that does not speak `tapo-local` show the "needs updating" state for a Tapo device with the update command.
+  - [x] 3.2 In `apps/api/src/gateway-version.ts` and the Gateway device card data, report all three protocols and their versions, and let a Gateway that does not speak `tapo-local` show the "needs updating" state for a Tapo device with the update command.
     - _Requirements: 7.2, 7.3_
-  - [ ] 3.3 Write the tests, in new files (`apps/api/src/tapo-gateway.test.ts` and `apps/api/src/tapo-gateway.integration.test.ts`):
+  - [x] 3.3 Write the tests, in new files (`apps/api/src/tapo-gateway.test.ts` and `apps/api/src/tapo-gateway.integration.test.ts`):
     - A Gateway device list for a Tapo device carries the three Connection_Fields with the password marked secret and no value for any.
     - A claim and a result for an assigned Tapo device work, and are refused for a device not assigned, a bad token and a bad id.
     - A control's check stores its text and does not make it Available; a failing control check marks it Unavailable.
@@ -62,7 +62,7 @@ Rules that hold for every group:
     - A Gateway that does not speak `tapo-local` is shown the update note, and runs nothing for the device.
     - The camera and Tuya paths and tests pass unchanged.
     - _Requirements: 1.4, 4.3, 5.1, 5.8, 7.1 to 7.4_
-  - [ ] 3.4 Run the checks. Name in the report the test files that prove 3.3.
+  - [x] 3.4 Run the checks. Name in the report the test files that prove 3.3.
   - Proved by: `apps/api/src/tapo-gateway.test.ts` and `apps/api/src/tapo-gateway.integration.test.ts`.
 
 - [ ] 4. The Gateway program
