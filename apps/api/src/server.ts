@@ -71,6 +71,7 @@ const runner = pool ? new PgTenantTransactionRunner(pool) : undefined;
 
 const publicViewer = publicViewerFromEnvironment(process.env);
 const episodeServices = episodeServicesFromEnvironment(process.env);
+const socialServices = socialServicesFromEnvironment(process.env, (message) => console.error(`[social] ${message}`));
 const awsRegion = process.env.AWS_REGION ?? "us-east-1";
 const skinImages = process.env.EVIDENCE_BUCKET
   ? new S3SkinImageStore(new S3Client({ region: awsRegion }), process.env.EVIDENCE_BUCKET)
@@ -146,6 +147,7 @@ const users = pool && runner && supabaseUrl && supabaseIssuer && supabasePublish
               : {}),
           }
         : undefined,
+      { services: socialServices, ...(process.env.ANIMATES_PUBLIC_ORIGIN ? { publicOrigin: process.env.ANIMATES_PUBLIC_ORIGIN } : {}) },
     )
   : undefined;
 
@@ -306,7 +308,7 @@ const worker = queue && runner && process.env.ANIMATES_WORKER !== "off"
       runner,
       model: channelModel(),
       social: {
-        services: socialServicesFromEnvironment(process.env, (message) => console.error(`[worker] ${message}`)),
+        services: socialServices,
         media: episodeServices?.media instanceof S3EpisodeMedia ? episodeServices.media : undefined,
       },
       ...(evidenceBucket ? {

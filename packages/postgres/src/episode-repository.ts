@@ -50,6 +50,8 @@ export type FinishedEpisode = Readonly<{
   plan: unknown;
   videoKey: string;
   seconds: number;
+  /** The same as the `drafts` argument; given here, a caller's existing three-argument call keeps its shape. */
+  drafts?: PostDrafts;
 }>;
 
 /** One Platform's draft of a post, as the episode task drafts it: caption, hashtags and format. */
@@ -189,7 +191,8 @@ export class PgEpisodeRepository implements EpisodeRepository {
     return String(id);
   }
 
-  async finishEpisode(environmentId: string, episodeId: string, episode: FinishedEpisode, drafts: PostDrafts = {}): Promise<EpisodeRecord> {
+  async finishEpisode(environmentId: string, episodeId: string, episode: FinishedEpisode, draftsArgument?: PostDrafts): Promise<EpisodeRecord> {
+    const drafts = draftsArgument ?? episode.drafts ?? {};
     this.#assertScope(environmentId);
     // Day numbers count only days that produced an episode.
     const result = await this.client.query<Row>(`

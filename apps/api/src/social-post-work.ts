@@ -53,10 +53,12 @@ export function socialWorkHandlers(dependencies: SocialWorkDependencies): Partia
   const scopeOf = (job: ClaimedWork, account: SocialAccountRecord) => ({ environmentId: job.environmentId, platform: account.platform });
 
   /** The account's login, opened, and renewed first when it is about to end. A dead login is recorded and thrown as a PostError. */
-  async function loginFor(as: (operation: string) => VerifiedPrincipalContext, job: ClaimedWork, account: SocialAccountRecord, platform: SocialPlatform, keys: SocialKeys): Promise<Credential> {
+  async function loginFor(as: (operation: string) => VerifiedPrincipalContext, job: ClaimedWork, account: SocialAccountRecord, platform: SocialPlatform, keys: SocialKeys, secrets: string[]): Promise<Credential> {
     const sealed = await runner.run(as("social_post"), (repositories) => repositories.social.readCredential(job.environmentId, account.id));
     if (sealed === null) throw new PostError("login_dead", NEEDS_RECONNECT);
     let credential = JSON.parse(open(keys, scopeOf(job, account), sealed)) as Credential;
+    // The old login is on the redact list before any call that can fail, so a failed renewal cannot leave it in a reason.
+    secrets.push(credential.accessToken);
     const endsSoon = credential.expiresAt !== null && Date.parse(credential.expiresAt) - now().getTime() < RENEW_BEFORE_MINUTES * 60_000;
     if (endsSoon) credential = await renew(as, job, account, platform, keys, credential);
     return credential;
@@ -158,7 +160,7 @@ export function socialWorkHandlers(dependencies: SocialWorkDependencies): Partia
           return;
         }
         const { platform, keys, account } = ready;
-        const credential = await loginFor(as, job, account, platform, keys);
+        const credential = await loginFor(as, job, account, platform, keys, secrets);
         secrets.push(credential.accessToken);
         const videoKey = loaded.videoKey;
         const step = await platform.start({
@@ -188,7 +190,7 @@ export function socialWorkHandlers(dependencies: SocialWorkDependencies): Partia
           return;
         }
         const { platform, keys, account } = ready;
-        const credential = await loginFor(as, job, account, platform, keys);
+        const credential = await loginFor(as, job, account, platform, keys, secrets);
         secrets.push(credential.accessToken);
         const step = await platform.check({ credential, ref: loaded.post.platformRef });
         const deadline = loaded.post.checkUntil === null ? now() : new Date(loaded.post.checkUntil);

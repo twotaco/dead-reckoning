@@ -3,6 +3,8 @@ import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import type { EpisodeRecord } from "@dead-reckoning/postgres";
 
+import type { PostView } from "./social-posts.js";
+
 /** What the browser sees of an episode. Storage keys never leave the server. */
 export type EpisodeView = Readonly<{
   id: string;
@@ -16,6 +18,8 @@ export type EpisodeView = Readonly<{
   statusReason: string | null;
   hasVideo: boolean;
   updatedAt: string;
+  /** The posts made for this episode, for members only; absent when there are none, and never in the public view. */
+  posts?: readonly PostView[];
 }>;
 
 export function projectEpisode(record: EpisodeRecord): EpisodeView {

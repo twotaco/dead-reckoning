@@ -110,19 +110,19 @@ Rules that hold for every group:
   - [x] 4.6 Run the checks.
   - Proved by: `apps/api/src/social-post-work.property.test.ts`, `apps/api/src/social-post-work.test.ts`.
 
-- [ ] 5. The API
-  - [ ] 5.1 Add the account routes in `apps/api/src/app.ts` and `apps/api/src/user-worlds.ts`, written like the episode routes beside them: list, connect (signed `state`, recorded with `begin_social_connect`), complete (spends the state once), set mode, disconnect. Owner only. Read the Platform's app settings from the environment in `apps/api/src/server.ts`, and report a Platform as unavailable when its settings or `SOCIAL_CREDENTIAL_KEY` are missing.
+- [x] 5. The API
+  - [x] 5.1 Add the account routes in `apps/api/src/app.ts` and `apps/api/src/user-worlds.ts`, written like the episode routes beside them: list, connect (signed `state`, recorded with `begin_social_connect`), complete (spends the state once), set mode, disconnect. Owner only. Read the Platform's app settings from the environment in `apps/api/src/server.ts`, and report a Platform as unavailable when its settings or `SOCIAL_CREDENTIAL_KEY` are missing.
     - _Requirements: 1.1 to 1.8, 2.2, 3.1, 3.2, 3.4_
-  - [ ] 5.2 Add the post routes (create, edit, approve, cancel). Reviewer only. Approve on a Draft approves the episode first in the same transaction. Add `posts` to `EpisodeView` and `projectEpisode`'s caller for a Member, and none for a public viewer.
+  - [x] 5.2 Add the post routes (create, edit, approve, cancel). Reviewer only. Approve on a Draft approves the episode first in the same transaction. Add `posts` to `EpisodeView` and `projectEpisode`'s caller for a Member, and none for a public viewer.
     - _Requirements: 4.5, 4.8, 5.4, 5.5, 8.1 to 8.7_
-  - [ ] 5.3 Make `finishEpisode`'s caller in `packages/episodes/src/daily-job.ts` pass the drafts: one `draftPost(postText, platform)` for each Platform in the table, every time, without reading the World's accounts. The SQL uses only the drafts for accounts that exist, so a World with no account gets no post.
+  - [x] 5.3 Make `finishEpisode`'s caller in `packages/episodes/src/daily-job.ts` pass the drafts: one `draftPost(postText, platform)` for each Platform in the table, every time, without reading the World's accounts. The SQL uses only the drafts for accounts that exist, so a World with no account gets no post.
     - _Requirements: 4.1, 4.2, 5.1, 10.5_
-  - [ ]* 5.4 Write the property test in `apps/api/src/social-posts.property.test.ts`
+  - [x]* 5.4 Write the property test in `apps/api/src/social-posts.property.test.ts`
     - **Property 7: No response from any social route, for any role, contains a login or a client secret**
     - **Validates: Requirements 2.2**
-  - [ ] 5.5 Write tests in `apps/api/src/social-posts.test.ts`: each route as owner, operator, other member and public visitor; a `state` that is unsigned, old, already used, for another World or another Platform is refused and saves nothing; a caption over the limit is refused; "Approve and post" on a Draft approves the episode and queues the post together; Try again only on `failed`; "Post this episode" for an existing episode makes a `waiting` post and nothing else; the list for a World with no account is unchanged.
+  - [x] 5.5 Write tests in `apps/api/src/social-posts.test.ts`: each route as owner, operator, other member and public visitor; a `state` that is unsigned, old, already used, for another World or another Platform is refused and saves nothing; a caption over the limit is refused; "Approve and post" on a Draft approves the episode and queues the post together; Try again only on `failed`; "Post this episode" for an existing episode makes a `waiting` post and nothing else; the list for a World with no account is unchanged.
     - _Requirements: 1.4, 1.7, 4.5, 4.8, 5.4, 5.5, 7.7, 7.10, 8.5, 10.5_
-  - [ ] 5.6 Run the checks.
+  - [x] 5.6 Run the checks.
   - Proved by: `apps/api/src/social-posts.property.test.ts`, `apps/api/src/social-posts.test.ts`, the unchanged episode tests in `packages/episodes/src/daily.test.ts` and `apps/api/src/user-worlds.test.ts`.
 
 - [ ] 6. The screens
