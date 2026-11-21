@@ -193,6 +193,8 @@ describeDatabase("People in the Channel: the database", () => {
     expect(await standing("owner", mine, new Date(Date.now() + 61 * 60_000))).toBe("old");
     expect(await standing("owner", randomUUID())).toBe("not_found");
     expect(await standing("owner", "not-an-id")).toBe("not_found");
+    // The owner's own picture, kept in another World, is not this World's.
+    expect(await standing("owner", await still("owner", ids.otherWorld))).toBe("not_found");
     await runner.run(as("owner", "channel_speak"), (repositories) => repositories.channel.post({
       environmentId: ids.world, senderKind: "member", senderUserId: ids.owner, senderLabel: "Captain", wakeReason: "member", body: "Look.",
       mediaIds: [mine],

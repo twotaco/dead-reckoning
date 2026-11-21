@@ -77,3 +77,31 @@ export function matePortraitPrompt(subject: PortraitSubject): string {
   const prompt = parts.join(" ");
   return Array.from(prompt).slice(0, MAX_PORTRAIT_PROMPT).join("");
 }
+
+/** The longest description a member gives for their own portrait. */
+export const MAX_MEMBER_PORTRAIT_DESCRIPTION = 300;
+
+/** A member's portrait: drawn as a person, in the same style and the World's colours as its Mates. */
+export type MemberPortraitSubject = Readonly<{
+  name: string;
+  /** The member's short description of how they want to look. */
+  description: string;
+  /** The World's skin colours, for the background mood; null for the default look. */
+  accent: string | null;
+  background: string | null;
+}>;
+
+/** The prompt for a member's portrait. Always starts with the fixed style and stays under MAX_PORTRAIT_PROMPT. */
+export function memberPortraitPrompt(subject: MemberPortraitSubject): string {
+  const mood = subject.accent !== null && HEX.test(subject.accent) && subject.background !== null && HEX.test(subject.background)
+    ? `Soft studio background in the colour ${subject.background} with an accent of ${subject.accent}.`
+    : "Soft warm-grey studio background.";
+  const prompt = [
+    PORTRAIT_STYLE,
+    REFERENCE_NOTE,
+    `The character is a person named ${quoted(subject.name, 40)}, shown from the shoulders up.`,
+    `How they describe themselves: ${quoted(subject.description, MAX_MEMBER_PORTRAIT_DESCRIPTION)}.`,
+    mood,
+  ].join(" ");
+  return Array.from(prompt).slice(0, MAX_PORTRAIT_PROMPT).join("");
+}

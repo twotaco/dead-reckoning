@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { DeviceActionError, MovementCapabilityError, ReturnPolicyError } from "@dead-reckoning/postgres";
+import { DeviceActionError, MovementCapabilityError, PeopleError, ReturnPolicyError, displayNameOf, type MemberStillStanding } from "@dead-reckoning/postgres";
 import { parseOwnerReturnRequest, returnPolicyFor, returnPolicyView, ReturnPolicyInputError, type ReturnPolicyView } from "./return-policy.js";
 import type {
   TenantRepositories,
@@ -11,14 +11,17 @@ import type {
 } from "@dead-reckoning/postgres";
 
 import {
-  matePortraitPrompt, mentionedMates, parseWorldTheme, PortraitError, seal, signState, validateWorldTheme, verifyState, WorldThemeError,
+  matePortraitPrompt, MAX_MEMBER_PORTRAIT_DESCRIPTION, memberPortraitPrompt, mentionedMates, parseWorldTheme, PortraitError, seal, signState, validateWorldTheme, verifyState, WorldThemeError,
   type PortraitPainter, type WorldTheme, type WorldThemeDesign,
 } from "@dead-reckoning/application";
 import { draftPost, fitsLimit, PLATFORMS, PLATFORM_NAMES, PostError, type PlatformName } from "@dead-reckoning/episodes";
 import type { PostMode } from "@dead-reckoning/postgres";
 
-import { deviceActionView, GATEWAY_ONLINE_MS, projectWorld, proposalView, viewPicture, type WorldView } from "./animates-world.js";
-import { installCommand, newPairingCode } from "./controllers.js";
+import {
+  CHANNEL_PAGE, channelEntry, deviceActionView, GATEWAY_ONLINE_MS, projectWorld, proposalView, viewPicture,
+  type ChannelPageView, type ProposalView, type WorldView,
+} from "./animates-world.js";
+import { installCommand, MAX_STILL_BYTES, newPairingCode } from "./controllers.js";
 import {
   movementCapabilityView,
   movementPolicyFor,
@@ -33,7 +36,9 @@ import { loopFor } from "./movement-loop-view.js";
 import { projectEpisode, type EpisodeLauncher, type EpisodeMedia, type EpisodeView } from "./episodes.js";
 import { charsLeft, projectPost, type SocialPlatformView } from "./social-posts.js";
 import type { SocialServices } from "./social-services.js";
-import { isImageId, memberImagePath, memberStillPath, themeView, type SkinImage, type SkinImageStore, type ThemeView } from "./skin-images.js";
+import {
+  isImageId, memberImagePath, memberStillPath, stillKey, themeView, type SkinImage, type SkinImageStore, type ThemeView,
+} from "./skin-images.js";
 
 export type OrganizationRole = "administrator" | "operator" | "observer";
 
@@ -158,7 +163,15 @@ export type MemberWorldView = WorldView & Readonly<{
     /** The World's own time zone (IANA); its operating hours are in it. */
     timeZone: string;
   }>;
+  /**
+   * The signed-in member in this World: their lines are the ones with this `senderUserId`. `displayName` is null
+   * until they choose what the Mates call them, and they speak only after that.
+   */
+  me: Readonly<{ userId: string; displayName: string | null; portraitUrl: string | null }>;
 }>;
+
+/** What a member is told when they try to speak before choosing a name. */
+export const NAME_FIRST = "Choose what the Mates call you first.";
 
 /** Turns a maker's description into a validated skin and a prompt for its picture. */
 export type ThemeDesigner = (request: Readonly<{
@@ -244,10 +257,11 @@ export class UserWorldsService {
 
   async getWorld(accessToken: string | undefined, environmentId: string): Promise<MemberWorldView> {
     const membership = await this.#membership(accessToken, environmentId);
-    const { snapshot, actions, proposals } = await this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => ({
+    const { snapshot, actions, proposals, me } = await this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => ({
       snapshot: await repositories.world.loadWorkspace(environmentId),
       actions: await repositories.deviceActions.latest(environmentId),
       proposals: await repositories.deviceActions.proposals(environmentId),
+      me: await repositories.people.own(environmentId),
     }));
     if (snapshot === null) throw new UserWorldsError("not_found", "World not found.");
     // The warning is for members who may edit the setup, and shown on every load for the rest of the local day.
@@ -257,10 +271,7 @@ export class UserWorldsService {
     const world = projectWorld(snapshot, memberImagePath(environmentId), new Date(), memberStillPath(environmentId));
     const lastActions = new Map(actions.map((action) => [action.providerId, deviceActionView(action)]));
     const steeringOf = new Map(world.smallWorld.devices.map((device) => [device.id, device.steering ?? null]));
-    const byMessage = new Map(proposals.flatMap((action) => (action.channelMessageId === null ? [] : [[action.channelMessageId, {
-      ...proposalView(action, memberStillPath(environmentId)),
-      ...(steeringOf.get(action.providerId) ? { viewPictureUrl: viewPicture(action, steeringOf.get(action.providerId)) } : {}),
-    }] as const])));
+    const byMessage = proposalsByMessage(proposals, environmentId, steeringOf);
     return {
       ...world,
       smallWorld: {
@@ -284,7 +295,138 @@ export class UserWorldsService {
         hours: snapshot.environment.hours,
         timeZone: snapshot.environment.timeZone,
       },
+      me: {
+        userId: membership.userId,
+        displayName: me?.displayName ?? null,
+        portraitUrl: me?.portraitImageId == null ? null : memberImagePath(environmentId)(me.portraitImageId),
+      },
     };
+  }
+
+  /** Up to 60 Channel lines before a sequence, oldest first, with their proposals, for any member of the World. */
+  async channelBefore(accessToken: string | undefined, environmentId: string, before: number): Promise<ChannelPageView> {
+    const membership = await this.#membership(accessToken, environmentId);
+    const { page, mates, proposals } = await this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => ({
+      page: await repositories.channel.channelBefore(environmentId, before, CHANNEL_PAGE),
+      mates: await repositories.channel.crew(environmentId),
+      proposals: await repositories.deviceActions.proposals(environmentId),
+    }));
+    const mateNames = new Map(mates.map((mate) => [mate.id, mate.name]));
+    const byMessage = proposalsByMessage(proposals, environmentId, new Map());
+    return {
+      entries: page.lines.map((message) => ({
+        ...channelEntry(message, mateNames, memberStillPath(environmentId)),
+        proposal: byMessage.get(message.id) ?? null,
+      })),
+      more: page.more,
+    };
+  }
+
+  // ── The signed-in member's name, portrait and pictures ─────────────────────
+
+  /** Saves what the Mates call the signed-in member in this World. Any member may, observers too. */
+  async saveMyName(accessToken: string | undefined, environmentId: string, displayName: unknown): Promise<MemberWorldView> {
+    const membership = await this.#membership(accessToken, environmentId);
+    const name = displayNameOf(displayName);
+    if (name === null) throw new UserWorldsError("invalid_input", "A name is 1 to 40 characters.");
+    await peopleQuery(() => this.runner.run(contextFor(membership, "member_profile"), (repositories) =>
+      repositories.people.saveProfile(environmentId, name)));
+    return this.getWorld(accessToken, environmentId);
+  }
+
+  /** Paints a draft portrait of the signed-in member in the World's look, from their description, as a Mate's is painted. */
+  async designMyPortrait(accessToken: string | undefined, environmentId: string, description: unknown): Promise<PortraitDraft> {
+    const membership = await this.#membership(accessToken, environmentId);
+    const portraits = this.skins?.portraits;
+    if (this.skins === undefined || portraits === undefined) throw new UserWorldsError("forbidden", "Portraits aren't set up on this server.");
+    const text = typeof description === "string" ? description.trim() : "";
+    if (text.length === 0 || text.length > MAX_MEMBER_PORTRAIT_DESCRIPTION) {
+      throw new UserWorldsError("invalid_input", `Describe yourself in 1 to ${MAX_MEMBER_PORTRAIT_DESCRIPTION} characters.`);
+    }
+    const { snapshot, me } = await this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => ({
+      snapshot: await repositories.world.loadWorkspace(environmentId),
+      me: await repositories.people.own(environmentId),
+    }));
+    if (snapshot === null) throw new UserWorldsError("not_found", "World not found.");
+    if (me === null) throw new UserWorldsError("invalid_input", NAME_FIRST);
+    this.#countDesign(membership.userId);
+    const theme = parseWorldTheme(snapshot.environment.theme);
+    const prompt = memberPortraitPrompt({
+      name: me.displayName, description: text, accent: theme?.colors.accent ?? null, background: theme?.colors.background ?? null,
+    });
+    let jpeg: Uint8Array;
+    try {
+      jpeg = await portraits.painter.paint(prompt, await portraits.styleReferences());
+    } catch (failure) {
+      return { notice: failure instanceof PortraitError ? failure.message : "The portrait didn't come out this time. Try again, or describe it another way." };
+    }
+    const imageId = randomUUID();
+    // A draft until saved; storage expires unsaved drafts after a day, as for a Mate's.
+    await this.skins.images.putDraft({ organizationId: membership.organizationId, environmentId, imageId }, jpeg);
+    return { imageId, url: memberImagePath(environmentId)(imageId) };
+  }
+
+  /** Saves a painted draft as the signed-in member's portrait, or removes it with null; the replaced picture is deleted. */
+  async saveMyPortrait(accessToken: string | undefined, environmentId: string, imageId: unknown): Promise<MemberWorldView> {
+    const membership = await this.#membership(accessToken, environmentId);
+    if (this.skins === undefined) throw new UserWorldsError("forbidden", "Portraits aren't set up on this server.");
+    const next = imageId === null ? null : typeof imageId === "string" && isImageId(imageId) ? imageId : undefined;
+    if (next === undefined) throw new UserWorldsError("invalid_input", "That picture isn't one of this world's.");
+    // Keeping it moves the draft into the World's pictures, and fails for anyone else's id.
+    if (next !== null && !(await this.skins.images.keep(this.#picture(membership, next)))) {
+      throw new UserWorldsError("invalid_input", "That picture isn't one of this world's.");
+    }
+    await this.#setMyPortrait(membership, next);
+    return this.getWorld(accessToken, environmentId);
+  }
+
+  /** Saves a photo as the signed-in member's portrait: a JPEG the browser cropped square, at most 1024 pixels. */
+  async saveMyPortraitPhoto(accessToken: string | undefined, environmentId: string, jpeg: unknown): Promise<MemberWorldView> {
+    const membership = await this.#membership(accessToken, environmentId);
+    if (this.skins === undefined) throw new UserWorldsError("forbidden", "Portraits aren't set up on this server.");
+    const photo = jpegOf(jpeg);
+    const imageId = randomUUID();
+    const picture = this.#picture(membership, imageId);
+    await this.skins.images.putDraft(picture, photo);
+    if (!(await this.skins.images.keep(picture))) throw new Error("A portrait photo could not be kept");
+    await this.#setMyPortrait(membership, imageId);
+    return this.getWorld(accessToken, environmentId);
+  }
+
+  #picture(membership: MemberWorld, imageId: string) {
+    return { organizationId: membership.organizationId, environmentId: membership.environmentId, imageId };
+  }
+
+  /** Sets the member's portrait; on failure the new picture goes, and on success the one it replaced. */
+  async #setMyPortrait(membership: MemberWorld, next: string | null): Promise<void> {
+    let previous: string | null;
+    try {
+      previous = await peopleQuery(() => this.runner.run(contextFor(membership, "member_profile"), (repositories) =>
+        repositories.people.setPortrait(membership.environmentId, next)));
+    } catch (failure) {
+      if (next !== null) await this.skins?.images.remove(this.#picture(membership, next)).catch(() => undefined);
+      throw failure;
+    }
+    if (previous !== null && previous !== next) await this.skins?.images.remove(this.#picture(membership, previous)).catch(() => undefined);
+  }
+
+  /**
+   * Keeps a picture a member is about to show in the Channel, in the World's own store like a device's still, and
+   * returns its id to send with the line. Members who may speak only.
+   */
+  async addChannelPicture(accessToken: string | undefined, environmentId: string, jpeg: unknown): Promise<Readonly<{ mediaId: string }>> {
+    const membership = await this.#membership(accessToken, environmentId);
+    if (membership.role === "observer") throw new UserWorldsError("forbidden", "Observers can watch this world but not speak in it.");
+    const images = this.skins?.images;
+    if (images?.putStill === undefined) throw new UserWorldsError("forbidden", "This server doesn't keep pictures.");
+    const picture = jpegOf(jpeg);
+    const mediaId = randomUUID();
+    const objectKey = stillKey(membership.organizationId, environmentId, mediaId);
+    await images.putStill(objectKey, picture);
+    await this.runner.run(contextFor(membership, "channel_speak"), (repositories) => repositories.people.addMemberStill({
+      environmentId, mediaId, objectKey, byteSize: picture.length, sha256: createHash("sha256").update(picture).digest("hex"),
+    }));
+    return { mediaId };
   }
 
   /**
@@ -990,22 +1132,31 @@ export class UserWorldsService {
    * A member speaks in the World's Channel. Every Mate hears it; Mates named in
    * it answer, and otherwise the Director decides who does.
    */
-  async speak(accessToken: string | undefined, environmentId: string, input: unknown): Promise<MemberWorldView> {
+  async speak(accessToken: string | undefined, environmentId: string, input: Readonly<{ text?: unknown; mediaId?: unknown }>): Promise<MemberWorldView> {
     const membership = await this.#membership(accessToken, environmentId);
     if (membership.role === "observer") {
       throw new UserWorldsError("forbidden", "Observers can watch this world but not speak in it.");
     }
-    const words = typeof input === "string" ? input.trim() : "";
-    if (words.length === 0 || words.length > 1_000) {
-      throw new UserWorldsError("invalid_input", "Say something in 1 to 1000 characters.");
-    }
+    const words = typeof input.text === "string" ? input.text.trim() : "";
+    const mediaId = input.mediaId === undefined || input.mediaId === null || input.mediaId === "" ? null : input.mediaId;
+    if (mediaId !== null && typeof mediaId !== "string") throw new UserWorldsError("invalid_input", PICTURE_REFUSED.not_found);
+    if (words.length > 1_000) throw new UserWorldsError("invalid_input", "Say something in 1 to 1000 characters.");
+    if (words.length === 0 && mediaId === null) throw new UserWorldsError("invalid_input", "Say something, or show a picture.");
     await this.runner.run(contextFor(membership, "channel_speak"), async (repositories) => {
+      // A line goes out under the name its member chose for this World, and a member speaks only after choosing one.
+      const me = await repositories.people.own(environmentId);
+      if (me === null) throw new UserWorldsError("invalid_input", NAME_FIRST);
+      if (mediaId !== null) {
+        const standing = await repositories.people.memberStill(environmentId, mediaId);
+        if (standing !== "usable") throw new UserWorldsError("invalid_input", PICTURE_REFUSED[standing]);
+      }
       const crew = await repositories.channel.crew(environmentId);
       await postMemberMessage(repositories, {
         environmentId,
         userId: membership.userId,
-        label: membership.role === "administrator" ? "Owner" : "Member",
+        label: me.displayName,
         text: words,
+        ...(mediaId === null ? {} : { mediaIds: [mediaId] }),
         mentionedMateIds: mentionedMates(words, crew),
       });
     });
@@ -1028,7 +1179,7 @@ export class UserWorldsService {
 
 function contextFor(
   membership: MemberWorld,
-  operation: "tenant_read" | "tenant_admin" | "episode_review" | "channel_speak" | "action_approval" | "social_account_manage",
+  operation: "tenant_read" | "tenant_admin" | "episode_review" | "channel_speak" | "action_approval" | "social_account_manage" | "member_profile",
 ): VerifiedPrincipalContext {
   return {
     principalId: membership.userId,
@@ -1038,6 +1189,45 @@ function contextFor(
     environmentIds: [membership.environmentId],
     operation,
   };
+}
+
+/** Why a picture can't go on a line, as the member is told. */
+const PICTURE_REFUSED: Readonly<Record<Exclude<MemberStillStanding, "usable">, string>> = {
+  not_found: "That picture isn't one you showed in this World. Choose it again.",
+  old: "That picture was chosen over an hour ago. Choose it again.",
+  used: "That picture is already on a line. Choose it again to show it once more.",
+};
+
+/** A picture a member sends: a JPEG within the size limit for stills, or a plain refusal. */
+function jpegOf(body: unknown): Uint8Array {
+  const jpeg = body instanceof Uint8Array ? body : null;
+  if (jpeg === null || jpeg.length < 100 || jpeg[0] !== 0xff || jpeg[1] !== 0xd8) {
+    throw new UserWorldsError("invalid_input", "That picture isn't a JPEG. Try a photo or a screenshot.");
+  }
+  if (jpeg.length > MAX_STILL_BYTES) throw new UserWorldsError("invalid_input", "That picture is too large. Pictures are at most 1.5 MB.");
+  return jpeg;
+}
+
+/** A World's proposals by the line that made them, as the Channel shows them. */
+function proposalsByMessage(
+  proposals: readonly Parameters<typeof proposalView>[0][],
+  environmentId: string,
+  steeringOf: ReadonlyMap<string, Parameters<typeof viewPicture>[1]>,
+): ReadonlyMap<string, ProposalView> {
+  return new Map(proposals.flatMap((action) => (action.channelMessageId === null ? [] : [[action.channelMessageId, {
+    ...proposalView(action, memberStillPath(environmentId)),
+    ...(steeringOf.get(action.providerId) ? { viewPictureUrl: viewPicture(action, steeringOf.get(action.providerId)) } : {}),
+  }] as const])));
+}
+
+/** The repository's refusals for a member's own profile, as sentences for them. */
+async function peopleQuery<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof PeopleError) throw new UserWorldsError("invalid_input", error.message);
+    throw error;
+  }
 }
 
 /** Definer functions raise 22023 with a message written for the maker. */

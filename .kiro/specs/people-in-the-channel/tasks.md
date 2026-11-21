@@ -39,20 +39,20 @@ Rules that hold for every group:
     - **Validates: Requirements 1.3**
   - [x] 1.5 Database integration tests in `packages/postgres/src/people-in-the-channel.integration.test.ts`, with every case the design's Testing section lists for the database.
 
-- [ ] 2. The API: profiles, pictures and paging
-  - [ ] 2.1 Add `PUT …/me`, the `me/portrait` design and save routes (painted draft, uploaded photo, or null), reusing the Mate portrait code and `S3SkinImageStore`. Add the `member_profile` operation to `contextFor`.
+- [x] 2. The API: profiles, pictures and paging
+  - [x] 2.1 Add `PUT …/me`, the `me/portrait` design and save routes (painted draft, uploaded photo, or null), reusing the Mate portrait code and `S3SkinImageStore`. Add the `member_profile` operation to `contextFor`.
     - _Requirements: 1.4, 1.5, 1.6_
-  - [ ] 2.2 Add `POST …/channel/pictures`: administrator or operator only, JPEG marker check, `MAX_STILL_BYTES`, stored as a still in the World's store. Return `{ mediaId }`.
+  - [x] 2.2 Add `POST …/channel/pictures`: administrator or operator only, JPEG marker check, `MAX_STILL_BYTES`, stored as a still in the World's store. Return `{ mediaId }`.
     - _Requirements: 3.5, 3.6, 3.8_
-  - [ ] 2.3 Change `speak` to take `{ text, mediaId? }`:
+  - [x] 2.3 Change `speak` to take `{ text, mediaId? }`:
     - a profile is needed;
     - a line needs words or a picture;
     - the `mediaId` checks are as the design says;
     - `sender_label` is the Display_Name.
     - _Requirements: 1.2, 2.4, 3.3_
-  - [ ] 2.4 Add `people`, `me`, `senderUserId`, `sequence` and a member line's `pictureUrl` to the member and public snapshots, and add the `before` read for both.
+  - [x] 2.4 Add `people`, `me`, `senderUserId`, `sequence` and a member line's `pictureUrl` to the member and public snapshots, and add the `before` read for both.
     - _Requirements: 2.1, 2.3, 5.6, 6.3_
-  - [ ] 2.5 API tests: every case the design's Testing section lists for the API.
+  - [x] 2.5 API tests: every case the design's Testing section lists for the API.
 
 - [ ] 3. The Mates perceive a member's picture
   - [ ] 3.1 Widen `shownKey` in `apps/api/src/channel-work.ts` to a Member's line with a picture, with `shownBy` set to the line's label. Reword the shown-picture instruction to name who showed it. Give a picture-only line as "<name> showed a picture".

@@ -877,7 +877,11 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
 /** Speaking in the Channel as a member: everyone hears it, and each Mate chooses whether to answer. It starts a new Moment. */
 export async function postMemberMessage(
   repositories: TenantRepositories,
-  input: Readonly<{ environmentId: string; userId: string; label: string; text: string; mentionedMateIds: readonly string[] }>,
+  input: Readonly<{
+    environmentId: string; userId: string; label: string; text: string; mentionedMateIds: readonly string[];
+    /** The picture the member showed with it, already checked as theirs. */
+    mediaIds?: readonly string[];
+  }>,
 ): Promise<ChannelMessageRecord> {
   const message = await repositories.channel.post({
     environmentId: input.environmentId,
@@ -887,6 +891,7 @@ export async function postMemberMessage(
     addresseeMateIds: input.mentionedMateIds,
     wakeReason: "member",
     body: input.text,
+    ...(input.mediaIds === undefined || input.mediaIds.length === 0 ? {} : { mediaIds: input.mediaIds }),
   });
   await deliverMessage(repositories, input.environmentId, message);
   return message;

@@ -8,6 +8,7 @@ import {
 } from "@aws-sdk/client-s3";
 import type { WorldTheme } from "@dead-reckoning/application";
 
+const STILL_KEY = /^org\/[0-9a-f-]{36}\/env\/[0-9a-f-]{36}\/stills\/[0-9a-f-]{36}\.jpg$/u;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
 export type SkinImageAddress = Readonly<{ organizationId: string; environmentId: string; imageId: string }>;
@@ -26,6 +27,13 @@ export interface SkinImageStore {
   remove(address: SkinImageAddress): Promise<void>;
   /** A device's still, by the key its media record holds. */
   readStill?(objectKey: string): Promise<SkinImage | null>;
+  /** Keeps a still a member shows in the Channel, under the key its media record will hold. */
+  putStill?(objectKey: string, jpeg: Uint8Array): Promise<void>;
+}
+
+/** Where a World's stills are kept, the same for a device's and a member's: the key `readStill` accepts. */
+export function stillKey(organizationId: string, environmentId: string, mediaId: string): string {
+  return `org/${organizationId}/env/${environmentId}/stills/${mediaId}.jpg`;
 }
 
 export function isImageId(value: string): boolean {
@@ -87,9 +95,14 @@ export class S3SkinImageStore implements SkinImageStore {
     return true;
   }
 
+  async putStill(objectKey: string, jpeg: Uint8Array): Promise<void> {
+    if (!STILL_KEY.test(objectKey)) throw new Error("Not a still's key.");
+    await this.s3.send(new PutObjectCommand({ Bucket: this.bucket, Key: objectKey, Body: jpeg, ContentType: "image/jpeg" }));
+  }
+
   async readStill(objectKey: string): Promise<SkinImage | null> {
     // Only devices' stills, never anything else in the bucket.
-    if (!/^org\/[0-9a-f-]{36}\/env\/[0-9a-f-]{36}\/stills\/[0-9a-f-]{36}\.jpg$/u.test(objectKey)) return null;
+    if (!STILL_KEY.test(objectKey)) return null;
     try {
       const result = await this.s3.send(new GetObjectCommand({ Bucket: this.bucket, Key: objectKey }));
       if (result.Body === undefined) return null;
