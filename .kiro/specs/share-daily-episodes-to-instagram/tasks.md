@@ -51,10 +51,10 @@ Rules that hold for every group:
     - _Done on a fresh throwaway database only. The checks on the existing `dead_reckoning_test` were not run: it holds an out-of-order record `1762100000065_capability_verbs`._
   - Proved by: `packages/postgres/src/social-posts.property.test.ts`, `packages/postgres/src/social-posts.integration.test.ts`, `packages/postgres/src/migrations.test.ts`, the unchanged episode tests, and the unchanged tenant-isolation tests.
 
-- [ ] 2. Sealing logins, drafting captions, and the Platform table
-  - [ ] 2.1 Add `packages/application/src/social-credentials.ts` with `seal`, `open`, `signState`, `verifyState` and `redact`: two keys derived from `SOCIAL_CREDENTIAL_KEY` with HKDF-SHA-256 under fixed labels, AES-256-GCM with a 12-byte nonce for each save, `<environmentId>:<platform>` as additional data, a version byte and key id byte at the front of the stored value, a key that is not 32 bytes refused, and a constant-time signature check. Export from the package index.
+- [x] 2. Sealing logins, drafting captions, and the Platform table
+  - [x] 2.1 Add `packages/application/src/social-credentials.ts` with `seal`, `open`, `signState`, `verifyState` and `redact`: two keys derived from `SOCIAL_CREDENTIAL_KEY` with HKDF-SHA-256 under fixed labels, AES-256-GCM with a 12-byte nonce for each save, `<environmentId>:<platform>` as additional data, a version byte and key id byte at the front of the stored value, a key that is not 32 bytes refused, and a constant-time signature check. Export from the package index.
     - _Requirements: 1.4, 2.1, 2.2, 2.8_
-  - [ ] 2.2 Add `packages/episodes/src/social/platforms.ts` with one Platform, Instagram: its caption limit and hashtag limit, its Post_Format, the renewal rule behind `refreshDueAt`, and `needs` (account type, app approval, any charge for posting, a link, `checkedOn`). Before writing them, read Instagram's current official documentation and note the page used for each fact in a comment. Confirm or correct every cell of the design's Instagram row, in particular:
+  - [x] 2.2 Add `packages/episodes/src/social/platforms.ts` with one Platform, Instagram: its caption limit and hashtag limit, its Post_Format, the renewal rule behind `refreshDueAt`, and `needs` (account type, app approval, any charge for posting, a link, `checkedOn`). Before writing them, read Instagram's current official documentation and note the page used for each fact in a comment. Confirm or correct every cell of the design's Instagram row, in particular:
     - that Instagram Login (no Facebook Page) allows Reels publishing, and which permissions it needs;
     - what standard access allows for people with a role on the app;
     - the long-lived token swap, its lifetime, and the refresh rules;
@@ -63,16 +63,16 @@ Rules that hold for every group:
 
     Where the documentation differs from the design in a way that changes the design, not only a number, stop and ask.
     - _Requirements: 2.4, 5.2, 5.3, 9.1, 9.2, 9.3_
-  - [ ] 2.3 Add `packages/episodes/src/social/caption.ts` with `draftPost(postText, platform)` and `fitsLimit(caption, hashtags, platform)` as the design says, with the Platform's caption and hashtag limits. Export from `packages/episodes/src/index.ts`.
+  - [x] 2.3 Add `packages/episodes/src/social/caption.ts` with `draftPost(postText, platform)` and `fitsLimit(caption, hashtags, platform)` as the design says, with the Platform's caption and hashtag limits. Export from `packages/episodes/src/index.ts`.
     - _Requirements: 5.1, 5.2, 5.4, 5.6_
-  - [ ]* 2.4 Write the property tests in `packages/episodes/src/social/social.property.test.ts` and `packages/application/src/social-credentials.property.test.ts`
+  - [x]* 2.4 Write the property tests in `packages/episodes/src/social/social.property.test.ts` and `packages/application/src/social-credentials.property.test.ts`
     - **Property 3: `draftPost` stays within the limit, never splits a word or hashtag, and adds nothing the input lacked**
     - **Property 4: `open(seal(x)) = x`, and another World, Platform or key is refused**
     - **Property 5: `redact` leaves no given secret in its output**
     - **Validates: Requirements 2.2, 5.2, 5.6**
-  - [ ] 2.5 Write unit tests beside them: the real `post_text` shape from `produceEpisode`, Instagram's caption limit, more hashtags than Instagram allows, an empty hashtag list, a caption that is only hashtags, a limit smaller than the first word, and no caption text that claims fiction or consciousness.
+  - [x] 2.5 Write unit tests beside them: the real `post_text` shape from `produceEpisode`, Instagram's caption limit, more hashtags than Instagram allows, an empty hashtag list, a caption that is only hashtags, a limit smaller than the first word, and no caption text that claims fiction or consciousness.
     - _Requirements: 5.1, 5.2, 5.6, 5.7_
-  - [ ] 2.6 Run the checks.
+  - [x] 2.6 Run the checks.
   - Proved by: `packages/episodes/src/social/social.property.test.ts`, `packages/application/src/social-credentials.property.test.ts`, and the unit tests in `packages/episodes/src/social/`.
 
 - [ ] 3. The Instagram adapter
