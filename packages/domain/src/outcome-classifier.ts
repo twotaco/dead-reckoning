@@ -242,6 +242,13 @@ export function classifyOutcome(input: ClassifyInput): Classification {
     : settled;
 }
 
+/** A stored reason split back into what was found and, for an inconclusive outcome, what was missing. */
+export function splitReason(reason: string): Readonly<{ reason: string; missing: string | null }> {
+  const at = reason.lastIndexOf(" Missing: ");
+  if (at < 0) return { reason, missing: null };
+  return { reason: reason.slice(0, at), missing: reason.slice(at + " Missing: ".length).replace(/\.$/u, "") };
+}
+
 /** The Observation ids a Classification cites, for `post_observation_ids`. */
 export function citedObservationIds(classification: Classification): readonly string[] {
   return classification.cited.flatMap((item) => item.source === "observation" && item.id !== null ? [item.id] : []);

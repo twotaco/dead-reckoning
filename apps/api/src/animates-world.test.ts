@@ -316,10 +316,26 @@ describe("naming an action", () => {
     id: "a1", providerId: "p1", capability: "pi.camera.take-picture", requestedBy: "mate" as const, approvalStatus: "approved" as const,
     commandStatus: "claimed" as const, outcome: null, command: { action: "take-picture" }, response: null, blockedReason: null,
     createdAt: "2026-11-20T01:00:00.000Z", finishedAt: null, channelMessageId: "m1", purpose: "A test.", label, resultMediaIds: [] as string[],
+    reason: null, cited: [],
   });
 
   it("shows a proposal and a device card by the action's label, whichever action it is", () => {
     expect(proposalView(action("taking a picture")).what).toBe("taking a picture");
     expect(deviceActionView(action("taking a picture")).summary).toBe("The board is doing taking a picture.");
+  });
+  it("shows what a settled outcome rests on: the reason, what was missing, and each cited reading with its time", () => {
+    const settled = { ...action("taking a picture"), commandStatus: "sent" as const, finishedAt: "2026-11-20T01:01:00.000Z", outcome: "successful" as const,
+      reason: "Its picture came back after the command.",
+      cited: [{ id: "o1", capability: "pi.camera.frame-observation", at: "2026-11-20T01:00:30.000Z", summary: "A picture taken when asked.", mediaIds: [] }] };
+    const expected = { reason: "Its picture came back after the command.", missing: null,
+      cited: [{ reading: "pi.camera.frame-observation", at: "2026-11-20T01:00:30.000Z", summary: "A picture taken when asked." }] };
+    expect(deviceActionView(settled).evidence).toEqual(expected);
+    expect(proposalView(settled).evidence).toEqual(expected);
+    const unsure = { ...settled, outcome: "inconclusive" as const, cited: [],
+      reason: "Nothing came back from the device after the command. Missing: the device's own picture after the command." };
+    expect(deviceActionView(unsure).evidence).toEqual({ reason: "Nothing came back from the device after the command.",
+      missing: "the device's own picture after the command", cited: [] });
+    // Not settled yet: nothing to show.
+    expect(deviceActionView(action("taking a picture")).evidence).toBeNull();
   });
 });

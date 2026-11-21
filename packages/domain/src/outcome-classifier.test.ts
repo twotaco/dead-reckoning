@@ -6,6 +6,7 @@ import {
   deviceReportOf,
   expectationOf,
   NOT_SENT_REASON,
+  splitReason,
   NOTHING_SENSES_REASON,
   UNBACKED_SUCCESS_REASON,
   UNCERTAIN_REASON,
@@ -198,5 +199,13 @@ describe("the device's own evidence", () => {
       expect(deviceReportOf({ evidence }, NOW)).toBeNull();
     }
     expect(deviceReportOf(null, NOW)).toBeNull();
+  });
+});
+
+describe("splitReason", () => {
+  it("gives back what was found and what was missing", () => {
+    const result = classifyOutcome(input({ expect: DOOR }));
+    expect(splitReason(result.reason)).toEqual({ reason: "Nothing showed whether it happened.", missing: result.missing });
+    expect(splitReason("Its picture came back after the command.")).toEqual({ reason: "Its picture came back after the command.", missing: null });
   });
 });

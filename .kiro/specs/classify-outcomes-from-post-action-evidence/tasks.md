@@ -80,12 +80,12 @@ Rules that hold for every group:
   - Proved by: the new tests, named in the pull request next to the old ones that already prove the rest.
   - As built: `packages/postgres/src/command-ledger.integration.test.ts` proves 6.1 to 6.3 for all seven action kinds (the six above and the Tapo control, which reached main after the spec). `packages/gateway/test_animates_gateway.py` adds the restart test for the unlock. `packages/device-agent/test_command_ledger.py` found the one gap (5.3): the board keeps no ledger entry for Find, Send home or Take a picture, so a restart between the claim and the result is never resent but is not reported uncertain either; the server closes it inconclusive after 15 minutes. The three tests that show it are marked expected failures, and the ledger is unchanged until the owner decides.
 
-- [ ] 6. Show the evidence, and close the story in the docs
-  - [ ] 6.1 In `apps/mission-control/src/`, show the outcome, its reason and the cited Observations (source and time) on the device's action entry, and what was missing when it is inconclusive. Read the exact component and its props from source first.
-  - [ ] 6.2 Write the component tests: successful with a cited Observation; inconclusive with what was missing; a failed outcome for a command not sent.
+- [x] 6. Show the evidence, and close the story in the docs
+  - [x] 6.1 In `apps/mission-control/src/`, show the outcome, its reason and the cited Observations (source and time) on the device's action entry, and what was missing when it is inconclusive. Read the exact component and its props from source first.
+  - [x] 6.2 Write the component tests: successful with a cited Observation; inconclusive with what was missing; a failed outcome for a command not sent.
     - _Requirements: 7.1, 7.2_
-  - [ ] 6.3 Set the story's line in `docs/epics/devices-and-bodies.md` to done once built. The frozen spec's "Replaced requirements" table already has its rows from the spec pull request; check they still match what was built.
-  - [ ] 6.4 Run the checks. If only Markdown changed in this part, say they were skipped for it.
+  - [x] 6.3 Set the story's line in `docs/epics/devices-and-bodies.md` to done once built. The frozen spec's "Replaced requirements" table already has its rows from the spec pull request; check they still match what was built.
+  - [x] 6.4 Run the checks. If only Markdown changed in this part, say they were skipped for it.
   - Proved by: the component tests and a diff showing only the story's line changed in the epic page.
 
 - [ ] 7. Owner: try it on the real devices (needs the owner)

@@ -9,7 +9,7 @@ import type {
 } from "@dead-reckoning/postgres";
 
 import { parseWorldTheme } from "@dead-reckoning/application";
-import { actionEntryOf, type ActionEntry } from "@dead-reckoning/domain";
+import { actionEntryOf, splitReason, type ActionEntry } from "@dead-reckoning/domain";
 import { isImageId, publicImagePath, publicStillPath, themeView, type SkinImage, type SkinImageStore, type ThemeView } from "./skin-images.js";
 
 import type { MissionControlView } from "./mission-control.js";
@@ -169,6 +169,26 @@ export type FoundParts = Readonly<{
   }>[];
 }>;
 
+
+/** What a settled outcome rests on, for the owner to check (Classify outcomes from post-action evidence, Requirement 7). */
+export type OutcomeEvidenceView = Readonly<{
+  /** Why the outcome is what it is, in plain words. */
+  reason: string;
+  /** For an inconclusive outcome: what would have settled it. */
+  missing: string | null;
+  /** The Observations it cites: which reading, when it was taken, and what it said. */
+  cited: readonly Readonly<{ reading: string; at: string; summary: string | null }>[];
+}>;
+
+/** The evidence behind an action's settled outcome, or null before it is settled. */
+export function outcomeEvidenceView(action: DeviceActionSummary): OutcomeEvidenceView | null {
+  if (action.reason === null) return null;
+  return {
+    ...splitReason(action.reason),
+    cited: action.cited.map((cited) => ({ reading: cited.capability, at: cited.at, summary: cited.summary })),
+  };
+}
+
 /** Where a device's latest physical action stands, in words the card can show. */
 export type DeviceActionView = Readonly<{
   id: string;
@@ -178,6 +198,8 @@ export type DeviceActionView = Readonly<{
   outcome: "successful" | "failed" | "inconclusive" | null;
   summary: string;
   at: string;
+  /** What the settled outcome rests on; null until it is settled. */
+  evidence: OutcomeEvidenceView | null;
 }>;
 
 export function deviceActionView(action: DeviceActionSummary): DeviceActionView {
@@ -194,7 +216,7 @@ export function deviceActionView(action: DeviceActionSummary): DeviceActionView 
           : ["waiting", `Waiting for the board to pick up ${run}.`];
   return {
     id: action.id, capability: action.capability, requestedBy: action.requestedBy,
-    state, outcome: action.outcome, summary, at: action.finishedAt ?? action.createdAt,
+    state, outcome: action.outcome, summary, at: action.finishedAt ?? action.createdAt, evidence: outcomeEvidenceView(action),
   };
 }
 
@@ -231,6 +253,8 @@ export type ProposalView = Readonly<{
   summary: string;
   /** The picture the device sent back for it, once one is linked. */
   pictureUrl: string | null;
+  /** What the settled outcome rests on; null until it is settled. */
+  evidence: OutcomeEvidenceView | null;
 }>;
 
 export function proposalView(action: DeviceActionSummary, stillPath: (mediaId: string) => string = publicStillPath): ProposalView {
@@ -244,7 +268,8 @@ export function proposalView(action: DeviceActionSummary, stillPath: (mediaId: s
             : action.commandStatus === "claimed" ? ["running", "Running now."]
               : ["approved", "Approved; waiting for the board to pick it up."];
   const picture = action.resultMediaIds[0];
-  return { actionId: action.id, what, state, outcome: action.outcome, summary, pictureUrl: picture === undefined ? null : stillPath(picture) };
+  return { actionId: action.id, what, state, outcome: action.outcome, summary, pictureUrl: picture === undefined ? null : stillPath(picture),
+    evidence: outcomeEvidenceView(action) };
 }
 
 export type PublicEpisode = Readonly<{
