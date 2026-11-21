@@ -11,6 +11,30 @@ type Device = WorldView["smallWorld"]["devices"][number];
 /** Sets one or more capabilities to a Use_State, one after another, through the `use` route. */
 export type SetUse = (capabilities: readonly CardCapability[], use: Use) => Promise<void>;
 
+/**
+ * One section of the device page, folded until the owner opens it: a title, a line saying what is inside, and an arrow.
+ * The page opens on the card alone, with each section one press away.
+ */
+export function Fold({ title, hint, label, open = false, className, children }: Readonly<{
+  title: string;
+  hint: string;
+  /** What a screen reader names the section. */
+  label: string;
+  open?: boolean;
+  className?: string;
+  children: ReactNode;
+}>) {
+  return (
+    <details className={`device-fold${className === undefined ? "" : ` ${className}`}`} aria-label={label} open={open}>
+      <summary>
+        <span>{title}</span>
+        <span className="muted">{hint}</span>
+      </summary>
+      <div className="device-fold-body">{children}</div>
+    </details>
+  );
+}
+
 /** The one choice on a row's menu. */
 const NOT_ON_DEVICE = "This device doesn't have it";
 
@@ -72,8 +96,7 @@ export function WhatItCanDo({ device, setUse, showAges, permission }: Readonly<{
     );
   };
   return (
-    <section aria-label={`What ${device.alias} can do`} className="device-section">
-      <h4>What it can do</h4>
+    <Fold title="What it can do" hint="Turn each action and sense on or off" label={`What ${device.alias} can do`} className="device-section">
       <ul className="device-abilities">
         {rows.map((row) => {
           if (row.kind === "plain") return ability(row.capability);
@@ -99,7 +122,7 @@ export function WhatItCanDo({ device, setUse, showAges, permission }: Readonly<{
           <ul className="device-abilities" aria-label={`More that ${device.alias} senses`}>{more.map(ability)}</ul>
         </details>
       )}
-    </section>
+    </Fold>
   );
 }
 
@@ -122,8 +145,8 @@ export function ActivityAndChecks({ device, lastAction, returnView, movementView
     .slice(0, 8);
   const checks = (device.found?.parts ?? []).flatMap((part) => part.checks);
   return (
-    <section aria-label={`Activity and checks for ${device.alias}`} className="device-section">
-      <h4>Activity and checks</h4>
+    <Fold title="Activity and checks" hint="What it did lately, and its readings and checks" label={`Activity and checks for ${device.alias}`}
+      className="device-section">
       {lastAction ?? <p className="muted">Nothing has been asked of it yet.</p>}
       <p className="muted device-reported">
         {device.lastReportedAt === null ? "Has not reported yet." : `Last reported ${formatWhen(device.lastReportedAt)}.`}
@@ -155,17 +178,16 @@ export function ActivityAndChecks({ device, lastAction, returnView, movementView
         <div className="return-safety bounded-movement"><BoundedStatusBody view={movementView} /></div>
       )}
       {controls}
-    </section>
+    </Fold>
   );
 }
 
 /** Connection: how the device is reached, whether that is online, when it was last visited, and what to run. */
 export function Connection({ children }: Readonly<{ children: ReactNode }>) {
   return (
-    <section aria-label="Connection" className="device-section">
-      <h4>Connection</h4>
+    <Fold title="Connection" hint="How Animates reaches it" label="Connection" className="device-section">
       {children}
-    </section>
+    </Fold>
   );
 }
 
@@ -220,11 +242,8 @@ export function AdvancedFold({ device, owner, setUse, returnState, movementState
 }>) {
   const away = device.capabilities.filter((capability) => useOf(capability) === "not_on_device");
   return (
-    <details className="device-advanced">
-      <summary>
-        <span>Advanced</span>
-        <span className="muted">Safety limits, technical names, and anything this device doesn&apos;t have</span>
-      </summary>
+    <Fold title="Advanced" hint="Safety limits, technical names, and anything this device doesn't have" label="Advanced"
+      className="device-advanced">
       <SafetyLimits alias={device.alias} owner={owner} returnState={returnState} movementState={movementState} />
       <div className="device-section">
         <h4>Technical names</h4>
@@ -253,6 +272,6 @@ export function AdvancedFold({ device, owner, setUse, returnState, movementState
           </ul>
         </div>
       )}
-    </details>
+    </Fold>
   );
 }

@@ -70,7 +70,7 @@ describe("the device page's layout (Requirements 6.1, 6.7)", () => {
     const v = view([lock()]);
     const html = page(v, "lock");
     expect(html.indexOf("Back to Mates and devices")).toBeGreaterThan(-1);
-    const marks = ["Back to Mates and devices", "device-card-summary", "<h4>What it can do</h4>", "<h4>Activity and checks</h4>", "<h4>Connection</h4>", "<summary><span>Advanced</span>"];
+    const marks = ["Back to Mates and devices", "device-card-summary", "<span>What it can do</span>", "<span>Activity and checks</span>", "<span>Connection</span>", "<span>Advanced</span>"];
     const at = marks.map((mark) => html.indexOf(mark));
     expect(at.every((value) => value > -1)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
@@ -81,7 +81,7 @@ describe("the device page's layout (Requirements 6.1, 6.7)", () => {
     const camera = device("camera", "Camera", [cap("see", "sense", "Sees the deck", { verbs: ["sees"] }), cap("pan", "action", "Pan the camera", { verbs: ["moves"] })]);
     const robot = device("robot", "Robot vacuum", [cap("drive", "action", "Drive a little", { verbs: ["moves"] }), cap("bumper", "sense", "Bumper", { verbs: ["measures"] })]);
     const v = view([camera, lock(), robot]);
-    const sections = (id: string) => [...page(v, id).matchAll(/<h4>([^<]+)<\/h4>/gu)].map((match) => match[1]!)
+    const sections = (id: string) => [...page(v, id).matchAll(/<summary><span>([^<]+)<\/span>/gu)].map((match) => match[1]!)
       .filter((title) => ["What it can do", "Activity and checks", "Connection"].includes(title));
     expect(sections("camera")).toEqual(["What it can do", "Activity and checks", "Connection"]);
     expect(sections("lock")).toEqual(sections("camera"));
@@ -169,7 +169,7 @@ describe("Advanced (Requirements 7.5, 8)", () => {
 
   it("is closed by default and says Using safe defaults, with no field until Change limits is pressed", () => {
     const markup = html(returnView());
-    expect(markup).toContain('<details class="device-advanced">');
+    expect(markup).toContain('<details class="device-fold device-advanced" aria-label="Advanced">');
     expect(markup).not.toMatch(/<details[^>]* open/u);
     expect(markup).toContain("Using safe defaults");
     expect(markup).toContain("Change limits");

@@ -297,8 +297,9 @@ describe("Platform", () => {
     };
     const html = renderToStaticMarkup(<WorldSetup view={member} change={async () => true} />);
     expect(html).toContain("Devices and Mates");
-    expect(html).toContain("This is <strong>Deep Focus</strong>");
-    for (const label of ["Try it", ">Edit<", ">Pause<", "Detach Deep Focus", ">Remove<", "Add a device", "Waiting for a device", "Edit Gizmo"]) {
+    expect(html).toContain("<strong>Deep Focus</strong>");
+    expect(html).toContain("The device and Deep Focus");
+    for (const label of ["Try it", "Make a portrait of Deep Focus", ">Pause<", "Detach Deep Focus", ">Remove<", "Add a device", "Waiting for a device", "Edit Gizmo"]) {
       expect(html).toContain(label);
     }
     expect(html).not.toContain("Register a device");
@@ -308,7 +309,7 @@ describe("Platform", () => {
       smallWorld: { ...member.smallWorld, devices: member.smallWorld.devices.map((device) => ({ ...device, paused: true })) },
     }} />);
     expect(paused).toContain(">Resume<");
-    expect(paused).toContain("Deep Focus is asleep while the device is paused.");
+    expect(paused).toMatch(/<strong>Deep Focus<\/strong><span class="muted"> is asleep while the device is paused.<\/span>/u);
   });
 
   it("connects something built through its board, then shows what the board found to confirm", () => {

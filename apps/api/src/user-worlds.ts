@@ -304,24 +304,6 @@ export class UserWorldsService {
     return this.getWorld(accessToken, environmentId);
   }
 
-  /** The owner hides one read capability of a device from its card and from the Mates, or shows it again. */
-  async setCapabilityHidden(
-    accessToken: string | undefined,
-    environmentId: string,
-    providerId: string,
-    capability: string,
-    hidden: unknown,
-  ): Promise<MemberWorldView> {
-    const membership = await this.#owner(accessToken, environmentId);
-    if (!DEVICE_ID.test(providerId) || capability.length > MAX_CAPABILITY_NAME) {
-      throw new UserWorldsError("invalid_input", "That is not a device and capability of this world.");
-    }
-    if (typeof hidden !== "boolean") throw new UserWorldsError("invalid_input", "Say whether to hide it or show it.");
-    await this.runner.run(contextFor(membership, "action_approval"), (repositories) =>
-      repositories.worldSetup.setCapabilityHidden(environmentId, providerId, capability, hidden));
-    return this.getWorld(accessToken, environmentId);
-  }
-
   /** The owner sets one capability In use, Not using or Not on this device; one control for what the switch and the hide link did. */
   async setCapabilityUse(
     accessToken: string | undefined,
@@ -339,32 +321,6 @@ export class UserWorldsService {
     }
     await this.runner.run(contextFor(membership, "action_approval"), (repositories) =>
       repositories.worldSetup.setCapabilityUse(environmentId, providerId, capability, use));
-    return this.getWorld(accessToken, environmentId);
-  }
-
-  /** The owner turns one physical capability On or Off. Off expires its waiting actions; approval is not touched. */
-  async setCapabilitySwitch(
-    accessToken: string | undefined,
-    environmentId: string,
-    providerId: string,
-    capability: string,
-    enabled: unknown,
-  ): Promise<MemberWorldView> {
-    const membership = await this.#owner(accessToken, environmentId);
-    // A malformed id or name is the caller's mistake (400), not a database error (500).
-    if (!DEVICE_ID.test(providerId) || capability.length > MAX_CAPABILITY_NAME) {
-      throw new UserWorldsError("invalid_input", "That is not a device and capability of this world.");
-    }
-    if (typeof enabled !== "boolean") throw new UserWorldsError("invalid_input", "Say whether to switch it on or off.");
-    try {
-      await this.runner.run(contextFor(membership, "action_approval"), (repositories) =>
-        repositories.deviceActions.setSwitch(environmentId, providerId, capability, enabled));
-    } catch (error) {
-      if (error instanceof DeviceActionError) {
-        throw new UserWorldsError(error.code === "not_allowed" ? "forbidden" : error.code === "not_found" ? "not_found" : "invalid_input", sentence(error.message));
-      }
-      throw error;
-    }
     return this.getWorld(accessToken, environmentId);
   }
 

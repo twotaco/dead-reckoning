@@ -17,7 +17,7 @@ import {
 } from "./Gateways.js";
 import { apiRequest, sendSignInLink, type SessionState } from "./session.js";
 import { BoundedPermission, useBoundedMovement } from "./BoundedMovement.js";
-import { ActivityAndChecks, AdvancedFold, Connection, WhatItCanDo, type SetUse } from "./DevicePage.js";
+import { ActivityAndChecks, AdvancedFold, Connection, Fold, WhatItCanDo, type SetUse } from "./DevicePage.js";
 import { DeviceAlerts, useReturnPolicy } from "./ReturnSafety.js";
 import { cardSummary, useOf } from "./device-summary.js";
 import { VERBS } from "./registry-find.js";
@@ -1490,7 +1490,9 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
   owner: boolean;
   goBack: () => void;
 }>) {
-  const [mode, setMode] = useState<"view" | "edit" | "new-mate">("view");
+  const [mode, setMode] = useState<"view" | "new-mate">("view");
+  // Saving or cancelling the edit form starts it again from the device as it now is.
+  const [formKey, setFormKey] = useState(0);
   const [confirming, setConfirming] = useState<"remove" | "detach" | null>(null);
   const [portraitOpen, setPortraitOpen] = useState(false);
   const [command, setCommand] = useState<string | null>(null);
@@ -1554,32 +1556,6 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
     </p>
   );
 
-  if (mode === "edit" && owner) {
-    return (
-      <div className="device-page">
-        {back}
-        <div className="device-row">
-          <DeviceForm
-            id={`edit-${device.id}`}
-            registry={registry}
-            gateways={gateways}
-            initial={{
-              model: device.model.id, parts: device.parts.map((part) => part.id), alias: device.alias, placement: device.placement,
-              ...(device.gateway ? { gatewayId: device.gateway.id } : {}),
-            }}
-            {...(mate ? { mate: { name: mate.name, initial: draftOfMate(mate) } } : {})}
-            submitLabel="Save"
-            onSubmit={async (draft, character) => {
-              if (!await change(`/devices/${device.id}`, "PATCH", draft)) return false;
-              return mate === undefined || character === null || change(`/mates/${mate.id}`, "PATCH", mateBody(character));
-            }}
-            onCancel={close}
-          />
-        </div>
-      </div>
-    );
-  }
-
   // The permission to propose short moves sits beside the capability that moves: the first action tagged `moves`.
   const mover = device.capabilities.find((capability) => capability.kind === "action" && useOf(capability) !== "not_on_device" && (capability.verbs ?? []).includes("moves"));
   const permission = owner && movementState.view?.supported === true
@@ -1588,49 +1564,12 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
   return (
     <div className="device-page">
       {back}
-      <div className="device-page-top">
-        <ul className="setup-list">
-          <DeviceCard worldId={worldId} slug={slug} device={device} mate={mate} registry={registry} change={change} owner={owner} onPage />
-        </ul>
-
-        {owner && (
-          <div className="device-row device-manage">
-            {mode === "new-mate" ? (
-              <MateForm id={`new-mate-${device.id}`} initial={EMPTY_MATE} submitLabel={`Make it ${device.alias}`}
-                onSubmit={(draft) => change("/mates", "POST", { ...mateBody(draft), deviceId: device.id })} onCancel={close} />
-            ) : mate ? (
-              <div className="wt-mate-strip">
-                <Avatar name={mate.name} portraitUrl={mate.portraitUrl} />
-                <p>
-                  This is <strong>{mate.name}</strong>. <span className="muted">{mate.identitySummary}</span>
-                  {device.paused && <span className="muted"> {mate.name} is asleep while the device is paused.</span>}
-                </p>
-                <button type="button" className="link-button" onClick={() => setPortraitOpen(true)}>
-                  {mate.portraitUrl ? "Change portrait" : "Make a portrait"}
-                </button>
-                <PortraitDialog worldId={worldId} mate={mate} change={change} open={portraitOpen} onClose={() => setPortraitOpen(false)} />
-              </div>
-            ) : (
-              <div className="wt-mate-strip shared">
-                <span className="muted">Shared tool. Every Mate in this world can read it.</span>
-                <button type="button" className="small-button" onClick={() => setMode("new-mate")}>Give it a character</button>
-                {waiting.length > 0 && (
-                  <select aria-label={`Move a waiting Mate into ${device.alias}`} value=""
-                    onChange={(event) => {
-                      if (event.target.value) void change(`/mates/${event.target.value}/body`, "PUT", { deviceId: device.id });
-                    }}>
-                    <option value="">Or move in a waiting Mate…</option>
-                    {waiting.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-                  </select>
-                )}
-              </div>
-            )}
+      <ul className="setup-list">
+        <DeviceCard worldId={worldId} slug={slug} device={device} mate={mate} registry={registry} change={change} owner={owner} onPage
+          {...(owner && mate ? { onPortrait: () => setPortraitOpen(true) } : {})}
+          tools={owner ? (
             <div className="device-actions">
-              <button type="button" onClick={() => setMode("edit")}
-                title={mate ? `Change the device and ${mate.name}'s character` : "Change what the device is, its name, and where it is"}>
-                Edit
-              </button>
-              <button type="button" onClick={() => { void change(`/devices/${device.id}/paused`, "PUT", { paused: !device.paused }); }}
+              <button type="button" className="secondary" onClick={() => { void change(`/devices/${device.id}/paused`, "PUT", { paused: !device.paused }); }}
                 title={device.paused
                   ? "Wake it up again"
                   : `Keep it but switch it off in this world: it wakes no one and nothing acts through it${mate ? `, and ${mate.name} sleeps` : ""}`}>
@@ -1657,9 +1596,50 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
                 Remove
               </button>
             </div>
-          </div>
-        )}
-      </div>
+          ) : undefined} />
+      </ul>
+      {owner && mate && <PortraitDialog worldId={worldId} mate={mate} change={change} open={portraitOpen} onClose={() => setPortraitOpen(false)} />}
+
+      {owner && (
+        <Fold title={mate ? `The device and ${mate.name}` : "The device"} label="Edit the device"
+          hint={mate ? `Its name, model and place, and ${mate.name}'s character` : "Its name, model and place, and giving it a character"}>
+          <DeviceForm
+            key={formKey}
+            id={`edit-${device.id}`}
+            registry={registry}
+            gateways={gateways}
+            initial={{
+              model: device.model.id, parts: device.parts.map((part) => part.id), alias: device.alias, placement: device.placement,
+              ...(device.gateway ? { gatewayId: device.gateway.id } : {}),
+            }}
+            {...(mate ? { mate: { name: mate.name, initial: draftOfMate(mate) } } : {})}
+            submitLabel="Save"
+            onSubmit={async (draft, character) => {
+              if (!await change(`/devices/${device.id}`, "PATCH", draft)) return false;
+              return mate === undefined || character === null || change(`/mates/${mate.id}`, "PATCH", mateBody(character));
+            }}
+            onCancel={() => setFormKey((value) => value + 1)}
+          />
+          {!mate && (mode === "new-mate" ? (
+            <MateForm id={`new-mate-${device.id}`} initial={EMPTY_MATE} submitLabel={`Make it ${device.alias}`}
+              onSubmit={(draft) => change("/mates", "POST", { ...mateBody(draft), deviceId: device.id })} onCancel={close} />
+          ) : (
+            <div className="wt-mate-strip shared">
+              <span className="muted">Shared tool. Every Mate in this world can read it.</span>
+              <button type="button" className="small-button" onClick={() => setMode("new-mate")}>Give it a character</button>
+              {waiting.length > 0 && (
+                <select aria-label={`Move a waiting Mate into ${device.alias}`} value=""
+                  onChange={(event) => {
+                    if (event.target.value) void change(`/mates/${event.target.value}/body`, "PUT", { deviceId: device.id });
+                  }}>
+                  <option value="">Or move in a waiting Mate…</option>
+                  {waiting.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </select>
+              )}
+            </div>
+          ))}
+        </Fold>
+      )}
 
       <WhatItCanDo device={device} showAges={tuya} {...(owner ? { setUse } : {})} permission={permission} />
       {device.capabilities.some((capability) => capability.name === REMOTE_UNLOCK) && <RemoteUnlockNote />}
@@ -1758,7 +1738,7 @@ export function needsYou(device: Device, registry: readonly DeviceModel[]): bool
  * One device as the Crew list shows it: whether it is working and what needs the owner, the Mate in it, what it
  * can do in a few words, the last thing that happened, and Try it, Send home and Open. Everything else is on its page.
  */
-export function DeviceCard({ worldId, slug, device, mate, registry, change, open, owner = true, onPage = false }: Readonly<{
+export function DeviceCard({ worldId, slug, device, mate, registry, change, open, owner = true, onPage = false, onPortrait, tools }: Readonly<{
   worldId: string;
   slug: string;
   device: Device;
@@ -1770,6 +1750,10 @@ export function DeviceCard({ worldId, slug, device, mate, registry, change, open
   owner?: boolean;
   /** On the device page the card is the summary only: no Open, and Try it is under Activity and checks. */
   onPage?: boolean;
+  /** On the device page the owner changes the Mate's portrait by pressing it. */
+  onPortrait?: (() => void) | undefined;
+  /** On the device page: Pause, More and Remove. */
+  tools?: ReactNode;
 }>) {
   const summary = cardSummary(device);
   const href = `/worlds/${slug}/devices/${device.id}`;
@@ -1803,7 +1787,16 @@ export function DeviceCard({ worldId, slug, device, mate, registry, change, open
       <p className={`wt-status${tone}`}>{summary.status}</p>
       {mate ? (
         <div className="wt-mate-strip">
-          <Avatar name={mate.name} portraitUrl={mate.portraitUrl} size="small" />
+          {onPortrait === undefined ? <Avatar name={mate.name} portraitUrl={mate.portraitUrl} size="small" /> : (
+            <button type="button" className="portrait-button" onClick={onPortrait}
+              aria-label={mate.portraitUrl ? `Change ${mate.name}'s portrait` : `Make a portrait of ${mate.name}`}
+              title={mate.portraitUrl ? "Change portrait" : "Make a portrait"}>
+              <Avatar name={mate.name} portraitUrl={mate.portraitUrl} size="small" />
+              <span className="portrait-pencil" aria-hidden="true">
+                <svg viewBox="0 0 16 16" width="12" height="12"><path d="M11.5 1.5l3 3L5 14H2v-3z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" /></svg>
+              </span>
+            </button>
+          )}
           <p><strong>{mate.name}</strong>{device.paused && <span className="muted"> is asleep while the device is paused.</span>}</p>
         </div>
       ) : (
@@ -1818,6 +1811,7 @@ export function DeviceCard({ worldId, slug, device, mate, registry, change, open
       <p className="muted device-last">
         {summary.last === null ? "Nothing has happened yet." : <>{summary.last.text} <span>{formatWhen(summary.last.at)}</span></>}
       </p>
+      {tools}
       {!onPage && (owner ? (
         <TryControls device={device} registry={registry} change={change}>
           <a className="button-link device-open" href={href} onClick={(event) => openLink(event, open, device.id)}>Open</a>

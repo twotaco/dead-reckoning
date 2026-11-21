@@ -152,7 +152,7 @@ describe("the card for a device behind a gateway", () => {
     expect(setup([device({ gateway: link({ online: false, lastSeenAt: null }) })])).toContain("Reached through Study Mac · not connected yet");
     const none = setup([device()]);
     expect(none).toContain("Nothing reaches this device.");
-    expect(none).not.toContain("Reached through");
+    expect(none).not.toMatch(/Reached through [^<]/u);
   });
 
   it("quotes the device's name in the login command", () => {
