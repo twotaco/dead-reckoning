@@ -70,7 +70,7 @@ describe("the device page's layout (Requirements 6.1, 6.7)", () => {
     const v = view([lock()]);
     const html = page(v, "lock");
     expect(html.indexOf("Back to Mates and devices")).toBeGreaterThan(-1);
-    const marks = ["Back to Mates and devices", "device-card-summary", "<h4>What it can do</h4>", "<h4>Activity and checks</h4>", "<h4>Connection</h4>", "<summary>Advanced</summary>"];
+    const marks = ["Back to Mates and devices", "device-card-summary", "<h4>What it can do</h4>", "<h4>Activity and checks</h4>", "<h4>Connection</h4>", "<summary><span>Advanced</span>"];
     const at = marks.map((mark) => html.indexOf(mark));
     expect(at.every((value) => value > -1)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);

@@ -1545,8 +1545,9 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
     }
   };
   const back = (
-    <p className="breadcrumb">
-      <a href={`/worlds/${slug}#crew`} onClick={(event) => { if (!event.metaKey && !event.ctrlKey && !event.shiftKey && event.button === 0) { event.preventDefault(); goBack(); } }}>
+    <p className="device-back">
+      <a className="button-link" href={`/worlds/${slug}#crew`}
+        onClick={(event) => { if (!event.metaKey && !event.ctrlKey && !event.shiftKey && event.button === 0) { event.preventDefault(); goBack(); } }}>
         Back to Mates and devices
       </a>
     </p>
@@ -1586,76 +1587,78 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
   return (
     <div className="device-page">
       {back}
-      <ul className="setup-list">
-        <DeviceCard worldId={worldId} slug={slug} device={device} mate={mate} registry={registry} change={change} owner={owner} onPage />
-      </ul>
+      <div className="device-page-top">
+        <ul className="setup-list">
+          <DeviceCard worldId={worldId} slug={slug} device={device} mate={mate} registry={registry} change={change} owner={owner} onPage />
+        </ul>
 
-      {owner && (
-        <div className="device-row device-manage">
-          {mode === "new-mate" ? (
-            <MateForm id={`new-mate-${device.id}`} initial={EMPTY_MATE} submitLabel={`Make it ${device.alias}`}
-              onSubmit={(draft) => change("/mates", "POST", { ...mateBody(draft), deviceId: device.id })} onCancel={close} />
-          ) : mate ? (
-            <div className="wt-mate-strip">
-              <Avatar name={mate.name} portraitUrl={mate.portraitUrl} />
-              <p>
-                This is <strong>{mate.name}</strong>. <span className="muted">{mate.identitySummary}</span>
-                {device.paused && <span className="muted"> {mate.name} is asleep while the device is paused.</span>}
-              </p>
-              <button type="button" className="link-button" onClick={() => setPortraitOpen(true)}>
-                {mate.portraitUrl ? "Change portrait" : "Make a portrait"}
-              </button>
-              <PortraitDialog worldId={worldId} mate={mate} change={change} open={portraitOpen} onClose={() => setPortraitOpen(false)} />
-            </div>
-          ) : (
-            <div className="wt-mate-strip shared">
-              <span className="muted">Shared tool. Every Mate in this world can read it.</span>
-              <button type="button" className="small-button" onClick={() => setMode("new-mate")}>Give it a character</button>
-              {waiting.length > 0 && (
-                <select aria-label={`Move a waiting Mate into ${device.alias}`} value=""
-                  onChange={(event) => {
-                    if (event.target.value) void change(`/mates/${event.target.value}/body`, "PUT", { deviceId: device.id });
-                  }}>
-                  <option value="">Or move in a waiting Mate…</option>
-                  {waiting.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-                </select>
-              )}
-            </div>
-          )}
-          <div className="device-actions">
-            <button type="button" onClick={() => setMode("edit")}
-              title={mate ? `Change the device and ${mate.name}'s character` : "Change what the device is, its name, and where it is"}>
-              Edit
-            </button>
-            <button type="button" onClick={() => { void change(`/devices/${device.id}/paused`, "PUT", { paused: !device.paused }); }}
-              title={device.paused
-                ? "Wake it up again"
-                : `Keep it but switch it off in this world: it wakes no one and nothing acts through it${mate ? `, and ${mate.name} sleeps` : ""}`}>
-              {device.paused ? "Resume" : "Pause"}
-            </button>
-            {(device.board || mate) && (
-              <details className="wt-more">
-                <summary>More</summary>
-                <div className="wt-more-menu">
-                  {device.board && (
-                    <button type="button" title="Pair a new or reinstalled board. The Mate and its memories stay." onClick={() => { void connect(); }}>
-                      Reconnect board
-                    </button>
-                  )}
-                  {mate && (
-                    <button type="button" title={`${mate.name} keeps their memories and waits for a device`} onClick={() => setConfirming("detach")}>
-                      Detach {mate.name}
-                    </button>
-                  )}
-                </div>
-              </details>
+        {owner && (
+          <div className="device-row device-manage">
+            {mode === "new-mate" ? (
+              <MateForm id={`new-mate-${device.id}`} initial={EMPTY_MATE} submitLabel={`Make it ${device.alias}`}
+                onSubmit={(draft) => change("/mates", "POST", { ...mateBody(draft), deviceId: device.id })} onCancel={close} />
+            ) : mate ? (
+              <div className="wt-mate-strip">
+                <Avatar name={mate.name} portraitUrl={mate.portraitUrl} />
+                <p>
+                  This is <strong>{mate.name}</strong>. <span className="muted">{mate.identitySummary}</span>
+                  {device.paused && <span className="muted"> {mate.name} is asleep while the device is paused.</span>}
+                </p>
+                <button type="button" className="link-button" onClick={() => setPortraitOpen(true)}>
+                  {mate.portraitUrl ? "Change portrait" : "Make a portrait"}
+                </button>
+                <PortraitDialog worldId={worldId} mate={mate} change={change} open={portraitOpen} onClose={() => setPortraitOpen(false)} />
+              </div>
+            ) : (
+              <div className="wt-mate-strip shared">
+                <span className="muted">Shared tool. Every Mate in this world can read it.</span>
+                <button type="button" className="small-button" onClick={() => setMode("new-mate")}>Give it a character</button>
+                {waiting.length > 0 && (
+                  <select aria-label={`Move a waiting Mate into ${device.alias}`} value=""
+                    onChange={(event) => {
+                      if (event.target.value) void change(`/mates/${event.target.value}/body`, "PUT", { deviceId: device.id });
+                    }}>
+                    <option value="">Or move in a waiting Mate…</option>
+                    {waiting.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  </select>
+                )}
+              </div>
             )}
-            <button type="button" className="danger" title="Take this device out of the world" onClick={() => setConfirming("remove")}>
-              Remove
-            </button>
+            <div className="device-actions">
+              <button type="button" onClick={() => setMode("edit")}
+                title={mate ? `Change the device and ${mate.name}'s character` : "Change what the device is, its name, and where it is"}>
+                Edit
+              </button>
+              <button type="button" onClick={() => { void change(`/devices/${device.id}/paused`, "PUT", { paused: !device.paused }); }}
+                title={device.paused
+                  ? "Wake it up again"
+                  : `Keep it but switch it off in this world: it wakes no one and nothing acts through it${mate ? `, and ${mate.name} sleeps` : ""}`}>
+                {device.paused ? "Resume" : "Pause"}
+              </button>
+              {(device.board || mate) && (
+                <details className="wt-more">
+                  <summary>More</summary>
+                  <div className="wt-more-menu">
+                    {device.board && (
+                      <button type="button" title="Pair a new or reinstalled board. The Mate and its memories stay." onClick={() => { void connect(); }}>
+                        Reconnect board
+                      </button>
+                    )}
+                    {mate && (
+                      <button type="button" title={`${mate.name} keeps their memories and waits for a device`} onClick={() => setConfirming("detach")}>
+                        Detach {mate.name}
+                      </button>
+                    )}
+                  </div>
+                </details>
+              )}
+              <button type="button" className="danger" title="Take this device out of the world" onClick={() => setConfirming("remove")}>
+                Remove
+              </button>
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       <WhatItCanDo device={device} showAges={tuya} {...(owner ? { setUse } : {})} permission={permission} />
       {device.capabilities.some((capability) => capability.name === REMOTE_UNLOCK) && <RemoteUnlockNote />}
@@ -1689,6 +1692,7 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
       </Connection>
 
       <AdvancedFold device={device} owner={owner} {...(owner ? { setUse } : {})} returnState={returnState} movementState={movementState} />
+      {back}
 
       {owner && <ConfirmDialog open={confirming === "remove"} onClose={() => setConfirming(null)}
         title={`Remove ${device.alias}?`} confirmLabel={`Remove ${device.alias}`}

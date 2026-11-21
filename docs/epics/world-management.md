@@ -12,7 +12,7 @@ The foundation already supports sign-in, self-service World creation, owner setu
 
 - Inviting people into someone else's World, organization administration, billing, or a marketplace. Invitations to create a World are in this epic.
 - Live emergency-alert services or external write actions.
-- Code specific to Cottage Guardian or a separate Mission Control application.
+- Code specific to Home Guardian or a separate Mission Control application.
 - Publishing private cottage test data without an explicit launch decision.
 
 ## Builds on
@@ -23,8 +23,8 @@ The foundation already supports sign-in, self-service World creation, owner setu
 
 - [One page for every World](../../.kiro/specs/one-page-for-every-world/) — done. Merge the current showcase, public, and owner routes into `/worlds/:id` with the Channel, Mates, devices, episodes, approvals, and setup in one place. [17.6]
 - [Remove the old Mission Control page](../../.kiro/specs/remove-the-old-mission-control-page/) — done. Delete `apps/mission-control/src/App.tsx` and `App.test.tsx`, and the `GET /api/mission-control` route in `apps/api/src/app.ts` with its tests in `apps/api/src/app.test.ts`; keep `POST /api/observations`. [17.6]
-- External Sources in the registry and Worlds — unplanned. Prove one clearly labeled historical external event and let owners add HTTP or MCP source types without a generic plugin framework. Nothing is built yet. Cottage Guardian needs it, because its input is an external event. [12.1, 17.8]
-- Cottage Guardian as a second World — unplanned. Configure the practical World with its own source, plain-spoken Mate, and Scenario, fixing only platform gaps that prevent it from working. Built after External Sources, which it needs. The hackathon shows reuse with a new device joining the crew instead: the Tapo bulb in Devices and Bodies. [12.6]
+- External Sources in the registry and Worlds — unplanned. Prove one clearly labeled historical external event and let owners add HTTP or MCP source types without a generic plugin framework. Nothing is built yet. Home Guardian needs it, because its input is an external event. [12.1, 17.8]
+- Home Guardian as a second World — unplanned. Configure the practical World with its own source, plain-spoken Mate, and Scenario, fixing only platform gaps that prevent it from working. Built after External Sources, which it needs. The hackathon shows reuse with a new device joining the crew instead: the Tapo bulb in Devices and Bodies. [12.6]
 - Serve Animates at its domain — done. animates.world reaches the hosted service with DNS in Route 53, a certificate and the service's load balancer, set up on 18 November 2026 as operations work with no spec; `infra/aws/DOMAIN.md` records how. [16.4]
 - Email the owner when the site is down or work keeps failing — done. Set up on 20 November 2026 as operations work with no spec, so the hosted service can run through judging without anyone watching it. Nothing in the app changed. Everything is in us-east-1, named `animates-*` and tagged `Project=animates`, and `infra/aws/alarms.sh` creates or updates it; the alert address is given when the script runs (`ALERT_EMAIL=… bash infra/aws/alarms.sh`) and is never written into the repository. Rerun the script to change a threshold or add an address. [new]
   - **Email topic.** SNS topic `animates-alerts`, with the owner's address subscribed. A new address gets a confirmation email from AWS, and nothing is sent to it until the link is clicked.

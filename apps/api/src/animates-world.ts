@@ -279,10 +279,10 @@ const EXPERIENCES = [
     summary: "A Halloween mystery in a forest cottage, starring Moulder, a retired Roomba, and Deep Focus, the deck camera. Follow along as they work out what is happening outside.",
   },
   {
-    id: "cottage_guardian",
-    name: "Cottage Guardian",
+    id: "home_guardian",
+    name: "Home Guardian",
     route: null,
-    summary: "A plain-spoken Mate who looks after an empty house and lets you know when something changes.",
+    summary: "A good-humoured Mate who minds the house while you're out and tells you what changed, and what the cat got up to.",
   },
 ] as const;
 

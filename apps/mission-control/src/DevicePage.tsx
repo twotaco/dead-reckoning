@@ -221,12 +221,20 @@ export function AdvancedFold({ device, owner, setUse, returnState, movementState
   const away = device.capabilities.filter((capability) => useOf(capability) === "not_on_device");
   return (
     <details className="device-advanced">
-      <summary>Advanced</summary>
+      <summary>
+        <span>Advanced</span>
+        <span className="muted">Safety limits, technical names, and anything this device doesn&apos;t have</span>
+      </summary>
       <SafetyLimits alias={device.alias} owner={owner} returnState={returnState} movementState={movementState} />
       <div className="device-section">
         <h4>Technical names</h4>
         <ul className="device-names">
-          {device.capabilities.map((capability) => <li key={capability.name}><code>{capability.name}</code> <span className="muted">{capability.summary}</span></li>)}
+          {device.capabilities.map((capability) => (
+            <li key={capability.name}>
+              <code>{capability.name}</code>
+              {capability.summary !== capability.name && <span className="muted"> {capability.summary}</span>}
+            </li>
+          ))}
         </ul>
       </div>
       {away.length > 0 && (
