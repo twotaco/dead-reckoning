@@ -623,6 +623,13 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
       request.params.providerId, request.params.capability, request.body?.hidden)),
   );
 
+  // The owner sets one capability In use, Not using or Not on this device.
+  api.put<{ Params: WorldParams & { providerId: string; capability: string }; Body: Record<string, unknown> }>(
+    "/api/worlds/:environmentId/devices/:providerId/capabilities/:capability/use",
+    (request, reply) => send(reply, () => users.setCapabilityUse(bearerToken(request), request.params.environmentId,
+      request.params.providerId, request.params.capability, request.body?.use)),
+  );
+
   // Safe Return Home: the owner reads and requests return settings; the board, not the cloud, applies them.
   api.get<{ Params: WorldParams & { providerId: string } }>(
     "/api/worlds/:environmentId/devices/:providerId/return-policy",

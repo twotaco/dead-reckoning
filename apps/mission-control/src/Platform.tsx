@@ -140,6 +140,10 @@ export type WorldView = Readonly<{
         card?: CardEntry;
         /** The owner hid this sense: it is listed under Hidden senses and no Mate is given it. */
         hidden?: boolean;
+        /** The owner's one choice for it: In use, Not using, or Not on this device. */
+        use?: "in_use" | "not_using" | "not_on_device";
+        /** What it does, in up to three plain verbs, from its registry entry; none for a battery or status reading. */
+        verbs?: readonly string[];
         /** The value of its latest Observation, for a group row. */
         latestValue?: string | null;
       }>[];

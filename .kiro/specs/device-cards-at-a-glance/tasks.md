@@ -17,19 +17,19 @@ Rules that hold for every group:
 ## Tasks
 
 - [x] 1. The database: one Use_State
-  - [ ] 1.1 Read the latest form of `app.set_capability_switch` (`...057`), `app.set_capability_hidden` (`...062`), `app.apply_device_checks` (`...063`), the Channel's filters in `packages/postgres/src/channel-repository.ts` (the `hidden_by_owner` matches near lines 460, 575, 607 and 628) and the match in `episode-repository.ts` near line 105. List in the migration's header comment which migration each function came from.
-  - [ ] 1.2 Add the migration `1762100000067_device_cards_at_a_glance.sql`:
+  - [x] 1.1 Read the latest form of `app.set_capability_switch` (`...057`), `app.set_capability_hidden` (`...062`), `app.apply_device_checks` (`...063`), the Channel's filters in `packages/postgres/src/channel-repository.ts` (the `hidden_by_owner` matches near lines 460, 575, 607 and 628) and the match in `episode-repository.ts` near line 105. List in the migration's header comment which migration each function came from.
+  - [x] 1.2 Add the migration `1762100000067_device_cards_at_a_glance.sql`:
     - `app.set_capability_use(target_environment_id, target_provider_id, capability_name, use)` as the design says: owner only, three allowed values, a plain error for anything else, both columns set, waiting unclaimed actions for that capability expired when the result is not In use, `REVOKE ... FROM PUBLIC`, `GRANT EXECUTE ... TO dead_reckoning_runtime`.
     - `app.apply_device_checks` replaced as a copy of `...063` that skips a capability with `hidden_by_owner`, and nothing else changed.
     - Down: drop `app.set_capability_use`, and restore `app.apply_device_checks` exactly as `...063` has it.
     - _Requirements: 7.1, 7.2, 7.4, 7.6, 7.9, 7.10, 9.3_
-  - [ ] 1.3 Change the Channel's capability read to `NOT c.hidden_by_owner AND (c.kind NOT IN ('read', 'query') OR c.owner_enabled)`, and make the observation filters and `episode-repository.ts` also match a read capability with `owner_enabled` false, so a Not using sense is given to no Mate as an ability, trigger, latest reading or unreported reading. Observations are still stored.
+  - [x] 1.3 Change the Channel's capability read to `NOT c.hidden_by_owner AND (c.kind NOT IN ('read', 'query') OR c.owner_enabled)`, and make the observation filters and `episode-repository.ts` also match a read capability with `owner_enabled` false, so a Not using sense is given to no Mate as an ability, trigger, latest reading or unreported reading. Observations are still stored.
     - _Requirements: 7.3, 7.6_
-  - [ ] 1.4 Update `packages/postgres/MIGRATIONS.md` with one entry, and `packages/postgres/src/migrations.test.ts` only where it asserts a list this migration changes, listing each change.
-  - [ ]* 1.5 Write the property test in `packages/postgres/src/device-cards-at-a-glance.property.test.ts`
+  - [x] 1.4 Update `packages/postgres/MIGRATIONS.md` with one entry, and `packages/postgres/src/migrations.test.ts` only where it asserts a list this migration changes, listing each change.
+  - [x]* 1.5 Write the property test in `packages/postgres/src/device-cards-at-a-glance.property.test.ts`
     - **Property 1: For any capability and any sequence of Use_States, the two columns always read back as exactly one of the three states in the design's table**
     - **Validates: Requirements 7.1, 7.2**
-  - [ ] 1.6 Write database integration tests in `packages/postgres/src/device-cards-at-a-glance.integration.test.ts`, with `POSTGRES_TEST_DATABASE_URL` set:
+  - [x] 1.6 Write database integration tests in `packages/postgres/src/device-cards-at-a-glance.integration.test.ts`, with `POSTGRES_TEST_DATABASE_URL` set:
     - The owner sets each state on a sense and on an action and reads it back.
     - A member who is not the owner, another device, another World and a missing capability are refused, with the plain message.
     - Setting an action Not using or Not on this device expires its waiting, unclaimed actions; setting it In use does not bring them back.
@@ -39,16 +39,16 @@ Rules that hold for every group:
     - Running the Down section in a rolled-back transaction restores `app.apply_device_checks`.
     - The existing row-level security and tenant-isolation tests pass.
     - _Requirements: 7.3, 7.4, 7.6, 7.8, 7.9, 7.10_
-  - [ ] 1.7 Run the checks. Run the migration on a freshly recreated throwaway database as well as on the existing one, and say which was done. Ask the owner to drop a database; never run a drop from a shell.
+  - [x] 1.7 Run the checks. Run the migration on a freshly recreated throwaway database as well as on the existing one, and say which was done. Ask the owner to drop a database; never run a drop from a shell.
   - Proved by: `packages/postgres/src/device-cards-at-a-glance.property.test.ts`, `packages/postgres/src/device-cards-at-a-glance.integration.test.ts`, `packages/postgres/src/migrations.test.ts`, and the unchanged tenant-isolation tests.
 
-- [ ] 2. The API: the route, `use` and `verbs`
-  - [ ] 2.1 Add `WorldSetupRepository.setCapabilityUse` in `packages/postgres/src/world-setup-repository.ts` and the route `PUT /api/worlds/:environmentId/devices/:providerId/capabilities/:name/use` with `{ use }` in `apps/api/src/app.ts` and `apps/api/src/user-worlds.ts`, written like the switch and hidden routes beside it. A value that is not one of the three is refused with a plain message.
+- [x] 2. The API: the route, `use` and `verbs`
+  - [x] 2.1 Add `WorldSetupRepository.setCapabilityUse` in `packages/postgres/src/world-setup-repository.ts` and the route `PUT /api/worlds/:environmentId/devices/:providerId/capabilities/:name/use` with `{ use }` in `apps/api/src/app.ts` and `apps/api/src/user-worlds.ts`, written like the switch and hidden routes beside it. A value that is not one of the three is refused with a plain message.
     - _Requirements: 7.1, 7.10_
-  - [ ] 2.2 In `apps/api/src/animates-world.ts` `projectDevice`, send `use` (`in_use`, `not_using`, `not_on_device`, from `hidden` first, then `enabled`) and `verbs` (from the registry definition, none when absent) on each capability. Keep `enabled` and `hidden`. Add both fields to the web app's `WorldView` capability type in `apps/mission-control/src/Platform.tsx`.
+  - [x] 2.2 In `apps/api/src/animates-world.ts` `projectDevice`, send `use` (`in_use`, `not_using`, `not_on_device`, from `hidden` first, then `enabled`) and `verbs` (from the registry definition, none when absent) on each capability. Keep `enabled` and `hidden`. Add both fields to the web app's `WorldView` capability type in `apps/mission-control/src/Platform.tsx`.
     - _Requirements: 3.2, 3.5, 7.2, 7.11_
-  - [ ] 2.3 Write tests in `apps/api/src/device-cards-at-a-glance.test.ts`: the route sets and reads back each state, refuses a non-owner and a bad value, and does not reveal another World's device; the snapshot carries `use` and `verbs`; a hidden sense from before this story reads `not_on_device`; a sensitive action reads `not_using`.
-  - [ ] 2.4 Run the checks.
+  - [x] 2.3 Write tests in `apps/api/src/device-cards-at-a-glance.test.ts`: the route sets and reads back each state, refuses a non-owner and a bad value, and does not reveal another World's device; the snapshot carries `use` and `verbs`; a hidden sense from before this story reads `not_on_device`; a sensitive action reads `not_using`.
+  - [x] 2.4 Run the checks.
   - Proved by: `apps/api/src/device-cards-at-a-glance.test.ts`, and the unchanged API tests for the switch and hidden routes.
 
 - [ ] 3. The summary, as pure functions
