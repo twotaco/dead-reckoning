@@ -34,8 +34,8 @@ Rules that hold for every group:
   - [x] 1.7 Run the checks. Name in the report the test files that prove 1.5 and 1.6.
   - Proved by: the classifier's test and property test files, and `docs/devices/rtsp-onvif-pan-tilt.md` with the facts read.
 
-- [ ] 2. The database: the protocol, the entry, views, ranges and the trigger
-  - [ ] 2.1 Add the migration `1762100000072_steer_gateway_cameras.sql` (confirm the number first), with a `-- Down Migration` section that restores everything it replaced:
+- [x] 2. The database: the protocol, the entry, views, ranges and the trigger
+  - [x] 2.1 Add the migration `1762100000072_steer_gateway_cameras.sql` (confirm the number first), with a `-- Down Migration` section that restores everything it replaced:
     - The `rtsp-onvif` row's features (`pan-tilt` reworded, `free-pan-tilt`, `position`) and its five new Protocol_Settings, version 1.
     - `catalog.check_gateway_ways()` as a copy of its latest form with the one rule: a way that maps `pan-tilt` or `free-pan-tilt` must map `position`.
     - `catalog.check_action_entries()` as a copy of its latest form with the `view` type (label only, no default, at most one, no `pan`, `tilt` or `preset` setting beside it), the `ownerRange` flag on number settings, and the `matches` form's rule (placeholders name a setting or a field a view fills; `tolerance` from 0 to 1), unless task 1.4 put the `matches` rule in the classifier's own migration.
@@ -46,13 +46,13 @@ Rules that hold for every group:
     - `app.list_gateway_devices(bytea)` as a copy of its latest form with `views` and `ranges` added for a device that maps `pan-tilt`.
     - The C520WS model's three capability definitions, Action_Entries with `expect`, verbs and way, with `onvif.ptz-free` marked `sensitive`, and a `-- backfill` block that gives installed C520WS cameras the two new capabilities as unverified.
     - _Requirements: 1.1, 1.7, 1.8, 2.5, 3.1 to 3.8, 4.1, 4.2, 4.4, 4.5, 4.7, 5.1 to 5.3, 5.5, 5.6, 5.8, 8.3_
-  - [ ] 2.2 Update `packages/postgres/MIGRATIONS.md` with one entry, and `packages/postgres/src/migrations.test.ts` only where it asserts the list or the tables, listing each change in the pull request.
-  - [ ] 2.3 Add the repository functions the API needs in `packages/postgres/src/` (views, ranges, presets, and `views`, `ranges` and `lastOwnMoveAt` on the device detail the card reads), and the `view` variant and `ownerRange` flag on `ActionSettingEntry` in `packages/domain/src/action-entry.ts`.
+  - [x] 2.2 Update `packages/postgres/MIGRATIONS.md` with one entry, and `packages/postgres/src/migrations.test.ts` only where it asserts the list or the tables, listing each change in the pull request.
+  - [x] 2.3 Add the repository functions the API needs in `packages/postgres/src/` (views, ranges, presets, and `views`, `ranges` and `lastOwnMoveAt` on the device detail the card reads), and the `view` variant and `ownerRange` flag on `ActionSettingEntry` in `packages/domain/src/action-entry.ts`.
     - _Requirements: 3.1, 3.2, 5.4, 9.1, 9.2_
-  - [ ]* 2.4 Write the property test
+  - [x]* 2.4 Write the property test
     - **Property 2 (database half): Nothing outside the owner's range or the saved views is ever stored**: over generated views, names, ranges and requested values, an action is stored only when its view is one of the device's and every `ownerRange` value is inside the range, and its stored command carries the view's Position.
     - **Validates: Requirements 4.4, 5.5, 5.6**
-  - [ ] 2.5 Write database integration tests in new files, with `POSTGRES_TEST_DATABASE_URL` set:
+  - [x] 2.5 Write database integration tests in new files, with `POSTGRES_TEST_DATABASE_URL` set:
     - The registry accepts the C520WS entry and refuses: a `pan-tilt` way without `position`; a `view` setting with a default or choices, two of them, or one beside a `pan` setting; `ownerRange` on a choice; a `matches` placeholder that names nothing; a tolerance outside 0 to 1.
     - Views: saved from a still Observation with a Position and refused from one without; 21st view refused; a duplicate name refused regardless of case; renamed and removed; another World's device refused; a member who may not set the switch refused; another World's members cannot read them.
     - Presets: added with the camera's names, made unique; one already listed is updated; one gone is not removed; one with no Position is not added.
@@ -62,7 +62,7 @@ Rules that hold for every group:
     - The migration applies to a fresh database, and its Down section restores the earlier state in a rolled-back transaction.
     - Existing tenant-isolation, transaction-runner, Gateway-scope, Tuya, Tapo and classifier tests pass unchanged.
     - _Requirements: 1.7, 1.8, 3.1 to 3.8, 4.2, 4.4, 4.5, 4.7, 5.2, 5.3, 5.5, 5.6, 5.8, 10.2, 10.4, 10.5_
-  - [ ] 2.6 Run the checks. Run the migration on a freshly recreated throwaway database as well as on the existing one, and say which was done. Name in the report the test files that prove 2.4 and 2.5.
+  - [x] 2.6 Run the checks. Run the migration on a freshly recreated throwaway database as well as on the existing one, and say which was done. Name in the report the test files that prove 2.4 and 2.5.
   - Proved by: `packages/postgres/src/steer-cameras.integration.test.ts`, `packages/postgres/src/steer-cameras.property.test.ts` and `packages/postgres/src/migrations.test.ts`.
 
 - [ ] 3. The API and the Channel

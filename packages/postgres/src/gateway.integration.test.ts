@@ -310,9 +310,11 @@ describeDatabase("PostgreSQL Gateways", () => {
       { name: "cam.still", kind: "read", summary: "A still." },
       { name: "cam.motion", kind: "read", summary: "Motion." },
       { name: "cam.move", kind: "physical_action", summary: "Move." },
+      // Steer gateway cameras (Requirement 1.8): a camera that maps pan-tilt must map position too.
+      { name: "cam.position", kind: "read", summary: "Where it points." },
     ];
     const good = { via: "wifi", reachedBy: ["gateway"], protocol: "rtsp-onvif", summary: "Through a gateway.",
-      features: { still: "cam.still", motion: "cam.motion", "pan-tilt": "cam.move" },
+      features: { still: "cam.still", motion: "cam.motion", "pan-tilt": "cam.move", position: "cam.position" },
       defaults: { eventPort: 2020, streamPath: "stream2", stillMinutes: 15, episodeGapSeconds: 30 } };
 
     /** Tries to add a model with one way to connect; returns the database's refusal, or null. Nothing is kept. */
@@ -355,6 +357,7 @@ describeDatabase("PostgreSQL Gateways", () => {
       ["gives a setting default above its range", { ...good, defaults: { episodeGapSeconds: 601 } }, "outside its range"],
       ["gives a default for a secret field", { ...good, defaults: { password: "hunter2" } }, "secret field password"],
       ["lists an unknown way in", { ...good, reachedBy: ["gateway", "carrier-pigeon"] }, "reachedBy"],
+      ["maps pan-tilt without position (Steer gateway cameras 1.8)", { ...good, features: { still: "cam.still", "pan-tilt": "cam.move" } }, "must also map position"],
     ])("refuses a way that %s", async (_label, way, message) => {
       expect(await refusal(way)).toContain(message);
     });
@@ -376,7 +379,9 @@ describeDatabase("PostgreSQL Gateways", () => {
       const camera = await pool.query("SELECT connections FROM catalog.device_model WHERE slug = 'tplink-tapo-c520ws'");
       expect(camera.rows[0]?.connections).toEqual([{
         via: "wifi", reachedBy: ["gateway"], protocol: "rtsp-onvif", summary: "Over Wi-Fi, through a gateway at home.",
-        features: { still: "rtsp.frame-observation", motion: "onvif.event-observation", "pan-tilt": "onvif.ptz-control" },
+        // Steer gateway cameras (migration 72) maps the free look and the position reading.
+        features: { still: "rtsp.frame-observation", motion: "onvif.event-observation", "pan-tilt": "onvif.ptz-control",
+          "free-pan-tilt": "onvif.ptz-free", position: "onvif.ptz-position" },
         defaults: { eventPort: 2020, streamPath: "stream2" },
       }]);
     });
@@ -408,10 +413,10 @@ describeDatabase("PostgreSQL Gateways", () => {
       "SELECT slug, connections FROM catalog.device_model WHERE slug IS NOT NULL AND slug <> 'tplink-tapo-c520ws' AND slug NOT LIKE 'tuya-%' AND slug NOT LIKE 'tapo-%' AND origin = 'curated' ORDER BY slug");
     expect(Object.fromEntries(models.rows.map((row) => [row.slug, row.connections])))
       .toEqual(Object.fromEntries(Object.entries(otherWaysBeforeGateways).filter(([slug]) => !slug.startsWith("tuya-"))));
-    // The camera's capabilities are as they were.
+    // The camera's capabilities are as they were, with the free look and the position reading Steer gateway cameras adds.
     const camera = await pool.query("SELECT capability_definitions FROM catalog.device_model WHERE slug = 'tplink-tapo-c520ws'");
     expect((camera.rows[0]?.capability_definitions as { name: string }[]).map((capability) => capability.name))
-      .toEqual(["rtsp.frame-observation", "onvif.event-observation", "onvif.ptz-control"]);
+      .toEqual(["rtsp.frame-observation", "onvif.event-observation", "onvif.ptz-control", "onvif.ptz-free", "onvif.ptz-position"]);
   });
 });
 

@@ -4,8 +4,20 @@
  * (`catalog.check_action_entries`) and checks a proposal's settings against it (`app.action_command`).
  */
 export type ActionSettingEntry =
-  | Readonly<{ type: "number"; label?: string; unit?: string; min: number; max: number; step?: number; default: number }>
-  | Readonly<{ type: "choice"; label?: string; choices: readonly string[]; default: string }>;
+  | Readonly<{
+    type: "number"; label?: string; unit?: string; min: number; max: number; step?: number; default: number;
+    /** Steer gateway cameras: on each device the setting accepts only values inside the range its owner set. */
+    ownerRange?: boolean;
+  }>
+  | Readonly<{ type: "choice"; label?: string; choices: readonly string[]; default: string }>
+  /**
+   * Steer gateway cameras: one of the device's own Saved_Views, by name. It has no choices and no default: the
+   * device's views are its choices, and the stored command gains the view's `pan`, `tilt` and `preset`.
+   */
+  | Readonly<{ type: "view"; label?: string }>;
+
+/** The names of a view setting's command fields that the view fills when the action is stored. */
+export const VIEW_FILLS: readonly string[] = ["pan", "tilt", "preset"];
 
 import type { Expectation } from "./outcome-classifier.js";
 
@@ -55,7 +67,10 @@ export function actionLabel(
     return entry.label.replace(/\{([^{}]*)\}/gu, (whole, name: string) => {
       const given = settings[name];
       if (typeof given === "string" || typeof given === "number") return String(given);
-      const fallback = entry.settings?.[name]?.default;
+      const setting = entry.settings?.[name];
+      // A view has no default: unnamed, it reads "a view".
+      if (setting?.type === "view") return "a view";
+      const fallback = setting?.default;
       return fallback === undefined ? whole : String(fallback);
     });
   }

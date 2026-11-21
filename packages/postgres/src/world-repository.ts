@@ -48,6 +48,47 @@ export type ConnectionProtocolRecord = Readonly<{
   settings: Readonly<Record<string, Readonly<{ label?: string; unit?: string; min?: number; max?: number; default?: number }>>>;
 }>;
 
+/** A camera's Saved_View, as the card shows it. */
+export type DeviceViewRecord = Readonly<{
+  id: string;
+  name: string;
+  pan: number;
+  tilt: number;
+  /** Saved from a still, or read from one of the camera's own presets. */
+  source: "still" | "camera_preset";
+  /** The preset's own name on the camera, for a view taken from one. */
+  presetName: string | null;
+  stillMediaId: string | null;
+}>;
+
+/** The range the owner allows for one setting marked ownerRange. */
+export type SettingRangeRecord = Readonly<{ capability: string; setting: string; smallest: number; largest: number }>;
+
+export type DeviceSteering = Readonly<{
+  views: readonly DeviceViewRecord[];
+  ranges: readonly SettingRangeRecord[];
+  /** When the camera was last read to have moved on its own (its maker's patrol, say). */
+  lastOwnMoveAt: string | null;
+}>;
+
+function steeringOf(row: Record<string, unknown>): DeviceSteering {
+  const list = (value: unknown) => Array.isArray(value)
+    ? value.filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null) : [];
+  return {
+    views: list(row.views).map((view) => ({
+      id: String(view.id), name: String(view.name), pan: Number(view.pan), tilt: Number(view.tilt),
+      source: view.source === "camera_preset" ? "camera_preset" as const : "still" as const,
+      presetName: typeof view.presetName === "string" ? view.presetName : null,
+      stillMediaId: typeof view.stillMediaId === "string" ? view.stillMediaId : null,
+    })),
+    ranges: list(row.ranges).map((range) => ({
+      capability: String(range.capability), setting: String(range.setting), smallest: Number(range.smallest), largest: Number(range.largest),
+    })),
+    lastOwnMoveAt: row.last_own_move_at === null || row.last_own_move_at === undefined
+      ? null : new Date(row.last_own_move_at as string).toISOString(),
+  };
+}
+
 export type WorkspaceSnapshot = Readonly<{
   environment: Readonly<{
     id: string;
@@ -108,6 +149,8 @@ export type WorkspaceSnapshot = Readonly<{
       /** Protocols, with versions, as the Gateway last said it speaks them. */
       speaks: readonly Readonly<{ protocol: string; version: number }>[];
     }> | null;
+    /** Steer gateway cameras: where a camera that turns may look. Absent from older snapshots. */
+    steering?: DeviceSteering;
   }>[];
   capabilities: readonly Readonly<{
     providerId: string;
@@ -199,7 +242,17 @@ export class PgWorldRepository implements WorldRepository {
                c.id AS controller_id, c.board, c.host, c.login, c.last_seen_at,
                h.id AS held_id, h.board AS held_board, h.host AS held_host, h.held_at,
                i.inventory, i.reported_at AS inventory_reported_at, i.confirmed_at AS inventory_confirmed_at,
-               g.id AS gateway_id, g.name AS gateway_name, g.last_seen_at AS gateway_last_seen_at, g.speaks AS gateway_speaks
+               g.id AS gateway_id, g.name AS gateway_name, g.last_seen_at AS gateway_last_seen_at, g.speaks AS gateway_speaks,
+               -- Steer gateway cameras: the device's Saved_Views, the ranges its owner set, and its last move of its own.
+               (SELECT jsonb_agg(jsonb_build_object('id', v.id, 'name', v.name, 'pan', v.pan, 'tilt', v.tilt, 'source', v.source,
+                                                    'presetName', v.preset_name, 'stillMediaId', v.still_media_id) ORDER BY v.name)
+                FROM app.device_view AS v WHERE v.provider_id = p.id AND v.removed_at IS NULL) AS views,
+               (SELECT jsonb_agg(jsonb_build_object('capability', r.capability_name, 'setting', r.setting,
+                                                    'smallest', r.smallest, 'largest', r.largest) ORDER BY r.capability_name, r.setting)
+                FROM app.action_setting_range AS r WHERE r.provider_id = p.id) AS ranges,
+               (SELECT max(o.received_at) FROM app.observation AS o
+                WHERE o.organization_id = p.organization_id AND o.environment_id = p.environment_id AND o.provider_id = p.id
+                  AND o.fact->>'movedBy' = 'itself') AS last_own_move_at
         FROM app.provider AS p
         JOIN app.installed_device AS d
           ON d.provider_id = p.id AND d.organization_id = p.organization_id AND d.environment_id = p.environment_id
@@ -340,6 +393,7 @@ export class PgWorldRepository implements WorldRepository {
           lastSeenAt: row.gateway_last_seen_at === null || row.gateway_last_seen_at === undefined ? null : isoTime(row.gateway_last_seen_at),
           speaks: speaksList(row.gateway_speaks),
         },
+        steering: steeringOf(row),
         found: row.inventory === null || row.inventory === undefined ? null : {
           inventory: row.inventory,
           reportedAt: isoTime(row.inventory_reported_at),
