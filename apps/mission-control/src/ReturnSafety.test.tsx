@@ -29,8 +29,8 @@ const render = (v: ReturnPolicyView, owner = true) =>
 describe("the Return safety section", () => {
   it("shows every range, default, value in force, unit, and the report time", () => {
     const html = render(view());
-    for (const text of ["Return safety", "Battery floor", "20 to 80 percent (default 30)", "30 percent",
-      "Idle timeout", "10 to 120 seconds (default 60)", "90 seconds", "Return deadline", "120 to 300 seconds (default 300)",
+    for (const text of ["Return safety", "Battery floor", "20 to 80 percent (default 30)",
+      "Idle timeout", "10 to 120 seconds (default 60)", "Idle timeout: 90 seconds", "Return deadline", "120 to 300 seconds (default 300)",
       `Reported ${formatWhen("2026-11-15T10:00:00.000Z", NOW)}.`, "Return policy: ready", "Checked on this device: passed", "Not moving."]) {
       expect(html, text).toContain(text);
     }
@@ -41,13 +41,13 @@ describe("the Return safety section", () => {
   it("says when the board hasn't reported, and never invents a value", () => {
     const html = render(view({ status: null, settings: settings.map((s) => ({ ...s, activeValue: null })) }));
     expect(html).toContain("Its board hasn&#x27;t reported return safety yet");
-    expect(html).toContain("not reported");
+    expect(html).not.toContain("Waiting for the device");
   });
 
   it("shows a pending owner choice beside the value in force", () => {
     const html = render(view({ pending: true, settings: settings.map((s) => s.name === "idleTimeout" ? { ...s, pendingValue: 120, requestedValue: 120 } : s) }));
-    expect(html).toContain("90 seconds");
-    expect(html).toContain("waiting for the board: 120 seconds");
+    expect(html).toContain('value="120"');
+    expect(html).toContain("Waiting for the device: 90 now");
     expect(html).toContain("Your latest choice is waiting for the board to apply it.");
   });
 
@@ -55,8 +55,8 @@ describe("the Return safety section", () => {
     const html = render(view(), false);
     expect(html).not.toContain("<input");
     expect(html).not.toContain("Save return settings");
-    expect(html).toContain("90 seconds");
-    expect(html).toContain("30 percent (default)");
+    expect(html).toContain("Idle timeout: 90 seconds");
+    expect(html).toContain("<strong>Battery floor</strong>: 30 percent");
   });
 
   it("shows blocked readiness and a needed check", () => {

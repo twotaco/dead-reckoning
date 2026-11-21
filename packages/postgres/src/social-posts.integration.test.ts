@@ -516,7 +516,7 @@ describeDatabase("PostgreSQL: accounts and posts for shared episodes", () => {
 
   describe("the down migration", () => {
     it("restores the kind check and removes everything it added, in a transaction that is rolled back", async () => {
-      const sql = readFileSync(new URL("../migrations/1762100000069_share_episodes.sql", import.meta.url), "utf8");
+      const sql = readFileSync(new URL("../migrations/1762100000070_share_episodes.sql", import.meta.url), "utf8");
       const down = sql.split("-- Down Migration")[1];
       expect(down).toBeDefined();
       await connect();
@@ -542,7 +542,7 @@ describeDatabase("PostgreSQL: accounts and posts for shared episodes", () => {
       const kinds = (sql: string) => [...(sql.split("-- Down Migration")[1] ?? "").matchAll(/CHECK \(kind IN \(([^)]*)\)\)/gu)].map((match) => match[1]!.replace(/\s+/gu, " "));
       const latest059 = [...read("1762100000059_general_actions.sql").split("-- Up Migration")[1]!.split("-- Down Migration")[0]!.matchAll(/CHECK \(kind IN \(([^)]*)\)\)/gu)]
         .map((match) => match[1]!.replace(/\s+/gu, " "));
-      expect(kinds(read("1762100000069_share_episodes.sql"))).toEqual([latest059[latest059.length - 1]]);
+      expect(kinds(read("1762100000070_share_episodes.sql"))).toEqual([latest059[latest059.length - 1]]);
     });
   });
 });

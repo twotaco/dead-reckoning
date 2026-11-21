@@ -109,7 +109,8 @@ export class PgEpisodeRepository implements EpisodeRepository {
       WHERE o.organization_id = $1 AND o.environment_id = $2
         AND o.received_at ${rangeSql.replace("{col}", "o.received_at")}
         AND NOT EXISTS (SELECT 1 FROM app.provider_capability AS h
-          WHERE h.provider_id = o.provider_id AND h.name = o.observation_type AND h.hidden_by_owner AND h.removed_at IS NULL)
+          WHERE h.provider_id = o.provider_id AND h.name = o.observation_type
+            AND (h.hidden_by_owner OR (NOT h.owner_enabled AND h.kind IN ('read', 'query'))) AND h.removed_at IS NULL)
       ORDER BY o.received_at, o.id
     `, range);
     const mediaIds = observations.rows.flatMap((row) => (Array.isArray(row.media_ids) ? row.media_ids.map(String) : []));

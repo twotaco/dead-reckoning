@@ -2,8 +2,8 @@
 
 -- Share Daily Episodes to Instagram, group 1: the database.
 --
--- The number is 069 because 067 (Device cards at a glance, PR 123) and 068 (Tapo plugs and lights,
--- PR 124) are taken by open pull requests, and the spec's 067 was written before either.
+-- The number is 070 because 067 and 068 are merged and 069 (Merge the World's facts, PR 128) is taken by an open
+-- pull request. The spec's 067 was written before any of them.
 --
 -- Reused forms, and where each came from:
 --   * The select policies are copied from `episode_select` (1762100000009).

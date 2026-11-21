@@ -1,0 +1,94 @@
+# Tapo local: what was read, and what the live check must confirm
+
+Facts for the story "Tapo plugs and lights through the gateway" in the Devices and Bodies epic. Written on 21 November 2026 from python-kasa's published documentation and source (read from the installed 0.12.0 package), with no Tapo account or device. A fact read from a source says where. A fact not yet read from a real unit is marked "not yet verified". Task 6.4 replaces each of those with what the owner's devices report. No login, address or device id is recorded here.
+
+## The library
+
+| Item | Value | Read from |
+|---|---|---|
+| Library | python-kasa | [python-kasa on PyPI](https://pypi.org/project/python-kasa/0.12.0/) |
+| Version to pin | `0.12.*` (0.12.0 installed and imported on 21 November 2026) | `pip install --target` run for task 1.2 |
+| Python it needs | 3.11 or later (`Requires-Python: <4.0,>=3.11`) | The package's `METADATA` |
+| Speaks | The Tapo local protocol for plugs and bulbs, with the Tapo account's email and password | [Supported devices](https://python-kasa.readthedocs.io/en/stable/SUPPORTED.html): "All Tapo devices require authentication" |
+| Third-party setting | Some firmware does not authenticate until "Third-Party Compatibility" is on in the Tapo app (the page says this for cameras; the setup steps give it for every Tapo device, and the live check confirms whether a plug or bulb needs it) | Same page |
+| Known hazard | A new encryption type, `TPAP`, has been reported on some newer firmware and is not supported | [Home Assistant community thread](https://community.home-assistant.io/t/tapo-device-problems-after-firmware-update/973880) |
+
+## The two devices
+
+| Device | On python-kasa's supported list | Read from |
+|---|---|---|
+| Tapo L530E colour bulb | Yes. Listed: hardware 2.0 (US) firmware 1.1.0, among others (3.0 EU, 2.0 TW) | Supported devices page, Bulbs |
+| Tapo P105 plug | Yes. Listed: hardware 1.0 (US) firmware 1.2.5 | Supported devices page, Tapo plugs |
+
+The owner's own units' hardware and firmware are recorded in the live check (6.4). Not yet verified for the owner's units.
+
+## State fields
+
+The library reads a Tapo device's own "device info" (`dev.sys_info` after `update()`). The names the registry uses:
+
+| State_Field | Meaning | Read from | On a real unit |
+|---|---|---|---|
+| `device_on` | On or off (true or false) | `smart/smartdevice.py`, `is_on` | not yet verified |
+| `brightness` | 1 to 100 percent | `smart/modules/brightness.py`; the library refuses values outside 0 to 100, and a Tapo bulb takes 1 to 100 | not yet verified |
+| `color_temp` | White temperature in kelvin. 0 means the bulb is in colour mode | `smart/modules/colortemperature.py`, `smart/modules/color.py` | not yet verified |
+| `hue` | 0 to 360 degrees | `smart/modules/color.py`, `set_hsv` refuses anything else | not yet verified |
+| `saturation` | 0 to 100 percent | `smart/modules/color.py`, `set_hsv` refuses anything else | not yet verified |
+
+The P105 is expected to report `device_on` only (it reports no power use). Not yet verified.
+
+## Ranges
+
+- **White temperature:** 2500 to 6500 K. The library reads the bulb's own `color_temp_range` and falls back to `[2500, 6500]` when the bulb reports none (`DEFAULT_TEMP_RANGE` in `smart/modules/colortemperature.py`). The registry uses 2500 to 6500, step 100. Not yet verified on the owner's L530E.
+- **Brightness:** 1 to 100.
+- **Hue and saturation:** 0 to 360 and 0 to 100.
+
+## Does a device that is off accept a brightness or colour change?
+
+Not yet verified. The library sends each as a `set_device_info` call with only the named fields, and says nothing about a light that is off. The registry's set controls therefore also send `device_on: true`, so a brightness request is never a silent change to a light that is off (design decision 3). The live check records what the bulb does.
+
+One wire detail: the library's colour call (`set_hsv`) sends `color_temp: 0` with `hue` and `saturation`, because "if set, color_temp takes precedence over hue and saturation" (`smart/modules/color.py`). The registry's set-colour template therefore names `color_temp: 0` itself (migration 068), so the Gateway sends exactly the template's fields and adds nothing of its own, and it reads back the same fields.
+
+## What the account needs
+
+The library takes the Tapo account's email and password as a `Credentials(username, password)` and the device's address. It finds the device's encryption itself with `Discover.discover_single(host, credentials=...)` and returns a device after one `update()`. Nothing calls a TP-Link cloud service for a read or a command in the Gateway driver. Whether the library itself contacts the cloud while authenticating a device is not yet verified; the live check (6.7) watches the network for it.
+
+## Python 3.11 on the cottage iMac
+
+The cottage iMac runs macOS 11. Its system Python is older than 3.11, so the Gateway there needs a newer Python. Steps (not yet run on the iMac):
+
+1. Install Python 3.11 or later from [python.org](https://www.python.org/downloads/macos/) (the macOS installer). Homebrew builds it from source on macOS 11 and takes much longer.
+2. In a new Terminal window, run `python3.11 --version` and see 3.11 or later.
+3. Point the Gateway's service at it. The service file `~/Library/LaunchAgents/world.animates.gateway.plist` names the Python it starts (`ProgramArguments`, first string). Either run the Gateway's install line again from a terminal where `python3` is the new Python (Reconnect writes the file again), or change that first string to the new `python3.11` path and run `launchctl bootout gui/$(id -u)/world.animates.gateway` then `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/world.animates.gateway.plist`.
+4. Run `python3.11 ~/.animates-gateway/animates_gateway.py tools --offer` to put python-kasa into `~/.animates-gateway/lib`.
+
+Until then the Gateway keeps running for cameras and Tuya devices, and each Tapo device's card says Python 3.11 or later is needed.
+
+## `pip --target` and the Gateway's import (task 1.2)
+
+Run on 21 November 2026 on Python 3.12.x (Linux, aarch64), because the build machine's `python3` is 3.9:
+
+- `python3.12 -m pip install --target <folder> 'python-kasa==0.12.*'` succeeded and put `kasa`, `aiohttp`, `cryptography` and the rest in the folder.
+- With that folder first on `sys.path`, `import kasa` succeeded and `python-kasa` reported version 0.12.0.
+- The Gateway program on Python 3.9 starts with no Tapo code and no library (its current behaviour). The same is proved again by the Gateway tests in task 4.5.
+- `pip --target` installs compiled packages (`cryptography`, `cffi`) for the Python that ran it. A folder installed with one Python is not valid for another. The offer in `tools` therefore runs pip with the same Python that runs the Gateway. If the owner later changes Python, run `tools --offer` again.
+
+## Where each Gateway function came from (task 1.3)
+
+| Function | Latest form in | Changed by `…059` to `…066`? |
+|---|---|---|
+| `catalog.check_gateway_ways()` | `…057_tuya_cloud_gateway.sql` (the first form is in `…031`) | No. `…059` only mentions it in a comment. |
+| `app.list_gateway_devices(bytea)` | `…057_tuya_cloud_gateway.sql` (first form in `…033`) | No. |
+| `catalog.check_action_entries()` | `…059_general_actions.sql`, `…060_action_setting_step.sql` | `…060` changed it. |
+| `catalog.check_verb_entries()` | `…066_capability_verbs.sql` | n/a |
+
+## What the existing Gateway code does (task 1.4)
+
+- `GatewayService.mergeDevice` (`apps/api/src/gateways.ts`) reads each feature's kind from the protocol row (`featureKind`), so `state:*` is a reading from the row alone. It **does** name `command:` and `operation:` in code to decide which action features are Controls, so a `set:` feature needs adding there (task 3.1).
+- `checks` accepts a capability that is `checkable` or a Control. A `set:` capability is neither today, so it is refused until 3.1.
+- `observe` accepts an Observation only for a `checkable` capability, and passes the body through `controllers.observeFor` unchanged, so a `fact.answersAction` already goes through.
+- `app.list_gateway_devices` returns `model.capability_definitions` whole (the jsonb column), so the `tapo` and `action` keys reach the Gateway with no change.
+- The Gateway program has `claim_pass`, `_claim_one`, `make_reporter`, `post_checks`, `sync_drivers`, `cmd_login`, `cmd_tools`, `add_to_secrets` and `tuya_project_to_reuse`; task 4 changes them as the design says.
+
+## Live check results
+
+Task 6 fills this in. Nothing here yet.
