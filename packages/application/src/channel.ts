@@ -168,6 +168,20 @@ export type TurnInnerLife = Omit<InnerLife, "beliefs" | "memories"> & Readonly<{
 export type BeliefDisposition = "suspected" | "supported" | "disputed" | "rejected" | "unresolved";
 export const BELIEF_DISPOSITIONS: readonly BeliefDisposition[] = ["suspected", "supported", "disputed", "rejected", "unresolved"];
 
+/** One World fact as a Mate is given it: a State, since when, and what it was before (Merge the World's facts, Requirement 4). */
+export type GivenFact = Readonly<{
+  text: string;
+  /** From 1 to 5, for this World. */
+  importance: number;
+  since: string;
+  /** How many States came before it. */
+  changes: number;
+  /** When the first of them began; `since` when there is none. */
+  first: string;
+  /** The latest of them, newest first. */
+  before: readonly Readonly<{ text: string; from: string; until: string }>[];
+}>;
+
 export type MateTurnInput = Readonly<{
   /** The World, and the time there now in its own clock. */
   world: Readonly<{ name: string; description: string; now?: string }>;
@@ -175,8 +189,8 @@ export type MateTurnInput = Readonly<{
   scenario: string;
   /** The running summary of the Channel so far, shared by everyone; empty before the first. */
   situation: string;
-  /** What the cast has established about the World from evidence, shared by everyone, one sentence each. */
-  facts: readonly string[];
+  /** What the cast has established about the World from evidence, shared by everyone: each State with its history. */
+  facts: readonly GivenFact[];
   mate: CrewMember & TurnInnerLife & Readonly<{
     traits: readonly string[];
     recurringConcerns: readonly string[];
@@ -249,7 +263,7 @@ export type ThoughtInput = Readonly<{
   world: Readonly<{ name: string; description: string; now?: string }>;
   scenario: string;
   situation: string;
-  facts: readonly string[];
+  facts: readonly GivenFact[];
   /** The Mate as a turn gives it: each memory carries the id a Thought may cite. */
   mate: MateTurnInput["mate"];
   crew: readonly CrewMember[];
@@ -452,7 +466,8 @@ export type EstablishInput = Readonly<{
 
 /** What an exchange established for the whole World, and any held fact it contradicted. */
 export type Established = Readonly<{
-  add: readonly Readonly<{ statement: string; sources: readonly SourceClaim[] }>[];
+  /** `replaces` is the id of the held fact whose State this one changed, or the empty string; `importance` is from 1 to 5. */
+  add: readonly Readonly<{ statement: string; replaces: string; importance: number; sources: readonly SourceClaim[] }>[];
   retire: readonly Readonly<{ id: string; reason: string; sources: readonly SourceClaim[] }>[];
 }>;
 
@@ -774,15 +789,20 @@ export const FACTS_ADDED_MAX = 3;
 export function validateEstablished(raw: unknown, input: EstablishInput, rescued: RescueNote = unheard): Established {
   const value = isRecord(raw) ? raw : {};
   if (!isRecord(raw)) rescued("the established facts were not an object");
+  const held = new Set(input.facts.map((fact) => fact.id));
   const added = (Array.isArray(value.add) ? value.add : []).flatMap((item) => {
     const entry = isRecord(item) ? item : {};
     const statement = typeof entry.statement === "string" ? entry.statement.trim() : "";
     if (statement === "") return [];
     if (statement.length > 300) rescued("fact clamped to 300 characters");
-    return [{ statement: statement.slice(0, 300), sources: claims(entry.sources, rescued) }];
+    const replaces = typeof entry.replaces === "string" ? entry.replaces.trim() : "";
+    if (replaces !== "" && !held.has(replaces)) { rescued("replaced a fact it does not hold"); return []; }
+    const importance = typeof entry.importance === "number" && Number.isInteger(entry.importance) && entry.importance >= 1 && entry.importance <= 5
+      ? entry.importance : 3;
+    if (entry.importance !== undefined && importance !== entry.importance) rescued("an importance outside 1 to 5 kept at 3");
+    return [{ statement: statement.slice(0, 300), replaces, importance, sources: claims(entry.sources, rescued) }];
   });
   if (added.length > FACTS_ADDED_MAX) rescued(`${added.length - FACTS_ADDED_MAX} facts over the limit of ${FACTS_ADDED_MAX} dropped`);
-  const held = new Set(input.facts.map((fact) => fact.id));
   const retire = (Array.isArray(value.retire) ? value.retire : []).flatMap((item) => {
     const entry = isRecord(item) ? item : {};
     const id = typeof entry.id === "string" ? entry.id : "";
@@ -1154,47 +1174,61 @@ Do five things, only where the memories and beliefs really support them.
 5. Contradicted: only when later memories show a held belief was wrong, name the belief, the memories that contradict it, and, in the character's own voice and at most two sentences, what it makes of having been wrong. A belief that merely repeats or rewords another is not contradicted.
 Use only ids you were given. Never invent events, readings, or visitors, and never change what the character is like: personality is not yours to change. Memories and beliefs that say something of their own stay as they are; return empty lists for what does not apply.`;
 
-const ESTABLISH_SCHEMA = {
+const ESTABLISH_ADD_ITEM = {
   type: "object",
   additionalProperties: false,
-  required: ["add", "retire"],
+  required: ["statement", "replaces", "importance", "sources"],
   properties: {
-    add: {
-      type: "array",
-      description: "Facts this exchange established about the World itself, at most three; usually none.",
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["statement", "sources"],
-        properties: {
-          statement: { type: "string", description: "The fact, as one plain sentence of at most 300 characters." },
-          sources: SOURCE_CLAIMS_SCHEMA,
-        },
-      },
-    },
-    retire: {
-      type: "array",
-      description: "Held facts this exchange contradicted; usually none.",
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["id", "reason", "sources"],
-        properties: {
-          id: { type: "string", description: "The id of the held fact." },
-          reason: { type: "string", description: "What contradicts it, at most 300 characters." },
-          sources: SOURCE_CLAIMS_SCHEMA,
-        },
-      },
-    },
+    statement: { type: "string", description: "The state, as one plain sentence of at most 300 characters, with no time or date in it." },
+    replaces: { type: "string", description: "The id of the held fact whose state this one changed, or an empty string." },
+    importance: { type: "integer", enum: [1, 2, 3, 4, 5], description: "How much this state matters to this World, from 1 (little) to 5 (a great deal)." },
+    sources: SOURCE_CLAIMS_SCHEMA,
   },
 };
 
-export const ESTABLISH_SYSTEM = `You keep a World's shared record of established facts: what its cast has settled, from evidence, about its home, its devices, and its routines. Every character in the World is given these facts.
-You are given an exchange from the channel (lines, each with its id and who spoke, and readings, each with its id), and the facts already held (facts). Add a fact only when the exchange settles something about the home, a device, or a routine, and it rests on a reading that a line in the exchange cited (kind sensed) or on a line a member spoke (kind told_by_member). Give those ids as the fact's sources. Write each fact as one plain sentence that says what it rests on, such as a reading's time or a member's word.
-Never add a guess, a theory, a character's opinion, what only a character said, or something concluded by reasoning. Characters may still disagree about what a fact means; the fact is only what was sensed or told. Never add a fact that is already held. Retire a held fact only when this exchange contradicts it, name it by id, say what contradicts it, and cite the reading or member line. Most exchanges add and retire nothing; then return empty lists. Never invent events, readings, or visitors.`;
+const ESTABLISH_RETIRE_ITEM = {
+  type: "object",
+  additionalProperties: false,
+  required: ["id", "reason", "sources"],
+  properties: {
+    id: { type: "string", description: "The id of the held fact." },
+    reason: { type: "string", description: "What shows it, at most 300 characters." },
+    sources: SOURCE_CLAIMS_SCHEMA,
+  },
+};
+
+/** The response format of one wrap-up's facts: it may replace or retire only the facts this request held. */
+export function establishSchema(input: Pick<EstablishInput, "facts">): object {
+  const ids = input.facts.map((fact) => fact.id);
+  return {
+    type: "object",
+    additionalProperties: false,
+    required: ["add", "retire"],
+    properties: {
+      add: {
+        type: "array",
+        description: "States this exchange settled about the World itself, at most three; usually none.",
+        items: { ...ESTABLISH_ADD_ITEM, properties: { ...ESTABLISH_ADD_ITEM.properties, replaces: { ...ESTABLISH_ADD_ITEM.properties.replaces, enum: ["", ...ids] } } },
+      },
+      retire: {
+        type: "array",
+        description: "Held facts this exchange showed were never true or no longer hold; usually none.",
+        ...(ids.length === 0 ? { maxItems: 0 } : {}),
+        items: { ...ESTABLISH_RETIRE_ITEM, properties: { ...ESTABLISH_RETIRE_ITEM.properties, id: { ...ESTABLISH_RETIRE_ITEM.properties.id, ...(ids.length === 0 ? {} : { enum: ids }) } } },
+      },
+    },
+  };
+}
+
+export const ESTABLISH_SYSTEM = `You keep a World's shared record of facts: how its home, its devices and the people it knows stand now, settled from evidence. Every character in the World is given these facts.
+You are given an exchange from the channel (lines, each with its id and who spoke, and readings, each with its id and time), and the facts already held (facts, each with its id).
+A fact is a state: something that stays true until something changes it, such as where a thing is, whether a device is on or off, who is away, or a routine a member said is so. A single event is not a fact: a motion, a visit, one reading at one time. The readings are already kept with their times. Never put a time or a date in a fact's words; its sources carry when it was settled.
+Add a fact only when the exchange settles a state that no held fact says, and it rests on a reading that a line in the exchange cited (kind sensed) or on a line a member spoke (kind told_by_member). Give those ids as its sources. Write it as one plain sentence, and give its importance from 1 to 5 for this World, from its description and scenario: weigh how much the state bears on the home and the people it knows, on what the World is for, and how likely the cast is to need it later. A state that changes often and bears on little is low. A new state of a held fact is judged again.
+When the exchange shows that the state of a held fact has changed, add the new state and give the held fact's id as replaces; otherwise replaces is empty. Retire a held fact only when the exchange shows it was never true, or no longer holds and nothing takes its place: name it by id, say what shows it, and cite the reading or member line.
+Never add a guess, a theory, a character's opinion, what only a character said, or something concluded by reasoning. Characters may still disagree about what a fact means; the fact is only what was sensed or told. Most exchanges add and retire nothing; then return empty lists. Never invent events, readings, or visitors.`;
 
 /** The honesty rules every Mate is given, for its Thought and for its line. The text is `prompts.md` of the story Mates choose when to speak, word for word. */
-const HONESTY = `What you know is exactly this: mate.latestReports, your own device's reports (summary, and in reported what the device itself sent, with its own labels, values, codes and times); what you sensed just now; the channel: situation (shared by everyone), facts (what the cast has established from evidence: take them as settled, though you may disagree about what they mean) and recent (the latest lines); and your inner life (mate.beliefs, goals, feelings, memories). Each memory and belief has from, where it came from: seen (your own device sensed it), told (someone said it) or concluded (you worked it out). Only seen is something you saw. That is every record you have: no archive, recordings or earlier frames, and your past is only your memories. If you have no device, you know only what you were told.
+const HONESTY = `What you know is exactly this: mate.latestReports, your own device's reports (summary, and in reported what the device itself sent, with its own labels, values, codes and times); what you sensed just now; the channel: situation (shared by everyone), facts (how things stand, as the cast established from evidence: each has text; importance, from 1 to 5; since, when it became so; changes, how many states came before it; first, when the first of those began; and before, the latest of them, newest first, each with from and until. Take them as settled, though you may disagree about what they mean) and recent (the latest lines); and your inner life (mate.beliefs, goals, feelings, memories). Each memory and belief has from, where it came from: seen (your own device sensed it), told (someone said it) or concluded (you worked it out). Only seen is something you saw. That is every record you have: no archive, recordings or earlier frames, and your past is only your memories. If you have no device, you know only what you were told.
 A reading is not words to repeat: interpret it with everything else you know. A device's labels and codes are its own guesses; when there is a picture, decide from the picture. You may guess what things are, what they mean and what to do next, and act on it; when you say a guess, say it is one. State what others said as told by them. A line's picture note is that character's interpretation of its picture: not a record of what it holds, and not something you saw.
 Never state a reading, sense, time, event or picture content that nothing you were given contains, and never say that something did not happen unless your own device's senses cover it. Your device reports when it reports: you cannot look or check again during this turn. Times are in the World's own clock (world.now is the time there now).`;
 
@@ -1375,8 +1409,10 @@ export class BedrockChannelModel implements ChannelModel {
 
   async establish(input: EstablishInput): Promise<Established> {
     const { shown, real } = shortEstablish(input);
+    // The model names facts by the short ids it was shown, so the format is built from those.
     const raw = await this.#call(this.#config.directorModelId, ESTABLISH_SYSTEM,
-      [{ text: JSON.stringify({ task: "establish_facts", ...(shown as object) }) }], "world_facts", ESTABLISH_SCHEMA, 1_000);
+      [{ text: JSON.stringify({ task: "establish_facts", ...(shown as object) }) }], "world_facts",
+      establishSchema({ facts: (shown as EstablishInput).facts }), 1_000);
     return validateEstablished(real(raw), input, noteRescue("establish", this.#config.directorModelId));
   }
 
