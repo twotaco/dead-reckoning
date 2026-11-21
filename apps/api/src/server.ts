@@ -33,12 +33,13 @@ import { LocalMissionControlService } from "./mission-control.js";
 import { characterAgentFromEnvironment, PgMissionControlRepository } from "./mission-control-store.js";
 import { SignedTokenVerifier } from "./auth.js";
 import { PgWorldDirectory, UserWorldsService } from "./user-worlds.js";
-import { episodeServicesFromEnvironment } from "./episodes.js";
+import { episodeServicesFromEnvironment, S3EpisodeMedia } from "./episodes.js";
 import { S3SkinImageStore } from "./skin-images.js";
 import { styleReferencesFrom, VertexPortraitPainter } from "./vertex-portraits.js";
 import { isGeminiModel, VertexChannelClient } from "./vertex-channel.js";
 import { PendingWorkWorker } from "./worker.js";
 import { channelWorkHandlers } from "./channel-work.js";
+import { socialServicesFromEnvironment } from "./social-services.js";
 import { ControllerService } from "./controllers.js";
 import { GatewayService } from "./gateways.js";
 import { AgentAccessManagement } from "./agent-access.js";
@@ -70,6 +71,7 @@ const runner = pool ? new PgTenantTransactionRunner(pool) : undefined;
 
 const publicViewer = publicViewerFromEnvironment(process.env);
 const episodeServices = episodeServicesFromEnvironment(process.env);
+const socialServices = socialServicesFromEnvironment(process.env, (message) => console.error(`[social] ${message}`));
 const awsRegion = process.env.AWS_REGION ?? "us-east-1";
 const skinImages = process.env.EVIDENCE_BUCKET
   ? new S3SkinImageStore(new S3Client({ region: awsRegion }), process.env.EVIDENCE_BUCKET)
@@ -145,6 +147,7 @@ const users = pool && runner && supabaseUrl && supabaseIssuer && supabasePublish
               : {}),
           }
         : undefined,
+      { services: socialServices, ...(process.env.ANIMATES_PUBLIC_ORIGIN ? { publicOrigin: process.env.ANIMATES_PUBLIC_ORIGIN } : {}) },
     )
   : undefined;
 
@@ -304,6 +307,10 @@ const worker = queue && runner && process.env.ANIMATES_WORKER !== "off"
   ? new PendingWorkWorker(queue, channelWorkHandlers({
       runner,
       model: channelModel(),
+      social: {
+        services: socialServices,
+        media: episodeServices?.media instanceof S3EpisodeMedia ? episodeServices.media : undefined,
+      },
       ...(evidenceBucket ? {
         stills: {
           read: async (objectKey: string) => {
@@ -320,6 +327,10 @@ const worker = queue && runner && process.env.ANIMATES_WORKER !== "off"
         const upkeep = await Promise.allSettled([
           pool!.query("SELECT app.record_gateway_offline_events($1)", [GATEWAY_ONLINE_MS]),
           pool!.query("SELECT app.soft_delete_expired_turn_input_records($1)", [turnInputRetentionDays()]),
+          // Social posting: renew logins that are due, fail posts whose job is gone, clear old sign-ins. None sends anything.
+          pool!.query("SELECT app.social_refresh_due()"),
+          pool!.query("SELECT app.fail_interrupted_posts()"),
+          pool!.query("SELECT app.clean_social_connect_states()"),
         ]);
         for (const step of upkeep) {
           if (step.status === "rejected") console.error(`[worker] upkeep failed: ${String(step.reason)}`);

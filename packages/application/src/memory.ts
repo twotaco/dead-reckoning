@@ -1,4 +1,5 @@
 import type { Belief, Memory } from "@dead-reckoning/domain";
+import type { GivenFact } from "./channel.js";
 
 /**
  * The grounded shapes of what a Mate remembers, and the pure functions that keep them
@@ -223,6 +224,37 @@ export type CheckedKeep = Readonly<{
 export function checkFactSources(claims: readonly SourceClaim[], exchange: ExchangeRecords): readonly Source[] {
   return checkSources(claims.filter((claim) => claim.kind === "sensed" || claim.kind === "told_by_member"), exchange)
     .sources.filter((source) => source.kind === "sensed" || source.kind === "told_by_member");
+}
+
+/** The most World facts one Mate's Thought or line is given. */
+export const FACTS_GIVEN_MAX = 12;
+
+/** The most earlier States given with one fact. The same number as the repository's `FACT_HISTORY_GIVEN`, which reads that many. */
+export const FACT_HISTORY_GIVEN = 5;
+
+/** An active World fact as the repository reads it, with its latest earlier States, newest first. */
+export type StoredFact = Readonly<{
+  id: string; statement: string; establishedAt: string; importance: number; changes: number; firstAt: string;
+  history: readonly Readonly<{ statement: string; establishedAt: string; retiredAt: string | null }>[];
+}>;
+
+/**
+ * What a Mate is given of the World's facts: the FACTS_GIVEN_MAX that matter most (higher importance first, then the
+ * latest, then by id, so the same state of the World gives the same answer), each with its history, in the World's clock.
+ */
+export function givenFacts(facts: readonly StoredFact[], clock: (iso: string) => string): readonly GivenFact[] {
+  const order = (a: StoredFact, b: StoredFact) =>
+    b.importance - a.importance || Date.parse(b.establishedAt) - Date.parse(a.establishedAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  return [...facts].sort(order).slice(0, FACTS_GIVEN_MAX).map((fact) => {
+    const since = clock(fact.establishedAt);
+    return {
+      text: fact.statement, importance: fact.importance, since, changes: fact.changes,
+      first: fact.changes === 0 ? since : clock(fact.firstAt),
+      before: fact.history.slice(0, FACT_HISTORY_GIVEN).map((earlier) => ({
+        text: earlier.statement, from: clock(earlier.establishedAt), until: clock(earlier.retiredAt ?? fact.establishedAt),
+      })),
+    };
+  });
 }
 
 /** What a Mate learned about one member, after its Sources were checked. */

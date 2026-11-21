@@ -1,10 +1,10 @@
-import { ACTIVE_MEMORIES_MAX, mateSystem, MOMENT_CAP, noteModelUsage, THINK_SYSTEM } from "@dead-reckoning/application";
+import { ACTIVE_MEMORIES_MAX, FACT_HISTORY_GIVEN as MEMORY_FACT_HISTORY_GIVEN, mateSystem, MOMENT_CAP, noteModelUsage, THINK_SYSTEM } from "@dead-reckoning/application";
 import fc from "fast-check";
 import type {
   ChannelModel, Consolidation, ConsolidationInput, DirectorChoice, EstablishInput, Established, DirectorInput, MateThought, MateTurn, MateTurnInput, Reflection, ReflectionInput, SummaryInput, ThoughtInput,
 } from "@dead-reckoning/application";
 import { ROOMBA_960_BOUNDED_MOVEMENT_POLICY, resolveMovementSettings } from "@dead-reckoning/domain";
-import { DeviceActionError } from "@dead-reckoning/postgres";
+import { DeviceActionError, FACT_HISTORY_GIVEN } from "@dead-reckoning/postgres";
 import type {
   ChannelMate,
   ChannelObservation,
@@ -78,7 +78,7 @@ function harness(options: Readonly<{
   /** Extra recent lines, after the two every scene has. */
   recent?: Record<string, unknown>[];
   /** Facts the World already holds. */
-  facts?: { id: string; statement: string; sources: unknown[]; establishedAt: string }[];
+  facts?: { id: string; statement: string; sources: unknown[]; establishedAt: string; importance?: number; history?: unknown[]; changes?: number; firstAt?: string }[];
   /** What saving a Mate's continuity answers, in turn; true once these run out. */
   saves?: boolean[];
   /** Saving a continuity changes the Mate the next read sees, as the database does. */
@@ -100,6 +100,7 @@ function harness(options: Readonly<{
 }> = {}) {
   const addedFacts: Record<string, unknown>[] = [];
   const retiredFacts: unknown[][] = [];
+  const replacedFacts: unknown[][] = [];
   const posted: Record<string, unknown>[] = [];
   const summaries: unknown[] = [];
   const continuities: unknown[][] = [];
@@ -137,6 +138,7 @@ function harness(options: Readonly<{
       summary: async () => options.summary ?? null,
       worldFacts: async () => options.facts ?? [],
       addWorldFact: async (_env: string, fact: Record<string, unknown>) => { addedFacts.push(fact); return []; },
+      replaceWorldFact: async (_env: string, replacedId: string, fact: Record<string, unknown>) => { replacedFacts.push([replacedId, fact]); return true; },
       retireWorldFact: async (...args: unknown[]) => { retiredFacts.push(args); return true; },
       saveSummary: async (_env: string, summary: { thoughtsThroughId?: string | null }) => {
         summaries.push(summary);
@@ -232,7 +234,7 @@ function harness(options: Readonly<{
   const run = (kind: ClaimedWork["kind"], payload: Record<string, unknown>, attempts = 1) => handlers[kind]!({
     id: "job", organizationId: "org", environmentId: ENV, kind, payload, attempts, agentPrincipalId: "agent",
   }, as);
-  return { run, logged, thoughts, posted, queued, proposed, model, stills, summaries, continuities, turnInputs, usage, addedFacts, retiredFacts };
+  return { run, logged, thoughts, posted, queued, proposed, model, stills, summaries, continuities, turnInputs, usage, addedFacts, retiredFacts, replacedFacts };
 }
 
 /** The step whose number an Urge reaches, for stubs that think in numbers. */
@@ -637,15 +639,137 @@ describe("the Channel's work", () => {
     expect(model.reflect).toHaveBeenCalled();
   });
 
-  it("gives every Mate turn the World's facts, right after the summary", async () => {
+  it("gives every Mate turn the World's facts as fields, right after the summary", async () => {
     const { run, model, turnInputs } = harness({
       summary: { summary: "Quiet.", throughSequence: 4 },
-      facts: [{ id: "f1", statement: "The shelf is by the east window.", sources: [], establishedAt: "2026-11-06T00:00:00.000Z" }],
+      facts: [{ id: "f1", statement: "The shelf is by the east window.", sources: [], establishedAt: "2026-11-06T00:00:00.000Z",
+        importance: 4, history: [{ statement: "The shelf is by the door.", establishedAt: "2026-11-01T00:00:00.000Z", retiredAt: "2026-11-06T00:00:00.000Z" }],
+        changes: 1, firstAt: "2026-11-01T00:00:00.000Z" }],
     });
     await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
-    expect(model.speak.mock.calls[0]![0].facts).toEqual(["The shelf is by the east window."]);
+    expect(model.speak.mock.calls[0]![0].facts).toEqual([{
+      text: "The shelf is by the east window.", importance: 4, since: "Fri 6 Nov 09:00", changes: 1, first: "Sun 1 Nov 09:00",
+      before: [{ text: "The shelf is by the door.", from: "Sun 1 Nov 09:00", until: "Fri 6 Nov 09:00" }],
+    }]);
     const inputs = turnInputs[0]!.inputsJson as { kind: string; text: string }[];
     expect(inputs.slice(0, 2)).toEqual([{ kind: "summary", text: "Quiet." }, { kind: "fact", text: "The shelf is by the east window." }]);
+  });
+
+  describe("a State that changes", () => {
+    const held = { id: "old-fact", statement: "The deck light is off.", sources: [] as unknown[], establishedAt: "2026-11-06T00:00:00.000Z" };
+    const exchange = [
+      { id: "m4", sequence: 4, senderKind: "member", senderMateId: null, senderLabel: "Owner", body: "I turned the deck light on.", observationIds: [], createdAt: "2026-11-07T02:20:00.000Z" },
+      { id: "m6", sequence: 6, senderKind: "mate", senderMateId: "deep-focus", senderLabel: "Deep Focus", body: "02:14. Motion.", observationIds: ["obs-motion"], createdAt: "2026-11-07T02:20:00.000Z" },
+      { id: "m7", sequence: 7, senderKind: "mate", senderMateId: "moulder", senderLabel: "Moulder", body: "A visitor.", observationIds: [], createdAt: "2026-11-07T02:20:00.000Z" },
+    ];
+
+    it("replaces the held fact with the new State when its Source checks, and changes nothing when it does not", async () => {
+      const { run, model, addedFacts, replacedFacts, retiredFacts, logged } = harness({ facts: [held], since: exchange });
+      model.establish.mockResolvedValueOnce({
+        add: [{ statement: "The deck light is on.", replaces: "old-fact", importance: 2, sources: [{ kind: "told_by_member", ids: ["m4"] }] }],
+        retire: [],
+      });
+      await run("wrap_up", {});
+      expect(replacedFacts).toEqual([["old-fact", expect.objectContaining({ statement: "The deck light is on.", importance: 2 })]]);
+      expect(addedFacts).toEqual([]);
+      expect(retiredFacts).toEqual([]);
+
+      // A Mate's word is not a Source, so the entry changes nothing.
+      model.establish.mockResolvedValueOnce({
+        add: [{ statement: "The deck light is on.", replaces: "old-fact", importance: 2, sources: [{ kind: "told_by_mate", ids: ["m6"] }] }],
+        retire: [],
+      });
+      await run("wrap_up", {});
+      expect(replacedFacts).toHaveLength(1);
+      expect(addedFacts).toEqual([]);
+      expect(logged).toEqual([]);
+    });
+
+    it("logs it and saves nothing more when the held fact was retired since it was read", async () => {
+      const { run, model, addedFacts, logged } = harness({
+        facts: [held], since: exchange,
+        extra: { channel: { replaceWorldFact: async () => false } },
+      });
+      model.establish.mockResolvedValueOnce({
+        add: [{ statement: "The deck light is on.", replaces: "old-fact", importance: 2, sources: [{ kind: "told_by_member", ids: ["m4"] }] }],
+        retire: [],
+      });
+      await run("wrap_up", {});
+      expect(addedFacts).toEqual([]);
+      expect(logged).toEqual(["the World's fact old-fact was no longer held, so its new state was not saved"]);
+    });
+
+    it("adds an ordinary new State, with its importance, when it replaces none", async () => {
+      const { run, model, addedFacts, replacedFacts } = harness({ since: exchange });
+      model.establish.mockResolvedValueOnce({
+        add: [{ statement: "The owner is at the cottage.", replaces: "", importance: 5, sources: [{ kind: "told_by_member", ids: ["m4"] }] }],
+        retire: [],
+      });
+      await run("wrap_up", {});
+      expect(addedFacts).toEqual([expect.objectContaining({ statement: "The owner is at the cottage.", importance: 5 })]);
+      expect(replacedFacts).toEqual([]);
+    });
+
+    it("keeps one active fact for one State changing back and forth 30 times, with the chain's length and its latest five", async () => {
+      type Stored = { id: string; statement: string; sources: unknown[]; establishedAt: string; importance: number; changes: number; firstAt: string; history: { statement: string; establishedAt: string; retiredAt: string }[] };
+      const active: Stored[] = [];
+      let minute = 0;
+      const at = () => new Date(Date.parse("2026-11-07T00:00:00.000Z") + (minute++) * 60_000).toISOString();
+      const store = {
+        worldFacts: async () => active.map((fact) => ({ ...fact })),
+        addWorldFact: async (_env: string, fact: { statement: string; sources: unknown[]; importance?: number }) => {
+          const when = at();
+          active.push({ id: `fact-${minute}`, statement: fact.statement, sources: fact.sources, establishedAt: when, importance: fact.importance ?? 3, changes: 0, firstAt: when, history: [] });
+          return [];
+        },
+        replaceWorldFact: async (_env: string, replacedId: string, fact: { statement: string; sources: unknown[]; importance?: number }) => {
+          const index = active.findIndex((held) => held.id === replacedId);
+          if (index < 0) return false;
+          const [old] = active.splice(index, 1);
+          const when = at();
+          active.push({ id: `fact-${minute}`, statement: fact.statement, sources: fact.sources, establishedAt: when, importance: fact.importance ?? 3,
+            changes: old!.changes + 1, firstAt: old!.firstAt,
+            history: [{ statement: old!.statement, establishedAt: old!.establishedAt, retiredAt: when }, ...old!.history].slice(0, 5) });
+          return true;
+        },
+      };
+      const { run, model } = harness({ since: exchange, extra: { channel: store } });
+      model.establish.mockImplementation(async (input) => ({
+        add: [{ statement: `The deck light is ${minute % 2 === 0 ? "on" : "off"}.`, replaces: input.facts[0]?.id ?? "", importance: 1, sources: [{ kind: "told_by_member", ids: ["m4"] }] }],
+        retire: [],
+      }));
+      for (let n = 0; n < 30; n += 1) await run("wrap_up", {});
+      expect(active).toHaveLength(1);
+      expect(active[0]).toMatchObject({ changes: 29 });
+      expect(active[0]!.history).toHaveLength(5);
+
+      await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+      const given = model.speak.mock.calls[0]![0].facts;
+      expect(given).toHaveLength(1);
+      expect(given[0]).toMatchObject({ importance: 1, changes: 29 });
+      expect(given[0]!.before).toHaveLength(5);
+    });
+  });
+
+  it("gives no Thought and no turn more than 12 facts, the ones that matter most", async () => {
+    const many = Array.from({ length: 30 }, (_, n) => ({
+      id: `f${n}`, statement: `Fact ${n}.`, sources: [] as unknown[], establishedAt: new Date(Date.parse("2026-11-01T00:00:00.000Z") + n * 3_600_000).toISOString(),
+      importance: 1 + (n % 5), history: [] as unknown[], changes: 0, firstAt: "2026-11-01T00:00:00.000Z",
+    }));
+    const { run, model, turnInputs } = harness({ facts: many });
+    model.think.mockImplementation(async () => ({ urgeStep: "new_and_matters_now", urge: 1, importance: 3, reason: "r", text: "t", cites: [] }));
+    const told = { id: "l2", kind: "told" as const, source: "Owner", summary: "Anyone awake?", at: "2026-11-07T01:01:00.000Z", from: "member" as const };
+    await run("perceive", { perception: told, receiverMateIds: ["moulder", "deep-focus", "scullery"], momentId: "moment-1", mateLines: 0 });
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    for (const call of model.think.mock.calls) expect(call[0].facts).toHaveLength(12);
+    expect(model.speak.mock.calls[0]![0].facts).toHaveLength(12);
+    expect(turnInputs.every((record) => (record.inputsJson as { kind: string }[]).filter((item) => item.kind === "fact").length <= 12)).toBe(true);
+    // Every importance-5 and importance-4 fact is in; a fact that matters less never displaces one that matters more.
+    expect(model.speak.mock.calls[0]![0].facts.every((fact) => fact.importance >= 3)).toBe(true);
+  });
+
+  it("reads as many earlier States for a fact as the Mate is given", async () => {
+    expect(FACT_HISTORY_GIVEN).toBe(MEMORY_FACT_HISTORY_GIVEN);
   });
 
   describe("Consolidation", () => {

@@ -17,6 +17,7 @@
     "@dead-reckoning/application": "^0.1.0",
     "@dead-reckoning/domain": "^0.1.0",
     "@dead-reckoning/environment-gateway": "^0.1.0",
+    "@dead-reckoning/episodes": "^0.1.0",
     "@dead-reckoning/postgres": "^0.1.0",
     "@fastify/static": "10.1.7",
     "fastify": "^5.0.0",
