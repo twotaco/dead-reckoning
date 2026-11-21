@@ -4,9 +4,8 @@ import { Pool } from "pg";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { ProposeModel } from "./MakerPages.js";
-import { ModelCard, NoModelsFound, Platform, type DeviceModel, type WorldView } from "./Platform.js";
-import { DEVICE_TYPES, findModels, NO_FINDER, startingModel, toggleVerb, VERBS } from "./registry-find.js";
+import { ADDED_AT_SETUP, ModelCard, NoModelsFound, Platform, type DeviceModel, type WorldView } from "./Platform.js";
+import { DEVICE_TYPES, findModels, NO_FINDER, toggleVerb, VERBS } from "./registry-find.js";
 import type { SessionState } from "./session.js";
 
 const base: DeviceModel = {
@@ -75,15 +74,24 @@ describe("the registry page, find a device model", () => {
     expect(html).toContain("<details>");
   });
 
-  it("says nothing matches, offers Add a device model, and leaves out the grid", () => {
-    const said = renderToStaticMarkup(<NoModelsFound typed="Wyze <Cam>" onAdd={() => undefined} />);
+  it("says nothing matches, says how devices get added, offers no button, and leaves out the grid", () => {
+    const said = renderToStaticMarkup(<NoModelsFound typed="Wyze <Cam>" />);
     expect(said).toContain("No device models match “Wyze &lt;Cam&gt;”.");
-    expect(said).toContain(">Add a device model</button>");
-    expect(renderToStaticMarkup(<NoModelsFound typed="" onAdd={() => undefined} />)).toContain("No device models match these filters.");
+    expect(said).toContain(ADDED_AT_SETUP);
+    expect(said).not.toContain("<button");
+    expect(renderToStaticMarkup(<NoModelsFound typed="" />)).toContain("No device models match these filters.");
     expect(findModels([base, lock], { ...NO_FINDER, query: "zzz" })).toHaveLength(0);
     expect(page([])).not.toContain('aria-label="Search device models"');
-    expect(page([])).toContain("Add a device model");
-    expect(page([], { kind: "signed_out" } as SessionState)).toContain("Sign in to add it");
+  });
+
+  it("has no form to add a device model, and says models come from a World's setup", () => {
+    for (const html of [page([base, lock, camera]), page([]), page([], { kind: "signed_out" } as SessionState)]) {
+      expect(html).not.toContain("Add a device model");
+      expect(html).not.toContain("Sign in to add it");
+      expect(html).not.toContain('id="propose-title"');
+      expect(html).not.toContain("<form");
+      expect(html).toContain(ADDED_AT_SETUP);
+    }
   });
 
   it("finds by what a device does, how it connects and its type", () => {
@@ -98,21 +106,6 @@ describe("the registry page, find a device model", () => {
     expect(ids({ ...NO_FINDER, proven: true, verb: "unlocks" })).toEqual(["tuya-door-lock"]);
     expect(toggleVerb(NO_FINDER, "sees").verb).toBe("sees");
     expect(toggleVerb(toggleVerb(NO_FINDER, "sees"), "sees").verb).toBeNull();
-  });
-
-  it("starts the model name from what was typed only while the field is empty", () => {
-    expect(startingModel("", "  Wyze Cam  ")).toBe("Wyze Cam");
-    expect(startingModel("My own name", "Wyze Cam")).toBe("My own name");
-  });
-
-  it("asks for a type and verbs when proposing, and each Verb is offered", () => {
-    const html = renderToStaticMarkup(<ProposeModel session={{ kind: "signed_in", email: "m@example.com" } as SessionState}
-      navigate={() => () => undefined} onProposed={() => undefined} />);
-    expect(html).toContain('<select id="proposal-type" required="">');
-    for (const type of DEVICE_TYPES) expect(html).toContain(`<option value="${type.slug}">${type.label}</option>`);
-    for (const verb of VERBS) expect(html).toContain(`<span>${verb.label}</span>`);
-    expect(html).toContain("What it does (leave empty for battery or status)");
-    expect(html).toContain("Exact kind (optional detail)");
   });
 
   it("lays the cards out in rows, so an opened card moves no other", () => {

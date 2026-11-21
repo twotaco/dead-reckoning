@@ -422,8 +422,6 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
   api.post<{ Body: { name?: unknown; description?: unknown; slug?: unknown } }>("/api/worlds", (request, reply) =>
     send(reply, async () => reply.code(201).send(await users.createWorld(bearerToken(request), request.body ?? {}))));
 
-  api.post<{ Body: Record<string, unknown> }>("/api/registry/proposals", (request, reply) =>
-    send(reply, async () => reply.code(201).send(await users.proposeModel(bearerToken(request), request.body ?? {}))));
 
   type EpisodeParams = WorldParams & { episodeId: string };
 

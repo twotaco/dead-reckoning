@@ -117,9 +117,3 @@ export function findModels(models: readonly DeviceModel[], finder: Finder): read
 
 /** Choosing the chosen Verb again clears it. */
 export const toggleVerb = (finder: Finder, verb: string): Finder => ({ ...finder, verb: finder.verb === verb ? null : verb });
-
-/**
- * The model name the propose form starts with after "Add a device model": what was typed, but only into an empty
- * field, so nothing the maker already typed is replaced.
- */
-export const startingModel = (current: string, typed: string): string => (current === "" ? typed.trim().slice(0, 80) : current);

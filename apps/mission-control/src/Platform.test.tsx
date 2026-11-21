@@ -2,13 +2,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  ActionStatus, ConnectedNote, ConnectLine, DeviceForm, DirectorSettings, EMPTY_MATE, enterSends, MateForm, modeLine, ProposeModel, SkinDesigner, SpeakBox, SpendWarning, TryPanel, WorldSettings,
+  ActionStatus, ConnectedNote, ConnectLine, DeviceForm, DirectorSettings, EMPTY_MATE, enterSends, MateForm, modeLine, SkinDesigner, SpeakBox, SpendWarning, TryPanel, WorldSettings,
   spendWarningOf, warningForAddress, sshLine, suggestSlug, WorldSetup, type MemberWorldView,
 } from "./MakerPages.js";
 import { MateCards } from "./Platform.js";
-import { canonicalPath, Channel, Platform, routeFor, type ChannelEntry, type WorldView } from "./Platform.js";
+import { ADDED_AT_SETUP, canonicalPath, Channel, Platform, routeFor, type ChannelEntry, type WorldView } from "./Platform.js";
 import { setKiroween } from "./kiroween.js";
-import type { SessionState } from "./session.js";
 
 const world: WorldView = {
   worldId: "6f1c2a4e-9b7d-4c3a-8e21-5d0f3b9a7c11",
@@ -230,24 +229,16 @@ describe("Platform", () => {
     expect(ways).not.toContain("Something I built");
   });
 
-  it("shows the registry as model cards in the Animates look, and asks a visitor to sign in to add one", () => {
+  it("shows the registry as model cards in the Animates look, with no form to add one", () => {
     const html = renderToStaticMarkup(<Platform initialRoute="/registry" initialWorld={world} />);
     expect(html).toContain('<div class="plain-page world-skin"><main class="platform">');
     expect(html).toContain('<div class="pp-model-grid"><article class="device-card pp-model">');
     expect(html).toContain('<span class="cap-kind">Sense</span>');
     expect(html).toContain('<p class="proof proof-no">Not yet proven on a real device</p>');
     expect(html).not.toContain("section-number");
-    expect(html).toContain("Sign in to add it");
-    expect(html).toContain('<a class="button-link" href="/sign-in"');
-  });
-
-  it("groups the form to propose a device model", () => {
-    const html = renderToStaticMarkup(<ProposeModel session={{ kind: "signed_in", email: "maker@example.com" } as SessionState}
-      navigate={() => () => undefined} onProposed={() => undefined} />);
-    expect(html).toContain('<form class="setup-form wt-groups pp-propose">');
-    const groups = [...html.matchAll(/<h4>([^<]+)<\/h4>/gu)].map((match) => match[1]);
-    expect(groups).toEqual(["What it is", "How it connects", "What it can do"]);
-    expect(html).toContain(">Add to the registry</button>");
+    expect(html).not.toContain("Sign in to add it");
+    expect(html).not.toContain("Add a device model");
+    expect(html).toContain(ADDED_AT_SETUP);
   });
 
   it("dresses the world page in its owner's skin and painted background, refusing anything else", () => {

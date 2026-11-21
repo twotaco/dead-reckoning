@@ -7,7 +7,7 @@ import { useKiroween } from "./kiroween.js";
 import { Avatar } from "./ui/Avatar.js";
 import { BrandMark } from "./ui/BrandMark.js";
 import { findModels, isFiltered, modelType, modelTypes, modelVerbs, NO_FINDER, toggleVerb, typeLabelOf, verbLabelOf, verbsPresent, type Finder } from "./registry-find.js";
-import { MyWorlds, ProposeModel, SignIn, WorldPage } from "./MakerPages.js";
+import { MyWorlds, SignIn, WorldPage } from "./MakerPages.js";
 import { signOut, useSession, type SessionState } from "./session.js";
 import { skinStyle, useBackdrop, useSkinFonts, useStill, type WorldTheme } from "./skin.js";
 
@@ -379,7 +379,7 @@ export function Platform({
           {(state.kind === "loading" || (state.kind === "loaded" && route === "/world")) && <p className="empty-state">Loading the world…</p>}
           {state.kind === "error" && <p className="empty-state" role="alert">{state.message}</p>}
           {state.kind === "loaded" && route === "/registry" && (
-            <Registry world={state.world} session={session} navigate={navigate} onChanged={() => setState({ kind: "loading" })} />
+            <Registry world={state.world} />
           )}
         </PlainPage>
       )}
@@ -730,24 +730,13 @@ export function proofLabel(model: Pick<DeviceModel, "provenCapabilities" | "capa
   return `${model.provenCapabilities} of ${model.capabilities.length} capabilities proven on a real device`;
 }
 
-function Registry({ world, session, navigate, onChanged }: Readonly<{
-  world: WorldView;
-  session: SessionState;
-  navigate: Navigate;
-  onChanged: () => void;
-}>) {
+function Registry({ world }: Readonly<{ world: WorldView }>) {
   const [finder, setFinder] = useState<Finder>(NO_FINDER);
-  const [startName, setStartName] = useState<string>();
   const models = world.registry.filter((model) => model.id !== BUILT_MODEL);
   const found = findModels(models, finder);
   const typed = finder.query.trim();
   const types = modelTypes(models);
   const verbs = verbsPresent(models);
-
-  function addModel() {
-    setStartName(typed);
-    document.getElementById("propose-title")?.scrollIntoView({ block: "start" });
-  }
 
   return (
     <>
@@ -757,6 +746,7 @@ function Registry({ world, session, navigate, onChanged }: Readonly<{
           Shared knowledge of what a kind of device can do and how it connects. Your own devices, addresses, and
           credentials stay in your own Worlds and never appear here.
         </p>
+        <p className="lede-small">{ADDED_AT_SETUP}</p>
       </header>
       {models.length > 0 && (
         <section className="pp-find" aria-label="Find a device model">
@@ -799,24 +789,26 @@ function Registry({ world, session, navigate, onChanged }: Readonly<{
         </section>
       )}
       {models.length > 0 && found.length === 0 && (
-        <NoModelsFound typed={typed} onAdd={addModel} />
+        <NoModelsFound typed={typed} />
       )}
       {found.length > 0 && (
         <div className="pp-model-grid">
           {found.map((model) => <ModelCard key={model.id} model={model} />)}
         </div>
       )}
-      <ProposeModel session={session} navigate={navigate} onProposed={onChanged} protocols={world.protocols ?? []} startName={startName} />
     </>
   );
 }
 
-/** What the registry says when the search and filters match nothing, with the way to add the device. */
-export function NoModelsFound({ typed, onAdd }: Readonly<{ typed: string; onAdd: () => void }>) {
+/** How a model gets into the registry: from a device set up in a World, never typed in here. */
+export const ADDED_AT_SETUP = "New devices are added to a World during its setup, and their models then show up in this list.";
+
+/** What the registry says when the search and filters match nothing. */
+export function NoModelsFound({ typed }: Readonly<{ typed: string }>) {
   return (
     <div className="surface pp-empty">
       <p>{typed === "" ? "No device models match these filters." : `No device models match “${typed}”.`}</p>
-      <button type="button" onClick={onAdd}>Add a device model</button>
+      <p className="muted">{ADDED_AT_SETUP}</p>
     </div>
   );
 }

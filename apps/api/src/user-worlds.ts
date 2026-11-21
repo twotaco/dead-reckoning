@@ -51,20 +51,6 @@ export interface SessionVerifier {
   verify(accessToken: string): Promise<Readonly<{ subject: string }>>;
 }
 
-export type ModelProposal = Readonly<{
-  manufacturer: string;
-  model: string;
-  category: string;
-  /** One of the registry's device types; the database refuses any other. */
-  type: string;
-  connectionType: "direct" | "vendor_cloud" | "local_bridge" | null;
-  connectionDetail: string;
-  capabilities: readonly Readonly<{ name: string; kind: "read" | "physical_action"; summary: string; command?: unknown; sensitive?: unknown; reports?: unknown; action?: unknown; verbs?: unknown }>[];
-  notes: string;
-  /** Ways to connect the model, only ever reached through a gateway; none for most proposals. */
-  connections: readonly Readonly<Record<string, unknown>>[];
-}>;
-
 /** One of a World's Gateways as its owner sees it. Never a token, a hash or a pairing code. */
 export type GatewayView = Readonly<{
   id: string;
@@ -80,7 +66,6 @@ export type GatewayView = Readonly<{
 export interface WorldDirectory {
   listWorlds(subject: string): Promise<readonly MemberWorld[]>;
   createWorld(subject: string, name: string, description: string, slug?: string | null): Promise<Readonly<{ environmentId: string }>>;
-  proposeModel(subject: string, proposal: ModelProposal): Promise<Readonly<{ id: string }>>;
 }
 
 type QueryExecutor = {
@@ -130,17 +115,6 @@ export class PgWorldDirectory implements WorldDirectory {
     const environmentId = result.rows[0]?.environment_id;
     if (environmentId === undefined) throw new Error("World creation returned no world");
     return { environmentId };
-  }
-
-  async proposeModel(subject: string, proposal: ModelProposal): Promise<Readonly<{ id: string }>> {
-    const result = await makerQuery(() => this.database.query<{ id: string }>(
-      "SELECT catalog.propose_device_model($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::jsonb, $10) AS id",
-      [subject, proposal.manufacturer, proposal.model, proposal.category, proposal.connectionType,
-        proposal.connectionDetail, JSON.stringify(proposal.capabilities), proposal.notes, JSON.stringify(proposal.connections), proposal.type],
-    ));
-    const id = result.rows[0]?.id;
-    if (id === undefined) throw new Error("Proposal returned no model");
-    return { id };
   }
 }
 
@@ -260,40 +234,6 @@ export class UserWorldsService {
         .catch(() => undefined);
     }
     return world;
-  }
-
-  async proposeModel(accessToken: string | undefined, input: Readonly<Record<string, unknown>>): Promise<Readonly<{ id: string }>> {
-    const subject = await this.#subject(accessToken);
-    const text = (value: unknown) => (typeof value === "string" ? value : "");
-    const connection = text(input.connectionType);
-    const capabilities = Array.isArray(input.capabilities) ? input.capabilities : [];
-    return this.directory.proposeModel(subject, {
-      manufacturer: text(input.manufacturer),
-      model: text(input.model),
-      category: text(input.category),
-      // No type means Other, as the nine-argument registry function gives; the database refuses any other unknown value.
-      type: typeof input.type === "string" ? input.type : "other",
-      connectionType: connection === "direct" || connection === "vendor_cloud" || connection === "local_bridge" ? connection : null,
-      connectionDetail: text(input.connectionDetail),
-      capabilities: capabilities.map((item) => {
-        const capability = (item ?? {}) as Record<string, unknown>;
-        // A Control's command, its sensitive mark and an event's mark pass through; the registry check refuses a bad one.
-        return {
-          name: text(capability.name).trim(),
-          kind: capability.kind === "physical_action" ? "physical_action" as const : "read" as const,
-          summary: text(capability.summary).trim(),
-          ...(capability.command === undefined ? {} : { command: capability.command }),
-          ...(capability.sensitive === undefined ? {} : { sensitive: capability.sensitive }),
-          ...(capability.reports === undefined ? {} : { reports: capability.reports }),
-          // An action's entry passes through as it does a command; the registry check refuses a bad one.
-          ...(capability.action === undefined ? {} : { action: capability.action }),
-          // What it does passes through the same way; the registry check refuses a bad list.
-          ...(capability.verbs === undefined ? {} : { verbs: capability.verbs }),
-        };
-      }),
-      notes: text(input.notes),
-      connections: gatewayWay(input.gateway),
-    });
   }
 
   async getWorld(accessToken: string | undefined, environmentId: string): Promise<MemberWorldView> {
@@ -905,26 +845,6 @@ async function makerQuery<T>(run: () => Promise<T>): Promise<T> {
     }
     throw error;
   }
-}
-
-/**
- * The one way to connect a proposal may carry: through a gateway, by a protocol,
- * with each protocol feature mapped to one of the model's capabilities. The
- * names are the protocol's own, never ones fixed here; the registry checks them.
- */
-function gatewayWay(value: unknown): readonly Readonly<Record<string, unknown>>[] {
-  if (value === undefined || value === null) return [];
-  const { protocol, features, defaults } = value as { protocol?: unknown; features?: unknown; defaults?: unknown };
-  const entries = (object: unknown) => (object !== null && typeof object === "object" && !Array.isArray(object)
-    ? Object.entries(object as Record<string, unknown>) : []);
-  const mapped = Object.fromEntries(entries(features).filter(([, capability]) => typeof capability === "string" && capability !== ""));
-  if (typeof protocol !== "string" || protocol === "") throw new UserWorldsError("invalid_input", "Choose the protocol the gateway uses.");
-  if (Object.keys(mapped).length === 0) throw new UserWorldsError("invalid_input", "Map at least one of the protocol's features to a capability.");
-  const given = Object.fromEntries(entries(defaults).filter(([, item]) => typeof item === "string" || typeof item === "number"));
-  return [{
-    via: "wifi", reachedBy: ["gateway"], protocol, summary: "Over Wi-Fi, through a gateway at home.",
-    features: mapped, ...(Object.keys(given).length === 0 ? {} : { defaults: given }),
-  }];
 }
 
 function capitalize(message: string): string {

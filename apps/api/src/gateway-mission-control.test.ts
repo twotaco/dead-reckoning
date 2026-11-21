@@ -85,7 +85,7 @@ describe("a device behind a Gateway in the World view", () => {
   });
 });
 
-describe("the owner's list of Gateways and a proposal through one", () => {
+describe("the owner's list of Gateways", () => {
   const verifier: SessionVerifier = { verify: async () => ({ subject: "auth-user-1" }) };
   const member = (environmentId: string, role: MemberWorld["role"]): MemberWorld =>
     ({ userId: USER, organizationId: ORG, environmentId, slug: "cottage", name: "Cottage", description: null, experience: null, role, personal: true });
@@ -102,7 +102,7 @@ describe("the owner's list of Gateways and a proposal through one", () => {
     };
     const directory = {
       listWorlds: async () => [member(OWNED, "administrator"), member(SHARED, "observer")],
-      createWorld: vi.fn(), proposeModel: vi.fn(async () => ({ id: "model-1" })),
+      createWorld: vi.fn(),
     } as unknown as WorldDirectory;
     const api = createApi({ missionControl: new LocalMissionControlService(), users: new UserWorldsService(verifier, directory, runner) });
     return { api, list, directory, contexts };
@@ -120,32 +120,6 @@ describe("the owner's list of Gateways and a proposal through one", () => {
 
     expect((await api.inject({ method: "GET", url: `/api/worlds/${SHARED}/gateways`, headers: auth })).statusCode).toBe(403);
     expect((await api.inject({ method: "GET", url: `/api/worlds/${OWNED}/gateways` })).statusCode).toBe(401);
-    await api.close();
-  });
-
-  it("turns a proposal's gateway choice into a gateway way to connect, and refuses an empty map", async () => {
-    const { api, directory } = harness();
-    const base = { manufacturer: "Acme", model: "Cam", capabilities: [{ name: "cam.still", kind: "read", summary: "A still." }] };
-    const sent = await api.inject({
-      method: "POST", url: "/api/registry/proposals", headers: auth,
-      payload: { ...base, gateway: { protocol: "x-proto", features: { still: "cam.still", motion: "" }, defaults: { eventPort: 2020, bad: [1] } } },
-    });
-    expect(sent.statusCode).toBe(201);
-    expect(directory.proposeModel).toHaveBeenCalledWith("auth-user-1", expect.objectContaining({
-      connections: [{
-        via: "wifi", reachedBy: ["gateway"], protocol: "x-proto", summary: "Over Wi-Fi, through a gateway at home.",
-        features: { still: "cam.still" }, defaults: { eventPort: 2020 },
-      }],
-    }));
-
-    await api.inject({ method: "POST", url: "/api/registry/proposals", headers: auth, payload: base });
-    expect(directory.proposeModel).toHaveBeenLastCalledWith("auth-user-1", expect.objectContaining({ connections: [] }));
-
-    const empty = await api.inject({
-      method: "POST", url: "/api/registry/proposals", headers: auth, payload: { ...base, gateway: { protocol: "x-proto", features: { still: "" } } },
-    });
-    expect(empty.statusCode).toBe(400);
-    expect(directory.proposeModel).toHaveBeenCalledTimes(2);
     await api.close();
   });
 });
