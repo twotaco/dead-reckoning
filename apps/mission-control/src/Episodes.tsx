@@ -1,6 +1,10 @@
 import { useEffect, useState } from "react";
 
 import { apiRequest } from "./session.js";
+import {
+  AccountsSection, hashtagsFrom, PostLines, postsLine,
+  type AccountActions, type Confirm, type PostActions, type PostEdit, type PostView, type SocialPlatformView,
+} from "./SocialAccounts.js";
 
 export type PublicEpisode = Readonly<{
   id: string;
@@ -24,6 +28,8 @@ export type EpisodeView = Readonly<{
   statusReason: string | null;
   hasVideo: boolean;
   updatedAt: string;
+  /** The posts made for this episode; absent when there are none. */
+  posts?: readonly PostView[];
 }>;
 
 type VideoLink = Readonly<{ url: string; expiresInSeconds: number }>;
@@ -78,12 +84,22 @@ export function PublicEpisodes({ episodes, empty }: Readonly<{ episodes: readonl
   );
 }
 
-/** Drafts for a member's world: watch, download, approve, discard, or make again. */
-export function EpisodeReview({ environmentId, canReview }: Readonly<{ environmentId: string; canReview: boolean }>) {
+/** True while something is on its way out, so the list should look again soon, as it does while an episode renders. */
+export function postsInFlight(episodes: readonly EpisodeView[] | undefined): boolean {
+  return episodes?.some((episode) => episode.posts?.some((post) => post.state === "queued" || post.state === "posting")) ?? false;
+}
+
+/** Drafts for a member's world: watch, download, approve, discard, or make again; and where each one was posted. */
+export function EpisodeReview({ environmentId, canReview, isOwner = false }: Readonly<{ environmentId: string; canReview: boolean; isOwner?: boolean }>) {
   const [episodes, setEpisodes] = useState<readonly EpisodeView[]>();
+  const [social, setSocial] = useState<readonly SocialPlatformView[]>([]);
+  const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [editing, setEditing] = useState<PostEdit | null>(null);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const base = `/api/worlds/${environmentId}/episodes`;
+  const socialBase = `/api/worlds/${environmentId}/social`;
+  const fast = postsInFlight(episodes);
 
   useEffect(() => {
     let active = true;
@@ -92,9 +108,18 @@ export function EpisodeReview({ environmentId, canReview }: Readonly<{ environme
       (failure: unknown) => { if (active) setError(failure instanceof Error ? failure.message : "Episodes are unavailable."); },
     );
     void load();
-    const timer = window.setInterval(() => { void load(); }, 30_000);
+    const timer = window.setInterval(() => { void load(); }, fast ? 5_000 : 30_000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [base]);
+  }, [base, fast]);
+
+  useEffect(() => {
+    let active = true;
+    apiRequest<{ platforms: SocialPlatformView[] }>(socialBase).then(
+      (result) => { if (active) setSocial(result.platforms); },
+      () => undefined,
+    );
+    return () => { active = false; };
+  }, [socialBase]);
 
   const act = async (path: string, body?: unknown) => {
     setError(undefined);
@@ -108,12 +133,66 @@ export function EpisodeReview({ environmentId, canReview }: Readonly<{ environme
     }
   };
 
+  /** Runs a social call, then shows what it answered with. */
+  const socialCall = async (run: () => Promise<{ platforms?: SocialPlatformView[]; episodes?: EpisodeView[] }>) => {
+    setError(undefined);
+    setNotice(undefined);
+    try {
+      const result = await run();
+      if (result.platforms) setSocial(result.platforms);
+      if (result.episodes) setEpisodes(result.episodes);
+      else if (result.platforms) setEpisodes(await apiRequest<{ episodes: EpisodeView[] }>(base).then((again) => again.episodes));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "That didn't work.");
+    }
+  };
+
+  const connect = (platform: string) => {
+    setConfirm(null);
+    setError(undefined);
+    apiRequest<{ url: string }>(`${socialBase}/${platform}/connect`).then(
+      (result) => { window.location.assign(result.url); },
+      (failure: unknown) => { setError(failure instanceof Error ? failure.message : "That didn't work."); },
+    );
+  };
+  const accountActions: AccountActions = {
+    connect,
+    setMode: (accountId, mode) => { void socialCall(() => apiRequest(`${socialBase}/${accountId}/mode`, { method: "PUT", body: { mode } })); },
+    ask: setConfirm,
+    cancel: () => { setConfirm(null); },
+    confirmed: () => {
+      const asking = confirm;
+      setConfirm(null);
+      const account = social.find((row) => row.platform === asking?.platform)?.account;
+      if (asking === null || account === null || account === undefined) return;
+      if (asking.kind === "auto") void socialCall(() => apiRequest(`${socialBase}/${account.id}/mode`, { method: "PUT", body: { mode: "auto" } }));
+      else if (asking.kind === "disconnect") void socialCall(() => apiRequest(`${socialBase}/${account.id}`, { method: "DELETE" }));
+      else connect(asking.platform);
+    },
+  };
+  const postActions = (episodeId: string): PostActions => ({
+    edit: (post) => { setEditing({ postId: post.id, caption: post.caption, hashtags: post.hashtags.join(" ") }); },
+    change: setEditing,
+    save: () => {
+      if (editing === null) return;
+      const draft = editing;
+      void socialCall(() => apiRequest(`${base}/${episodeId}/posts/${draft.postId}`, {
+        method: "PUT", body: { caption: draft.caption.trim(), hashtags: hashtagsFrom(draft.hashtags) },
+      }).then((result) => { setEditing(null); return result as { episodes: EpisodeView[] }; }));
+    },
+    stopEditing: () => { setEditing(null); },
+    approve: (post) => { void socialCall(() => apiRequest(`${base}/${episodeId}/posts/${post.id}/approve`, { method: "POST" })); },
+    cancel: (post) => { void socialCall(() => apiRequest(`${base}/${episodeId}/posts/${post.id}/cancel`, { method: "POST" })); },
+    create: (accountId) => { void socialCall(() => apiRequest(`${base}/${episodeId}/posts`, { method: "POST", body: { accountId } })); },
+  });
+
   return (
     <>
+      {social.length > 0 && <AccountsSection rows={social} isOwner={isOwner} confirm={confirm} actions={accountActions} />}
       {canReview && (
         <div className="episode-actions">
           <button type="button" onClick={() => { void act("", {}); }}>Make yesterday's episode</button>
-          <span className="muted">Episodes are made from what this world's devices captured. Nothing is posted for you.</span>
+          <span className="muted">Episodes are made from what this world's devices captured. {postsLine(social)}</span>
         </div>
       )}
       {notice !== undefined && <p className="notice">{notice}</p>}
@@ -145,6 +224,8 @@ export function EpisodeReview({ environmentId, canReview }: Readonly<{ environme
                     onClick={() => { void navigator.clipboard?.writeText(episode.postText ?? ""); }}>Copy</button>
                 </details>
               )}
+              <PostLines episodeStatus={episode.status} posts={episode.posts ?? []} accounts={social} canReview={canReview}
+                editing={editing} actions={postActions(episode.id)} />
               {canReview && (
                 <div className="episode-review-buttons">
                   {episode.hasVideo && episode.status !== "approved" && (

@@ -2,6 +2,7 @@ import { OLD_READING_MINUTES } from "@dead-reckoning/domain/reading-age";
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 
 import { PublicEpisodes, type PublicEpisode } from "./Episodes.js";
+import { SocialCallback } from "./SocialAccounts.js";
 import { Home } from "./Home.js";
 import { useKiroween } from "./kiroween.js";
 import { Avatar } from "./ui/Avatar.js";
@@ -199,12 +200,14 @@ type WorldState =
   | Readonly<{ kind: "loaded"; world: WorldView }>;
 
 export type Route =
-  | "/" | "/world" | "/registry" | "/sign-in" | "/my-worlds" | `/worlds/${string}`;
+  | "/" | "/world" | "/registry" | "/sign-in" | "/my-worlds" | `/worlds/${string}` | `/social/${string}/callback`;
 const ROUTES: readonly Route[] = ["/", "/world", "/registry", "/sign-in", "/my-worlds"];
 /** A World's page: /worlds/<slug>, or /worlds/<id> from an older link. A slug is 2 to 40 characters. */
 const WORLD_PAGE = /^\/worlds\/([a-z0-9-]{2,40})$/iu;
 /** A device's page: /worlds/<slug>/devices/<device id>. */
 const DEVICE_PAGE = /^\/worlds\/([a-z0-9-]{2,40})\/devices\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/iu;
+/** Where a social Platform sends the owner back after consent: /social/<platform>/callback. */
+const SOCIAL_CALLBACK = /^\/social\/([a-z0-9-]{2,20})\/callback$/iu;
 const LEGACY_OWNED_WORLD = /^\/my-worlds\/([0-9a-f-]{36})$/iu;
 const WORLD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 
@@ -229,13 +232,18 @@ export function deviceOf(route: string): Readonly<{ slug: string; deviceId: stri
   return match === null ? null : { slug: match[1]!, deviceId: match[2]!.toLowerCase() };
 }
 
+/** The Platform a social callback address names. */
+export function socialCallbackOf(route: string): string | null {
+  return SOCIAL_CALLBACK.exec(route)?.[1]?.toLowerCase() ?? null;
+}
+
 export function routeFor(pathname: string): Route {
   const trimmed = pathname.replace(/\/+$/, "") || "/";
   // /dead-reckoning was the cottage's own page; the cottage is now a World like any other.
   if (trimmed === "/dead-reckoning") return "/world";
   const legacy = LEGACY_OWNED_WORLD.exec(trimmed);
   if (legacy?.[1] !== undefined) return `/worlds/${legacy[1].toLowerCase()}`;
-  if (WORLD_PAGE.test(trimmed) || DEVICE_PAGE.test(trimmed)) return trimmed.toLowerCase() as Route;
+  if (WORLD_PAGE.test(trimmed) || DEVICE_PAGE.test(trimmed) || SOCIAL_CALLBACK.test(trimmed)) return trimmed.toLowerCase() as Route;
   return (ROUTES as readonly string[]).includes(trimmed) ? (trimmed as Route) : "/";
 }
 
@@ -390,6 +398,10 @@ export function Platform({
         <PlainPage>
           {route === "/sign-in" && <SignIn session={session} navigate={navigate} />}
           {route === "/my-worlds" && <MyWorlds session={session} navigate={navigate} />}
+          {socialCallbackOf(route) !== null && (
+            <SocialCallback platform={socialCallbackOf(route)!} search={typeof window === "undefined" ? "" : window.location.search}
+              signedIn={session.kind === "signed_in"} signedOut={session.kind === "signed_out"} />
+          )}
         </PlainPage>
       ) : route === "/" ? (
         <Home world={state.kind === "loaded" ? state.world : undefined} session={session} navigate={navigate} />

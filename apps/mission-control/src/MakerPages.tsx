@@ -487,7 +487,7 @@ export function WorldPage({ session, navigate, address, initialWorld, deviceId }
       {deviceId === undefined && shown === "episodes" && (
         <section aria-label="Episodes">
           {member !== undefined
-            ? <EpisodeReview environmentId={environmentId} canReview={member.world.role !== "observer"} />
+            ? <EpisodeReview environmentId={environmentId} canReview={member.world.role !== "observer"} isOwner={member.world.role === "administrator"} />
             : <WorldEpisodes world={view} />}
         </section>
       )}

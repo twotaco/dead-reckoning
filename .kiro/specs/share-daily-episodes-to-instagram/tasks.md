@@ -125,18 +125,19 @@ Rules that hold for every group:
   - [x] 5.6 Run the checks.
   - Proved by: `apps/api/src/social-posts.property.test.ts`, `apps/api/src/social-posts.test.ts`, the unchanged episode tests in `packages/episodes/src/daily.test.ts` and `apps/api/src/user-worlds.test.ts`.
 
-- [ ] 6. The screens
-  - [ ] 6.1 Read `apps/mission-control/src/Episodes.tsx` and the host components it uses (props from source, not guessed) before changing it.
-  - [ ] 6.2 Add the Accounts section to the Episodes tab: a row for each Platform, its needs folded, Connect, the Ask or Auto control with the Auto confirmation, Disconnect with its confirmation, the "Needs reconnecting" and "Not available on this server" states, and owner-only buttons.
+- [x] 6. The screens
+  - [x] 6.1 Read `apps/mission-control/src/Episodes.tsx` and the host components it uses (props from source, not guessed) before changing it.
+  - [x] 6.2 Add the Accounts section to the Episodes tab: a row for each Platform, its needs folded, Connect, the Ask or Auto control with the Auto confirmation, Disconnect with its confirmation, the "Needs reconnecting" and "Not available on this server" states, and owner-only buttons.
     - _Requirements: 1.1, 1.7, 1.8, 2.5, 2.6, 3.2, 3.3, 9.1_
-  - [ ] 6.3 Add the callback screen at `/social/:platform/callback` in `apps/mission-control/src/Platform.tsx`'s routing, which sends the code and `state` and returns to Episodes with a plain message on refusal.
+  - [x] 6.3 Add the callback screen at `/social/:platform/callback` in `apps/mission-control/src/Platform.tsx`'s routing, which sends the code and `state` and returns to Episodes with a plain message on refusal.
     - _Requirements: 1.3, 1.4, 1.5_
-  - [ ] 6.4 Add the post lines under each episode with Edit and the character count, Post now ("Approve and post" on a Draft), Don't post, Try again, the link, and the polling; replace the "Nothing is posted for you." text as Requirement 6.6 says.
+  - [x] 6.4 Add the post lines under each episode with Edit and the character count, Post now ("Approve and post" on a Draft), Don't post, Try again, the link, and the polling; replace the "Nothing is posted for you." text as Requirement 6.6 says.
     - _Requirements: 4.5, 5.4, 6.6, 8.1 to 8.7, 10.3_
-  - [ ] 6.5 Search the existing tests for "Nothing is posted for you." and update only a test that asserts it, listing it in the pull request with Requirement 6.6.
-  - [ ] 6.6 Write tests in `apps/mission-control/src/social-accounts.test.tsx`: the Accounts rows in each state; the Auto confirmation; each post line in each state, including a link, a failure and Try again; no buttons for a member; nothing for a public visitor; no "public" or "live" claim on a `posted` line.
+  - [x] 6.5 Search the existing tests for "Nothing is posted for you." and update only a test that asserts it, listing it in the pull request with Requirement 6.6.
+  - [x] 6.6 Write tests in `apps/mission-control/src/social-accounts.test.tsx`: the Accounts rows in each state; the Auto confirmation; each post line in each state, including a link, a failure and Try again; no buttons for a member; nothing for a public visitor; no "public" or "live" claim on a `posted` line.
     - _Requirements: 1.7, 3.3, 8.1 to 8.7, 10.3_
-  - [ ] 6.7 Run the checks. Run `npm run build` and open the Episodes tab against a local server with no Platform configured, and check it shows the Instagram row as "Not available on this server" and the list is unchanged.
+  - [x] 6.7 Run the checks. Run `npm run build` and open the Episodes tab against a local server with no Platform configured, and check it shows the Instagram row as "Not available on this server" and the list is unchanged.
+    - _The checks ran. Opening the Episodes tab in a browser against a local server was not done: it needs a signed-in session (Supabase) that this machine does not have. The "no Platform configured" rows ("Not available on this server", no Connect, list unchanged) are covered by `social-accounts.test.tsx` and by the API test for a server with no key._
   - Proved by: `apps/mission-control/src/social-accounts.test.tsx`, and the unchanged Episodes and Platform tests.
 
 - [ ] 7. Owner: set it up and try it on real accounts (needs the owner)
