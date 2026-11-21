@@ -114,7 +114,22 @@ export {
   type EpisodeRepository,
   type EpisodeStatus,
   type FinishedEpisode,
+  type PostDraft,
+  type PostDrafts,
 } from "./episode-repository.js";
+
+export {
+  PgSocialRepository,
+  type EpisodePostRecord,
+  type FinishPostInput,
+  type PostMode,
+  type PostState,
+  type SaveAccountInput,
+  type SocialAccountRecord,
+  type SocialAccountStatus,
+  type SocialPlatformName,
+  type UpdateCredentialInput,
+} from "./social-repository.js";
 
 export {
   PgPendingWorkQueue,
@@ -134,6 +149,9 @@ export {
   type ChannelMate,
   type WorldSummary,
   type WorldFact,
+  type WorldFactBefore,
+  type NewWorldFact,
+  FACT_HISTORY_GIVEN,
   WORLD_FACTS_MAX,
   type ChannelMessageRecord,
   type ChannelObservation,

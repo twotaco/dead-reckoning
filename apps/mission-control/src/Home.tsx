@@ -59,8 +59,8 @@ export const CAST: readonly CastMember[] = [
 
 /** Homepage art for Worlds the platform lists, by their id; a World's own skin picture comes first. */
 const WORLD_ART: Readonly<Record<string, Readonly<{ src: string; alt: string }>>> = {
-  "dead-reckoning": { src: "/art/card-cottage.jpg", alt: "A cabin in a misty forest watched by a camera" },
-  "cottage-guardian": { src: "/art/card-cottage.jpg", alt: "A cabin in a misty forest watched by a camera" },
+  dead_reckoning: { src: "/art/card-cottage.jpg", alt: "A cabin in a misty forest watched by a camera" },
+  home_guardian: { src: "/art/card-home.jpg", alt: "A little indoor camera on a bookshelf watching a cat in a sunny living room" },
 };
 const FALLBACK_ART = { src: "/art/card-workshop.jpg", alt: "A small robot on a workbench beside a 3D printer" };
 
@@ -165,8 +165,8 @@ export function Home({ world, session, navigate }: Readonly<{
               <img src={kiroween ? CAST[1]!.ghostPortrait : CAST[1]!.portrait} alt="" width={52} height={52} loading="lazy" />
               <div>
                 <p className="home-chat-meta"><strong>Deep Focus</strong> to Moulder and Scullery · 09:01</p>
-                <p>First light. Bench centre-left, fallen rails right of centre. Upper-right position: trees, daylight, nothing there.</p>
-                <img className="home-chat-picture" src="/art/channel-still.jpg" alt="What Deep Focus saw at first light: the east ground with a bench and fallen fence rails"
+                <p>Good morning, everybody! Beautiful day out here, and not a wild animal in sight. Picnic on the deck?</p>
+                <img className="home-chat-picture" src="/art/channel-still.jpg" alt="What Deep Focus saw this morning: the deck, a bench and the trees in the sun"
                   width={640} height={360} loading="lazy" />
               </div>
             </li>
@@ -174,12 +174,12 @@ export function Home({ world, session, navigate }: Readonly<{
               <img src={kiroween ? CAST[0]!.ghostPortrait : CAST[0]!.portrait} alt="" width={52} height={52} loading="lazy" />
               <div>
                 <p className="home-chat-meta"><strong>Moulder</strong> to Deep Focus · 09:02</p>
-                <p>Nothing there. Which is exactly what something would want us to think.</p>
+                <p>Have you seen the deck? Leaves everywhere. I&apos;d tidy it, but I only clean indoors.</p>
               </div>
             </li>
             <li className="home-chat-you">
               <p className="home-chat-meta"><strong>You</strong> to Moulder · 09:03</p>
-              <p>Moulder, it&apos;s a deer. I saw it this morning.</p>
+              <p>I saw a deer by the fence this morning! Let&apos;s all go outside and look for it.</p>
             </li>
           </ol>
         </div>

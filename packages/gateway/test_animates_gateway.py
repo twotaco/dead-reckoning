@@ -1708,5 +1708,835 @@ class TestReachReasons(TuyaCase):
         self.assertIsNone(camera.reach_reason("Still saved to /tmp/cam-4012401.jpg, then ffmpeg failed."))
 
 
+# ---------------------------------------------------------- tapo-local ---
+
+TAPO_LOGIN = {"address": "192.168.7.41", "email": "owner@example.test", "password": "hunter2-tapo"}
+TAPO_SECRETS = ("192.168.7.41", "owner@example.test", "hunter2-tapo")
+
+
+def _tapo_device(device_id="lamp", reads=("device_on", "brightness", "color_temp", "hue", "saturation"), controls=True):
+    names = {"device_on": "tapo.reading.power", "brightness": "tapo.reading.brightness",
+             "color_temp": "tapo.reading.white-temperature", "hue": "tapo.reading.hue", "saturation": "tapo.reading.saturation"}
+    number = lambda low, high, default, step=1: {"type": "number", "min": low, "max": high, "step": step, "default": default}  # noqa: E731
+    capabilities = [{"name": names[field], "kind": "read"} for field in reads]
+    features = {f"state:{field}": names[field] for field in reads}
+    if controls:
+        controls_by = {
+            "switch": ("tapo.action.switch", "tapo-switch", {"power": {"type": "choice", "choices": ["on", "off"], "default": "on"}},
+                       {"device_on": "{power}"}, "device_on"),
+            "brightness": ("tapo.action.set-brightness", "tapo-set-brightness", {"brightness": number(1, 100, 50)},
+                           {"device_on": True, "brightness": "{brightness}"}, "brightness"),
+            "white-temperature": ("tapo.action.set-white-temperature", "tapo-set-white-temperature",
+                                  {"kelvin": number(2500, 6500, 2700, 100)}, {"device_on": True, "color_temp": "{kelvin}"}, "color_temp"),
+            "colour": ("tapo.action.set-colour", "tapo-set-colour", {"hue": number(0, 360, 120), "saturation": number(0, 100, 100)},
+                       {"device_on": True, "hue": "{hue}", "saturation": "{saturation}", "color_temp": 0}, "hue"),
+        }
+        for name, (capability, do, settings, fields, answer) in controls_by.items():
+            features[f"set:{name}"] = capability
+            capabilities.append({"name": capability, "kind": "physical_action",
+                                 "action": {"label": "x {" + next(iter(settings)) + "}", "do": do, "settings": settings,
+                                            "returns": "reading", "within": 10},
+                                 "tapo": {"fields": fields, "answer": answer}})
+    return {"id": device_id, "name": "Lamp", "protocol": {"slug": "tapo-local", "version": 1}, "features": features,
+            "capabilities": capabilities,
+            "connectionFields": {"address": {"label": "Device address"}, "email": {"label": "Tapo account email"},
+                                 "password": {"label": "Tapo account password", "secret": True}},
+            "settings": {}}
+
+
+class FakeTapoDevice:
+    """A bulb: reports its fields, takes a command (or not), and can stop answering."""
+
+    def __init__(self, state=None, accepts=True, refuses=None):
+        self._state = dict(state if state is not None else
+                           {"device_on": True, "brightness": 40, "color_temp": 2700, "hue": 0, "saturation": 0})
+        self.accepts = accepts
+        self.refuses = refuses
+        self.silent = False
+        self.sent: list = []
+        self.silent_after_send = False
+        self.disconnected = 0
+        self.timeout_in_set = False
+        self.active = 0
+        self.most_active = 0
+        self.slow = 0.0
+        self._lock = __import__("threading").Lock()
+
+    async def _enter(self):
+        with self._lock:
+            self.active += 1
+            self.most_active = max(self.most_active, self.active)
+        try:
+            if self.slow:
+                await __import__("asyncio").sleep(self.slow)
+        finally:
+            with self._lock:
+                self.active -= 1
+
+    async def update(self):
+        await self._enter()
+        if self.silent:
+            raise gw.TapoError("unreachable", "The device did not answer.")
+
+    def state(self):
+        return dict(self._state)
+
+    async def disconnect(self):
+        self.disconnected += 1
+
+    async def set(self, fields):
+        await self._enter()
+        self.sent.append(dict(fields))
+        if self.timeout_in_set:
+            raise gw.TapoError("unreachable", "The device did not answer.")
+        if self.refuses:
+            raise gw.TapoError("refused", self.refuses)
+        if self.accepts:
+            self._state.update(fields)
+        if self.silent_after_send:
+            self.silent = True
+
+
+class TapoCase(unittest.TestCase):
+    """A fake clock and Tapo device, a temporary state folder and log, and every report kept."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.clock = FakeClock()
+        self.fake = FakeTapoDevice()
+        self.connects = []
+        self.reports = []
+        self.log_file = os.path.join(self.tmp.name, "gateway.log")
+        gw.SECRETS.clear()
+        self.addCleanup(gw.SECRETS.clear)
+        for patch in (unittest.mock.patch.object(gw, "STATE_DIR", os.path.join(self.tmp.name, "state")),
+                      unittest.mock.patch.object(gw, "LOG_FILE", self.log_file),
+                      unittest.mock.patch.object(gw, "LOGINS_DIR", os.path.join(self.tmp.name, "logins"))):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def report(self, feature, summary, picture=None, details=None, value=None, source_time=None, key=None, answers_action=None):
+        self.reports.append({"feature": feature, "summary": summary, "details": details, "value": value,
+                             "at": source_time, "answers": answers_action})
+
+    async def connect(self, address, email, password):
+        self.connects.append((address, email, password))
+        if getattr(self, "login_refused", False):
+            raise gw.TapoError("login", gw.MSG_TAPO_LOGIN)
+        if getattr(self, "unreachable", False):
+            raise gw.TapoError("unreachable", gw.MSG_TAPO_SILENT)
+        return self.fake
+
+    def driver(self, device=None, settings=None, **extra):
+        device = device or _tapo_device()
+        gw.add_to_secrets(device, TAPO_LOGIN)
+        return gw.TapoLocalDriver(device, TAPO_LOGIN, settings or {}, self.report, connect=extra.pop("connect", self.connect),
+                                  clock=self.clock, sleep=self.clock.sleep, version_info=extra.pop("version_info", (3, 12, 0)), **extra)
+
+    def log_text(self):
+        try:
+            with open(self.log_file, encoding="utf-8") as handle:
+                return handle.read()
+        except OSError:
+            return ""
+
+    def features_reported(self):
+        return [item["feature"] for item in self.reports]
+
+
+class TestTapoReadings(TapoCase):
+    def test_the_first_read_sends_every_field_with_its_unit_and_that_the_device_gives_no_time(self):
+        self.driver().read_pass()
+        self.assertEqual(sorted(self.features_reported()),
+                         sorted(["state:device_on", "state:brightness", "state:color_temp", "state:hue", "state:saturation"]))
+        brightness = [r for r in self.reports if r["feature"] == "state:brightness"][0]
+        self.assertEqual((brightness["value"], brightness["summary"]), (40, "Brightness 40 percent"))
+        self.assertEqual(brightness["details"], {"deviceTime": "unknown", "unit": "percent"})
+        self.assertTrue(brightness["at"].endswith("Z"))
+
+    def test_an_unchanged_value_is_not_repeated_before_the_routine_interval_and_a_changed_one_is(self):
+        driver = self.driver()
+        driver.read_pass()
+        self.reports.clear()
+        self.clock.sleep(600)
+        driver.read_pass()
+        self.assertEqual(self.reports, [])
+        self.fake._state["brightness"] = 70
+        driver.read_pass()
+        self.assertEqual(self.features_reported(), ["state:brightness"])
+        self.reports.clear()
+        self.clock.sleep(120 * 60)
+        driver.read_pass()  # the routine reading: a quiet device still shows it is being read
+        self.assertEqual(len(self.reports), 5)
+
+    def test_a_field_the_device_did_not_report_is_never_sent(self):
+        self.fake._state = {"device_on": True}
+        self.driver().read_pass()
+        self.assertEqual(self.features_reported(), ["state:device_on"])
+
+    def test_a_state_changed_by_hand_is_reported_on_the_next_read(self):
+        driver = self.driver()
+        driver.read_pass()
+        self.reports.clear()
+        self.fake._state["device_on"] = False
+        driver.read_pass()
+        self.assertEqual([(r["feature"], r["value"], r["summary"]) for r in self.reports], [("state:device_on", False, "Power is off")])
+        self.assertIsNone(self.reports[0]["answers"])
+
+
+class TestTapoSilentDevice(TapoCase):
+    def test_a_device_that_does_not_answer_sends_nothing_fails_its_check_and_waits_longer_each_time_up_to_a_limit(self):
+        self.unreachable = True
+        driver = self.driver(settings={"readSeconds": 60})
+        waits = [driver.step() for _ in range(8)]
+        self.assertEqual(self.reports, [])
+        self.assertEqual(waits[:4], [120, 240, 480, 900])
+        self.assertEqual(max(waits), gw.TAPO_BACKOFF_LIMIT_SECONDS)
+        checks = driver.check()
+        self.assertTrue(all(not ok for ok, _text in checks.values()))
+        self.assertEqual(driver.reach_reason(""), "unreachable")
+        self.unreachable = False
+        self.assertEqual(driver.step(), 60)
+        self.assertEqual(len(self.reports), 5)
+        self.assertIsNone(driver.reach_reason(""))
+
+    def test_other_devices_carry_on_when_one_is_silent(self):
+        silent = self.driver()
+        self.unreachable = True
+        silent.step()
+        self.unreachable = False
+        other = self.driver(_tapo_device("other"))
+        other.step()
+        self.assertEqual(len(self.reports), 5)
+
+
+class TestTapoFailures(TapoCase):
+    def test_a_refused_login_is_reported_as_login_with_the_third_party_words_and_not_the_login(self):
+        self.login_refused = True
+        driver = self.driver()
+        checks = driver.check()
+        self.assertEqual(driver.reach_reason(""), "login")
+        text = " ".join(result for _ok, result in checks.values())
+        self.assertIn("Third-Party Compatibility", text)
+        for secret in TAPO_SECRETS:
+            self.assertNotIn(secret, text)
+
+    def test_a_missing_library_gives_the_install_line_once_an_hour_and_changes_no_capability(self):
+        def missing():
+            raise gw.TapoError("library", gw.tapo_library_message())
+
+        driver = gw.TapoLocalDriver(_tapo_device(), TAPO_LOGIN, {}, self.report, clock=self.clock, sleep=self.clock.sleep, import_kasa=missing)
+        first = driver.check()
+        self.assertEqual(len(first), 9)
+        self.assertTrue(all(not ok and "tools --offer" in text for ok, text in first.values()))
+        self.assertEqual(driver.reach_reason(""), "unreachable")
+        self.clock.sleep(1800)
+        self.assertEqual(driver.check(), {})
+        self.clock.sleep(1900)
+        self.assertEqual(len(driver.check()), 9)
+
+    def test_on_a_python_older_than_3_11_the_library_is_never_imported_and_every_check_says_so_once(self):
+        called = []
+        driver = gw.TapoLocalDriver(_tapo_device(), TAPO_LOGIN, {}, self.report, clock=self.clock, sleep=self.clock.sleep,
+                                    version_info=(3, 9, 25), import_kasa=lambda: called.append(1))
+        checks = driver.check()
+        self.assertEqual(called, [])
+        self.assertEqual(len(checks), 9)
+        self.assertTrue(all(not ok and "Python 3.11 or later" in text for ok, text in checks.values()))
+        self.assertEqual(len({text for _ok, text in checks.values()}), 1)
+        self.assertEqual(driver.reach_reason(""), "unreachable")
+        self.assertEqual(driver.check(), {})  # said once
+        self.assertEqual(driver.run_action({"action": "tapo-switch", "power": "on"})["sent"], "not_sent")
+        self.assertEqual(called, [])
+
+    def test_the_camera_and_tuya_drivers_still_run_beside_a_tapo_device_on_an_old_python(self):
+        device = _tapo_device()
+        self.assertIn(("tapo-local", 1), gw.DRIVERS)
+        self.assertIn("tapo-local@1", gw._speaks_param())
+        camera = {"id": "cam", "name": "Cam", "protocol": {"slug": "rtsp-onvif", "version": 1}, "features": {}}
+        started = []
+
+        class Probe:
+            def __init__(self, device, login, settings, reporter):
+                started.append(device["id"])
+
+            def start(self):
+                pass
+
+            def stop(self):
+                pass
+
+        gw.save_login("cam", {"host": "x"})
+        gw.save_login("lamp", dict(TAPO_LOGIN))
+        posted = []
+        running, in_use = {}, {}
+        # The Python is said to be 3.9 whatever this one is, and the Tapo driver's own thread is not started,
+        # so nothing here depends on the Python the tests run on or on a thread's timing.
+        with unittest.mock.patch.dict(gw.DRIVERS, {("rtsp-onvif", 1): Probe}), \
+                unittest.mock.patch.object(gw, "python_version", lambda: (3, 9, 25)), \
+                unittest.mock.patch.object(gw.TapoLocalDriver, "start", lambda self: None), \
+                unittest.mock.patch.object(gw, "post_checks", lambda config, dev, driver, cls: posted.append((dev["id"], driver))), \
+                unittest.mock.patch.object(gw, "_import_kasa") as imported:
+            gw.sync_drivers({"server": "s", "token": "t"}, [camera, device], unittest.mock.MagicMock(), running=running, in_use=in_use)
+            checks = running["lamp"].check()
+        self.assertEqual(started, ["cam"])
+        self.assertEqual(sorted(running), ["cam", "lamp"])
+        self.assertEqual([item[0] for item in posted], ["cam", "lamp"])  # the camera is checked as before
+        imported.assert_not_called()  # the library is never imported on an old Python
+        self.assertEqual(len(checks), 9)
+        self.assertTrue(all(not ok and "Python 3.11 or later" in text for ok, text in checks.values()))
+
+    def test_a_gateway_with_no_tapo_device_never_imports_the_library(self):
+        camera = {"id": "cam", "name": "Cam", "protocol": {"slug": "rtsp-onvif", "version": 1}, "features": {}}
+        with unittest.mock.patch.object(gw, "_import_kasa") as imported, \
+                unittest.mock.patch.object(gw, "post_checks", lambda *a, **k: None):
+            gw.sync_drivers({"server": "s", "token": "t"}, [camera], unittest.mock.MagicMock(), running={}, in_use={})
+            self.assertFalse(gw.tapo_library_missing([camera]))
+        imported.assert_not_called()
+        self.assertNotIn("kasa", sys.modules)
+
+
+class TestTapoStop(TapoCase):
+    def test_stop_disconnects_the_device_on_its_loop_closes_the_loop_and_starts_nothing_new(self):
+        driver = self.driver()
+        driver.read_pass()
+        loop, thread_count = driver._loop, len(self.connects)
+        self.assertFalse(loop.is_closed())
+        driver.stop()
+        self.assertEqual(self.fake.disconnected, 1)
+        deadline = time.time() + 5
+        while not loop.is_closed() and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(loop.is_closed())
+        self.assertIsNone(driver._loop)
+        # A step that was already on its way finds the driver stopped, and cannot connect again.
+        with self.assertRaises(gw.TapoError):
+            driver.read_pass()
+        self.assertEqual(driver.run_action({"action": "tapo-switch", "power": "on"}, "a")["sent"], "not_sent")
+        self.assertEqual(len(self.connects), thread_count)
+        self.assertIsNone(driver._loop)
+
+    def test_stopping_a_driver_that_never_connected_is_harmless(self):
+        driver = self.driver()
+        driver.stop()
+        driver.stop()
+        self.assertIsNone(driver._loop)
+
+
+class TestTapoLibraryLoading(unittest.TestCase):
+    def test_any_failure_to_load_the_library_is_reported_as_the_library_missing(self):
+        import builtins
+        real = builtins.__import__
+
+        def failing(error):
+            def fake(name, *args, **kwargs):
+                if name == "kasa":
+                    raise error
+                return real(name, *args, **kwargs)
+            return fake
+
+        for error in (ImportError("none"), OSError("wrong architecture"), RuntimeError("bad build")):
+            with unittest.mock.patch.dict(sys.modules, {}, clear=False), unittest.mock.patch("builtins.__import__", failing(error)):
+                sys.modules.pop("kasa", None)
+                with self.assertRaises(gw.TapoError) as raised:
+                    gw._import_kasa()
+            self.assertEqual(raised.exception.kind, "library")
+            self.assertIn("tools --offer", str(raised.exception))
+
+
+class TestTapoChecks(TapoCase):
+    def test_a_plug_entered_under_the_bulbs_model_fails_each_missing_field_and_passes_power(self):
+        self.fake._state = {"device_on": True}
+        checks = self.driver().check()
+        self.assertEqual(checks["state:device_on"][0], True)
+        for feature in ("state:brightness", "state:color_temp", "state:hue", "state:saturation",
+                        "set:brightness", "set:white-temperature", "set:colour"):
+            self.assertEqual(checks[feature], (False, "this device does not report that"), feature)
+        self.assertTrue(checks["set:switch"][0])
+        self.assertEqual(self.fake.sent, [])  # a check never sends a command
+
+    def test_a_good_bulb_passes_every_read_and_control_without_a_command(self):
+        checks = self.driver().check()
+        self.assertTrue(all(ok for ok, _text in checks.values()))
+        self.assertEqual(self.fake.sent, [])
+
+
+class TestTapoActions(TapoCase):
+    COMMANDS = [
+        ({"action": "tapo-switch", "power": "off"}, {"device_on": False}),
+        ({"action": "tapo-set-brightness", "brightness": 75}, {"device_on": True, "brightness": 75}),
+        ({"action": "tapo-set-white-temperature", "kelvin": 4000}, {"device_on": True, "color_temp": 4000}),
+        ({"action": "tapo-set-colour", "hue": 200, "saturation": 80},
+         {"device_on": True, "hue": 200, "saturation": 80, "color_temp": 0}),
+    ]
+
+    def test_each_control_succeeds_with_a_fresh_reading_and_an_answer_naming_the_action(self):
+        for command, fields in self.COMMANDS:
+            self.fake.sent.clear()
+            self.reports.clear()
+            driver = self.driver()
+            result = driver.run_action(command, "act-1")
+            self.assertEqual((result["sent"], result["outcome"]), ("sent", "successful"), command)
+            self.assertEqual(self.fake.sent, [fields])
+            answers = [r for r in self.reports if r["answers"] == "act-1"]
+            self.assertEqual(len(answers), 1)
+            self.assertEqual(answers[0]["details"]["deviceTime"], "unknown")
+
+    def test_a_command_the_registry_does_not_map_a_setting_out_of_range_and_a_stray_field_are_refused_and_send_nothing(self):
+        driver = self.driver()
+        for command in ({"action": "tapo-reboot"}, {"action": "tapo-set-brightness", "brightness": 0},
+                        {"action": "tapo-set-brightness", "brightness": 101}, {"action": "tapo-set-brightness", "brightness": True},
+                        {"action": "tapo-set-brightness"}, {"action": "tapo-set-brightness", "brightness": 5, "device_on": False},
+                        {"action": "tapo-switch", "power": "dim"}, {"action": "tapo-set-colour", "hue": 361, "saturation": 5},
+                        {"action": "tapo-set-white-temperature", "kelvin": 100}):
+            result = driver.run_action(command, "a")
+            self.assertEqual((result["sent"], result["outcome"]), ("not_sent", "failed"), command)
+        self.assertEqual(self.fake.sent, [])
+
+    def test_a_template_field_outside_the_control_is_never_sent(self):
+        device = _tapo_device()
+        for definition in device["capabilities"]:
+            if definition["name"] == "tapo.action.set-brightness":
+                definition["tapo"]["fields"]["factory_reset"] = True  # a registry that went wrong still sends only its own fields
+        self.driver(device).run_action({"action": "tapo-set-brightness", "brightness": 20}, "a")
+        self.assertEqual(self.fake.sent, [{"device_on": True, "brightness": 20, "factory_reset": True}])
+        self.fake.sent.clear()
+        self.assertEqual(self.driver(device).run_action({"action": "tapo-set-brightness", "brightness": 20, "factory_reset": True}, "a")["sent"], "not_sent")
+        self.assertEqual(self.fake.sent, [])
+
+    def test_a_device_that_refuses_gives_not_sent_with_its_reason(self):
+        self.fake.refuses = "The device said no."
+        result = self.driver().run_action({"action": "tapo-switch", "power": "on"}, "a")
+        self.assertEqual((result["sent"], result["outcome"], result["response"]["summary"]), ("not_sent", "failed", "The device said no."))
+
+    def test_a_device_that_accepts_and_changes_nothing_is_inconclusive_never_successful(self):
+        self.fake.accepts = False
+        result = self.driver().run_action({"action": "tapo-set-brightness", "brightness": 10}, "a")
+        self.assertEqual((result["sent"], result["outcome"]), ("sent", "inconclusive"))
+        self.assertIn("no proof", result["response"]["summary"])
+
+    def test_a_device_that_stops_answering_after_the_command_is_uncertain_and_says_it_may_have_arrived(self):
+        self.fake.silent_after_send = True
+        result = self.driver().run_action({"action": "tapo-set-brightness", "brightness": 10}, "a")
+        self.assertEqual((result["sent"], result["outcome"]), ("uncertain", "inconclusive"))
+        self.assertIn("may have reached the device", result["response"]["summary"])
+
+    def test_a_timeout_or_connection_error_while_the_command_is_sent_is_uncertain_not_not_sent(self):
+        self.fake.timeout_in_set = True
+        result = self.driver().run_action({"action": "tapo-switch", "power": "off"}, "a")
+        self.assertEqual((result["sent"], result["outcome"]), ("uncertain", "inconclusive"))
+        self.assertIn("may have reached the device", result["response"]["summary"])
+        self.assertEqual(len(self.fake.sent), 1)  # it was tried once and not again
+
+        async def lost(address, email, password):
+            device = FakeTapoDevice()
+
+            async def set_then_drop(fields):
+                raise OSError("connection reset")
+            device.set = set_then_drop
+            return device
+        result = self.driver(connect=lost).run_action({"action": "tapo-switch", "power": "off"}, "a")
+        self.assertEqual((result["sent"], result["outcome"]), ("uncertain", "inconclusive"))
+
+    def test_only_a_failure_before_the_command_is_not_sent(self):
+        driver = self.driver()
+        for command in ({"action": "tapo-set-brightness", "brightness": 500}, {"action": "tapo-nonsense"}):
+            self.assertEqual(driver.run_action(command, "a")["sent"], "not_sent")
+        self.unreachable = True  # the connection fails before anything is sent
+        self.assertEqual(self.driver().run_action({"action": "tapo-switch", "power": "on"}, "a")["sent"], "not_sent")
+        self.login_refused = True
+        self.unreachable = False
+        self.assertEqual(self.driver().run_action({"action": "tapo-switch", "power": "on"}, "a")["sent"], "not_sent")
+        self.assertEqual(self.fake.sent, [])
+
+    def test_a_device_that_cannot_be_reached_before_the_command_gets_nothing_sent(self):
+        self.unreachable = True
+        result = self.driver().run_action({"action": "tapo-switch", "power": "on"}, "a")
+        self.assertEqual((result["sent"], result["outcome"]), ("not_sent", "failed"))
+        self.assertEqual(self.fake.sent, [])
+
+    def test_a_number_within_one_counts_as_the_value_asked_for_and_further_off_does_not(self):
+        self.fake.accepts = False
+        driver = self.driver()
+        command = {"action": "tapo-set-white-temperature", "kelvin": 4000}
+        self.fake._state.update({"device_on": True, "color_temp": 4001})
+        self.assertEqual(driver.run_action(command, "a")["outcome"], "successful")
+        self.fake._state["color_temp"] = 4005
+        self.assertEqual(driver.run_action(command, "a")["outcome"], "inconclusive")
+
+
+class TestTapoProperties(TapoCase):
+    """Properties 1 and 2 of the design, over generated commands against a fake device."""
+
+    def test_only_registry_mapped_fields_are_ever_sent(self):
+        import random
+        rng = random.Random(20261121)
+        device = _tapo_device()
+        template_fields = {"device_on", "brightness", "color_temp", "hue", "saturation"}
+        limits = {"brightness": (1, 100), "color_temp": (2500, 6500), "hue": (0, 360), "saturation": (0, 100)}
+        verbs = ["tapo-switch", "tapo-set-brightness", "tapo-set-white-temperature", "tapo-set-colour", "tapo-nonsense"]
+        names = ["power", "brightness", "kelvin", "hue", "saturation", "device_on", "state"]
+        driver = self.driver(device)
+        for _ in range(300):
+            command = {"action": rng.choice(verbs)}
+            for name in rng.sample(names, rng.randint(0, 4)):
+                command[name] = rng.choice(["on", "off", "x", True, None, -5, 0, 1, 50, 100, 101, 361, 2500, 6500, 7000, 12.5])
+            self.fake.sent.clear()
+            result = driver.run_action(command, "a")
+            for sent in self.fake.sent:
+                self.assertTrue(set(sent) <= template_fields, (command, sent))
+                for field, (low, high) in limits.items():
+                    if field in sent and not (field == "color_temp" and sent[field] == 0):  # 0 is the colour template's fixed value
+                        self.assertTrue(low <= sent[field] <= high, (command, sent))
+            if result["sent"] == "not_sent":
+                self.assertEqual(self.fake.sent, [], command)
+
+    def test_a_success_is_never_claimed_from_the_devices_acceptance(self):
+        command = {"action": "tapo-set-brightness", "brightness": 33}
+        for accepts, silent, expected in ((False, False, "inconclusive"), (True, False, "successful"), (True, True, "inconclusive")):
+            self.fake = FakeTapoDevice(accepts=accepts)
+            self.fake.silent_after_send = silent
+            self.assertEqual(self.driver().run_action(command, "a")["outcome"], expected, (accepts, silent))
+
+
+class TestTapoNoLoginLeaks(TapoCase):
+    def test_nothing_reported_logged_or_returned_holds_the_email_the_password_or_the_address(self):
+        async def leaky(address, email, password):
+            raise Exception(f"cannot reach {address} as {email} with {password}")
+
+        driver = self.driver(connect=leaky)
+        driver.step()
+        checks = driver.check()
+        result = driver.run_action({"action": "tapo-switch", "power": "on"}, "a")
+        good = self.driver()
+        good.read_pass()
+        good.run_action({"action": "tapo-set-brightness", "brightness": 30}, "a")
+        everything = json.dumps([self.reports, checks, result]) + self.log_text()
+        for secret in TAPO_SECRETS:
+            self.assertNotIn(secret, everything)
+        self.assertEqual(gw.redact("a 192.168.7.41 b owner@example.test c hunter2-tapo"), "a *** b *** c ***")
+
+    def test_a_tuya_login_is_still_scrubbed_and_its_data_center_is_not(self):
+        tuya = {"protocol": {"slug": "tuya-cloud"}, "connectionFields": {"dataCenter": {"choices": ["us"]}, "accessSecret": {"secret": True}}}
+        gw.add_to_secrets(tuya, {"dataCenter": "us", "accessSecret": "sssss"})
+        self.assertEqual(gw.SECRETS, {"sssss"})
+
+
+class TestTapoConcurrency(TapoCase):
+    def test_one_device_is_never_called_twice_at_once_and_two_devices_are_called_side_by_side(self):
+        import threading
+        self.fake.slow = 0.05
+        driver = self.driver()
+        threads = [threading.Thread(target=driver.read_pass) for _ in range(4)] + \
+                  [threading.Thread(target=driver.run_action, args=({"action": "tapo-switch", "power": "on"}, "a"))]
+        # a real clock for the gap, so the threads really overlap
+        driver._clock = time.time
+        driver._sleep = time.sleep
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(self.fake.most_active, 1)
+
+        other = FakeTapoDevice()
+        other.slow = 0.2
+        both = FakeTapoDevice()
+        both.slow = 0.2
+
+        async def connect_other(address, email, password):
+            return other
+
+        async def connect_both(address, email, password):
+            return both
+
+        a = self.driver(connect=connect_other)
+        b = self.driver(_tapo_device("two"), connect=connect_both)
+        a._clock = b._clock = time.time
+        a._sleep = b._sleep = time.sleep
+        started = time.time()
+        threads = [threading.Thread(target=a.read_pass), threading.Thread(target=b.read_pass)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertLess(time.time() - started, 0.39)  # two 0.2 second calls, side by side
+
+
+class TestTapoClaimLoop(TapoCase):
+    CONFIG = {"server": "http://animates", "token": "gateway-token"}
+
+    def setUp(self):
+        super().setUp()
+        self.calls = []
+        self.action = {"actionId": "a1", "claimId": "c1", "command": {"action": "tapo-set-brightness", "brightness": 30}}
+
+    def post(self, server, method, route, body=None, token=None):
+        self.calls.append((route, body))
+        if route.endswith("/claim"):
+            action, self.action = self.action, None
+            return {"action": action}
+        return {"status": "ok"}
+
+    def test_a_claimed_action_runs_once_gets_its_id_and_its_result_is_reported(self):
+        driver = self.driver()
+        gw.claim_pass(self.CONFIG, {"lamp": driver}, self.post)
+        gw.wait_for_actions()
+        result = [b for r, b in self.calls if r.endswith("/a1/result")][0]
+        self.assertEqual((result["claimId"], result["sent"], result["outcome"]), ("c1", "sent", "successful"))
+        self.assertEqual([r["answers"] for r in self.reports], ["a1"])
+        gw.claim_pass(self.CONFIG, {"lamp": driver}, self.post)
+        gw.wait_for_actions()
+        self.assertEqual(len(self.fake.sent), 1)
+
+    def test_a_restart_after_a_claim_reports_it_uncertain_and_never_sends_it_again(self):
+        gw.save_private_json(gw.claim_path("lamp"), {"actionId": "a1", "claimId": "c1", "result": None})
+        driver = self.driver()
+        gw.claim_pass(self.CONFIG, {"lamp": driver}, self.post)
+        gw.wait_for_actions()
+        self.assertEqual(self.fake.sent, [])
+        result = [b for r, b in self.calls if r.endswith("/a1/result")][0]
+        self.assertEqual((result["sent"], result["outcome"]), ("uncertain", "inconclusive"))
+        self.assertFalse(os.path.exists(gw.claim_path("lamp")))
+
+    def test_a_slow_tapo_action_never_holds_up_another_devices_claim(self):
+        self.fake.slow = 1.0
+        slow = self.driver()
+        slow._clock, slow._sleep = time.time, time.sleep
+        other = unittest.mock.MagicMock(has_controls=True, background_actions=False)
+        other.run_action.return_value = {"sent": "sent", "outcome": "successful", "response": {"summary": "ok"}}
+        routes = []
+
+        def post(server, method, route, body=None, token=None):
+            routes.append(route)
+            if route.endswith("/claim"):
+                action, self.action = self.action, {"actionId": "a2", "claimId": "c2", "command": {"action": "dock"}}
+                return {"action": action}
+            return {"status": "ok"}
+
+        started = time.time()
+        gw.claim_pass(self.CONFIG, {"lamp": slow, "alarm": other}, post)
+        self.assertLess(time.time() - started, 0.5)  # the pass returned while the bulb's action was still running
+        self.assertTrue(any("/alarm/actions/" in route and route.endswith("/result") for route in routes))
+        gw.wait_for_actions()
+
+    def test_the_next_pass_does_not_start_a_second_claim_for_a_device_still_busy(self):
+        self.fake.slow = 0.6
+        driver = self.driver()
+        driver._clock, driver._sleep = time.time, time.sleep
+        gw.claim_pass(self.CONFIG, {"lamp": driver}, self.post)
+        gw.claim_pass(self.CONFIG, {"lamp": driver}, self.post)
+        gw.wait_for_actions()
+        self.assertEqual([r for r, _b in self.calls if r.endswith("/claim")], ["/api/gateway/devices/lamp/actions/claim"])
+
+    def test_the_camera_and_tuya_drivers_are_called_with_the_command_alone(self):
+        driver = unittest.mock.MagicMock(has_controls=True)
+        driver.run_action.return_value = {"sent": "sent", "outcome": "successful", "response": {"summary": "ok"}}
+        gw.claim_pass(self.CONFIG, {"alarm": driver}, self.post)
+        driver.run_action.assert_called_once_with({"action": "tapo-set-brightness", "brightness": 30})
+
+
+class TestTapoLogin(TapoCase):
+    DEVICES = [
+        {"id": "t1", "name": "Lamp", "protocol": {"slug": "tapo-local", "version": 1}},
+        {"id": "t2", "name": "Plug", "protocol": {"slug": "tapo-local", "version": 1},
+         "connectionFields": {"address": {"label": "Device address on your network"}, "email": {"label": "Tapo account email"},
+                              "password": {"label": "Tapo account password", "secret": True}}},
+    ]
+
+    def run_login(self, name, devices, typed, secret="hidden-pass"):
+        prompts = []
+        args = unittest.mock.MagicMock(missing=False)
+        args.name = name
+        answers = iter(typed)
+        with unittest.mock.patch.object(gw, "load_config", lambda: {}), \
+                unittest.mock.patch.object(gw, "_get_devices", lambda config: devices), \
+                unittest.mock.patch("builtins.input", lambda prompt="": prompts.append(prompt) or next(answers)), \
+                unittest.mock.patch.object(gw.getpass, "getpass", lambda prompt="": prompts.append(prompt) or secret):
+            gw.cmd_login(args)
+        return prompts
+
+    def test_the_three_fields_are_asked_and_the_password_is_hidden(self):
+        prompts = self.run_login("Plug", self.DEVICES[1:], ["192.168.7.50", "me@example.test"])
+        self.assertEqual(gw.load_login("t2"), {"address": "192.168.7.50", "email": "me@example.test", "password": "hidden-pass"})
+        self.assertEqual(len(prompts), 3)
+        self.assertIn("password", prompts[2])
+
+    def test_another_devices_account_is_offered_and_only_the_address_is_asked(self):
+        gw.save_login("t1", dict(TAPO_LOGIN))
+        prompts = self.run_login("Plug", self.DEVICES, ["", "192.168.7.99"])
+        self.assertIn("Use the same Tapo account as Lamp", prompts[0])
+        self.assertEqual(len(prompts), 2)
+        self.assertEqual(gw.load_login("t2"), {"email": "owner@example.test", "password": "hunter2-tapo", "address": "192.168.7.99"})
+
+    def test_a_camera_login_asks_what_it_asked_and_never_offers_a_tapo_account(self):
+        camera = [{"id": "c1", "name": "Cam", "protocol": {"slug": "rtsp-onvif", "version": 1},
+                   "connectionFields": {"host": {"label": "Address"}}}]
+        prompts = self.run_login("Cam", camera + self.DEVICES, ["10.0.0.5"])
+        self.assertEqual(len(prompts), 1)
+
+
+class TestTapoTools(unittest.TestCase):
+    LAMP = {"id": "t1", "name": "Lamp", "protocol": {"slug": "tapo-local", "version": 1}}
+
+    def missing(self):
+        raise gw.TapoError("library", "no")
+
+    def test_the_library_is_listed_as_missing_only_when_a_tapo_device_is_assigned(self):
+        self.assertTrue(gw.tapo_library_missing([self.LAMP], self.missing))
+        self.assertFalse(gw.tapo_library_missing([], self.missing))
+        self.assertFalse(gw.tapo_library_missing([self.LAMP], lambda: object()))
+
+    def test_the_offer_installs_the_pinned_library_into_the_gateways_own_folder(self):
+        ran = []
+        out = unittest.mock.MagicMock()
+        with unittest.mock.patch("builtins.print", out):
+            gw.cmd_tools(True, ask=lambda prompt: "", which=lambda tool: "/usr/bin/" + tool,
+                         run=lambda command: ran.append(command) or unittest.mock.MagicMock(returncode=0),
+                         devices=[self.LAMP], import_kasa=self.missing, version_info=(3, 12, 0))
+        [command] = ran
+        self.assertEqual(command[1:5], ["-m", "pip", "install", "--target"])
+        self.assertEqual(command[5:], [gw.TAPO_LIB_DIR, "python-kasa>=0.12,<0.13"])
+
+    def test_with_no_tapo_device_nothing_about_tapo_is_said(self):
+        out = unittest.mock.MagicMock()
+        with unittest.mock.patch("builtins.print", out):
+            gw.cmd_tools(True, ask=lambda prompt: "", which=lambda tool: "/usr/bin/" + tool, devices=[], import_kasa=self.missing)
+        self.assertNotIn("Tapo", " ".join(str(call) for call in out.call_args_list))
+
+    def test_an_old_python_is_told_to_install_a_newer_one_and_nothing_is_run(self):
+        ran = []
+        with unittest.mock.patch("builtins.print", unittest.mock.MagicMock()):
+            gw.cmd_tapo_tools(True, lambda prompt: "", ran.append, version_info=(3, 9, 1))
+        self.assertEqual(ran, [])
+
+
+class TestTapoLibraryWrapper(unittest.TestCase):
+    """The one place the library is touched, with a stand-in for the library itself."""
+
+    def test_it_signs_in_with_the_account_reads_fields_and_sends_exactly_the_fields_it_is_given(self):
+        import asyncio
+        queries = []
+
+        class Authentication(Exception):
+            pass
+
+        class Protocol:
+            async def query(self, request):
+                queries.append(request)
+
+        class Device:
+            sys_info = {"device_on": True, "hue": 5}
+            protocol = Protocol()
+
+            async def update(self):
+                pass
+
+        class Discover:
+            seen = {}
+
+            @staticmethod
+            async def discover_single(host, **options):
+                Discover.seen = {"host": host, **options}
+                return Device()
+
+        kasa = unittest.mock.MagicMock()
+        kasa.Discover = Discover
+        kasa.Credentials = lambda email, password: (email, password)
+        kasa.AuthenticationError = Authentication
+        connect = gw._kasa_connector(lambda: kasa)
+
+        async def go():
+            device = await connect("192.168.7.41", "a@b.test", "pw")
+            await device.set({"device_on": True, "hue": 10, "saturation": 20, "color_temp": 0})
+            return device.state()
+
+        state = asyncio.new_event_loop().run_until_complete(go())
+        self.assertEqual(state, {"device_on": True, "hue": 5})
+        self.assertEqual((Discover.seen["host"], Discover.seen["credentials"]), ("192.168.7.41", ("a@b.test", "pw")))
+        self.assertEqual(queries, [{"set_device_info": {"device_on": True, "hue": 10, "saturation": 20, "color_temp": 0}}])
+
+    def test_it_disconnects_the_library_device_and_never_fails_doing_so(self):
+        import asyncio
+
+        class Device:
+            closed = 0
+
+            async def disconnect(self):
+                Device.closed += 1
+
+        class Broken:
+            async def disconnect(self):
+                raise RuntimeError("already closed")
+
+        loop = asyncio.new_event_loop()
+        loop.run_until_complete(gw._KasaDevice(unittest.mock.MagicMock(), Device()).disconnect())
+        loop.run_until_complete(gw._KasaDevice(unittest.mock.MagicMock(), Broken()).disconnect())
+        self.assertEqual(Device.closed, 1)
+
+    def test_a_refused_account_is_a_login_error(self):
+        import asyncio
+
+        class Authentication(Exception):
+            pass
+
+        class Discover:
+            @staticmethod
+            async def discover_single(host, **options):
+                raise Authentication("bad")
+
+        kasa = unittest.mock.MagicMock()
+        kasa.Discover = Discover
+        kasa.Credentials = lambda email, password: None
+        kasa.AuthenticationError = Authentication
+        with self.assertRaises(gw.TapoError) as raised:
+            asyncio.new_event_loop().run_until_complete(gw._kasa_connector(lambda: kasa)("h", "e", "p"))
+        self.assertEqual(raised.exception.kind, "login")
+
+
+    def test_a_tpap_device_says_to_turn_on_third_party_compatibility_and_stays_unreachable(self):
+        import asyncio
+
+        class UnsupportedDeviceError(Exception):
+            pass
+
+        class Discover:
+            @staticmethod
+            async def discover_single(host, **options):
+                raise UnsupportedDeviceError("Unsupported device SMART.TAPOPLUG with encrypt_type='TPAP', lv=2")
+
+        kasa = unittest.mock.MagicMock()
+        kasa.Discover = Discover
+        kasa.Credentials = lambda email, password: None
+        kasa.AuthenticationError = type("Authentication", (Exception,), {})
+        with self.assertRaises(gw.TapoError) as raised:
+            asyncio.new_event_loop().run_until_complete(gw._kasa_connector(lambda: kasa)("h", "e", "p"))
+        self.assertEqual(raised.exception.kind, "unreachable")
+        self.assertIn("Third-Party Compatibility", str(raised.exception))
+        self.assertNotIn("did not answer", str(raised.exception))
+
+
+class TestTapoLibraryLogging(unittest.TestCase):
+    def test_a_library_log_record_naming_the_address_is_written_with_it_replaced(self):
+        import logging
+        gw.SECRETS.update({"192.168.7.41", "owner@example.test", "hunter2-tapo"})
+        self.addCleanup(gw.SECRETS.clear)
+        lines = []
+        library = logging.getLogger("kasa")
+        saved = (list(library.handlers), library.level, library.propagate)
+        self.addCleanup(lambda: (library.handlers.__setitem__(slice(None), saved[0]), library.setLevel(saved[1]), setattr(library, "propagate", saved[2])))
+        with unittest.mock.patch.object(gw, "LOG_FILE", os.devnull), unittest.mock.patch("builtins.open", unittest.mock.mock_open()) as opened:
+            gw.guard_library_logging()
+            gw.guard_library_logging()
+            logging.getLogger("kasa.transports.klaptransport").warning(
+                "Query failed after successful authentication: Host is 192.168.7.41, Response status is 403, Request was {'u': 'owner@example.test'}")
+            lines = [c.args[0] for c in opened().write.call_args_list]
+        self.assertEqual(sum(isinstance(h, gw._LibraryLogHandler) for h in library.handlers), 1)
+        self.assertEqual(len(lines), 1)
+        self.assertNotIn("192.168.7.41", lines[0])
+        self.assertNotIn("owner@example.test", lines[0])
+        self.assertIn("Host is ***", lines[0])
+
+
 if __name__ == "__main__":
     unittest.main()

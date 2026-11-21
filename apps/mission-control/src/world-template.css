@@ -677,3 +677,82 @@ dialog.wt-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 @media (prefers-reduced-motion: reduce) {
   .world-skin .control-switch::after { transition: none; }
 }
+
+/* Device cards at a glance: the short card, its verb chips, and the strip for what needs the owner. */
+.world-skin .device-card-summary .wt-status { align-self: flex-start; margin: 0; }
+.world-skin .device-alerts { display: flex; flex-direction: column; gap: var(--s2); }
+.world-skin .device-alerts:empty { display: none; }
+.world-skin .device-alert { margin: 0; padding: var(--s2) var(--s3); border: 2px solid var(--caution); border-radius: var(--r); }
+.world-skin .verb-chips { display: flex; flex-wrap: wrap; gap: var(--s2); margin: 0; padding: 0; list-style: none; }
+.world-skin .verb-chips li {
+  padding: 0.1875rem 0.625rem; background: var(--field); border: 1px solid var(--rule); border-radius: 999px;
+  font-size: 0.8125rem; font-weight: 700;
+}
+.world-skin .device-open { min-height: 2.75rem; }
+
+/* The device page: its sections, rows and folded Advanced part. */
+.world-skin .device-page { display: flex; flex-direction: column; gap: var(--s5); }
+.world-skin .device-page .setup-list { margin: 0; }
+.world-skin .device-section { display: flex; flex-direction: column; gap: var(--s3); }
+.world-skin details.device-section { display: block; }
+.world-skin .device-section h4 { margin: 0; font-size: 1.125rem; }
+.world-skin .device-page button, .world-skin .device-page .button-link, .world-skin .device-page summary { min-height: 2.75rem; }
+.world-skin .use-switch-row { display: inline-flex; align-items: center; gap: var(--s2); }
+.world-skin .device-page .link-button { min-height: 2.75rem; }
+.world-skin .limit-field { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s2); }
+.world-skin .limit-field small { flex-basis: 100%; }
+.world-skin .device-page :is(.device-readings, .device-checks, .device-names, .changed-limits) { margin: 0; padding-left: var(--s5); overflow-wrap: anywhere; }
+
+/* The device page's frame: a plain way back at the top and the bottom, the card beside its Mate on a wide screen,
+   and each section on its own panel so it reads over any backdrop. */
+.world-skin .device-back { margin: 0; }
+.world-skin .device-back .button-link { color: var(--text); background: var(--card); border-color: var(--border); backdrop-filter: blur(12px); }
+.world-skin .device-back .button-link:hover { background: var(--tint); }
+.world-skin .device-limits { display: flex; flex-direction: column; gap: var(--s3); }
+.world-skin .device-limits + .device-limits { margin-top: var(--s4); }
+.world-skin .device-page .return-settings {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: var(--s4); align-items: start;
+}
+.world-skin .device-page .return-settings > :is(button, .form-error) { grid-column: 1 / -1; justify-self: start; }
+.world-skin .device-page .limit-field { flex-direction: column; align-items: stretch; gap: var(--s1); }
+.world-skin .device-page .limit-field label { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s1) var(--s2); }
+.world-skin .device-page .limit-field label > span { grid-column: 1 / -1; }
+.world-skin .device-page .limit-field input { width: 100%; min-width: 0; }
+.world-skin .device-fold {
+  padding: var(--s4) var(--s5);
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  backdrop-filter: blur(12px);
+}
+.world-skin .device-fold > summary {
+  min-height: 2.75rem; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3);
+  cursor: pointer; font-weight: 700; list-style: none;
+}
+.world-skin .device-fold > summary::-webkit-details-marker { display: none; }
+.world-skin .device-fold > summary > span:first-child { font-size: 1.125rem; }
+.world-skin .device-fold > summary > .muted { flex: 1 1 16rem; font-weight: 400; font-size: 0.875rem; }
+.world-skin .device-fold > summary::after {
+  content: ""; width: 0.625rem; height: 0.625rem; margin-left: auto;
+  border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg);
+}
+.world-skin .device-fold[open] > summary::after { transform: rotate(-135deg); }
+.world-skin .device-fold-body { display: flex; flex-direction: column; gap: var(--s3); margin-top: var(--s4); }
+.world-skin .device-fold-body > .device-section + .device-section { margin-top: var(--s3); padding-top: var(--s5); border-top: 1px solid var(--rule); }
+.world-skin .device-fold-body .device-section > button { align-self: flex-start; }
+.world-skin .device-fold-body > .setup-form { padding: 0; }
+
+/* The Mate's portrait on the device page is a button: press it to change the portrait. */
+.world-skin .portrait-button {
+  position: relative; min-height: auto; padding: 0; background: none; border: 0; border-radius: 50%;
+}
+.world-skin .portrait-button:hover:not(:disabled) { background: none; }
+.world-skin .portrait-pencil {
+  position: absolute; right: -0.25rem; bottom: -0.25rem; display: grid; place-items: center;
+  width: 1.375rem; height: 1.375rem; color: var(--accent-text); background: var(--accent);
+  border: 2px solid var(--card); border-radius: 50%;
+}
+.world-skin .device-page .setup-list { grid-template-columns: minmax(0, 1fr); }
+.world-skin .device-page .device-actions > button.secondary:not(:disabled) { color: var(--text); background: transparent; border-color: var(--border); }
+.world-skin .device-fold-body .form-section { margin-top: var(--s5); }

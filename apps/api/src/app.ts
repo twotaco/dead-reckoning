@@ -115,6 +115,11 @@ export type CreateApiOptions = Readonly<{
   agentAccess?: AgentAccessManagement;
   /** Deciding what an agent proposed; Administrators only, through the signed-in session. */
   agentReview?: AgentReviewManagement;
+  /**
+   * Local runs and tests only: accept a typed Observation with no sign-in boundary, answered from the
+   * fixture flow. Off by default, so a deploy that forgets a setting refuses instead of serving fixture data.
+   */
+  fixtureMode?: boolean;
 }>;
 
 export function createApi(options: CreateApiOptions = {}): FastifyInstance {
@@ -126,6 +131,10 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
     maxParamLength: 300,
   });
   const missionControl = options.missionControl ?? new LocalMissionControlService();
+  // The typed fixture flow answers without sign-in only with the flag on and no sign-in boundary of any kind configured.
+  const fixtureReachable = options.fixtureMode === true
+    && options.authentication === undefined
+    && !(options.users !== undefined && options.showcaseEnvironmentId !== undefined);
 
   api.get("/health", async () => ({
     status: "ok",
@@ -162,7 +171,8 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
     if (options.world === undefined) {
       return reply.code(503).send({ status: "error", message: "The Animates world view is not configured." });
     }
-    const authentication = await authenticateRequest(request, options.authentication, "tenant_read");
+    // The World view reads real records from PostgreSQL; with no boundary configured it is public, not fixture data.
+    const authentication = await authenticateRequest(request, options.authentication, "tenant_read", true);
     if (authentication === undefined) {
       return reply.code(401).send(authenticationError());
     }
@@ -209,6 +219,8 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
 
   api.get("/api/config", async () => ({
     auth: options.publicConfig ?? null,
+    // Said only when the fixture flow is reachable, so anyone checking a deploy can see fixture data is being served.
+    ...(fixtureReachable ? { fixtureMode: true as const } : {}),
   }));
 
   if (options.mcp !== undefined) registerMcpRoute(api, options.mcp);
@@ -238,8 +250,19 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
             message: "Sign in as a member of this world to send it an observation.",
           });
         }
+      } else if (options.authentication === undefined && !fixtureReachable) {
+        // No sign-in boundary and no fixture mode: never fall back to fixture data.
+        return reply.code(401).send({
+          status: "error",
+          message: "Typed observations need a signed-in member.",
+        });
       } else {
-        authentication = await authenticateRequest(request, options.authentication, "observation_ingest");
+        authentication = await authenticateRequest(
+          request,
+          options.authentication,
+          "observation_ingest",
+          fixtureReachable,
+        );
       }
       if (authentication === undefined) {
         return reply.code(401).send(authenticationError());
@@ -422,8 +445,6 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
   api.post<{ Body: { name?: unknown; description?: unknown; slug?: unknown } }>("/api/worlds", (request, reply) =>
     send(reply, async () => reply.code(201).send(await users.createWorld(bearerToken(request), request.body ?? {}))));
 
-  api.post<{ Body: Record<string, unknown> }>("/api/registry/proposals", (request, reply) =>
-    send(reply, async () => reply.code(201).send(await users.proposeModel(bearerToken(request), request.body ?? {}))));
 
   type EpisodeParams = WorldParams & { episodeId: string };
 
@@ -474,6 +495,51 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
         episodes: await users.reviewEpisode(bearerToken(request), request.params.environmentId, request.params.episodeId, status),
       })),
     );
+  }
+
+  // Social accounts (the owner connects them; members see them) and the posts made for each episode (a Reviewer's).
+  type SocialParams = WorldParams & { platform: string };
+  type PostParams = EpisodeParams & { postId: string };
+
+  api.get<{ Params: WorldParams }>("/api/worlds/:environmentId/social", (request, reply) =>
+    send(reply, async () => ({ platforms: await users.listSocial(bearerToken(request), request.params.environmentId) })));
+
+  api.get<{ Params: SocialParams }>("/api/worlds/:environmentId/social/:platform/connect", (request, reply) =>
+    send(reply, () => users.socialConnect(bearerToken(request), request.params.environmentId, request.params.platform)));
+
+  api.post<{ Params: SocialParams; Body: { code?: unknown; state?: unknown; error?: unknown; errorDescription?: unknown } }>(
+    "/api/worlds/:environmentId/social/:platform/complete",
+    (request, reply) => send(reply, async () => ({
+      platforms: await users.socialComplete(bearerToken(request), request.params.environmentId, request.params.platform, request.body ?? {}),
+    })),
+  );
+
+  api.put<{ Params: WorldParams & { accountId: string }; Body: { mode?: unknown } }>("/api/worlds/:environmentId/social/:accountId/mode", (request, reply) =>
+    send(reply, async () => ({
+      platforms: await users.socialSetMode(bearerToken(request), request.params.environmentId, request.params.accountId, request.body?.mode),
+    })));
+
+  api.delete<{ Params: WorldParams & { accountId: string } }>("/api/worlds/:environmentId/social/:accountId", (request, reply) =>
+    send(reply, async () => ({
+      platforms: await users.socialDisconnect(bearerToken(request), request.params.environmentId, request.params.accountId),
+    })));
+
+  api.post<{ Params: EpisodeParams; Body: { accountId?: unknown } }>("/api/worlds/:environmentId/episodes/:episodeId/posts", (request, reply) =>
+    send(reply, async () => ({
+      episodes: await users.createPost(bearerToken(request), request.params.environmentId, request.params.episodeId, request.body?.accountId),
+    })));
+
+  api.put<{ Params: PostParams; Body: { caption?: unknown; hashtags?: unknown } }>("/api/worlds/:environmentId/episodes/:episodeId/posts/:postId", (request, reply) =>
+    send(reply, async () => ({
+      episodes: await users.editPost(bearerToken(request), request.params.environmentId, request.params.episodeId, request.params.postId, request.body ?? {}),
+    })));
+
+  for (const [action, run] of [
+    ["approve", (token: string | undefined, p: PostParams) => users.approvePost(token, p.environmentId, p.episodeId, p.postId)],
+    ["cancel", (token: string | undefined, p: PostParams) => users.cancelPost(token, p.environmentId, p.episodeId, p.postId)],
+  ] as const) {
+    api.post<{ Params: PostParams }>(`/api/worlds/:environmentId/episodes/:episodeId/posts/:postId/${action}`, (request, reply) =>
+      send(reply, async () => ({ episodes: await run(bearerToken(request), request.params) })));
   }
 
   api.get<{ Params: WorldParams }>("/api/worlds/:environmentId", (request, reply) =>
@@ -611,18 +677,11 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
       request.params.providerId, request.body ?? {})),
   );
 
-  // The owner switches one physical capability On or Off; Off expires its waiting actions.
+  // The owner sets one capability In use, Not using or Not on this device.
   api.put<{ Params: WorldParams & { providerId: string; capability: string }; Body: Record<string, unknown> }>(
-    "/api/worlds/:environmentId/devices/:providerId/capabilities/:capability/switch",
-    (request, reply) => send(reply, () => users.setCapabilitySwitch(bearerToken(request), request.params.environmentId,
-      request.params.providerId, request.params.capability, request.body?.enabled)),
-  );
-
-  // The owner hides one sense of a device from its card and from the Mates, or shows it again.
-  api.put<{ Params: WorldParams & { providerId: string; capability: string }; Body: Record<string, unknown> }>(
-    "/api/worlds/:environmentId/devices/:providerId/capabilities/:capability/hidden",
-    (request, reply) => send(reply, () => users.setCapabilityHidden(bearerToken(request), request.params.environmentId,
-      request.params.providerId, request.params.capability, request.body?.hidden)),
+    "/api/worlds/:environmentId/devices/:providerId/capabilities/:capability/use",
+    (request, reply) => send(reply, () => users.setCapabilityUse(bearerToken(request), request.params.environmentId,
+      request.params.providerId, request.params.capability, request.body?.use)),
   );
 
   // Safe Return Home: the owner reads and requests return settings; the board, not the cloud, applies them.
@@ -928,8 +987,10 @@ async function authenticateRequest(
   request: FastifyRequest,
   boundary: InteractiveAuthenticationBoundary | undefined,
   operation: "tenant_read" | "observation_ingest",
+  /** What no boundary means: true answers as the local fixture, false refuses. */
+  allowWithoutBoundary: boolean,
 ): Promise<MissionControlView["authentication"] | undefined> {
-  if (boundary === undefined) return "local_fixture";
+  if (boundary === undefined) return allowWithoutBoundary ? "local_fixture" : undefined;
 
   const authorization = request.headers.authorization;
   if (authorization === undefined || !authorization.startsWith("Bearer ")) {

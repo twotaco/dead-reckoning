@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { CopyCommand } from "./MakerPages.js";
-import { formatWhen, WORLD_REFRESH_MS, type ConnectionProtocol, type DeviceModel, type WorldView } from "./Platform.js";
+import { formatWhen, WORLD_REFRESH_MS, type DeviceModel, type WorldView } from "./Platform.js";
 import { apiRequest } from "./session.js";
 
 /** One of a World's Gateways, as its owner sees it. A Gateway is never a device, a Body or a Mate. */
@@ -340,6 +340,40 @@ export function TuyaSteps() {
   );
 }
 
+/** True when one of the model's ways to connect speaks the Tapo local protocol. */
+export const isTapoModel = (model: Pick<DeviceModel, "connections"> | undefined): boolean =>
+  (model?.connections ?? []).some((way) => way.protocol === "tapo-local");
+
+/** What the owner does outside Animates for a Tapo device. */
+export function TapoSteps() {
+  return (
+    <div className="connect-line">
+      <p>To connect a Tapo device, you do this once outside Animates:</p>
+      <ol>
+        <li>Add the device in the Tapo app.</li>
+        <li>In the app, turn on Third-Party Compatibility if newer firmware asks for it.</li>
+        <li>Reserve the device&apos;s address in your router, so it does not change.</li>
+        <li>Turn off the device&apos;s automatic firmware updates. An update has broken local access before.</li>
+      </ol>
+      <p className="muted">You enter the device&apos;s address and your Tapo account on the gateway&apos;s computer, never here.</p>
+    </div>
+  );
+}
+
+/** True only for a device that answered before and whose last check could not reach it. */
+export function doesNotAnswer(device: Pick<Device, "found" | "capabilities">): boolean {
+  const silent = (device.found?.parts ?? []).some((part) => part.checks.some((check) => !check.ok && check.reason === "unreachable"));
+  return silent && device.capabilities.some((capability) => capability.status === "available");
+}
+
+export function TapoSilentNote() {
+  return (
+    <p className="form-error" role="status">
+      This device does not answer. A firmware update or a changed address are the usual causes.
+    </p>
+  );
+}
+
 /** The door lock's remote unlock only works while someone is at the lock. */
 export const REMOTE_UNLOCK = "tuya.action.remote-unlock";
 export function RemoteUnlockNote() {
@@ -351,154 +385,3 @@ export function RemoteUnlockNote() {
   );
 }
 
-/* ---- Add a device model: through a gateway at home ---- */
-
-export type GatewayDraft = Readonly<{
-  protocol: string;
-  /** Protocol feature to the model's capability name; empty means not used. */
-  features: Readonly<Record<string, string>>;
-  /** What the maker typed, by field or setting name. */
-  defaults: Readonly<Record<string, string>>;
-}>;
-export const EMPTY_GATEWAY_DRAFT: GatewayDraft = { protocol: "", features: {}, defaults: {} };
-
-type DefaultInput = Readonly<{ name: string; label: string; start: string; number: boolean; min?: number | undefined; max?: number | undefined }>;
-type CapabilityChoice = Readonly<{ name: string; kind: "read" | "physical_action" }>;
-
-/** A feature maps to a capability of its own kind: readings and events are senses, actions are actions. */
-const kindOf = (feature: Readonly<{ kind?: string }>): CapabilityChoice["kind"] => (feature.kind === "action" ? "physical_action" : "read");
-
-/** A feature name ending in `:*` stands for any code after the colon, such as `status:va_temperature`. */
-const isPattern = (name: string) => name.endsWith(":*");
-const patternPrefix = (name: string) => name.slice(0, -1);
-
-/** The protocol's feature for a name: an exact one, else the pattern it falls under. */
-function featureOf(protocol: ConnectionProtocol | undefined, name: string) {
-  return protocol?.features[name]
-    ?? Object.entries(protocol?.features ?? {}).find(([key]) => isPattern(key) && name.startsWith(patternPrefix(key)) && name.length > patternPrefix(key).length)?.[1];
-}
-
-/** The fields a model may give a default for: not secret, and with a value of their own to start from. */
-function defaultableFields(protocol: ConnectionProtocol) {
-  return Object.entries(protocol.connectionFields).filter(([, field]) => field.secret !== true && field.default !== undefined);
-}
-
-/** The body for a proposal: only mapped features, and only defaults that differ from the protocol's own. */
-export function gatewayBody(draft: GatewayDraft, protocols: readonly ConnectionProtocol[]) {
-  const protocol = protocols.find((item) => item.slug === draft.protocol);
-  const features = Object.fromEntries(Object.entries(draft.features).filter(([name, capability]) => capability !== "" && featureOf(protocol, name) !== undefined));
-  const defaults: Record<string, string | number> = {};
-  if (protocol !== undefined) {
-    const own = [
-      ...defaultableFields(protocol).map(([name, field]) => [name, field.default] as const),
-      ...Object.entries(protocol.settings).map(([name, setting]) => [name, setting.default] as const),
-    ];
-    for (const [name, original] of own) {
-      const typed = draft.defaults[name];
-      if (typed === undefined || typed.trim() === "" || typed === String(original)) continue;
-      defaults[name] = typeof original === "number" ? Number(typed) : typed;
-    }
-  }
-  return { protocol: draft.protocol, features, ...(Object.keys(defaults).length === 0 ? {} : { defaults }) };
-}
-
-/** Choose a protocol, map each of its features to one of the model's capabilities, and set the model's defaults. */
-export function GatewayMapping({ protocols, capabilities, value, onChange }: Readonly<{
-  protocols: readonly ConnectionProtocol[];
-  capabilities: readonly CapabilityChoice[];
-  value: GatewayDraft;
-  onChange: (value: GatewayDraft) => void;
-}>) {
-  const protocol = protocols.find((item) => item.slug === value.protocol);
-  return (
-    <fieldset className="capability-draft">
-      <legend>Through a gateway at home</legend>
-      {protocols.length === 0 ? (
-        <p className="muted">No gateway protocols are in the registry yet.</p>
-      ) : (
-        <>
-          <label htmlFor="gateway-protocol">Protocol</label>
-          <select id="gateway-protocol" value={value.protocol} onChange={(event) => onChange({ ...EMPTY_GATEWAY_DRAFT, protocol: event.target.value })}>
-            <option value="">Choose a protocol…</option>
-            {protocols.map((item) => <option key={item.slug} value={item.slug}>{item.name}</option>)}
-          </select>
-        </>
-      )}
-      {protocol !== undefined && (
-        <>
-          <p className="muted">{protocol.summary}</p>
-          {Object.entries(protocol.features).map(([name, feature]) => {
-            const kind = kindOf(feature);
-            const choices = capabilities.filter((capability) => capability.kind === kind && capability.name.trim() !== "");
-            if (isPattern(name)) {
-              return <PatternFeature key={name} name={name} summary={feature.summary ?? name} choices={choices} value={value} onChange={onChange} />;
-            }
-            return (
-              <div key={name}>
-                <label htmlFor={`gateway-feature-${name}`}>{feature.summary ?? name}</label>
-                <select id={`gateway-feature-${name}`} value={value.features[name] ?? ""}
-                  onChange={(event) => onChange({ ...value, features: { ...value.features, [name]: event.target.value } })}>
-                  <option value="">Not used</option>
-                  {choices.map((capability) => <option key={capability.name} value={capability.name}>{capability.name}</option>)}
-                </select>
-              </div>
-            );
-          })}
-          {([
-            ...defaultableFields(protocol).map(([name, field]): DefaultInput => ({
-              name, label: field.label ?? name, start: String(field.default), number: typeof field.default === "number",
-            })),
-            ...Object.entries(protocol.settings).map(([name, setting]): DefaultInput => ({
-              name, label: `${setting.label ?? name}${setting.unit === undefined ? "" : ` (${setting.unit})`}`,
-              start: String(setting.default ?? ""), number: true, min: setting.min, max: setting.max,
-            })),
-          ]).map((item) => (
-            <div key={item.name}>
-              <label htmlFor={`gateway-default-${item.name}`}>{item.label}</label>
-              <input id={`gateway-default-${item.name}`} value={value.defaults[item.name] ?? item.start}
-                type={item.number ? "number" : "text"} min={item.min} max={item.max}
-                onChange={(event) => onChange({ ...value, defaults: { ...value.defaults, [item.name]: event.target.value } })} />
-            </div>
-          ))}
-        </>
-      )}
-    </fieldset>
-  );
-}
-
-/** A pattern feature: the maker types each code (a Tuya status code or a command) and picks the capability it maps to. */
-function PatternFeature({ name, summary, choices, value, onChange }: Readonly<{
-  name: string;
-  summary: string;
-  choices: readonly CapabilityChoice[];
-  value: GatewayDraft;
-  onChange: (value: GatewayDraft) => void;
-}>) {
-  const prefix = patternPrefix(name);
-  const [code, setCode] = useState("");
-  const mapped = Object.entries(value.features).filter(([key]) => key.startsWith(prefix) && key.length > prefix.length);
-  const set = (key: string, capability: string) => onChange({ ...value, features: { ...value.features, [key]: capability } });
-  const clear = ([key]: readonly [string, string]) => {
-    onChange({ ...value, features: Object.fromEntries(Object.entries(value.features).filter(([name]) => name !== key)) });
-  };
-  return (
-    <fieldset className="capability-draft">
-      <legend>{summary}</legend>
-      {mapped.map((entry) => (
-        <div key={entry[0]}>
-          <label htmlFor={`gateway-feature-${entry[0]}`}>{entry[0].slice(prefix.length)}</label>
-          <select id={`gateway-feature-${entry[0]}`} value={entry[1]} onChange={(event) => set(entry[0], event.target.value)}>
-            <option value="">Not used</option>
-            {choices.map((capability) => <option key={capability.name} value={capability.name}>{capability.name}</option>)}
-          </select>
-          <button type="button" className="link-button" onClick={() => clear(entry)}>Remove</button>
-        </div>
-      ))}
-      <label htmlFor={`gateway-code-${prefix}`}>Code</label>
-      <input id={`gateway-code-${prefix}`} maxLength={60} value={code} placeholder={prefix === "status:" ? "va_temperature" : "switch_1"}
-        onChange={(event) => setCode(event.target.value)} />
-      <button type="button" className="link-button" disabled={!/^[a-z0-9_]+$/u.test(code.trim())}
-        onClick={() => { set(`${prefix}${code.trim()}`, ""); setCode(""); }}>Map this code</button>
-    </fieldset>
-  );
-}

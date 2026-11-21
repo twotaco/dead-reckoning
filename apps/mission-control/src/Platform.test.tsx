@@ -2,13 +2,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  ActionStatus, ConnectedNote, ConnectLine, DeviceForm, DirectorSettings, EMPTY_MATE, enterSends, MateForm, modeLine, ProposeModel, SkinDesigner, SpeakBox, SpendWarning, TryPanel, WorldSettings,
-  spendWarningOf, warningForAddress, sshLine, suggestSlug, WorldSetup, type MemberWorldView,
+  ActionStatus, ConnectedNote, ConnectLine, DeviceForm, DirectorSettings, EMPTY_MATE, enterSends, MateForm, modeLine, SkinDesigner, SpeakBox, SpendWarning, TryPanel, WorldSettings,
+  spendWarningOf, warningForAddress, sshLine, suggestSlug, type MemberWorldView,
 } from "./MakerPages.js";
 import { MateCards } from "./Platform.js";
-import { canonicalPath, Channel, Platform, routeFor, type ChannelEntry, type WorldView } from "./Platform.js";
+import { WorldSetup } from "./setup-with-device-manage.js";
+import { ADDED_AT_SETUP, canonicalPath, Channel, deviceAddress, deviceOf, Platform, routeFor, type ChannelEntry, type WorldView } from "./Platform.js";
 import { setKiroween } from "./kiroween.js";
-import type { SessionState } from "./session.js";
 
 const world: WorldView = {
   worldId: "6f1c2a4e-9b7d-4c3a-8e21-5d0f3b9a7c11",
@@ -17,7 +17,7 @@ const world: WorldView = {
   platform: { name: "Animates", tagline: "Bring your devices to life together." },
   worlds: [
     { id: "dead-reckoning", name: "Dead Reckoning", status: "live", featured: true, route: "/world", summary: "Forgotten machines wake up." },
-    { id: "cottage-guardian", name: "Cottage Guardian", status: "planned", featured: false, route: null, summary: "A practical assessment." },
+    { id: "home_guardian", name: "Home Guardian", status: "planned", featured: false, route: null, summary: "A practical assessment." },
   ],
   smallWorld: {
     name: "Test cottage",
@@ -230,24 +230,16 @@ describe("Platform", () => {
     expect(ways).not.toContain("Something I built");
   });
 
-  it("shows the registry as model cards in the Animates look, and asks a visitor to sign in to add one", () => {
+  it("shows the registry as model cards in the Animates look, with no form to add one", () => {
     const html = renderToStaticMarkup(<Platform initialRoute="/registry" initialWorld={world} />);
     expect(html).toContain('<div class="plain-page world-skin"><main class="platform">');
     expect(html).toContain('<div class="pp-model-grid"><article class="device-card pp-model">');
     expect(html).toContain('<span class="cap-kind">Sense</span>');
     expect(html).toContain('<p class="proof proof-no">Not yet proven on a real device</p>');
     expect(html).not.toContain("section-number");
-    expect(html).toContain("Sign in to add it");
-    expect(html).toContain('<a class="button-link" href="/sign-in"');
-  });
-
-  it("groups the form to propose a device model", () => {
-    const html = renderToStaticMarkup(<ProposeModel session={{ kind: "signed_in", email: "maker@example.com" } as SessionState}
-      navigate={() => () => undefined} onProposed={() => undefined} />);
-    expect(html).toContain('<form class="setup-form wt-groups pp-propose">');
-    const groups = [...html.matchAll(/<h4>([^<]+)<\/h4>/gu)].map((match) => match[1]);
-    expect(groups).toEqual(["What it is", "How it connects", "What it can do"]);
-    expect(html).toContain(">Add to the registry</button>");
+    expect(html).not.toContain("Sign in to add it");
+    expect(html).not.toContain("Add a device model");
+    expect(html).toContain(ADDED_AT_SETUP);
   });
 
   it("dresses the world page in its owner's skin and painted background, refusing anything else", () => {
@@ -305,8 +297,9 @@ describe("Platform", () => {
     };
     const html = renderToStaticMarkup(<WorldSetup view={member} change={async () => true} />);
     expect(html).toContain("Devices and Mates");
-    expect(html).toContain("This is <strong>Deep Focus</strong>");
-    for (const label of ["Try it", ">Edit<", ">Pause<", "Detach Deep Focus", ">Remove<", "Add a device", "Waiting for a device", "Edit Gizmo"]) {
+    expect(html).toContain("<strong>Deep Focus</strong>");
+    expect(html).toContain("The device and Deep Focus");
+    for (const label of ["Try it", "Make a portrait of Deep Focus", ">Pause<", "Detach Deep Focus", ">Remove<", "Add a device", "Waiting for a device", "Edit Gizmo"]) {
       expect(html).toContain(label);
     }
     expect(html).not.toContain("Register a device");
@@ -316,7 +309,7 @@ describe("Platform", () => {
       smallWorld: { ...member.smallWorld, devices: member.smallWorld.devices.map((device) => ({ ...device, paused: true })) },
     }} />);
     expect(paused).toContain(">Resume<");
-    expect(paused).toContain("Deep Focus is asleep while the device is paused.");
+    expect(paused).toMatch(/<strong>Deep Focus<\/strong><span class="muted"> is asleep while the device is paused.<\/span>/u);
   });
 
   it("connects something built through its board, then shows what the board found to confirm", () => {
@@ -634,5 +627,25 @@ describe("the Kiroween switch", () => {
     const html = renderPage("channel");
     expect(html).toMatch(/<nav class="platform-nav pl-nav"/u);
     expect(html).not.toContain("kiroween-switch");
+  });
+});
+
+describe("a device's page address (Device cards at a glance Requirement 5.5)", () => {
+  const id = "3a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c41";
+
+  it("is /worlds/<slug>/devices/<device id>, and reads back to its World and device", () => {
+    expect(deviceAddress("cottage", id)).toBe(`/worlds/cottage/devices/${id}`);
+    expect(routeFor(`/worlds/cottage/devices/${id}`)).toBe(`/worlds/cottage/devices/${id}`);
+    expect(routeFor(`/worlds/Cottage/devices/${id.toUpperCase()}/`)).toBe(`/worlds/cottage/devices/${id}`);
+    expect(deviceOf(`/worlds/cottage/devices/${id}`)).toEqual({ slug: "cottage", deviceId: id });
+  });
+
+  it("leaves the older addresses as they were", () => {
+    expect(routeFor("/worlds/cottage")).toBe("/worlds/cottage");
+    expect(routeFor("/dead-reckoning")).toBe("/world");
+    expect(routeFor("/registry")).toBe("/registry");
+    expect(deviceOf("/worlds/cottage")).toBeNull();
+    expect(routeFor("/worlds/cottage/devices/not-an-id")).toBe("/");
+    expect(deviceOf("/worlds/cottage/devices/not-an-id")).toBeNull();
   });
 });

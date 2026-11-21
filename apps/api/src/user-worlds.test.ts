@@ -15,7 +15,6 @@ import { WorldThemeError, type WorldTheme } from "@dead-reckoning/application";
 import { LocalMissionControlService } from "./mission-control.js";
 import type { SkinImageAddress, SkinImageStore } from "./skin-images.js";
 import {
-  PgWorldDirectory,
   UserWorldsError,
   UserWorldsService,
   type MemberWorld,
@@ -117,6 +116,8 @@ function setupHarness(
           },
         },
         episodes: episodeRepository,
+        // Support only: the episode list now reads posts and accounts, so the double must answer them. No assertion changed.
+        social: { listPosts: async () => [], listAccounts: async () => [] },
         channel,
         pendingWork,
       } as unknown as TenantRepositories);
@@ -132,7 +133,6 @@ function setupHarness(
       worlds.push(world("3a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c41", "administrator", name));
       return { environmentId: "3a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c41" };
     },
-    proposeModel: vi.fn(async () => ({ id: "model-1" })),
   };
   const designTheme = vi.fn(async () => ({ theme: { ...THEME, backdrop: null }, imagePrompt: "A balcony garden at dawn" }));
   const drafts = new Map<string, Uint8Array>();
@@ -428,69 +428,11 @@ describe("signed-in makers", () => {
     await operator.api.close();
   });
 
-  it("accepts a registry proposal from a signed-in maker only", async () => {
-    const { api, directory } = setupHarness();
-    const payload = {
-      manufacturer: "Wyze", model: "Cam v3", connectionType: "vendor_cloud",
-      capabilities: [{ name: "camera.still-frame", kind: "read", summary: "Capture a still." }],
-    };
-    expect((await api.inject({ method: "POST", url: "/api/registry/proposals", payload })).statusCode).toBe(401);
-    const proposed = await api.inject({ method: "POST", url: "/api/registry/proposals", headers: auth, payload });
-    expect(proposed.statusCode).toBe(201);
-    expect(directory.proposeModel).toHaveBeenCalledWith("auth-user-1", expect.objectContaining({
-      manufacturer: "Wyze", model: "Cam v3", connectionType: "vendor_cloud",
-      capabilities: [{ name: "camera.still-frame", kind: "read", summary: "Capture a still." }],
-    }));
-    await api.close();
-  });
-
-  it("passes a proposal's type and each capability's verbs to the directory, and gives no type as other", async () => {
-    const { api, directory } = setupHarness();
-    const capabilities = [{ name: "x.reading.level", kind: "read", summary: "A level.", verbs: ["measures"] }];
-    const typed = await api.inject({
-      method: "POST", url: "/api/registry/proposals", headers: auth,
-      payload: { manufacturer: "Acme", model: "Gauge", type: "sensor", capabilities },
-    });
-    expect(typed.statusCode).toBe(201);
-    expect(directory.proposeModel).toHaveBeenLastCalledWith("auth-user-1", expect.objectContaining({ type: "sensor", capabilities }));
-    await api.inject({ method: "POST", url: "/api/registry/proposals", headers: auth, payload: { manufacturer: "Acme", model: "Plain", capabilities: [] } });
-    expect(directory.proposeModel).toHaveBeenLastCalledWith("auth-user-1", expect.objectContaining({ type: "other" }));
-    await api.close();
-  });
-
-  it("calls the ten-argument registry function with the type, and shows a refused type as a plain message", async () => {
-    const calls: unknown[][] = [];
-    const database = {
-      query: async (sql: string, values: readonly unknown[]) => {
-        calls.push([sql, ...values]);
-        if (values[9] === "toaster") throw Object.assign(new Error("the type must be one of: sensor, camera"), { code: "23514" });
-        return { rows: [{ id: "model-9" }] } as never;
-      },
-    };
-    const proposal = {
-      manufacturer: "Acme", model: "Gauge", category: "", type: "sensor", connectionType: null, connectionDetail: "",
-      capabilities: [{ name: "x.reading.level", kind: "read" as const, summary: "A level.", verbs: ["measures"] }], notes: "", connections: [],
-    };
-    expect(await new PgWorldDirectory(database).proposeModel("auth-user-1", proposal)).toEqual({ id: "model-9" });
-    expect(calls[0]![0]).toMatch(/propose_device_model\(\$1, \$2, \$3, \$4, \$5, \$6, \$7::jsonb, \$8, \$9::jsonb, \$10\)/u);
-    expect(calls[0]!.slice(1)).toEqual(["auth-user-1", "Acme", "Gauge", "", null, "", JSON.stringify(proposal.capabilities), "", "[]", "sensor"]);
-    const refused = new PgWorldDirectory(database).proposeModel("auth-user-1", { ...proposal, type: "toaster" });
-    await expect(refused).rejects.toThrow("The type must be one of: sensor, camera");
-    await expect(refused).rejects.toBeInstanceOf(UserWorldsError);
-  });
-
-  it("passes a Tuya Control's command, its sensitive mark and an Event's mark to the registry check", async () => {
-    const { api, directory } = setupHarness();
-    const capabilities = [
-      { name: "tuya.action.unlock", kind: "physical_action", summary: "Unlock.", command: { code: "lock_motor_state", value: false }, sensitive: true },
-      { name: "tuya.event.doorbell", kind: "read", summary: "Doorbell.", reports: "event" },
-    ];
-    const proposed = await api.inject({
-      method: "POST", url: "/api/registry/proposals", headers: auth,
-      payload: { manufacturer: "Acme", model: "Lock", connectionType: "local_bridge", capabilities },
-    });
-    expect(proposed.statusCode).toBe(201);
-    expect(directory.proposeModel).toHaveBeenCalledWith("auth-user-1", expect.objectContaining({ capabilities }));
+  it("no longer takes registry proposals: the route is gone", async () => {
+    const { api } = setupHarness();
+    const payload = { manufacturer: "Wyze", model: "Cam v3", capabilities: [] };
+    expect((await api.inject({ method: "POST", url: "/api/registry/proposals", headers: auth, payload })).statusCode).toBe(404);
+    expect((await api.inject({ method: "POST", url: "/api/registry/proposals", payload })).statusCode).toBe(404);
     await api.close();
   });
 

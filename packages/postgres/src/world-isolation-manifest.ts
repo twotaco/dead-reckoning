@@ -507,6 +507,39 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
     writer: update("background_agent", "episode_write", "title = 'changed'"),
   },
   {
+    table: "social_account",
+    class: "world",
+    ownership: "world",
+    seed: `INSERT INTO app.social_account (id, organization_id, environment_id, platform, account_name, credential_ciphertext, credential_issued_at)
+      VALUES ({{id:social_account}}, {{org}}, {{env}}, 'instagram', 'isolation {{W}}', '\\x00'::bytea, now())`,
+    key: { id: "{{id:social_account}}" },
+    reader: read("administrator"),
+    writer: null,
+    ownershipNote: definerOnly,
+  },
+  {
+    table: "episode_post",
+    class: "world",
+    ownership: "world",
+    seed: `INSERT INTO app.episode_post (id, organization_id, environment_id, episode_id, account_id, platform, account_name, state, caption, format)
+      VALUES ({{id:episode_post}}, {{org}}, {{env}}, {{id:episode}}, {{id:social_account}}, 'instagram', 'isolation {{W}}', 'waiting', 'A caption', 'reel')`,
+    key: { id: "{{id:episode_post}}" },
+    reader: read("administrator"),
+    writer: null,
+    ownershipNote: definerOnly,
+  },
+  {
+    table: "social_connect_state",
+    class: "world",
+    ownership: "world",
+    seed: `INSERT INTO app.social_connect_state (state_hash, organization_id, environment_id, platform, user_id, expires_at)
+      VALUES (sha256(convert_to('world-isolation-social-{{W}}', 'UTF8')), {{org}}, {{env}}, 'instagram', {{id:administrator}}, now() + interval '1 hour')`,
+    key: { user_id: "{{id:administrator}}" },
+    reader: null,
+    writer: null,
+    noRuntimeAccess: noAccess,
+  },
+  {
     table: "pending_work",
     class: "world",
     ownership: "world",
@@ -520,8 +553,10 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
     table: "world_fact",
     class: "world",
     ownership: "world",
-    seed: `INSERT INTO app.world_fact (id, organization_id, environment_id, statement, sources)
-      VALUES ({{id:world_fact}}, {{org}}, {{env}}, 'The door in {{W}} is red', '["seed"]')`,
+    seed: `INSERT INTO app.world_fact (id, organization_id, environment_id, statement, sources, replaces)
+      VALUES ({{id:world_fact_before}}, {{org}}, {{env}}, 'The door in {{W}} was green', '["seed"]', NULL),
+        ({{id:world_fact}}, {{org}}, {{env}}, 'The door in {{W}} is red', '["seed"]', {{id:world_fact_before}})`,
+    // Replaces an earlier fact of its own World, so the replaces key can be probed.
     key: { id: "{{id:world_fact}}" },
     reader: read("administrator"),
     writer: update("background_agent", "character_write", "retired_at = now(), retired_reason = 'changed'"),

@@ -1,17 +1,13 @@
 import { createHash } from "node:crypto";
 
-import type { TenantRepositories, TenantTransactionRunner } from "@dead-reckoning/postgres";
 import { describe, expect, it, vi } from "vitest";
 
 import { createApi } from "./app.js";
 import type { ControllerService } from "./controllers.js";
 import { GatewayService } from "./gateways.js";
-import { LocalMissionControlService } from "./mission-control.js";
-import { UserWorldsService, type MemberWorld, type SessionVerifier, type WorldDirectory } from "./user-worlds.js";
 
 const ORG = "6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 const OWNED = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4e";
-const USER = "2a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c40";
 const LOCK = "3a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c41";
 const OTHER = "3a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c42";
 const ACTION = "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c44";
@@ -158,42 +154,3 @@ describe("the Tuya routes", () => {
   });
 });
 
-describe("the owner's capability switch route", () => {
-  const verifier: SessionVerifier = { verify: async () => ({ subject: "auth-user-1" }) };
-  const member = (role: MemberWorld["role"]): MemberWorld =>
-    ({ userId: USER, organizationId: ORG, environmentId: OWNED, slug: "cottage", name: "Cottage", description: null, experience: null, role, personal: true });
-
-  function owner(role: MemberWorld["role"]) {
-    const setSwitch = vi.fn(async () => undefined);
-    const runner: TenantTransactionRunner = {
-      run: async (_context, operation) => operation({ deviceActions: { setSwitch } } as unknown as TenantRepositories),
-    };
-    const directory = { listWorlds: async () => [member(role)] } as unknown as WorldDirectory;
-    const users = new UserWorldsService(verifier, directory, runner);
-    vi.spyOn(users, "getWorld").mockResolvedValue({ ok: true } as never);
-    const api = createApi({ missionControl: new LocalMissionControlService(), users, publicOrigin: "https://animates.example" });
-    return { api, setSwitch };
-  }
-  const url = `/api/worlds/${OWNED}/devices/${LOCK}/capabilities/${UNLOCK}/switch`;
-  const auth = { authorization: "Bearer good" };
-
-  it("lets the owner turn a capability On or Off, and refuses an operator, an observer, a stranger and a non-boolean", async () => {
-    const admin = owner("administrator");
-    expect((await admin.api.inject({ method: "PUT", url, headers: auth, payload: { enabled: true } })).statusCode).toBe(200);
-    expect(admin.setSwitch).toHaveBeenCalledWith(OWNED, LOCK, UNLOCK, true);
-    expect((await admin.api.inject({ method: "PUT", url, headers: auth, payload: { enabled: "yes" } })).statusCode).toBe(400);
-    expect((await admin.api.inject({ method: "PUT", url, payload: { enabled: true } })).statusCode).toBe(401);
-    expect(admin.setSwitch).toHaveBeenCalledTimes(1);
-    // A malformed device id or an over-long capability name is a 400, and never reaches the database.
-    for (const bad of [`/api/worlds/${OWNED}/devices/not-a-uuid/capabilities/${UNLOCK}/switch`,
-                       `/api/worlds/${OWNED}/devices/${LOCK}/capabilities/${"x".repeat(101)}/switch`]) {
-      expect((await admin.api.inject({ method: "PUT", url: bad, headers: auth, payload: { enabled: true } })).statusCode).toBe(400);
-    }
-    expect(admin.setSwitch).toHaveBeenCalledTimes(1);
-    for (const role of ["operator", "observer"] as const) {
-      const other = owner(role);
-      expect((await other.api.inject({ method: "PUT", url, headers: auth, payload: { enabled: false } })).statusCode).toBe(403);
-      expect(other.setSwitch).not.toHaveBeenCalled();
-    }
-  });
-});

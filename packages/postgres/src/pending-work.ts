@@ -3,7 +3,7 @@ import type { QueryResultRow } from "pg";
 import type { RepositoryTransactionClient } from "./repositories.js";
 import type { VerifiedPrincipalContext } from "./transaction-runner.js";
 
-export type PendingWorkKind = "observation" | "mate_turn" | "director_turn" | "heartbeat" | "investigation_step" | "diary" | "wrap_up" | "consolidate" | "perceive" | "action_outcome";
+export type PendingWorkKind = "observation" | "mate_turn" | "director_turn" | "heartbeat" | "investigation_step" | "diary" | "wrap_up" | "consolidate" | "perceive" | "action_outcome" | "social_post" | "social_post_check" | "social_refresh";
 
 /** What a `perceive` job carries: one Perception, who receives it, and where it stands in its Moment. */
 export type PerceivePayload = Readonly<{

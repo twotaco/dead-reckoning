@@ -107,7 +107,7 @@ export function shortEstablish(input: EstablishInput): Readonly<{ shown: unknown
     const withClaims = (item: unknown) => (isRecord(item) ? { ...item, sources: realClaims(item.sources, ids) } : item);
     return {
       ...raw,
-      add: each(raw.add, withClaims),
+      add: each(raw.add, (item) => withClaims(realKey(item, "replaces", ids))),
       retire: each(raw.retire, (item) => withClaims(realKey(item, "id", ids))),
     };
   };

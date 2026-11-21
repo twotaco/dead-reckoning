@@ -77,6 +77,10 @@ export type WorldView = Readonly<{
         card?: CardEntry;
         /** The owner hid this sense: the card lists it under Hidden senses and no Mate is given it. */
         hidden: boolean;
+        /** The owner's one choice for it: hidden first (Not on this device), then the switch (Not using). */
+        use: "in_use" | "not_using" | "not_on_device";
+        /** What it does, in up to three plain verbs, from its registry entry; empty for a battery or status reading. */
+        verbs: readonly string[];
         /** The value of its latest Observation, for a group row; null when there is none. */
         latestValue: string | null;
       }>[];
@@ -275,10 +279,10 @@ const EXPERIENCES = [
     summary: "A Halloween mystery in a forest cottage, starring Moulder, a retired Roomba, and Deep Focus, the deck camera. Follow along as they work out what is happening outside.",
   },
   {
-    id: "cottage_guardian",
-    name: "Cottage Guardian",
+    id: "home_guardian",
+    name: "Home Guardian",
     route: null,
-    summary: "A plain-spoken Mate who looks after an empty house and lets you know when something changes.",
+    summary: "A good-humoured Mate who minds the house while you're out and tells you what changed, and what the cat got up to.",
   },
 ] as const;
 
@@ -455,6 +459,8 @@ export function projectWorld(
           ...(actionEntryOf(definitionOf.get(capability.name)) === undefined ? {} : { action: actionEntryOf(definitionOf.get(capability.name))! }),
           ...(definitionOf.get(capability.name)?.card === undefined ? {} : { card: definitionOf.get(capability.name)!.card! }),
           hidden: capability.hidden === true,
+          use: capability.hidden === true ? "not_on_device" as const : capability.ownerEnabled === false ? "not_using" as const : "in_use" as const,
+          verbs: definitionOf.get(capability.name)?.verbs ?? [],
           latestValue: capability.latestValue ?? null,
         })),
       connected,

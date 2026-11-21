@@ -26,6 +26,7 @@ import { PgWorldSetupRepository, type WorldSetupRepository } from "./world-setup
 import { PgPendingWorkRepository, type PendingWorkRepository } from "./pending-work.js";
 import { PgChannelRepository, type ChannelRepository } from "./channel-repository.js";
 import { PgEpisodeRepository, type EpisodeRepository } from "./episode-repository.js";
+import { PgSocialRepository } from "./social-repository.js";
 import { PgControllerRepository, type ControllerRepository } from "./controller-repository.js";
 import { PgGatewayRepository, type GatewayRepository } from "./gateway-repository.js";
 import { PgDeviceActionRepository, type DeviceActionRepository } from "./device-action-repository.js";
@@ -230,6 +231,7 @@ export type TenantRepositories = Readonly<{
   characterTurns: CharacterTurnRepository;
   worldSetup: WorldSetupRepository;
   episodes: EpisodeRepository;
+  social: PgSocialRepository;
   pendingWork: PendingWorkRepository;
   channel: ChannelRepository;
   controller: ControllerRepository;
@@ -1761,6 +1763,7 @@ export function createTenantRepositories(
     characterTurns: new PgCharacterTurnRepository(client, context),
     worldSetup: new PgWorldSetupRepository(client, context),
     episodes: new PgEpisodeRepository(client, context),
+    social: new PgSocialRepository(client, context),
     pendingWork: new PgPendingWorkRepository(client, context),
     channel: new PgChannelRepository(client, context),
     controller: new PgControllerRepository(client, context),
