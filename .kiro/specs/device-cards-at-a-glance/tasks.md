@@ -94,11 +94,21 @@ Rules that hold for every group:
   - [x] 6.3 Run `npm run build`, `npm run lint` and `npm test` once more on the merged branch and report the counts.
   - Proved by: the full run, reported with its test count.
 
-- [ ] 7. Owner: look at it on the real devices (needs the owner)
-  - [ ] 7.1 Needs the owner. Deploy the build to the owner's environment, and apply migration `1762100000067` there. The owner does this, or asks for it.
-  - [ ] 7.2 Needs the owner. Open Moulder's card and the Tuya lock's card on the live World. Check the card reads in a moment, the Status_Line is true, the Count_Line matches what is switched on, and Open reaches the page.
-  - [ ] 7.3 Needs the owner. On the lock, set the doorbell Not on this device and the card, the counts and the Mates stop showing it; put it back. Set a sense Not using and check readings still show on the page and no Mate is told.
-  - [ ] 7.4 Needs the owner. A missed-return alert on a real or replayed run shows at the top of Moulder's card.
-  - [ ] 7.5 Needs the owner. On Moulder's page, open Advanced: it says "Using safe defaults"; press Change limits, change one limit, save, and check the page lists it as changed. Check "Let its Mate propose short moves" is under the movement capability.
-  - [ ] 7.6 Needs the owner. Look at the screenshots in Design, Testing, and open the public World signed out and check it shows Mate cards only.
-  - [ ] 7.7 Needs the owner. Decide whether the old `switch` and `hidden` routes can be removed in a later story.
+- [x] 7. Owner: look at it on the real devices (needs the owner)
+  - [x] 7.1 Needs the owner. Deploy the build to the owner's environment, and apply migration `1762100000067` there. The owner does this, or asks for it.
+  - [x] 7.2 Needs the owner. Open Moulder's card and the Tuya lock's card on the live World. Check the card reads in a moment, the Status_Line is true, the Count_Line matches what is switched on, and Open reaches the page.
+  - [x] 7.3 Needs the owner. On the lock, set the doorbell Not on this device and the card, the counts and the Mates stop showing it; put it back. Set a sense Not using and check readings still show on the page and no Mate is told.
+  - [x] 7.4 Needs the owner. A missed-return alert on a real or replayed run shows at the top of Moulder's card.
+  - [x] 7.5 Needs the owner. On Moulder's page, open Advanced: it says "Using safe defaults"; press Change limits, change one limit, save, and check the page lists it as changed. Check "Let its Mate propose short moves" is under the movement capability.
+  - [x] 7.6 Needs the owner. Look at the screenshots in Design, Testing, and open the public World signed out and check it shows Mate cards only.
+  - [x] 7.7 Needs the owner. Decide whether the old `switch` and `hidden` routes can be removed in a later story.
+  - **Owner's results, 21 November 2026, on animates.world.** Every check passed.
+    - 7.1: deployed, and migration `1762100000067` applied to production.
+    - 7.2: the cards read at a glance and Open reaches the page. The owner asked for the page's layout to change; done on main:
+      - 12b129c: a way back at the top and the bottom; the sections on their own panels; a clearer Advanced bar; the limit fields side by side; spacing before the technical names.
+      - 9f5d928: the card full width, with Pause, More and Remove on it and the Mate's portrait as a button; editing the device and its Mate in a fold on the page instead of a separate view; every section folded by default.
+    - 7.3: the doorbell set Not on this device and put back; a sense set Not using kept its readings on the page, and no Mate mentioned it.
+    - 7.4: the missed-return alert shows at the top of Moulder's card.
+    - 7.5: Advanced says "Using safe defaults", a changed limit is listed, and "Let its Mate propose short moves" is under the movement capability.
+    - 7.6: the screenshots looked right, and the public World signed out shows Mate cards only.
+    - 7.7: the owner chose to remove them now. The `switch` and `hidden` routes and their service methods are gone (9f5d928); the database functions behind them stay.
