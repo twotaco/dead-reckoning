@@ -258,18 +258,28 @@ export class PgWorldRepository implements WorldRepository {
                (SELECT jsonb_agg(jsonb_build_object('capability', r.capability_name, 'setting', r.setting,
                                                     'smallest', r.smallest, 'largest', r.largest) ORDER BY r.capability_name, r.setting)
                 FROM app.action_setting_range AS r WHERE r.provider_id = p.id) AS ranges,
-               (SELECT max(o.received_at) FROM app.observation AS o
+               -- Read only for a device that turns (an action of its own or its parts' models takes a view or an owner
+               -- range); each walks a small index of its own (migration 72).
+               CASE WHEN st.steers THEN (SELECT max(o.received_at) FROM app.observation AS o
                 WHERE o.organization_id = p.organization_id AND o.environment_id = p.environment_id AND o.provider_id = p.id
-                  AND o.fact->>'movedBy' = 'itself') AS last_own_move_at,
-               (SELECT jsonb_agg(jsonb_build_object('id', s.id, 'at', s.received_at, 'position', s.fact->'position', 'mediaId', s.media_ids->>0)
+                  AND o.fact->>'movedBy' = 'itself') END AS last_own_move_at,
+               CASE WHEN st.steers THEN (SELECT jsonb_agg(jsonb_build_object('id', s.id, 'at', s.received_at, 'position', s.fact->'position', 'mediaId', s.media_ids->>0)
                                  ORDER BY s.received_at DESC)
                 FROM (SELECT o.id, o.received_at, o.fact, o.media_ids FROM app.observation AS o
                       WHERE o.organization_id = p.organization_id AND o.environment_id = p.environment_id AND o.provider_id = p.id
                         AND jsonb_typeof(o.fact->'position') = 'object' AND jsonb_typeof(o.media_ids->0) = 'string'
-                      ORDER BY o.received_at DESC LIMIT 6) AS s) AS recent_stills
+                      ORDER BY o.received_at DESC LIMIT 6) AS s) END AS recent_stills
         FROM app.provider AS p
         JOIN app.installed_device AS d
           ON d.provider_id = p.id AND d.organization_id = p.organization_id AND d.environment_id = p.environment_id
+        CROSS JOIN LATERAL (SELECT EXISTS (
+          SELECT 1 FROM catalog.device_model AS m
+          CROSS JOIN LATERAL jsonb_array_elements(m.capability_definitions) AS item
+          CROSS JOIN LATERAL jsonb_each(CASE WHEN jsonb_typeof(item->'action'->'settings') = 'object'
+                                             THEN item->'action'->'settings' ELSE '{}'::jsonb END) AS setting
+          WHERE (m.id = d.device_model_id
+                 OR m.id IN (SELECT part.device_model_id FROM app.installed_device_part AS part WHERE part.provider_id = p.id))
+            AND (setting.value->>'type' = 'view' OR setting.value->'ownerRange' = 'true'::jsonb)) AS steers) AS st
         LEFT JOIN app.controller AS c ON c.provider_id = p.id AND c.revoked_at IS NULL AND c.held_at IS NULL
         LEFT JOIN app.controller AS h ON h.provider_id = p.id AND h.revoked_at IS NULL AND h.held_at IS NOT NULL
         LEFT JOIN app.device_inventory AS i ON i.provider_id = p.id

@@ -28,6 +28,9 @@
 --                                                             command, so the trigger may add the view's fields)
 --   app.apply_device_checks(...)              1762100000063  (read, not changed: a Gateway's passing check of a
 --                                                             physical action records its text only)
+--   app.claim_device_action()                 1762100000035  (replaced: a copy with one step before the claim, which
+--                                                             closes unsent a waiting action outside the owner's
+--                                                             range set now; nothing else changed)
 --
 -- Two tables are created, each with row-level security enabled and forced, one select policy for the World's
 -- members (written like app.social_account's in 070) and a select grant to the runtime role. No other policy is
@@ -467,7 +470,7 @@ SECURITY DEFINER
 SET search_path = pg_catalog, app
 AS $$
 DECLARE
-  base text := left(coalesce(nullif(btrim(regexp_replace(wanted, '\s+', ' ', 'g')), ''), 'Camera preset'), 40);
+  base text := btrim(left(coalesce(nullif(btrim(regexp_replace(wanted, '\s+', ' ', 'g')), ''), 'Camera preset'), 40));
   candidate text := base;
   n integer := 1;
 BEGIN
@@ -684,6 +687,67 @@ GRANT EXECUTE ON FUNCTION app.remove_device_view(uuid, uuid) TO dead_reckoning_r
 GRANT EXECUTE ON FUNCTION app.set_action_setting_range(uuid, uuid, text, text, numeric, numeric) TO dead_reckoning_runtime;
 GRANT EXECUTE ON FUNCTION app.record_camera_presets(uuid, jsonb) TO dead_reckoning_runtime;
 
+-- ── The owner's range, checked in one place ────────────────────────────────
+-- The value a setting the owner limits takes when nobody gave one: the registry default moved inside the owner's
+-- range and onto its step (the same rule entryForDevice tells a Mate). Null when the range holds no step at all.
+CREATE FUNCTION app.owner_range_default(spec jsonb, smallest numeric, largest numeric)
+RETURNS numeric
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = pg_catalog
+AS $$
+DECLARE
+  step numeric := CASE WHEN jsonb_typeof(spec->'step') = 'number' AND (spec->>'step')::numeric > 0 THEN (spec->>'step')::numeric END;
+  amount numeric := least(largest, greatest(smallest, (spec->>'default')::numeric));
+BEGIN
+  IF step IS NULL THEN
+    RETURN amount;
+  END IF;
+  amount := round(amount / step) * step;
+  IF amount < smallest THEN amount := ceil(smallest / step) * step; END IF;
+  IF amount > largest THEN amount := floor(largest / step) * step; END IF;
+  RETURN CASE WHEN amount BETWEEN smallest AND largest THEN amount END;
+END;
+$$;
+REVOKE ALL ON FUNCTION app.owner_range_default(jsonb, numeric, numeric) FROM PUBLIC;
+
+-- Why a stored command is outside the owner's range on its device now (no range set, or a value outside it), or
+-- null when it is inside, or its entry limits nothing. Used where an action is stored and where it is claimed.
+CREATE FUNCTION app.owner_range_refusal(target_provider_id uuid, target_capability_id uuid, command jsonb)
+RETURNS text
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, app
+AS $$
+DECLARE
+  capability text := (SELECT c.name FROM app.provider_capability AS c WHERE c.id = target_capability_id);
+  entry jsonb := app.device_definition(target_provider_id, capability)->'action';
+  setting record;
+  bounds app.action_setting_range%ROWTYPE;
+  amount numeric;
+BEGIN
+  IF jsonb_typeof(entry->'settings') IS DISTINCT FROM 'object' OR command->>'action' IS DISTINCT FROM entry->>'do' THEN
+    RETURN NULL;
+  END IF;
+  FOR setting IN SELECT s.key, s.value AS spec FROM jsonb_each(entry->'settings') AS s(key, value)
+                 WHERE s.value->'ownerRange' = 'true'::jsonb LOOP
+    SELECT * INTO bounds FROM app.action_setting_range AS r
+    WHERE r.provider_id = target_provider_id AND r.capability_name = capability AND r.setting = setting.key;
+    IF NOT FOUND THEN
+      RETURN 'the owner has not set where it may look yet';
+    END IF;
+    amount := CASE WHEN jsonb_typeof(command->setting.key) = 'number' THEN (command->>setting.key)::numeric END;
+    IF amount IS NULL OR amount < bounds.smallest OR amount > bounds.largest THEN
+      RETURN format('%s must be from %s to %s here, the range the owner allows (it was %s)', setting.key,
+                    bounds.smallest, bounds.largest, coalesce(left(command->>setting.key, 40), 'nothing'));
+    END IF;
+  END LOOP;
+  RETURN NULL;
+END;
+$$;
+REVOKE ALL ON FUNCTION app.owner_range_refusal(uuid, uuid, jsonb) FROM PUBLIC;
+
 -- ── Resolving a view and checking a range, wherever an action is stored ────
 -- Does nothing for an action whose entry has no view setting and no ownerRange setting, so every other action is
 -- stored exactly as before. For a view: the device's live view by name (any case), or refused with the names it
@@ -704,6 +768,7 @@ DECLARE
   filled jsonb;
   bounds app.action_setting_range%ROWTYPE;
   amount numeric;
+  refusal text;
 BEGIN
   entry := app.device_definition(NEW.provider_id, (SELECT c.name FROM app.provider_capability AS c WHERE c.id = NEW.capability_id))->'action';
   IF jsonb_typeof(entry->'settings') IS DISTINCT FROM 'object' OR NOT EXISTS (
@@ -716,7 +781,8 @@ BEGIN
     RETURN NEW;
   END IF;
   FOR setting IN SELECT s.key, s.value AS spec FROM jsonb_each(entry->'settings') AS s(key, value) LOOP
-    IF setting.spec->>'type' = 'view' THEN
+    -- A command changed after it was stored keeps its view; only its range is checked again (below).
+    IF setting.spec->>'type' = 'view' AND TG_OP = 'INSERT' THEN
       given := btrim(coalesce(NEW.command->>setting.key, ''));
       SELECT * INTO chosen FROM app.device_view AS v
       WHERE v.provider_id = NEW.provider_id AND v.removed_at IS NULL AND lower(v.name) = lower(given);
@@ -733,28 +799,123 @@ BEGIN
       IF NEW.stopping_condition->>'action' = entry->>'do' THEN
         NEW.stopping_condition := NEW.stopping_condition || filled;
       END IF;
-    ELSIF setting.spec->'ownerRange' = 'true'::jsonb THEN
+    ELSIF setting.spec->'ownerRange' = 'true'::jsonb AND TG_OP = 'INSERT'
+          AND NOT (jsonb_typeof(NEW.parameters) = 'object' AND NEW.parameters ? setting.key) THEN
+      -- Not given: the registry default, moved inside the owner's range, as a Mate is told it is.
       SELECT * INTO bounds FROM app.action_setting_range AS r
       WHERE r.provider_id = NEW.provider_id AND r.setting = setting.key
         AND r.capability_name = (SELECT c.name FROM app.provider_capability AS c WHERE c.id = NEW.capability_id);
-      IF NOT FOUND THEN
-        RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'the owner has not set where it may look yet';
-      END IF;
-      amount := CASE WHEN jsonb_typeof(NEW.command->setting.key) = 'number' THEN (NEW.command->>setting.key)::numeric END;
-      IF amount IS NULL OR amount < bounds.smallest OR amount > bounds.largest THEN
-        RAISE EXCEPTION USING ERRCODE = '22023',
-          MESSAGE = format('%s must be from %s to %s here, the range the owner allows (it was %s)', setting.key,
-                           bounds.smallest, bounds.largest, coalesce(left(NEW.command->>setting.key, 40), 'nothing'));
+      amount := CASE WHEN FOUND THEN app.owner_range_default(setting.spec, bounds.smallest, bounds.largest) END;
+      IF amount IS NOT NULL THEN
+        NEW.command := NEW.command || jsonb_build_object(setting.key, amount);
+        IF NEW.stopping_condition->>'action' = entry->>'do' THEN
+          NEW.stopping_condition := NEW.stopping_condition || jsonb_build_object(setting.key, amount);
+        END IF;
       END IF;
     END IF;
   END LOOP;
+  refusal := app.owner_range_refusal(NEW.provider_id, NEW.capability_id, NEW.command);
+  IF refusal IS NOT NULL THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = refusal;
+  END IF;
   RETURN NEW;
 END;
 $$;
 
 CREATE TRIGGER action_record_resolve_device_settings
-BEFORE INSERT ON app.action_record
+BEFORE INSERT OR UPDATE OF command ON app.action_record
 FOR EACH ROW EXECUTE FUNCTION app.resolve_device_settings();
+
+-- ── The claim checks the owner's range again ───────────────────────────────
+-- A copy of 1762100000035's app.claim_device_action() with one step added before the claim: a waiting action a
+-- setting of which the owner limits, and which is outside the range set now, is closed unsent with the reason
+-- (Requirement 5.7), so it never depends on how fresh the Gateway's own copy of the ranges is.
+CREATE OR REPLACE FUNCTION app.claim_device_action()
+RETURNS TABLE (action_id uuid, claim_id uuid, command jsonb, requested_by text, mate_name text,
+               approved_command_json text, approved_command_sha256 text)
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog, app
+AS $$
+DECLARE
+  device_id uuid := app.current_controller_provider();
+  claimed app.action_record%ROWTYPE;
+BEGIN
+  IF device_id IS NULL OR NOT app.operation_is('action_claim') THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'only a device''s board claims its actions';
+  END IF;
+  UPDATE app.action_record SET approval_status = 'expired', finished_at = now(), updated_at = now(),
+         blocked_reason = CASE WHEN approval_status = 'pending' THEN 'nobody answered in time'
+                               ELSE 'the board didn''t pick it up in time' END,
+         version = version + 1
+  WHERE provider_id = device_id AND finished_at IS NULL AND command_status = 'not_claimed' AND expires_at <= now();
+  -- Taken but never reported, long past the longest action (a run, then home, is
+  -- about six minutes): the board lost it, perhaps restarting mid-action. Close it
+  -- as inconclusive so the device isn't busy forever.
+  UPDATE app.action_record SET command_status = 'uncertain', outcome = 'inconclusive', finished_at = now(), updated_at = now(),
+         device_response = jsonb_build_object('summary', 'The board took it but never said how it went, so nobody knows.'),
+         version = version + 1
+  WHERE provider_id = device_id AND finished_at IS NULL AND command_status = 'claimed' AND claimed_at <= now() - interval '15 minutes';
+
+  -- A movement action is dispatched only with its stored bytes and a digest that matches them.
+  -- Anything else is closed unsent, never rebuilt from other data.
+  UPDATE app.action_record AS r SET command_status = 'not_sent', finished_at = now(), updated_at = now(),
+         blocked_reason = 'its stored movement command is missing or does not match its digest', version = r.version + 1
+  WHERE r.provider_id = device_id AND r.finished_at IS NULL AND r.command_status = 'not_claimed'
+    AND coalesce(r.command->>'action', '') = 'bounded-movement-sequence'
+    AND (r.approved_command_json IS NULL OR r.approved_command_sha256 IS NULL
+         OR r.approved_command_sha256 <> encode(sha256(convert_to(r.approved_command_json, 'UTF8')), 'hex'));
+
+  -- Nor if the Body is no longer ready for exactly what was approved: the owner's enablement
+  -- applied at their current revision, readiness available, and the same validation key,
+  -- Driver revision and settings. Anything else is closed unsent.
+  UPDATE app.action_record AS r SET command_status = 'not_sent', finished_at = now(), updated_at = now(),
+         approval_status = CASE WHEN r.approval_status = 'pending' THEN 'expired' ELSE r.approval_status END,
+         blocked_reason = 'bounded movement is no longer ready on this device', version = r.version + 1
+  WHERE r.provider_id = device_id AND r.finished_at IS NULL AND r.command_status = 'not_claimed'
+    AND coalesce(r.command->>'action', '') = 'bounded-movement-sequence'
+    AND NOT EXISTS (
+      SELECT 1 FROM app.movement_capability_configuration AS c
+      WHERE c.provider_id = r.provider_id AND c.enabled_requested AND c.enabled_applied
+        AND c.applied_revision = c.owner_request_revision AND c.reported_readiness = 'available'
+        AND c.validation_key = r.approved_command_json::jsonb->>'validationKey'
+        AND c.driver_revision = r.approved_command_json::jsonb->>'driverRevision'
+        AND c.active_settings = r.approved_command_json::jsonb->'settings');
+
+  -- Steer gateway cameras: a setting the owner limits must still be inside the range set now, whatever the device's
+  -- own copy of the ranges says. Anything else is closed unsent, with the reason.
+  UPDATE app.action_record AS r SET command_status = 'not_sent', finished_at = now(), updated_at = now(),
+         blocked_reason = 'it is outside where the owner allows it to look now', version = r.version + 1
+  WHERE r.provider_id = device_id AND r.finished_at IS NULL AND r.command_status = 'not_claimed'
+    AND app.owner_range_refusal(r.provider_id, r.capability_id, r.command) IS NOT NULL;
+
+  UPDATE app.action_record AS a
+  SET claim_id = gen_random_uuid(), claimed_at = now(), command_status = 'claimed', updated_at = now(), version = version + 1
+  WHERE a.id = (
+    SELECT candidate.id FROM app.action_record AS candidate
+    WHERE candidate.provider_id = device_id AND candidate.finished_at IS NULL
+      AND candidate.approval_status = 'approved' AND candidate.command_status = 'not_claimed'
+      AND candidate.command IS NOT NULL
+    ORDER BY candidate.created_at
+    LIMIT 1
+    FOR UPDATE SKIP LOCKED
+  )
+  RETURNING * INTO claimed;
+  IF claimed.id IS NULL THEN RETURN; END IF;
+  RETURN QUERY
+  SELECT claimed.id, claimed.claim_id, claimed.command, claimed.requested_by,
+         (SELECT m.display_name FROM app.mate AS m WHERE m.id = claimed.mate_id),
+         claimed.approved_command_json, claimed.approved_command_sha256;
+END;
+$$;
+
+-- ── Reading where a camera last moved on its own, and its stills with a position ──
+-- The device detail reads these only for a device that turns; each has a small index of its own.
+CREATE INDEX observation_position_still_idx ON app.observation (provider_id, received_at DESC)
+  WHERE jsonb_typeof(fact->'position') = 'object';
+CREATE INDEX observation_own_move_idx ON app.observation (provider_id, received_at DESC)
+  WHERE fact->>'movedBy' = 'itself';
 
 -- ── The device list gives the Gateway a camera's views and ranges ──────────
 -- A copy of 1762100000057's, with `views` (name, pan, tilt, preset token) and `ranges` (capability, setting,
@@ -875,6 +1036,87 @@ WHERE name IN ('onvif.ptz-free', 'onvif.ptz-position') AND removed_at IS NULL;
 
 DROP TRIGGER action_record_resolve_device_settings ON app.action_record;
 DROP FUNCTION app.resolve_device_settings();
+DROP INDEX app.observation_own_move_idx;
+DROP INDEX app.observation_position_still_idx;
+-- app.claim_device_action() exactly as 1762100000035 has it.
+CREATE OR REPLACE FUNCTION app.claim_device_action()
+RETURNS TABLE (action_id uuid, claim_id uuid, command jsonb, requested_by text, mate_name text,
+               approved_command_json text, approved_command_sha256 text)
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog, app
+AS $$
+DECLARE
+  device_id uuid := app.current_controller_provider();
+  claimed app.action_record%ROWTYPE;
+BEGIN
+  IF device_id IS NULL OR NOT app.operation_is('action_claim') THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'only a device''s board claims its actions';
+  END IF;
+  UPDATE app.action_record SET approval_status = 'expired', finished_at = now(), updated_at = now(),
+         blocked_reason = CASE WHEN approval_status = 'pending' THEN 'nobody answered in time'
+                               ELSE 'the board didn''t pick it up in time' END,
+         version = version + 1
+  WHERE provider_id = device_id AND finished_at IS NULL AND command_status = 'not_claimed' AND expires_at <= now();
+  -- Taken but never reported, long past the longest action (a run, then home, is
+  -- about six minutes): the board lost it, perhaps restarting mid-action. Close it
+  -- as inconclusive so the device isn't busy forever.
+  UPDATE app.action_record SET command_status = 'uncertain', outcome = 'inconclusive', finished_at = now(), updated_at = now(),
+         device_response = jsonb_build_object('summary', 'The board took it but never said how it went, so nobody knows.'),
+         version = version + 1
+  WHERE provider_id = device_id AND finished_at IS NULL AND command_status = 'claimed' AND claimed_at <= now() - interval '15 minutes';
+
+  -- A movement action is dispatched only with its stored bytes and a digest that matches them.
+  -- Anything else is closed unsent, never rebuilt from other data.
+  UPDATE app.action_record AS r SET command_status = 'not_sent', finished_at = now(), updated_at = now(),
+         blocked_reason = 'its stored movement command is missing or does not match its digest', version = r.version + 1
+  WHERE r.provider_id = device_id AND r.finished_at IS NULL AND r.command_status = 'not_claimed'
+    AND coalesce(r.command->>'action', '') = 'bounded-movement-sequence'
+    AND (r.approved_command_json IS NULL OR r.approved_command_sha256 IS NULL
+         OR r.approved_command_sha256 <> encode(sha256(convert_to(r.approved_command_json, 'UTF8')), 'hex'));
+
+  -- Nor if the Body is no longer ready for exactly what was approved: the owner's enablement
+  -- applied at their current revision, readiness available, and the same validation key,
+  -- Driver revision and settings. Anything else is closed unsent.
+  UPDATE app.action_record AS r SET command_status = 'not_sent', finished_at = now(), updated_at = now(),
+         approval_status = CASE WHEN r.approval_status = 'pending' THEN 'expired' ELSE r.approval_status END,
+         blocked_reason = 'bounded movement is no longer ready on this device', version = r.version + 1
+  WHERE r.provider_id = device_id AND r.finished_at IS NULL AND r.command_status = 'not_claimed'
+    AND coalesce(r.command->>'action', '') = 'bounded-movement-sequence'
+    AND NOT EXISTS (
+      SELECT 1 FROM app.movement_capability_configuration AS c
+      WHERE c.provider_id = r.provider_id AND c.enabled_requested AND c.enabled_applied
+        AND c.applied_revision = c.owner_request_revision AND c.reported_readiness = 'available'
+        AND c.validation_key = r.approved_command_json::jsonb->>'validationKey'
+        AND c.driver_revision = r.approved_command_json::jsonb->>'driverRevision'
+        AND c.active_settings = r.approved_command_json::jsonb->'settings');
+
+  UPDATE app.action_record AS a
+  SET claim_id = gen_random_uuid(), claimed_at = now(), command_status = 'claimed', updated_at = now(), version = version + 1
+  WHERE a.id = (
+    SELECT candidate.id FROM app.action_record AS candidate
+    WHERE candidate.provider_id = device_id AND candidate.finished_at IS NULL
+      AND candidate.approval_status = 'approved' AND candidate.command_status = 'not_claimed'
+      AND candidate.command IS NOT NULL
+    ORDER BY candidate.created_at
+    LIMIT 1
+    FOR UPDATE SKIP LOCKED
+  )
+  RETURNING * INTO claimed;
+  IF claimed.id IS NULL THEN RETURN; END IF;
+  RETURN QUERY
+  SELECT claimed.id, claimed.claim_id, claimed.command, claimed.requested_by,
+         (SELECT m.display_name FROM app.mate AS m WHERE m.id = claimed.mate_id),
+         claimed.approved_command_json, claimed.approved_command_sha256;
+END;
+$$;
+DROP FUNCTION app.owner_range_refusal(uuid, uuid, jsonb);
+DROP FUNCTION app.owner_range_default(jsonb, numeric, numeric);
+-- The look was never tried before this migration: its status goes back to untested.
+UPDATE app.provider_capability SET status = 'unverified', behavior_checked = NULL, observed_result = NULL, evidence_time = NULL,
+       updated_at = now(), version = version + 1
+WHERE name = 'onvif.ptz-control' AND removed_at IS NULL AND status <> 'unverified';
 -- The pan-tilt rule goes before the camera's way loses its position.
 DROP TRIGGER device_model_pan_tilt_ways ON catalog.device_model;
 DROP FUNCTION catalog.check_pan_tilt_ways();

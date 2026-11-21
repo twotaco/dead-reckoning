@@ -307,6 +307,14 @@ describeDatabase("PostgreSQL: Steer gateway cameras (the database)", () => {
       expect((await views(ids.camera)).filter((view) => view.removed_at === null).map((view) => view.name)).toEqual(["The gate", "The gate 2"]);
     });
 
+    it("keep a name the camera cut at 40 characters free of a trailing space (review of #136)", async () => {
+      const name = `${"x".repeat(39)} tail`;
+      expect(await recordPresets(ids.crowded, [{ token: "long", name, pan: 0.1, tilt: 0 }, { token: "long2", name, pan: 0.2, tilt: 0 }])).toBe(0);
+      const saved = (await views(ids.crowded)).map((view) => view.name);
+      expect(saved.sort()).toEqual([`${"x".repeat(38)} 2`, "x".repeat(39)]);
+      await clearViews(ids.crowded);
+    });
+
     it("are reported only by the Gateway that reaches the camera", async () => {
       await expect(runner.run(asOwner("action_approval"), (repositories) => repositories.deviceActions.recordPresets(ids.camera, [])))
         .rejects.toMatchObject({ code: "not_allowed" });
@@ -372,6 +380,31 @@ describeDatabase("PostgreSQL: Steer gateway cameras (the database)", () => {
       expect(await action(waiting)).toMatchObject({ approval_status: "approved", finished_at: null });
       await setRange(ids.camera, "pan", -0.2, 0.2);
       expect(await action(waiting)).toMatchObject({ approval_status: "expired", blocked_reason: "the owner changed where it may look" });
+    });
+
+    it("fills a setting left out with the default moved inside the owner's range and onto its step, as a Mate is told", async () => {
+      await setRange(ids.camera, "pan", 0.23, 0.5);
+      const id = await tryIt(ids.camera, FREE, { tilt: -0.5 });
+      expect((await action(id)).command).toMatchObject({ pan: 0.23, tilt: -0.5 });
+      expect((await action(id)).stopping_condition).toMatchObject({ pan: 0.23 });
+      await clearActions(ids.camera);
+      await setRange(ids.camera, "pan", -0.5, 0.5);
+    });
+
+    it("closes a waiting free look unsent at the claim when the range no longer allows it, and checks a changed command (5.7)", async () => {
+      const id = await tryIt(ids.camera, FREE, { pan: 0.4, tilt: -0.2 });
+      // Narrowed behind the function's back, as a range could be by a direct write: the claim still refuses it.
+      await pool.query("UPDATE app.action_setting_range SET smallest = -0.1, largest = 0.1 WHERE provider_id = $1 AND setting = 'pan'", [ids.camera]);
+      expect(await runner.run(asGateway(gateway.principalId, "action_claim", ids.camera), (repositories) => repositories.deviceActions.claimNext())).toBeNull();
+      expect(await pool.query("SELECT command_status, blocked_reason, finished_at IS NOT NULL AS done FROM app.action_record WHERE id = $1", [id]))
+        .toMatchObject({ rows: [{ command_status: "not_sent", blocked_reason: "it is outside where the owner allows it to look now", done: true }] });
+      await pool.query("UPDATE app.action_setting_range SET smallest = -0.5, largest = 0.5 WHERE provider_id = $1 AND setting = 'pan'", [ids.camera]);
+      const inside = await tryIt(ids.camera, FREE, { pan: 0.4, tilt: -0.2 });
+      await expect(pool.query("UPDATE app.action_record SET command = command || '{\"pan\": 0.9}'::jsonb WHERE id = $1", [inside]))
+        .rejects.toMatchObject({ code: "22023" });
+      expect(await runner.run(asGateway(gateway.principalId, "action_claim", ids.camera), (repositories) => repositories.deviceActions.claimNext()))
+        .toMatchObject({ actionId: inside });
+      await clearActions(ids.camera);
     });
 
     it("takes a range only inside the entry's, for an ownerRange setting, from the owner (5.3, 5.8)", async () => {
@@ -457,15 +490,20 @@ describeDatabase("PostgreSQL: Steer gateway cameras (the database)", () => {
       capabilities: (await client.query<{ n: number }>(
         "SELECT jsonb_array_length(capability_definitions) AS n FROM catalog.device_model WHERE slug = 'tplink-tapo-c520ws'")).rows[0]!.n,
       listColumns: (await client.query("SELECT 1 FROM pg_proc WHERE proname = 'list_gateway_devices' AND 'views' = ANY(proargnames)")).rowCount,
+      claimChecksRange: (await client.query<{ source: string }>(
+        "SELECT pg_get_functiondef('app.claim_device_action()'::regprocedure) AS source")).rows[0]!.source.includes("owner_range_refusal"),
+      indexes: (await client.query("SELECT 1 FROM pg_class WHERE relname IN ('observation_position_still_idx', 'observation_own_move_idx')")).rowCount,
     });
     try {
       const before = await snapshot();
-      expect(before).toEqual({ tables: 2, trigger: 1, features: ["free-pan-tilt", "motion", "pan-tilt", "position", "still"], capabilities: 5, listColumns: 1 });
+      expect(before).toEqual({ tables: 2, trigger: 1, features: ["free-pan-tilt", "motion", "pan-tilt", "position", "still"], capabilities: 5, listColumns: 1,
+        claimChecksRange: true, indexes: 2 });
       await client.query("BEGIN");
       await client.query(down);
       const after = await snapshot();
       await client.query("ROLLBACK");
-      expect(after).toEqual({ tables: 0, trigger: 0, features: ["motion", "pan-tilt", "still"], capabilities: 3, listColumns: 0 });
+      expect(after).toEqual({ tables: 0, trigger: 0, features: ["motion", "pan-tilt", "still"], capabilities: 3, listColumns: 0,
+        claimChecksRange: false, indexes: 0 });
       expect(await snapshot()).toEqual(before);
     } finally {
       await client.query("ROLLBACK").catch(() => undefined);

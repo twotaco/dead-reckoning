@@ -27,6 +27,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import os
 import platform
 import queue
@@ -672,11 +673,7 @@ class RtspOnvifDriver:
 
     def start(self) -> None:
         self._stop_event.clear()
-        # A hold left by a restart is forgotten: the camera stays where it is, and nothing moves it (Requirement 7.6).
-        try:
-            os.remove(self._hold_path())
-        except OSError:
-            pass
+        # A hold lives only in memory, so a restart forgets it: the camera stays where it is (Requirement 7.6).
         threading.Thread(target=self._motion_loop, daemon=True).start()
         threading.Thread(target=self._still_loop, daemon=True).start()
         if self._reads_position:
@@ -953,6 +950,8 @@ class RtspOnvifDriver:
         if pan_tilt is not None:
             try:
                 position = {"pan": round(float(pan_tilt.get("x")), 6), "tilt": round(float(pan_tilt.get("y")), 6)}
+                if not all(math.isfinite(value) for value in position.values()):
+                    position = None
             except (TypeError, ValueError):
                 position = None
         move = _find_local(root, "MoveStatus")
@@ -983,7 +982,7 @@ class RtspOnvifDriver:
                     pan, tilt = round(float(pan_tilt.get("x")), 6), round(float(pan_tilt.get("y")), 6)
                 except (TypeError, ValueError):
                     pan = tilt = None
-                if pan is not None and not (-1 <= pan <= 1 and -1 <= tilt <= 1):
+                if pan is not None and not (math.isfinite(pan) and math.isfinite(tilt) and -1 <= pan <= 1 and -1 <= tilt <= 1):
                     pan = tilt = None
             presets.append({"token": token, "name": ((name_el.text or "") if name_el is not None else "")[:80], "pan": pan, "tilt": tilt})
         return presets[:16]
@@ -1007,8 +1006,10 @@ class RtspOnvifDriver:
 
     def _wait_until_stopped(self) -> None:
         deadline = self._clock() + self._ptz_setting("moveSeconds", 15)
-        while self._clock() < deadline:
+        while self._clock() < deadline and not self._stop_event.is_set():
             self._sleep(MOVE_POLL_SECONDS)
+            if self._stop_event.is_set():
+                return  # stopping: the read after the move says where it got to
             try:
                 _position, moving = self._status()
             except Exception:  # noqa: BLE001 - the read after the move says what came of it
@@ -1136,22 +1137,15 @@ class RtspOnvifDriver:
 
     # ------------------------------------------------------------------ a look and its hold
 
-    def _hold_path(self) -> str:
-        return os.path.join(STATE_DIR, f"{self._device.get('id', 'device')}.hold.json")
-
     def _start_hold(self, hold: dict) -> None:
+        """Holds in memory only: nothing on disk, so a restart can never turn the camera back."""
         with self._hold_lock:
             self._hold = hold
-        save_private_json(self._hold_path(), hold)
         self._wake.set()
 
     def _end_hold(self) -> None:
         with self._hold_lock:
             self._hold = None
-        try:
-            os.remove(self._hold_path())
-        except OSError:
-            pass
 
     def _turn_back(self, hold: dict) -> None:
         """At the end of a hold: one move back to where the camera was before the look, then where it now points."""
@@ -1276,6 +1270,8 @@ class RtspOnvifDriver:
                 return _result("not_sent", "failed", f"The camera refused the move: HTTP {error.code}{_fault_words(error)}.")
             except Exception as error:  # noqa: BLE001 - it may have arrived: never sent again
                 self._settling()
+                # Where it points is not known now, so an earlier look's hold cannot judge it or turn it back.
+                self._end_hold()
                 return _result("uncertain", "inconclusive",
                                f"The camera did not answer after the move was sent ({redact(str(error))[:120]}), so the gateway cannot say whether it turned.")
             self._wait_until_stopped()
@@ -1286,15 +1282,20 @@ class RtspOnvifDriver:
             self._settling()
             if after is not None:
                 self._position = after
+            # The hold is set before the lock is let go, so the position loop never judges the new position against an
+            # earlier look's hold (Requirement 7.3). Without a position read before the move, nothing can be turned
+            # back to, and an earlier hold ends with it.
+            if return_to is not None:
+                self._start_hold({"returnTo": return_to, "leftAt": after if after is not None else wanted,
+                                  "until": self._clock() + hold_seconds, "actionId": action_id, "label": label})
+            else:
+                self._end_hold()
             jpeg, said = self._take_still()
         if jpeg is not None and "still" in self._device.get("features", {}):
             details = {} if after is None else {"position": after}
             self._report("still", f"{label[:1].upper()}{label[1:]}: the view after turning.", jpeg, details, answers_action=action_id)
         if after is not None:
             self._send_position(after, "", {"forAction": action_id, "movedBy": "gateway"})
-        if return_to is not None:
-            self._start_hold({"returnTo": return_to, "leftAt": after if after is not None else wanted,
-                              "until": self._clock() + hold_seconds, "actionId": action_id, "label": label})
         words = [f"Turned for {label}."]
         if after is None:
             words.append("Where it points afterwards could not be read.")

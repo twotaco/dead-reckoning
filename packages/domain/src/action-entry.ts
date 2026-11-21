@@ -48,12 +48,37 @@ export function entryForDevice(
     if (setting.type === "number" && setting.ownerRange === true) {
       const range = ranges[name];
       if (range === undefined) return [name, { ...setting, note: NO_RANGE_NOTE }];
-      const inside = (value: number) => Math.min(range.largest, Math.max(range.smallest, value));
-      return [name, { ...setting, min: range.smallest, max: range.largest, default: inside(setting.default) }];
+      const fallback = ownerRangeDefault(setting, range.smallest, range.largest);
+      return [name, fallback === null
+        ? { ...setting, min: range.smallest, max: range.largest, note: NO_STEP_IN_RANGE_NOTE }
+        : { ...setting, min: range.smallest, max: range.largest, default: fallback }];
     }
     return [name, setting];
   }));
   return { ...entry, settings };
+}
+
+/** What a Mate is told when the owner's range is narrower than one step of the setting. */
+export const NO_STEP_IN_RANGE_NOTE = "the owner's range holds no value it can be set to";
+
+/**
+ * The value a setting the owner limits takes when a proposal leaves it out: the registry default moved inside the
+ * owner's range and onto its step, as the database fills it (`app.owner_range_default`, migration 72). Null when the
+ * range holds no step at all.
+ */
+export function ownerRangeDefault(setting: Readonly<{ default: number; step?: number }>, smallest: number, largest: number): number | null {
+  let amount = Math.min(largest, Math.max(smallest, setting.default));
+  const step = typeof setting.step === "number" && setting.step > 0 ? setting.step : undefined;
+  if (step === undefined) return amount;
+  // Whole numbers of steps, written with the step's own decimals, so 0.3 is 0.3 and not 0.30000000000000004.
+  const decimals = (String(step).split(".")[1] ?? "").length;
+  const onStep = (count: number) => Number((count * step).toFixed(decimals));
+  // Halves away from zero, as PostgreSQL's round() does.
+  const ratio = amount / step;
+  amount = onStep(Math.sign(ratio) * Math.round(Math.abs(ratio) + 1e-9));
+  if (amount < smallest) amount = onStep(Math.ceil(smallest / step - 1e-9));
+  if (amount > largest) amount = onStep(Math.floor(largest / step + 1e-9));
+  return amount >= smallest && amount <= largest ? amount : null;
 }
 
 function labelOf(setting: Readonly<{ label?: string }>): { label?: string } {

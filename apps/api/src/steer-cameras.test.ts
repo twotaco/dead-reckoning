@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { entryForDevice, NO_RANGE_NOTE, NO_VIEWS_NOTE, type ActionEntry } from "@dead-reckoning/domain";
+import { entryForDevice, NO_RANGE_NOTE, NO_STEP_IN_RANGE_NOTE, NO_VIEWS_NOTE, ownerRangeDefault, type ActionEntry } from "@dead-reckoning/domain";
 import type { ChannelMate, WorkspaceSnapshot } from "@dead-reckoning/postgres";
 
 import { projectWorld, steersByView } from "./animates-world.js";
@@ -156,6 +156,12 @@ describe("what a Mate is given about its camera (4.3)", () => {
     const given = entryForDevice(FREE_ENTRY, [], { pan: { smallest: 0.2, largest: 0.5 } });
     expect(given.settings?.pan).toMatchObject({ min: 0.2, max: 0.5, default: 0.2 });
     expect(given.settings?.tilt).toMatchObject({ min: -1, max: 1, note: NO_RANGE_NOTE });
+    // The default is moved onto the setting's step, as the database fills it (app.owner_range_default).
+    expect(entryForDevice(FREE_ENTRY, [], { pan: { smallest: 0.234, largest: 0.5 } }).settings?.pan).toMatchObject({ default: 0.24 });
+    expect(entryForDevice(FREE_ENTRY, [], { pan: { smallest: -0.7, largest: -0.3 } }).settings?.pan).toMatchObject({ default: -0.3 });
+    expect(ownerRangeDefault({ default: 0, step: 0.01 }, 0.3, 0.9)).toBe(0.3);
+    expect(ownerRangeDefault({ default: 0, step: 0.01 }, 0.551, 0.555)).toBeNull();
+    expect(entryForDevice(FREE_ENTRY, [], { pan: { smallest: 0.551, largest: 0.555 } }).settings?.pan).toMatchObject({ note: NO_STEP_IN_RANGE_NOTE });
   });
 
   it("reaches the Mate's turn through its crew entry", () => {

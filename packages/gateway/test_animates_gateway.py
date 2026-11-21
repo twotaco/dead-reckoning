@@ -2841,8 +2841,7 @@ class TestPtzLook(PtzCase):
         self.assertIsNone(position["answers"])
         self.assertEqual(position["summary"], "Pointing at the gate.")
         self.assertIn("Turned for looking at the gate for 30 seconds, then back.", result["response"]["summary"])
-        hold = gw.load_json_file(driver._hold_path())
-        self.assertEqual(hold["returnTo"], {"pan": 0.0, "tilt": -1.0})
+        self.assertEqual(driver._hold["returnTo"], {"pan": 0.0, "tilt": -1.0})
 
     def test_a_look_by_preset_goes_to_the_preset_and_a_preset_gone_is_refused(self):
         driver = self.driver()
@@ -2965,7 +2964,6 @@ class TestPtzHold(PtzCase):
         self.assertEqual(back["details"], {"returnedAfter": "a1", "movedBy": "gateway"})
         self.assertIn("Turned back after looking at the gate for 30 seconds, then back.", back["summary"])
         self.assertIsNone(driver._hold)
-        self.assertFalse(os.path.exists(driver._hold_path()))
         driver.position_step()
         self.assertEqual(len(self.camera.moves_sent), 2)
 
@@ -3005,6 +3003,66 @@ class TestPtzHold(PtzCase):
         driver.position_step()
         self.assertNotIn("AbsoluteMove", self.camera.calls[calls:])
 
+    def test_a_look_while_holding_is_never_read_as_an_own_move_by_the_position_loop(self):
+        # Review of #136: the position thread runs as soon as the look lets go of the camera; the new hold must be in place.
+        import threading
+        driver = self.driver()
+        driver.run_action(dict(self.LOOK), "a1")
+        seen = []
+        report = driver._report
+
+        def interleaved(feature, *args, **kwargs):
+            report(feature, *args, **kwargs)
+            if feature == "still" and not seen:
+                seen.append(True)
+                thread = threading.Thread(target=driver.position_step)
+                thread.start()
+                thread.join(5)
+
+        driver._report = interleaved
+        driver.run_action({**self.LOOK, "view": "Drive", "pan": -0.5, "tilt": 0, "preset": "p1"}, "a2")
+        self.assertEqual(seen, [True])
+        self.assertEqual([r for r in self.of("position") if r["details"].get("movedBy") == "itself"], [])
+        self.assertIsNone(driver._own_move_at)
+        self.assertEqual(driver._hold["returnTo"], {"pan": 0.0, "tilt": -1.0})
+        self.assertEqual(driver._hold["leftAt"], {"pan": -0.5, "tilt": 0.0})
+
+    def test_an_uncertain_move_or_an_unread_position_while_holding_ends_the_hold_with_no_turn_back(self):
+        driver = self.driver()
+        driver.run_action(dict(self.LOOK), "a1")
+        self.camera.lose_move_answer = True
+        self.assertEqual(driver.run_action({**self.LOOK, "pan": 0.1}, "a2")["sent"], "uncertain")
+        self.assertIsNone(driver._hold)
+        self.camera.lose_move_answer = False
+        driver.run_action(dict(self.LOOK), "a3")
+        self.camera.reports = False
+        driver.run_action({**self.LOOK, "pan": 0.1}, "a4")
+        self.assertIsNone(driver._hold)
+        moves = len(self.camera.moves_sent)
+        self.clock.sleep(60)
+        self.camera.reports = True
+        driver.position_step()
+        self.assertEqual(len(self.camera.moves_sent), moves)
+
+    def test_a_position_that_is_not_a_finite_number_is_not_a_position(self):
+        self.camera.position = {"pan": float("nan"), "tilt": 0.0}
+        driver = self.driver()
+        self.assertIsNone(driver._read_position())
+        driver.position_step()
+        self.assertEqual(self.of("position"), [])
+        self.camera.presets = {"p1": ("Bad", float("inf"), 0.0)}
+        self.assertEqual(driver._read_presets(), [{"token": "p1", "name": "Bad", "pan": None, "tilt": None}])
+
+    def test_stopping_during_a_move_stops_waiting_at_once(self):
+        driver = self.driver(settings={"moveSeconds": 30})
+        driver._sleep = lambda seconds: None  # as the stop event's wait returns at once once set
+        self.camera.on_status = lambda camera: camera.position.update({})
+        driver._discover()
+        driver.stop()
+        before = self.camera.calls.count("GetStatus")
+        driver._wait_until_stopped()
+        self.assertEqual(self.camera.calls.count("GetStatus"), before)
+
     def test_a_hold_longer_than_the_device_allows_is_clamped_and_said(self):
         driver = self.driver(settings={"holdSeconds": 60})
         result = driver.run_action({**self.LOOK, "seconds": 300}, "a1")
@@ -3014,12 +3072,13 @@ class TestPtzHold(PtzCase):
     def test_a_restart_forgets_the_hold_and_moves_nothing(self):
         driver = self.driver()
         driver.run_action(dict(self.LOOK), "a1")
-        self.assertTrue(os.path.exists(driver._hold_path()))
+        self.assertIsNotNone(driver._hold)
         driver.stop()
         restarted = self.driver()
         with unittest.mock.patch.object(gw.threading, "Thread"):
             restarted.start()
-        self.assertFalse(os.path.exists(restarted._hold_path()))
+        self.assertIsNone(restarted._hold)
+        self.assertEqual([name for name in os.listdir(gw.STATE_DIR) if name.endswith(".hold.json")] if os.path.isdir(gw.STATE_DIR) else [], [])
         self.clock.sleep(120)
         restarted.position_step()
         self.assertEqual(len(self.camera.moves_sent), 1)
