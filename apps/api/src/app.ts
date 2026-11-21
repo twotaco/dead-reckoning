@@ -115,6 +115,11 @@ export type CreateApiOptions = Readonly<{
   agentAccess?: AgentAccessManagement;
   /** Deciding what an agent proposed; Administrators only, through the signed-in session. */
   agentReview?: AgentReviewManagement;
+  /**
+   * Local runs and tests only: accept a typed Observation with no sign-in boundary, answered from the
+   * fixture flow. Off by default, so a deploy that forgets a setting refuses instead of serving fixture data.
+   */
+  fixtureMode?: boolean;
 }>;
 
 export function createApi(options: CreateApiOptions = {}): FastifyInstance {
@@ -162,7 +167,8 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
     if (options.world === undefined) {
       return reply.code(503).send({ status: "error", message: "The Animates world view is not configured." });
     }
-    const authentication = await authenticateRequest(request, options.authentication, "tenant_read");
+    // The World view reads real records from PostgreSQL; with no boundary configured it is public, not fixture data.
+    const authentication = await authenticateRequest(request, options.authentication, "tenant_read", true);
     if (authentication === undefined) {
       return reply.code(401).send(authenticationError());
     }
@@ -209,6 +215,8 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
 
   api.get("/api/config", async () => ({
     auth: options.publicConfig ?? null,
+    // Said only when on, so anyone checking a deploy can see fixture data is being served.
+    ...(options.fixtureMode === true ? { fixtureMode: true as const } : {}),
   }));
 
   if (options.mcp !== undefined) registerMcpRoute(api, options.mcp);
@@ -238,8 +246,19 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
             message: "Sign in as a member of this world to send it an observation.",
           });
         }
+      } else if (options.authentication === undefined && options.fixtureMode !== true) {
+        // No sign-in boundary and no fixture mode: never fall back to fixture data.
+        return reply.code(401).send({
+          status: "error",
+          message: "Typed observations need a signed-in member.",
+        });
       } else {
-        authentication = await authenticateRequest(request, options.authentication, "observation_ingest");
+        authentication = await authenticateRequest(
+          request,
+          options.authentication,
+          "observation_ingest",
+          options.fixtureMode === true,
+        );
       }
       if (authentication === undefined) {
         return reply.code(401).send(authenticationError());
@@ -964,8 +983,10 @@ async function authenticateRequest(
   request: FastifyRequest,
   boundary: InteractiveAuthenticationBoundary | undefined,
   operation: "tenant_read" | "observation_ingest",
+  /** What no boundary means: true answers as the local fixture, false refuses. */
+  allowWithoutBoundary: boolean,
 ): Promise<MissionControlView["authentication"] | undefined> {
-  if (boundary === undefined) return "local_fixture";
+  if (boundary === undefined) return allowWithoutBoundary ? "local_fixture" : undefined;
 
   const authorization = request.headers.authorization;
   if (authorization === undefined || !authorization.startsWith("Bearer ")) {

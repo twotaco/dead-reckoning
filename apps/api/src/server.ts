@@ -26,6 +26,7 @@ import {
 } from "@dead-reckoning/postgres";
 
 import { createApi } from "./app.js";
+import { FIXTURE_MODE_LOG_LINE, fixtureModeFromEnvironment } from "./fixture-mode.js";
 import { GATEWAY_ONLINE_MS, PgWorldService, publicViewerFromEnvironment, type WorldService } from "./animates-world.js";
 import { ReadTools } from "./mcp/read-tools.js";
 import { SetupTools } from "./mcp/setup-tools.js";
@@ -224,8 +225,13 @@ const boardService = pool && runner
 const alsoAcceptedOrigins = (process.env.ANIMATES_ALSO_ACCEPTED_ORIGINS ?? "")
   .split(",").map((origin) => origin.trim()).filter((origin) => origin !== "");
 
+// Fixture data only when asked for, and said out loud: never a silent fallback.
+const fixtureMode = fixtureModeFromEnvironment(process.env);
+if (fixtureMode) console.warn(FIXTURE_MODE_LOG_LINE);
+
 const api = createApi({
   missionControl,
+  ...(fixtureMode ? { fixtureMode } : {}),
   ...(pool ? { databaseCheck: async () => { await pool.query("SELECT 1"); } } : {}),
   ...(mcpAccess && process.env.ANIMATES_PUBLIC_ORIGIN ? {
     mcp: {

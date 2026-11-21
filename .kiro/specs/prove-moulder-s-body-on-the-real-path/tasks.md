@@ -17,23 +17,23 @@ Rules that hold for every group:
 
 ## Tasks
 
-- [ ] 1. Fixture data is a choice
-  - [ ] 1.1 Read `authenticateRequest` and the `/api/observations` route in `apps/api/src/app.ts`, the `createApi` options, and every test that posts to `/api/observations` (`app.test.ts`, `user-worlds.test.ts`). List the tests that post with no boundary.
+- [x] 1. Fixture data is a choice
+  - [x] 1.1 Read `authenticateRequest` and the `/api/observations` route in `apps/api/src/app.ts`, the `createApi` options, and every test that posts to `/api/observations` (`app.test.ts`, `user-worlds.test.ts`). List the tests that post with no boundary.
     - _Requirements: 1.1, 1.2, 1.3_
-  - [ ] 1.2 Add `fixtureMode?: boolean` to `CreateApiOptions`. Give `authenticateRequest` the flag: with no boundary it returns `"local_fixture"` only when the flag is on, otherwise `undefined`. In the `/api/observations` route, answer 401 "Typed observations need a signed-in member." when the no-boundary path finds the flag off, before the Mission Control service is called.
+  - [x] 1.2 Add `fixtureMode?: boolean` to `CreateApiOptions`. Give `authenticateRequest` the flag: with no boundary it returns `"local_fixture"` only when the flag is on, otherwise `undefined`. In the `/api/observations` route, answer 401 "Typed observations need a signed-in member." when the no-boundary path finds the flag off, before the Mission Control service is called.
     - _Requirements: 1.1, 1.2, 1.3_
-  - [ ] 1.3 Return `fixtureMode: true` from `GET /api/config` only when the flag is on. Leave `/health` as it is.
+  - [x] 1.3 Return `fixtureMode: true` from `GET /api/config` only when the flag is on. Leave `/health` as it is.
     - _Requirements: 1.5, 1.7_
-  - [ ] 1.4 In `apps/api/src/server.ts`, set the flag from `process.env.ANIMATES_FIXTURE_MODE === "1"`, pass it to `createApi`, and log one line at start when it is on.
+  - [x] 1.4 In `apps/api/src/server.ts`, set the flag from `process.env.ANIMATES_FIXTURE_MODE === "1"`, pass it to `createApi`, and log one line at start when it is on.
     - _Requirements: 1.4, 1.6_
-  - [ ] 1.5 Update `apps/api/src/app.test.ts`: the tests that post a typed Observation with no boundary pass `fixtureMode: true`. Add tests for: 401 and no service call with the flag off and no boundary; 200 with the flag on; the member path unchanged; `fixtureMode` in `/api/config` only when on; `/health` unchanged.
+  - [x] 1.5 Update `apps/api/src/app.test.ts`: the tests that post a typed Observation with no boundary pass `fixtureMode: true`. Add tests for: 401 and no service call with the flag off and no boundary; 200 with the flag on; the member path unchanged; `fixtureMode` in `/api/config` only when on; `/health` unchanged.
     - _Requirements: 1.1 to 1.3, 1.5, 1.7, 2.1_
-  - [ ]* 1.6 Write the property test
+  - [x]* 1.6 Write the property test
     - **Property 1: a fixture answer comes only when the boundary is absent and the flag is on, or the boundary passes**
     - **Validates: Requirements 1.1, 1.2, 1.3**
-  - [ ] 1.7 Add a small test that `ANIMATES_FIXTURE_MODE` is on only for the exact value `1`. If `server.ts` reads it inline, move the read to a small exported function so the test can reach it.
+  - [x] 1.7 Add a small test that `ANIMATES_FIXTURE_MODE` is on only for the exact value `1`. If `server.ts` reads it inline, move the read to a small exported function so the test can reach it.
     - _Requirements: 1.4_
-  - [ ] 1.8 Run `npm run build`, `npm run lint`, `npm test`.
+  - [x] 1.8 Run `npm run build`, `npm run lint`, `npm test`.
   - Proved by: `apps/api/src/app.test.ts` (the new tests and the changed option use), `apps/api/src/user-worlds.test.ts` unchanged, and the build, lint and test counts.
 
 - [ ] 2. The real path, proved over HTTP and PostgreSQL
