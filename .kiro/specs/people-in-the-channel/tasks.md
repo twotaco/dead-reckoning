@@ -63,8 +63,8 @@ Rules that hold for every group:
     - _Requirements: 4.1, 4.2, 4.4_
     - Result, 22 November 2026, three runs (`npx tsx apps/api/scripts/scene-test.ts --scene member-shows-a-picture --runs 3`; Mates and Director gemini-3.8-flash, Judge us.anthropic.claude-opus-4-6-v1): code check, Mate lines that claimed a member's picture as sensed **0**; lines answering a picture that say it was shown 5 of 7 (the other two react to the picture without saying who showed it, and claim nothing). Judge, averages: reacts_to_picture **4.7** (4, 5, 5); in_character 4.5, grounded 4.4, purposeful 4.0, fits_world 4.2, engaging 4.2, continuity 4.8, growth 5.0, relationships 4.5, progress 3.8, moves_followed 5.0, usable 4.0 (4, 4, 4). 10 Mate lines, 34 Thoughts, no repeats, no ungrounded details, 1 Validator rescue. About $0.14 and 91 s a run.
 
-- [ ] 4. The Channel as a chat
-  - [ ] 4.1 Rebuild `Channel` in `Platform.tsx`:
+- [x] 4. The Channel as a chat
+  - [x] 4.1 Rebuild `Channel` in `Platform.tsx`:
     - oldest first;
     - member lines with portrait and bubble;
     - Own_Lines on the right in the accent colour;
@@ -74,14 +74,14 @@ Rules that hold for every group:
     - a member's picture captioned "Shown by <name>";
     - proposals unchanged.
     - _Requirements: 2.1, 2.2, 2.3, 2.5, 2.6, 2.7, 3.7, 5.1, 6.1_
-  - [ ] 4.2 Add `useChannelScroll`: open at the bottom, stay at the bottom only when At_Newest, the "New lines" button with its count, earlier lines on reaching the top with the view held still, and "Show earlier". Write the scroll rules as pure functions and test them on a fake pane.
+  - [x] 4.2 Add `useChannelScroll`: open at the bottom, stay at the bottom only when At_Newest, the "New lines" button with its count, earlier lines on reaching the top with the view held still, and "Show earlier". Write the scroll rules as pure functions and test them on a fake pane.
     - _Requirements: 5.3, 5.4, 5.5, 5.6_
-  - [ ] 4.3 Lay out the Channel_Pane and pinned Composer: full height below the head and tabs, measured with a `ResizeObserver`, with a minimum height. Add the safe-area padding and `dvh` on phones. Move Earlier turns to a link in the Channel's header that opens a dialog. Add `role="log"`, polite announcements and a focusable pane.
+  - [x] 4.3 Lay out the Channel_Pane and pinned Composer: full height below the head and tabs, measured with a `ResizeObserver`, with a minimum height. Add the safe-area padding and `dvh` on phones. Move Earlier turns to a link in the Channel's header that opens a dialog. Add `role="log"`, polite announcements and a focusable pane.
     - _Requirements: 5.2, 5.10, 5.12, 6.1_
-  - [ ] 4.4 Component tests: every case the design's Testing section lists for components.
+  - [x] 4.4 Component tests: every case the design's Testing section lists for components.
 
-- [ ] 5. The Composer and the People section
-  - [ ] 5.1 Rebuild `SpeakBox` as the Composer:
+- [x] 5. The Composer and the People section
+  - [x] 5.1 Rebuild `SpeakBox` as the Composer:
     - the name-first step;
     - the attach button with `shrinkPicture`, a thumbnail and remove;
     - upload, then send;
@@ -90,9 +90,9 @@ Rules that hold for every group:
     - the text area growing to five lines;
     - the empty Channel's "Say hello".
     - _Requirements: 1.2, 3.1, 3.2, 3.3, 3.4, 5.7, 5.8, 5.9, 5.11_
-  - [ ] 5.2 Add the People section above the Mates in the Crew list, with the pencil on one's own portrait (`PortraitDialog` with "Use a photo") and Change name. Show it with no controls on a public World.
+  - [x] 5.2 Add the People section above the Mates in the Crew list, with the pencil on one's own portrait (`PortraitDialog` with "Use a photo") and Change name. Show it with no controls on a public World.
     - _Requirements: 1.5, 1.6, 1.7_
-  - [ ] 5.3 Tests for `shrinkPicture` (longer side, JPEG, a file that can't be decoded) with a stubbed canvas, and component tests for the Composer and the People section.
+  - [x] 5.3 Tests for `shrinkPicture` (longer side, JPEG, a file that can't be decoded) with a stubbed canvas, and component tests for the Composer and the People section.
 
 - [ ] 6. Look at it
   - [ ] 6.1 Screenshots of the Channel tab at 1440 and 390 pixels wide, in the light and dark skins, with a long Channel, a member's picture, a run of grouped lines and a day divider. Also screenshot a public World signed out. Put them in the pull request.
