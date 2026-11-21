@@ -92,3 +92,13 @@ Run on 21 November 2026 on Python 3.12.x (Linux, aarch64), because the build mac
 ## Live check results
 
 Task 6 fills this in. Nothing here yet.
+
+### P105 "Sparky", 21 November 2026 (Study Mac, gateway 0.3.1, python-kasa 0.12.0 on Python 3.14)
+
+- **Model:** P105, hardware 1.0, firmware 1.4.0 Build 250901 Rel.175625.
+- **`pip install --target ~/.animates-gateway/lib "python-kasa>=0.12,<0.13"`** worked on Homebrew's Python 3.14, which is marked externally managed: `--target` installs are allowed.
+- **First connection failed with TPAP.** The plug answered on port 80, but python-kasa refused it: `UnsupportedDeviceError … SMART.TAPOPLUG with encrypt_scheme … encrypt_type='TPAP', lv=2`. Newer Tapo firmware uses TPAP, which python-kasa 0.12.0 does not speak yet (python-kasa issue 1590). Turning on **Me → Third-Party Services → Third-Party Compatibility** in the Tapo app switched the plug back to the scheme python-kasa speaks, and it connected at once.
+- **The Gateway's message for this was wrong.** It reported "The device did not answer. A firmware update or a changed address are the usual causes." The device did answer. An `UnsupportedDeviceError` naming TPAP should say to turn on Third-Party Compatibility.
+- **State fields in its reply:** `device_on` (the one the registry maps), plus `auto_off_remain_time`, `auto_off_status`, `default_states`, `on_time`, `signal_level`, `rssi`, and identifying fields: `device_id`, `mac`, `ip`, `ssid`, `latitude`, `longitude`, `nickname`. The identifying fields must never leave the Gateway; the driver sends only mapped fields.
+- **First reading:** "Power is on", sent at 13:27.
+
