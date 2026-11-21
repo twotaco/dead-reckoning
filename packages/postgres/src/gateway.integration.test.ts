@@ -382,9 +382,9 @@ describeDatabase("PostgreSQL Gateways", () => {
     });
 
     it("keeps the protocol's definition free of household values and out of reach of the runtime role", async () => {
-      // Tuya devices through the Gateway (Requirement 1.1) adds the second protocol.
+      // Tuya devices through the Gateway (Requirement 1.1) adds the second protocol, and Tapo plugs and lights (Requirement 1.1) the third.
       const protocol = await pool.query("SELECT slug, version FROM catalog.connection_protocol ORDER BY slug");
-      expect(protocol.rows).toEqual([{ slug: "rtsp-onvif", version: 1 }, { slug: "tuya-cloud", version: 1 }]);
+      expect(protocol.rows).toEqual([{ slug: "rtsp-onvif", version: 1 }, { slug: "tapo-local", version: 1 }, { slug: "tuya-cloud", version: 1 }]);
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
@@ -404,7 +404,8 @@ describeDatabase("PostgreSQL Gateways", () => {
 
     const models = await pool.query<{ slug: string; connections: unknown }>(
       // The Tuya models move to the tuya-cloud protocol (Requirements 2.7 and 8), so they are tested in their own file.
-      "SELECT slug, connections FROM catalog.device_model WHERE slug IS NOT NULL AND slug <> 'tplink-tapo-c520ws' AND slug NOT LIKE 'tuya-%' AND origin = 'curated' ORDER BY slug");
+      // The two Tapo local models are new (Tapo plugs and lights, Requirement 2.6) and are tested in theirs.
+      "SELECT slug, connections FROM catalog.device_model WHERE slug IS NOT NULL AND slug <> 'tplink-tapo-c520ws' AND slug NOT LIKE 'tuya-%' AND slug NOT LIKE 'tapo-%' AND origin = 'curated' ORDER BY slug");
     expect(Object.fromEntries(models.rows.map((row) => [row.slug, row.connections])))
       .toEqual(Object.fromEntries(Object.entries(otherWaysBeforeGateways).filter(([slug]) => !slug.startsWith("tuya-"))));
     // The camera's capabilities are as they were.
