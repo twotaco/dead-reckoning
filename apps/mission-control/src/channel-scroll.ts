@@ -84,16 +84,54 @@ export function afterChange(before: Before | null, ids: readonly string[], after
   return { kind: "stay", unseen: unseen + added };
 }
 
+/** The first line at least partly in view, and how far below the pane's top edge it starts. */
+export type Anchor = Readonly<{ id: string; offset: number }>;
+
+/** After the lines above moved, the scrollTop that puts the anchor line back where the reader saw it. */
+export function anchoredScrollTop(scrollTop: number, anchor: Anchor, offsetNow: number): number {
+  return scrollTop + (offsetNow - anchor.offset);
+}
+
+/** Each line in the pane carries its id in `data-line`; this finds the first one showing, by halving. */
+function findAnchor(pane: HTMLElement): Anchor | null {
+  const items = pane.querySelectorAll<HTMLElement>("[data-line]");
+  const top = pane.getBoundingClientRect().top;
+  let low = 0;
+  let high = items.length - 1;
+  let found: HTMLElement | null = null;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    const item = items[middle]!;
+    if (item.getBoundingClientRect().bottom > top) { found = item; high = middle - 1; } else low = middle + 1;
+  }
+  return found === null ? null : { id: found.dataset.line ?? "", offset: found.getBoundingClientRect().top - top };
+}
+
+/** Puts the anchor line back where it was; false when it is gone. */
+function restoreAnchor(pane: HTMLElement, anchor: Anchor | null): boolean {
+  if (anchor === null) return false;
+  const item = [...pane.querySelectorAll<HTMLElement>("[data-line]")].find((element) => element.dataset.line === anchor.id);
+  if (item === undefined) return false;
+  const next = anchoredScrollTop(pane.scrollTop, anchor, item.getBoundingClientRect().top - pane.getBoundingClientRect().top);
+  if (Math.abs(next - pane.scrollTop) >= 1) pane.scrollTop = next;
+  return true;
+}
+
 /**
- * Holds the Channel_Pane's scroll rules. Returns the count of lines that arrived while the reader was scrolled up,
- * a way to jump to the newest line, and `markSent` for the reader's own line.
+ * Holds the Channel_Pane's scroll rules. `ids` are the Channel's stored lines; `pendingKey` changes when the reader's
+ * lines on their way change, and those are never counted as new. Returns the count of lines that arrived while the
+ * reader was scrolled up, a way to jump to the newest line, and `markSent` for the reader's own line.
+ *
+ * While the reader is scrolled up, the first line they can see is held in place by hand whenever lines load above or
+ * a picture above arrives, so the view holds still in a browser without scroll anchoring too.
  */
-export function useChannelScroll(paneRef: RefObject<HTMLElement | null>, ids: readonly string[]): Readonly<{
+export function useChannelScroll(paneRef: RefObject<HTMLElement | null>, ids: readonly string[], pendingKey = ""): Readonly<{
   unseen: number;
   toNewest: () => void;
   markSent: () => void;
 }> {
   const before = useRef<Before | null>(null);
+  const anchor = useRef<Anchor | null>(null);
   const sent = useRef(false);
   const [unseen, setUnseen] = useState(0);
   const unseenRef = useRef(0);
@@ -109,6 +147,7 @@ export function useChannelScroll(paneRef: RefObject<HTMLElement | null>, ids: re
       firstId: ids[0] ?? null,
       lastId: ids[ids.length - 1] ?? null,
     };
+    anchor.current = before.current.atNewest ? null : findAnchor(pane);
   }, [paneRef, ids]);
 
   const setCount = (count: number) => {
@@ -123,19 +162,20 @@ export function useChannelScroll(paneRef: RefObject<HTMLElement | null>, ids: re
     const move = afterChange(before.current, ids, pane, { sent: sent.current, unseen: unseenRef.current });
     sent.current = false;
     if (move.kind === "bottom") pane.scrollTop = bottomOf(pane);
-    else if (move.kind === "to") pane.scrollTop = move.scrollTop;
+    else if (!restoreAnchor(pane, anchor.current) && move.kind === "to") pane.scrollTop = move.scrollTop;
     if (move.unseen !== unseenRef.current) setCount(move.unseen);
     record();
-  }, [ids, paneRef, record]);
+  }, [ids, pendingKey, paneRef, record]);
 
-  // Pictures load after their line is drawn: keep the newest line in view while the reader is there.
+  // Pictures load after their line is drawn: keep the newest line in view while the reader is there, and the line
+  // they are reading in place while they are not.
   useEffect(() => {
     const pane = paneRef.current;
     if (pane === null || typeof ResizeObserver === "undefined") return;
     const content = pane.firstElementChild;
     const observer = new ResizeObserver(() => {
-      const stick = before.current?.atNewest !== false;
-      if (stick) pane.scrollTop = bottomOf(pane);
+      if (before.current?.atNewest !== false) pane.scrollTop = bottomOf(pane);
+      else restoreAnchor(pane, anchor.current);
       record();
     });
     observer.observe(pane);

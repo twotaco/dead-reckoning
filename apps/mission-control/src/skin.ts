@@ -39,6 +39,17 @@ export function backdropOf(theme: WorldTheme | null | undefined): string | null 
 
 // Pictures never change under their id, so each is fetched once per page load.
 const memberPictures = new Map<string, Promise<string | null>>();
+/** The pictures already in memory, so a line drawn again shows its picture from the first frame. */
+const readyPictures = new Map<string, string>();
+
+/**
+ * Hands the page a picture it already holds for a World address, such as the reader's own picture just sent:
+ * the line shows it at once from memory, rather than fetching it again.
+ */
+export function rememberPicture(url: string, objectUrl: string): void {
+  readyPictures.set(url, objectUrl);
+  memberPictures.set(url, Promise.resolve(objectUrl));
+}
 
 /**
  * A URL the page can draw: the public picture as is, a member's picture
@@ -65,14 +76,25 @@ const MEMBER_STILL = /^\/api\/worlds\/[0-9a-f-]{36}\/stills\/[0-9a-f-]{36}\.jpg$
 
 /** A device still the page can draw: public as is, a member's fetched with the session. */
 export function useStill(url: string | null | undefined): string | null {
+  return useStillState(url).src;
+}
+
+/** A device still, and whether it is still on its way (so the page can keep its place). */
+export function useStillState(url: string | null | undefined): Readonly<{ src: string | null; loading: boolean }> {
   const ours = typeof url === "string" && (PUBLIC_STILL.test(url) || MEMBER_STILL.test(url)) ? url : null;
-  return useMemberPicture(ours, ours !== null && PUBLIC_STILL.test(ours));
+  return useMemberPictureState(ours, ours !== null && PUBLIC_STILL.test(ours));
 }
 
 function useMemberPicture(url: string | null, isPublic: boolean): string | null {
-  const [loaded, setLoaded] = useState<Readonly<{ url: string; objectUrl: string | null }>>();
+  return useMemberPictureState(url, isPublic).src;
+}
+
+function useMemberPictureState(url: string | null, isPublic: boolean): Readonly<{ src: string | null; loading: boolean }> {
+  const ready = url === null ? undefined : readyPictures.get(url);
+  const [loaded, setLoaded] = useState<Readonly<{ url: string; objectUrl: string | null }> | undefined>(
+    url !== null && ready !== undefined ? { url, objectUrl: ready } : undefined);
   useEffect(() => {
-    if (url === null || isPublic || typeof window === "undefined") return;
+    if (url === null || isPublic || readyPictures.has(url) || typeof window === "undefined") return;
     let active = true;
     let pending = memberPictures.get(url);
     if (pending === undefined) {
@@ -81,14 +103,18 @@ function useMemberPicture(url: string | null, isPublic: boolean): string | null 
         .then(async (response) => (response.ok ? URL.createObjectURL(await response.blob()) : null))
         .catch(() => null);
       memberPictures.set(url, pending);
-      void pending.then((objectUrl) => { if (objectUrl === null) memberPictures.delete(url); });
+      void pending.then((objectUrl) => {
+        if (objectUrl === null) memberPictures.delete(url);
+        else readyPictures.set(url, objectUrl);
+      });
     }
     void pending.then((objectUrl) => { if (active) setLoaded({ url, objectUrl }); });
     return () => { active = false; };
   }, [url, isPublic]);
-  if (url === null) return null;
-  if (isPublic) return url;
-  return loaded?.url === url ? loaded.objectUrl : null;
+  if (url === null) return { src: null, loading: false };
+  if (ready !== undefined) return { src: ready, loading: false };
+  if (isPublic) return { src: url, loading: false };
+  return loaded?.url === url ? { src: loaded.objectUrl, loading: false } : { src: null, loading: true };
 }
 
 /**

@@ -16,12 +16,24 @@ export function nameProblem(name: string): string | null {
   return length >= 1 && length <= NAME_LIMIT ? null : `Use 1 to ${NAME_LIMIT} characters.`;
 }
 
+/** What `enterSends` reads from a key press. */
+export type KeyPress = Readonly<{
+  key: string;
+  shiftKey: boolean;
+  isComposing: boolean;
+  /** 229 while an input method has the key; Safari sends it for the Enter that confirms Japanese text. */
+  keyCode?: number | undefined;
+  /** An input method finished composing a moment ago (Safari ends the composition before that Enter's keydown). */
+  justComposed?: boolean | undefined;
+}>;
+
 /**
  * Whether a key press sends. With a mouse or trackpad (a fine pointer) Enter sends and Shift+Enter is a new line;
- * on a phone (a coarse pointer) Enter is a new line and only Send sends. Never while an input method is composing.
+ * on a phone (a coarse pointer) Enter is a new line and only Send sends. Never the Enter that confirms an input
+ * method's text, such as Japanese, in any browser.
  */
-export const enterSends = (key: Readonly<{ key: string; shiftKey: boolean; isComposing: boolean }>, finePointer = true): boolean =>
-  finePointer && key.key === "Enter" && !key.shiftKey && !key.isComposing;
+export const enterSends = (key: KeyPress, finePointer = true): boolean =>
+  finePointer && key.key === "Enter" && !key.shiftKey && !key.isComposing && key.keyCode !== 229 && key.justComposed !== true;
 
 /** A line can be sent with words, a picture, or both, but not with neither. */
 export const canSend = (text: string, hasPicture: boolean): boolean => text.trim() !== "" || hasPicture;
@@ -29,19 +41,25 @@ export const canSend = (text: string, hasPicture: boolean): boolean => text.trim
 /** What the Composer hands over when the member sends. */
 export type Outgoing = Readonly<{ text: string; picture: Blob | null; pictureUrl: string | null }>;
 
-/** The pointer the page is used with: a fine one until the browser says otherwise. */
-function useFinePointer(): boolean {
-  const [fine, setFine] = useState(true);
+/** Whether a media query matches, following it as it changes; `assumed` until the browser says. */
+function useMedia(media: string, assumed: boolean): boolean {
+  const [matches, setMatches] = useState(assumed);
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const query = window.matchMedia("(pointer: fine)");
-    const follow = () => setFine(query.matches);
+    const query = window.matchMedia(media);
+    const follow = () => setMatches(query.matches);
     follow();
     query.addEventListener("change", follow);
     return () => query.removeEventListener("change", follow);
-  }, []);
-  return fine;
+  }, [media]);
+  return matches;
 }
+
+/** The pointer the page is used with: a fine one until the browser says otherwise. */
+const useFinePointer = () => useMedia("(pointer: fine)", true);
+
+/** The Composer's placeholder: the full hint where there is room, short on a phone. */
+export const placeholderFor = (narrow: boolean) => (narrow ? "Say something…" : "Say something. Name a Mate to ask them directly.");
 
 /** Grows the text area with its text; CSS stops it at five lines, then it scrolls. */
 function fitHeight(field: HTMLTextAreaElement | null): void {
@@ -120,7 +138,10 @@ export function Composer({ onSend, thinking = false, initialText = "", initialPi
   const [preparing, setPreparing] = useState(false);
   const [error, setError] = useState<string>();
   const fine = useFinePointer();
+  const narrow = useMedia("(max-width: 700px)", false);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
+  // Set for one tick after an input method finishes, so the Enter that confirmed its text doesn't also send.
+  const composedRef = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const ready = canSend(text, picture !== undefined) && !preparing;
 
@@ -175,11 +196,19 @@ export function Composer({ onSend, thinking = false, initialText = "", initialPi
           onChange={(event) => { void choose(event.target.files?.[0]); event.target.value = ""; }} />
         <label className="visually-hidden" htmlFor="speak-text">Say something to the World</label>
         <textarea id="speak-text" ref={fieldRef} rows={1} maxLength={1000} value={text}
-          placeholder="Say something. Name a Mate to ask them directly."
+          placeholder={placeholderFor(narrow || !fine)}
           aria-describedby="speak-keys"
           onChange={(event) => setText(event.target.value)}
+          onCompositionEnd={() => {
+            composedRef.current = true;
+            window.setTimeout(() => { composedRef.current = false; }, 0);
+          }}
           onKeyDown={(event) => {
-            if (!enterSends({ key: event.key, shiftKey: event.shiftKey, isComposing: event.nativeEvent.isComposing }, fine)) return;
+            const press = {
+              key: event.key, shiftKey: event.shiftKey, isComposing: event.nativeEvent.isComposing,
+              keyCode: event.nativeEvent.keyCode, justComposed: composedRef.current,
+            };
+            if (!enterSends(press, fine)) return;
             event.preventDefault();
             send();
           }} />

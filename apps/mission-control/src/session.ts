@@ -85,7 +85,7 @@ export async function signOut(): Promise<void> {
 
 /** A failed API call; `fields` holds field-safe messages when the server sent them. */
 export class ApiError extends Error {
-  constructor(message: string, readonly fields: Readonly<Record<string, string>> = {}) {
+  constructor(message: string, readonly fields: Readonly<Record<string, string>> = {}, /** The HTTP status, when the server answered. */ readonly status?: number) {
     super(message);
     this.name = "ApiError";
   }
@@ -122,7 +122,7 @@ async function send<T>(path: string, method: string, content?: Readonly<{ type: 
     } catch {
       // Keep the generic message.
     }
-    throw new ApiError(message, fields);
+    throw new ApiError(message, fields, response.status);
   }
   return response.json() as Promise<T>;
 }

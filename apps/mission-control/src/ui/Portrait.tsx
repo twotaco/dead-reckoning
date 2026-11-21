@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 
+import { NAME_LIMIT, nameProblem } from "../Composer.js";
 import { apiRequest } from "../session.js";
 import { squarePicture } from "../shrink-picture.js";
 import { Avatar } from "./Avatar.js";
@@ -50,8 +51,15 @@ function PortraitControls({ subject, initialDraft }: Readonly<{ subject: Subject
   };
   const save = async (imageId: string | null) => {
     setBusy("saving");
-    if (await subject.save(imageId)) setDraft(undefined);
-    setBusy(null);
+    setNotice(undefined);
+    try {
+      if (await subject.save(imageId)) setDraft(undefined);
+    } catch (failure) {
+      // Shown here, in the dialog the reader is looking at, not on the page behind it.
+      setNotice(failure instanceof Error ? failure.message : "The portrait wasn't saved.");
+    } finally {
+      setBusy(null);
+    }
   };
   const usePhoto = async (file: File | undefined) => {
     if (file === undefined || subject.photo === undefined) return;
@@ -199,18 +207,53 @@ export function MemberPortraitBlock({ worldId, me, change, upload, initialDraft 
   );
 }
 
-/** A member's portrait controls in a dialog, opened from their own entry in the Crew list or the Composer. */
-export function MemberPortraitDialog({ open, onClose, ...block }: Readonly<{
+/** The name step inside the portrait dialog, for a member who has no name in this World yet. */
+export function PortraitNameFirst({ onRename }: Readonly<{ onRename: (name: string) => Promise<string | null> }>) {
+  const [name, setName] = useState("");
+  const [error, setError] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    const problem = nameProblem(name);
+    if (problem !== null) { setError(problem); return; }
+    setSaving(true);
+    setError(undefined);
+    const failed = await onRename(name.trim());
+    setSaving(false);
+    if (failed !== null) setError(failed);
+  };
+  return (
+    <form className="wt-portrait" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+      <div className="wt-field">
+        <label htmlFor="portrait-name">First, what should the Mates call you?</label>
+        <input id="portrait-name" maxLength={NAME_LIMIT} value={name} autoComplete="nickname" placeholder="Your name in this World"
+          aria-invalid={error === undefined ? undefined : true} onChange={(event) => setName(event.target.value)} />
+        <p className="muted">Your portrait sits beside this name in the Channel.</p>
+      </div>
+      {error !== undefined && <p className="wt-message-error" role="alert">{error}</p>}
+      <div className="form-buttons">
+        <button type="submit" className="btn-filled" disabled={saving} aria-busy={saving}>{saving ? "Saving…" : "Save and go on"}</button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * A member's portrait controls in a dialog, opened from their own entry in the Crew list or the Composer.
+ * A member with no name yet gives one first, in the dialog.
+ */
+export function MemberPortraitDialog({ open, onClose, onRename, ...block }: Readonly<{
   worldId: string;
   me: Readonly<{ userId: string; displayName: string | null; portraitUrl: string | null }>;
   change: Change;
   upload: (picture: Blob) => Promise<boolean>;
+  /** Saves the Display_Name; resolves to an error message, or null once it is saved. */
+  onRename?: ((name: string) => Promise<string | null>) | undefined;
   open: boolean;
   onClose: () => void;
 }>) {
   return (
     <Dialog title="Your portrait" open={open} onClose={onClose}>
-      <MemberPortraitBlock {...block} />
+      {block.me.displayName === null && onRename !== undefined ? <PortraitNameFirst onRename={onRename} /> : <MemberPortraitBlock {...block} />}
     </Dialog>
   );
 }

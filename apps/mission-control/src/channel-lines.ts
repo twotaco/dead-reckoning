@@ -123,3 +123,47 @@ export function channelRows<T extends LineLike>(lines: readonly T[], options: Re
   }
   return rows;
 }
+
+/** The newest sequence among lines, or null when none has one. */
+export function newestSequence(lines: readonly LineLike[]): number | null {
+  let newest: number | null = null;
+  for (const line of lines) if (line.sequence !== undefined && (newest === null || line.sequence > newest)) newest = line.sequence;
+  return newest;
+}
+
+/**
+ * Whether a new snapshot may have left a hole between the lines already on the page and its own: it is a full page,
+ * and its oldest line is newer than the newest one kept, so lines in between could be missing. Returns the sequence
+ * to read earlier lines before, to fill it, or null when the snapshot joins up with what is kept.
+ */
+export function gapBefore(kept: readonly LineLike[], snapshot: readonly LineLike[], pageSize: number): number | null {
+  if (kept.length === 0 || snapshot.length < pageSize) return null;
+  const first = snapshot[0]?.sequence;
+  const keptNewest = newestSequence(kept);
+  if (first === undefined || keptNewest === null || first <= keptNewest) return null;
+  return first;
+}
+
+/** A page read to fill a hole reaches the lines already kept. */
+export function reachesKept(page: readonly LineLike[], kept: readonly LineLike[]): boolean {
+  const keptNewest = newestSequence(kept);
+  const first = page[0]?.sequence;
+  return keptNewest === null || first === undefined || first <= keptNewest;
+}
+
+/** What matches the reader's line on its way to the line the World stored. */
+export type OwnSent = Readonly<{ text: string; hasPicture: boolean; afterSequence: number | null }>;
+
+/**
+ * The stored line that is the reader's line on its way: from the reader, with the same words, a picture when it had
+ * one, and newer than the newest line the page had when it was sent. So a line whose answer was lost (stored, but the
+ * page heard a failure) is known to be in the Channel, and isn't offered again.
+ */
+export function storedCopy<T extends LineLike & Readonly<{ text: string; showedPicture: boolean }>>(
+  sent: OwnSent, lines: readonly T[], ownUserId: string | null | undefined,
+): T | undefined {
+  if (ownUserId == null) return undefined;
+  return lines.find((line) => line.kind === "member" && line.senderUserId === ownUserId && line.text === sent.text
+    && line.showedPicture === sent.hasPicture && line.sequence !== undefined
+    && (sent.afterSequence === null || line.sequence > sent.afterSequence));
+}
