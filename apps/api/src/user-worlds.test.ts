@@ -116,6 +116,8 @@ function setupHarness(
           },
         },
         episodes: episodeRepository,
+        // Support only: the episode list now reads posts and accounts, so the double must answer them. No assertion changed.
+        social: { listPosts: async () => [], listAccounts: async () => [] },
         channel,
         pendingWork,
       } as unknown as TenantRepositories);

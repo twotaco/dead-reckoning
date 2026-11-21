@@ -687,11 +687,8 @@ export class UserWorldsService {
     const membership = await this.#membership(accessToken, environmentId);
     return this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => {
       const records = await repositories.episodes.list(environmentId);
-      // shortcut: a repository set with no social repository (the test doubles written before posts existed) lists the
-      // episodes without posts. Drop this once those doubles carry one.
-      const social = repositories.social as typeof repositories.social | undefined;
-      const posts = social === undefined ? [] : await social.listPosts(environmentId, records.map((record) => record.id));
-      const accounts = new Map((social === undefined ? [] : await social.listAccounts(environmentId)).map((account) => [account.id, account]));
+      const posts = await repositories.social.listPosts(environmentId, records.map((record) => record.id));
+      const accounts = new Map((await repositories.social.listAccounts(environmentId)).map((account) => [account.id, account]));
       return records.map((record) => {
         const mine = posts.filter((post) => post.episodeId === record.id)
           .map((post) => projectPost(post, post.accountId === null ? undefined : accounts.get(post.accountId)));
