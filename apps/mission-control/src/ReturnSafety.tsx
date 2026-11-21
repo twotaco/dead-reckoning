@@ -89,6 +89,22 @@ function phaseLine(movement: NonNullable<NonNullable<ReturnPolicyView["status"]>
   }
 }
 
+export type ReturnAlertView = NonNullable<NonNullable<ReturnPolicyView["status"]>["alert"]>;
+
+/** A missed-return alert: who missed it, why, the deadline, whether home is confirmed, and the alarm on the device. */
+export function MissedReturnAlert({ alias, alert }: Readonly<{ alias: string; alert: ReturnAlertView }>) {
+  return (
+    <div className="return-alert" role="alert">
+      <strong>Missed return: {alias}.</strong>{" "}
+      {alias} didn&apos;t get home because {REASONS[alert.reason] ?? alert.reason}.{" "}
+      Deadline: {clockTime(alert.absoluteReturnDeadline)}.{" "}
+      Home: {alert.homeStatus === "unconfirmed" ? "not confirmed" : alert.homeStatus}.{" "}
+      Alarm on the device: {alert.localSignalStatus}.{" "}
+      Alert to Animates: {alert.cloudDeliveryStatus === "acknowledged" ? "delivered" : "still sending"}.
+    </div>
+  );
+}
+
 /** The Return safety section: a missed-return alert first, then status, then the owner's bounded settings. */
 export function ReturnSafetyPanel({ alias, view, owner, onSave, saving = false, error, now = new Date() }: Readonly<{
   alias: string;
@@ -116,16 +132,7 @@ export function ReturnSafetyPanel({ alias, view, owner, onSave, saving = false, 
   if (!view.supported) return null;
   return (
     <section className="return-safety" aria-label={`Return safety for ${alias}`}>
-      {alert !== null && (
-        <div className="return-alert" role="alert">
-          <strong>Missed return: {alias}.</strong>{" "}
-          {alias} didn&apos;t get home because {REASONS[alert.reason] ?? alert.reason}.{" "}
-          Deadline: {clockTime(alert.absoluteReturnDeadline)}.{" "}
-          Home: {alert.homeStatus === "unconfirmed" ? "not confirmed" : alert.homeStatus}.{" "}
-          Alarm on the device: {alert.localSignalStatus}.{" "}
-          Alert to Animates: {alert.cloudDeliveryStatus === "acknowledged" ? "delivered" : "still sending"}.
-        </div>
-      )}
+      {alert !== null && <MissedReturnAlert alias={alias} alert={alert} />}
       <h5>Return safety</h5>
       {status === null ? (
         <p className="muted">Its board hasn&apos;t reported return safety yet. Until it does, it won&apos;t move on its own.</p>
@@ -226,4 +233,25 @@ export function ReturnSafety({ worldId, deviceId, alias, owner }: Readonly<{
   };
   return <ReturnSafetyPanel key={view.requestedAt ?? "none"} alias={alias} view={view} owner={owner}
     onSave={(values) => { void save(values); }} saving={saving} error={error} />;
+}
+
+/** The missed-return alert for the top of a device card. It asks for the same return policy and draws only the alert. */
+export function DeviceAlerts({ worldId, deviceId, alias, stamp }: Readonly<{
+  worldId: string;
+  deviceId: string;
+  alias: string;
+  /** Changes when the device reports again, so the alert is read again. */
+  stamp?: string | null;
+}>) {
+  const [alert, setAlert] = useState<ReturnAlertView | null>(null);
+  const path = `/api/worlds/${worldId}/devices/${deviceId}/return-policy`;
+  useEffect(() => {
+    let active = true;
+    apiRequest<{ returnPolicy: ReturnPolicyView }>(path).then(
+      (result) => { if (active) setAlert(result.returnPolicy.supported ? result.returnPolicy.status?.alert ?? null : null); },
+      () => { if (active) setAlert(null); },
+    );
+    return () => { active = false; };
+  }, [path, stamp]);
+  return alert === null ? null : <MissedReturnAlert alias={alias} alert={alert} />;
 }

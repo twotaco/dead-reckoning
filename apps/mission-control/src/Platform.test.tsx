@@ -3,9 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   ActionStatus, ConnectedNote, ConnectLine, DeviceForm, DirectorSettings, EMPTY_MATE, enterSends, MateForm, modeLine, SkinDesigner, SpeakBox, SpendWarning, TryPanel, WorldSettings,
-  spendWarningOf, warningForAddress, sshLine, suggestSlug, WorldSetup, type MemberWorldView,
+  spendWarningOf, warningForAddress, sshLine, suggestSlug, type MemberWorldView,
 } from "./MakerPages.js";
 import { MateCards } from "./Platform.js";
+import { WorldSetup } from "./setup-with-device-manage.js";
 import { ADDED_AT_SETUP, canonicalPath, Channel, Platform, routeFor, type ChannelEntry, type WorldView } from "./Platform.js";
 import { setKiroween } from "./kiroween.js";
 

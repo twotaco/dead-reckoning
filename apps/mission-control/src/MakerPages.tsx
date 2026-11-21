@@ -18,6 +18,9 @@ import {
 import { cardRows, type CardCapability } from "./card-rows.js";
 import { apiRequest, sendSignInLink, type SessionState } from "./session.js";
 import { DeviceSafety } from "./BoundedMovement.js";
+import { DeviceAlerts } from "./ReturnSafety.js";
+import { cardSummary, useOf } from "./device-summary.js";
+import { VERBS } from "./registry-find.js";
 import { Avatar } from "./ui/Avatar.js";
 import { ConfirmDialog, Dialog } from "./ui/Dialog.js";
 import { PortraitDialog } from "./ui/Portrait.js";
@@ -402,6 +405,12 @@ export function WorldPage({ session, navigate, address, initialWorld }: Readonly
   };
   const setView = (next: MemberWorldView) => setLoaded({ mode: "member", id: environmentId, view: next });
 
+  /** A device's page has its own address, so it can be linked, reloaded and left with the back button. */
+  const openDevice = (deviceId: string) => {
+    window.history.pushState({}, "", `/worlds/${view.worldSlug}/devices/${deviceId}`);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    window.scrollTo(0, 0);
+  };
   const portraits = new Map(view.smallWorld.mates.map((mate) => [mate.id, mate.portraitUrl ?? null]));
   const tabs = WORLD_TABS.filter((item) => (item.id !== "settings" && item.id !== "access") || member?.world.canEdit === true);
   const shown = tabs.some((item) => item.id === tab) ? tab : "channel";
@@ -445,10 +454,20 @@ export function WorldPage({ session, navigate, address, initialWorld }: Readonly
           </aside>
         </div>
       )}
-      {shown === "crew" && (member?.world.canEdit ? <WorldSetup view={member} change={change} /> : (
+      {shown === "crew" && (member?.world.canEdit ? <WorldSetup view={member} change={change} open={openDevice} /> : (
         <>
           <section aria-label="Mates"><MateCards world={view} /></section>
-          <section aria-label="Devices"><DeviceCards world={view} /></section>
+          <section aria-label="Devices">
+            {member === undefined ? <DeviceCards world={view} /> : (
+              <ul className="setup-list">
+                {view.smallWorld.devices.map((device) => (
+                  <DeviceCard key={device.id} worldId={member.world.id} slug={view.worldSlug} device={device} owner={false}
+                    mate={device.mateId === null ? undefined : view.smallWorld.mates.find((item) => item.id === device.mateId)}
+                    registry={view.registry} change={change} open={openDevice} />
+                ))}
+              </ul>
+            )}
+          </section>
         </>
       ))}
       {shown === "episodes" && (
@@ -1472,7 +1491,7 @@ function DeviceAbilities({ device, tuya, change }: Readonly<{ device: Device; tu
   );
 }
 
-function DeviceCard({ worldId, device, mate, waiting, registry, gateways, change }: Readonly<{
+export function DeviceManage({ worldId, device, mate, waiting, registry, gateways, change }: Readonly<{
   worldId: string;
   gateways?: readonly GatewaySummary[] | undefined;
   device: Device;
@@ -1718,6 +1737,143 @@ function DeviceCard({ worldId, device, mate, waiting, registry, gateways, change
   );
 }
 
+/** What the card needs to try an action: which can run, which one sends the device home, and why not now. */
+export function tryState(device: Device, registry: readonly DeviceModel[]) {
+  const tuya = isTuyaModel(registry.find((model) => model.id === device.model.id));
+  const behindGateway = device.gateway != null;
+  // A Tuya Control is tried from the capability's own summary, not from a list here.
+  const actions = device.capabilities.filter((capability) =>
+    capability.kind === "action" && useOf(capability) !== "not_on_device" && (tuya || capability.action !== undefined));
+  const tryables = actions.filter((capability) => useOf(capability) === "in_use");
+  const busy = device.lastAction?.state === "waiting" || device.lastAction?.state === "running";
+  const unreachable = device.paused ? "Paused: nothing acts through it."
+    : behindGateway ? (device.gateway?.online === true ? null : "Its gateway is offline.")
+      : !device.board ? "Connect its board first."
+        : !device.board.online ? "Its board is offline." : null;
+  const tryBlocked = tryables.length === 0
+    ? (actions.length > 0 ? "Switched off. Turn it on to try it." : "Nothing on this device can be tried from here yet.")
+    : unreachable ?? (busy ? (behindGateway ? "It's still doing the last one." : "It's still doing the last one. Send home stops it.") : null);
+  // Send home works even mid-action: it's how to stop the device. Not on this device hides it; Not using switches it off.
+  const home = actions.find(isSendHome);
+  const homeBlocked = home === undefined ? null : useOf(home) !== "in_use" ? "Switched off"
+    : unreachable ?? (busy && device.lastAction?.capability === home.name ? "It's already on its way home." : null);
+  return { tuya, behindGateway, actions, tryables, busy, tryBlocked, home, homeBlocked };
+}
+
+/** While an action is waiting or running, read the World again every few seconds. */
+export function useFollowBusy(busy: boolean, change: Change): void {
+  const refresh = useRef(change);
+  refresh.current = change;
+  useEffect(() => {
+    if (!busy) return;
+    const timer = window.setInterval(() => { void refresh.current("", "GET"); }, CONNECT_POLL_MS);
+    return () => { window.clearInterval(timer); };
+  }, [busy]);
+}
+
+const VERB_LABELS = new Map(VERBS.map((verb) => [verb.slug, verb.label]));
+
+/** Whether the device needs the owner to do something that is on its page: a held board, a part to confirm, a board to connect. */
+export function needsYou(device: Device, registry: readonly DeviceModel[]): boolean {
+  return device.board?.held != null
+    || (device.found?.needsConfirming === true && device.gateway == null)
+    || (runsFromBoard(device, registry) && !device.board && !device.gateway);
+}
+
+/**
+ * One device as the Crew list shows it: whether it is working and what needs the owner, the Mate in it, what it
+ * can do in a few words, the last thing that happened, and Try it, Send home and Open. Everything else is on its page.
+ */
+export function DeviceCard({ worldId, slug, device, mate, registry, change, open, owner = true }: Readonly<{
+  worldId: string;
+  slug: string;
+  device: Device;
+  mate: Mate | undefined;
+  registry: readonly DeviceModel[];
+  change: Change;
+  open?: ((deviceId: string) => void) | undefined;
+  /** A Member who is not the owner sees the card and Open, and no button that changes the device. */
+  owner?: boolean;
+}>) {
+  const [trying, setTrying] = useState(false);
+  const { tryables, busy, tryBlocked, home, homeBlocked } = tryState(device, registry);
+  useFollowBusy(busy, change);
+  const summary = cardSummary(device);
+  const href = `/worlds/${slug}/devices/${device.id}`;
+  const loginRefused = device.found?.parts.some((part) => part.checks.some((check) => check.reason === "login")) === true;
+  const built = device.model.id === BUILT_MODEL && device.parts.length === 0
+    ? "Something I built"
+    : [device.model, ...device.parts].filter((part) => part.id !== BUILT_MODEL).map(modelName).join(" + ");
+  const tone = device.paused ? "" : summary.online ? " ok" : device.lastReportedAt !== null || device.board || device.gateway ? " warn" : "";
+  return (
+    <li className={`device-row device-card-summary${device.paused ? " device-paused" : ""}`}>
+      <div className="device-alerts">
+        {owner && <DeviceAlerts worldId={worldId} deviceId={device.id} alias={device.alias} stamp={device.lastReportedAt} />}
+        {owner && loginRefused && (
+          <p className="device-alert" role="alert">
+            Its login was refused. <a href={href} onClick={(event) => openLink(event, open, device.id)}>Open its connection</a>
+          </p>
+        )}
+        {owner && needsYou(device, registry) && (
+          <p className="device-alert" role="alert">
+            Needs you: <a href={href} onClick={(event) => openLink(event, open, device.id)}>open it</a>
+          </p>
+        )}
+      </div>
+      <div className="device-row-head">
+        <span className="wt-device-icon" aria-hidden="true"><DeviceIcon category={device.model.category} /></span>
+        <div>
+          <h4>{device.alias}</h4>
+          <p className="muted">{built}{device.placement ? ` · ${device.placement}` : ""}</p>
+        </div>
+      </div>
+      <p className={`wt-status${tone}`}>{summary.status}</p>
+      {mate ? (
+        <div className="wt-mate-strip">
+          <Avatar name={mate.name} portraitUrl={mate.portraitUrl} size="small" />
+          <p><strong>{mate.name}</strong>{device.paused && <span className="muted"> is asleep while the device is paused.</span>}</p>
+        </div>
+      ) : (
+        <p className="muted">Shared tool</p>
+      )}
+      {summary.chips.length > 0 && (
+        <ul className="verb-chips" aria-label={`What ${device.alias} can do`}>
+          {summary.chips.map((verb) => <li key={verb}>{VERB_LABELS.get(verb) ?? verb}</li>)}
+        </ul>
+      )}
+      {summary.count !== null && <p className="muted device-count">{summary.count}</p>}
+      <p className="muted device-last">
+        {summary.last === null ? "Nothing has happened yet." : <>{summary.last.text} <span>{formatWhen(summary.last.at)}</span></>}
+      </p>
+      {owner && trying && tryables.length > 0 && (
+        <TryPanel device={device} capabilities={tryables} change={change} onDone={() => setTrying(false)} />
+      )}
+      <div className="device-actions">
+        {owner && (
+          <button type="button" disabled={tryBlocked !== null} title={tryBlocked ?? "Run one of its actions once and see what happens."}
+            onClick={() => setTrying(true)}>
+            Try it
+          </button>
+        )}
+        {owner && home !== undefined && (
+          <button type="button" disabled={homeBlocked !== null} title={homeBlocked ?? "Stop and go back to the dock, now."}
+            onClick={() => { void change(`/devices/${device.id}/try`, "POST", { capability: home.name, settings: {} }); }}>
+            Send home
+          </button>
+        )}
+        <a className="button-link device-open" href={href} onClick={(event) => openLink(event, open, device.id)}>Open</a>
+      </div>
+    </li>
+  );
+}
+
+/** Open a device's page without leaving the app, unless the click means a new tab or window. */
+function openLink(event: MouseEvent<HTMLAnchorElement>, open: ((deviceId: string) => void) | undefined, deviceId: string): void {
+  if (open === undefined || event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+  event.preventDefault();
+  open(deviceId);
+}
+
 type SetupDevice = MemberWorldView["smallWorld"]["devices"][number];
 
 /**
@@ -1740,7 +1896,12 @@ export function byWeight(devices: readonly SetupDevice[]): SetupDevice[] {
  * Owner setup of the crew: one list of the World's devices, each with its
  * Mate or as a shared tool, then the Mates waiting for a device.
  */
-export function WorldSetup({ view, change }: Readonly<{ view: MemberWorldView; change: Change }>) {
+export function WorldSetup({ view, change, open }: Readonly<{
+  view: MemberWorldView;
+  change: Change;
+  /** Opens a device's page; the card's Open link calls it. */
+  open?: (deviceId: string) => void;
+}>) {
   const { smallWorld } = view;
   const [adding, setAdding] = useState<"device" | "mate" | null>(null);
   const [editingMate, setEditingMate] = useState<string | null>(null);
@@ -1774,9 +1935,9 @@ export function WorldSetup({ view, change }: Readonly<{ view: MemberWorldView; c
       </div>
       <ul className="setup-list">
         {byWeight(smallWorld.devices).map((device) => (
-          <DeviceCard key={device.id} worldId={view.world.id} device={device}
+          <DeviceCard key={device.id} worldId={view.world.id} slug={view.worldSlug} device={device}
             mate={device.mateId === null ? undefined : mates.get(device.mateId)}
-            waiting={waiting} registry={view.registry} gateways={gateways.gateways} change={change} />
+            registry={view.registry} change={change} open={open} />
         ))}
         {adding === "device" ? (
           <li className="device-row" ref={newDevice}>

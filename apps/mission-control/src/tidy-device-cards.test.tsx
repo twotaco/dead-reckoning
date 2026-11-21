@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { cardRows, type CardCapability } from "./card-rows.js";
 import { gatewayLoginCommand, needsLogin } from "./Gateways.js";
-import { WorldSetup, type MemberWorldView } from "./MakerPages.js";
+import { type MemberWorldView } from "./MakerPages.js";
+import { WorldSetup } from "./setup-with-device-manage.js";
 import type { DeviceModel, FoundParts } from "./Platform.js";
 
 const NOW = new Date("2026-11-20T12:00:00.000Z");

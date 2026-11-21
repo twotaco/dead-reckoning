@@ -2,7 +2,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GATEWAY_UPDATE_COMMAND } from "./Gateways.js";
-import { WorldSetup, type MemberWorldView } from "./MakerPages.js";
+import { type MemberWorldView } from "./MakerPages.js";
+import { WorldSetup } from "./setup-with-device-manage.js";
 import { readingAge, type DeviceModel } from "./Platform.js";
 
 const NOW = new Date("2026-11-19T12:00:00.000Z");
