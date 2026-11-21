@@ -18,3 +18,62 @@ describe("device stills", () => {
     expect(asked).toEqual([still]);
   });
 });
+
+describe("member portrait drafts", () => {
+  const address = {
+    organizationId: "70adca9e-1562-4f58-bc85-d810278f33c1", environmentId: "f6f357b8-490c-437a-83ea-f0fb88a421de",
+    imageId: "7a000000-0000-4000-8000-0000000000bb",
+  };
+  const MEMBER = "8b000000-0000-4000-8000-000000000001";
+  type Stored = Readonly<{ metadata?: Record<string, string> }>;
+
+  /** A bucket in memory that answers the four commands the store sends. */
+  function bucket(objects: Map<string, Stored>) {
+    const s3 = { send: async (command: { constructor: { name: string }; input: Record<string, unknown> }) => {
+      const kind = command.constructor.name;
+      const key = String(command.input.Key);
+      if (kind === "PutObjectCommand") {
+        objects.set(key, { metadata: command.input.Metadata as Record<string, string> | undefined });
+        return {};
+      }
+      if (kind === "HeadObjectCommand") {
+        const found = objects.get(key);
+        if (found === undefined) throw new Error("NotFound");
+        return { Metadata: found.metadata ?? {}, ETag: "\"e\"" };
+      }
+      if (kind === "CopyObjectCommand") {
+        const found = objects.get(String(command.input.CopySource).slice("bucket/".length));
+        if (found === undefined) throw new Error("NoSuchKey");
+        objects.set(key, found);
+        return {};
+      }
+      if (kind === "DeleteObjectCommand") {
+        objects.delete(key);
+        return {};
+      }
+      throw new Error(`unexpected ${kind}`);
+    } } as unknown as S3Client;
+    return new S3SkinImageStore(s3, "bucket");
+  }
+
+  it("keeps only a fresh draft painted for that member, never a picture already kept", async () => {
+    const objects = new Map<string, Stored>();
+    const store = bucket(objects);
+    const kept = S3SkinImageStore.keptKey(address);
+    // No draft, or a draft painted for someone else (or no one): refused.
+    expect(await store.keepDraft(address, MEMBER)).toBe(false);
+    await store.putDraft(address, new Uint8Array([0xff, 0xd8]), "someone-else");
+    expect(await store.keepDraft(address, MEMBER)).toBe(false);
+    await store.putDraft(address, new Uint8Array([0xff, 0xd8]));
+    expect(await store.keepDraft(address, MEMBER)).toBe(false);
+    expect(objects.has(kept)).toBe(false);
+    // Painted for them: kept, and the draft is gone.
+    await store.putDraft(address, new Uint8Array([0xff, 0xd8]), MEMBER);
+    expect(await store.keepDraft(address, MEMBER)).toBe(true);
+    expect(objects.has(kept)).toBe(true);
+    expect(objects.has(S3SkinImageStore.draftKey(address))).toBe(false);
+    // Already kept (a Mate's portrait, the backdrop, anyone's): refused even with a matching draft beside it.
+    await store.putDraft(address, new Uint8Array([0xff, 0xd8]), MEMBER);
+    expect(await store.keepDraft(address, MEMBER)).toBe(false);
+  });
+});

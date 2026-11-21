@@ -221,6 +221,30 @@ describeDatabase("People in the Channel: the database", () => {
     expect(await page(posted[0]!, 60)).toEqual({ lines: [], more: false });
   });
 
+  it("finds a member's line by the id their browser gave it, for ten minutes, and only theirs", async () => {
+    const repeated = (person: Person, clientId: string, now?: Date) =>
+      runner.run(as(person, "channel_speak"), (repositories) => repositories.people.repeatedLine(ids.world, clientId, now));
+    const clientId = `pending-${randomUUID()}`;
+    expect(await repeated("owner", clientId)).toBe(false);
+    await runner.run(as("owner", "channel_speak"), (repositories) => repositories.channel.post({
+      environmentId: ids.world, senderKind: "member", senderUserId: ids.owner, senderLabel: "Captain", wakeReason: "member", body: "Once.",
+      request: { clientId },
+    }));
+    expect(await repeated("owner", clientId)).toBe(true);
+    expect(await repeated("operator", clientId)).toBe(false);
+    expect(await repeated("owner", `${clientId}-other`)).toBe(false);
+    expect(await repeated("owner", clientId, new Date(Date.now() + 11 * 60_000))).toBe(false);
+    expect(await repeated("owner", "x".repeat(65))).toBe(false);
+  });
+
+  it("reads proposals for some lines only, and every device's Saved_Views, under a member's read", async () => {
+    const read = as("observer", "tenant_read");
+    expect(await runner.run(read, (repositories) => repositories.deviceActions.proposals(ids.world, [randomUUID()]))).toEqual([]);
+    expect(await runner.run(read, (repositories) => repositories.deviceActions.proposals(ids.world, ["not-an-id"]))).toEqual([]);
+    expect(await runner.run(read, (repositories) => repositories.deviceActions.proposals(ids.world))).toEqual([]);
+    expect(await runner.run(read, (repositories) => repositories.deviceActions.savedViews(ids.world))).toEqual([]);
+  });
+
   it("has a Down Migration that restores the body check, and refuses while a picture-only line exists", async () => {
     const sql = readFileSync(MIGRATION, "utf8");
     const down = sql.slice(sql.indexOf("-- Down Migration"));
@@ -231,6 +255,7 @@ describeDatabase("People in the Channel: the database", () => {
         WHERE table_schema = 'app' AND table_name = 'media_object' AND column_name = 'uploaded_by_user_id'`)).rows[0].n as number,
       policies: (await client.query(`SELECT count(*)::int AS n FROM pg_policy
         WHERE polname IN ('media_object_insert_member', 'media_object_insert_uploader')`)).rows[0].n as number,
+      index: (await client.query("SELECT to_regclass('app.channel_message_member_client_idx') IS NOT NULL AS present")).rows[0].present as boolean,
       bodyCheck: (await client.query(`SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
         WHERE conrelid = 'app.channel_message'::regclass AND conname = 'channel_message_body_check'`)).rows[0].def as string,
     });
@@ -245,9 +270,9 @@ describeDatabase("People in the Channel: the database", () => {
       await client.query(down);
       const after = await state();
       await client.query("ROLLBACK");
-      expect(after).toEqual({ table: false, column: 0, policies: 0, bodyCheck: "CHECK (((btrim(body) <> ''::text) AND (length(body) <= 2000)))" });
+      expect(after).toEqual({ table: false, column: 0, policies: 0, index: false, bodyCheck: "CHECK (((btrim(body) <> ''::text) AND (length(body) <= 2000)))" });
       const before = await state();
-      expect(before).toMatchObject({ table: true, column: 1, policies: 2 });
+      expect(before).toMatchObject({ table: true, column: 1, policies: 2, index: true });
       expect(before.bodyCheck).toContain("cardinality(media_ids) > 0");
     } finally {
       await client.query("ROLLBACK").catch(() => undefined);

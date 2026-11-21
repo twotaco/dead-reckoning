@@ -24,6 +24,8 @@
 --   app.interactive_role_allows, app.principal_has_environment_scope, app.context_uuid
 --                                   1762100000002  (used as they are)
 --
+-- One index is added to app.channel_message, for finding a member's line by the id their browser gave it.
+--
 -- One table is created, with row-level security enabled and forced, a select policy for anyone who can read the
 -- World and insert and update policies for one's own row only. Grants on it: SELECT, INSERT, UPDATE to the runtime
 -- role. `app.media_object` gets one column, `uploaded_by_user_id`, so the API can tell a member's own picture from
@@ -86,6 +88,13 @@ ALTER TABLE app.channel_message DROP CONSTRAINT channel_message_body_check;
 ALTER TABLE app.channel_message ADD CONSTRAINT channel_message_body_check
   CHECK ((btrim(body) <> '' OR cardinality(media_ids) > 0) AND length(body) <= 2000);
 
+-- ── A line a member's browser sends again ──────────────────────────────────
+-- A member's line may carry the id their browser gave it, in `request` as {"clientId": "..."}; a retry after a failure
+-- whose answer never came finds the line by it instead of posting it twice. This index makes that lookup one probe.
+CREATE INDEX channel_message_member_client_idx ON app.channel_message
+  (organization_id, environment_id, sender_user_id, (request->>'clientId'))
+  WHERE sender_kind = 'member';
+
 -- ── A member's still ────────────────────────────────────────────────────────
 -- Who uploaded a still, when a member did; null for a device's. Not a foreign key: an account belongs to no one
 -- Organization, and the two policies below make it name only the signed-in caller.
@@ -140,6 +149,8 @@ BEGIN
   END IF;
 END;
 $$;
+
+DROP INDEX app.channel_message_member_client_idx;
 
 DROP TRIGGER media_object_uploader_fixed ON app.media_object;
 DROP FUNCTION app.media_object_uploader_fixed();

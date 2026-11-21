@@ -9,6 +9,12 @@ export const DISPLAY_NAME_MAX = 40;
 /** How long after it is uploaded a member's picture may still be put on a line. */
 export const MEMBER_STILL_FRESH_MS = 60 * 60_000;
 
+/** The longest id a browser gives a line it is sending, so a retry of it isn't posted twice. */
+export const MAX_CLIENT_LINE_ID = 64;
+
+/** How long after a line is posted a retry with the same id is taken as that line, not a new one. */
+export const REPEATED_LINE_MS = 10 * 60_000;
+
 /** One member's name and portrait in one World. */
 export type MemberProfileRecord = Readonly<{
   userId: string;
@@ -56,6 +62,11 @@ export interface PeopleRepository {
    * last hour and on no line yet. Holds the picture until the transaction ends, so two lines can't both take it.
    */
   memberStill(environmentId: string, mediaId: string, now?: Date): Promise<MemberStillStanding>;
+  /**
+   * Whether the signed-in member posted a line in this World with this browser id (kept as `request.clientId`)
+   * within the last ten minutes. Holds the id until the transaction ends, so two retries can't both post.
+   */
+  repeatedLine(environmentId: string, clientId: string, now?: Date): Promise<boolean>;
 }
 
 type Row = QueryResultRow & Record<string, unknown>;
@@ -153,6 +164,22 @@ export class PgPeopleRepository implements PeopleRepository {
     if (row.used === true) return "used";
     const created = row.created_at instanceof Date ? row.created_at : new Date(String(row.created_at));
     return now.getTime() - created.getTime() > MEMBER_STILL_FRESH_MS ? "old" : "usable";
+  }
+
+  async repeatedLine(environmentId: string, clientId: string, now: Date = new Date()): Promise<boolean> {
+    this.#assertScope(environmentId);
+    if (clientId.length === 0 || clientId.length > MAX_CLIENT_LINE_ID) return false;
+    await this.client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+      [`member-line:${this.context.organizationId}:${environmentId}:${this.context.principalId}:${clientId}`]);
+    const result = await this.client.query<Row>(`
+      SELECT EXISTS (
+        SELECT 1 FROM app.channel_message
+        WHERE organization_id = $1 AND environment_id = $2 AND sender_kind = 'member' AND sender_user_id = $3
+          AND request->>'clientId' = $4 AND created_at > $5::timestamptz
+      ) AS repeated
+    `, [this.context.organizationId, environmentId, this.context.principalId, clientId,
+      new Date(now.getTime() - REPEATED_LINE_MS).toISOString()]);
+    return result.rows[0]?.repeated === true;
   }
 
   #assertScope(environmentId: string): void {

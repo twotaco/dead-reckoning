@@ -24,6 +24,12 @@ class MemoryImages implements SkinImageStore {
     if (this.drafts.delete(key)) this.kept.add(key);
     return this.kept.has(key);
   }
+  async keepDraft(address: SkinImageAddress) {
+    const key = this.#key(address);
+    if (this.kept.has(key) || !this.drafts.delete(key)) return false;
+    this.kept.add(key);
+    return true;
+  }
   async read() { return null; }
   async remove(address: SkinImageAddress) { this.kept.delete(this.#key(address)); this.drafts.delete(this.#key(address)); }
 }

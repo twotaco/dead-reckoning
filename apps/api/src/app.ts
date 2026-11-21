@@ -585,7 +585,8 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
   );
 
   // A member speaks: words, a picture they showed (its id from the pictures route), or both.
-  api.post<{ Params: WorldParams; Body: { text?: unknown; mediaId?: unknown } }>("/api/worlds/:environmentId/channel", (request, reply) =>
+  // `clientId` is the browser's id for the line (at most 64 characters): a retry with it within ten minutes isn't posted again.
+  api.post<{ Params: WorldParams; Body: { text?: unknown; mediaId?: unknown; clientId?: unknown } }>("/api/worlds/:environmentId/channel", (request, reply) =>
     send(reply, () => users.speak(bearerToken(request), request.params.environmentId, request.body ?? {})));
 
   // Earlier lines of the Channel, up to 60 before a sequence, oldest first.

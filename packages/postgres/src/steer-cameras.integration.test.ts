@@ -222,6 +222,9 @@ describeDatabase("PostgreSQL: Steer gateway cameras (the database)", () => {
       expect(await views(ids.camera)).toEqual([{ name: "The gate", pan: 0.25, tilt: -0.5, source: "still", preset_token: null, removed_at: null }]);
       const media = await pool.query("SELECT still_media_id IS NOT NULL AS has FROM app.device_view WHERE id = $1", [id]);
       expect(media.rows[0]).toEqual({ has: true });
+      // A member reads each device's views with their stills, as an earlier Channel page shows a look's view.
+      const saved = await runner.run(asOwner("tenant_read"), (repositories) => repositories.deviceActions.savedViews(seed.environment));
+      expect(saved).toContainEqual({ providerId: ids.camera, name: "The gate", stillMediaId: expect.stringMatching(/^[0-9a-f-]{36}$/u) });
       await expect(saveView(ids.camera, "Nowhere", await addStill(ids.camera))).rejects.toMatchObject({
         code: "invalid_input", message: "That still does not say where the camera pointed, so it cannot be a view." });
       await expect(saveView(ids.camera, "", await addStill(ids.camera, { pan: 0, tilt: 0 }))).rejects.toMatchObject({ code: "invalid_input" });

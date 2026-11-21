@@ -892,6 +892,8 @@ export async function postMemberMessage(
     environmentId: string; userId: string; label: string; text: string; mentionedMateIds: readonly string[];
     /** The picture the member showed with it, already checked as theirs. */
     mediaIds?: readonly string[];
+    /** The id the member's browser gave the line, so a retry finds it instead of posting it again. */
+    clientId?: string;
   }>,
 ): Promise<ChannelMessageRecord> {
   const message = await repositories.channel.post({
@@ -903,6 +905,7 @@ export async function postMemberMessage(
     wakeReason: "member",
     body: input.text,
     ...(input.mediaIds === undefined || input.mediaIds.length === 0 ? {} : { mediaIds: input.mediaIds }),
+    ...(input.clientId === undefined ? {} : { request: { clientId: input.clientId } }),
   });
   await deliverMessage(repositories, input.environmentId, message);
   return message;

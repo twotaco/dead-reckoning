@@ -20,9 +20,16 @@ export type SkinImage = Readonly<{ body: NodeJS.ReadableStream | Uint8Array; len
  * media, and replacing or resetting the skin removes the kept one.
  */
 export interface SkinImageStore {
-  putDraft(address: SkinImageAddress, jpeg: Uint8Array): Promise<void>;
+  /** Stores a draft; `paintedBy` records the member it was painted for, so only they can keep it as their portrait. */
+  putDraft(address: SkinImageAddress, jpeg: Uint8Array, paintedBy?: string): Promise<void>;
   /** Moves a draft into the world's media; true if the picture is kept afterwards. */
   keep(address: SkinImageAddress): Promise<boolean>;
+  /**
+   * Moves a fresh draft painted for this member into the world's media. False, changing nothing, when there is no
+   * such draft, it was painted for someone else (or no one), or a picture is already kept under that id: a member
+   * can't claim a picture that is already the World's.
+   */
+  keepDraft(address: SkinImageAddress, paintedBy: string): Promise<boolean>;
   read(address: SkinImageAddress, options: Readonly<{ includeDraft: boolean }>): Promise<SkinImage | null>;
   remove(address: SkinImageAddress): Promise<void>;
   /** A device's still, by the key its media record holds. */
@@ -60,6 +67,9 @@ export const publicStillPath = (mediaId: string) => `/api/world/stills/${mediaId
 export const memberStillPath = (environmentId: string) => (mediaId: string) =>
   `/api/worlds/${environmentId}/stills/${mediaId}.jpg`;
 
+/** The draft's metadata naming the member it was painted for (S3 stores it as x-amz-meta-painted-by). */
+const PAINTED_BY = "painted-by";
+
 /** Drafts live under their own prefix so a bucket lifecycle rule can expire them. */
 export const SKIN_DRAFT_PREFIX = "skin-drafts/";
 
@@ -74,10 +84,37 @@ export class S3SkinImageStore implements SkinImageStore {
     return `${SKIN_DRAFT_PREFIX}${address.organizationId}/${address.environmentId}/${address.imageId}.jpg`;
   }
 
-  async putDraft(address: SkinImageAddress, jpeg: Uint8Array): Promise<void> {
+  async putDraft(address: SkinImageAddress, jpeg: Uint8Array, paintedBy?: string): Promise<void> {
     await this.s3.send(new PutObjectCommand({
       Bucket: this.bucket, Key: S3SkinImageStore.draftKey(address), Body: jpeg, ContentType: "image/jpeg",
+      ...(paintedBy === undefined ? {} : { Metadata: { [PAINTED_BY]: paintedBy } }),
     }));
+  }
+
+  async keepDraft(address: SkinImageAddress, paintedBy: string): Promise<boolean> {
+    if (await this.#exists(S3SkinImageStore.keptKey(address))) return false;
+    const draftKey = S3SkinImageStore.draftKey(address);
+    let etag: string | undefined;
+    try {
+      const head = await this.s3.send(new HeadObjectCommand({ Bucket: this.bucket, Key: draftKey }));
+      if (head.Metadata?.[PAINTED_BY] !== paintedBy) return false;
+      etag = head.ETag;
+    } catch {
+      return false;
+    }
+    try {
+      await this.s3.send(new CopyObjectCommand({
+        Bucket: this.bucket,
+        CopySource: `${this.bucket}/${draftKey}`,
+        // The draft whose painter was just read, not one put in its place since.
+        ...(etag === undefined ? {} : { CopySourceIfMatch: etag }),
+        Key: S3SkinImageStore.keptKey(address),
+      }));
+    } catch {
+      return false;
+    }
+    await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: draftKey })).catch(() => undefined);
+    return true;
   }
 
   async keep(address: SkinImageAddress): Promise<boolean> {

@@ -15,6 +15,7 @@ import { createApi } from "./app.js";
 import { MAX_STILL_BYTES } from "./controllers.js";
 import { LocalMissionControlService } from "./mission-control.js";
 import type { SkinImageAddress, SkinImageStore } from "./skin-images.js";
+import type { DeviceActionSummary } from "@dead-reckoning/postgres";
 import { NAME_FIRST, UserWorldsService, type MemberWorld, type SessionVerifier, type WorldDirectory } from "./user-worlds.js";
 
 // Made-up people, World and Mates.
@@ -23,7 +24,8 @@ const WORLD = "0e1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4e";
 const OTHER = "1e1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4f";
 const OWNER = "2e1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c40";
 const OBSERVER = "3e1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c41";
-const auth = (who: "owner" | "observer" = "owner") => ({ authorization: `Bearer ${who}-token` });
+const OPERATOR = "4e1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c42";
+const auth = (who: "owner" | "observer" | "operator" = "owner") => ({ authorization: `Bearer ${who}-token` });
 
 /** A JPEG as far as the server checks one: the start-of-image marker and some bytes. */
 const jpeg = (size = 2_000) => {
@@ -33,13 +35,27 @@ const jpeg = (size = 2_000) => {
   return bytes;
 };
 
-function snapshot(channel: ChannelMessageRecord[], people: readonly MemberProfileRecord[]): WorkspaceSnapshot {
+/** A skin whose backdrop is the given picture. */
+const skinWith = (imageId: string) => ({
+  schemaVersion: 2, name: "Porch at dusk",
+  colors: {
+    background: "#0b1024", surface: "#151a33", field: "#1b2140", text: "#f4efe6", textSoft: "#c9c2dc",
+    muted: "#a8a0c2", border: "#394065", rule: "#232944", accent: "#ff9f1c", accentText: "#241100",
+    positive: "#7ee787", caution: "#ff5d7a",
+  },
+  headingFont: "Creepster", bodyFont: "Nunito", headingCase: "normal", radius: 14, backdrop: { imageId },
+});
+
+function snapshot(channel: ChannelMessageRecord[], people: readonly MemberProfileRecord[],
+  pictures: Readonly<{ matePortrait?: string | null; backdrop?: string | null }> = {}): WorkspaceSnapshot {
   return {
-    environment: { id: WORLD, slug: "porch", name: "Porch", description: null, experience: null, timeZone: "UTC", theme: null, themePrompt: null,
+    environment: { id: WORLD, slug: "porch", name: "Porch", description: null, experience: null, timeZone: "Europe/Lisbon",
+      theme: pictures.backdrop == null ? null : skinWith(pictures.backdrop), themePrompt: null,
       scenario: "", heartbeatMinutes: null, moveBudget: 10, spendAlarm: null, mode: "live", hours: null },
     channel,
     people,
-    mates: [{ id: "mate-a", name: "Pip", identitySummary: "", traits: [], talkativeness: 1, bodyProviderId: null, portraitImageId: null }],
+    mates: [{ id: "mate-a", name: "Pip", identitySummary: "", traits: [], talkativeness: 1, bodyProviderId: null,
+      portraitImageId: pictures.matePortrait ?? null }],
     devices: [], capabilities: [], registry: [], deviceReports: [], timeline: [],
   } as unknown as WorkspaceSnapshot;
 }
@@ -58,10 +74,21 @@ function harness() {
   const contexts: VerifiedPrincipalContext[] = [];
   const queued: unknown[] = [];
   const stored: { key: string; bytes: number }[] = [];
+  const pictures: { matePortrait: string | null; backdrop: string | null } = { matePortrait: null, backdrop: null };
+  const proposals: DeviceActionSummary[] = [];
+  const views: { providerId: string; name: string; stillMediaId: string | null }[] = [];
+  const proposalsAsked: (readonly string[] | undefined)[] = [];
 
   const repositoriesFor = (context: VerifiedPrincipalContext) => ({
-    world: { loadWorkspace: async () => snapshot(channel, [...profiles.values()]) },
-    deviceActions: { latest: async () => [], proposals: async () => [] },
+    world: { loadWorkspace: async () => snapshot(channel, [...profiles.values()], pictures) },
+    deviceActions: {
+      latest: async () => [],
+      proposals: async (_world: string, messageIds?: readonly string[]) => {
+        proposalsAsked.push(messageIds);
+        return proposals.filter((item) => messageIds === undefined || messageIds.includes(item.channelMessageId ?? ""));
+      },
+      savedViews: async () => views,
+    },
     people: {
       own: async () => profiles.get(context.principalId) ?? null,
       profiles: async () => [...profiles.values()],
@@ -83,6 +110,8 @@ function harness() {
         const found = stills.get(mediaId);
         return found === undefined || found.by !== context.principalId || found.world !== environmentId ? "not_found" : found.standing;
       },
+      repeatedLine: async (_world: string, clientId: string) => channel.some((item) =>
+        item.senderUserId === context.principalId && item.request?.clientId === clientId),
     },
     channel: {
       crew: async () => [{ id: "mate-a", name: "Pip", profile: {}, continuity: {}, body: null }],
@@ -91,6 +120,7 @@ function harness() {
           senderKind: "member", senderMateId: null, senderUserId: String(message.senderUserId), senderLabel: String(message.senderLabel),
           body: String(message.body), mediaIds: (message.mediaIds as string[] | undefined) ?? [], wakeReason: "member",
           addresseeMateIds: message.addresseeMateIds as string[],
+          request: (message.request as ChannelMessageRecord["request"] | undefined) ?? null,
         });
         channel.push(record);
         return record;
@@ -114,18 +144,27 @@ function harness() {
   const verifier: SessionVerifier = { verify: async (token) => ({ subject: token }) };
   const directory: WorldDirectory = {
     listWorlds: async (subject) => (subject === "owner-token" ? [membership(OWNER, "administrator")]
-      : subject === "observer-token" ? [membership(OBSERVER, "observer")] : []),
+      : subject === "observer-token" ? [membership(OBSERVER, "observer")]
+        : subject === "operator-token" ? [membership(OPERATOR, "operator")] : []),
     createWorld: async () => { throw new Error("not used"); },
   };
-  const drafts = new Map<string, Uint8Array>();
+  const drafts = new Map<string, Readonly<{ bytes: Uint8Array; paintedBy: string | undefined }>>();
   const kept = new Map<string, Uint8Array>();
   const keyOf = (address: SkinImageAddress) => `${address.organizationId}/${address.environmentId}/${address.imageId}`;
   const images: SkinImageStore = {
-    putDraft: async (address, bytes) => { drafts.set(keyOf(address), bytes); },
+    putDraft: async (address, bytes, paintedBy) => { drafts.set(keyOf(address), { bytes, paintedBy }); },
     keep: async (address) => {
       const draft = drafts.get(keyOf(address));
-      if (draft !== undefined) { kept.set(keyOf(address), draft); drafts.delete(keyOf(address)); }
+      if (draft !== undefined) { kept.set(keyOf(address), draft.bytes); drafts.delete(keyOf(address)); }
       return kept.has(keyOf(address));
+    },
+    // As S3SkinImageStore: only a fresh draft painted for this member, never a picture already kept.
+    keepDraft: async (address, paintedBy) => {
+      const draft = drafts.get(keyOf(address));
+      if (draft === undefined || draft.paintedBy !== paintedBy || kept.has(keyOf(address))) return false;
+      kept.set(keyOf(address), draft.bytes);
+      drafts.delete(keyOf(address));
+      return true;
     },
     read: async (address) => { const body = kept.get(keyOf(address)); return body === undefined ? null : { body }; },
     remove: vi.fn(async (address: SkinImageAddress) => { kept.delete(keyOf(address)); }),
@@ -138,7 +177,11 @@ function harness() {
     portraits: { painter, styleReferences: async () => [] },
   });
   const api = createApi({ missionControl: new LocalMissionControlService(), users });
-  return { api, profiles, stills, channel, contexts, queued, stored, kept, images, painter };
+  const keepPicture = (imageId: string) => kept.set(keyOf({ organizationId: ORG, environmentId: WORLD, imageId }), new Uint8Array([0xff, 0xd8]));
+  const isKept = (imageId: string) => kept.has(keyOf({ organizationId: ORG, environmentId: WORLD, imageId }));
+  return {
+    api, profiles, stills, channel, contexts, queued, stored, kept, images, painter, pictures, keepPicture, isKept, proposals, views, proposalsAsked,
+  };
 }
 
 describe("People in the Channel: the API", () => {
@@ -313,6 +356,113 @@ describe("People in the Channel: the API", () => {
     }
     expect((await api.inject({ method: "GET", url: `/api/worlds/${WORLD}/channel?before=10` })).statusCode).toBe(401);
   });
+
+  it("never lets an observer or an operator take over or delete a Mate's portrait, the backdrop or another member's portrait", async () => {
+    const { api, profiles, pictures, keepPicture, isKept, images } = harness();
+    const matePortrait = "6f000000-0000-4000-8000-000000000001";
+    const backdrop = "6f000000-0000-4000-8000-000000000002";
+    keepPicture(matePortrait);
+    keepPicture(backdrop);
+    pictures.matePortrait = matePortrait;
+    pictures.backdrop = backdrop;
+    // The owner saves a painted portrait of their own.
+    await api.inject({ method: "PUT", url: `/api/worlds/${WORLD}/me`, headers: auth(), payload: { displayName: "Sam" } });
+    const draft = (await api.inject({ method: "POST", url: `/api/worlds/${WORLD}/me/portrait/design`, headers: auth(), payload: { description: "Glasses" } })).json();
+    await api.inject({ method: "PUT", url: `/api/worlds/${WORLD}/me/portrait`, headers: auth(), payload: { imageId: draft.imageId } });
+    const ownerPortrait = draft.imageId as string;
+    expect(isKept(ownerPortrait)).toBe(true);
+
+    for (const who of ["observer", "operator"] as const) {
+      await api.inject({ method: "PUT", url: `/api/worlds/${WORLD}/me`, headers: auth(who), payload: { displayName: who } });
+      const id = who === "observer" ? OBSERVER : OPERATOR;
+      for (const target of [matePortrait, backdrop, ownerPortrait]) {
+        const taken = await api.inject({ method: "PUT", url: `/api/worlds/${WORLD}/me/portrait`, headers: auth(who), payload: { imageId: target } });
+        expect(taken.statusCode).toBe(400);
+        expect(profiles.get(id)?.portraitImageId).toBeNull();
+      }
+      // Then removing or replacing their own portrait deletes nothing of anyone else's.
+      await api.inject({ method: "PUT", url: `/api/worlds/${WORLD}/me/portrait`, headers: auth(who), payload: { imageId: null } });
+      await api.inject({
+        method: "PUT", url: `/api/worlds/${WORLD}/me/portrait/photo`, headers: { ...auth(who), "content-type": "image/jpeg" }, payload: jpeg(),
+      });
+    }
+    // A draft painted for the owner can't be claimed by anyone else.
+    const ownersDraft = (await api.inject({ method: "POST", url: `/api/worlds/${WORLD}/me/portrait/design`, headers: auth(), payload: { description: "Hat" } })).json();
+    for (const who of ["observer", "operator"] as const) {
+      expect((await api.inject({ method: "PUT", url: `/api/worlds/${WORLD}/me/portrait`, headers: auth(who), payload: { imageId: ownersDraft.imageId } })).statusCode).toBe(400);
+    }
+    for (const target of [matePortrait, backdrop, ownerPortrait]) {
+      expect(isKept(target)).toBe(true);
+      expect(images.remove).not.toHaveBeenCalledWith({ organizationId: ORG, environmentId: WORLD, imageId: target });
+    }
+    expect(profiles.get(OWNER)?.portraitImageId).toBe(ownerPortrait);
+  });
+
+  it("deletes a replaced portrait only when nothing else in the World shows it", async () => {
+    const { api, profiles, pictures, keepPicture, isKept, images } = harness();
+    const matePortrait = "6f000000-0000-4000-8000-000000000003";
+    keepPicture(matePortrait);
+    pictures.matePortrait = matePortrait;
+    // A profile that somehow already points at the Mate's portrait (from before this check, say).
+    await api.inject({ method: "PUT", url: `/api/worlds/${WORLD}/me`, headers: auth("observer"), payload: { displayName: "Kit" } });
+    profiles.set(OBSERVER, { userId: OBSERVER, displayName: "Kit", portraitImageId: matePortrait });
+    const removed = await api.inject({ method: "PUT", url: `/api/worlds/${WORLD}/me/portrait`, headers: auth("observer"), payload: { imageId: null } });
+    expect(removed.statusCode).toBe(200);
+    expect(profiles.get(OBSERVER)?.portraitImageId).toBeNull();
+    expect(isKept(matePortrait)).toBe(true);
+    expect(images.remove).not.toHaveBeenCalled();
+  });
+
+  it("does not post a line twice when the browser sends it again with the same id", async () => {
+    const { api, channel, queued } = harness();
+    await api.inject({ method: "PUT", url: `/api/worlds/${WORLD}/me`, headers: auth(), payload: { displayName: "Sam" } });
+    const send = (clientId: unknown, who: "owner" | "operator" = "owner") =>
+      api.inject({ method: "POST", url: `/api/worlds/${WORLD}/channel`, headers: auth(who), payload: { text: "Pip, hello.", clientId } });
+    const first = await send("pending-1");
+    expect(first.statusCode).toBe(200);
+    const lines = channel.length;
+    const jobs = queued.length;
+    expect(channel.at(-1)).toMatchObject({ body: "Pip, hello.", request: { clientId: "pending-1" } });
+    const again = await send("pending-1");
+    expect(again.statusCode).toBe(200);
+    expect(again.json().smallWorld.channel).toHaveLength(lines);
+    expect(channel).toHaveLength(lines);
+    expect(queued).toHaveLength(jobs);
+    // Another id is another line, and another member's same id is theirs.
+    expect((await send("pending-2")).statusCode).toBe(200);
+    expect(channel).toHaveLength(lines + 1);
+    await api.inject({ method: "PUT", url: `/api/worlds/${WORLD}/me`, headers: auth("operator"), payload: { displayName: "Ola" } });
+    expect((await send("pending-1", "operator")).statusCode).toBe(200);
+    expect(channel).toHaveLength(lines + 2);
+    // No id still posts; an id that isn't a short string is refused.
+    expect((await send(undefined)).statusCode).toBe(200);
+    expect(channel).toHaveLength(lines + 3);
+    for (const clientId of ["", "x".repeat(65), 7, { id: 1 }]) expect((await send(clientId)).statusCode).toBe(400);
+    expect(channel).toHaveLength(lines + 3);
+  });
+
+  it("gives earlier pages their proposals, with the still of the view a look asks for, reading only that page's", async () => {
+    const { api, channel, proposals, views, proposalsAsked } = harness();
+    for (let sequence = 3; sequence <= 70; sequence += 1) channel.push(line(sequence));
+    const still = "7f000000-0000-4000-8000-000000000001";
+    views.push({ providerId: "cam-1", name: "Front door", stillMediaId: still });
+    proposals.push({
+      id: "act-1", providerId: "cam-1", capability: "onvif.ptz-control", requestedBy: "mate", approvalStatus: "pending", commandStatus: "not_claimed",
+      outcome: null, reason: null, cited: [], command: { view: "front door" }, response: null, blockedReason: null,
+      createdAt: new Date().toISOString(), finishedAt: null, channelMessageId: "line-5", purpose: "", label: "Look at Front door", resultMediaIds: [],
+    } as DeviceActionSummary);
+    const page = (await api.inject({ method: "GET", url: `/api/worlds/${WORLD}/channel?before=11`, headers: auth() })).json();
+    const entry = page.entries.find((item: { id: string }) => item.id === "line-5");
+    expect(entry.proposal).toMatchObject({ actionId: "act-1", state: "waiting_for_approval", viewPictureUrl: `/api/worlds/${WORLD}/stills/${still}.jpg` });
+    expect(proposalsAsked.at(-1)).toEqual(Array.from({ length: 10 }, (_, index) => `line-${index + 1}`));
+  });
+
+  it("gives the member's World its time zone at the top, as the public World has it", async () => {
+    const { api } = harness();
+    const view = (await api.inject({ method: "GET", url: `/api/worlds/${WORLD}`, headers: auth() })).json();
+    expect(view.timeZone).toBe("Europe/Lisbon");
+    expect(view.world.timeZone).toBe("Europe/Lisbon");
+  });
 });
 
 describe("People in the Channel: the public World", () => {
@@ -338,11 +488,12 @@ describe("People in the Channel: the public World", () => {
       } as unknown as TenantRepositories),
     };
     const images: SkinImageStore = {
-      putDraft: async () => undefined, keep: async () => true, remove: async () => undefined,
+      putDraft: async () => undefined, keep: async () => true, keepDraft: async () => false, remove: async () => undefined,
       read: async (address) => (address.imageId === portrait ? { body: new Uint8Array([0xff, 0xd8]) } : null),
     };
     const api = createApi({ missionControl: new LocalMissionControlService(), world: new PgWorldService(runner, PUBLIC, WORLD, undefined, images) });
     const view = (await api.inject({ method: "GET", url: "/api/world" })).json();
+    expect(view.timeZone).toBe("Europe/Lisbon");
     expect(view.smallWorld.people).toEqual([{ userId: OWNER, displayName: "Sam", portraitUrl: `/api/world/skin/${portrait}.jpg` }]);
     expect(view.smallWorld.channel.at(-1)).toMatchObject({
       kind: "member", text: "", speaker: "Sam", senderUserId: OWNER, showedPicture: true,

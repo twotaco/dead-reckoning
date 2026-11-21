@@ -147,6 +147,13 @@ function setupHarness(
       if (draft !== undefined) { kept.set(keyOf(address), draft); drafts.delete(keyOf(address)); }
       return kept.has(keyOf(address));
     },
+    keepDraft: async (address) => {
+      const draft = drafts.get(keyOf(address));
+      if (draft === undefined || kept.has(keyOf(address))) return false;
+      kept.set(keyOf(address), draft);
+      drafts.delete(keyOf(address));
+      return true;
+    },
     read: async (address, { includeDraft }) => {
       const body = kept.get(keyOf(address)) ?? (includeDraft ? drafts.get(keyOf(address)) : undefined);
       return body === undefined ? null : { body };

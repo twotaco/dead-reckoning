@@ -24,6 +24,8 @@ export type WorldView = Readonly<{
   /** The World's id and its fixed address name (/worlds/<slug>). */
   worldId: string;
   worldSlug: string;
+  /** The World's own time zone (IANA), for showing its times as its day runs; null when none is known. */
+  timeZone: string | null;
   platform: Readonly<{ name: string; tagline: string }>;
   /** The world's skin, or null for the default look. */
   theme: ThemeView | null;
@@ -346,7 +348,10 @@ export type ProposalView = Readonly<{
 }>;
 
 /** The still of the saved view a look asks for, from the device's own views; null when there is none. */
-export function viewPicture(action: Pick<DeviceActionSummary, "command">, steering: SteeringView | null | undefined): string | null {
+export function viewPicture(
+  action: Pick<DeviceActionSummary, "command">,
+  steering: Readonly<{ views: readonly Readonly<{ name: string; stillUrl: string | null }>[] }> | null | undefined,
+): string | null {
   const name = typeof action.command?.view === "string" ? action.command.view.toLowerCase() : null;
   if (name === null || steering == null) return null;
   return steering.views.find((view) => view.name.toLowerCase() === name)?.stillUrl ?? null;
@@ -643,6 +648,7 @@ export function projectWorld(
   return {
     worldId: snapshot.environment.id,
     worldSlug: snapshot.environment.slug,
+    timeZone: snapshot.environment.timeZone ?? null,
     theme: themeView(parseWorldTheme(snapshot.environment.theme), imagePath),
     platform: {
       name: "Animates",
