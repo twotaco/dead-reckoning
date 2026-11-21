@@ -45,7 +45,9 @@ Nothing in the approval path, the Control_Switch, the claim and result routes, o
 
 The Gateway is a single Python file with only the standard library, installed by one `curl` line. Tapo's local protocol is encrypted (a handshake keyed from the account's login, then an AES-encrypted session) and Python's standard library has no AES. Writing it by hand would be a copy of work the open-source libraries already do and keep current when a firmware update changes the handshake, so the Gateway uses a library.
 
-**Decision: python-kasa.** It is the maintained open-source library that Home Assistant's TP-Link integration uses, it speaks the Tapo local protocol for plugs and bulbs, it needs the account's email and password for devices that ask for them, and it is asynchronous. Its documentation lists Tapo plugs and bulbs and notes that some firmware needs Third_Party_Compatibility turned on ([python-kasa supported devices](https://python-kasa.readthedocs.io/en/stable/SUPPORTED.html)). Task 1.1 reads its current documentation and release notes, and records its version, its Python requirement, and whether the L530E and P105 appear on its supported list. If either does not, the task stops and the owner chooses a library (see Decisions).
+**Decision: python-kasa.** It is the maintained open-source library that Home Assistant's TP-Link integration uses, it speaks the Tapo local protocol for plugs and bulbs, it needs the account's email and password for devices that ask for them, and it is asynchronous. Its documentation lists Tapo plugs and bulbs and notes that some firmware needs Third_Party_Compatibility turned on ([python-kasa supported devices](https://python-kasa.readthedocs.io/en/stable/SUPPORTED.html)). The owner confirmed it, pinned to 0.12.x. Its supported list names the L530E (hardware 2.0 US among others) and the P105 (hardware 1.0 US, firmware 1.2.5). Task 1.1 records that, with the exact version and where each fact was read. If it finds either device is not on the list, it stops and reports.
+
+**Python version.** python-kasa 0.12.0 needs Python 3.11 or later ([PyPI](https://pypi.org/project/python-kasa/0.12.0/)). The Gateway runs on Python 3.9 or later, and the cottage iMac runs macOS 11, whose system Python is older than 3.11. So the Gateway checks `sys.version_info` before it imports the library. On an older Python it does not import it, and each Tapo device's check fails with one message that says Python 3.11 or later is needed and how to install it on that computer (on a Mac, the python.org installer or Homebrew's `python@3.11`, and then the Gateway's service is pointed at it; task 1.1 records the exact steps for macOS 11). The failure has the reason `unreachable`, so no capability's status changes. Cameras and Tuya devices run as before, and the Gateway still starts on 3.9.
 
 How the Gateway uses it:
 
@@ -105,7 +107,7 @@ It holds no household value (Requirement 1.1). A feature ending in `:*` is a pat
 | Model | Reads (State_Field → capability) | Controls (capability: settings → fields set) |
 |---|---|---|
 | `tapo-l530e` | `device_on` → `tapo.reading.power`; `brightness` → `tapo.reading.brightness`; `color_temp` → `tapo.reading.white-temperature`; `hue` → `tapo.reading.hue`; `saturation` → `tapo.reading.saturation` | `tapo.action.switch`: `power` choice on or off → `device_on`. `tapo.action.set-brightness`: `brightness` 1 to 100 → `device_on` true, `brightness`. `tapo.action.set-white-temperature`: `kelvin` 2500 to 6500, step 100 → `device_on` true, `color_temp`. `tapo.action.set-colour`: `hue` 0 to 360, `saturation` 0 to 100 → `device_on` true, `hue`, `saturation`. |
-| `tapo-p105` | `device_on` → `tapo.reading.power` | `tapo.action.switch` (the same capability and template as the bulb's) |
+| `tapo-p105` | `device_on` → `tapo.reading.power` | `tapo.action.switch` (the same template as the bulb's, marked `sensitive`, so it starts Off) |
 
 Notes on the table, each checked in task 1.1 and corrected from the live check:
 
@@ -120,7 +122,7 @@ Notes on the table, each checked in task 1.1 and corrected from the live check:
 
 **Nothing in the registry says which approval a control follows.** Approval is the existing rule (Requirement 5.2).
 
-**The Control_Switch.** The two entries mark nothing sensitive, so each control starts On (Requirement 6.6). The epic line says "Ask or Auto per capability"; Tuya devices through the Gateway replaced a per-capability Ask or Auto with the existing approval rules and an On or Off switch, and this story follows that (see Decisions).
+**The Control_Switch.** The bulb's four controls are not sensitive, so they start On. The P105's `tapo.action.switch` is marked `sensitive`, so it starts Off (Requirement 6.6). The bulb and the plug share the capability name `tapo.action.switch` and the same template, and differ only in `sensitive`. The registry check compares templates and not `sensitive` (Requirement 2.4), and the Control_Switch is set per device when its capability row is first created, so one name can start On for a bulb and Off for a plug. The epic line says "Ask or Auto per capability"; Tuya devices through the Gateway replaced a per-capability Ask or Auto with the existing approval rules and an On or Off switch, and this story follows that (see Decisions).
 
 ### Gateway API
 
@@ -224,7 +226,8 @@ Checked by a Gateway test that runs a driver with known values against fakes, an
 
 | Situation | What happens |
 |---|---|
-| The Tapo_Library is not installed | Failed check with the install line, reason `network`; nothing else runs for that device. Other devices carry on. |
+| The Tapo_Library is not installed | Failed check with the install line, reason `unreachable`, so no capability's status changes; nothing else runs for that device. Other devices carry on. |
+| Python older than 3.11 on the Gateway computer | The library is not imported. One failed check per Tapo device, reason `unreachable`, saying Python 3.11 or later is needed and how to install it. The Gateway keeps running for cameras and Tuya. |
 | The account is refused | Failed check, reason `login`, with the Third_Party_Compatibility note. |
 | The device does not answer | Failed check, reason `unreachable`; retries back off to 15 minutes; the card says it does not answer. |
 | A command is refused by the device | `not_sent`, with the device's reason, redacted. |
@@ -234,18 +237,18 @@ Checked by a Gateway test that runs a driver with known values against fakes, an
 
 ## Testing Strategy
 
-- **Gateway program** (`npm run test:gateway`): the driver against a fake Tapo_Library: reading and change detection, routine interval, `unreachable` and backoff, login refused, missing library, checks for reads and controls, running an action (success, no change, no answer, refusal, a command outside the template or limits), the answer Observation with `answersAction`, restart safety, the login and reuse of an account, and the redaction scan. Property tests 1 and 2 above.
+- **Gateway program** (`npm run test:gateway`): the driver against a fake Tapo_Library: reading and change detection, routine interval, `unreachable` and backoff, login refused, Python older than 3.11 (one message, no library import, status unchanged), missing library, checks for reads and controls, running an action (success, no change, no answer, refusal, a command outside the template or limits), the answer Observation with `answersAction`, restart safety, the login and reuse of an account, and the redaction scan. Property tests 1 and 2 above.
 - **Database** (`packages/postgres`): the registry check accepts the two models and refuses each bad entry; the models' capability definitions pass `catalog.check_action_entries()` and `catalog.check_verb_entries()`; the migration applies to a fresh database, and its Down section restores the earlier state; the existing tests pass unchanged.
 - **API** (`apps/api`): a Gateway claims and finishes an action for an assigned Tapo device and is refused for an unassigned one; a result Observation with `answersAction` is linked; a check for a control does not make it Available; a Gateway that does not speak `tapo-local` is shown the update note.
 - **Mission Control**: the Tapo steps and the "does not answer" note show only when they should; the Try it panel draws a Tapo control's settings; the model form accepts a Tapo model.
 - **Live, by the owner**: the last group.
 
-## Decisions the spec made, for the owner to confirm in review
+## Decisions, confirmed by the owner in review
 
-1. **Library: python-kasa**, installed into the Gateway's own `lib` folder with a pinned version, imported only when a Tapo device exists. The Gateway stays a single file with no new requirement for anyone who has no Tapo device.
+1. **Library: python-kasa, pinned to 0.12.x**, installed into the Gateway's own `lib` folder with a pinned version, imported only when a Tapo device exists. The Gateway stays a single file with no new requirement for anyone who has no Tapo device.
 2. **Approval: the existing rules and the On or Off Control_Switch, not a new Ask or Auto per capability.** The epic line says "Ask or Auto per capability". Tuya devices through the Gateway kept the existing approval after the owner's review, so this follows it. The epic line is reworded in the same pull request.
 3. **Set controls turn the light on**, so "set brightness 40" is never a silent change to a light that is off.
-4. **Controls start On** for both models. A plug switches whatever is plugged into it, which the system cannot know. The owner can turn a plug's switch Off, or an entry can mark it sensitive. A model for a plug known to run a heater could be marked sensitive without code.
+4. **The bulb's controls start On. The P105's switch is a Sensitive_Control and starts Off**, because a plug switches whatever is plugged into it, which the system cannot know.
 5. **Colour is hue and saturation numbers**, not named colours.
 6. **The plug reports no power use.** The P110 as a reading is a later story.
 7. **Migration number 068**, after 067 for Device cards at a glance, checked again when built.

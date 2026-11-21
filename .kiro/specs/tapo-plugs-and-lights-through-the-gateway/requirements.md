@@ -107,7 +107,8 @@ Out of scope, and kept for later: plugs that report power use, such as the Tapo 
 4. WHEN a device model has a State_Field the registry maps but a device's reply lacks it, THE Gateway SHALL report that capability as failed with the words "this device does not report that", so a plug entered with a bulb's model shows what is wrong.
 5. THE Gateway SHALL repeat its checks on a fixed schedule, so the card shows when the device was last reachable.
 6. WHEN a device that has been answering stops answering, THE Device_Card SHALL say that the device does not answer, and that a firmware update or a changed address are the usual causes. THE card SHALL say so only for a device that answered before.
-7. WHEN the Tapo_Library is not installed on the Gateway_Computer, THE Gateway SHALL report a failed check with the reason `network` saying what to install and how, and SHALL send no other message about it for the next hour.
+7. WHEN the Tapo_Library is not installed on the Gateway_Computer, THE Gateway SHALL report a failed check with the reason `unreachable` saying what to install and how, and SHALL send no other message about it for the next hour. THE reason `unreachable` means a cause outside the capability, so this SHALL change no capability's status, as Tidy device cards already decides.
+8. WHEN the Gateway_Computer's Python is older than 3.11, which the pinned Tapo_Library needs, THE Gateway SHALL report one failed check for each Tapo device with the reason `unreachable`, in one message that says Python 3.11 or later is needed and how to install it on that computer, and that changes no capability's status. THE Gateway SHALL keep running, and its cameras and Tuya devices SHALL behave as they do now. THE Gateway SHALL still start on Python 3.9, and SHALL not import the Tapo_Library on a Python older than 3.11.
 
 ### Requirement 5: Run approved Tapo controls through the Gateway
 
@@ -137,10 +138,10 @@ Out of scope, and kept for later: plugs that report power use, such as the Tapo 
 
 1. THE Tapo L530E SHALL report whether it is on, its brightness, its white temperature and its colour, and SHALL offer the controls switch, set brightness, set white temperature and set colour.
 2. THE set colour control SHALL set hue and saturation together, and SHALL leave brightness as it is. THE set white temperature control SHALL set the temperature only. A control SHALL never change a field its Set_Template does not name.
-3. THE Tapo P105 SHALL report whether it is on and SHALL offer the control switch. It SHALL report no power use, because this model gives none.
+3. THE Tapo P105 SHALL report whether it is on and SHALL offer the control switch, as a Sensitive_Control. It SHALL report no power use, because this model gives none.
 4. THE Action_Label of each control SHALL say what it does in the Mate's own words, with its settings, such as "turning the light on" or "setting the light to {brightness} percent".
 5. A device's Mate SHALL perceive a state change the owner made by hand as a reading, so it can remark on a light it did not switch.
-6. THE bulb and the plug SHALL each start with their controls On, unless the model's entry marks one sensitive. THE owner can switch any of them Off from the card.
+6. THE bulb's controls SHALL start On. THE plug's switch SHALL be a Sensitive_Control, so it starts Off, because a plug switches whatever is plugged into it and the system cannot know what that is. THE owner can switch any control On or Off from the card.
 
 ### Requirement 7: Keep the Gateway's behaviour for cameras and Tuya devices
 
