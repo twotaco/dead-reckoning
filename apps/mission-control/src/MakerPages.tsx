@@ -11,8 +11,8 @@ import { EpisodeReview } from "./Episodes.js";
 import { AgentAccess } from "./AgentAccess.js";
 import { AgentProposals } from "./AgentProposals.js";
 import {
-  GatewayReach, GatewaysPanel, isTuyaModel, reachedByGateway, ReachedThrough,
-  needsLogin, RemoteUnlockNote, REMOTE_UNLOCK, TuyaSteps, useGateways,
+  GatewayReach, GatewaysPanel, doesNotAnswer, isTapoModel, isTuyaModel, reachedByGateway, ReachedThrough,
+  needsLogin, RemoteUnlockNote, REMOTE_UNLOCK, TapoSilentNote, TapoSteps, TuyaSteps, useGateways,
   type GatewaySummary,
 } from "./Gateways.js";
 import { apiRequest, sendSignInLink, type SessionState } from "./session.js";
@@ -1502,6 +1502,7 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
   // A new report, or a different board now waiting for the owner's choice.
   const heard = waitingFor !== null && (reported !== waitingFor.reported || held !== waitingFor.held);
   const { tuya, behindGateway } = tryState(device, registry);
+  const tapo = isTapoModel(registry.find((model) => model.id === device.model.id));
   // After the board answers with nothing new to confirm, say so instead of closing quietly.
   const [connected, setConnected] = useState(false);
   const refresh = useRef(change);
@@ -1672,6 +1673,8 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
         {device.board && <p className={`muted board-line${device.board.online ? " board-online" : ""}`}>{boardLine(device.board)}</p>}
         <GatewayReach device={device} reachedByModel={!device.board && reachedByGateway(registry.find((model) => model.id === device.model.id))} />
         {owner && tuya && needsLogin(device) && <TuyaSteps />}
+        {owner && tapo && needsLogin(device) && <TapoSteps />}
+        {tapo && doesNotAnswer(device) && <TapoSilentNote />}
         {owner && (command !== null ? (
           <ConnectLine command={command} waiting={waitingFor !== null} reach={device.board?.reach ?? null}
             onDone={() => { setCommand(null); setWaitingFor(null); }} />
