@@ -42,7 +42,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 DEVICE_LOOP_SECONDS = 300
 # How often the gateway looks for a changed login between passes, so rerunning
 # `login` (say, after a camera moves to a new address) reconnects it in seconds.
@@ -473,7 +473,7 @@ def tapo_install_command() -> list[str]:
 
 def cmd_tapo_tools(offer: bool, ask, run, version_info=None) -> None:
     print("This gateway needs the Tapo library for its Tapo devices, and it isn't installed.", flush=True)
-    if tuple(version_info or sys.version_info)[:2] < TAPO_MIN_PYTHON:
+    if tuple(version_info or python_version())[:2] < TAPO_MIN_PYTHON:
         print(tapo_python_message(version_info), flush=True)
         return
     command = tapo_install_command()
@@ -1411,10 +1411,17 @@ MSG_TAPO_LOGIN = ("The Tapo login was refused. Check the Tapo account's email an
                   "in the Tapo app if newer firmware asks for it, then run login again.")
 MSG_TAPO_SILENT = "The device did not answer. A firmware update or a changed address are the usual causes."
 MSG_TAPO_ABSENT = "this device does not report that"
+MSG_TAPO_MAYBE_SENT = ("The command may have reached the device: it did not answer in time, so the gateway cannot say whether it acted. "
+                       "It will not be sent again.")
+
+
+def python_version() -> tuple:
+    """The Python this gateway runs on. One place, so a test can say it is old on any Python."""
+    return tuple(sys.version_info[:3])
 
 
 def tapo_python_message(version_info=None) -> str:
-    major, minor = tuple(version_info or sys.version_info)[:2]
+    major, minor = tuple(version_info or python_version())[:2]
     return (f"Tapo devices need Python {TAPO_MIN_PYTHON[0]}.{TAPO_MIN_PYTHON[1]} or later, and this computer's gateway runs Python "
             f"{major}.{minor}. Install a newer Python (on a Mac, from python.org), start the gateway with it, then run: "
             "python3 ~/.animates-gateway/animates_gateway.py tools --offer. Cameras and Tuya devices are not affected.")
@@ -1439,8 +1446,9 @@ def _import_kasa():
         sys.path.insert(0, TAPO_LIB_DIR)
     try:
         import kasa  # type: ignore  # noqa: PLC0415
-    except ImportError:
-        raise TapoError("library", tapo_library_message()) from None
+    except Exception as error:  # noqa: BLE001 - a broken install (a wrong build, a bad file) is as good as none
+        detail = "" if isinstance(error, ImportError) else f" It would not load ({type(error).__name__})."
+        raise TapoError("library", tapo_library_message() + detail) from None
     return kasa
 
 
@@ -1472,14 +1480,16 @@ class _KasaDevice:
         return dict(self._device.sys_info)
 
     async def set(self, fields: dict) -> None:
-        payload = dict(fields)
-        # The library sets a colour with color_temp 0: a colour only counts when no white temperature is set.
-        if "hue" in payload and "saturation" in payload and "color_temp" not in payload:
-            payload["color_temp"] = 0
         try:
-            await self._device.protocol.query({"set_device_info": payload})
+            await self._device.protocol.query({"set_device_info": dict(fields)})
         except Exception as error:  # noqa: BLE001
             raise self._error(error, True) from None
+
+    async def disconnect(self) -> None:
+        try:
+            await self._device.disconnect()
+        except Exception:  # noqa: BLE001 - closing never fails the caller
+            pass
 
 
 def _kasa_connector(import_kasa):
@@ -1509,6 +1519,8 @@ class TapoLocalDriver:
     version = 1
     #: _claim_one passes the claimed action's id to a driver that asks for it.
     wants_action_id = True
+    #: An action can take a minute (connect, send, settle, read): claim_pass runs it on a thread of its own per device.
+    background_actions = True
 
     def __init__(self, device: dict, login: dict, settings: dict, report, connect=None, clock=None, sleep=None,
                  version_info=None, import_kasa=None) -> None:
@@ -1519,7 +1531,7 @@ class TapoLocalDriver:
         self._clock = clock or time.time
         self._stop_event = threading.Event()
         self._sleep = sleep or self._stop_event.wait
-        self._version_info = version_info or sys.version_info
+        self._version_info = version_info or python_version()
         self._connect = connect or _kasa_connector(import_kasa or _import_kasa)
         definitions = {d.get("name"): d for d in device.get("capabilities", []) if isinstance(d, dict)}
         self._reads: dict[str, str] = {}      # State_Field -> feature
@@ -1534,6 +1546,7 @@ class TapoLocalDriver:
         self._dev = None
         self._loop = None
         self._loop_lock = threading.Lock()
+        self._stopped = False
         self._last: dict[str, tuple[object, float]] = {}
         self._reason: str | None = None
         self._failures = 0
@@ -1550,10 +1563,19 @@ class TapoLocalDriver:
 
     def _ensure_loop(self):
         with self._loop_lock:
+            if self._stopped:
+                raise TapoError("unreachable", "This driver was stopped.")
             if self._loop is None:
                 self._loop = asyncio.new_event_loop()
-                threading.Thread(target=self._loop.run_forever, daemon=True).start()
+                threading.Thread(target=self._run_loop, args=(self._loop,), daemon=True).start()
             return self._loop
+
+    @staticmethod
+    def _run_loop(loop) -> None:
+        try:
+            loop.run_forever()
+        finally:
+            loop.close()
 
     def _call(self, make, seconds: float = TAPO_CALL_SECONDS):
         """Run one coroutine on this driver's loop, with a time limit on it."""
@@ -1586,6 +1608,8 @@ class TapoLocalDriver:
             raise TapoError("python", tapo_python_message(self._version_info))
 
     def _connected(self):
+        if self._stopped:
+            raise TapoError("unreachable", "This driver was stopped.")
         if self._dev is None:
             self._dev = self._call(lambda: self._connect(
                 str(self._login.get("address", "")), str(self._login.get("email", "")), str(self._login.get("password", ""))), 30)
@@ -1744,15 +1768,20 @@ class TapoLocalDriver:
         if fields is None:
             return _result("not_sent", "failed", "The gateway refused it: that is not a command the registry maps to this device.")
 
+        stage = ["before"]
+
         def send() -> None:
             self._check_runtime()
             dev = self._connected()
+            stage[0] = "sending"
             self._call(lambda: dev.set(fields))
 
         try:
             self._exclusive(send)
         except TapoError as error:
             self._dev = None
+            if stage[0] == "sending" and error.kind not in ("refused", "login"):
+                return _result("uncertain", "inconclusive", MSG_TAPO_MAYBE_SENT)
             if error.kind in ("refused", "login", "python", "library"):
                 return _result("not_sent", "failed", str(error))
             return _result("not_sent", "failed", f"{MSG_TAPO_SILENT} Nothing was sent.")
@@ -1760,8 +1789,7 @@ class TapoLocalDriver:
         try:
             state = self._read()
         except TapoError:
-            return _result("sent", "inconclusive",
-                           "The device took the command, but it did not answer afterwards, so there is no proof it acted.")
+            return _result("uncertain", "inconclusive", MSG_TAPO_MAYBE_SENT)
         answer = (definition.get("tapo") or {}).get("answer")
         if action_id is not None and answer in self._reads and answer in state:
             others = ", ".join(self._words(name, state[name]) for name in fields if name != answer and name in self._reads and name in state)
@@ -1774,18 +1802,28 @@ class TapoLocalDriver:
     # ------------------------------------------------------------------ start / stop
 
     def start(self) -> None:
+        self._stopped = False
         self._stop_event.clear()
         threading.Thread(target=self._run, daemon=True).start()
 
     def stop(self) -> None:
+        """Disconnect the device on the loop, stop and close the loop, and refuse to start another connection."""
         self._stop_event.set()
         with self._loop_lock:
-            if self._loop is not None:
-                self._loop.call_soon_threadsafe(self._loop.stop)
-                self._loop = None
+            self._stopped = True  # a step already on its way finds this and cannot open a new connection
+            loop, dev, self._loop, self._dev = self._loop, self._dev, None, None
+        if loop is None:
+            return
+        disconnect = getattr(dev, "disconnect", None)
+        if disconnect is not None:
+            try:
+                asyncio.run_coroutine_threadsafe(disconnect(), loop).result(5)
+            except Exception:  # noqa: BLE001 - stopping never raises
+                pass
+        loop.call_soon_threadsafe(loop.stop)  # _run_loop closes it once it has stopped
 
     def _run(self) -> None:
-        while not self._stop_event.is_set():
+        while not self._stop_event.is_set() and not self._stopped:
             self._stop_event.wait(self.step())
 
 
@@ -1795,15 +1833,41 @@ def claim_path(device_id: str) -> str:
     return os.path.join(STATE_DIR, f"{device_id}.claim.json")
 
 
+#: device_id -> the thread running that device's claim, for a driver whose actions take a while.
+ACTION_THREADS: dict[str, threading.Thread] = {}
+
+
+def _claim_safely(config: dict, device_id: str, driver, post) -> None:
+    try:
+        _claim_one(config, device_id, driver, post)
+    except Exception as error:  # noqa: BLE001 - one device never stops the others
+        log(f"Couldn't run an action for a device: {redact(str(error))[:200]}")
+
+
 def claim_pass(config: dict, running: dict, post=call) -> None:
-    """One look at each running device for an approved action: claim it, run it once, report how it went."""
+    """One look at each running device for an approved action: claim it, run it once, report how it went.
+
+    A driver whose actions take a while (`background_actions`) does this on a thread of its own, one
+    at a time per device, so it never holds up another device's claim.
+    """
     for device_id, driver in list(running.items()):
         if not getattr(driver, "has_controls", False):
             continue
-        try:
-            _claim_one(config, device_id, driver, post)
-        except Exception as error:  # noqa: BLE001 - one device never stops the others
-            log(f"Couldn't run an action for a device: {redact(str(error))[:200]}")
+        if getattr(driver, "background_actions", False) is True:
+            busy = ACTION_THREADS.get(device_id)
+            if busy is not None and busy.is_alive():
+                continue
+            thread = threading.Thread(target=_claim_safely, args=(config, device_id, driver, post), daemon=True)
+            ACTION_THREADS[device_id] = thread
+            thread.start()
+        else:
+            _claim_safely(config, device_id, driver, post)
+
+
+def wait_for_actions(seconds: float = 30) -> None:
+    """Wait for the claims running on their own threads (used by tests and by a clean shutdown)."""
+    for thread in list(ACTION_THREADS.values()):
+        thread.join(seconds)
 
 
 def _report_result(config: dict, device_id: str, held: dict, post) -> None:

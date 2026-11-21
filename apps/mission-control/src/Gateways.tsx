@@ -340,6 +340,40 @@ export function TuyaSteps() {
   );
 }
 
+/** True when one of the model's ways to connect speaks the Tapo local protocol. */
+export const isTapoModel = (model: Pick<DeviceModel, "connections"> | undefined): boolean =>
+  (model?.connections ?? []).some((way) => way.protocol === "tapo-local");
+
+/** What the owner does outside Animates for a Tapo device. */
+export function TapoSteps() {
+  return (
+    <div className="connect-line">
+      <p>To connect a Tapo device, you do this once outside Animates:</p>
+      <ol>
+        <li>Add the device in the Tapo app.</li>
+        <li>In the app, turn on Third-Party Compatibility if newer firmware asks for it.</li>
+        <li>Reserve the device&apos;s address in your router, so it does not change.</li>
+        <li>Turn off the device&apos;s automatic firmware updates. An update has broken local access before.</li>
+      </ol>
+      <p className="muted">You enter the device&apos;s address and your Tapo account on the gateway&apos;s computer, never here.</p>
+    </div>
+  );
+}
+
+/** True only for a device that answered before and whose last check could not reach it. */
+export function doesNotAnswer(device: Pick<Device, "found" | "capabilities">): boolean {
+  const silent = (device.found?.parts ?? []).some((part) => part.checks.some((check) => !check.ok && check.reason === "unreachable"));
+  return silent && device.capabilities.some((capability) => capability.status === "available");
+}
+
+export function TapoSilentNote() {
+  return (
+    <p className="form-error" role="status">
+      This device does not answer. A firmware update or a changed address are the usual causes.
+    </p>
+  );
+}
+
 /** The door lock's remote unlock only works while someone is at the lock. */
 export const REMOTE_UNLOCK = "tuya.action.remote-unlock";
 export function RemoteUnlockNote() {
