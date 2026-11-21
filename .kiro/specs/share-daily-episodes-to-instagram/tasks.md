@@ -18,22 +18,22 @@ Rules that hold for every group:
 
 ## Tasks
 
-- [ ] 1. The database: accounts, posts, and what may read a login
-  - [ ] 1.1 Read the code the design names: `finishEpisode`, `beginEpisode` and `review` in `packages/postgres/src/episode-repository.ts`; the pending-work kind check in `1762100000059_general_actions.sql` and `app.enqueue_pending_work`; the `episode_*` policies in `1762100000009`; how `app.operation_is` and `app.interactive_role_allows` are used by `app.set_capability_switch`. Note in the migration's header comment which migration each reused form came from.
-  - [ ] 1.2 Add the migration `1762100000067_share_episodes.sql` (or the next free number):
+- [x] 1. The database: accounts, posts, and what may read a login
+  - [x] 1.1 Read the code the design names: `finishEpisode`, `beginEpisode` and `review` in `packages/postgres/src/episode-repository.ts`; the pending-work kind check in `1762100000059_general_actions.sql` and `app.enqueue_pending_work`; the `episode_*` policies in `1762100000009`; how `app.operation_is` and `app.interactive_role_allows` are used by `app.set_capability_switch`. Note in the migration's header comment which migration each reused form came from.
+  - [x] 1.2 Add the migration `1762100000067_share_episodes.sql` (or the next free number):
     - `app.social_account`, `app.episode_post` and `app.social_connect_state` as the design says, row-level security enabled and forced, select policies copied from `episode_select`, column-level select on `social_account` that leaves out `credential_ciphertext`, no select on `social_connect_state`, and no insert or update grant on any of them.
     - On `episode_post`, the partial unique index `(episode_id, account_id) WHERE state <> 'cancelled'`, not a plain unique constraint: a re-render reuses the episode id.
     - Every function in the design's table, each `SECURITY DEFINER`, each with `REVOKE ALL … FROM PUBLIC` and `GRANT EXECUTE … TO dead_reckoning_runtime`, each checking its role and operation. `fail_interrupted_posts` fails only posts whose `work_id` job is not running under a live claim.
     - The `app.pending_work` kind check re-created with `social_post`, `social_post_check` and `social_refresh` added, and nothing else changed.
     - Down: drop the functions, drop the three tables, and restore the kind check exactly as `...059` has it.
     - _Requirements: 1.4, 2.3, 2.7, 4.1, 4.3, 4.4, 4.6, 7.1, 7.7, 7.8, 7.10_
-  - [ ] 1.3 In `episode-repository.ts`, call `app.create_episode_posts` from `finishEpisode` with the drafts passed in a new optional argument (`drafts`, none by default, so existing callers and tests are unchanged), `app.cancel_episode_posts(..., true)` from `beginEpisode`, and `app.cancel_episode_posts(..., false)` from `review` when the status is `discarded`. Add `PgSocialRepository` in `packages/postgres/src/social-repository.ts` (new) for the account, post and worker calls, and export it with its types from `packages/postgres/src/index.ts` and `repositories.ts` the way the episode repository is.
+  - [x] 1.3 In `episode-repository.ts`, call `app.create_episode_posts` from `finishEpisode` with the drafts passed in a new optional argument (`drafts`, none by default, so existing callers and tests are unchanged), `app.cancel_episode_posts(..., true)` from `beginEpisode`, and `app.cancel_episode_posts(..., false)` from `review` when the status is `discarded`. Add `PgSocialRepository` in `packages/postgres/src/social-repository.ts` (new) for the account, post and worker calls, and export it with its types from `packages/postgres/src/index.ts` and `repositories.ts` the way the episode repository is.
     - _Requirements: 4.1, 4.3, 4.4_
-  - [ ] 1.4 Update `packages/postgres/MIGRATIONS.md` with one entry, and `packages/postgres/src/migrations.test.ts` only where it asserts a count or list this migration changes, listing each change.
-  - [ ]* 1.5 Write the property test in `packages/postgres/src/social-posts.property.test.ts`
+  - [x] 1.4 Update `packages/postgres/MIGRATIONS.md` with one entry, and `packages/postgres/src/migrations.test.ts` only where it asserts a count or list this migration changes, listing each change.
+  - [x]* 1.5 Write the property test in `packages/postgres/src/social-posts.property.test.ts`
     - **Property 1: For any episode, any set of accounts and any sequence of finishes, re-renders and discards, each account has at most one post for the episode that is not `cancelled`, and after a re-render an account with no `posted` or `posting` post gets exactly one new post**
     - **Validates: Requirements 4.1, 4.6**
-  - [ ] 1.6 Write database integration tests in `packages/postgres/src/social-posts.integration.test.ts`, with `POSTGRES_TEST_DATABASE_URL` set:
+  - [x] 1.6 Write database integration tests in `packages/postgres/src/social-posts.integration.test.ts`, with `POSTGRES_TEST_DATABASE_URL` set:
     - A signed-in user, an operator and the episode task cannot read a login, directly or through a function; the worker operation can.
     - Only the owner can save, set the mode of, or delete an account; an operator can edit and approve a post; a member who is neither cannot.
     - `create_episode_posts` makes `waiting` for `ask` and `queued` with one `social_post` job for `auto`; a second call creates nothing.
@@ -47,7 +47,7 @@ Rules that hold for every group:
     - Running the Down section in a rolled-back transaction restores the kind check.
     - The existing row-level security and tenant-isolation tests pass.
     - _Requirements: 1.4, 2.3, 2.4, 2.6, 2.7, 3.5, 4.1, 4.3, 4.4, 4.6, 7.8, 7.10_
-  - [ ] 1.7 Run the checks, on a fresh throwaway database and on the existing one, and say which was done.
+  - [x] 1.7 Run the checks, on a fresh throwaway database and on the existing one, and say which was done.
   - Proved by: `packages/postgres/src/social-posts.property.test.ts`, `packages/postgres/src/social-posts.integration.test.ts`, `packages/postgres/src/migrations.test.ts`, the unchanged episode tests, and the unchanged tenant-isolation tests.
 
 - [ ] 2. Sealing logins, drafting captions, and the Platform table
