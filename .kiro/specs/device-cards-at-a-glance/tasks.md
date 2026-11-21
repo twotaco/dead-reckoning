@@ -88,10 +88,10 @@ Rules that hold for every group:
   - [x] 5.7 Run the checks.
   - Proved by: `apps/mission-control/src/device-page.test.tsx`, `apps/mission-control/src/Platform.test.tsx` (route cases added, existing ones unchanged), `apps/mission-control/src/BoundedMovement.test.tsx` and `ReturnSafety.test.tsx` unchanged where they test requests, validation and saving and updated only where they assert the old table's markup (each listed in the pull request), and the screenshots in Design, Testing.
 
-- [ ] 6. Close the story in the docs
-  - [ ] 6.1 In `.kiro/specs/tidy-device-cards/requirements.md`, add one line under Requirement 5's heading: "Replaced by Device cards at a glance, Requirement 7 (`.kiro/specs/device-cards-at-a-glance/`)." Change nothing else there. (Done in the spec pull request, so this task only checks it is still true.)
-  - [ ] 6.2 Record the group results in this file's checkboxes and, in the epic page `docs/epics/animates-look.md`, set the story's line to done with the build pull request's number once it is merged.
-  - [ ] 6.3 Run `npm run build`, `npm run lint` and `npm test` once more on the merged branch and report the counts.
+- [x] 6. Close the story in the docs
+  - [x] 6.1 In `.kiro/specs/tidy-device-cards/requirements.md`, add one line under Requirement 5's heading: "Replaced by Device cards at a glance, Requirement 7 (`.kiro/specs/device-cards-at-a-glance/`)." Change nothing else there. (Done in the spec pull request, so this task only checks it is still true.)
+  - [x] 6.2 Record the group results in this file's checkboxes and, in the epic page `docs/epics/animates-look.md`, set the story's line to done with the build pull request's number once it is merged.
+  - [x] 6.3 Run `npm run build`, `npm run lint` and `npm test` once more on the merged branch and report the counts.
   - Proved by: the full run, reported with its test count.
 
 - [ ] 7. Owner: look at it on the real devices (needs the owner)
