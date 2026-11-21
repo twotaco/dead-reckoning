@@ -2,8 +2,7 @@
 
 -- Share Daily Episodes to Instagram, group 1: the database.
 --
--- The number is 070 because 067 and 068 are merged and 069 (Merge the World's facts, PR 128) is taken by an open
--- pull request. The spec's 067 was written before any of them.
+-- The number is 070 because 067, 068 and 069 are merged. The spec's 067 was written before any of them.
 --
 -- Reused forms, and where each came from:
 --   * The select policies are copied from `episode_select` (1762100000009).

@@ -3,6 +3,7 @@ import {
   activeMemoryCount,
   applyConsolidation,
   checkFactSources,
+  givenFacts,
   checkPeople,
   consolidationDue,
   consolidationView,
@@ -672,12 +673,16 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           }));
           const add = established.add.flatMap((fact) => {
             const sources = checkFactSources(fact.sources, citedReadings);
-            return sources.length === 0 ? [] : [{ statement: fact.statement, sources }];
+            return sources.length === 0 ? [] : [{ statement: fact.statement, sources, importance: fact.importance, replaces: fact.replaces }];
           });
           const retire = established.retire.filter((fact) => checkFactSources(fact.sources, citedReadings).length > 0);
           await runner.run(as("character_write"), async (repositories) => {
             for (const fact of retire) await repositories.channel.retireWorldFact(job.environmentId, fact.id, fact.reason);
-            for (const fact of add) await repositories.channel.addWorldFact(job.environmentId, fact);
+            for (const { replaces, ...fact } of add) {
+              if (!replaces) { await repositories.channel.addWorldFact(job.environmentId, fact); continue; }
+              // Another wrap-up may have retired the held fact since it was read: nothing changes, and it is logged.
+              if (!await repositories.channel.replaceWorldFact(job.environmentId, replaces, fact)) log(`the World's fact ${replaces} was no longer held, so its new state was not saved`);
+            }
           });
         } catch (error) {
           log(`the World's facts weren't updated: ${error instanceof Error ? error.message : String(error)}`);
@@ -914,7 +919,7 @@ async function loadScene(repositories: TenantRepositories, environmentId: string
     clock,
     scenario: direction?.scenario ?? "",
     situation: summary?.summary ?? "",
-    facts: facts.map((fact) => fact.statement),
+    facts: givenFacts(facts, clock),
     actsOnItsOwn: direction?.actsOnItsOwn ?? false,
     crew,
     /** Times in the World's own clock, for the models; `at` stays exact for the code's own checks. */
@@ -1321,7 +1326,7 @@ function turnInputsJson(
   // The running summary comes first: it is where a detail from earlier turns reaches this one.
   if (scene.situation.trim() !== "") items.push({ kind: "summary", text: scene.situation });
   // What the whole cast has established comes right after it (Requirement 6.3).
-  for (const fact of scene.facts) items.push({ kind: "fact", text: fact });
+  for (const fact of scene.facts) items.push({ kind: "fact", text: fact.text });
   if (sensed !== null) {
     items.push({ kind: "observation", label: sensed.providerAlias, text: observationSummary(sensed) });
   }

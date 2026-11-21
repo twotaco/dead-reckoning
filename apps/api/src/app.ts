@@ -609,20 +609,6 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
       request.params.providerId, request.body ?? {})),
   );
 
-  // The owner switches one physical capability On or Off; Off expires its waiting actions.
-  api.put<{ Params: WorldParams & { providerId: string; capability: string }; Body: Record<string, unknown> }>(
-    "/api/worlds/:environmentId/devices/:providerId/capabilities/:capability/switch",
-    (request, reply) => send(reply, () => users.setCapabilitySwitch(bearerToken(request), request.params.environmentId,
-      request.params.providerId, request.params.capability, request.body?.enabled)),
-  );
-
-  // The owner hides one sense of a device from its card and from the Mates, or shows it again.
-  api.put<{ Params: WorldParams & { providerId: string; capability: string }; Body: Record<string, unknown> }>(
-    "/api/worlds/:environmentId/devices/:providerId/capabilities/:capability/hidden",
-    (request, reply) => send(reply, () => users.setCapabilityHidden(bearerToken(request), request.params.environmentId,
-      request.params.providerId, request.params.capability, request.body?.hidden)),
-  );
-
   // The owner sets one capability In use, Not using or Not on this device.
   api.put<{ Params: WorldParams & { providerId: string; capability: string }; Body: Record<string, unknown> }>(
     "/api/worlds/:environmentId/devices/:providerId/capabilities/:capability/use",

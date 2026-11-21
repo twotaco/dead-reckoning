@@ -553,8 +553,10 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
     table: "world_fact",
     class: "world",
     ownership: "world",
-    seed: `INSERT INTO app.world_fact (id, organization_id, environment_id, statement, sources)
-      VALUES ({{id:world_fact}}, {{org}}, {{env}}, 'The door in {{W}} is red', '["seed"]')`,
+    seed: `INSERT INTO app.world_fact (id, organization_id, environment_id, statement, sources, replaces)
+      VALUES ({{id:world_fact_before}}, {{org}}, {{env}}, 'The door in {{W}} was green', '["seed"]', NULL),
+        ({{id:world_fact}}, {{org}}, {{env}}, 'The door in {{W}} is red', '["seed"]', {{id:world_fact_before}})`,
+    // Replaces an earlier fact of its own World, so the replaces key can be probed.
     key: { id: "{{id:world_fact}}" },
     reader: read("administrator"),
     writer: update("background_agent", "character_write", "retired_at = now(), retired_reason = 'changed'"),
