@@ -372,6 +372,30 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
     ownershipNote: appendOnly,
   },
   {
+    // Steer gateway cameras: a camera's Saved_Views, written only by definer functions.
+    table: "device_view",
+    class: "world",
+    ownership: "world",
+    seed: `INSERT INTO app.device_view (id, organization_id, environment_id, provider_id, name, pan, tilt, source, still_observation_id)
+      VALUES ({{id:device_view}}, {{org}}, {{env}}, {{id:gateway_device}}, 'The gate {{W}}', 0.5, -0.2, 'still', {{id:observation}})`,
+    key: { id: "{{id:device_view}}" },
+    reader: read("administrator"),
+    writer: null,
+    ownershipNote: definerOnly,
+  },
+  {
+    // Steer gateway cameras: the range the owner allows for a free look, written only by definer functions.
+    table: "action_setting_range",
+    class: "world",
+    ownership: "world",
+    seed: `INSERT INTO app.action_setting_range (organization_id, environment_id, provider_id, capability_name, setting, smallest, largest)
+      VALUES ({{org}}, {{env}}, {{id:gateway_device}}, 'onvif.ptz-free', 'pan', -0.5, 0.5)`,
+    key: { provider_id: "{{id:gateway_device}}" },
+    reader: read("administrator"),
+    writer: null,
+    ownershipNote: definerOnly,
+  },
+  {
     table: "world_event_sequence",
     class: "world",
     ownership: "world",

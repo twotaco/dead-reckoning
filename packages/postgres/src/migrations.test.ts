@@ -56,6 +56,7 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
 
     expect(result.rows).toEqual([
       { table_schema: "app", table_name: "action_record" },
+      { table_schema: "app", table_name: "action_setting_range" },
       { table_schema: "app", table_name: "agent_connection" },
       { table_schema: "app", table_name: "agent_connection_permission" },
       { table_schema: "app", table_name: "agent_credential" },
@@ -66,6 +67,7 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       { table_schema: "app", table_name: "controller" },
       { table_schema: "app", table_name: "controller_pairing" },
       { table_schema: "app", table_name: "device_inventory" },
+      { table_schema: "app", table_name: "device_view" },
       { table_schema: "app", table_name: "embodiment" },
       { table_schema: "app", table_name: "environment" },
       { table_schema: "app", table_name: "episode" },
@@ -317,6 +319,8 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
             settings: { seconds: { type: "number", label: "How long", unit: "seconds", min: 10, max: 120, step: 1, default: 45 } },
             returns: "path",
             within: 240,
+            // Classify outcomes from post-action evidence (migration 71): its path reading is what answers it.
+            answeredBy: "local.telemetry.robot-path",
           },
         },
         {
@@ -462,7 +466,8 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       ORDER BY relation.relname
     `);
 
-    expect(tables.rows).toHaveLength(47);
+    // 49 since Steer gateway cameras (migration 72) added device_view and action_setting_range.
+    expect(tables.rows).toHaveLength(49);
     for (const table of tables.rows) {
       expect(table, table.table_name).toMatchObject({
         row_security: true,

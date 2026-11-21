@@ -10,6 +10,7 @@ import {
   type InteractiveAuthenticationBoundary,
 } from "./app.js";
 import type { WorldService } from "./animates-world.js";
+import type { UserWorldsService } from "./user-worlds.js";
 import {
   LOCAL_MISSION_CONTROL_SCOPE,
   LocalMissionControlService,
@@ -197,7 +198,7 @@ describe("Fastify API", () => {
   });
 
   it("submits one factual Observation and returns separately attributed labeled responses", async () => {
-    const response = await apiWith().inject({
+    const response = await apiWith({ fixtureMode: true }).inject({
       method: "POST",
       url: "/api/observations",
       payload: {
@@ -256,6 +257,7 @@ describe("Fastify API", () => {
     };
     const firstApi = apiWith({
       missionControl: new LocalMissionControlService(serviceOptions),
+      fixtureMode: true,
     });
 
     const submitted = await firstApi.inject({
@@ -347,7 +349,7 @@ describe("Fastify API", () => {
   });
 
   it("rejects malformed submissions and redacts internal service failures", async () => {
-    const invalid = await apiWith().inject({
+    const invalid = await apiWith({ fixtureMode: true }).inject({
       method: "POST",
       url: "/api/observations",
       payload: { summary: "   " },
@@ -362,7 +364,7 @@ describe("Fastify API", () => {
       getView: async () => { throw new Error("database password was exposed here"); },
       submitObservation: async () => { throw new Error("model token was exposed here"); },
     };
-    const failed = await apiWith({ missionControl: failedService }).inject({
+    const failed = await apiWith({ missionControl: failedService, fixtureMode: true }).inject({
       method: "POST",
       url: "/api/observations",
       payload: { summary: "A bright object appeared near the west wall." },
@@ -679,5 +681,120 @@ describe("Fastify API", () => {
     });
     expect(invalid.statusCode).toBe(400);
     expect(advanceOne).not.toHaveBeenCalled();
+  });
+});
+
+describe("fixture mode", () => {
+  const typed = { summary: "A bright object appeared near the west wall." };
+
+  function recordingMissionControl() {
+    const submitObservation = vi.fn(async (input: unknown, authentication: "authenticated" | "local_fixture") =>
+      new LocalMissionControlService().submitObservation(input as typeof typed, authentication));
+    const service: MissionControlService = {
+      getView: async (authentication) => new LocalMissionControlService().getView(authentication),
+      submitObservation,
+    };
+    return { service, submitObservation };
+  }
+
+  it("refuses a typed Observation with no boundary when fixture mode is off, and never calls the service", async () => {
+    for (const fixtureMode of [undefined, false]) {
+      const { service, submitObservation } = recordingMissionControl();
+      const response = await apiWith({ missionControl: service, ...(fixtureMode === undefined ? {} : { fixtureMode }) })
+        .inject({ method: "POST", url: "/api/observations", payload: typed });
+      expect(response.statusCode).toBe(401);
+      expect(response.json()).toEqual({ status: "error", message: "Typed observations need a signed-in member." });
+      expect(submitObservation).not.toHaveBeenCalled();
+    }
+  });
+
+  it("answers a typed Observation from the fixture flow only when fixture mode is on, labelled as fake input", async () => {
+    const { service, submitObservation } = recordingMissionControl();
+    const response = await apiWith({ missionControl: service, fixtureMode: true })
+      .inject({ method: "POST", url: "/api/observations", payload: typed });
+    expect(response.statusCode).toBe(200);
+    expect(submitObservation).toHaveBeenCalledWith(typed, "local_fixture");
+    expect(response.json()).toMatchObject({
+      authentication: "local_fixture",
+      observation: {
+        inputKind: "deterministic_fixture",
+        inputLabel: "DETERMINISTIC FAKE INPUT",
+        countsAsGenuinePhysicalObservation: false,
+      },
+    });
+  });
+
+  it("keeps a configured sign-in boundary in charge whatever the flag says", async () => {
+    for (const fixtureMode of [false, true]) {
+      const authentication: InteractiveAuthenticationBoundary = {
+        authenticateInteractive: async ({ accessToken }) => {
+          if (accessToken !== "good") throw new Error("refused");
+        },
+      };
+      const { service, submitObservation } = recordingMissionControl();
+      const api = apiWith({ missionControl: service, authentication, fixtureMode });
+      const anonymous = await api.inject({ method: "POST", url: "/api/observations", payload: typed });
+      expect(anonymous.statusCode).toBe(401);
+      expect(anonymous.json()).toEqual({ status: "error", message: "Authentication or principal authorization failed" });
+      const signedIn = await api.inject({
+        method: "POST", url: "/api/observations", payload: typed, headers: { authorization: "Bearer good" },
+      });
+      expect(signedIn.statusCode).toBe(200);
+      expect(signedIn.json()).toMatchObject({
+        authentication: "authenticated",
+        observation: { inputKind: "deterministic_fixture", countsAsGenuinePhysicalObservation: false },
+      });
+      expect(submitObservation).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("leaves the member path unchanged: a member of the World sends, anyone else is refused", async () => {
+    for (const fixtureMode of [undefined, true]) {
+      const canOperate = vi.fn(async (token: string | undefined) => token === "member");
+      const users = { canOperate } as unknown as UserWorldsService;
+      const { service, submitObservation } = recordingMissionControl();
+      const api = apiWith({
+        missionControl: service,
+        users,
+        showcaseEnvironmentId: LOCAL_MISSION_CONTROL_SCOPE.environmentId,
+        ...(fixtureMode === undefined ? {} : { fixtureMode }),
+      });
+      const anonymous = await api.inject({ method: "POST", url: "/api/observations", payload: typed });
+      expect(anonymous.statusCode).toBe(401);
+      expect(anonymous.json()).toEqual({ status: "error", message: "Sign in as a member of this world to send it an observation." });
+      const member = await api.inject({
+        method: "POST", url: "/api/observations", payload: typed, headers: { authorization: "Bearer member" },
+      });
+      expect(member.statusCode).toBe(200);
+      expect(member.json()).toMatchObject({
+        authentication: "authenticated",
+        observation: { inputKind: "deterministic_fixture", countsAsGenuinePhysicalObservation: false },
+      });
+      expect(submitObservation).toHaveBeenCalledTimes(1);
+      expect(submitObservation).toHaveBeenCalledWith(typed, "authenticated");
+    }
+  });
+
+  it("says fixtureMode in /api/config only when the fixture flow is reachable, and leaves /health as it was", async () => {
+    const off = apiWith();
+    expect((await off.inject({ method: "GET", url: "/api/config" })).json()).toEqual({ auth: null });
+    const on = apiWith({ fixtureMode: true });
+    expect((await on.inject({ method: "GET", url: "/api/config" })).json()).toEqual({ auth: null, fixtureMode: true });
+    // The flag is on but the fixture flow can't be reached behind a sign-in boundary or the member check: not said.
+    const authentication: InteractiveAuthenticationBoundary = { authenticateInteractive: async () => undefined };
+    expect((await apiWith({ fixtureMode: true, authentication }).inject({ method: "GET", url: "/api/config" })).json())
+      .toEqual({ auth: null });
+    const users = { canOperate: async () => false } as unknown as UserWorldsService;
+    expect((await apiWith({ fixtureMode: true, users, showcaseEnvironmentId: LOCAL_MISSION_CONTROL_SCOPE.environmentId })
+      .inject({ method: "GET", url: "/api/config" })).json()).toEqual({ auth: null });
+    const health = { status: "ok", service: "dead-reckoning-api", execution: "bounded-request" };
+    expect((await off.inject({ method: "GET", url: "/health" })).json()).toEqual(health);
+    expect((await on.inject({ method: "GET", url: "/health" })).json()).toEqual(health);
+  });
+
+  it("keeps the public World view, which reads real records, reachable with no boundary and the flag off", async () => {
+    const world = { getWorld: async () => ({ status: "ready" }) } as unknown as WorldService;
+    const response = await apiWith({ world }).inject({ method: "GET", url: "/api/world" });
+    expect(response.statusCode).toBe(200);
   });
 });

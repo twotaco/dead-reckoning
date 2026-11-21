@@ -4,8 +4,91 @@
  * (`catalog.check_action_entries`) and checks a proposal's settings against it (`app.action_command`).
  */
 export type ActionSettingEntry =
-  | Readonly<{ type: "number"; label?: string; unit?: string; min: number; max: number; step?: number; default: number }>
-  | Readonly<{ type: "choice"; label?: string; choices: readonly string[]; default: string }>;
+  | Readonly<{
+    type: "number"; label?: string; unit?: string; min: number; max: number; step?: number; default: number;
+    /** Steer gateway cameras: on each device the setting accepts only values inside the range its owner set. */
+    ownerRange?: boolean;
+    /** Filled in for a Mate from its own device, never in the registry: why it cannot use the setting yet. */
+    note?: string;
+  }>
+  | Readonly<{ type: "choice"; label?: string; choices: readonly string[]; default: string }>
+  /**
+   * Steer gateway cameras: one of the device's own Saved_Views, by name. It has no choices and no default in the
+   * registry: the device's views are its choices, and the stored command gains the view's `pan`, `tilt` and `preset`.
+   */
+  | Readonly<{
+    type: "view"; label?: string;
+    /** Filled in for a Mate from its own device, never in the registry: the names of the device's views. */
+    choices?: readonly string[];
+    /** Filled in for a Mate when the device has no views yet. */
+    note?: string;
+  }>;
+
+/** What a Mate is told when its device has no views yet. */
+export const NO_VIEWS_NOTE = "no views saved yet; the owner saves them on the device's page";
+/** What a Mate is told about a setting the owner limits before a range is set. */
+export const NO_RANGE_NOTE = "the owner has not set where it may look yet";
+
+/**
+ * An entry as one device's Mate is given it (Steer gateway cameras, Requirement 4.3): a view setting gets that
+ * device's view names as its choices, and a setting the owner limits gets that device's range as its smallest and
+ * largest; each says plainly when there is none. Any other setting, and an entry with neither, is unchanged.
+ */
+export function entryForDevice(
+  entry: ActionEntry,
+  viewNames: readonly string[],
+  ranges: Readonly<Record<string, Readonly<{ smallest: number; largest: number }>>>,
+): ActionEntry {
+  if (entry.settings === undefined) return entry;
+  const settings = Object.fromEntries(Object.entries(entry.settings).map(([name, setting]): [string, ActionSettingEntry] => {
+    if (setting.type === "view") {
+      return [name, viewNames.length === 0 ? { type: "view", ...labelOf(setting), choices: [], note: NO_VIEWS_NOTE }
+        : { type: "view", ...labelOf(setting), choices: [...viewNames] }];
+    }
+    if (setting.type === "number" && setting.ownerRange === true) {
+      const range = ranges[name];
+      if (range === undefined) return [name, { ...setting, note: NO_RANGE_NOTE }];
+      const fallback = ownerRangeDefault(setting, range.smallest, range.largest);
+      return [name, fallback === null
+        ? { ...setting, min: range.smallest, max: range.largest, note: NO_STEP_IN_RANGE_NOTE }
+        : { ...setting, min: range.smallest, max: range.largest, default: fallback }];
+    }
+    return [name, setting];
+  }));
+  return { ...entry, settings };
+}
+
+/** What a Mate is told when the owner's range is narrower than one step of the setting. */
+export const NO_STEP_IN_RANGE_NOTE = "the owner's range holds no value it can be set to";
+
+/**
+ * The value a setting the owner limits takes when a proposal leaves it out: the registry default moved inside the
+ * owner's range and onto its step, as the database fills it (`app.owner_range_default`, migration 72). Null when the
+ * range holds no step at all.
+ */
+export function ownerRangeDefault(setting: Readonly<{ default: number; step?: number }>, smallest: number, largest: number): number | null {
+  let amount = Math.min(largest, Math.max(smallest, setting.default));
+  const step = typeof setting.step === "number" && setting.step > 0 ? setting.step : undefined;
+  if (step === undefined) return amount;
+  // Whole numbers of steps, written with the step's own decimals, so 0.3 is 0.3 and not 0.30000000000000004.
+  const decimals = (String(step).split(".")[1] ?? "").length;
+  const onStep = (count: number) => Number((count * step).toFixed(decimals));
+  // Halves away from zero, as PostgreSQL's round() does.
+  const ratio = amount / step;
+  amount = onStep(Math.sign(ratio) * Math.round(Math.abs(ratio) + 1e-9));
+  if (amount < smallest) amount = onStep(Math.ceil(smallest / step - 1e-9));
+  if (amount > largest) amount = onStep(Math.floor(largest / step + 1e-9));
+  return amount >= smallest && amount <= largest ? amount : null;
+}
+
+function labelOf(setting: Readonly<{ label?: string }>): { label?: string } {
+  return setting.label === undefined ? {} : { label: setting.label };
+}
+
+/** The names of a view setting's command fields that the view fills when the action is stored. */
+export const VIEW_FILLS: readonly string[] = ["pan", "tilt", "preset"];
+
+import type { Expectation } from "./outcome-classifier.js";
 
 export type ActionReturns = "picture" | "reading" | "path" | "nothing";
 
@@ -17,6 +100,16 @@ export type ActionEntry = Readonly<{
   returns: ActionReturns;
   /** Roughly how many seconds until the result, when `returns` is not `nothing`. */
   within?: number;
+  /**
+   * What a fresh reading must show for the action to have worked: a read capability of the same model that
+   * `becomes` a value, or `changes`. Without one, the outcome rests on what the action returns arriving.
+   */
+  expect?: Expectation;
+  /**
+   * The read capability of the same model whose fresh Observation is what the action returns, such as a robot's path
+   * reading for a run. Without one, only the device's own linked answer to the action counts as what it returned.
+   */
+  answeredBy?: string;
 }>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -43,7 +136,10 @@ export function actionLabel(
     return entry.label.replace(/\{([^{}]*)\}/gu, (whole, name: string) => {
       const given = settings[name];
       if (typeof given === "string" || typeof given === "number") return String(given);
-      const fallback = entry.settings?.[name]?.default;
+      const setting = entry.settings?.[name];
+      // A view has no default: unnamed, it reads "a view".
+      if (setting?.type === "view") return "a view";
+      const fallback = setting?.default;
       return fallback === undefined ? whole : String(fallback);
     });
   }

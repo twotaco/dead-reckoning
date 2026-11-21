@@ -115,6 +115,11 @@ export type CreateApiOptions = Readonly<{
   agentAccess?: AgentAccessManagement;
   /** Deciding what an agent proposed; Administrators only, through the signed-in session. */
   agentReview?: AgentReviewManagement;
+  /**
+   * Local runs and tests only: accept a typed Observation with no sign-in boundary, answered from the
+   * fixture flow. Off by default, so a deploy that forgets a setting refuses instead of serving fixture data.
+   */
+  fixtureMode?: boolean;
 }>;
 
 export function createApi(options: CreateApiOptions = {}): FastifyInstance {
@@ -126,6 +131,10 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
     maxParamLength: 300,
   });
   const missionControl = options.missionControl ?? new LocalMissionControlService();
+  // The typed fixture flow answers without sign-in only with the flag on and no sign-in boundary of any kind configured.
+  const fixtureReachable = options.fixtureMode === true
+    && options.authentication === undefined
+    && !(options.users !== undefined && options.showcaseEnvironmentId !== undefined);
 
   api.get("/health", async () => ({
     status: "ok",
@@ -162,7 +171,8 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
     if (options.world === undefined) {
       return reply.code(503).send({ status: "error", message: "The Animates world view is not configured." });
     }
-    const authentication = await authenticateRequest(request, options.authentication, "tenant_read");
+    // The World view reads real records from PostgreSQL; with no boundary configured it is public, not fixture data.
+    const authentication = await authenticateRequest(request, options.authentication, "tenant_read", true);
     if (authentication === undefined) {
       return reply.code(401).send(authenticationError());
     }
@@ -209,6 +219,8 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
 
   api.get("/api/config", async () => ({
     auth: options.publicConfig ?? null,
+    // Said only when the fixture flow is reachable, so anyone checking a deploy can see fixture data is being served.
+    ...(fixtureReachable ? { fixtureMode: true as const } : {}),
   }));
 
   if (options.mcp !== undefined) registerMcpRoute(api, options.mcp);
@@ -238,8 +250,19 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
             message: "Sign in as a member of this world to send it an observation.",
           });
         }
+      } else if (options.authentication === undefined && !fixtureReachable) {
+        // No sign-in boundary and no fixture mode: never fall back to fixture data.
+        return reply.code(401).send({
+          status: "error",
+          message: "Typed observations need a signed-in member.",
+        });
       } else {
-        authentication = await authenticateRequest(request, options.authentication, "observation_ingest");
+        authentication = await authenticateRequest(
+          request,
+          options.authentication,
+          "observation_ingest",
+          fixtureReachable,
+        );
       }
       if (authentication === undefined) {
         return reply.code(401).send(authenticationError());
@@ -654,6 +677,27 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
       request.params.providerId, request.body ?? {})),
   );
 
+  // Steer gateway cameras: the owner saves, renames and removes a camera's views, and sets where a free look may point.
+  api.post<{ Params: WorldParams & { providerId: string }; Body: Record<string, unknown> }>(
+    "/api/worlds/:environmentId/devices/:providerId/views",
+    (request, reply) => send(reply, () => users.saveDeviceView(bearerToken(request), request.params.environmentId,
+      request.params.providerId, request.body ?? {})),
+  );
+  api.patch<{ Params: WorldParams & { providerId: string; viewId: string }; Body: Record<string, unknown> }>(
+    "/api/worlds/:environmentId/devices/:providerId/views/:viewId",
+    (request, reply) => send(reply, () => users.renameDeviceView(bearerToken(request), request.params.environmentId,
+      request.params.viewId, request.body ?? {})),
+  );
+  api.delete<{ Params: WorldParams & { providerId: string; viewId: string } }>(
+    "/api/worlds/:environmentId/devices/:providerId/views/:viewId",
+    (request, reply) => send(reply, () => users.removeDeviceView(bearerToken(request), request.params.environmentId, request.params.viewId)),
+  );
+  api.put<{ Params: WorldParams & { providerId: string; capability: string; setting: string }; Body: Record<string, unknown> }>(
+    "/api/worlds/:environmentId/devices/:providerId/ranges/:capability/:setting",
+    (request, reply) => send(reply, () => users.setSettingRange(bearerToken(request), request.params.environmentId,
+      request.params.providerId, request.params.capability, request.params.setting, request.body ?? {})),
+  );
+
   // The owner sets one capability In use, Not using or Not on this device.
   api.put<{ Params: WorldParams & { providerId: string; capability: string }; Body: Record<string, unknown> }>(
     "/api/worlds/:environmentId/devices/:providerId/capabilities/:capability/use",
@@ -964,8 +1008,10 @@ async function authenticateRequest(
   request: FastifyRequest,
   boundary: InteractiveAuthenticationBoundary | undefined,
   operation: "tenant_read" | "observation_ingest",
+  /** What no boundary means: true answers as the local fixture, false refuses. */
+  allowWithoutBoundary: boolean,
 ): Promise<MissionControlView["authentication"] | undefined> {
-  if (boundary === undefined) return "local_fixture";
+  if (boundary === undefined) return allowWithoutBoundary ? "local_fixture" : undefined;
 
   const authorization = request.headers.authorization;
   if (authorization === undefined || !authorization.startsWith("Bearer ")) {

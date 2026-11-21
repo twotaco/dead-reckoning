@@ -891,6 +891,12 @@ def wait_until_chosen(config: dict, minutes: int = 15) -> bool:
 
 
 ACTION_LEDGER = os.path.join(os.path.dirname(CONFIG), "action-ledger.json")
+#: Single commands a restart reports as uncertain and never sends again, with what the owner is told.
+SENT_ONCE_ON_RESTART = {
+    "find": "The agent restarted while asking the Roomba to play its sound. It isn't asked again.",
+    "dock": "The agent restarted while sending the Roomba home. It isn't sent again; check it's on the dock.",
+    "take-picture": "The agent restarted while taking the picture. It isn't taken again.",
+}
 ACTION_POLL_SECONDS = 5
 
 
@@ -1204,6 +1210,8 @@ class ActionRunner:
 
     def take_picture(self, claimed: dict) -> None:
         """Takes one still now, sends it as the answer to this action, and reports how that went."""
+        # Ledgered before the camera is touched: a restart from here reports it uncertain and never takes it again.
+        self.write_ledger({"claimed": claimed, "startedAt": iso_now(), "verb": "take-picture"})
         jpeg = take_still()
         if jpeg is None:
             return self.finish(claimed, "not_sent", "failed", "The camera didn't take a picture.")
@@ -1221,6 +1229,8 @@ class ActionRunner:
     def find(self, claimed: dict) -> None:
         if self.watcher.phase() == "charge":
             return self.finish(claimed, "not_sent", "failed", "It's on the dock, where a Roomba 960 doesn't play its sound.")
+        # Ledgered before the command is sent: a restart from here reports it uncertain and never sends it again.
+        self.write_ledger({"claimed": claimed, "startedAt": iso_now(), "verb": "find"})
         self.watcher.send_command("find")
         # The Roomba never says whether it played the sound, and sending isn't evidence that it did.
         return self.finish(claimed, "sent", "inconclusive",
@@ -1232,6 +1242,10 @@ class ActionRunner:
             self.finish(claimed, "not_sent", "successful", "It was already on the dock.", keep_ledger)
             return True
         self.watcher.asked = None
+        # Ledgered before the command is sent, unless it ends a run whose own entry is still open (keep_ledger):
+        # a restart from here reports it uncertain and never sends it again.
+        if not keep_ledger:
+            self.write_ledger({"claimed": claimed, "startedAt": iso_now(), "verb": "dock"})
         self.watcher.send_command("dock")
         if self.wait_for(lambda phase: phase == "charge", 240):
             self.finish(claimed, "sent", "successful", "It went back to the dock.", keep_ledger)
@@ -1453,6 +1467,15 @@ class ActionRunner:
             if claimed.get("actionId") and claimed.get("claimId"):
                 self.finish(claimed, "uncertain", "inconclusive",
                             "The agent restarted during the movement. Safe Return Home stopped it and is taking it home; it isn't repeated.")
+            else:
+                self.clear_ledger()
+            return
+        once = SENT_ONCE_ON_RESTART.get(entry.get("verb") or "")
+        if once is not None:
+            # A single command, not a run: nothing is moving because of it, and sending anything now would repeat it.
+            log(f"Found a {entry.get('verb')} that was running when the agent stopped; it isn't repeated.")
+            if claimed.get("actionId") and claimed.get("claimId"):
+                self.finish(claimed, "uncertain", "inconclusive", once)
             else:
                 self.clear_ledger()
             return

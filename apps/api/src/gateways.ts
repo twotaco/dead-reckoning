@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 
-import type { ClaimedDeviceAction, ObservationIngestResult, VerifiedPrincipalContext } from "@dead-reckoning/postgres";
+import type { CameraPreset, ClaimedDeviceAction, ObservationIngestResult, VerifiedPrincipalContext } from "@dead-reckoning/postgres";
 
 import {
   ControllerError,
@@ -37,7 +37,17 @@ export type GatewayDevice = Readonly<{
   settings: Readonly<Record<string, GatewaySetting>>;
   /** The model's capability definitions, so the Gateway can see each Control's command. No login is in them. */
   capabilities: readonly Readonly<Record<string, unknown>>[];
+  /** Steer gateway cameras: the device's Saved_Views (name, pan, tilt, and a preset's token). Empty for any other device. */
+  views: readonly GatewayView[];
+  /** Steer gateway cameras: the range the owner allows for each ownerRange setting. Empty for any other device. */
+  ranges: readonly GatewayRange[];
 }>;
+
+export type GatewayView = Readonly<{ name: string; pan: number; tilt: number; preset?: string }>;
+export type GatewayRange = Readonly<{ capability: string; setting: string; smallest: number; largest: number }>;
+
+/** The most presets a Gateway may report for one camera with its checks. */
+export const MAX_CAMERA_PRESETS = 16;
 
 export type PairedGateway = Readonly<{ token: string; worldName: string; gatewayName: string }>;
 
@@ -51,6 +61,8 @@ type DeviceRow = {
     connectionFields: Record<string, GatewayConnectionField>; settings: Record<string, GatewaySetting>;
   };
   capabilities?: unknown;
+  views?: unknown;
+  ranges?: unknown;
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
@@ -124,7 +136,9 @@ export class GatewayService {
       agentVersion: input.agentVersion,
       parts: [{ model: device.model, via: "wifi", description: device.name, checks }],
     });
-    await this.controllers.reportFor(scope, inventory);
+    // Steer gateway cameras: a camera that turns to saved views reports its own presets with its checks.
+    const presets = input.presets === undefined ? undefined : parsePresets(input.presets, "pan-tilt" in device.features);
+    await this.controllers.reportFor(scope, inventory, presets);
   }
 
   async observe(token: string | undefined, deviceId: string, body: unknown): Promise<ObservationIngestResult> {
@@ -193,6 +207,26 @@ function gatewayGone(): ControllerError {
   return new ControllerError("unauthenticated", "This gateway isn't paired any more. Press Reconnect on it in your World's Mates & devices tab.");
 }
 
+/** A camera's own presets as its Gateway read them, checked: at most 16, short tokens and names, numbers from -1 to 1. */
+export function parsePresets(value: unknown, turnsToViews: boolean): readonly CameraPreset[] {
+  if (!turnsToViews) throw new ControllerError("invalid_input", "Only a camera that turns to saved views reports presets.");
+  if (!Array.isArray(value) || value.length > MAX_CAMERA_PRESETS) {
+    throw new ControllerError("invalid_input", `presets must be a list of at most ${MAX_CAMERA_PRESETS}.`);
+  }
+  const axis = (item: unknown) => item === null || (typeof item === "number" && Number.isFinite(item) && item >= -1 && item <= 1);
+  return value.map((entry) => {
+    const preset = (entry ?? {}) as Record<string, unknown>;
+    const keys = Object.keys(preset);
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry) || keys.some((key) => !["token", "name", "pan", "tilt"].includes(key))
+      || typeof preset.token !== "string" || preset.token.length < 1 || preset.token.length > 64
+      || typeof preset.name !== "string" || preset.name.length > 80
+      || !axis(preset.pan ?? null) || !axis(preset.tilt ?? null)) {
+      throw new ControllerError("invalid_input", "Each preset is its token, its name, and its pan and tilt from -1 to 1 (or null).");
+    }
+    return { token: preset.token, name: preset.name, pan: (preset.pan ?? null) as number | null, tilt: (preset.tilt ?? null) as number | null };
+  });
+}
+
 /** Protocols and versions a Gateway says it has drivers for; null when there is nothing valid to record. */
 function parseSpeaks(value: unknown): readonly Readonly<{ protocol: string; version: number }>[] | undefined {
   if (value === undefined || value === null) return undefined;
@@ -208,9 +242,9 @@ function parseSpeaks(value: unknown): readonly Readonly<{ protocol: string; vers
 
 /**
  * A device as the Gateway sees it. `checkable` is what it may check or report
- * for: those mapped to a reading or an event. `controls` are Tuya Controls
- * (a command or a named operation), which it may check but never report.
- * Any other action, such as a camera's pan and tilt, is in neither.
+ * for: those mapped to a reading or an event. `controls` are the actions it
+ * runs (a Tuya command or operation, a Tapo set control, a camera's pan and
+ * tilt), which it may check but never report.
  */
 type Merged = Readonly<{ device: GatewayDevice; checkable: ReadonlySet<string>; controls: ReadonlySet<string> }>;
 
@@ -235,10 +269,10 @@ function mergeDevice(row: DeviceRow): Merged {
   for (const [feature, capability] of Object.entries(map)) {
     if (typeof capability !== "string") continue;
     features[feature] = capability;
-    // An action feature is declared so models can say they have it; the Gateway never reports it.
-    // Only a command, a named operation or a Tapo set control is a Control it may check; shortcut: told apart by name, not a flag.
+    // An action is never reported, only checked. Since Steer gateway cameras every action feature has code behind it
+    // (a command, a named operation, a Tapo set control, a camera's pan and tilt), so each is a Control it may check.
     if (featureKind(row.protocol.features, feature) !== "action") checkable.add(capability);
-    else if (feature.startsWith("command:") || feature.startsWith("operation:") || feature.startsWith("set:")) controls.add(capability);
+    else controls.add(capability);
   }
   const connectionFields = Object.fromEntries(Object.entries(row.protocol.connectionFields).map(([name, field]) => {
     const { default: protocolDefault, ...rest } = field;
@@ -251,6 +285,15 @@ function mergeDevice(row: DeviceRow): Merged {
   ]));
   const capabilities = Array.isArray(row.capabilities)
     ? row.capabilities.filter((item): item is Record<string, unknown> => item !== null && typeof item === "object") : [];
+  const records = (value: unknown) => Array.isArray(value)
+    ? value.filter((item): item is Record<string, unknown> => item !== null && typeof item === "object") : [];
+  const views = records(row.views).map((view): GatewayView => ({
+    name: String(view.name), pan: Number(view.pan), tilt: Number(view.tilt),
+    ...(typeof view.preset === "string" ? { preset: view.preset } : {}),
+  }));
+  const ranges = records(row.ranges).map((range): GatewayRange => ({
+    capability: String(range.capability), setting: String(range.setting), smallest: Number(range.smallest), largest: Number(range.largest),
+  }));
   return {
     checkable,
     controls,
@@ -263,6 +306,8 @@ function mergeDevice(row: DeviceRow): Merged {
       connectionFields,
       settings,
       capabilities,
+      views,
+      ranges,
     },
   };
 }

@@ -17,6 +17,9 @@ Requirements here that a later story has taken over. The story named in a row is
 | 5.13 | [Mates choose when to speak](../mates-choose-when-to-speak/requirements.md), Requirement 4.3 | 2026-11-18 |
 | 8.10 | [Mates choose when to speak](../mates-choose-when-to-speak/requirements.md), Requirement 4.4 | 2026-11-18 |
 | 22.4 | [One page for every World](../one-page-for-every-world/requirements.md), Requirement 1 | 2026-11-18 |
+| 7.3 | [Classify outcomes from post-action evidence](../classify-outcomes-from-post-action-evidence/requirements.md), Requirement 2 | 2026-11-20 |
+| 7.4 | [Classify outcomes from post-action evidence](../classify-outcomes-from-post-action-evidence/requirements.md), Requirement 3 | 2026-11-20 |
+| 7.5 | [Classify outcomes from post-action evidence](../classify-outcomes-from-post-action-evidence/requirements.md), Requirement 4 | 2026-11-20 |
 | 6.16 | [Mates choose to move](../mates-choose-to-move/requirements.md), Requirement 6 | 2026-11-14 |
 | 6.15 | [Mates choose to move](../mates-choose-to-move/requirements.md), Requirement 6 | 2026-11-17 |
 | 4.9 | [Grounded memory and continuity](../grounded-memory-and-continuity/requirements.md), Requirement 1.4 | 2026-11-16 |
