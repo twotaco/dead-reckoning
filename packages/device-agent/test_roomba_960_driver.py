@@ -196,7 +196,7 @@ class TestPacketsAndModes(unittest.TestCase):
         driver.read_battery({}, 0.5)
         self.assertEqual(len(roomba.sent(rd.OP_START)), 1)  # every Start beeps; open once
         # The first query is the wake check after Start, then the battery packets.
-        self.assertEqual(roomba.sent(rd.OP_QUERY_LIST)[:2], [[149, 1, 35], [149, 5, 21, 22, 25, 26, 34]])
+        self.assertEqual(roomba.sent(rd.OP_QUERY_LIST)[:2], [[149, 1, 35], [149, 4, 21, 22, 25, 26]])
 
     def test_short_or_missing_reply_is_unavailable(self):
         for flag in ("silent", "short"):
@@ -214,8 +214,6 @@ class TestPacketsAndModes(unittest.TestCase):
             ({26: 0}, False),             # no capacity
             ({22: 9000}, False),          # implausible voltage
             ({22: 19000}, False),
-            ({22: 21569, 34: 0x02}, True),  # charger supply on the home base
-            ({22: 24000, 34: 0x02}, False),
             ({21: rd.CHARGING_FAULT}, False),
         ]
         for change, valid in cases:
