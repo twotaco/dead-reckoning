@@ -3,10 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   ActionStatus, ConnectedNote, ConnectLine, DeviceForm, DirectorSettings, EMPTY_MATE, enterSends, MateForm, modeLine, SkinDesigner, SpeakBox, SpendWarning, TryPanel, WorldSettings,
-  spendWarningOf, warningForAddress, sshLine, suggestSlug, WorldSetup, type MemberWorldView,
+  spendWarningOf, warningForAddress, sshLine, suggestSlug, type MemberWorldView,
 } from "./MakerPages.js";
 import { MateCards } from "./Platform.js";
-import { ADDED_AT_SETUP, canonicalPath, Channel, Platform, routeFor, type ChannelEntry, type WorldView } from "./Platform.js";
+import { WorldSetup } from "./setup-with-device-manage.js";
+import { ADDED_AT_SETUP, canonicalPath, Channel, deviceAddress, deviceOf, Platform, routeFor, type ChannelEntry, type WorldView } from "./Platform.js";
 import { setKiroween } from "./kiroween.js";
 
 const world: WorldView = {
@@ -16,7 +17,7 @@ const world: WorldView = {
   platform: { name: "Animates", tagline: "Bring your devices to life together." },
   worlds: [
     { id: "dead-reckoning", name: "Dead Reckoning", status: "live", featured: true, route: "/world", summary: "Forgotten machines wake up." },
-    { id: "cottage-guardian", name: "Cottage Guardian", status: "planned", featured: false, route: null, summary: "A practical assessment." },
+    { id: "home_guardian", name: "Home Guardian", status: "planned", featured: false, route: null, summary: "A practical assessment." },
   ],
   smallWorld: {
     name: "Test cottage",
@@ -625,5 +626,25 @@ describe("the Kiroween switch", () => {
     const html = renderPage("channel");
     expect(html).toMatch(/<nav class="platform-nav pl-nav"/u);
     expect(html).not.toContain("kiroween-switch");
+  });
+});
+
+describe("a device's page address (Device cards at a glance Requirement 5.5)", () => {
+  const id = "3a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c41";
+
+  it("is /worlds/<slug>/devices/<device id>, and reads back to its World and device", () => {
+    expect(deviceAddress("cottage", id)).toBe(`/worlds/cottage/devices/${id}`);
+    expect(routeFor(`/worlds/cottage/devices/${id}`)).toBe(`/worlds/cottage/devices/${id}`);
+    expect(routeFor(`/worlds/Cottage/devices/${id.toUpperCase()}/`)).toBe(`/worlds/cottage/devices/${id}`);
+    expect(deviceOf(`/worlds/cottage/devices/${id}`)).toEqual({ slug: "cottage", deviceId: id });
+  });
+
+  it("leaves the older addresses as they were", () => {
+    expect(routeFor("/worlds/cottage")).toBe("/worlds/cottage");
+    expect(routeFor("/dead-reckoning")).toBe("/world");
+    expect(routeFor("/registry")).toBe("/registry");
+    expect(deviceOf("/worlds/cottage")).toBeNull();
+    expect(routeFor("/worlds/cottage/devices/not-an-id")).toBe("/");
+    expect(deviceOf("/worlds/cottage/devices/not-an-id")).toBeNull();
   });
 });

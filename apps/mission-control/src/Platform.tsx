@@ -140,6 +140,10 @@ export type WorldView = Readonly<{
         card?: CardEntry;
         /** The owner hid this sense: it is listed under Hidden senses and no Mate is given it. */
         hidden?: boolean;
+        /** The owner's one choice for it: In use, Not using, or Not on this device. */
+        use?: "in_use" | "not_using" | "not_on_device";
+        /** What it does, in up to three plain verbs, from its registry entry; none for a battery or status reading. */
+        verbs?: readonly string[];
         /** The value of its latest Observation, for a group row. */
         latestValue?: string | null;
       }>[];
@@ -199,6 +203,8 @@ export type Route =
 const ROUTES: readonly Route[] = ["/", "/world", "/registry", "/sign-in", "/my-worlds"];
 /** A World's page: /worlds/<slug>, or /worlds/<id> from an older link. A slug is 2 to 40 characters. */
 const WORLD_PAGE = /^\/worlds\/([a-z0-9-]{2,40})$/iu;
+/** A device's page: /worlds/<slug>/devices/<device id>. */
+const DEVICE_PAGE = /^\/worlds\/([a-z0-9-]{2,40})\/devices\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/iu;
 const LEGACY_OWNED_WORLD = /^\/my-worlds\/([0-9a-f-]{36})$/iu;
 const WORLD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 
@@ -212,13 +218,24 @@ export function worldAddress(route: string): string | null {
   return WORLD_PAGE.exec(route)?.[1] ?? null;
 }
 
+/** The address of one device's page. */
+export function deviceAddress(slug: string, deviceId: string): Route {
+  return `/worlds/${slug}/devices/${deviceId}`;
+}
+
+/** The World and device an address names, when it is a device page. */
+export function deviceOf(route: string): Readonly<{ slug: string; deviceId: string }> | null {
+  const match = DEVICE_PAGE.exec(route);
+  return match === null ? null : { slug: match[1]!, deviceId: match[2]!.toLowerCase() };
+}
+
 export function routeFor(pathname: string): Route {
   const trimmed = pathname.replace(/\/+$/, "") || "/";
   // /dead-reckoning was the cottage's own page; the cottage is now a World like any other.
   if (trimmed === "/dead-reckoning") return "/world";
   const legacy = LEGACY_OWNED_WORLD.exec(trimmed);
   if (legacy?.[1] !== undefined) return `/worlds/${legacy[1].toLowerCase()}`;
-  if (WORLD_PAGE.test(trimmed)) return trimmed.toLowerCase() as Route;
+  if (WORLD_PAGE.test(trimmed) || DEVICE_PAGE.test(trimmed)) return trimmed.toLowerCase() as Route;
   return (ROUTES as readonly string[]).includes(trimmed) ? (trimmed as Route) : "/";
 }
 
@@ -334,7 +351,7 @@ export function Platform({
     if (route === "/world") {
       const path = state.kind === "loaded" ? canonicalPath(route, [], { id: state.world.worldId, slug: state.world.worldSlug }) : null;
       if (path !== null) replaceAddress(path);
-    } else if (worldAddress(route) !== null && window.location.pathname !== route) {
+    } else if ((worldAddress(route) !== null || deviceOf(route) !== null) && window.location.pathname !== route) {
       replaceAddress(route);
     }
   }, [route, state]);
@@ -348,7 +365,8 @@ export function Platform({
   };
 
   // The Animates bar is on every page. A World's page wears its own skin below it, so the Kiroween switch is for every other page.
-  const onWorldPage = worldAddress(route) !== null;
+  const device = deviceOf(route);
+  const onWorldPage = worldAddress(route) !== null || device !== null;
   const navClass = `platform-nav pl-nav${route === "/" ? " pl-nav-over" : ""}`;
   return (
     <>
@@ -365,8 +383,9 @@ export function Platform({
           {!onWorldPage && <KiroweenSwitch />}
         </div>
       </nav>
-      {worldAddress(route) !== null ? (
-        <WorldPage session={session} navigate={navigate} address={worldAddress(route) ?? ""} initialWorld={initialWorld} />
+      {onWorldPage ? (
+        <WorldPage session={session} navigate={navigate} address={worldAddress(route) ?? device?.slug ?? ""} initialWorld={initialWorld}
+          {...(device === null ? {} : { deviceId: device.deviceId })} />
       ) : !usesPublicWorld(route) ? (
         <PlainPage>
           {route === "/sign-in" && <SignIn session={session} navigate={navigate} />}

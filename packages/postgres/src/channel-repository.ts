@@ -531,7 +531,8 @@ export class PgChannelRepository implements ChannelRepository {
       WHERE o.organization_id = $1 AND o.environment_id = $2 AND o.provider_id = $3
         AND ($4::timestamptz IS NULL OR o.received_at > $4::timestamptz) AND o.received_at <= $5::timestamptz
         AND NOT EXISTS (SELECT 1 FROM app.provider_capability AS h
-          WHERE h.provider_id = o.provider_id AND h.name = o.observation_type AND h.hidden_by_owner AND h.removed_at IS NULL)
+          WHERE h.provider_id = o.provider_id AND h.name = o.observation_type
+            AND (h.hidden_by_owner OR (NOT h.owner_enabled AND h.kind IN ('read', 'query'))) AND h.removed_at IS NULL)
       ORDER BY o.received_at DESC LIMIT $6
     `, [this.context.organizationId, environmentId, providerId, after, upTo, Math.max(1, Math.min(limit, 50))]);
     return result.rows.map(toObservation).reverse();
@@ -646,7 +647,8 @@ export class PgChannelRepository implements ChannelRepository {
       WHERE o.organization_id = $1 AND o.environment_id = $2 AND p.removed_at IS NULL AND p.paused_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM app.embodiment AS e WHERE e.provider_id = o.provider_id)
         AND NOT EXISTS (SELECT 1 FROM app.provider_capability AS h
-          WHERE h.provider_id = o.provider_id AND h.name = o.observation_type AND h.hidden_by_owner AND h.removed_at IS NULL)
+          WHERE h.provider_id = o.provider_id AND h.name = o.observation_type
+            AND (h.hidden_by_owner OR (NOT h.owner_enabled AND h.kind IN ('read', 'query'))) AND h.removed_at IS NULL)
       ORDER BY o.provider_id, o.received_at DESC
     `, [this.context.organizationId, environmentId]);
     return result.rows.map(toObservation);
@@ -678,7 +680,8 @@ export class PgChannelRepository implements ChannelRepository {
       JOIN app.provider AS p ON p.id = o.provider_id AND p.organization_id = o.organization_id AND p.environment_id = o.environment_id
       WHERE o.organization_id = $1 AND o.environment_id = $2 AND o.provider_id = $3
         AND NOT EXISTS (SELECT 1 FROM app.provider_capability AS h
-          WHERE h.provider_id = o.provider_id AND h.name = o.observation_type AND h.hidden_by_owner AND h.removed_at IS NULL)
+          WHERE h.provider_id = o.provider_id AND h.name = o.observation_type
+            AND (h.hidden_by_owner OR (NOT h.owner_enabled AND h.kind IN ('read', 'query'))) AND h.removed_at IS NULL)
       ORDER BY o.received_at DESC LIMIT 5
     `, [this.context.organizationId, environmentId, providerId]);
     return result.rows.map(toObservation);
@@ -699,7 +702,7 @@ export class PgChannelRepository implements ChannelRepository {
         LIMIT 1
       ) AS found ON true
       WHERE c.organization_id = $1 AND c.environment_id = $2 AND c.provider_id = $3 AND c.removed_at IS NULL
-        AND NOT c.hidden_by_owner
+        AND NOT c.hidden_by_owner AND (c.kind NOT IN ('read', 'query') OR c.owner_enabled)
       ORDER BY c.name
     `, [this.context.organizationId, environmentId, providerId]);
     // The board reports which way its camera faces; the Body's pictures point that way.
