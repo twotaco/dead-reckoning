@@ -24,18 +24,18 @@ Rules that hold for every group:
   - [x] 1.4 Read `GatewayService.mergeDevice`, `checks`, `observe` in `apps/api/src/gateways.ts`, and `claim_pass`, `_claim_one`, `make_reporter`, `post_checks`, `sync_drivers`, `cmd_login`, `cmd_tools`, `add_to_secrets` and `tuya_project_to_reuse` in `packages/gateway/animates_gateway.py`. Write down, in the task's notes, whether `mergeDevice` names `status:` and `command:` in code or reads them from the protocol row. Check `app.list_gateway_devices` carries each definition whole, including keys it does not know.
   - Proved by: nothing built; `docs/devices/tapo-local.md` holds the facts and the notes name what was read.
 
-- [ ] 2. The database: the protocol, the check, and the two models
-  - [ ] 2.1 Add the migration `1762100000068_tapo_local_gateway.sql` (confirm the number first), with a `-- Down Migration` section that removes what it added and restores the check function exactly as it was:
+- [x] 2. The database: the protocol, the check, and the two models
+  - [x] 2.1 Add the migration `1762100000068_tapo_local_gateway.sql` (confirm the number first), with a `-- Down Migration` section that removes what it added and restores the check function exactly as it was:
     - The `tapo-local` row in `catalog.connection_protocol`, with the features, Connection_Fields and Protocol_Settings in the design.
     - `catalog.check_gateway_ways()` as a copy of its latest form with the `tapo` template rules in the design and nothing else: a `state:*` feature maps a read, a `set:*` feature maps a physical action with an `action` and a `tapo` template, each `{name}` names a setting and each setting appears, `answer` is a key of `fields` mapped to a read capability, and two models may not give one capability name different templates.
     - The models `tapo-l530e` and `tapo-p105` with the capability definitions, Action_Entries, Verbs, triggers (power on and off) and `tapo-local` way in the design, using the names and ranges task 1.1 recorded. Anything not yet verified is listed as unverified. The P105's `tapo.action.switch` is marked `sensitive` (it starts Off); the bulb's four controls are not (they start On).
     - No table, column, grant or row-level security policy is added, changed or dropped.
     - _Requirements: 1.1, 1.2, 2.1 to 2.7, 2.10, 6.1 to 6.4, 6.6_
-  - [ ] 2.2 Update `packages/postgres/MIGRATIONS.md` in the same commit with one entry in the style of the others, and update `packages/postgres/src/migrations.test.ts` only where it asserts the list, listing each change in the pull request.
-  - [ ]* 2.3 Write the property test
+  - [x] 2.2 Update `packages/postgres/MIGRATIONS.md` in the same commit with one entry in the style of the others, and update `packages/postgres/src/migrations.test.ts` only where it asserts the list, listing each change in the pull request.
+  - [x]* 2.3 Write the property test
     - **Property 1: A template whose placeholders are exactly its settings, with an `answer` among its fields, is accepted; a template with a placeholder that is not a setting, a setting left out, or an `answer` that is not a field is refused**
     - **Validates: Requirements 2.3**
-  - [ ] 2.4 Write database integration tests with `POSTGRES_TEST_DATABASE_URL` set, in new files only:
+  - [x] 2.4 Write database integration tests with `POSTGRES_TEST_DATABASE_URL` set, in new files only:
     - The registry check accepts the two Tapo models and refuses each bad entry: a read mapped to a `set:` feature, a control mapped to a `state:` feature, a control with no template, a placeholder that is not a setting, a setting not in the template, an `answer` that is not a field, and two models giving one capability name different templates.
     - Both models' definitions pass the Action_Entry check and the Verb check, and the Tuya and camera models are unchanged.
     - `app.list_gateway_devices` returns each control's `tapo` template and `action` entry for a Tapo device.
@@ -46,7 +46,7 @@ Rules that hold for every group:
     - The migration applies to a fresh database, and its Down section restores the earlier state in a rolled-back transaction.
     - Existing tenant-isolation, transaction-runner, controller, Gateway-scope and Tuya tests pass unchanged.
     - _Requirements: 2.3, 2.4, 5.1, 5.2, 5.11, 5.12, 7.1, 7.4, 7.6_
-  - [ ] 2.5 Run the checks. Run the migration on a freshly recreated throwaway database as well as on the existing one, and say which was done. Name in the report the test files that prove 2.4.
+  - [x] 2.5 Run the checks. Run the migration on a freshly recreated throwaway database as well as on the existing one, and say which was done. Name in the report the test files that prove 2.4.
   - Proved by: the property test in `packages/postgres/src/tapo-local.property.test.ts`, the integration tests in `packages/postgres/src/tapo-local.integration.test.ts`, and `packages/postgres/src/migrations.test.ts`.
 
 - [ ] 3. The API
