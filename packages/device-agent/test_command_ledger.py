@@ -1,15 +1,10 @@
 """
 Classify outcomes from post-action evidence, task 5: the board's half of the command ledger, for each action it runs.
 
-Requirement 6.4: a board that restarts after taking a claim reports it uncertain and never sends it again. The bounded
-run and bounded movement keep a ledger entry before they act, so a restart finds it (tested here for the run, and in
-test_bounded_movement_agent.py for movement). Find, Send home and Take a picture write no ledger entry, so a restart
-between the claim and the result loses the claim on the board: it is never sent again (the server does not hand a
-claimed action out twice), but the board does not report it uncertain either; the server closes it as inconclusive
-after 15 minutes instead (Requirement 6.3, tested in packages/postgres/src/command-ledger.integration.test.ts).
-
-Those three tests are marked as expected failures: they record a gap in the ledger itself, which task 5.3 leaves for the
-owner to decide on. Fakes only: no Roomba, camera, network or service.
+Requirement 6.4: a board that restarts after taking a claim reports it uncertain and never sends it again. Every
+action the board runs writes its ledger entry before it acts: the bounded run (tested here) and bounded movement
+(test_bounded_movement_agent.py) as before, and Find, Send home and Take a picture, which task 5.3 added after these
+tests found them without one. Fakes only: no Roomba, camera, network or service.
 """
 from __future__ import annotations
 
@@ -76,6 +71,16 @@ class BoardLedgerTest(unittest.TestCase):
     def tearDown(self) -> None:
         animates_agent.ACTION_LEDGER = self.saved
 
+    def restart_before(self, command: dict, crash_on: str | None) -> None:
+        """Runs the claimed command until the board stops, leaving its files as they were."""
+        if crash_on is None:
+            with unittest.mock.patch.object(animates_agent, "take_still", side_effect=Crash("take-picture")):
+                with self.assertRaises(Crash):
+                    Runner(Watcher()).run(claimed(command))
+        else:
+            with self.assertRaises(Crash):
+                Runner(Watcher(crash_on)).run(claimed(command))
+
     def restart_after(self, command: dict, crash_on: str | None):
         """Runs the claimed command until the board stops, then starts a new board on the same files."""
         before = Watcher(crash_on)
@@ -98,28 +103,44 @@ class BoardLedgerTest(unittest.TestCase):
         self.assertNotIn("start", watcher.sent)
         self.assertFalse(os.path.exists(animates_agent.ACTION_LEDGER))
 
-    @unittest.expectedFailure
     def test_find_interrupted_after_its_claim_is_reported_uncertain(self):
         _before, watcher, after = self.restart_after({"action": "find"}, "find")
         self.assertNotIn("find", watcher.sent)
         self.assertEqual(after.results, [{"action": "a1", "sent": "uncertain", "outcome": "inconclusive"}])
 
-    @unittest.expectedFailure
     def test_send_home_interrupted_after_its_claim_is_reported_uncertain(self):
         _before, _watcher, after = self.restart_after({"action": "dock"}, "dock")
         self.assertEqual(after.results, [{"action": "a1", "sent": "uncertain", "outcome": "inconclusive"}])
 
-    @unittest.expectedFailure
     def test_take_a_picture_interrupted_after_its_claim_is_reported_uncertain(self):
         _before, _watcher, after = self.restart_after({"action": "take-picture"}, None)
         self.assertEqual(after.results, [{"action": "a1", "sent": "uncertain", "outcome": "inconclusive"}])
 
     def test_find_send_home_and_a_picture_are_never_sent_again_after_a_restart(self):
-        # What does hold today: the board keeps no copy of the claim, so nothing is repeated.
         for command, crash_on in (({"action": "find"}, "find"), ({"action": "dock"}, "dock"), ({"action": "take-picture"}, None)):
-            _before, watcher, after = self.restart_after(command, crash_on)
+            # The restarted board sends nothing to the Roomba and takes no picture: recover() only reports.
+            with unittest.mock.patch.object(animates_agent, "take_still", side_effect=AssertionError("taken again")):
+                after_watcher = Watcher()
+                after = Runner(after_watcher)
+                self.restart_before(command, crash_on)
+                after.recover()
+            watcher = after_watcher
             self.assertEqual(watcher.sent, [], command)
-            self.assertEqual(after.results, [], command)
+            self.assertEqual([r["sent"] for r in after.results], ["uncertain"], command)
+            self.assertFalse(os.path.exists(animates_agent.ACTION_LEDGER), command)
+
+    def test_send_home_at_the_end_of_a_run_keeps_the_runs_own_entry(self):
+        runner = Runner(Watcher(phase="run"))
+        run = {"claimed": claimed({"action": "bounded-run", "seconds": 30}), "startedAt": "t"}
+        runner.write_ledger(run)
+        runner.send_home({"actionId": "a2", "claimId": "c2", "command": {"action": "dock"}}, keep_ledger=True)
+        self.assertEqual(runner.read_ledger(), run)
+
+    def test_a_finished_find_leaves_no_entry(self):
+        runner = Runner(Watcher(phase="run"))
+        runner.run(claimed({"action": "find"}))
+        self.assertEqual(runner.results, [{"action": "a1", "sent": "sent", "outcome": "inconclusive"}])
+        self.assertFalse(os.path.exists(animates_agent.ACTION_LEDGER))
 
 
 if __name__ == "__main__":
