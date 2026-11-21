@@ -1,4 +1,4 @@
-import { isOlderVersion, servedGatewayVersion } from "./gateway-version.js";
+import { isOlderVersion, PAN_TILT_GATEWAY_VERSION, servedGatewayVersion } from "./gateway-version.js";
 import type {
   ConnectionProtocolRecord,
   DeviceActionSummary,
@@ -104,6 +104,8 @@ export type WorldView = Readonly<{
       gateway?: GatewayLink | null;
       /** The latest physical action on it (Try it, or a Mate's); members only. */
       lastAction?: DeviceActionView | null;
+      /** Steer gateway cameras: where a device that turns may look; null for any other device. */
+      steering?: SteeringView | null;
     }>[];
     timeline: readonly TimelineEntry[];
     /** The World's Channel, oldest first. */
@@ -152,7 +154,75 @@ export type GatewayLink = Readonly<{
   version: string | null;
   /** Animates offers a newer program than the one the Gateway last reported. */
   updateAvailable: boolean;
+  /** Steer gateway cameras: the device turns, and the Gateway's reported program is older than the first that turns one. */
+  turnsNeedUpdate?: boolean;
 }>;
+
+/** Steer gateway cameras: a device that turns to saved views or a free position, as its card and page show it. */
+export type SteeringView = Readonly<{
+  /** The device's Saved_Views. */
+  views: readonly Readonly<{
+    id: string; name: string; pan: number; tilt: number;
+    /** Saved from a still, or read from one of the camera's own presets (named `presetName` there). */
+    source: "still" | "camera_preset"; presetName: string | null;
+    /** The still it was saved from, when there is one. */
+    stillUrl: string | null;
+  }>[];
+  /** The range the owner allows for each ownerRange setting. */
+  ranges: readonly Readonly<{ capability: string; setting: string; smallest: number; largest: number }>[];
+  /** Where it last read it points, from its position reading; null before the first. */
+  position: Readonly<{ pan: number; tilt: number }> | null;
+  /** When it was last read to have moved on its own, or null. */
+  lastOwnMoveAt: string | null;
+  /** It moved on its own in the last 24 hours (its maker's patrol or tracking), so a view a Mate asks for will not last. */
+  movesOnItsOwn: boolean;
+  /** Its latest stills that say where it pointed, newest first: each can be saved as a view. */
+  recentStills: readonly Readonly<{ observationId: string; at: string; pan: number; tilt: number; url: string }>[];
+}>;
+
+/** A device turns when one of its actions takes a view or a setting limited by the owner (Steer gateway cameras). */
+export function steersByView(definitions: readonly unknown[]): boolean {
+  return definitions.some((definition) => Object.values(actionEntryOf(definition)?.settings ?? {})
+    .some((setting) => setting.type === "view" || (setting.type === "number" && setting.ownerRange === true)));
+}
+
+const OWN_MOVE_MS = 24 * 3_600_000;
+
+function steeringView(
+  steering: NonNullable<WorkspaceSnapshot["devices"][number]["steering"]> | undefined,
+  definitions: readonly Readonly<{ name: string; kind?: string; action?: unknown }>[],
+  latest: (capability: string) => string | null,
+  stillPath: (mediaId: string) => string,
+  now: Date,
+): SteeringView | null {
+  if (!steersByView(definitions)) return null;
+  // The reading every turning action expects is where the device points.
+  const reading = definitions.map((definition) => actionEntryOf(definition)?.expect?.reading).find((name) => name !== undefined);
+  let position: SteeringView["position"] = null;
+  try {
+    const value: unknown = reading === undefined ? null : JSON.parse(latest(reading) ?? "null");
+    if (typeof value === "object" && value !== null && typeof (value as { pan?: unknown }).pan === "number"
+      && typeof (value as { tilt?: unknown }).tilt === "number") {
+      position = { pan: (value as { pan: number }).pan, tilt: (value as { tilt: number }).tilt };
+    }
+  } catch {
+    position = null;
+  }
+  const lastOwnMoveAt = steering?.lastOwnMoveAt ?? null;
+  return {
+    views: (steering?.views ?? []).map((view) => ({
+      id: view.id, name: view.name, pan: view.pan, tilt: view.tilt, source: view.source, presetName: view.presetName,
+      stillUrl: view.stillMediaId === null ? null : stillPath(view.stillMediaId),
+    })),
+    ranges: steering?.ranges ?? [],
+    position,
+    lastOwnMoveAt,
+    movesOnItsOwn: lastOwnMoveAt !== null && now.getTime() - Date.parse(lastOwnMoveAt) < OWN_MOVE_MS,
+    recentStills: (steering?.recentStills ?? []).map((still) => ({
+      observationId: still.observationId, at: still.at, pan: still.pan, tilt: still.tilt, url: stillPath(still.mediaId),
+    })),
+  };
+}
 
 type ModelLabel = Readonly<{ id: string; manufacturer: string; model: string }>;
 
@@ -255,7 +325,16 @@ export type ProposalView = Readonly<{
   pictureUrl: string | null;
   /** What the settled outcome rests on; null until it is settled. */
   evidence: OutcomeEvidenceView | null;
+  /** Steer gateway cameras: for a look at a saved view, the still that view was saved from, so the approver sees where. */
+  viewPictureUrl?: string | null;
 }>;
+
+/** The still of the saved view a look asks for, from the device's own views; null when there is none. */
+export function viewPicture(action: Pick<DeviceActionSummary, "command">, steering: SteeringView | null | undefined): string | null {
+  const name = typeof action.command?.view === "string" ? action.command.view.toLowerCase() : null;
+  if (name === null || steering == null) return null;
+  return steering.views.find((view) => view.name.toLowerCase() === name)?.stillUrl ?? null;
+}
 
 export function proposalView(action: DeviceActionSummary, stillPath: (mediaId: string) => string = publicStillPath): ProposalView {
   const what = action.label;
@@ -357,6 +436,8 @@ export class PgWorldService implements WorldService {
           // The name of a computer in someone's home is for the owner's setup screen too.
           gateway: null,
           board: device.board === null ? null : { ...device.board, reach: null, held: null },
+          // Where a camera in someone's home may look is for its members.
+          steering: null,
         })),
         episodes: episodes.flatMap((episode) => (episode.dayNumber === null || episode.title === null ? [] : [{
           id: episode.id,
@@ -508,7 +589,11 @@ export function projectWorld(
         lastSeenAt: device.gateway.lastSeenAt,
         needsUpdate: gatewayNeedsUpdate(device.gateway, model, snapshot.protocols ?? []),
         ...gatewayVersion(device.found),
+        ...(steersByView(defined) ? { turnsNeedUpdate: turnsNeedUpdate(device.found) } : {}),
       },
+      steering: steeringView(device.steering, defined, (capability) =>
+        snapshot.capabilities.find((item) => item.providerId === device.providerId && item.name === capability)?.latestValue ?? null,
+      stillPath, now),
     };
   });
 
@@ -603,6 +688,12 @@ function gatewayVersion(found: WorkspaceSnapshot["devices"][number]["found"]): {
   const version = typeof reported === "string" && reported.length > 0 ? reported : null;
   const current = servedGatewayVersion();
   return { version, updateAvailable: version !== null && current !== null && isOlderVersion(version, current) };
+}
+
+/** The Gateway last reported a program older than the first that turns a camera; one that reported none is not asked. */
+function turnsNeedUpdate(found: WorkspaceSnapshot["devices"][number]["found"]): boolean {
+  const { version } = gatewayVersion(found);
+  return version !== null && isOlderVersion(version, PAN_TILT_GATEWAY_VERSION);
 }
 
 function gatewayNeedsUpdate(

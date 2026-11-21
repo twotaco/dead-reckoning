@@ -121,13 +121,14 @@ describe("what a Gateway reports for a device", () => {
     expect(inventory.parts[0]?.checks).toEqual([{ capability: "rtsp.frame-observation", ok: true, result: "A 40 KB still." }]);
   });
 
-  it("refuses a check for a capability that moves the camera, or one its model does not map", async () => {
+  // Steer gateway cameras: the camera's pan and tilt now has code behind it, so its check is taken like any control's.
+  it("refuses a check for a capability its model does not map, and takes one of the camera's pan and tilt", async () => {
     const { gateways, controllers } = harness();
-    for (const capability of ["onvif.ptz-control", "made.up-capability"]) {
-      await expect(gateways.checks(TOKEN, DEVICE, { checks: [{ capability, ok: true, result: "x" }] }))
-        .rejects.toBeInstanceOf(ControllerError);
-    }
+    await expect(gateways.checks(TOKEN, DEVICE, { checks: [{ capability: "made.up-capability", ok: true, result: "x" }] }))
+      .rejects.toBeInstanceOf(ControllerError);
     expect(controllers.reportFor).not.toHaveBeenCalled();
+    await gateways.checks(TOKEN, DEVICE, { checks: [{ capability: "onvif.ptz-control", ok: true, result: "x" }] });
+    expect(controllers.reportFor).toHaveBeenCalledTimes(1);
   });
 
   it("sends an Observation only of a capability its model maps to a reading or an event", async () => {

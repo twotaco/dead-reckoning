@@ -101,7 +101,7 @@ describe("a board's result (Classify outcomes from post-action evidence)", () =>
   });
 
   it("drops a malformed evidence object and still accepts the result", async () => {
-    for (const bad of ["yes", { capability: "x.y", value: { nested: 1 }, at: "2026-11-21T10:00:00Z" }, { ...evidence, at: "soon" }, { ...evidence, extra: 1 }]) {
+    for (const bad of ["yes", { capability: "x.y", value: { nested: { deeper: 1 } }, at: "2026-11-21T10:00:00Z" }, { ...evidence, at: "soon" }, { ...evidence, extra: 1 }]) {
       const finished: unknown[] = [];
       await service(finished).finishActionFor(scope, ACTION, { claimId: CLAIM, sent: "sent", outcome: "successful", response: { summary: "Muted.", evidence: bad } });
       expect(finished, JSON.stringify(bad)).toEqual([[ACTION, CLAIM, { sent: "sent", outcome: "successful", response: { summary: "Muted." } }]]);

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  ALREADY_THERE_REASON,
   citedObservationIds,
   classifyOutcome,
   deviceReportOf,
@@ -297,7 +298,7 @@ describe("the device's own evidence", () => {
 
   it("is dropped when malformed", () => {
     for (const evidence of [
-      "yes", [], { capability: "x.y", value: true }, { capability: "x.y", value: { a: 1 }, at: NOW }, { capability: "X Y", value: 1, at: NOW },
+      "yes", [], { capability: "x.y", value: true }, { capability: "x.y", value: { a: { b: 1 } }, at: NOW }, { capability: "X Y", value: 1, at: NOW },
       { capability: "x.y", value: 1, at: "not a time" }, { capability: "x.y", value: 1, before: [1], at: NOW },
       { capability: "x.y", value: 1, at: NOW, extra: true },
     ]) {
@@ -315,5 +316,79 @@ describe("splitReason", () => {
     expect(splitReason("Its picture came back after the command.")).toEqual({ reason: "Its picture came back after the command.", missing: null });
     // Only an inconclusive reason has a missing part, whatever words a reading put in another one.
     expect(splitReason("A reading showed x as a Missing: b.", "successful")).toEqual({ reason: "A reading showed x as a Missing: b.", missing: null });
+  });
+});
+
+// Steer gateway cameras, Requirement 8: a look is judged by where the camera reads it points after the move.
+describe("a camera look, judged by the position read back", () => {
+  const AIM = { reading: "cam.reading.position", matches: { pan: "{pan}", tilt: "{tilt}" }, tolerance: 0.03 } as const;
+  const LOOK = { action: "camera-look", view: "the gate", seconds: 30, pan: 0.5, tilt: -0.2 };
+  const look = (evidence: readonly EvidenceItem[], extra: Partial<ClassifyInput> = {}) =>
+    classifyOutcome(input({ expect: AIM, within: 40, returns: "picture", settings: LOOK, evidence, ...extra }));
+  const moved = (pan: number, tilt: number, seconds = 8, before = { pan: 0, tilt: 0 }) =>
+    report(AIM.reading, before, { pan, tilt }, seconds, { pan: 0.5, tilt: -0.2 });
+
+  it("is successful when the position read after the move matches within the tolerance (8.4)", () => {
+    const after = moved(0.51, -0.19);
+    expect(look([after])).toMatchObject({ outcome: "successful", cited: [after],
+      reason: "A reading after the command showed cam.reading.position as pan 0.5, tilt -0.2." });
+  });
+
+  it("cites the still that answers the look beside the reading that decided it (8.2 b, 8.4)", () => {
+    const after = moved(0.5, -0.2);
+    const still = reading("s1", "cam.reading.still", null, 9, { answersAction: true });
+    const result = look([after, still]);
+    expect(result).toMatchObject({ outcome: "successful", cited: [after, still] });
+    expect(citedObservationIds(result)).toEqual(["s1"]);
+    // An entry that returns nothing cites only the reading.
+    expect(look([after, still], { returns: "nothing" }).cited).toEqual([after]);
+  });
+
+  it("is not successful from a still alone, or from the camera taking the move (8.7)", () => {
+    const still = reading("s1", "cam.reading.still", null, 9, { answersAction: true });
+    expect(look([still], { now: at(20) }).outcome).toBe("inconclusive");
+    expect(look([], { deviceSaid: "successful" })).toMatchObject({ outcome: "inconclusive", reason: expect.stringContaining(UNBACKED_SUCCESS_REASON) });
+  });
+
+  it("is failed once its time has passed with the position somewhere else, and not before (8.5)", () => {
+    expect(look([moved(0.3, -0.2, 41)]).outcome).toBe("failed");
+    expect(look([reading("p1", AIM.reading, { pan: 0.3, tilt: -0.2 }, 12)], { now: at(20) }).outcome).toBe("inconclusive");
+  });
+
+  it("is inconclusive when no position was read after the move (8.5)", () => {
+    expect(look([])).toMatchObject({ outcome: "inconclusive", missing: "a reading of cam.reading.position after the command" });
+  });
+
+  it("is inconclusive, saying so, when the camera already pointed there before the move (8.6)", () => {
+    const already = moved(0.5, -0.2, 8, { pan: 0.49, tilt: -0.21 });
+    const observed = reading("p1", AIM.reading, { pan: 0.5, tilt: -0.2 }, 9);
+    expect(look([already, observed])).toEqual({
+      outcome: "inconclusive", reason: `${ALREADY_THERE_REASON} Missing: a change the command made.`, cited: [], missing: "a change the command made",
+    });
+  });
+
+  it("wins with a match even when a later reading shows the patrol moved it away", () => {
+    const after = moved(0.5, -0.2, 8);
+    const patrol = reading("p2", AIM.reading, { pan: -0.7, tilt: -0.2 }, 50);
+    expect(look([after, patrol])).toMatchObject({ outcome: "successful", cited: [after] });
+  });
+
+  it("is inconclusive when the command does not carry the pan and tilt its Expectation names", () => {
+    expect(look([moved(0.5, -0.2)], { settings: { action: "camera-look", view: "the gate" } }))
+      .toMatchObject({ outcome: "inconclusive", missing: "the value the command asked for" });
+  });
+
+  it("reads a device report whose values are named plain fields, and nothing nested", () => {
+    const evidence = { capability: "cam.reading.position", value: { pan: 0.5, tilt: -0.2 }, before: { pan: 0, tilt: 0 }, at: NOW };
+    expect(validDeviceEvidence(evidence)).toEqual(evidence);
+    expect(validDeviceEvidence({ ...evidence, value: { pan: [1] } })).toBeNull();
+    expect(validDeviceEvidence({ ...evidence, value: {} })).toBeNull();
+    expect(validDeviceEvidence({ ...evidence, value: Object.fromEntries(Array.from({ length: 11 }, (_, n) => [`f${n}`, n])) })).toBeNull();
+  });
+
+  it("a changes Expectation compares a field reading field by field", () => {
+    const changes = { reading: AIM.reading, changes: true } as const;
+    expect(classifyOutcome(input({ expect: changes, within: 10, evidence: [report(AIM.reading, { pan: 0, tilt: 0 }, { pan: 0, tilt: 0 }, 12)] })).outcome).toBe("failed");
+    expect(classifyOutcome(input({ expect: changes, within: 10, evidence: [report(AIM.reading, { pan: 0, tilt: 0 }, { pan: 0.1, tilt: 0 }, 3)] })).outcome).toBe("successful");
   });
 });

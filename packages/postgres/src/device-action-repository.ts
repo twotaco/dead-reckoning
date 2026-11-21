@@ -131,6 +131,9 @@ export type MovementLoopSummary = Readonly<{
   lastLook: Readonly<{ summary: string; at: string; mediaId: string | null }> | null;
 }>;
 
+/** One of a camera's own presets, as its Gateway reads it: the camera's token and name, and its position if it has one. */
+export type CameraPreset = Readonly<{ token: string; name: string; pan: number | null; tilt: number | null }>;
+
 export class DeviceActionError extends Error {
   constructor(readonly code: "not_allowed" | "invalid_input" | "busy" | "not_found", message: string) {
     super(message);
@@ -149,6 +152,16 @@ export interface DeviceActionRepository {
   claimNext(): Promise<ClaimedDeviceAction | null>;
   /** The owner turns one physical capability On or Off. Off expires its waiting, unclaimed actions. */
   setSwitch(environmentId: string, providerId: string, capability: string, enabled: boolean): Promise<void>;
+  /** Steer gateway cameras: the owner saves a Saved_View from one of the device's stills that carries a position. */
+  saveView(environmentId: string, providerId: string, name: string, observationId: string): Promise<string>;
+  renameView(environmentId: string, viewId: string, name: string): Promise<void>;
+  /** A view from a camera preset is only hidden in Animates; the preset stays on the camera. */
+  removeView(environmentId: string, viewId: string): Promise<void>;
+  /** The owner sets the range an ownerRange setting accepts on one device, or removes it with two nulls. */
+  setRange(environmentId: string, providerId: string, capability: string, setting: string,
+    smallest: number | null, largest: number | null): Promise<void>;
+  /** The Gateway reports a camera's own presets; returns how many it left out (no position, removed, or full). */
+  recordPresets(providerId: string, presets: readonly CameraPreset[]): Promise<number>;
   /** A Mate proposes one of its own body's actions; it waits for an owner or operator, unless one just asked for it in askedIn. */
   propose(environmentId: string, mateId: string, capability: string, requested: Readonly<Record<string, unknown>>,
     reason: string, channelMessageId: string, askedIn?: string | null): Promise<string>;
@@ -272,6 +285,36 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
   async setSwitch(environmentId: string, providerId: string, capability: string, enabled: boolean): Promise<void> {
     this.#assertScope(environmentId);
     await this.#call("SELECT app.set_capability_switch($1, $2, $3, $4)", [environmentId, providerId, capability, enabled]);
+  }
+
+  async saveView(environmentId: string, providerId: string, name: string, observationId: string): Promise<string> {
+    this.#assertScope(environmentId);
+    const result = await this.#call<{ id: string }>("SELECT app.save_device_view($1, $2, $3, $4) AS id",
+      [environmentId, providerId, name, observationId]);
+    return String(result.rows[0]!.id);
+  }
+
+  async renameView(environmentId: string, viewId: string, name: string): Promise<void> {
+    this.#assertScope(environmentId);
+    await this.#call("SELECT app.rename_device_view($1, $2, $3)", [environmentId, viewId, name]);
+  }
+
+  async removeView(environmentId: string, viewId: string): Promise<void> {
+    this.#assertScope(environmentId);
+    await this.#call("SELECT app.remove_device_view($1, $2)", [environmentId, viewId]);
+  }
+
+  async setRange(environmentId: string, providerId: string, capability: string, setting: string,
+    smallest: number | null, largest: number | null): Promise<void> {
+    this.#assertScope(environmentId);
+    await this.#call("SELECT app.set_action_setting_range($1, $2, $3, $4, $5, $6)",
+      [environmentId, providerId, capability, setting, smallest, largest]);
+  }
+
+  async recordPresets(providerId: string, presets: readonly CameraPreset[]): Promise<number> {
+    const result = await this.#call<{ left_out: number }>("SELECT app.record_camera_presets($1, $2::jsonb) AS left_out",
+      [providerId, JSON.stringify(presets)]);
+    return Number(result.rows[0]?.left_out ?? 0);
   }
 
   async claimNext(): Promise<ClaimedDeviceAction | null> {

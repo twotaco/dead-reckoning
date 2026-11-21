@@ -99,6 +99,11 @@ export const UNBACKED_SUCCESS_REASON = "The device said it worked, but nothing s
 export const NOT_SENT_REASON = "Nothing was sent.";
 export const NOTHING_SENSES_REASON = "Nothing the device can sense shows this.";
 export const UNCERTAIN_REASON = "The connection was lost after the command was sent, and nothing showed whether it happened.";
+/**
+ * The reason when the device's own report shows the expected reading was already there before the command (Steer
+ * gateway cameras, Requirement 8.6): a reading after it that matches shows nothing the command did.
+ */
+export const ALREADY_THERE_REASON = "It already showed that before the command.";
 /** How far before the claim a reading the device dated may be and still count, when it arrived after the claim. */
 export const CLOCK_GRACE_SECONDS = 5;
 /** The longest reason stored (`app.action_record.outcome_reason`). */
@@ -122,6 +127,11 @@ function time(iso: string | null | undefined): number {
  */
 export function sameReading(a: unknown, b: unknown): boolean {
   if (a === b) return true;
+  // A reading made of named fields (such as a pan and a tilt) is the same when every field is.
+  if (isRecord(a) && isRecord(b)) {
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every((key) => key in b && sameReading(a[key], b[key]));
+  }
   const primitive = (value: unknown) => typeof value === "string" || typeof value === "number" || typeof value === "boolean";
   if (!primitive(a) || !primitive(b) || typeof a === typeof b) return false;
   const switchWord = (value: unknown) => typeof value === "string" && /^(on|off)$/iu.test(value) ? value.toLowerCase() === "on" : value;
@@ -198,7 +208,15 @@ function wantedOf(expect: Expectation, settings: Readonly<Record<string, unknown
   return null;
 }
 
-const REPORT_VALUE = (value: unknown) => value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean";
+const PLAIN = (value: unknown) => value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean";
+const FIELD = /^[A-Za-z][A-Za-z0-9_]{0,39}$/u;
+/**
+ * A value a device may report: a plain one, or a reading made of 1 to 10 named plain fields, such as a camera's
+ * `{pan, tilt}` (added by Steer gateway cameras, for the `matches` form). Nothing nested.
+ */
+const REPORT_VALUE = (value: unknown) => PLAIN(value) || (isRecord(value) && Object.keys(value).length >= 1
+  && Object.keys(value).length <= 10 && Object.entries(value).every(([field, item]) => FIELD.test(field) && PLAIN(item)
+    && !(typeof item === "string" && item.length > 200)));
 
 /**
  * The device's own before-and-after check, from a Device_Answer's `evidence` object
@@ -217,7 +235,8 @@ export function deviceReportOf(response: unknown, receivedAt: string): EvidenceI
   };
 }
 
-type ReportValue = string | number | boolean | null;
+type PlainValue = string | number | boolean | null;
+type ReportValue = PlainValue | Readonly<Record<string, PlainValue>>;
 export type DeviceEvidence = Readonly<{ capability: string; value: ReportValue; before?: ReportValue; wanted?: ReportValue; at: string }>;
 
 /** A Device_Answer's `evidence` object when its shape is right, else null (it is then dropped, never trusted). */
@@ -281,9 +300,15 @@ function judgeEvidence(input: ClassifyInput): Classification {
   const latest = (items: readonly EvidenceItem[]) => [...items].sort((a, b) => time(a.at) - time(b.at)).at(-1);
 
   // Rule 3: only what was taken in the action's window, and never a device report that already showed the expected value.
-  const fresh = Number.isNaN(claimed) ? [] : input.evidence.filter((item) => isFresh(item, claimed, windowEnds) && !(
-    item.source === "device_report" && wanted !== null && expect !== undefined && item.capability === expect.reading
-    && "before" in item && wanted.shows(item.before)));
+  const alreadyThere = (item: EvidenceItem) => item.source === "device_report" && wanted !== null && expect !== undefined
+    && item.capability === expect.reading && "before" in item && wanted.shows(item.before);
+  const taken = Number.isNaN(claimed) ? [] : input.evidence.filter((item) => isFresh(item, claimed, windowEnds));
+  const fresh = taken.filter((item) => !alreadyThere(item));
+  // The device's own report says the reading already showed the expected value before the command: no reading after
+  // it can show that the command did anything (Steer gateway cameras, Requirement 8.6).
+  if (expect !== undefined && taken.some(alreadyThere)) {
+    return { outcome: "inconclusive", reason: ALREADY_THERE_REASON, cited: [], missing: "a change the command made" };
+  }
 
   // Rule 4: an Expectation names the reading and what it must show.
   if (expect !== undefined) {
@@ -306,7 +331,11 @@ function judgeEvidence(input: ClassifyInput): Classification {
       // A matching reading wins over one that does not match.
       const met = readings.filter((item) => wanted.shows(item.value));
       if (met.length > 0) {
-        return { outcome: "successful", reason: `A reading after the command showed ${expect.reading} as ${wanted.said}.`, cited: met, missing: null };
+        // What the action returns (its picture, reading or path), when its own linked answer came, is cited beside
+        // the reading that decided it (Steer gateway cameras, Requirement 8.2 b).
+        const returned = input.returns === "nothing" ? []
+          : fresh.filter((item) => item.source === "observation" && item.answersAction === true && !met.includes(item));
+        return { outcome: "successful", reason: `A reading after the command showed ${expect.reading} as ${wanted.said}.`, cited: [...met, ...returned], missing: null };
       }
       // Once the device has had its time, the latest reading in the window that does not match is a miss.
       const last = timeUp ? latest(readings) : undefined;

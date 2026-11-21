@@ -201,3 +201,11 @@ New tests, by requirement:
 - Registry (the `expect` check): accepts none, refuses each malformed form.
 - Ledger (Requirement 6): the gap tests of task 5.
 - A Mission Control component test of the reason and the cited Observations (7.1, 7.2).
+
+## Changed by Steer gateway cameras
+
+Steer gateway cameras (its Requirement 8.2) judges a camera look with the `matches` form as built here, and adds three things to this classifier, for every device. Requirements 2.5, 5.4 and 5.6 above are edited in place to say so.
+
+- **A device report made of fields.** A Device_Answer's `evidence` `value`, `before` and `wanted` may each be a plain value or an object of 1 to 10 named plain fields, such as `{"pan": 0.5, "tilt": -0.2}`. Nothing nested; a malformed one is dropped as before. `sameReading` compares two such readings field by field.
+- **Already there.** When the device's own fresh report of the expected reading shows its `before` already matched, the outcome is `inconclusive`, "It already showed that before the command.", missing "a change the command made", whatever reading came after it (`ALREADY_THERE_REASON`). Before, the report was dropped and a later Observation that matched could make the outcome successful, though it showed nothing the command did.
+- **Citing what it returns.** When an entry that returns a picture, a reading or a path is successful by its Expectation, the action's own linked Result_Observation, when it came after the claim, is cited after the reading that decided it, so a look's still is shown with its position.

@@ -73,6 +73,39 @@ describe("outcome classifier properties", () => {
     }), { numRuns: 500 });
   });
 
+  // Feature: steer-gateway-cameras, Property 1: a look is successful only when the position read back matches
+  it("Steer gateway cameras Property 1: a look is successful only when a position read after the claim matches and the one before did not (8.4, 8.6, 8.7)", () => {
+    const POSITION = "cam.reading.position";
+    const AXIS = fc.integer({ min: -100, max: 100 }).map((n) => n / 100);
+    const PLACE = fc.record({ pan: AXIS, tilt: AXIS });
+    fc.assert(fc.property(PLACE, PLACE, fc.option(PLACE, { nil: undefined }), fc.constantFrom(0, 0.01, 0.03, 0.1),
+      fc.integer({ min: -30, max: 120 }), fc.boolean(), fc.constantFrom("sent" as const, "uncertain" as const),
+      (asked, after, before, tolerance, seconds, still, commandStatus) => {
+        const close = (a: { pan: number; tilt: number }) => Math.abs(a.pan - asked.pan) <= tolerance && Math.abs(a.tilt - asked.tilt) <= tolerance;
+        const evidence: EvidenceItem[] = [
+          { id: null, capability: POSITION, value: after, at: iso(CLAIMED_MS + seconds * 1_000), source: "device_report",
+            ...(before === undefined ? {} : { before }) },
+          ...(still ? [{ id: "00000000-0000-4000-8000-000000000001", capability: "cam.reading.still", value: null,
+            at: iso(CLAIMED_MS + 5_000), source: "observation" as const, answersAction: true }] : []),
+        ];
+        // The result came 10 seconds after the claim, so the action's window ends 50 seconds after it.
+        const result = classifyOutcome({
+          commandStatus, claimedAt: iso(CLAIMED_MS), finishedAt: iso(CLAIMED_MS + 10_000), now: iso(CLAIMED_MS + 600_000), within: 40, returns: "picture",
+          expect: { reading: POSITION, matches: { pan: "{pan}", tilt: "{tilt}" }, tolerance },
+          settings: { action: "camera-look", seconds: 30, ...asked }, evidence,
+        });
+        const shown = seconds >= 0 && seconds <= 50 && close(after) && !(before !== undefined && close(before));
+        expect(result.outcome === "successful").toBe(shown);
+        if (result.outcome === "successful") expect(result.cited[0]).toBe(evidence[0]);
+        // A still alone never makes it successful.
+        expect(classifyOutcome({
+          commandStatus, claimedAt: iso(CLAIMED_MS), finishedAt: iso(CLAIMED_MS + 10_000), now: iso(CLAIMED_MS + 600_000), within: 40, returns: "picture",
+          expect: { reading: POSITION, matches: { pan: "{pan}", tilt: "{tilt}" }, tolerance },
+          settings: { action: "camera-look", seconds: 30, ...asked }, evidence: evidence.slice(1),
+        }).outcome).not.toBe("successful");
+      }), { numRuns: 500 });
+  });
+
   // Feature: classify-outcomes-from-post-action-evidence, Property 3: an Evidence_Item taken before the claim never changes the Classification
   it("Property 3: Evidence_Items taken before the claim never change the Classification (2.4)", () => {
     fc.assert(fc.property(INPUT, fc.array(item(false), { minLength: 1, maxLength: 4 }), (given, stale) => {

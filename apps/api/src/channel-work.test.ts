@@ -1779,6 +1779,28 @@ describe("how an action went", () => {
     expect(delivered(queued)).toEqual([]);
   });
 
+  // Steer gateway cameras, Requirement 8.8: a look is named by its label, says the classifier's reason, and shows its still.
+  it("posts a camera look's line by its label, with the reason from the position read back and the still of the new view", async () => {
+    const LOOK_ENTRY = { label: "looking at {view} for {seconds} seconds, then back", do: "camera-look", returns: "picture" as const, within: 40,
+      settings: { view: { type: "view" as const, label: "View" }, seconds: { type: "number" as const, min: 5, max: 600, default: 30 } },
+      expect: { reading: "onvif.ptz-position", matches: { pan: "{pan}", tilt: "{tilt}" }, tolerance: 0.03 } };
+    const still = { id: "obs-still", providerId: "p-cam", providerAlias: "Deck cam", observationType: "rtsp.frame-observation",
+      fact: { summary: "Looking at the gate.", position: { pan: 0.5, tilt: -0.2 }, answersAction: "a1" }, at: "2026-11-07T03:09:58.000Z", mediaIds: ["media-gate"] };
+    const command = { action: "camera-look", view: "the gate", seconds: 20, pan: 0.5, tilt: -0.2 };
+    const { run, posted, settled } = world(outcome({ entry: LOOK_ENTRY, resultObservationId: "obs-still", deviceAlias: "Deck cam" },
+      { capability: "onvif.ptz-control", label: "looking at the gate for 20 seconds, then back", command, resultMediaIds: ["media-gate"],
+        response: { summary: "Turned to the gate and took a still.",
+          evidence: { capability: "onvif.ptz-position", value: { pan: 0.51, tilt: -0.2 }, before: { pan: 0, tilt: -1 }, at: FINISHED } } }),
+    { observations: [still] });
+    await run("action_outcome", job);
+    expect(posted).toEqual([expect.objectContaining({
+      body: "Looking at the gate for 20 seconds, then back: A reading after the command showed onvif.ptz-position as pan 0.5, tilt -0.2.",
+      observationIds: ["obs-still"], mediaIds: ["media-gate"],
+    })]);
+    expect(settled).toEqual([expect.objectContaining({ outcome: "successful",
+      cited: [expect.objectContaining({ source: "device_report" }), expect.objectContaining({ id: "obs-still" })] })]);
+  });
+
   it("waits once for a picture that has not come, then says plainly that nothing came, once", async () => {
     const early = world(outcome({ entry: PICTURE_ENTRY }, { capability: "pi.camera.take-picture", label: "taking a picture" }), { now: () => Date.parse(FINISHED) + 5_000 });
     await early.run("action_outcome", job);
