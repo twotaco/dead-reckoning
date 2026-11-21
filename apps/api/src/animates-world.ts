@@ -176,6 +176,8 @@ export type SteeringView = Readonly<{
   lastOwnMoveAt: string | null;
   /** It moved on its own in the last 24 hours (its maker's patrol or tracking), so a view a Mate asks for will not last. */
   movesOnItsOwn: boolean;
+  /** Its latest stills that say where it pointed, newest first: each can be saved as a view. */
+  recentStills: readonly Readonly<{ observationId: string; at: string; pan: number; tilt: number; url: string }>[];
 }>;
 
 /** A device turns when one of its actions takes a view or a setting limited by the owner (Steer gateway cameras). */
@@ -216,6 +218,9 @@ function steeringView(
     position,
     lastOwnMoveAt,
     movesOnItsOwn: lastOwnMoveAt !== null && now.getTime() - Date.parse(lastOwnMoveAt) < OWN_MOVE_MS,
+    recentStills: (steering?.recentStills ?? []).map((still) => ({
+      observationId: still.observationId, at: still.at, pan: still.pan, tilt: still.tilt, url: stillPath(still.mediaId),
+    })),
   };
 }
 
@@ -320,7 +325,16 @@ export type ProposalView = Readonly<{
   pictureUrl: string | null;
   /** What the settled outcome rests on; null until it is settled. */
   evidence: OutcomeEvidenceView | null;
+  /** Steer gateway cameras: for a look at a saved view, the still that view was saved from, so the approver sees where. */
+  viewPictureUrl?: string | null;
 }>;
+
+/** The still of the saved view a look asks for, from the device's own views; null when there is none. */
+export function viewPicture(action: Pick<DeviceActionSummary, "command">, steering: SteeringView | null | undefined): string | null {
+  const name = typeof action.command?.view === "string" ? action.command.view.toLowerCase() : null;
+  if (name === null || steering == null) return null;
+  return steering.views.find((view) => view.name.toLowerCase() === name)?.stillUrl ?? null;
+}
 
 export function proposalView(action: DeviceActionSummary, stillPath: (mediaId: string) => string = publicStillPath): ProposalView {
   const what = action.label;

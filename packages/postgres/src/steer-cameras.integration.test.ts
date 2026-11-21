@@ -424,6 +424,10 @@ describeDatabase("PostgreSQL: Steer gateway cameras (the database)", () => {
       (await repositories.world.loadWorkspace(seed.environment))?.devices.find((device) => device.providerId === ids.camera)?.steering);
     expect(steering?.lastOwnMoveAt).not.toBeNull();
     expect(steering?.ranges).toHaveLength(2);
+    // Its recent stills that carry a position, newest first, at most six: what the owner saves a view from.
+    expect(steering?.recentStills?.length).toBeGreaterThan(0);
+    expect(steering?.recentStills?.length).toBeLessThanOrEqual(6);
+    expect(steering?.recentStills?.[0]).toMatchObject({ pan: expect.any(Number), tilt: expect.any(Number), mediaId: expect.any(String) });
   });
 
   // A throwaway database of its own, so the shared test database is never touched. It is made once and kept

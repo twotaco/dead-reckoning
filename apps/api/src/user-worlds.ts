@@ -17,7 +17,7 @@ import {
 import { draftPost, fitsLimit, PLATFORMS, PLATFORM_NAMES, PostError, type PlatformName } from "@dead-reckoning/episodes";
 import type { PostMode } from "@dead-reckoning/postgres";
 
-import { deviceActionView, GATEWAY_ONLINE_MS, projectWorld, proposalView, type WorldView } from "./animates-world.js";
+import { deviceActionView, GATEWAY_ONLINE_MS, projectWorld, proposalView, viewPicture, type WorldView } from "./animates-world.js";
 import { installCommand, newPairingCode } from "./controllers.js";
 import {
   movementCapabilityView,
@@ -256,7 +256,11 @@ export class UserWorldsService {
       : null;
     const world = projectWorld(snapshot, memberImagePath(environmentId), new Date(), memberStillPath(environmentId));
     const lastActions = new Map(actions.map((action) => [action.providerId, deviceActionView(action)]));
-    const byMessage = new Map(proposals.flatMap((action) => (action.channelMessageId === null ? [] : [[action.channelMessageId, proposalView(action, memberStillPath(environmentId))] as const])));
+    const steeringOf = new Map(world.smallWorld.devices.map((device) => [device.id, device.steering ?? null]));
+    const byMessage = new Map(proposals.flatMap((action) => (action.channelMessageId === null ? [] : [[action.channelMessageId, {
+      ...proposalView(action, memberStillPath(environmentId)),
+      ...(steeringOf.get(action.providerId) ? { viewPictureUrl: viewPicture(action, steeringOf.get(action.providerId)) } : {}),
+    }] as const])));
     return {
       ...world,
       smallWorld: {

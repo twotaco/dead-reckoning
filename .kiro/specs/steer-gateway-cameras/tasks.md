@@ -112,16 +112,16 @@ Rules that hold for every group:
   - [x] 4.7 Run the checks, including `npm run test:gateway`. Name in the report the test classes that prove 4.5 and 4.6.
   - Proved by: the classes added to `packages/gateway/test_animates_gateway.py`.
 
-- [ ] 5. Mission Control
-  - [ ] 5.1 On a Pan_Tilt_Camera's Device_Page (`DevicePage.tsx`): the Views section with each view's name, still, Position and source, Rename and Remove for the owner; "Save as a view" on each still that carries a Position; and "Where it may look" under the free-look row, with the current Position and the plain words for the numbers.
+- [x] 5. Mission Control
+  - [x] 5.1 On a Pan_Tilt_Camera's Device_Page (`DevicePage.tsx`): the Views section with each view's name, still, Position and source, Rename and Remove for the owner; "Save as a view" on each still that carries a Position; and "Where it may look" under the free-look row, with the current Position and the plain words for the numbers.
     - _Requirements: 3.1 to 3.6, 5.4, 5.8_
-  - [ ] 5.2 On the Device_Card (`MakerPages.tsx`): the "moves on its own" line while an Own_Move was read in the last 24 hours, the time of the last on the page, and the "needs updating to turn the camera" note with the update command.
+  - [x] 5.2 On the Device_Card (`MakerPages.tsx`): the "moves on its own" line while an Own_Move was read in the last 24 hours, the time of the last on the page, and the "needs updating to turn the camera" note with the update command.
     - _Requirements: 9.1, 9.2, 10.3_
-  - [ ] 5.3 Try it and the approval card: a choice of the device's views for a `view` setting, number fields bounded by the Owner_Range for an `ownerRange` setting, and the view's name and still, the Hold and "then turns back" on the approval card.
+  - [x] 5.3 Try it and the approval card: a choice of the device's views for a `view` setting, number fields bounded by the Owner_Range for an `ownerRange` setting, and the view's name and still, the Hold and "then turns back" on the approval card.
     - _Requirements: 4.6, 5.4_
-  - [ ] 5.4 Write the tests in new files (`apps/mission-control/src/steer-cameras.test.tsx`): the Views section and its owner-only controls; Save as a view only on a still with a Position; the range fields; each card note shown only when it should be; Try it for both actions; the approval card.
+  - [x] 5.4 Write the tests in new files (`apps/mission-control/src/steer-cameras.test.tsx`): the Views section and its owner-only controls; Save as a view only on a still with a Position; the range fields; each card note shown only when it should be; Try it for both actions; the approval card.
     - _Requirements: 3.1, 3.4, 3.6, 4.6, 5.4, 9.1, 9.2, 10.3_
-  - [ ] 5.5 Run the checks. Name in the report the test files that prove 5.4.
+  - [x] 5.5 Run the checks. Name in the report the test files that prove 5.4.
   - Proved by: `apps/mission-control/src/steer-cameras.test.tsx`.
 
 - [ ] 6. Needs the owner: the live check on the owner's own camera

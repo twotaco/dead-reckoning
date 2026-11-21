@@ -201,7 +201,7 @@ describe("a camera that turns, on its card", () => {
       views: [{ id: "v1", name: "The gate", pan: 0.25, tilt: -0.5, source: "still", presetName: null, stillUrl: "/stills/m1" },
         { id: "v2", name: "Drive", pan: -0.5, tilt: 0, source: "camera_preset", presetName: "Drive", stillUrl: null }],
       ranges: [{ capability: FREE, setting: "pan", smallest: -0.5, largest: 0.5 }],
-      position: { pan: 0.25, tilt: -0.5 }, lastOwnMoveAt: null, movesOnItsOwn: false,
+      position: { pan: 0.25, tilt: -0.5 }, lastOwnMoveAt: null, movesOnItsOwn: false, recentStills: [],
     });
   });
 

@@ -69,6 +69,8 @@ export type DeviceSteering = Readonly<{
   ranges: readonly SettingRangeRecord[];
   /** When the camera was last read to have moved on its own (its maker's patrol, say). */
   lastOwnMoveAt: string | null;
+  /** Its latest stills that carry the position they were taken at, newest first: what the owner saves a view from. */
+  recentStills?: readonly Readonly<{ observationId: string; at: string; pan: number; tilt: number; mediaId: string }>[];
 }>;
 
 function steeringOf(row: Record<string, unknown>): DeviceSteering {
@@ -86,6 +88,12 @@ function steeringOf(row: Record<string, unknown>): DeviceSteering {
     })),
     lastOwnMoveAt: row.last_own_move_at === null || row.last_own_move_at === undefined
       ? null : new Date(row.last_own_move_at as string).toISOString(),
+    recentStills: list(row.recent_stills).flatMap((still) => {
+      const position = typeof still.position === "object" && still.position !== null ? still.position as Record<string, unknown> : {};
+      return typeof position.pan === "number" && typeof position.tilt === "number" && typeof still.mediaId === "string"
+        ? [{ observationId: String(still.id), at: new Date(still.at as string).toISOString(), pan: position.pan, tilt: position.tilt, mediaId: still.mediaId }]
+        : [];
+    }),
   };
 }
 
@@ -252,7 +260,13 @@ export class PgWorldRepository implements WorldRepository {
                 FROM app.action_setting_range AS r WHERE r.provider_id = p.id) AS ranges,
                (SELECT max(o.received_at) FROM app.observation AS o
                 WHERE o.organization_id = p.organization_id AND o.environment_id = p.environment_id AND o.provider_id = p.id
-                  AND o.fact->>'movedBy' = 'itself') AS last_own_move_at
+                  AND o.fact->>'movedBy' = 'itself') AS last_own_move_at,
+               (SELECT jsonb_agg(jsonb_build_object('id', s.id, 'at', s.received_at, 'position', s.fact->'position', 'mediaId', s.media_ids->>0)
+                                 ORDER BY s.received_at DESC)
+                FROM (SELECT o.id, o.received_at, o.fact, o.media_ids FROM app.observation AS o
+                      WHERE o.organization_id = p.organization_id AND o.environment_id = p.environment_id AND o.provider_id = p.id
+                        AND jsonb_typeof(o.fact->'position') = 'object' AND jsonb_typeof(o.media_ids->0) = 'string'
+                      ORDER BY o.received_at DESC LIMIT 6) AS s) AS recent_stills
         FROM app.provider AS p
         JOIN app.installed_device AS d
           ON d.provider_id = p.id AND d.organization_id = p.organization_id AND d.environment_id = p.environment_id

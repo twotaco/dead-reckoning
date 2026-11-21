@@ -141,8 +141,9 @@ export type WorldView = Readonly<{
           does?: string;
           do: string;
           settings?: Readonly<Record<string,
-            | Readonly<{ type: "number"; label?: string; unit?: string; min: number; max: number; step?: number; default: number }>
-            | Readonly<{ type: "choice"; label?: string; choices: readonly string[]; default: string }>>>;
+            | Readonly<{ type: "number"; label?: string; unit?: string; min: number; max: number; step?: number; default: number; ownerRange?: boolean }>
+            | Readonly<{ type: "choice"; label?: string; choices: readonly string[]; default: string }>
+            | Readonly<{ type: "view"; label?: string }>>>;
           returns: "picture" | "reading" | "path" | "nothing";
           within?: number;
         }>;
@@ -182,9 +183,13 @@ export type WorldView = Readonly<{
         needsUpdate: boolean;
         version: string | null;
         updateAvailable: boolean;
+        /** The device turns, and the Gateway's program is older than the first that turns a camera. */
+        turnsNeedUpdate?: boolean;
       }> | null;
       /** The latest physical action on it (Try it, or a Mate's); members only. */
       lastAction?: DeviceActionView | null;
+      /** Where a camera that turns may look; null or absent for any other device, and for the public. */
+      steering?: SteeringView | null;
     }>[];
     /** The World's Channel, oldest first. */
     channel: readonly ChannelEntry[];
@@ -490,7 +495,21 @@ export type ChannelEntry = Readonly<{
     pictureUrl?: string | null;
     /** What the settled outcome rests on; null or absent until it is settled. */
     evidence?: OutcomeEvidenceView | null;
+    /** For a look at a saved view: the still that view was saved from. */
+    viewPictureUrl?: string | null;
   }> | null;
+}>;
+
+/** Steer gateway cameras: a camera's saved views, the owner's ranges, where it points and whether it moves on its own. */
+export type SteeringView = Readonly<{
+  views: readonly Readonly<{
+    id: string; name: string; pan: number; tilt: number; source: "still" | "camera_preset"; presetName: string | null; stillUrl: string | null;
+  }>[];
+  ranges: readonly Readonly<{ capability: string; setting: string; smallest: number; largest: number }>[];
+  position: Readonly<{ pan: number; tilt: number }> | null;
+  lastOwnMoveAt: string | null;
+  movesOnItsOwn: boolean;
+  recentStills: readonly Readonly<{ observationId: string; at: string; pan: number; tilt: number; url: string }>[];
 }>;
 
 /** The picture a Mate showed: loaded with the member's session where it isn't public. */
@@ -553,7 +572,13 @@ export function ProposalBox({ proposal, speaker, decide }: Readonly<{
         {outcome ? ` (${outcome})` : ""}. <span className="muted">{proposal.evidence ? proposal.evidence.reason : proposal.summary}</span>
       </p>
       {proposal.evidence ? <OutcomeEvidence evidence={proposal.evidence} /> : null}
-      {proposal.pictureUrl ? <ChannelPicture url={proposal.pictureUrl} speaker={speaker} /> : null}
+      {proposal.pictureUrl ? <ChannelPicture url={proposal.pictureUrl} speaker={speaker} />
+        : proposal.viewPictureUrl && proposal.state === "waiting_for_approval" ? (
+          <>
+            <p className="muted">The view it asks to turn to, as it was saved. It turns back afterwards.</p>
+            <ChannelPicture url={proposal.viewPictureUrl} speaker={speaker} />
+          </>
+        ) : null}
       {proposal.state === "waiting_for_approval" && decide && (
         <div className="found-actions">
           <button type="button" className="small-button" onClick={() => decide(proposal.actionId, true)}>
