@@ -35,7 +35,7 @@ What already exists, and is reused as it is:
 | `catalog.check_action_entries()`, `app.action_command(jsonb, jsonb)` | `…059`, `…060`, and the `expect` check of `…071_classify_outcomes.sql` | Gain the `view` setting type and the `ownerRange` flag. |
 | Device actions: `app.try_device_action`, `app.propose_device_action`, `app.bounded_command`, `app.claim_device_action`, `app.finish_device_action`, `app.record_action_result` | migrations 019 to 071 | Not changed. A trigger on `app.action_record` resolves views and checks the range wherever an action is stored. |
 | The Control_Switch and `sensitive` | `…057` | `onvif.ptz-free` is `sensitive`, so it starts Off. |
-| `classifyOutcome`, `expect`, `response.evidence`, `app.settle_action_outcome`, the `action_outcome` job | Classify outcomes from post-action evidence (`packages/domain/src/outcome-classifier.ts`, `…071`, `apps/api/src/channel-work.ts`) | Extended with the `matches` form, the cited result, and the already-there reason. Every device gets them. |
+| `classifyOutcome`, `expect`, `response.evidence`, `app.settle_action_outcome`, the `action_outcome` job | Classify outcomes from post-action evidence (`packages/domain/src/outcome-classifier.ts`, `…071`, `apps/api/src/channel-work.ts`) | Its `matches` form, `"{setting}"` placeholders and tolerance are used as built. Extended with field readings in a device report, the cited result, and the already-there rule. Every device gets them. |
 | The Gateway program: `RtspOnvifDriver`, `_soap_post`, `_take_still`, `claim_pass`, `_claim_one`, `make_reporter`, `post_checks`, `wants_action_id`, `background_actions`, `record_event`, `redact` | `packages/gateway/animates_gateway.py` | The camera driver gains PTZ calls, a position loop and `run_action`. |
 | Device list, checks, observations, claim, finish | `GatewayService` in `apps/api/src/gateways.ts`, `app.list_gateway_devices` (latest form read in task 1.2) | The list carries views and ranges; `checks` takes presets; `mergeDevice` treats the two turning features as controls. |
 | Gateway program version and `isOlderVersion` | `apps/api/src/gateway-version.ts`, `packages/gateway/program-version.txt` | The card says which Gateway needs updating to turn a camera. |
@@ -48,7 +48,7 @@ What is new:
 - Two capabilities on the C520WS, `onvif.ptz-free` and `onvif.ptz-position`, and Action_Entries with an `expect` for both turning actions.
 - Two tables, `app.device_view` and `app.action_setting_range`, with row-level security, and the functions that write them.
 - The trigger `app.resolve_device_settings` on `app.action_record`.
-- The `matches` Expectation form in the shared classifier, made in Classify outcomes' own spec and module.
+- In the shared classifier, made in Classify outcomes' own spec and module: field readings in a device report, the cited result, and the already-there rule (the `matches` form itself came with Classify outcomes).
 - PTZ in the camera driver, the Hold and the turn back.
 - `docs/devices/rtsp-onvif-pan-tilt.md`, the live check record.
 
@@ -113,7 +113,7 @@ and the way's features become `{"still": …, "motion": …, "pan-tilt": "onvif.
 
 - **`"type": "view"`**: a setting whose choices are the Saved_Views of the device. It takes only `label`. It has no `default` and no `choices`. An entry may have at most one. A view setting's command fields `pan`, `tilt` and `preset` are filled from the view, so an entry with a view setting may not also have a setting named `pan`, `tilt` or `preset`.
 - **`"ownerRange": true`** on a number setting: on each device the setting accepts only values inside that device's Owner_Range for it.
-- The `matches` Expectation: an object of field names to a `{setting}` placeholder or a fixed string, number or boolean, each placeholder naming a setting of the entry or a field a view setting fills (`pan`, `tilt`); `tolerance` a number from 0 to 1. (This rule belongs with the classifier's form; see "The classifier" below.)
+- An `expect` placeholder may also name a field a view setting fills (`pan`, `tilt`, `preset`) when the entry has a view setting. The rest of the `expect` rules are `…071`'s, unchanged. (Changed when built: the `matches` rule itself is Classify outcomes'.)
 
 `app.action_command(definition, requested)` is replaced as a copy of its latest form (`…059`) with one branch: a `view` setting accepts a string of 1 to 40 characters and stores it, and has no default (a proposal without it is refused "say which view"). It stays IMMUTABLE and knows nothing of the device; the trigger below does.
 
@@ -165,24 +165,15 @@ This is the one place, as V2 Requirement 3.4 asks, and it needs no copy of the t
 
 ### The classifier
 
-This is made in Classify outcomes from post-action evidence's own spec and module, because that story owns the classifier (Requirement 8.2). Its Requirement 2.2 gains the form, its rule 3 and rule 4 gain the tolerance, and Requirement 5.4 gains the cited result:
+This is made in Classify outcomes from post-action evidence's own spec and module (`packages/domain/src/outcome-classifier.ts`), because that story owns the classifier (Requirement 8.2).
 
-```ts
-type Expectation =
-  | Readonly<{ reading: string; becomes: string | number | boolean }>
-  | Readonly<{ reading: string; changes: true }>
-  | Readonly<{ reading: string; matches: Readonly<Record<string, string | number | boolean>>; tolerance: number }>;
+**Changed when built.** Classify outcomes (PR #135) was built after this spec was written and already has what this section first planned to add: the `matches` form (`{"reading", "matches": {field: value}, "tolerance"}`), `"{setting}"` placeholders filled from the stored command (`settings` in the classifier's input, the whole value only, naming one of the entry's settings), `tolerance` for numbers (default 0), a matching reading winning over a miss, and `answeredBy`. Those are used as they are, and nothing is added a second time. A look's Expectation is `{"reading": "<position capability>", "matches": {"pan": "{pan}", "tilt": "{tilt}"}, "tolerance": 0.03}`; the `pan` and `tilt` a view fills are allowed as placeholders by this story's copy of the registry check (below). What this story adds to the classifier, for every device:
 
-type ClassifyInput = Readonly<{ …as it is…; command: Readonly<Record<string, unknown>> }>;
-```
+- **A device report made of fields.** A Device_Answer's `evidence` `value`, `before` and `wanted` may each be a plain value (as before) or an object of 1 to 10 named plain fields, such as `{"pan": 0.5, "tilt": -0.2}`. Nothing nested. Two such readings are the same when every field is.
+- **Already there.** When the device's own fresh report of the expected reading shows its `before` already matched, the outcome is `inconclusive` with "It already showed that before the command.", missing "a change the command made", whatever other reading came after it: a reading that matches after the command cannot show the command did it. (Before this story such a report was dropped and a later Observation that matched could still make it successful.)
+- **Citing what it returns.** When an action whose entry returns a picture, a reading or a path is successful by its Expectation, its own linked Result_Observation (the still), when it came after the claim, is cited after the reading that decided it.
 
-- **Filling.** Each `"{name}"` in `matches` is replaced by `command[name]`. A placeholder the command lacks makes the Expectation unusable, and the outcome is inconclusive with "the action's command does not say what to expect".
-- **Matching.** An Evidence_Item matches when its `value` is an object and, for each field, a number within `tolerance` of the filled number, or equal for anything else.
-- **Rule 3**, for `matches`: a device report whose `before` matches is dropped, and if that leaves nothing for the reading, the reason is "it already showed that before the command".
-- **Rule 4**, for `matches`: a remaining item that matches gives `successful`; one that does not, once past `within`, gives `failed`; otherwise `inconclusive`. A match anywhere wins over a miss, because a camera on patrol may move away after the look.
-- **Citing.** When the entry returns a picture, a reading or a path and the action has a linked Result_Observation, a `successful` outcome cites it after the reading that decided it.
-
-The property tests of that story extend to the new form: never `successful` without a citation, never `failed` from missing evidence, a reading before the claim never changes the result.
+The table and property tests of that story extend to these: never `successful` without a citation, never `failed` from missing evidence, a reading before the claim never changes the result, and a look's Property 1 below.
 
 ### Gateway API
 
@@ -243,7 +234,7 @@ One migration, `1762100000072_steer_gateway_cameras.sql` (071 is Classify outcom
 - Updates the C520WS model's definitions and way, and adds the two new capabilities to installed C520WS devices as unverified, in a `-- backfill` block like `…059`'s.
 - Its Down section drops what it created, restores each replaced function and the protocol row, and removes the two capabilities.
 
-Classify outcomes' own migration (071) and module are where the `matches` form goes (task 1). If that story is merged before this one is built without the form, task 1 adds it in this story's migration as a copy of `catalog.check_action_entries()` and in `outcome-classifier.ts`, and edits that spec's requirements in place in the same pull request.
+Classify outcomes' own migration (071) already checks the `matches` form; this story's copy of `catalog.check_action_entries()` adds only the view and `ownerRange` rules and the view's placeholders. The classifier additions (fields in a device report, already there, the cited result) are in `outcome-classifier.ts` and need no migration.
 
 ## Correctness Properties
 
@@ -310,7 +301,7 @@ The existing redaction test is extended to every PTZ call, Observation, result a
 8. **A restart moves nothing**, even mid-Hold. A camera left at a view stays there until its patrol or the next look moves it.
 9. **Motion is not reported while the Gateway moves the camera, and for `settleSeconds` after**, because the camera's own turn sets off its motion detection. Real motion in those seconds is lost; the event log keeps it.
 10. **A new setting type (`view`) and a new flag (`ownerRange`)**, owned by this story, rather than registry-only work. The Mates and the Channel epic line says Steer gateway cameras adds "only registry entries and protocol code"; views and ranges are per device, so the database needs to know them. V2's Requirements 1 to 3 apply to the new type unchanged, so V2 is not edited.
-11. **The classifier is extended in its own story's spec and module** (Requirement 8.2), not judged in camera code. If Classify outcomes is built without the `matches` form, task 1 adds it there.
+11. **The classifier is extended in its own story's spec and module** (Requirement 8.2), not judged in camera code. Classify outcomes was built with the `matches` form, so this story adds only field readings in a device report, the cited result and the already-there rule (see "The classifier").
 12. **Tilt is unproven on the C520WS.** Its tilt read -1 throughout on 19 November and did not move on 4 November. The entry ships tilt with the generic range and the live check records what is true; if tilt does not move, the entry's tilt setting is fixed at what the camera reports and the Action_Label drops it.
 13. **`rtsp-onvif` stays version 1**, with features added, so an older Gateway keeps its cameras' stills and motion and the card asks for an update to turn them.
 14. **Migration 1762100000072**, after 071 for Classify outcomes, checked again when built.
