@@ -13,6 +13,7 @@
   "rateCode200": { "status": 200, "body": { "error": { "message": "Application request limit reached", "type": "OAuthException", "code": 4 } } },
   "unknownError200": { "status": 200, "body": { "error": { "message": "An unexpected error has occurred.", "type": "OAuthException", "code": 99 } } },
   "notApproved": { "status": 400, "body": { "error": { "message": "(#10) Application does not have permission for this action", "type": "OAuthException", "code": 10 } } },
+  "urlInMessage": { "status": 400, "body": { "error": { "message": "Invalid parameter in https://graph.instagram.com/v27.0/17841400000000001/media?access_token=OTHER-LOGIN-QRSTUV&video_url=https://bucket.example/video.mp4 please retry", "type": "OAuthException", "code": 100 } } },
   "containerCreated": { "status": 200, "body": { "id": "17900000000000001" } },
   "containerInProgress": { "status": 200, "body": { "status_code": "IN_PROGRESS", "id": "17900000000000001" } },
   "containerFinished": { "status": 200, "body": { "status_code": "FINISHED", "id": "17900000000000001" } },

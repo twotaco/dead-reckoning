@@ -40,9 +40,13 @@ const asRecord = (value: unknown): Json | null =>
 const text = (record: Json, key: string): string | null =>
   (typeof record[key] === "string" && record[key] !== "" ? record[key] as string : null);
 
+/** Removes the secrets the call held, any address (a Platform message can repeat the request URL, token and all), and any token query. */
 function scrub(value: string, secrets: readonly string[]): string {
   return secrets.filter((secret) => secret !== "").reduce((out, secret) =>
-    out.split(secret).join(REMOVED).split(encodeURIComponent(secret)).join(REMOVED), value);
+    out.split(secret).join(REMOVED).split(encodeURIComponent(secret)).join(REMOVED), value)
+    .replace(/https?:\/\/\S*/giu, "[link removed]")
+    .replace(/access_token=\S*/giu, REMOVED)
+    .replace(/client_secret=\S*/giu, REMOVED);
 }
 
 export function createInstagramPlatform(config: InstagramConfig): SocialPlatform {

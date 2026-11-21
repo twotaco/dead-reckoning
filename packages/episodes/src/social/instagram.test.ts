@@ -121,6 +121,7 @@ describe("the Instagram adapter: renewing", () => {
     const error = await failure(adapter(fetchFn).refresh(credential({ issuedAt: new Date(NOW.getTime() - 3_600_000).toISOString() })));
     expect(error.kind).toBe("temporary");
     expect(error.reason).toMatch(/24 hours/u);
+    expectClean(error);
     expect(requests).toHaveLength(0);
   });
 
@@ -193,6 +194,17 @@ describe("the Instagram adapter: posting", () => {
     const error = await failure(adapter(fakeFetch(new Error("connect ECONNRESET https://graph.instagram.com/x?access_token=LONG-LOGIN-ABCDEFGHIJ")).fetchFn)
       .start({ credential: credential(), videoUrl, caption: "x" }));
     expect(error.kind).toBe("temporary");
+    expectClean(error);
+  });
+
+  it("strips an address, and the login in its query, from a message that repeats the request", async () => {
+    const error = await failure(adapter(fakeFetch(fixture("urlInMessage")).fetchFn).start({ credential: credential(), videoUrl, caption: "x" }));
+    expect(error.kind).toBe("refused");
+    expect(error.reason).toContain("Invalid parameter in");
+    expect(error.reason).toContain("please retry");
+    expect(error.reason).not.toContain("OTHER-LOGIN-QRSTUV");
+    expect(error.reason).not.toContain("bucket.example");
+    expect(error.reason).not.toContain("graph.instagram.com");
     expectClean(error);
   });
 
