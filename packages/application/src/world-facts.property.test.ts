@@ -17,7 +17,10 @@ const storedFact = fc.record({
   firstAt: time,
   history: fc.array(fc.record({ statement: fc.string({ minLength: 1, maxLength: 40 }), establishedAt: time, retiredAt: time }), { maxLength: FACT_HISTORY_GIVEN }),
 }) satisfies fc.Arbitrary<StoredFact>;
-const manyFacts = fc.uniqueArray(storedFact, { selector: (fact) => fact.id, maxLength: 40 });
+// The tests below find a fact again by its words, because a given fact carries no id. Two held facts with the same
+// words are indistinguishable there, so each fact's words end with its own id and no two can match.
+const manyFacts = fc.uniqueArray(storedFact, { selector: (fact) => fact.id, maxLength: 40 })
+  .map((facts) => facts.map((fact) => ({ ...fact, statement: `${fact.statement} ${fact.id}` })));
 
 describe("the facts a Mate is given", () => {
   it("never gives more than 12, and all of them when there are 12 or fewer", () => {
