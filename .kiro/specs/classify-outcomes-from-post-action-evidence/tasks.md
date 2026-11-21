@@ -8,7 +8,7 @@ Task 7 needs the owner and is the last group. Nothing in tasks 1 to 6 touches pr
 
 Rules that hold for every group:
 
-- Before task 2, confirm the migration number: the next free number on `origin/main` and in every open story branch. It is 1762100000067 at the time of writing. Add one migration. Never edit an existing one. Every migration has a `-- Down Migration` section. Update `packages/postgres/MIGRATIONS.md` in the same commit.
+- Before task 2, confirm the migration number: the next free number on `origin/main` and in every open story branch. It was 1762100000067 when the spec was written; main had taken 067 to 070 by the build, and 072 is reserved for another story, so the build uses 1762100000071. Add one migration. Never edit an existing one. Every migration has a `-- Down Migration` section. Update `packages/postgres/MIGRATIONS.md` in the same commit.
 - Never weaken or replace a row-level security policy. Add no grant on a table. New functions are `REVOKE ... FROM PUBLIC` and `GRANT EXECUTE ... TO dead_reckoning_runtime`.
 - Do not change an existing test unless this story replaces the behaviour it checks (the board's word as the outcome). List each changed test in the pull request with the requirement that replaces it. The tenant-isolation and transaction-runner tests, and the Tuya, Gateway, Safe return home and bounded movement tests, pass unchanged. If any other test fails, stop and ask.
 - Run a migration on a freshly recreated throwaway database as well as on the existing one, and say which was done. Ask the owner to drop a database; never run a drop from a shell.
@@ -16,22 +16,22 @@ Rules that hold for every group:
 
 ## Tasks
 
-- [ ] 1. The classifier, in the domain package
-  - [ ] 1.1 Read `packages/domain/src/action-entry.ts`, `actionEntryOf`, and each action entry in `1762100000059_general_actions.sql` and `1762100000057_tuya_cloud_gateway.sql`. List, for each action, its `returns`, `within` and the read capability that could show it. Write the list in the design's `expect` section, and leave `expect` off any action where no read capability fits.
-  - [ ] 1.2 Add `expect` to the `ActionEntry` type, and add `packages/domain/src/outcome-classifier.ts` with `classifyOutcome` and its types as the design says. Export it from `packages/domain/src/index.ts`. Pure: no clock, database or network. `now` is a parameter.
+- [x] 1. The classifier, in the domain package
+  - [x] 1.1 Read `packages/domain/src/action-entry.ts`, `actionEntryOf`, and each action entry in `1762100000059_general_actions.sql` and `1762100000057_tuya_cloud_gateway.sql`. List, for each action, its `returns`, `within` and the read capability that could show it. Write the list in the design's `expect` section, and leave `expect` off any action where no read capability fits.
+  - [x] 1.2 Add `expect` to the `ActionEntry` type, and add `packages/domain/src/outcome-classifier.ts` with `classifyOutcome` and its types as the design says. Export it from `packages/domain/src/index.ts`. Pure: no clock, database or network. `now` is a parameter.
     - _Requirements: 1.3, 2.1 to 2.5, 3.1 to 3.4, 4.1 to 4.3, 5.1_
-  - [ ]* 1.3 Write the property tests
+  - [x]* 1.3 Write the property tests
     - **Property 1: `successful` always cites at least one Evidence_Item**
     - **Property 2: `failed` never comes from missing evidence; it comes only from `not_sent` or a shown miss**
     - **Property 3: an Evidence_Item taken before the claim never changes the Classification**
     - **Validates: Requirements 1.3, 2.4, 3.4**
-  - [ ] 1.4 Write table tests in `packages/domain/src/outcome-classifier.test.ts`, one for each rule in the design, with a fixed `now`: not sent; uncertain with and without later evidence; `becomes` met, missed before and after `within`; `changes` met and not; a device report whose `before` already equals the value; returns a picture and one arrives; returns nothing; sent and acknowledged with no evidence for every `returns` value (Requirement 1.5).
-  - [ ] 1.5 Run the checks.
+  - [x] 1.4 Write table tests in `packages/domain/src/outcome-classifier.test.ts`, one for each rule in the design, with a fixed `now`: not sent; uncertain with and without later evidence; `becomes` met, missed before and after `within`; `changes` met and not; a device report whose `before` already equals the value; returns a picture and one arrives; returns nothing; sent and acknowledged with no evidence for every `returns` value (Requirement 1.5).
+  - [x] 1.5 Run the checks.
   - Proved by: `packages/domain/src/outcome-classifier.test.ts` and the property tests in `packages/domain/src/outcome-classifier.property.test.ts`.
 
 - [ ] 2. The database: `expect`, the reason, and settling an outcome
   - [ ] 2.1 Read the latest forms of `catalog.check_action_entries` (`...059`), `app.finish_device_action` (`...019`), and `app.record_action_result` (`...059`). List in the migration's header comment which migration each came from.
-  - [ ] 2.2 Add the migration `1762100000067_classify_outcomes.sql`, with a `-- Down Migration` section that removes what it added and restores `catalog.check_action_entries` exactly:
+  - [ ] 2.2 Add the migration `1762100000071_classify_outcomes.sql`, with a `-- Down Migration` section that removes what it added and restores `catalog.check_action_entries` exactly:
     - `app.action_record.outcome_reason text`, with a comment.
     - `catalog.check_action_entries` extended to check `expect`, with a plain message for each rule in the design.
     - `app.settle_action_outcome(target_action_id, given_outcome, given_reason, observation_ids)`: only the character agent (`character_write`), the action's own World, the action finished, not yet settled, an outcome of the three, the cited Observations in the same World and from the action's own device. The first settlement stays.
