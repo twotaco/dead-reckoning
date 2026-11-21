@@ -65,6 +65,7 @@ import { DeviceActionError, MovementCapabilityError, readTalkativeness } from "@
 import { movementPolicyFor } from "./movement-capability.js";
 import { LOOK_AGAIN, askPointer, asksToStop, groundLabels, movementFor } from "./movement-loop-view.js";
 import { citedObservations, deliver, deliverMessage, readingsTheLinesCover, receiversOf, untoldReadings } from "./perceptions.js";
+import { socialWorkHandlers, type SocialWorkDependencies } from "./social-post-work.js";
 import type { WorkHandler } from "./worker.js";
 
 /**
@@ -104,6 +105,8 @@ type Dependencies = Readonly<{
   /** The current time, in milliseconds; the real clock unless a test plays a scene. */
   now?: () => number;
   stills?: StillReader;
+  /** What sending a post to a social account needs; when given, the worker also sends, checks and renews. */
+  social?: Omit<SocialWorkDependencies, "runner" | "log">;
   log?: (message: string) => void;
 }>;
 
@@ -303,6 +306,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
   }
 
   return {
+    ...(dependencies.social === undefined ? {} : socialWorkHandlers({ ...dependencies.social, runner, log })),
     // One Perception: every Mate that receives it thinks, and the one that most wants to speak, if any, does.
     perceive: async (job, as) => {
       const { perception, receiverMateIds, momentId, mateLines, heartbeat } = job.payload as unknown as PerceivePayload;

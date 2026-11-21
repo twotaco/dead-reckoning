@@ -56,6 +56,11 @@ export class S3EpisodeMedia implements EpisodeMedia {
       ...(download ? { ResponseContentDisposition: "attachment; filename=\"episode.mp4\"" } : {}),
     }), { expiresIn: VIDEO_LINK_SECONDS });
   }
+
+  /** A link that stays valid for `seconds`, for a Platform to fetch the video. Signed just before it is handed over, never stored. */
+  async signedLink(videoKey: string, seconds: number): Promise<string> {
+    return getSignedUrl(this.s3, new GetObjectCommand({ Bucket: this.bucket, Key: videoKey }), { expiresIn: seconds });
+  }
 }
 
 export type EcsLauncherConfig = Readonly<{

@@ -85,17 +85,17 @@ Rules that hold for every group:
   - [x] 3.4 Run the checks.
   - Proved by: `packages/episodes/src/social/instagram.test.ts`.
 
-- [ ] 4. The sender
-  - [ ] 4.1 Add `social_post`, `social_post_check` and `social_refresh` to `PendingWorkKind` in `packages/postgres/src/pending-work.ts`.
-  - [ ] 4.2 Add `S3EpisodeMedia.signedLink(key, seconds)` in `apps/api/src/episodes.ts`, beside `videoUrl`, leaving `videoUrl` and `VIDEO_LINK_SECONDS` unchanged. The sender signs a link just before the call that hands it over.
+- [x] 4. The sender
+  - [x] 4.1 Add `social_post`, `social_post_check` and `social_refresh` to `PendingWorkKind` in `packages/postgres/src/pending-work.ts`.
+  - [x] 4.2 Add `S3EpisodeMedia.signedLink(key, seconds)` in `apps/api/src/episodes.ts`, beside `videoUrl`, leaving `videoUrl` and `VIDEO_LINK_SECONDS` unchanged. The sender signs a link just before the call that hands it over.
     - _Requirements: 7.2_
-  - [ ] 4.3 Add `apps/api/src/social-post-work.ts` with the three handlers the design describes, and register them in the handler table in `apps/api/src/channel-work.ts`. Each handler catches every error and returns normally, so the worker's own retry never runs for them. No handler waits or sleeps. Add `social_refresh_due`, `fail_interrupted_posts` and the connect-state clean-up as upkeep steps in the worker's `idleTask` in `apps/api/src/server.ts`, beside the existing ones. Nothing runs at start-up. A Platform with no adapter configured fails its post with "Not available on this server".
+  - [x] 4.3 Add `apps/api/src/social-post-work.ts` with the three handlers the design describes, and register them in the handler table in `apps/api/src/channel-work.ts`. Each handler catches every error and returns normally, so the worker's own retry never runs for them. No handler waits or sleeps. Add `social_refresh_due`, `fail_interrupted_posts` and the connect-state clean-up as upkeep steps in the worker's `idleTask` in `apps/api/src/server.ts`, beside the existing ones. Nothing runs at start-up. A Platform with no adapter configured fails its post with "Not available on this server".
     - _Requirements: 2.4, 2.5, 7.1 to 7.11, 10.1, 10.2_
-  - [ ]* 4.4 Write the property test in `apps/api/src/social-post-work.property.test.ts`
+  - [x]* 4.4 Write the property test in `apps/api/src/social-post-work.property.test.ts`
     - **Property 2: Over any order of repeated claims, crashes and two overlapping workers, a post reaches `posting` once for each time it was `queued`**
     - **Property 6: A post ends `posted` only through an adapter success, and is never failed as interrupted while its job runs under a live claim**
     - **Validates: Requirements 7.1, 7.8, 10.1**
-  - [ ] 4.5 Write tests in `apps/api/src/social-post-work.test.ts` with a fake adapter and the database:
+  - [x] 4.5 Write tests in `apps/api/src/social-post-work.test.ts` with a fake adapter and the database:
     - `queued → posting → posted` with the link;
     - a processing step, then a check that finishes it, then one that passes the deadline;
     - `→ failed` with the reason and the attempt counted;
@@ -107,7 +107,7 @@ Rules that hold for every group:
     - an adapter or database that throws still leaves the job finished, not retried;
     - no error text, log line or stored value holds a token.
     - _Requirements: 2.4, 2.5, 7.1 to 7.11, 10.1_
-  - [ ] 4.6 Run the checks.
+  - [x] 4.6 Run the checks.
   - Proved by: `apps/api/src/social-post-work.property.test.ts`, `apps/api/src/social-post-work.test.ts`.
 
 - [ ] 5. The API
