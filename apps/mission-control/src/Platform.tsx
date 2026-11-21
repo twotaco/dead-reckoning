@@ -2,12 +2,13 @@ import { OLD_READING_MINUTES } from "@dead-reckoning/domain/reading-age";
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 
 import { PublicEpisodes, type PublicEpisode } from "./Episodes.js";
+import { SocialCallback } from "./SocialAccounts.js";
 import { Home } from "./Home.js";
 import { useKiroween } from "./kiroween.js";
 import { Avatar } from "./ui/Avatar.js";
 import { BrandMark } from "./ui/BrandMark.js";
 import { findModels, isFiltered, modelType, modelTypes, modelVerbs, NO_FINDER, toggleVerb, typeLabelOf, verbLabelOf, verbsPresent, type Finder } from "./registry-find.js";
-import { MyWorlds, ProposeModel, SignIn, WorldPage } from "./MakerPages.js";
+import { MyWorlds, SignIn, WorldPage } from "./MakerPages.js";
 import { signOut, useSession, type SessionState } from "./session.js";
 import { skinStyle, useBackdrop, useSkinFonts, useStill, type WorldTheme } from "./skin.js";
 
@@ -45,6 +46,13 @@ export type ConnectionProtocol = Readonly<{
 
 type ModelLabel = Readonly<{ id: string; manufacturer: string; model: string }>;
 
+/** What a settled outcome rests on (Classify outcomes from post-action evidence, Requirement 7). */
+export type OutcomeEvidenceView = Readonly<{
+  reason: string;
+  missing: string | null;
+  cited: readonly Readonly<{ reading: string; at: string; summary: string | null }>[];
+}>;
+
 export type DeviceActionView = Readonly<{
   id: string;
   capability: string;
@@ -53,6 +61,8 @@ export type DeviceActionView = Readonly<{
   outcome: "successful" | "failed" | "inconclusive" | null;
   summary: string;
   at: string;
+  /** What the settled outcome rests on; null or absent until it is settled. */
+  evidence?: OutcomeEvidenceView | null;
 }>;
 
 /** A sense's place on the device card, from its registry entry. */
@@ -140,6 +150,10 @@ export type WorldView = Readonly<{
         card?: CardEntry;
         /** The owner hid this sense: it is listed under Hidden senses and no Mate is given it. */
         hidden?: boolean;
+        /** The owner's one choice for it: In use, Not using, or Not on this device. */
+        use?: "in_use" | "not_using" | "not_on_device";
+        /** What it does, in up to three plain verbs, from its registry entry; none for a battery or status reading. */
+        verbs?: readonly string[];
         /** The value of its latest Observation, for a group row. */
         latestValue?: string | null;
       }>[];
@@ -195,10 +209,14 @@ type WorldState =
   | Readonly<{ kind: "loaded"; world: WorldView }>;
 
 export type Route =
-  | "/" | "/world" | "/registry" | "/sign-in" | "/my-worlds" | `/worlds/${string}`;
+  | "/" | "/world" | "/registry" | "/sign-in" | "/my-worlds" | `/worlds/${string}` | `/social/${string}/callback`;
 const ROUTES: readonly Route[] = ["/", "/world", "/registry", "/sign-in", "/my-worlds"];
 /** A World's page: /worlds/<slug>, or /worlds/<id> from an older link. A slug is 2 to 40 characters. */
 const WORLD_PAGE = /^\/worlds\/([a-z0-9-]{2,40})$/iu;
+/** A device's page: /worlds/<slug>/devices/<device id>. */
+const DEVICE_PAGE = /^\/worlds\/([a-z0-9-]{2,40})\/devices\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/iu;
+/** Where a social Platform sends the owner back after consent: /social/<platform>/callback. */
+const SOCIAL_CALLBACK = /^\/social\/([a-z0-9-]{2,20})\/callback$/iu;
 const LEGACY_OWNED_WORLD = /^\/my-worlds\/([0-9a-f-]{36})$/iu;
 const WORLD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 
@@ -212,13 +230,29 @@ export function worldAddress(route: string): string | null {
   return WORLD_PAGE.exec(route)?.[1] ?? null;
 }
 
+/** The address of one device's page. */
+export function deviceAddress(slug: string, deviceId: string): Route {
+  return `/worlds/${slug}/devices/${deviceId}`;
+}
+
+/** The World and device an address names, when it is a device page. */
+export function deviceOf(route: string): Readonly<{ slug: string; deviceId: string }> | null {
+  const match = DEVICE_PAGE.exec(route);
+  return match === null ? null : { slug: match[1]!, deviceId: match[2]!.toLowerCase() };
+}
+
+/** The Platform a social callback address names. */
+export function socialCallbackOf(route: string): string | null {
+  return SOCIAL_CALLBACK.exec(route)?.[1]?.toLowerCase() ?? null;
+}
+
 export function routeFor(pathname: string): Route {
   const trimmed = pathname.replace(/\/+$/, "") || "/";
   // /dead-reckoning was the cottage's own page; the cottage is now a World like any other.
   if (trimmed === "/dead-reckoning") return "/world";
   const legacy = LEGACY_OWNED_WORLD.exec(trimmed);
   if (legacy?.[1] !== undefined) return `/worlds/${legacy[1].toLowerCase()}`;
-  if (WORLD_PAGE.test(trimmed)) return trimmed.toLowerCase() as Route;
+  if (WORLD_PAGE.test(trimmed) || DEVICE_PAGE.test(trimmed) || SOCIAL_CALLBACK.test(trimmed)) return trimmed.toLowerCase() as Route;
   return (ROUTES as readonly string[]).includes(trimmed) ? (trimmed as Route) : "/";
 }
 
@@ -334,7 +368,7 @@ export function Platform({
     if (route === "/world") {
       const path = state.kind === "loaded" ? canonicalPath(route, [], { id: state.world.worldId, slug: state.world.worldSlug }) : null;
       if (path !== null) replaceAddress(path);
-    } else if (worldAddress(route) !== null && window.location.pathname !== route) {
+    } else if ((worldAddress(route) !== null || deviceOf(route) !== null) && window.location.pathname !== route) {
       replaceAddress(route);
     }
   }, [route, state]);
@@ -348,7 +382,8 @@ export function Platform({
   };
 
   // The Animates bar is on every page. A World's page wears its own skin below it, so the Kiroween switch is for every other page.
-  const onWorldPage = worldAddress(route) !== null;
+  const device = deviceOf(route);
+  const onWorldPage = worldAddress(route) !== null || device !== null;
   const navClass = `platform-nav pl-nav${route === "/" ? " pl-nav-over" : ""}`;
   return (
     <>
@@ -365,12 +400,17 @@ export function Platform({
           {!onWorldPage && <KiroweenSwitch />}
         </div>
       </nav>
-      {worldAddress(route) !== null ? (
-        <WorldPage session={session} navigate={navigate} address={worldAddress(route) ?? ""} initialWorld={initialWorld} />
+      {onWorldPage ? (
+        <WorldPage session={session} navigate={navigate} address={worldAddress(route) ?? device?.slug ?? ""} initialWorld={initialWorld}
+          {...(device === null ? {} : { deviceId: device.deviceId })} />
       ) : !usesPublicWorld(route) ? (
         <PlainPage>
           {route === "/sign-in" && <SignIn session={session} navigate={navigate} />}
           {route === "/my-worlds" && <MyWorlds session={session} navigate={navigate} />}
+          {socialCallbackOf(route) !== null && (
+            <SocialCallback platform={socialCallbackOf(route)!} search={typeof window === "undefined" ? "" : window.location.search}
+              signedIn={session.kind === "signed_in"} signedOut={session.kind === "signed_out"} />
+          )}
         </PlainPage>
       ) : route === "/" ? (
         <Home world={state.kind === "loaded" ? state.world : undefined} session={session} navigate={navigate} />
@@ -379,7 +419,7 @@ export function Platform({
           {(state.kind === "loading" || (state.kind === "loaded" && route === "/world")) && <p className="empty-state">Loading the world…</p>}
           {state.kind === "error" && <p className="empty-state" role="alert">{state.message}</p>}
           {state.kind === "loaded" && route === "/registry" && (
-            <Registry world={state.world} session={session} navigate={navigate} onChanged={() => setState({ kind: "loading" })} />
+            <Registry world={state.world} />
           )}
         </PlainPage>
       )}
@@ -448,6 +488,8 @@ export type ChannelEntry = Readonly<{
     summary: string;
     /** The picture the device sent back for it, once one is linked. */
     pictureUrl?: string | null;
+    /** What the settled outcome rests on; null or absent until it is settled. */
+    evidence?: OutcomeEvidenceView | null;
   }> | null;
 }>;
 
@@ -474,6 +516,27 @@ const PROPOSAL_LABELS: Readonly<Record<NonNullable<ChannelEntry["proposal"]>["st
   lapsed: "Didn't do",
 };
 
+/**
+ * What an outcome rests on: what was missing when nobody can say, and each Observation it cites with its reading and
+ * time, so the owner can check it (Classify outcomes from post-action evidence, Requirement 7).
+ */
+export function OutcomeEvidence({ evidence }: Readonly<{ evidence: OutcomeEvidenceView }>) {
+  return (
+    <div className="outcome-evidence">
+      {evidence.missing === null ? null : <p className="muted">What would settle it: {evidence.missing}.</p>}
+      {evidence.cited.length === 0 ? null : (
+        <ul className="outcome-cited">
+          {evidence.cited.map((cited, index) => (
+            <li key={`${index}-${cited.reading}-${cited.at}`} className="muted">
+              Shown by <code>{cited.reading}</code>, {formatWhen(cited.at)}{cited.summary === null ? "" : `: ${cited.summary}`}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** A Mate's proposed action under its message, with Approve and Decline while it waits. */
 export function ProposalBox({ proposal, speaker, decide }: Readonly<{
   proposal: NonNullable<ChannelEntry["proposal"]>;
@@ -487,8 +550,9 @@ export function ProposalBox({ proposal, speaker, decide }: Readonly<{
     <div className={`proposal proposal-${proposal.state}`}>
       <p>
         <strong>{PROPOSAL_LABELS[proposal.state]}:</strong> {proposal.what}
-        {outcome ? ` (${outcome})` : ""}. <span className="muted">{proposal.summary}</span>
+        {outcome ? ` (${outcome})` : ""}. <span className="muted">{proposal.evidence ? proposal.evidence.reason : proposal.summary}</span>
       </p>
+      {proposal.evidence ? <OutcomeEvidence evidence={proposal.evidence} /> : null}
       {proposal.pictureUrl ? <ChannelPicture url={proposal.pictureUrl} speaker={speaker} /> : null}
       {proposal.state === "waiting_for_approval" && decide && (
         <div className="found-actions">
@@ -730,24 +794,13 @@ export function proofLabel(model: Pick<DeviceModel, "provenCapabilities" | "capa
   return `${model.provenCapabilities} of ${model.capabilities.length} capabilities proven on a real device`;
 }
 
-function Registry({ world, session, navigate, onChanged }: Readonly<{
-  world: WorldView;
-  session: SessionState;
-  navigate: Navigate;
-  onChanged: () => void;
-}>) {
+function Registry({ world }: Readonly<{ world: WorldView }>) {
   const [finder, setFinder] = useState<Finder>(NO_FINDER);
-  const [startName, setStartName] = useState<string>();
   const models = world.registry.filter((model) => model.id !== BUILT_MODEL);
   const found = findModels(models, finder);
   const typed = finder.query.trim();
   const types = modelTypes(models);
   const verbs = verbsPresent(models);
-
-  function addModel() {
-    setStartName(typed);
-    document.getElementById("propose-title")?.scrollIntoView({ block: "start" });
-  }
 
   return (
     <>
@@ -757,6 +810,7 @@ function Registry({ world, session, navigate, onChanged }: Readonly<{
           Shared knowledge of what a kind of device can do and how it connects. Your own devices, addresses, and
           credentials stay in your own Worlds and never appear here.
         </p>
+        <p className="lede-small">{ADDED_AT_SETUP}</p>
       </header>
       {models.length > 0 && (
         <section className="pp-find" aria-label="Find a device model">
@@ -799,24 +853,26 @@ function Registry({ world, session, navigate, onChanged }: Readonly<{
         </section>
       )}
       {models.length > 0 && found.length === 0 && (
-        <NoModelsFound typed={typed} onAdd={addModel} />
+        <NoModelsFound typed={typed} />
       )}
       {found.length > 0 && (
         <div className="pp-model-grid">
           {found.map((model) => <ModelCard key={model.id} model={model} />)}
         </div>
       )}
-      <ProposeModel session={session} navigate={navigate} onProposed={onChanged} protocols={world.protocols ?? []} startName={startName} />
     </>
   );
 }
 
-/** What the registry says when the search and filters match nothing, with the way to add the device. */
-export function NoModelsFound({ typed, onAdd }: Readonly<{ typed: string; onAdd: () => void }>) {
+/** How a model gets into the registry: from a device set up in a World, never typed in here. */
+export const ADDED_AT_SETUP = "New devices are added to a World during its setup, and their models then show up in this list.";
+
+/** What the registry says when the search and filters match nothing. */
+export function NoModelsFound({ typed }: Readonly<{ typed: string }>) {
   return (
     <div className="surface pp-empty">
       <p>{typed === "" ? "No device models match these filters." : `No device models match “${typed}”.`}</p>
-      <button type="button" onClick={onAdd}>Add a device model</button>
+      <p className="muted">{ADDED_AT_SETUP}</p>
     </div>
   );
 }

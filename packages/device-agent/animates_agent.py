@@ -54,6 +54,7 @@ except ImportError:
 
 VERSION = "0.4.0"
 SUPERVISE_SECONDS = 1  # well inside Safe Return Home's 5-second detection and start delays
+REST_CHECK_SECONDS = 5  # how often the board lets a Body at home go back to charging
 RETURN_SYNC_SECONDS = 60  # how often the board fetches the owner's return settings and reports status
 MOVEMENT_SYNC_SECONDS = 60  # how often the board fetches the owner's movement settings and reports status
 # The hard limit on one bounded movement action, the same cap a run has. A sequence's
@@ -571,6 +572,15 @@ PHASES = {
 }
 
 
+def describe_cleaning(running_seconds: int, error) -> str:
+    """What a run did, from the seconds the Roomba itself reported cleaning, not the time allowed."""
+    text = (f"Started and cleaned for {running_seconds} seconds" if running_seconds
+            else "Started, but the Roomba never reported cleaning")
+    if error:
+        text += f" (the Roomba stopped with error {error})"
+    return text
+
+
 def describe_roomba(summary: dict) -> str:
     phase = PHASES.get(summary.get("phase") or "", summary.get("phase") or "in an unknown state")
     text = f"The Roomba is {phase}, battery {summary.get('battery')}%"
@@ -881,6 +891,12 @@ def wait_until_chosen(config: dict, minutes: int = 15) -> bool:
 
 
 ACTION_LEDGER = os.path.join(os.path.dirname(CONFIG), "action-ledger.json")
+#: Single commands a restart reports as uncertain and never sends again, with what the owner is told.
+SENT_ONCE_ON_RESTART = {
+    "find": "The agent restarted while asking the Roomba to play its sound. It isn't asked again.",
+    "dock": "The agent restarted while sending the Roomba home. It isn't sent again; check it's on the dock.",
+    "take-picture": "The agent restarted while taking the picture. It isn't taken again.",
+}
 ACTION_POLL_SECONDS = 5
 
 
@@ -967,8 +983,16 @@ class SafeReturnHome:
         except (AgentError, urllib.error.URLError, OSError) as error:
             log(f"Couldn't report return safety yet: {error}")
 
+    def rest(self) -> None:
+        """At home with nothing moving, the Driver puts the Body back where it charges."""
+        try:
+            if self.driver.rest_at_home().get("rested"):
+                log("Back on the dock with nothing moving: the Roomba can charge again.")
+        except Exception as error:  # noqa: BLE001 - resting is best effort; supervision goes on
+            log(f"Couldn't let the Body rest at home: {error}")
+
     def forever(self) -> None:
-        last_sync = None
+        last_sync = last_rest = None
         while True:
             now = self.clock.monotonic()
             if last_sync is None or now - last_sync >= RETURN_SYNC_SECONDS:
@@ -979,6 +1003,9 @@ class SafeReturnHome:
                     return_home.supervise(self.supervisor)
                 except Exception as error:  # noqa: BLE001 - keep supervising; the store keeps the last good state
                     log(f"Safe Return Home: {error}")
+            if last_rest is None or now - last_rest >= REST_CHECK_SECONDS:
+                last_rest = now
+                self.rest()
             self.clock.sleep(SUPERVISE_SECONDS)
 
 
@@ -990,7 +1017,11 @@ def start_safe_return_home(config: dict, port: str | None = None, driver=None, s
         port = port or usb_open_interface_port()
         if port is None:
             return None
-        driver = roomba_960_driver.Roomba960Driver(lambda: roomba_960_driver.SerialTransport(port))
+        # Looked up again on every reconnect: unplugged and plugged back in, the
+        # Roomba can come back under another name (ttyACM1 while ttyACM0 is held).
+        wired = port
+        driver = roomba_960_driver.Roomba960Driver(
+            lambda: roomba_960_driver.SerialTransport(usb_open_interface_port() or wired))
     safety = SafeReturnHome(config, driver, store_path)
     safety.start()
     return safety
@@ -1179,6 +1210,8 @@ class ActionRunner:
 
     def take_picture(self, claimed: dict) -> None:
         """Takes one still now, sends it as the answer to this action, and reports how that went."""
+        # Ledgered before the camera is touched: a restart from here reports it uncertain and never takes it again.
+        self.write_ledger({"claimed": claimed, "startedAt": iso_now(), "verb": "take-picture"})
         jpeg = take_still()
         if jpeg is None:
             return self.finish(claimed, "not_sent", "failed", "The camera didn't take a picture.")
@@ -1196,6 +1229,8 @@ class ActionRunner:
     def find(self, claimed: dict) -> None:
         if self.watcher.phase() == "charge":
             return self.finish(claimed, "not_sent", "failed", "It's on the dock, where a Roomba 960 doesn't play its sound.")
+        # Ledgered before the command is sent: a restart from here reports it uncertain and never sends it again.
+        self.write_ledger({"claimed": claimed, "startedAt": iso_now(), "verb": "find"})
         self.watcher.send_command("find")
         # The Roomba never says whether it played the sound, and sending isn't evidence that it did.
         return self.finish(claimed, "sent", "inconclusive",
@@ -1207,6 +1242,10 @@ class ActionRunner:
             self.finish(claimed, "not_sent", "successful", "It was already on the dock.", keep_ledger)
             return True
         self.watcher.asked = None
+        # Ledgered before the command is sent, unless it ends a run whose own entry is still open (keep_ledger):
+        # a restart from here reports it uncertain and never sends it again.
+        if not keep_ledger:
+            self.write_ledger({"claimed": claimed, "startedAt": iso_now(), "verb": "dock"})
         self.watcher.send_command("dock")
         if self.wait_for(lambda phase: phase == "charge", 240):
             self.finish(claimed, "sent", "successful", "It went back to the dock.", keep_ledger)
@@ -1286,20 +1325,23 @@ class ActionRunner:
         if not self.wait_for(lambda phase: phase == "run", 25):
             home, said = self.hand_back(session, "failure")
             return self.finish(claimed, "sent", "failed", f"It didn't start (it was {self.describe_phase()}); {said}")
-        began = time.time()
+        seen = {"running": 0, "error": None}
 
         def still_running() -> None:
             # The Roomba's own run is movement, not idleness (memory only; nothing is written).
             if self.watcher.phase() == "run":
+                seen["running"] += 1
                 return_home.note_movement(self.supervisor)
+            state = self.watcher.snapshot()
+            if state is not None and state.get("error"):
+                seen["error"] = state["error"]
 
         recall = self.run_for(seconds, still_running)
-        ran = int(time.time() - began)
         home, said = self.hand_back(session, "recalled" if recall is not None else "complete")
         outcome = "successful" if home else "inconclusive"
         if recall is not None:
             self.finish(recall, "sent", outcome, f"Safe Return Home took it home: {said}", keep_ledger=True)
-        return self.finish(claimed, "sent", outcome, f"Started and cleaned for {ran} seconds; {said}")
+        return self.finish(claimed, "sent", outcome, f"{describe_cleaning(seen['running'], seen['error'])}; {said}")
 
     def bounded_movement_run(self, claimed: dict) -> None:
         """
@@ -1425,6 +1467,15 @@ class ActionRunner:
             if claimed.get("actionId") and claimed.get("claimId"):
                 self.finish(claimed, "uncertain", "inconclusive",
                             "The agent restarted during the movement. Safe Return Home stopped it and is taking it home; it isn't repeated.")
+            else:
+                self.clear_ledger()
+            return
+        once = SENT_ONCE_ON_RESTART.get(entry.get("verb") or "")
+        if once is not None:
+            # A single command, not a run: nothing is moving because of it, and sending anything now would repeat it.
+            log(f"Found a {entry.get('verb')} that was running when the agent stopped; it isn't repeated.")
+            if claimed.get("actionId") and claimed.get("claimId"):
+                self.finish(claimed, "uncertain", "inconclusive", once)
             else:
                 self.clear_ledger()
             return

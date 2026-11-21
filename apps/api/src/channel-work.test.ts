@@ -1,10 +1,10 @@
-import { ACTIVE_MEMORIES_MAX, mateSystem, MOMENT_CAP, noteModelUsage, THINK_SYSTEM } from "@dead-reckoning/application";
+import { ACTIVE_MEMORIES_MAX, FACT_HISTORY_GIVEN as MEMORY_FACT_HISTORY_GIVEN, mateSystem, MOMENT_CAP, noteModelUsage, THINK_SYSTEM } from "@dead-reckoning/application";
 import fc from "fast-check";
 import type {
   ChannelModel, Consolidation, ConsolidationInput, DirectorChoice, EstablishInput, Established, DirectorInput, MateThought, MateTurn, MateTurnInput, Reflection, ReflectionInput, SummaryInput, ThoughtInput,
 } from "@dead-reckoning/application";
 import { ROOMBA_960_BOUNDED_MOVEMENT_POLICY, resolveMovementSettings } from "@dead-reckoning/domain";
-import { DeviceActionError } from "@dead-reckoning/postgres";
+import { DeviceActionError, FACT_HISTORY_GIVEN } from "@dead-reckoning/postgres";
 import type {
   ChannelMate,
   ChannelObservation,
@@ -78,7 +78,7 @@ function harness(options: Readonly<{
   /** Extra recent lines, after the two every scene has. */
   recent?: Record<string, unknown>[];
   /** Facts the World already holds. */
-  facts?: { id: string; statement: string; sources: unknown[]; establishedAt: string }[];
+  facts?: { id: string; statement: string; sources: unknown[]; establishedAt: string; importance?: number; history?: unknown[]; changes?: number; firstAt?: string }[];
   /** What saving a Mate's continuity answers, in turn; true once these run out. */
   saves?: boolean[];
   /** Saving a continuity changes the Mate the next read sees, as the database does. */
@@ -100,6 +100,7 @@ function harness(options: Readonly<{
 }> = {}) {
   const addedFacts: Record<string, unknown>[] = [];
   const retiredFacts: unknown[][] = [];
+  const replacedFacts: unknown[][] = [];
   const posted: Record<string, unknown>[] = [];
   const summaries: unknown[] = [];
   const continuities: unknown[][] = [];
@@ -137,6 +138,7 @@ function harness(options: Readonly<{
       summary: async () => options.summary ?? null,
       worldFacts: async () => options.facts ?? [],
       addWorldFact: async (_env: string, fact: Record<string, unknown>) => { addedFacts.push(fact); return []; },
+      replaceWorldFact: async (_env: string, replacedId: string, fact: Record<string, unknown>) => { replacedFacts.push([replacedId, fact]); return true; },
       retireWorldFact: async (...args: unknown[]) => { retiredFacts.push(args); return true; },
       saveSummary: async (_env: string, summary: { thoughtsThroughId?: string | null }) => {
         summaries.push(summary);
@@ -232,7 +234,7 @@ function harness(options: Readonly<{
   const run = (kind: ClaimedWork["kind"], payload: Record<string, unknown>, attempts = 1) => handlers[kind]!({
     id: "job", organizationId: "org", environmentId: ENV, kind, payload, attempts, agentPrincipalId: "agent",
   }, as);
-  return { run, logged, thoughts, posted, queued, proposed, model, stills, summaries, continuities, turnInputs, usage, addedFacts, retiredFacts };
+  return { run, logged, thoughts, posted, queued, proposed, model, stills, summaries, continuities, turnInputs, usage, addedFacts, retiredFacts, replacedFacts };
 }
 
 /** The step whose number an Urge reaches, for stubs that think in numbers. */
@@ -637,15 +639,137 @@ describe("the Channel's work", () => {
     expect(model.reflect).toHaveBeenCalled();
   });
 
-  it("gives every Mate turn the World's facts, right after the summary", async () => {
+  it("gives every Mate turn the World's facts as fields, right after the summary", async () => {
     const { run, model, turnInputs } = harness({
       summary: { summary: "Quiet.", throughSequence: 4 },
-      facts: [{ id: "f1", statement: "The shelf is by the east window.", sources: [], establishedAt: "2026-11-06T00:00:00.000Z" }],
+      facts: [{ id: "f1", statement: "The shelf is by the east window.", sources: [], establishedAt: "2026-11-06T00:00:00.000Z",
+        importance: 4, history: [{ statement: "The shelf is by the door.", establishedAt: "2026-11-01T00:00:00.000Z", retiredAt: "2026-11-06T00:00:00.000Z" }],
+        changes: 1, firstAt: "2026-11-01T00:00:00.000Z" }],
     });
     await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
-    expect(model.speak.mock.calls[0]![0].facts).toEqual(["The shelf is by the east window."]);
+    expect(model.speak.mock.calls[0]![0].facts).toEqual([{
+      text: "The shelf is by the east window.", importance: 4, since: "Fri 6 Nov 09:00", changes: 1, first: "Sun 1 Nov 09:00",
+      before: [{ text: "The shelf is by the door.", from: "Sun 1 Nov 09:00", until: "Fri 6 Nov 09:00" }],
+    }]);
     const inputs = turnInputs[0]!.inputsJson as { kind: string; text: string }[];
     expect(inputs.slice(0, 2)).toEqual([{ kind: "summary", text: "Quiet." }, { kind: "fact", text: "The shelf is by the east window." }]);
+  });
+
+  describe("a State that changes", () => {
+    const held = { id: "old-fact", statement: "The deck light is off.", sources: [] as unknown[], establishedAt: "2026-11-06T00:00:00.000Z" };
+    const exchange = [
+      { id: "m4", sequence: 4, senderKind: "member", senderMateId: null, senderLabel: "Owner", body: "I turned the deck light on.", observationIds: [], createdAt: "2026-11-07T02:20:00.000Z" },
+      { id: "m6", sequence: 6, senderKind: "mate", senderMateId: "deep-focus", senderLabel: "Deep Focus", body: "02:14. Motion.", observationIds: ["obs-motion"], createdAt: "2026-11-07T02:20:00.000Z" },
+      { id: "m7", sequence: 7, senderKind: "mate", senderMateId: "moulder", senderLabel: "Moulder", body: "A visitor.", observationIds: [], createdAt: "2026-11-07T02:20:00.000Z" },
+    ];
+
+    it("replaces the held fact with the new State when its Source checks, and changes nothing when it does not", async () => {
+      const { run, model, addedFacts, replacedFacts, retiredFacts, logged } = harness({ facts: [held], since: exchange });
+      model.establish.mockResolvedValueOnce({
+        add: [{ statement: "The deck light is on.", replaces: "old-fact", importance: 2, sources: [{ kind: "told_by_member", ids: ["m4"] }] }],
+        retire: [],
+      });
+      await run("wrap_up", {});
+      expect(replacedFacts).toEqual([["old-fact", expect.objectContaining({ statement: "The deck light is on.", importance: 2 })]]);
+      expect(addedFacts).toEqual([]);
+      expect(retiredFacts).toEqual([]);
+
+      // A Mate's word is not a Source, so the entry changes nothing.
+      model.establish.mockResolvedValueOnce({
+        add: [{ statement: "The deck light is on.", replaces: "old-fact", importance: 2, sources: [{ kind: "told_by_mate", ids: ["m6"] }] }],
+        retire: [],
+      });
+      await run("wrap_up", {});
+      expect(replacedFacts).toHaveLength(1);
+      expect(addedFacts).toEqual([]);
+      expect(logged).toEqual([]);
+    });
+
+    it("logs it and saves nothing more when the held fact was retired since it was read", async () => {
+      const { run, model, addedFacts, logged } = harness({
+        facts: [held], since: exchange,
+        extra: { channel: { replaceWorldFact: async () => false } },
+      });
+      model.establish.mockResolvedValueOnce({
+        add: [{ statement: "The deck light is on.", replaces: "old-fact", importance: 2, sources: [{ kind: "told_by_member", ids: ["m4"] }] }],
+        retire: [],
+      });
+      await run("wrap_up", {});
+      expect(addedFacts).toEqual([]);
+      expect(logged).toEqual(["the World's fact old-fact was no longer held, so its new state was not saved"]);
+    });
+
+    it("adds an ordinary new State, with its importance, when it replaces none", async () => {
+      const { run, model, addedFacts, replacedFacts } = harness({ since: exchange });
+      model.establish.mockResolvedValueOnce({
+        add: [{ statement: "The owner is at the cottage.", replaces: "", importance: 5, sources: [{ kind: "told_by_member", ids: ["m4"] }] }],
+        retire: [],
+      });
+      await run("wrap_up", {});
+      expect(addedFacts).toEqual([expect.objectContaining({ statement: "The owner is at the cottage.", importance: 5 })]);
+      expect(replacedFacts).toEqual([]);
+    });
+
+    it("keeps one active fact for one State changing back and forth 30 times, with the chain's length and its latest five", async () => {
+      type Stored = { id: string; statement: string; sources: unknown[]; establishedAt: string; importance: number; changes: number; firstAt: string; history: { statement: string; establishedAt: string; retiredAt: string }[] };
+      const active: Stored[] = [];
+      let minute = 0;
+      const at = () => new Date(Date.parse("2026-11-07T00:00:00.000Z") + (minute++) * 60_000).toISOString();
+      const store = {
+        worldFacts: async () => active.map((fact) => ({ ...fact })),
+        addWorldFact: async (_env: string, fact: { statement: string; sources: unknown[]; importance?: number }) => {
+          const when = at();
+          active.push({ id: `fact-${minute}`, statement: fact.statement, sources: fact.sources, establishedAt: when, importance: fact.importance ?? 3, changes: 0, firstAt: when, history: [] });
+          return [];
+        },
+        replaceWorldFact: async (_env: string, replacedId: string, fact: { statement: string; sources: unknown[]; importance?: number }) => {
+          const index = active.findIndex((held) => held.id === replacedId);
+          if (index < 0) return false;
+          const [old] = active.splice(index, 1);
+          const when = at();
+          active.push({ id: `fact-${minute}`, statement: fact.statement, sources: fact.sources, establishedAt: when, importance: fact.importance ?? 3,
+            changes: old!.changes + 1, firstAt: old!.firstAt,
+            history: [{ statement: old!.statement, establishedAt: old!.establishedAt, retiredAt: when }, ...old!.history].slice(0, 5) });
+          return true;
+        },
+      };
+      const { run, model } = harness({ since: exchange, extra: { channel: store } });
+      model.establish.mockImplementation(async (input) => ({
+        add: [{ statement: `The deck light is ${minute % 2 === 0 ? "on" : "off"}.`, replaces: input.facts[0]?.id ?? "", importance: 1, sources: [{ kind: "told_by_member", ids: ["m4"] }] }],
+        retire: [],
+      }));
+      for (let n = 0; n < 30; n += 1) await run("wrap_up", {});
+      expect(active).toHaveLength(1);
+      expect(active[0]).toMatchObject({ changes: 29 });
+      expect(active[0]!.history).toHaveLength(5);
+
+      await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+      const given = model.speak.mock.calls[0]![0].facts;
+      expect(given).toHaveLength(1);
+      expect(given[0]).toMatchObject({ importance: 1, changes: 29 });
+      expect(given[0]!.before).toHaveLength(5);
+    });
+  });
+
+  it("gives no Thought and no turn more than 12 facts, the ones that matter most", async () => {
+    const many = Array.from({ length: 30 }, (_, n) => ({
+      id: `f${n}`, statement: `Fact ${n}.`, sources: [] as unknown[], establishedAt: new Date(Date.parse("2026-11-01T00:00:00.000Z") + n * 3_600_000).toISOString(),
+      importance: 1 + (n % 5), history: [] as unknown[], changes: 0, firstAt: "2026-11-01T00:00:00.000Z",
+    }));
+    const { run, model, turnInputs } = harness({ facts: many });
+    model.think.mockImplementation(async () => ({ urgeStep: "new_and_matters_now", urge: 1, importance: 3, reason: "r", text: "t", cites: [] }));
+    const told = { id: "l2", kind: "told" as const, source: "Owner", summary: "Anyone awake?", at: "2026-11-07T01:01:00.000Z", from: "member" as const };
+    await run("perceive", { perception: told, receiverMateIds: ["moulder", "deep-focus", "scullery"], momentId: "moment-1", mateLines: 0 });
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    for (const call of model.think.mock.calls) expect(call[0].facts).toHaveLength(12);
+    expect(model.speak.mock.calls[0]![0].facts).toHaveLength(12);
+    expect(turnInputs.every((record) => (record.inputsJson as { kind: string }[]).filter((item) => item.kind === "fact").length <= 12)).toBe(true);
+    // Every importance-5 and importance-4 fact is in; a fact that matters less never displaces one that matters more.
+    expect(model.speak.mock.calls[0]![0].facts.every((fact) => fact.importance >= 3)).toBe(true);
+  });
+
+  it("reads as many earlier States for a fact as the Mate is given", async () => {
+    expect(FACT_HISTORY_GIVEN).toBe(MEMORY_FACT_HISTORY_GIVEN);
   });
 
   describe("Consolidation", () => {
@@ -1565,21 +1689,34 @@ describe("how an action went", () => {
   const FIND_ENTRY = { label: "playing its sound", do: "find", settings: {}, returns: "nothing" as const };
   const outcome = (over: Record<string, unknown> = {}, action: Record<string, unknown> = {}) => ({
     action: { id: "a1", providerId: "p-roomba", capability: "local.action.find", requestedBy: "mate", approvalStatus: "approved", commandStatus: "sent",
-      outcome: "successful", command: { action: "find" }, response: { summary: "Played its sound." }, blockedReason: null, createdAt: "2026-11-07T03:00:00.000Z",
-      finishedAt: FINISHED, channelMessageId: "ask-1", purpose: "Find it.", label: "playing its sound", resultMediaIds: [], ...action },
+      outcome: "inconclusive", reason: null, cited: [], command: { action: "find" }, response: { summary: "Played its sound." }, blockedReason: null,
+      createdAt: "2026-11-07T03:00:00.000Z", finishedAt: FINISHED, channelMessageId: "ask-1", purpose: "Find it.", label: "playing its sound",
+      resultMediaIds: [], ...action },
     deviceAlias: "Moulder's chassis", mateId: "moulder", askedIn: "ask-1", claimedAt: "2026-11-07T03:05:00.000Z", resultObservationId: null,
     movement: false, lineExists: false, entry: FIND_ENTRY, ...over,
   });
-  const world = (found: ReturnType<typeof outcome> | null, options: Record<string, unknown> = {}) => {
+  const world = (found: ReturnType<typeof outcome> | null, options: Record<string, unknown> & { settledBefore?: Record<string, unknown> } = {}) => {
     const linked: unknown[][] = [];
+    const settled: Record<string, unknown>[] = [];
+    // As the database does: once settled, the stored outcome is what is read back, and a second settlement changes nothing.
+    let stored = options.settledBefore;
     const built = harness({ ...options, extra: { deviceActions: {
-      outcomeOf: async () => found,
+      outcomeOf: async () => found === null ? null : {
+        ...found, lineExists: found.lineExists || built.posted.length > 0,
+        action: { ...found.action, ...(stored === undefined ? {} : stored) },
+      },
+      settleOutcome: async (_actionId: string, classification: Record<string, unknown>) => {
+        if (stored !== undefined) return false;
+        settled.push(classification);
+        stored = { outcome: classification.outcome, reason: classification.reason };
+        return true;
+      },
       recordActionResult: async (...args: unknown[]) => {
         if (args[0] === "a-other") throw new DeviceActionError("not_found", "No such action in this World.");
         linked.push(args);
       },
     } } } as never);
-    return { ...built, linked };
+    return { ...built, linked, settled };
   };
   const delivered = (queued: Record<string, unknown>[]) => queued.filter((work) => work.kind === "perceive")
     .map((work) => (work.payload as { receiverMateIds: string[] }).receiverMateIds);
@@ -1590,7 +1727,8 @@ describe("how an action went", () => {
     await run("action_outcome", job);
     expect(posted).toEqual([expect.objectContaining({
       senderKind: "card", senderLabel: "Moulder's chassis", addresseeMateIds: ["moulder"], wakeReason: "trigger",
-      body: "Playing its sound: Played its sound.", request: { outcomeOf: "a1", askedIn: "ask-1" },
+      body: "Playing its sound: not sure it happened. Nothing the device can sense shows this. Missing: a sense that can show it.",
+      request: { outcomeOf: "a1", askedIn: "ask-1" },
     })]);
     // Perceived by the Mate that asked, and by no one else.
     expect(delivered(queued)).toEqual([["moulder"]]);
@@ -1605,21 +1743,39 @@ describe("how an action went", () => {
     }
   });
 
-  it("says a failed or not sent action did not happen, with the device's reason, and delivers it", async () => {
-    const failed = world(outcome({}, { outcome: "failed", response: { summary: "The motors stalled." } }));
+  it("says a shown miss failed, citing the reading, and delivers it; the board's word alone fails nothing", async () => {
+    const DOCKED = { ...FIND_ENTRY, label: "going back to the dock", do: "dock", within: 240, expect: { reading: "local.telemetry.robot-state", becomes: "docked" } };
+    const stuck = { id: "obs-stuck", providerId: "p-roomba", providerAlias: "Moulder's chassis", observationType: "local.telemetry.robot-state",
+      fact: { summary: "Stuck.", value: "stuck" }, at: "2026-11-07T03:09:30.000Z", mediaIds: [] };
+    const failed = world(outcome({ entry: DOCKED }, { label: "going back to the dock", response: { summary: "The motors stalled.", outcome: "failed" } }), { readings: [stuck] });
     await failed.run("action_outcome", job);
-    expect(failed.posted[0]).toMatchObject({ body: "Playing its sound failed. The motors stalled." });
+    expect(failed.posted[0]).toMatchObject({
+      body: "Going back to the dock failed. A reading after the command showed local.telemetry.robot-state as stuck, not docked.", observationIds: ["obs-stuck"],
+    });
+    expect(failed.settled).toEqual([expect.objectContaining({ outcome: "failed" })]);
     expect(delivered(failed.queued)).toEqual([["moulder"]]);
-    const notSent = world(outcome({}, { commandStatus: "not_sent", outcome: "failed", response: { summary: "The camera didn't take a picture." } }));
-    await notSent.run("action_outcome", job);
-    expect(notSent.posted[0]).toMatchObject({ body: "Playing its sound didn't go ahead. The camera didn't take a picture." });
+    // The board said it failed, and nothing showed it: that is not a failure.
+    const said = world(outcome({}, { response: { summary: "The motors stalled.", outcome: "failed" } }));
+    await said.run("action_outcome", job);
+    expect(said.posted[0]).toMatchObject({ body: expect.stringContaining("Playing its sound: not sure it happened.") });
   });
 
-  it("posts a picture's line with the picture, and leaves waking the Mate to its own picture", async () => {
-    const { run, posted, queued } = world(outcome({ entry: PICTURE_ENTRY, resultObservationId: "obs-pic" },
-      { capability: "pi.camera.take-picture", label: "taking a picture", resultMediaIds: ["media-9"], response: { summary: "Took a picture and sent it." } }));
+  it("says a command not sent did not go ahead, with the device's reason, and delivers it", async () => {
+    const notSent = world(outcome({}, { commandStatus: "not_sent", outcome: "failed", response: { summary: "The camera didn't take a picture." } }));
+    await notSent.run("action_outcome", job);
+    expect(notSent.posted[0]).toMatchObject({ body: "Playing its sound didn't go ahead. Nothing was sent. The camera didn't take a picture.", observationIds: [] });
+    expect(delivered(notSent.queued)).toEqual([["moulder"]]);
+  });
+
+  it("posts a picture's line with the picture it cites, and leaves waking the Mate to its own picture", async () => {
+    const picture = { id: "obs-pic", providerId: "p-roomba", providerAlias: "Moulder's chassis", observationType: "pi.camera.frame-observation",
+      fact: { summary: "A picture taken when asked.", answersAction: "a1" }, at: "2026-11-07T03:10:02.000Z", mediaIds: ["media-9"] };
+    const { run, posted, queued, settled } = world(outcome({ entry: PICTURE_ENTRY, resultObservationId: "obs-pic" },
+      { capability: "pi.camera.take-picture", label: "taking a picture", resultMediaIds: ["media-9"], response: { summary: "Took a picture and sent it." } }),
+    { observations: [picture] });
     await run("action_outcome", job);
-    expect(posted).toEqual([expect.objectContaining({ observationIds: ["obs-pic"], mediaIds: ["media-9"], body: "Taking a picture: Took a picture and sent it." })]);
+    expect(posted).toEqual([expect.objectContaining({ observationIds: ["obs-pic"], mediaIds: ["media-9"], body: "Taking a picture: Its picture came back after the command." })]);
+    expect(settled).toEqual([expect.objectContaining({ outcome: "successful", cited: [expect.objectContaining({ id: "obs-pic" })] })]);
     expect(delivered(queued)).toEqual([]);
   });
 
@@ -1631,7 +1787,9 @@ describe("how an action went", () => {
       dedupeKey: "outcome:a1:wait", runAfter: new Date(Date.parse(FINISHED) + 60_000) })]);
     const late = world(outcome({ entry: PICTURE_ENTRY }, { capability: "pi.camera.take-picture", label: "taking a picture" }), { now: () => Date.parse(FINISHED) + 61_000 });
     await late.run("action_outcome", { ...job, waited: true });
-    expect(late.posted).toEqual([expect.objectContaining({ body: expect.stringContaining("nothing came back"), observationIds: [], mediaIds: [] })]);
+    expect(late.posted).toEqual([expect.objectContaining({
+      body: "Taking a picture: not sure it happened. Nothing came back from the device after the command. Missing: the device's own picture after the command.",
+      observationIds: [], mediaIds: [] })]);
     expect(delivered(late.queued)).toEqual([["moulder"]]);
     // Even asked at once, past its time, it does not wait again.
     const asked = world(outcome({ entry: PICTURE_ENTRY }, { capability: "pi.camera.take-picture", label: "taking a picture" }), { now: () => Date.parse(FINISHED) + 61_000 });
@@ -1647,7 +1805,8 @@ describe("how an action went", () => {
   });
 
   describe("a run that returns its path", () => {
-    const RUN = { label: "a 45-second run, then back to the dock", does: "Runs.", do: "bounded-run", settings: {}, returns: "path" as const, within: 240 };
+    const RUN = { label: "a 45-second run, then back to the dock", does: "Runs.", do: "bounded-run", settings: {}, returns: "path" as const, within: 240,
+      answeredBy: "local.telemetry.robot-path" };
     const run45 = () => outcome({ entry: RUN }, { capability: "local.action.bounded-start-stop", label: "a 45-second run, then back to the dock",
       command: { action: "bounded-run", seconds: 45 }, response: { summary: "Ran 45 s, back on the dock." } });
     const reading = { id: "obs-state", providerId: "p-roomba", providerAlias: "Moulder's chassis", observationType: "local.telemetry.robot-state",
@@ -1667,10 +1826,114 @@ describe("how an action went", () => {
       expect(delivered(queued)).toEqual([["moulder"]]);
     });
 
-    it("wakes the Mate by the line when the run failed", async () => {
-      const { run, queued } = world(outcome({ entry: RUN }, { outcome: "failed", label: "a 45-second run, then back to the dock" }), { readings: [reading] });
+    it("cites the path reading that answers a run, and no other reading of the robot", async () => {
+      const path = { ...reading, id: "obs-path", observationType: "local.telemetry.robot-path", fact: { summary: "The path of the run." } };
+      const { run, posted } = world(run45(), { readings: [reading, path] });
+      await run("action_outcome", job);
+      expect(posted[0]).toMatchObject({ body: "A 45-second run, then back to the dock: Its path came back after the command.", observationIds: ["obs-path"] });
+      // A status reading alone is not the run's path (review finding 1).
+      const status = world(run45(), { readings: [reading] });
+      await status.run("action_outcome", job);
+      expect(status.posted[0]).toMatchObject({ body: expect.stringContaining("not sure it happened"), observationIds: [] });
+    });
+
+    it("wakes the Mate by the line when the run did not go ahead", async () => {
+      const { run, queued } = world(outcome({ entry: RUN }, { commandStatus: "not_sent", outcome: "failed", label: "a 45-second run, then back to the dock" }), { readings: [reading] });
       await run("action_outcome", job);
       expect(delivered(queued)).toEqual([["moulder"]]);
+    });
+  });
+
+  describe("classify, settle, then say it (Classify outcomes from post-action evidence)", () => {
+    const SWITCH = { label: "turning the plug {power}", do: "switch", settings: {}, returns: "reading" as const, within: 20,
+      expect: { reading: "plug.reading.power", becomes: "{power}" } };
+    const plug = (over: Record<string, unknown> = {}, action: Record<string, unknown> = {}) =>
+      outcome({ entry: SWITCH, ...over }, { capability: "plug.action.switch", label: "turning the plug on", command: { action: "switch", power: "on" },
+        response: { summary: "Sent.", outcome: "successful" }, ...action });
+    const power = (id: string, value: unknown, at: string) => ({ id, providerId: "p-roomba", providerAlias: "Moulder's chassis",
+      observationType: "plug.reading.power", fact: { summary: `Power ${String(value)}.`, value }, at, mediaIds: [] });
+
+    it("says successful, citing the fresh reading that meets the expect, and settles it once", async () => {
+      const { run, posted, settled, queued } = world(plug(), { readings: [power("obs-on", true, "2026-11-07T03:10:05.000Z")] });
+      await run("action_outcome", job);
+      expect(settled).toEqual([expect.objectContaining({ outcome: "successful", reason: "A reading after the command showed plug.reading.power as on." })]);
+      expect(posted).toEqual([expect.objectContaining({
+        body: "Turning the plug on: A reading after the command showed plug.reading.power as on.", observationIds: ["obs-on"] })]);
+      // Its reading did not wake the Mate (no trigger), so the line does, once.
+      expect(delivered(queued)).toEqual([["moulder"]]);
+    });
+
+    it("says failed, never successful, when the plug was asked to turn off and its answer still reads on (a stuck relay)", async () => {
+      // As the Gateway does it: claimed 3 s before the result, its one fresh reading the linked answer 2 s after the claim.
+      const stuck = { ...power("obs-stuck", true, "2026-11-07T03:09:59.000Z"), fact: { summary: "Power on.", value: true, answersAction: "a1" } };
+      const off = () => plug({ resultObservationId: "obs-stuck", claimedAt: "2026-11-07T03:09:57.000Z" },
+        { label: "turning the plug off", command: { action: "switch", power: "off" } });
+      // At the result the device has not had its time yet: the job waits.
+      const early = world(off(), { readings: [stuck], now: () => Date.parse(FINISHED) + 1_000 });
+      await early.run("action_outcome", job);
+      expect(early.posted).toEqual([]);
+      expect(early.queued).toEqual([expect.objectContaining({ dedupeKey: "outcome:a1:wait" })]);
+      // After its wait, nothing newer came, and the answer did not show off: failed, citing it.
+      // A retry 30 s later that worked answers another action and is after this one's window: it is not cited.
+      const retry = { ...power("obs-retry", false, "2026-11-07T03:10:30.000Z"), fact: { summary: "Power off.", value: false, answersAction: "a2" } };
+      const { run, posted, settled } = world(off(), { readings: [stuck, retry], now: () => Date.parse(FINISHED) + 51_000 });
+      await run("action_outcome", { ...job, waited: true });
+      expect(settled).toEqual([expect.objectContaining({ outcome: "failed" })]);
+      expect(posted[0]).toMatchObject({ body: "Turning the plug off failed. A reading after the command showed plug.reading.power as true, not off.", observationIds: ["obs-stuck"] });
+    });
+
+    it("waits for the reading, then says inconclusive and what was missing; the board's successful is not passed on", async () => {
+      const early = world(plug(), { now: () => Date.parse(FINISHED) + 5_000 });
+      await early.run("action_outcome", job);
+      expect(early.posted).toEqual([]);
+      expect(early.settled).toEqual([]);
+      expect(early.queued).toEqual([expect.objectContaining({ dedupeKey: "outcome:a1:wait", runAfter: new Date(Date.parse(FINISHED) + 50_000) })]);
+      const late = world(plug(), { now: () => Date.parse(FINISHED) + 51_000 });
+      await late.run("action_outcome", { ...job, waited: true });
+      expect(late.posted).toEqual([expect.objectContaining({
+        body: "Turning the plug on: not sure it happened. The device said it worked, but nothing showed it. Missing: a reading of plug.reading.power after the command.",
+        observationIds: [] })]);
+      expect(late.settled).toEqual([expect.objectContaining({ outcome: "inconclusive" })]);
+    });
+
+    it("never cites a reading taken before the claim, whatever its value", async () => {
+      const { run, settled } = world(plug(), { readings: [power("obs-new", true, "2026-11-07T03:06:00.000Z")], now: () => Date.parse(FINISHED) + 51_000 });
+      // The reading arrived after the claim, but the device took it before: its own time says so.
+      const readings = [{ ...power("obs-old", true, "2026-11-07T03:06:00.000Z"), sourceTime: "2026-11-07T03:04:00.000Z" }];
+      const old = world(plug(), { readings, now: () => Date.parse(FINISHED) + 51_000 });
+      await old.run("action_outcome", { ...job, waited: true });
+      expect(old.settled).toEqual([expect.objectContaining({ outcome: "inconclusive", cited: [] })]);
+      expect(old.posted[0]).toMatchObject({ observationIds: [] });
+      // The same reading taken after the claim counts.
+      await run("action_outcome", { ...job, waited: true });
+      expect(settled).toEqual([expect.objectContaining({ outcome: "successful" })]);
+    });
+
+    it("posts one line and settles once when the job runs twice", async () => {
+      const twice = world(plug(), { readings: [power("obs-on", true, "2026-11-07T03:10:05.000Z")] });
+      await twice.run("action_outcome", job);
+      await twice.run("action_outcome", { ...job, waited: true });
+      expect(twice.posted).toHaveLength(1);
+      expect(twice.settled).toHaveLength(1);
+      expect(delivered(twice.queued)).toEqual([["moulder"]]);
+    });
+
+    it("says what was settled first when another run settled it before this one posted", async () => {
+      const { run, posted, settled } = world(plug(), {
+        readings: [power("obs-on", true, "2026-11-07T03:10:05.000Z")],
+        settledBefore: { outcome: "inconclusive", reason: "Settled before. Missing: a reading.", cited: [] },
+      });
+      await run("action_outcome", job);
+      expect(settled).toEqual([]);
+      expect(posted).toEqual([expect.objectContaining({ body: "Turning the plug on: not sure it happened. Settled before. Missing: a reading.", observationIds: [] })]);
+    });
+
+    it("judges the device's own before-and-after in its answer, without an expect", async () => {
+      const MUTE = { label: "muting the alarm", do: "mute", settings: {}, returns: "nothing" as const };
+      const { run, posted } = world(outcome({ entry: MUTE }, { label: "muting the alarm", response: {
+        summary: "Muted.", evidence: { capability: "alarm.reading.muted", before: false, value: true, wanted: true, at: FINISHED } } }));
+      await run("action_outcome", job);
+      expect(posted[0]).toMatchObject({ body: "Muting the alarm: The device read alarm.reading.muted as false before the command and true after it.", observationIds: [] });
     });
   });
 

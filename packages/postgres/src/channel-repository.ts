@@ -106,8 +106,24 @@ export type WorldDirection = Readonly<{
 /** The World's running summary of its Channel, and the last message folded into it. */
 export type WorldSummary = Readonly<{ summary: string; throughSequence: number }>;
 
-/** A fact the World's cast established from evidence, with the records it rests on. */
-export type WorldFact = Readonly<{ id: string; statement: string; sources: readonly unknown[]; establishedAt: string }>;
+/** An earlier State of a fact: the fact it replaced, with when it was established and when it was retired. */
+export type WorldFactBefore = Readonly<{ statement: string; establishedAt: string; retiredAt: string | null }>;
+
+/**
+ * A State the World's cast established from evidence, with the records it rests on. `history` is the States it
+ * replaced, newest first, at most FACT_HISTORY_GIVEN; `changes` is how many there are in all, and `firstAt` when the
+ * first began (its own `establishedAt` when it replaced none).
+ */
+export type WorldFact = Readonly<{
+  id: string; statement: string; sources: readonly unknown[]; establishedAt: string;
+  importance: number; history: readonly WorldFactBefore[]; changes: number; firstAt: string;
+}>;
+
+/** The most earlier States read with one fact. */
+export const FACT_HISTORY_GIVEN = 5;
+
+/** What a new fact is saved with; importance (1 to 5) is 3 when not given. */
+export type NewWorldFact = Readonly<{ statement: string; sources: readonly unknown[]; importance?: number }>;
 
 /** Active World facts a World holds at most. */
 export const WORLD_FACTS_MAX = 40;
@@ -158,10 +174,15 @@ export interface ChannelRepository {
    * false if neither is newer than what was saved meanwhile.
    */
   saveSummary(environmentId: string, summary: WorldSummary & Readonly<{ thoughtsThroughId?: string | null }>): Promise<boolean>;
-  /** The World's active facts, oldest first. */
+  /** The World's active facts, oldest first, each with its latest earlier States. */
   worldFacts(environmentId: string): Promise<readonly WorldFact[]>;
   /** Adds a fact; with 40 active, retires the oldest with the fewest Sources first. Returns the ids it retired to make room. */
-  addWorldFact(environmentId: string, fact: Readonly<{ statement: string; sources: readonly unknown[] }>): Promise<readonly string[]>;
+  addWorldFact(environmentId: string, fact: NewWorldFact): Promise<readonly string[]>;
+  /**
+   * Retires an active fact as replaced and adds the fact that changed its State, as one change; false, changing
+   * nothing, when the replaced fact is not active in this World.
+   */
+  replaceWorldFact(environmentId: string, replacedId: string, fact: NewWorldFact): Promise<boolean>;
   /** Retires an active fact with its reason; false if it was not active. */
   retireWorldFact(environmentId: string, factId: string, reason: string): Promise<boolean>;
   /** Messages after a point in the Channel, oldest first. */
@@ -253,20 +274,74 @@ export class PgChannelRepository implements ChannelRepository {
   async worldFacts(environmentId: string): Promise<readonly WorldFact[]> {
     this.#assertScope(environmentId);
     const result = await this.client.query<Row>(`
-      SELECT id, statement, sources, established_at FROM app.world_fact
+      SELECT id, statement, sources, established_at, importance, changes, first_at FROM app.world_fact
       WHERE organization_id = $1 AND environment_id = $2 AND retired_at IS NULL
       ORDER BY established_at, id
     `, [this.context.organizationId, environmentId]);
+    // Each fact's latest earlier States: at most FACT_HISTORY_GIVEN steps along `replaces`, every step in this World.
+    const chains = await this.client.query<Row>(`
+      WITH RECURSIVE chain AS (
+        SELECT a.id AS root, p.statement, p.established_at, p.retired_at, p.replaces, 1 AS depth
+        FROM app.world_fact a
+        JOIN app.world_fact p ON p.organization_id = a.organization_id AND p.environment_id = a.environment_id AND p.id = a.replaces
+        WHERE a.organization_id = $1 AND a.environment_id = $2 AND a.retired_at IS NULL
+        UNION ALL
+        SELECT c.root, p.statement, p.established_at, p.retired_at, p.replaces, c.depth + 1
+        FROM chain c
+        JOIN app.world_fact p ON p.organization_id = $1 AND p.environment_id = $2 AND p.id = c.replaces
+        WHERE c.depth < $3
+      )
+      SELECT root, statement, established_at, retired_at FROM chain ORDER BY root, depth
+    `, [this.context.organizationId, environmentId, FACT_HISTORY_GIVEN]);
+    const before = new Map<string, WorldFactBefore[]>();
+    for (const row of chains.rows) {
+      const list = before.get(String(row.root)) ?? [];
+      list.push({ statement: String(row.statement), establishedAt: isoTime(row.established_at), retiredAt: row.retired_at === null ? null : isoTime(row.retired_at) });
+      before.set(String(row.root), list);
+    }
     return result.rows.map((row) => ({
       id: String(row.id), statement: String(row.statement), sources: Array.isArray(row.sources) ? row.sources : [],
-      establishedAt: isoTime(row.established_at),
+      establishedAt: isoTime(row.established_at), importance: Number(row.importance),
+      history: before.get(String(row.id)) ?? [], changes: Number(row.changes), firstAt: isoTime(row.first_at),
     }));
   }
 
-  async addWorldFact(environmentId: string, fact: Readonly<{ statement: string; sources: readonly unknown[] }>): Promise<readonly string[]> {
+  async addWorldFact(environmentId: string, fact: NewWorldFact): Promise<readonly string[]> {
     this.#assertScope(environmentId);
     // One add at a time per World, so the cap holds.
+    await this.#lockFacts(environmentId);
+    const made = await this.#makeRoom(environmentId);
+    await this.client.query(`
+      INSERT INTO app.world_fact (organization_id, environment_id, statement, sources, importance) VALUES ($1, $2, $3, $4::jsonb, $5)
+    `, [this.context.organizationId, environmentId, fact.statement, JSON.stringify(fact.sources), fact.importance ?? 3]);
+    return made;
+  }
+
+  async replaceWorldFact(environmentId: string, replacedId: string, fact: NewWorldFact): Promise<boolean> {
+    this.#assertScope(environmentId);
+    await this.#lockFacts(environmentId);
+    const replaced = await this.client.query<Row>(`
+      UPDATE app.world_fact SET retired_at = now(), retired_reason = 'Replaced by a newer state.'
+      WHERE organization_id = $1 AND environment_id = $2 AND id = $3 AND retired_at IS NULL
+      RETURNING changes, first_at::text AS first_at
+    `, [this.context.organizationId, environmentId, replacedId]);
+    const row = replaced.rows[0];
+    if (row === undefined) return false;
+    await this.#makeRoom(environmentId);
+    await this.client.query(`
+      INSERT INTO app.world_fact (organization_id, environment_id, statement, sources, importance, replaces, changes, first_at)
+      VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8::timestamptz)
+    `, [this.context.organizationId, environmentId, fact.statement, JSON.stringify(fact.sources), fact.importance ?? 3,
+      replacedId, Number(row.changes) + 1, row.first_at]);
+    return true;
+  }
+
+  async #lockFacts(environmentId: string): Promise<void> {
     await this.client.query("SELECT pg_advisory_xact_lock(hashtextextended('world_fact:' || $1::text, 0))", [environmentId]);
+  }
+
+  /** With WORLD_FACTS_MAX active, retires the oldest with the fewest Sources first, so one more fits; returns their ids. */
+  async #makeRoom(environmentId: string): Promise<readonly string[]> {
     const active = await this.client.query<Row>(`
       SELECT id FROM app.world_fact
       WHERE organization_id = $1 AND environment_id = $2 AND retired_at IS NULL
@@ -281,9 +356,6 @@ export class PgChannelRepository implements ChannelRepository {
         WHERE organization_id = $1 AND environment_id = $2 AND id = ANY($3::uuid[]) AND retired_at IS NULL
       `, [this.context.organizationId, environmentId, made]);
     }
-    await this.client.query(`
-      INSERT INTO app.world_fact (organization_id, environment_id, statement, sources) VALUES ($1, $2, $3, $4::jsonb)
-    `, [this.context.organizationId, environmentId, fact.statement, JSON.stringify(fact.sources)]);
     return made;
   }
 
@@ -459,7 +531,8 @@ export class PgChannelRepository implements ChannelRepository {
       WHERE o.organization_id = $1 AND o.environment_id = $2 AND o.provider_id = $3
         AND ($4::timestamptz IS NULL OR o.received_at > $4::timestamptz) AND o.received_at <= $5::timestamptz
         AND NOT EXISTS (SELECT 1 FROM app.provider_capability AS h
-          WHERE h.provider_id = o.provider_id AND h.name = o.observation_type AND h.hidden_by_owner AND h.removed_at IS NULL)
+          WHERE h.provider_id = o.provider_id AND h.name = o.observation_type
+            AND (h.hidden_by_owner OR (NOT h.owner_enabled AND h.kind IN ('read', 'query'))) AND h.removed_at IS NULL)
       ORDER BY o.received_at DESC LIMIT $6
     `, [this.context.organizationId, environmentId, providerId, after, upTo, Math.max(1, Math.min(limit, 50))]);
     return result.rows.map(toObservation).reverse();
@@ -574,7 +647,8 @@ export class PgChannelRepository implements ChannelRepository {
       WHERE o.organization_id = $1 AND o.environment_id = $2 AND p.removed_at IS NULL AND p.paused_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM app.embodiment AS e WHERE e.provider_id = o.provider_id)
         AND NOT EXISTS (SELECT 1 FROM app.provider_capability AS h
-          WHERE h.provider_id = o.provider_id AND h.name = o.observation_type AND h.hidden_by_owner AND h.removed_at IS NULL)
+          WHERE h.provider_id = o.provider_id AND h.name = o.observation_type
+            AND (h.hidden_by_owner OR (NOT h.owner_enabled AND h.kind IN ('read', 'query'))) AND h.removed_at IS NULL)
       ORDER BY o.provider_id, o.received_at DESC
     `, [this.context.organizationId, environmentId]);
     return result.rows.map(toObservation);
@@ -606,7 +680,8 @@ export class PgChannelRepository implements ChannelRepository {
       JOIN app.provider AS p ON p.id = o.provider_id AND p.organization_id = o.organization_id AND p.environment_id = o.environment_id
       WHERE o.organization_id = $1 AND o.environment_id = $2 AND o.provider_id = $3
         AND NOT EXISTS (SELECT 1 FROM app.provider_capability AS h
-          WHERE h.provider_id = o.provider_id AND h.name = o.observation_type AND h.hidden_by_owner AND h.removed_at IS NULL)
+          WHERE h.provider_id = o.provider_id AND h.name = o.observation_type
+            AND (h.hidden_by_owner OR (NOT h.owner_enabled AND h.kind IN ('read', 'query'))) AND h.removed_at IS NULL)
       ORDER BY o.received_at DESC LIMIT 5
     `, [this.context.organizationId, environmentId, providerId]);
     return result.rows.map(toObservation);
@@ -627,7 +702,7 @@ export class PgChannelRepository implements ChannelRepository {
         LIMIT 1
       ) AS found ON true
       WHERE c.organization_id = $1 AND c.environment_id = $2 AND c.provider_id = $3 AND c.removed_at IS NULL
-        AND NOT c.hidden_by_owner
+        AND NOT c.hidden_by_owner AND (c.kind NOT IN ('read', 'query') OR c.owner_enabled)
       ORDER BY c.name
     `, [this.context.organizationId, environmentId, providerId]);
     // The board reports which way its camera faces; the Body's pictures point that way.

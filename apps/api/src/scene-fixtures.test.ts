@@ -159,7 +159,8 @@ describe("a picture that answers an action in a scene (V2 Mates choose to move, 
     expect(log.newestOpen("p-0")?.id).toBe("action-1");
     expect(log.outcomeOf("action-2", "Moulder's chassis", false)).toMatchObject({
       mateId: "mate-0", resultObservationId: "obs-1", movement: false, lineExists: false,
-      action: { commandStatus: "sent", outcome: "successful", finishedAt: "2026-11-19T06:09:10.000Z", resultMediaIds: ["pictures/sunroom-run.jpg"] },
+      // Finished as the database finishes it: inconclusive until the outcome job settles it from the picture.
+      action: { commandStatus: "sent", outcome: "inconclusive", finishedAt: "2026-11-19T06:09:10.000Z", resultMediaIds: ["pictures/sunroom-run.jpg"] },
     });
   });
 

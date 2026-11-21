@@ -34,7 +34,7 @@ board / Gateway ──▶ POST result {sent, response{summary, evidence?}, outco
 | A taken-but-never-reported action is closed `inconclusive` after 15 minutes | `app.claim_device_action`, latest in `1762100000035_bounded_movement.sql` | Unchanged. Requirement 6.3 tests it for every action. |
 | `app.record_action_result` links the device's answering Observation as `result_observation_id` | `1762100000059_general_actions.sql` | Unchanged. A linked result is an Evidence_Item. |
 | `ActionEntry`, `actionEntryOf`, `returns`, `within` | `packages/domain/src/action-entry.ts` | Adds optional `expect` to the type. |
-| `catalog.check_action_entries` | `1762100000059_general_actions.sql` | Extended to check `expect`, in the new migration. |
+| `catalog.check_action_entries` | `1762100000059_general_actions.sql`, latest form in `1762100000060_action_setting_step.sql` | Extended to check `expect`, in the new migration `1762100000071_classify_outcomes.sql`. |
 | `action_outcome` job, `outcomeBody`, `readingsBetween` | `apps/api/src/channel-work.ts`, `packages/postgres/src/channel-repository.ts` | The job classifies, settles, then posts. `outcomeBody` reads the settled outcome and reason. |
 | `PgDeviceActionRepository.finish`, `outcomeOf`, `recordActionResult` | `packages/postgres/src/device-action-repository.ts` | `finish` is unchanged in shape. A new `settleOutcome` is added beside `recordActionResult`. |
 | `DeviceActionResult` (`sent`, `outcome`, `response`) | `packages/postgres/src/device-action-repository.ts`, built in `apps/api/src/controllers.ts` (line 282) and `apps/api/src/gateways.ts` | Keeps `outcome` as an accepted field and ignores it. |
@@ -88,6 +88,44 @@ The rules, in order. The first that applies decides.
 
 The classifier never returns `failed` for missing evidence (3.4), and never `successful` without a citation (1.3). Both are property tests.
 
+### As built (differences from the sketch above)
+
+- **`cited` holds Evidence_Items, not ids.** A device report has no Observation id, so a success shown only by the Gateway's own before-and-after would otherwise cite nothing (Property 1). `citedObservationIds(classification)` gives the ids stored in `post_observation_ids`.
+- **Rule 5a, the device's own before-and-after without an `expect`.** Requirement 5.6 counts a device report "only if it shows a change or a value the Expectation names". With no Expectation, a report whose `before` differs from its `value` counts as `successful`; one with the same value, or with no `before`, does not count. Without this, the Tuya commands, which have no Action_Entry to carry an `expect`, could never be shown successful.
+- **`EvidenceItem` gains `answersAction` and `hasPicture`** (observations only), so rule 5 can tell the linked result and a picture from an ordinary reading.
+- **`ClassifyInput` gains `deviceSaid`**, the board's word, used only for the reason in Requirement 1.4.
+- **A miss needs the reading itself taken after `claimedAt + within`** (Requirement 3.3), not only `now` past it.
+- **`uncertain` stays `inconclusive` unless something shows success.** A later miss does not make it `failed`: the command may never have arrived.
+- **A device report's `at` is the server's time for the result**, the only clock comparable with the claim's. The device's own time stays in the Device_Answer.
+- **An inconclusive reason names what is missing in the reason itself**, ending "Missing: <what>." (Requirement 4.1), so the one `outcome_reason` column holds both; `splitReason` gives them back for the card.
+- **An Observation's time is the device's own time when it gave one** (`source_time`), else when it arrived: a reading that arrives after the claim but was taken before it is not evidence.
+- **`app.settle_action_outcome` also tests an owner's Try it**, as `app.finish_device_action` does at finish: without it, a picture or a reading shown only after finish would never mark its capability working. A consequence the owner should know: Find and Send home tried from the card no longer mark their capability working, because nothing shows them (decision 2), so a live World asks before running them.
+- **The board's word is stored in the Device_Answer as `outcome`** when the response does not already carry one, and the result route no longer requires it.
+- **A bounded movement sequence is not settled by the job**: it reports through its Look_Again, as before, so its outcome is the one classified at finish.
+
+### Changed at review (PR #135)
+
+An independent review found the first build too generous in places. What changed:
+
+- **Rule 5 counts only the action's own answer.** For `returns` of `reading` or `path` (and `picture`), only the linked result (`answersAction`) or a fresh Observation of the read capability the entry names in its new `answeredBy` counts. Before, any fresh Observation of the device counted, so a robot's status heartbeat was "its path came back", and a stuck plug's linked reading of the wrong value was a success. The Roomba's run now names `local.telemetry.robot-path`.
+- **Expectations take their value from the command.** `becomes` and the new `matches` accept `"{setting}"`, filled from the stored command, with an optional numeric `tolerance`; `matches` compares an object reading field by field (for a pan and a tilt). The words on and off match a reading of true and false. The Tapo controls now carry such an `expect` (switch: `tapo.reading.power` becomes `{power}`; brightness, white temperature and colour: their reading becomes the setting, tolerance 1, colour judged by its hue). A reading that does not match is inconclusive before claim + `within` and failed after; it is never successful, and a matching reading wins. A command missing the named setting is inconclusive.
+- **The device's own before-and-after carries `wanted`**, the value the command asked for. Without an `expect`, a report counts only when it changed to `wanted`. The Gateway sends it (VERSION 0.3.4).
+- **A device report for a capability the device's registry entry does not name is dropped** at finish, from the classification and from the stored Device_Answer (in the repository, which has the registry; the controller only checks the shape).
+- **`app.settle_action_outcome` returns false when already settled** instead of raising, so the caller's transaction stays usable.
+- **A reading the device dated up to 5 seconds before the claim counts when it arrived after it** (`CLOCK_GRACE_SECONDS`), for a board whose clock runs slow.
+- **An entry with an `expect` needs its `within`**, and a reason never exceeds 500 characters (values in it are cut to 60).
+- **`splitReason` splits only an inconclusive reason.**
+- The registry check refuses each malformed form, an unknown `{setting}`, a negative tolerance, a tolerance beside `changes`, a `matches` of no fields, and an `answeredBy` that is not a reading of the same model.
+
+### Changed at the verification pass
+
+- **A miss is decided at judging time.** Once `now` is past claim + `within`, the latest fresh reading of the expected capability in the window that does not match is a miss, citing it. Before, a miss needed the reading itself taken after claim + `within`, so a stuck relay, whose only reading is the Gateway's answer about 2 seconds after the command, stayed inconclusive.
+- **Evidence has a window.** It ends at the result time (`finishedAt`, a new input; the time of judging at finish) plus `within`; without a result time, at claim + `within`. The job reads readings only up to that end. An Observation that names another action as the one it answers (`answersOtherAction`) is never evidence. So a retry that works, or a person switching the plug by hand later, cannot settle an earlier action.
+- **The clock grace applies only to the action's own linked answer** (Requirement 2.4). Every other reading uses the claim as a strict cutoff.
+- **A device report's `wanted` is checked against the stored command**: it must equal one of the command's values, or the command must carry no value but its operation and `wanted` be true (an unlock).
+- **`answeredBy` is refused on an entry that returns nothing.**
+- **Not done, and why:** the review asked to drop an Observation that already showed the wanted value before the claim, "if consistent". It is not: deciding it needs readings from before the claim to change the result, which Requirement 2.4 and Property 3 forbid. The device report case (2.5) is decided by the report's own `before`, which is part of the report. A Tapo switch commanded to the state it was already in is therefore judged successful from its answer; the owner may want 2.5 widened, which would change Property 3.
+
 The device's own word: the Gateway's Tuya driver already reads the device before and after. It now puts that in `response.evidence` as `{ capability, value, before, at }`. The server turns it into an Evidence_Item of source `device_report`. Boards that send no `evidence` are judged on Observations alone, so the Roomba's "dock" is `inconclusive` until the Roomba's own state reading arrives and an `expect` says what it must show. That is the honest result today (see decision 2).
 
 ## The registry's `expect`
@@ -101,6 +139,24 @@ An action entry may carry:
 or `{ "reading": "<capability>", "changes": true }`. `catalog.check_action_entries` is extended (not replaced) to refuse an `expect` that is not an object, has a `reading` that is not the name of a read capability in the same model, has both or neither of `becomes` and `changes`, or has a `becomes` that is not a string, number or boolean, each with its own message. An entry with none is accepted. The names used by the existing models are read in task 1.1; no capability name is invented here.
 
 The migration adds `expect` only to entries whose reading it can read from an existing model. An entry it cannot match stays without one and is judged by rules 5 and 6.
+
+### Task 1.1: every action in the registry, and the reading that could show it
+
+Read on the merged main of 2026-11-21 (migrations up to `1762100000070`). Tapo arrived on main after this spec was written (`1762100000068`), so it is listed too. Tuya's three actions have a `command` or an `operation` but no Action_Entry, so they cannot carry an `expect` without one, and adding an entry would change the command `app.bounded_command` builds for them.
+
+| Model | Action | `returns` | `within` | A read capability that could show it | `expect` added |
+|---|---|---|---|---|---|
+| irobot-roomba-960, irobot-braava-jet-m6 | `local.action.bounded-start-stop` | path | 240 | `local.telemetry.robot-path` arrives (rule 5) | none: rule 5 already judges the path |
+| irobot-roomba-960 | `local.action.find` | nothing | - | none: no reading shows a sound was played | none (decision 2) |
+| irobot-roomba-960 | `local.action.dock` | nothing | - | `local.telemetry.robot-state`, but its docked value is not recorded in the registry | none (decision 2) |
+| raspberry-pi-camera | `pi.camera.take-picture` | picture | 30 | the linked picture (rule 5) | none (decision 6) |
+| tapo-l530e | `tapo.action.switch`, `set-brightness`, `set-white-temperature`, `set-colour` | reading | 10 | `tapo.reading.power`, `brightness`, `white-temperature`, `hue`; the value depends on the setting, which a fixed `becomes` cannot name | none (decision 6) |
+| tapo-p105 | `tapo.action.switch` | reading | 10 | `tapo.reading.power`, value depends on the setting | none (decision 6) |
+| tuya-smoke-alarm | `tuya.action.alarm-mute` | no entry | - | the Gateway's own before-and-after of the `muffling` code (rule 5a below) | none: no entry |
+| tuya-door-lock | `tuya.action.remote-unlock` | no entry | - | the Gateway's unlock log, `tuya.event.unlock-app` (rule 5a below) | none: no entry |
+| raspberry-pi-zero-w, smart-light-switch, tplink-tapo-c520ws | `pi.usb.serial-relay`, `local.action.bounded-on-then-off`, `onvif.ptz-control` | no entry | - | none | none: no entry |
+
+So the first build added no `expect` to any entry. After review, the Tapo controls get one whose value comes from their own setting, and the Roomba's run names its path reading in `answeredBy` (see "Changed at review").
 
 ## Where it runs
 

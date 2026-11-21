@@ -34,6 +34,7 @@ const ids = Object.freeze({
   operator: "7e000000-0000-4000-8000-00000000000a",
 });
 const NAME = "Tuya gateway test";
+const DOWN_CHECK_DATABASE = "dr_tuya_down_check";
 const UNLOCK = "tuya.action.remote-unlock";
 const MUTE = "tuya.action.alarm-mute";
 
@@ -103,7 +104,11 @@ describeDatabase("PostgreSQL: Tuya devices through the Gateway (the database)", 
     runner.run(asGateway(principalId, "action_claim", providerId), (repositories) => repositories.deviceActions.claimNext());
   const finishAs = (principalId: string, providerId: string, actionId: string, claimId: string) =>
     runner.run(asGateway(principalId, "action_result", providerId), (repositories) =>
-      repositories.deviceActions.finish(actionId, claimId, { sent: "sent", outcome: "successful", response: { summary: "Unlocked." } }));
+      repositories.deviceActions.finish(actionId, claimId, { sent: "sent", outcome: "successful", response: {
+        summary: "Unlocked.",
+        // The Gateway's own before-and-after: what makes it successful, not the word (Classify outcomes, Requirement 5.6).
+        evidence: { capability: "tuya.event.unlock-app", before: false, value: true, wanted: true, at: new Date().toISOString() },
+      } }));
   const status = async (providerId: string, name: string) =>
     (await pool.query("SELECT status, owner_enabled, removed_at FROM app.provider_capability WHERE provider_id = $1 AND name = $2", [providerId, name])).rows[0];
 
@@ -135,6 +140,7 @@ describeDatabase("PostgreSQL: Tuya devices through the Gateway (the database)", 
   afterAll(async () => {
     await cleanup(pool);
     await pool.end();
+    await dropThrowaway(databaseUrl, DOWN_CHECK_DATABASE);
   });
 
   it("lets a Gateway claim and finish an action for an assigned device, once", async () => {
@@ -503,7 +509,7 @@ describeDatabase("PostgreSQL: Tuya devices through the Gateway (the database)", 
   // (migrating is a no-op the next time); the Down section runs inside a transaction that is rolled back.
   it("puts the old state back when its Down Migration runs", async () => {
     const admin = new Pool({ connectionString: databaseUrl, max: 1 });
-    const name = "dr_tuya_down_check";
+    const name = DOWN_CHECK_DATABASE;
     try {
       const found = await admin.query("SELECT 1 FROM pg_database WHERE datname = $1", [name]);
       if (found.rowCount === 0) await admin.query(`CREATE DATABASE ${name}`);
@@ -551,6 +557,17 @@ describeDatabase("PostgreSQL: Tuya devices through the Gateway (the database)", 
     }
   }, 180_000);
 });
+
+/** The throwaway database the down-migration check makes is removed when the file's tests end, so none is left behind. */
+async function dropThrowaway(url: string | undefined, name: string): Promise<void> {
+  if (!url) return;
+  const admin = new Pool({ connectionString: url, max: 1 });
+  try {
+    await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+  } finally {
+    await admin.end();
+  }
+}
 
 async function cleanup(pool: Pool): Promise<void> {
   const gateways = await pool.query<{ id: string; service_principal_id: string }>(

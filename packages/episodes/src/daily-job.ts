@@ -8,6 +8,8 @@ import type { TenantRepositories, TenantTransactionRunner, VerifiedPrincipalCont
 import { assembleDay } from "./assemble.js";
 import { produceEpisode, type ProduceOptions, type ProducedEpisode } from "./produce.js";
 import type { EpisodeMaterial } from "./types.js";
+import { draftPost } from "./social/caption.js";
+import { PLATFORMS, PLATFORM_NAMES } from "./social/platforms.js";
 
 export type DailyJobDependencies = Readonly<{
   runner: TenantTransactionRunner;
@@ -108,6 +110,8 @@ export async function runDailyEpisode(deps: DailyJobDependencies, request: Daily
       plan: produced.plan,
       videoKey,
       seconds: produced.seconds,
+      // One draft for each Platform, every time and without reading the World's accounts: the database makes a post only for an account that exists.
+      drafts: Object.fromEntries(PLATFORM_NAMES.map((name) => [name, draftPost(postText, PLATFORMS[name])])),
     }));
     return { episodeId, localDate, status: "draft", title: saved.title ?? produced.plan.title, seconds: produced.seconds };
   } catch (error) {

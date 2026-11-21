@@ -20,7 +20,7 @@ This story builds on, and does not redefine:
 
 - **Action_Record**: One action's lifecycle row, `app.action_record`, with its `command_status` (`not_claimed`, `claimed`, `not_sent`, `sent`, `uncertain`) and its `outcome` (`successful`, `failed`, `inconclusive`).
 - **Device_Answer**: What the board or Gateway says about a command in its result: the `sent` word and the `response` object. It is a record of what the device said, never of what happened.
-- **Expectation**: An optional `expect` object in an action's registry entry that says what a fresh reading must show for the action to have worked. It is one of `{ "reading": <capability name>, "becomes": <value> }` or `{ "reading": <capability name>, "changes": true }`.
+- **Expectation**: An optional `expect` object in an action's registry entry that says what a fresh reading must show for the action to have worked. It is one of `{ "reading": <capability name>, "becomes": <value>, "tolerance"?: <number> }`, `{ "reading": <capability name>, "matches": { <field>: <value>, ... }, "tolerance"?: <number> }` or `{ "reading": <capability name>, "changes": true }`, where a value may be `"{setting}"`, the value the command asked for in that setting. (Placeholders, `tolerance` and `matches` were added at review.)
 - **Evidence_Item**: One fresh fact the classifier may use: an Observation of the action's own device taken after the command was claimed, or a before-and-after reading the device reports in its Device_Answer (`response.evidence`).
 - **Classification**: The classifier's result: the outcome, a plain reason, the Evidence_Items it cites, and, for `inconclusive`, the evidence that was missing.
 - **Outcome_Line**: The one Channel line that says how an action went, as the V2 Mates choose to move story defines it.
@@ -49,9 +49,9 @@ This story builds on, and does not redefine:
 #### Acceptance Criteria
 
 1. WHEN post-action Evidence_Items show that the intended result occurred, THE system SHALL report a successful outcome and cite those Evidence_Items.
-2. WHERE the action's registry entry has an Expectation, THE intended result SHALL be that a fresh reading of the named capability, taken after the command was claimed, becomes the stated value, or differs from the reading taken before the command when the Expectation says `changes`.
-3. WHERE the action's entry has no Expectation and returns a picture, a reading or a path, THE intended result SHALL be that the device's own Observation of that kind arrived after the command was claimed.
-4. A reading taken before the command was claimed SHALL NOT count as evidence of the result, whatever its value.
+2. WHERE the action's registry entry has an Expectation, THE intended result SHALL be that a fresh reading of the named capability, taken after the command was claimed, becomes the stated value (the command's own value for a `"{setting}"`, within the stated tolerance for a number), has each named field at its stated value when the Expectation says `matches`, or differs from the reading taken before the command when the Expectation says `changes`. A reading that does not show it SHALL never make the outcome successful, and a matching reading SHALL win over one that does not match.
+3. WHERE the action's entry has no Expectation and returns a picture, a reading or a path, THE intended result SHALL be that the device's own answer to this action (its linked result), or a fresh Observation of the read capability the entry names as what answers it (`answeredBy`), arrived after the command was claimed. Any other Observation of the device SHALL NOT count. (Narrowed at review: before it, any fresh Observation of the device counted.)
+4. A reading taken before the command was claimed SHALL NOT count as evidence of the result, whatever its value, with one exception: the action's own linked answer (the Observation that names this action as the one it answers), dated by the device up to 5 seconds before the claim and received by the server after the claim, SHALL count, because a board's clock may run a little slow. No other reading gets this grace. Nor SHALL a reading count that names another action as the one it answers, or that was taken after the action's window, which ends at its result time plus its `within`. (The grace and the window were added at review; the time used is the device's own when it gives one, else the time the server received it.)
 5. A reading the device reports as already having the intended value before the command SHALL NOT make the outcome successful, because it does not show the command did anything.
 
 ### Requirement 3: A shown miss is a failed outcome
@@ -64,7 +64,7 @@ This story builds on, and does not redefine:
 
 1. WHEN post-action Evidence_Items show that the intended result did not occur, THE system SHALL report a failed outcome and cite those Evidence_Items.
 2. WHEN the command was not sent, THE system SHALL report a failed outcome with the reason that nothing was sent, and SHALL NOT cite any Evidence_Item.
-3. A fresh reading of the named capability with a value other than the expected one, taken after the command was claimed and after the device's `within` time, SHALL show a miss. The same reading taken before `within` has passed SHALL NOT, because the device may still be moving.
+3. WHEN the device's `within` time since the claim has passed at the time of judging, the latest fresh reading of the named capability in the action's window, if its value is not the expected one, SHALL show a miss. Before `within` has passed, no reading SHALL show a miss, because the device may still be moving. (Changed at review: the miss was first decided by when the reading was taken, which left a stuck relay inconclusive, since its only reading is the answer a few seconds after the command.)
 4. THE system SHALL NOT report a failed outcome because evidence is missing. Missing evidence is Requirement 4.
 
 ### Requirement 4: Missing or insufficient evidence is inconclusive, and says what is missing
@@ -88,10 +88,10 @@ This story builds on, and does not redefine:
 
 1. THE classifier SHALL be one pure function with no database, clock, network or model call. It SHALL take the command status, the Device_Answer, the Expectation, the Evidence_Items and the time, and return one Classification.
 2. WHEN a board or Gateway finishes an action, THE system SHALL store the outcome the classifier returns for what is known then, and SHALL NOT store the `outcome` word the board sent as the outcome. The board's word is kept in the Device_Answer.
-3. WHEN the `action_outcome` job runs after the action's `within` time (or at once when it returns nothing), THE system SHALL classify again with every fresh Evidence_Item of the device since the claim, store the result once, and then post the Outcome_Line from it.
+3. WHEN the `action_outcome` job runs after the action's `within` time (or at once when it returns nothing), THE system SHALL classify again with every fresh Evidence_Item of the device in the action's window (from the claim to its result time plus its `within`), store the result once, and then post the Outcome_Line from it.
 4. THE stored Action_Record SHALL carry the ids of the cited Observations (`post_observation_ids`, which exists and is unused) and the Classification's plain reason.
 5. THE Outcome_Line SHALL say the reason and show the cited Observations and pictures beside it.
-6. A device's own check, such as the Tuya driver's reading before and after a command, SHALL reach the classifier as an Evidence_Item in the Device_Answer's `evidence` object, and SHALL be treated like an Observation: it counts only if it shows a change or a value the Expectation names.
+6. A device's own check, such as the Tuya driver's reading before and after a command, SHALL reach the classifier as an Evidence_Item in the Device_Answer's `evidence` object, and SHALL be treated like an Observation: it counts only if it shows a value the Expectation names or, without one, a change to the value the command asked for (the report's `wanted`), and only when `wanted` agrees with the stored command: it equals one of the command's values, or the command carries no value but its operation and `wanted` is true. (The comparison with the asked-for value, and its check against the stored command, were added at review.)
 7. THE Roomba board's, the Gateway's and the camera's own `outcome` words SHALL keep being sent unchanged for older programs; the server SHALL ignore them as described in 5.2 and SHALL NOT refuse a result for carrying one.
 
 ### Requirement 6: The command ledger is proved safe for every action

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { DeviceActionError, MovementCapabilityError, ReturnPolicyError } from "@dead-reckoning/postgres";
 import { parseOwnerReturnRequest, returnPolicyFor, returnPolicyView, ReturnPolicyInputError, type ReturnPolicyView } from "./return-policy.js";
 import type {
@@ -10,9 +10,11 @@ import type {
 } from "@dead-reckoning/postgres";
 
 import {
-  matePortraitPrompt, mentionedMates, parseWorldTheme, PortraitError, validateWorldTheme, WorldThemeError,
+  matePortraitPrompt, mentionedMates, parseWorldTheme, PortraitError, seal, signState, validateWorldTheme, verifyState, WorldThemeError,
   type PortraitPainter, type WorldTheme, type WorldThemeDesign,
 } from "@dead-reckoning/application";
+import { draftPost, fitsLimit, PLATFORMS, PLATFORM_NAMES, PostError, type PlatformName } from "@dead-reckoning/episodes";
+import type { PostMode } from "@dead-reckoning/postgres";
 
 import { deviceActionView, GATEWAY_ONLINE_MS, projectWorld, proposalView, type WorldView } from "./animates-world.js";
 import { installCommand, newPairingCode } from "./controllers.js";
@@ -28,6 +30,8 @@ import { gatewayInstallCommand } from "./gateways.js";
 import { postMemberMessage } from "./channel-work.js";
 import { loopFor } from "./movement-loop-view.js";
 import { projectEpisode, type EpisodeLauncher, type EpisodeMedia, type EpisodeView } from "./episodes.js";
+import { charsLeft, projectPost, type SocialPlatformView } from "./social-posts.js";
+import type { SocialServices } from "./social-services.js";
 import { isImageId, memberImagePath, memberStillPath, themeView, type SkinImage, type SkinImageStore, type ThemeView } from "./skin-images.js";
 
 export type OrganizationRole = "administrator" | "operator" | "observer";
@@ -51,20 +55,6 @@ export interface SessionVerifier {
   verify(accessToken: string): Promise<Readonly<{ subject: string }>>;
 }
 
-export type ModelProposal = Readonly<{
-  manufacturer: string;
-  model: string;
-  category: string;
-  /** One of the registry's device types; the database refuses any other. */
-  type: string;
-  connectionType: "direct" | "vendor_cloud" | "local_bridge" | null;
-  connectionDetail: string;
-  capabilities: readonly Readonly<{ name: string; kind: "read" | "physical_action"; summary: string; command?: unknown; sensitive?: unknown; reports?: unknown; action?: unknown; verbs?: unknown }>[];
-  notes: string;
-  /** Ways to connect the model, only ever reached through a gateway; none for most proposals. */
-  connections: readonly Readonly<Record<string, unknown>>[];
-}>;
-
 /** One of a World's Gateways as its owner sees it. Never a token, a hash or a pairing code. */
 export type GatewayView = Readonly<{
   id: string;
@@ -80,7 +70,6 @@ export type GatewayView = Readonly<{
 export interface WorldDirectory {
   listWorlds(subject: string): Promise<readonly MemberWorld[]>;
   createWorld(subject: string, name: string, description: string, slug?: string | null): Promise<Readonly<{ environmentId: string }>>;
-  proposeModel(subject: string, proposal: ModelProposal): Promise<Readonly<{ id: string }>>;
 }
 
 type QueryExecutor = {
@@ -130,17 +119,6 @@ export class PgWorldDirectory implements WorldDirectory {
     const environmentId = result.rows[0]?.environment_id;
     if (environmentId === undefined) throw new Error("World creation returned no world");
     return { environmentId };
-  }
-
-  async proposeModel(subject: string, proposal: ModelProposal): Promise<Readonly<{ id: string }>> {
-    const result = await makerQuery(() => this.database.query<{ id: string }>(
-      "SELECT catalog.propose_device_model($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::jsonb, $10) AS id",
-      [subject, proposal.manufacturer, proposal.model, proposal.category, proposal.connectionType,
-        proposal.connectionDetail, JSON.stringify(proposal.capabilities), proposal.notes, JSON.stringify(proposal.connections), proposal.type],
-    ));
-    const id = result.rows[0]?.id;
-    if (id === undefined) throw new Error("Proposal returned no model");
-    return { id };
   }
 }
 
@@ -221,6 +199,7 @@ export class UserWorldsService {
     private readonly runner: TenantTransactionRunner,
     private readonly episodes: Readonly<{ media?: EpisodeMedia; launcher?: EpisodeLauncher }> = {},
     private readonly skins?: SkinStudio,
+    private readonly social?: Readonly<{ services: SocialServices; publicOrigin?: string }>,
   ) {}
 
   readonly #designsByUser = new Map<string, number[]>();
@@ -260,40 +239,6 @@ export class UserWorldsService {
         .catch(() => undefined);
     }
     return world;
-  }
-
-  async proposeModel(accessToken: string | undefined, input: Readonly<Record<string, unknown>>): Promise<Readonly<{ id: string }>> {
-    const subject = await this.#subject(accessToken);
-    const text = (value: unknown) => (typeof value === "string" ? value : "");
-    const connection = text(input.connectionType);
-    const capabilities = Array.isArray(input.capabilities) ? input.capabilities : [];
-    return this.directory.proposeModel(subject, {
-      manufacturer: text(input.manufacturer),
-      model: text(input.model),
-      category: text(input.category),
-      // No type means Other, as the nine-argument registry function gives; the database refuses any other unknown value.
-      type: typeof input.type === "string" ? input.type : "other",
-      connectionType: connection === "direct" || connection === "vendor_cloud" || connection === "local_bridge" ? connection : null,
-      connectionDetail: text(input.connectionDetail),
-      capabilities: capabilities.map((item) => {
-        const capability = (item ?? {}) as Record<string, unknown>;
-        // A Control's command, its sensitive mark and an event's mark pass through; the registry check refuses a bad one.
-        return {
-          name: text(capability.name).trim(),
-          kind: capability.kind === "physical_action" ? "physical_action" as const : "read" as const,
-          summary: text(capability.summary).trim(),
-          ...(capability.command === undefined ? {} : { command: capability.command }),
-          ...(capability.sensitive === undefined ? {} : { sensitive: capability.sensitive }),
-          ...(capability.reports === undefined ? {} : { reports: capability.reports }),
-          // An action's entry passes through as it does a command; the registry check refuses a bad one.
-          ...(capability.action === undefined ? {} : { action: capability.action }),
-          // What it does passes through the same way; the registry check refuses a bad list.
-          ...(capability.verbs === undefined ? {} : { verbs: capability.verbs }),
-        };
-      }),
-      notes: text(input.notes),
-      connections: gatewayWay(input.gateway),
-    });
   }
 
   async getWorld(accessToken: string | undefined, environmentId: string): Promise<MemberWorldView> {
@@ -364,47 +309,23 @@ export class UserWorldsService {
     return this.getWorld(accessToken, environmentId);
   }
 
-  /** The owner hides one read capability of a device from its card and from the Mates, or shows it again. */
-  async setCapabilityHidden(
+  /** The owner sets one capability In use, Not using or Not on this device; one control for what the switch and the hide link did. */
+  async setCapabilityUse(
     accessToken: string | undefined,
     environmentId: string,
     providerId: string,
     capability: string,
-    hidden: unknown,
+    use: unknown,
   ): Promise<MemberWorldView> {
     const membership = await this.#owner(accessToken, environmentId);
     if (!DEVICE_ID.test(providerId) || capability.length > MAX_CAPABILITY_NAME) {
       throw new UserWorldsError("invalid_input", "That is not a device and capability of this world.");
     }
-    if (typeof hidden !== "boolean") throw new UserWorldsError("invalid_input", "Say whether to hide it or show it.");
+    if (use !== "in_use" && use !== "not_using" && use !== "not_on_device") {
+      throw new UserWorldsError("invalid_input", "Say whether it is in use, not using, or not on this device.");
+    }
     await this.runner.run(contextFor(membership, "action_approval"), (repositories) =>
-      repositories.worldSetup.setCapabilityHidden(environmentId, providerId, capability, hidden));
-    return this.getWorld(accessToken, environmentId);
-  }
-
-  /** The owner turns one physical capability On or Off. Off expires its waiting actions; approval is not touched. */
-  async setCapabilitySwitch(
-    accessToken: string | undefined,
-    environmentId: string,
-    providerId: string,
-    capability: string,
-    enabled: unknown,
-  ): Promise<MemberWorldView> {
-    const membership = await this.#owner(accessToken, environmentId);
-    // A malformed id or name is the caller's mistake (400), not a database error (500).
-    if (!DEVICE_ID.test(providerId) || capability.length > MAX_CAPABILITY_NAME) {
-      throw new UserWorldsError("invalid_input", "That is not a device and capability of this world.");
-    }
-    if (typeof enabled !== "boolean") throw new UserWorldsError("invalid_input", "Say whether to switch it on or off.");
-    try {
-      await this.runner.run(contextFor(membership, "action_approval"), (repositories) =>
-        repositories.deviceActions.setSwitch(environmentId, providerId, capability, enabled));
-    } catch (error) {
-      if (error instanceof DeviceActionError) {
-        throw new UserWorldsError(error.code === "not_allowed" ? "forbidden" : error.code === "not_found" ? "not_found" : "invalid_input", sentence(error.message));
-      }
-      throw error;
-    }
+      repositories.worldSetup.setCapabilityUse(environmentId, providerId, capability, use));
     return this.getWorld(accessToken, environmentId);
   }
 
@@ -764,9 +685,175 @@ export class UserWorldsService {
 
   async listEpisodes(accessToken: string | undefined, environmentId: string): Promise<readonly EpisodeView[]> {
     const membership = await this.#membership(accessToken, environmentId);
-    const records = await this.runner.run(contextFor(membership, "tenant_read"), (repositories) =>
-      repositories.episodes.list(environmentId));
-    return records.map(projectEpisode);
+    return this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => {
+      const records = await repositories.episodes.list(environmentId);
+      const posts = await repositories.social.listPosts(environmentId, records.map((record) => record.id));
+      const accounts = new Map((await repositories.social.listAccounts(environmentId)).map((account) => [account.id, account]));
+      return records.map((record) => {
+        const mine = posts.filter((post) => post.episodeId === record.id)
+          .map((post) => projectPost(post, post.accountId === null ? undefined : accounts.get(post.accountId)));
+        // An episode with no post shows none, so the list is as it was for a World with no account.
+        return mine.length === 0 ? projectEpisode(record) : { ...projectEpisode(record), posts: mine };
+      });
+    });
+  }
+
+  // ── Social accounts and posts ──────────────────────────────────────────────
+
+  /** One row for each Platform: what it needs, whether this server can post to it, and the connected account. Members only. */
+  async listSocial(accessToken: string | undefined, environmentId: string): Promise<readonly SocialPlatformView[]> {
+    const membership = await this.#membership(accessToken, environmentId);
+    const accounts = await this.runner.run(contextFor(membership, "tenant_read"), (repositories) => repositories.social.listAccounts(environmentId));
+    return PLATFORM_NAMES.map((name) => {
+      const facts = PLATFORMS[name];
+      const account = accounts.find((item) => item.platform === name);
+      return {
+        platform: name, label: facts.label, needs: facts.needs, captionLimit: facts.captionLimit, hashtagLimit: facts.hashtagLimit ?? null,
+        available: this.social?.services.platform(name) !== undefined,
+        account: account === undefined ? null : { id: account.id, name: account.accountName, mode: account.postMode, status: account.status },
+      };
+    });
+  }
+
+  /** The Platform's consent address for this owner, with a signed state that is good for 10 minutes and once. */
+  async socialConnect(accessToken: string | undefined, environmentId: string, platformName: string): Promise<Readonly<{ url: string }>> {
+    const membership = await this.#owner(accessToken, environmentId);
+    const { platform, name, keys, origin } = this.#socialPlatform(platformName);
+    const nonce = randomBytes(18).toString("base64url");
+    const expires = Date.now() + 10 * 60_000;
+    const state = signState(keys, { environmentId, platform: name, userId: membership.userId, nonce, expires });
+    await socialQuery(() => this.runner.run(contextFor(membership, "social_account_manage"), (repositories) =>
+      repositories.social.beginConnect(environmentId, name, createHash("sha256").update(nonce).digest(), new Date(expires))));
+    return { url: platform.authorizeUrl(state, `${origin}/social/${name}/callback`) };
+  }
+
+  /** The Platform sent the owner back. The state must be ours, this owner's, this World's and Platform's, unspent and under 10 minutes old. */
+  async socialComplete(
+    accessToken: string | undefined, environmentId: string, platformName: string,
+    input: Readonly<{ code?: unknown; state?: unknown; error?: unknown; errorDescription?: unknown }>,
+  ): Promise<readonly SocialPlatformView[]> {
+    const membership = await this.#owner(accessToken, environmentId);
+    const { platform, name, keys, origin } = this.#socialPlatform(platformName);
+    const invalid = new UserWorldsError("invalid_input", "That sign-in is not valid or has run out. Start again from Connect.");
+    const payload = typeof input.state === "string" ? verifyState(keys, input.state) : null;
+    if (payload === null || payload.environmentId !== environmentId || payload.platform !== name || payload.userId !== membership.userId
+      || typeof payload.expires !== "number" || payload.expires < Date.now() || typeof payload.nonce !== "string") throw invalid;
+    const spent = await socialQuery(() => this.runner.run(contextFor(membership, "social_account_manage"), (repositories) =>
+      repositories.social.spendConnectState(environmentId, name, createHash("sha256").update(payload.nonce as string).digest())));
+    if (!spent) throw invalid;
+    if (typeof input.error === "string" && input.error !== "") {
+      const why = typeof input.errorDescription === "string" ? input.errorDescription.slice(0, 200) : input.error.slice(0, 200);
+      throw new UserWorldsError("invalid_input", `${PLATFORMS[name].label} did not allow it: ${why}`);
+    }
+    if (typeof input.code !== "string" || input.code === "" || input.code.length > 2_000) throw invalid;
+    try {
+      const { credential, accountName } = await platform.exchange(input.code, `${origin}/social/${name}/callback`);
+      await socialQuery(() => this.runner.run(contextFor(membership, "social_account_manage"), (repositories) => repositories.social.saveAccount({
+        environmentId, platform: name, accountName, sealedCredential: seal(keys, { environmentId, platform: name }, JSON.stringify(credential)),
+        issuedAt: new Date(credential.issuedAt), expiresAt: credential.expiresAt === null ? null : new Date(credential.expiresAt),
+        refreshDueAt: platform.refreshDueAt(credential),
+      })));
+    } catch (error) {
+      if (error instanceof PostError) throw new UserWorldsError("invalid_input", error.reason);
+      throw error;
+    }
+    return this.listSocial(accessToken, environmentId);
+  }
+
+  async socialSetMode(accessToken: string | undefined, environmentId: string, accountId: string, mode: unknown): Promise<readonly SocialPlatformView[]> {
+    const membership = await this.#owner(accessToken, environmentId);
+    if (mode !== "ask" && mode !== "auto") throw new UserWorldsError("invalid_input", "Choose Ask me first or Post automatically.");
+    await socialQuery(() => this.runner.run(contextFor(membership, "social_account_manage"), (repositories) =>
+      repositories.social.setPostMode(environmentId, accountId, mode as PostMode)));
+    return this.listSocial(accessToken, environmentId);
+  }
+
+  /**
+   * Deletes the login and cancels the account's waiting and queued posts. Posted and failed posts stay with their links.
+   * shortcut: no Platform offers a revoke today (Instagram has none), so nothing is revoked at the Platform. Add it when
+   * an adapter has `revoke`, which needs the worker's access to read the login.
+   */
+  async socialDisconnect(accessToken: string | undefined, environmentId: string, accountId: string): Promise<readonly SocialPlatformView[]> {
+    const membership = await this.#owner(accessToken, environmentId);
+    await socialQuery(() => this.runner.run(contextFor(membership, "social_account_manage"), (repositories) =>
+      repositories.social.deleteAccount(environmentId, accountId)));
+    return this.listSocial(accessToken, environmentId);
+  }
+
+  /** "Post this episode": one waiting post for one account, for a draft or approved episode. A Reviewer only. */
+  async createPost(accessToken: string | undefined, environmentId: string, episodeId: string, accountId: unknown): Promise<readonly EpisodeView[]> {
+    const membership = await this.#reviewer(accessToken, environmentId);
+    if (typeof accountId !== "string") throw new UserWorldsError("invalid_input", "Choose an account.");
+    await socialQuery(() => this.runner.run(contextFor(membership, "episode_review"), async (repositories) => {
+      const episode = await repositories.episodes.find(environmentId, episodeId);
+      const account = await repositories.social.findAccount(environmentId, accountId);
+      if (episode === null || account === null) throw new UserWorldsError("not_found", "That episode or account was not found.");
+      await repositories.social.createPost(environmentId, episodeId, accountId, draftPost(episode.postText ?? "", PLATFORMS[account.platform]));
+    }));
+    return this.listEpisodes(accessToken, environmentId);
+  }
+
+  /** Edits a waiting or failed post, refusing a caption over the Platform's limit. */
+  async editPost(
+    accessToken: string | undefined, environmentId: string, episodeId: string, postId: string,
+    input: Readonly<{ caption?: unknown; hashtags?: unknown }>,
+  ): Promise<readonly EpisodeView[]> {
+    const membership = await this.#reviewer(accessToken, environmentId);
+    const caption = typeof input.caption === "string" ? input.caption.trim() : "";
+    const hashtags = Array.isArray(input.hashtags) ? input.hashtags.map((tag) => (typeof tag === "string" ? tag.trim() : "")) : [];
+    if (caption === "" || caption.length > 10_000) throw new UserWorldsError("invalid_input", "Write a caption.");
+    if (hashtags.length > 200 || hashtags.some((tag) => !/^#\S+$/u.test(tag))) {
+      throw new UserWorldsError("invalid_input", "Each hashtag starts with # and has no spaces.");
+    }
+    await socialQuery(() => this.runner.run(contextFor(membership, "episode_review"), async (repositories) => {
+      const post = await repositories.social.findPost(environmentId, postId);
+      if (post === null || post.episodeId !== episodeId) throw new UserWorldsError("not_found", "That post was not found.");
+      const rules = PLATFORMS[post.platform];
+      if (!fitsLimit(caption, hashtags, rules)) {
+        const over = -charsLeft(caption, hashtags, post.platform);
+        throw new UserWorldsError("invalid_input", rules.hashtagLimit !== undefined && hashtags.length > rules.hashtagLimit
+          ? `${rules.label} allows ${rules.hashtagLimit} hashtags.`
+          : `That is ${over} character${over === 1 ? "" : "s"} over ${rules.label}'s limit of ${rules.captionLimit}.`);
+      }
+      await repositories.social.editPost(environmentId, postId, caption, hashtags);
+    }));
+    return this.listEpisodes(accessToken, environmentId);
+  }
+
+  /** Post now, "Approve and post", and Try again. Approving a waiting post on a Draft approves the episode in the same transaction. */
+  async approvePost(accessToken: string | undefined, environmentId: string, episodeId: string, postId: string): Promise<readonly EpisodeView[]> {
+    const membership = await this.#reviewer(accessToken, environmentId);
+    await socialQuery(() => this.runner.run(contextFor(membership, "episode_review"), async (repositories) => {
+      const post = await repositories.social.findPost(environmentId, postId);
+      if (post === null || post.episodeId !== episodeId) throw new UserWorldsError("not_found", "That post was not found.");
+      const episode = await repositories.episodes.find(environmentId, episodeId);
+      if (post.state === "waiting" && episode?.status === "draft") await repositories.episodes.review(environmentId, episodeId, "approved");
+      await repositories.social.approvePost(environmentId, postId);
+    }));
+    return this.listEpisodes(accessToken, environmentId);
+  }
+
+  async cancelPost(accessToken: string | undefined, environmentId: string, episodeId: string, postId: string): Promise<readonly EpisodeView[]> {
+    const membership = await this.#reviewer(accessToken, environmentId);
+    await socialQuery(() => this.runner.run(contextFor(membership, "episode_review"), async (repositories) => {
+      const post = await repositories.social.findPost(environmentId, postId);
+      if (post === null || post.episodeId !== episodeId) throw new UserWorldsError("not_found", "That post was not found.");
+      await repositories.social.cancelPost(environmentId, postId);
+    }));
+    return this.listEpisodes(accessToken, environmentId);
+  }
+
+  /** The Platform, its adapter and the keys, or the reason this server cannot connect it. */
+  #socialPlatform(platformName: string) {
+    const name = PLATFORM_NAMES.find((candidate) => candidate === platformName) as PlatformName | undefined;
+    if (name === undefined) throw new UserWorldsError("not_found", "That platform is not supported.");
+    const platform = this.social?.services.platform(name);
+    const keys = this.social?.services.keys;
+    const origin = this.social?.publicOrigin?.replace(/\/+$/u, "");
+    if (platform === undefined || keys === undefined || origin === undefined) {
+      throw new UserWorldsError("forbidden", `${PLATFORMS[name].label} is not available on this server.`);
+    }
+    return { platform, name, keys, origin };
   }
 
   async episodeVideo(
@@ -881,7 +968,7 @@ export class UserWorldsService {
 
 function contextFor(
   membership: MemberWorld,
-  operation: "tenant_read" | "tenant_admin" | "episode_review" | "channel_speak" | "action_approval",
+  operation: "tenant_read" | "tenant_admin" | "episode_review" | "channel_speak" | "action_approval" | "social_account_manage",
 ): VerifiedPrincipalContext {
   return {
     principalId: membership.userId,
@@ -907,24 +994,17 @@ async function makerQuery<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-/**
- * The one way to connect a proposal may carry: through a gateway, by a protocol,
- * with each protocol feature mapped to one of the model's capabilities. The
- * names are the protocol's own, never ones fixed here; the registry checks them.
- */
-function gatewayWay(value: unknown): readonly Readonly<Record<string, unknown>>[] {
-  if (value === undefined || value === null) return [];
-  const { protocol, features, defaults } = value as { protocol?: unknown; features?: unknown; defaults?: unknown };
-  const entries = (object: unknown) => (object !== null && typeof object === "object" && !Array.isArray(object)
-    ? Object.entries(object as Record<string, unknown>) : []);
-  const mapped = Object.fromEntries(entries(features).filter(([, capability]) => typeof capability === "string" && capability !== ""));
-  if (typeof protocol !== "string" || protocol === "") throw new UserWorldsError("invalid_input", "Choose the protocol the gateway uses.");
-  if (Object.keys(mapped).length === 0) throw new UserWorldsError("invalid_input", "Map at least one of the protocol's features to a capability.");
-  const given = Object.fromEntries(entries(defaults).filter(([, item]) => typeof item === "string" || typeof item === "number"));
-  return [{
-    via: "wifi", reachedBy: ["gateway"], protocol, summary: "Over Wi-Fi, through a gateway at home.",
-    features: mapped, ...(Object.keys(given).length === 0 ? {} : { defaults: given }),
-  }];
+/** The database's own refusals for a social account or post, as sentences for the maker. */
+async function socialQuery<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await makerQuery(run);
+  } catch (error) {
+    const pgError = error as { code?: string; message?: string };
+    if (pgError.code === "P0002" && typeof pgError.message === "string") throw new UserWorldsError("invalid_input", sentence(pgError.message));
+    if (pgError.code === "23505") throw new UserWorldsError("invalid_input", "That episode already has a post for that account.");
+    if (pgError.code === "42501") throw new UserWorldsError("forbidden", "You can't do that for this World.");
+    throw error;
+  }
 }
 
 function capitalize(message: string): string {

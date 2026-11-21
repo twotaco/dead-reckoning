@@ -69,6 +69,7 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       { table_schema: "app", table_name: "embodiment" },
       { table_schema: "app", table_name: "environment" },
       { table_schema: "app", table_name: "episode" },
+      { table_schema: "app", table_name: "episode_post" },
       { table_schema: "app", table_name: "external_source" },
       { table_schema: "app", table_name: "gateway" },
       { table_schema: "app", table_name: "gateway_pairing" },
@@ -95,6 +96,8 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       { table_schema: "app", table_name: "review_request" },
       { table_schema: "app", table_name: "service_principal" },
       { table_schema: "app", table_name: "service_principal_environment" },
+      { table_schema: "app", table_name: "social_account" },
+      { table_schema: "app", table_name: "social_connect_state" },
       { table_schema: "app", table_name: "turn_input_record" },
       { table_schema: "app", table_name: "world_event_sequence" },
       { table_schema: "app", table_name: "world_fact" },
@@ -314,6 +317,8 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
             settings: { seconds: { type: "number", label: "How long", unit: "seconds", min: 10, max: 120, step: 1, default: 45 } },
             returns: "path",
             within: 240,
+            // Classify outcomes from post-action evidence (migration 71): its path reading is what answers it.
+            answeredBy: "local.telemetry.robot-path",
           },
         },
         {
@@ -459,7 +464,7 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       ORDER BY relation.relname
     `);
 
-    expect(tables.rows).toHaveLength(44);
+    expect(tables.rows).toHaveLength(47);
     for (const table of tables.rows) {
       expect(table, table.table_name).toMatchObject({
         row_security: true,

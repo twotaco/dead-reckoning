@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { DirectorSettings, WorldSetup, type MemberWorldView } from "./MakerPages.js";
+import { DirectorSettings, type MemberWorldView } from "./MakerPages.js";
+import { WorldSetup } from "./setup-with-device-manage.js";
 import { Channel, CrewList, type ChannelEntry, type WorldView } from "./Platform.js";
 
 const cam = {

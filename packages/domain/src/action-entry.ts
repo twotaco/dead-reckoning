@@ -7,6 +7,8 @@ export type ActionSettingEntry =
   | Readonly<{ type: "number"; label?: string; unit?: string; min: number; max: number; step?: number; default: number }>
   | Readonly<{ type: "choice"; label?: string; choices: readonly string[]; default: string }>;
 
+import type { Expectation } from "./outcome-classifier.js";
+
 export type ActionReturns = "picture" | "reading" | "path" | "nothing";
 
 export type ActionEntry = Readonly<{
@@ -17,6 +19,16 @@ export type ActionEntry = Readonly<{
   returns: ActionReturns;
   /** Roughly how many seconds until the result, when `returns` is not `nothing`. */
   within?: number;
+  /**
+   * What a fresh reading must show for the action to have worked: a read capability of the same model that
+   * `becomes` a value, or `changes`. Without one, the outcome rests on what the action returns arriving.
+   */
+  expect?: Expectation;
+  /**
+   * The read capability of the same model whose fresh Observation is what the action returns, such as a robot's path
+   * reading for a run. Without one, only the device's own linked answer to the action counts as what it returned.
+   */
+  answeredBy?: string;
 }>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
