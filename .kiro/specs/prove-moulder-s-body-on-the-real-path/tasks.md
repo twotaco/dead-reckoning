@@ -36,10 +36,10 @@ Rules that hold for every group:
   - [x] 1.8 Run `npm run build`, `npm run lint`, `npm test`.
   - Proved by: `apps/api/src/app.test.ts` (the new tests and the changed option use), `apps/api/src/user-worlds.test.ts` unchanged, and the build, lint and test counts.
 
-- [ ] 2. The real path, proved over HTTP and PostgreSQL
-  - [ ] 2.1 Read `ControllerService.pair` and `observeFor` (`apps/api/src/controllers.ts`), the `observation` and `perceive` handlers in `apps/api/src/channel-work.ts`, `gateways.integration.test.ts` and `perceive.integration.test.ts`, and how `PgWorldService` builds the timeline. Say in the pull request which setup helpers the new test copies.
+- [x] 2. The real path, proved over HTTP and PostgreSQL
+  - [x] 2.1 Read `ControllerService.pair` and `observeFor` (`apps/api/src/controllers.ts`), the `observation` and `perceive` handlers in `apps/api/src/channel-work.ts`, `gateways.integration.test.ts` and `perceive.integration.test.ts`, and how `PgWorldService` builds the timeline. Say in the pull request which setup helpers the new test copies.
     - _Requirements: 3.1 to 3.6_
-  - [ ] 2.2 Write `apps/api/src/real-path.integration.test.ts` as in Design, Proving the Real_Path, steps 1 to 8, skipped without `POSTGRES_TEST_DATABASE_URL`:
+  - [x] 2.2 Write `apps/api/src/real-path.integration.test.ts` as in Design, Proving the Real_Path, steps 1 to 8, skipped without `POSTGRES_TEST_DATABASE_URL`:
     - a board's POST stores the Observation for its own device and World, answers 201 and queues one job (3.1, 3.4);
     - the same report again answers 200 and queues no second job (3.2);
     - the `observation` handler delivers only to the capturing Mate; a speaking stub leaves one cited line, a silent stub leaves a Thought and no line (3.3);
@@ -48,9 +48,9 @@ Rules that hold for every group:
     - a typed Observation is `deterministic_fixture` with the flag on, 401 with it off, and the World view marks its turn `manual` while the board's Observation has none (2.1, 2.2);
     - nothing on the real path carries the "Local fixture source" provider (2.3).
     - _Requirements: 2.1 to 2.3, 3.1 to 3.6_
-  - [ ] 2.3 If step 8 shows a board can report for a provider or World that is not its own, stop and report it. Do not change the ingest in this story.
+  - [x] 2.3 If step 8 shows a board can report for a provider or World that is not its own, stop and report it. Do not change the ingest in this story.
     - _Requirements: 3.4_
-  - [ ] 2.4 Run the checks on a database with the migrations applied from nothing, and on the existing one. Report both counts.
+  - [x] 2.4 Run the checks on a database with the migrations applied from nothing, and on the existing one. Report both counts.
   - Proved by: `apps/api/src/real-path.integration.test.ts`, and the build, lint and test counts with the database tests shown as run.
 
 - [ ] 3. The owner runs it on Moulder's Body (needs the owner)
