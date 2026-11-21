@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { channelRows, dayKey, dayLabel, gapBefore, mergeLines, newestSequence, reachesKept, storedCopy } from "./channel-lines.js";
+import { channelRows, dayKey, dayLabel, gapBefore, mergeLines, newestSequence, ownLines, reachesKept, storedCopy } from "./channel-lines.js";
 import { afterChange, anchoredScrollTop, atNewestAfterScroll, countAfter, heldScrollTop, isAtNewest, type Before } from "./channel-scroll.js";
 import { ChannelTab, failedLine } from "./ChannelTab.js";
 import { canSend, Composer, enterSends, NameFirst, nameProblem, placeholderFor } from "./Composer.js";
@@ -327,7 +327,7 @@ describe("review fixes: sending from Japan, and lines that failed (Requirements 
   });
 
   it("knows a line that failed is in the Channel after all: the reader's, same words and picture, after it was sent", () => {
-    const sent = { text: "Is that the fox?", hasPicture: false, afterSequence: 10 };
+    const sent = { clientId: "sending-1", text: "Is that the fox?", hasPicture: false, afterSequence: 10 };
     const mine = (sequence: number, more: Partial<ChannelEntry> = {}) =>
       line({ sequence, kind: "member", speaker: "Sam", mateId: null, senderUserId: ME, text: "Is that the fox?", ...more });
     expect(storedCopy(sent, [mine(11)], ME)?.sequence).toBe(11);
@@ -336,6 +336,36 @@ describe("review fixes: sending from Japan, and lines that failed (Requirements 
     expect(storedCopy(sent, [mine(12, { senderUserId: OTHER })], ME)).toBeUndefined();
     expect(storedCopy(sent, [mine(12, { showedPicture: true })], ME)).toBeUndefined();
     expect(storedCopy(sent, [mine(12)], undefined)).toBeUndefined();
+  });
+
+  it("knows the reader's own line by the id it was sent with, and never takes another line's", () => {
+    const sent = (clientId: string, text = "ok", hasPicture = false) => ({ clientId, text, hasPicture, afterSequence: 10 });
+    const mine = (sequence: number, more: Partial<ChannelEntry> = {}) =>
+      line({ sequence, kind: "member", speaker: "Sam", mateId: null, senderUserId: ME, text: "ok", ...more });
+    // Two lines with the same words: each finds its own, whichever order they are stored in.
+    const stored = [mine(11, { clientId: "sending-2" }), mine(12, { clientId: "sending-1" })];
+    expect(storedCopy(sent("sending-1"), stored, ME)?.sequence).toBe(12);
+    expect(storedCopy(sent("sending-2"), stored, ME)?.sequence).toBe(11);
+    // One not stored yet finds nothing, though another line with the same words is there.
+    expect(storedCopy(sent("sending-3"), stored, ME)).toBeUndefined();
+    // Two picture-only lines: each its own picture.
+    const pictures = [mine(11, { text: "", showedPicture: true, pictureUrl: "/a.jpg", clientId: "p1" }),
+      mine(12, { text: "", showedPicture: true, pictureUrl: "/b.jpg", clientId: "p2" })];
+    expect(storedCopy(sent("p2", "", true), pictures, ME)?.pictureUrl).toBe("/b.jpg");
+    expect(storedCopy(sent("p1", "", true), pictures, ME)?.pictureUrl).toBe("/a.jpg");
+    // Someone else's line with the same id is not the reader's.
+    expect(storedCopy(sent("p1", "", true), [mine(11, { senderUserId: OTHER, clientId: "p1", text: "", showedPicture: true })], ME)).toBeUndefined();
+    // A line with no id (from an older server) is matched by its words, but never one already taken.
+    const old = [mine(11), mine(12)];
+    expect(storedCopy(sent("x"), old, ME, new Set(["l-none"]))?.sequence).toBe(11);
+    expect(storedCopy(sent("x"), old, ME, new Set([old[0]!.id]))?.sequence).toBe(12);
+    expect(storedCopy(sent("x"), old, ME, new Set(old.map((item) => item.id)))).toBeUndefined();
+  });
+
+  it("draws the reader's own lines while the lines before them are read, and no one else's", () => {
+    const lines = [line({}), line({ kind: "member", senderUserId: ME }), line({ kind: "member", senderUserId: OTHER })];
+    expect(ownLines(lines, ME).map((item) => item.senderUserId)).toEqual([ME]);
+    expect(ownLines(lines, undefined)).toEqual([]);
   });
 });
 

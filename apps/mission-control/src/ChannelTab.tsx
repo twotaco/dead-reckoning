@@ -105,16 +105,25 @@ export function ChannelTab({ view, member, environmentId, change, setView, portr
   const channel = view.smallWorld.channel;
   /** The lines on their way already known to be in the Channel. */
   const settled = useRef(new Set<string>());
+  /** The stored lines already known to be one of those, so no other line on its way is matched to them. */
+  const claimed = useRef(new Set<string>());
 
   const update = (id: string, patch: Partial<Sending>) =>
     setSending((lines) => lines.map((line) => (line.id === id ? { ...line, ...patch } : line)));
 
+  /** The stored line that is this line on its way, if the Channel has it. */
+  const copyOf = (line: Sending, channel: WorldView["smallWorld"]["channel"]) => storedCopy(
+    { clientId: line.id, text: line.text, hasPicture: line.picture !== null, afterSequence: line.afterSequence },
+    channel, me?.userId, claimed.current);
+
   /**
    * The line is in the Channel: its picture, already in the browser's memory, becomes the stored picture's, so it
-   * doesn't flicker or load again. Returns whether a stored copy was found.
+   * doesn't flicker or load again.
    */
   const settle = (line: Sending, channel: WorldView["smallWorld"]["channel"]) => {
-    const copy = storedCopy({ text: line.text, hasPicture: line.picture !== null, afterSequence: line.afterSequence }, channel, me?.userId);
+    settled.current.add(line.id);
+    const copy = copyOf(line, channel);
+    if (copy !== undefined) claimed.current.add(copy.id);
     if (line.pictureUrl !== null) {
       if (copy?.pictureUrl) rememberPicture(copy.pictureUrl, line.pictureUrl);
       else URL.revokeObjectURL(line.pictureUrl);
@@ -148,10 +157,7 @@ export function ChannelTab({ view, member, environmentId, change, setView, portr
         method: "POST", body: { text: line.text, ...(mediaId === undefined ? {} : { mediaId }), clientId: line.id },
       });
       setView(next);
-      if (!settled.current.has(line.id)) {
-        settled.current.add(line.id);
-        settle(line, next.smallWorld.channel);
-      }
+      if (!settled.current.has(line.id)) settle(line, next.smallWorld.channel);
       setSending((lines) => lines.filter((item) => item.id !== line.id));
       checkBack();
     } catch (failure) {
@@ -159,28 +165,23 @@ export function ChannelTab({ view, member, environmentId, change, setView, portr
     }
   };
 
+  const failedKey = sending.filter((line) => line.state === "failed").map((line) => line.id).join(" ");
   // A line the page heard fail can still have been stored (the answer was lost on the way back). Once a refresh
-  // shows it in the Channel, the copy waiting here goes, so it is never there twice or sent again.
+  // shows it in the Channel, the copy waiting here goes, so it is never there twice or sent again. A line still on its
+  // way is left to its own answer: only that says whether it was stored.
   useEffect(() => {
     if (me === undefined) return;
-    const taken = new Set<string>();
     const found: Sending[] = [];
     for (const line of sending) {
-      if (settled.current.has(line.id)) continue;
-      const copy = storedCopy({ text: line.text, hasPicture: line.picture !== null, afterSequence: line.afterSequence },
-        channel.filter((entry) => !taken.has(entry.id)), me.userId);
-      if (copy === undefined) continue;
-      taken.add(copy.id);
+      if (line.state === "sending" || settled.current.has(line.id) || copyOf(line, channel) === undefined) continue;
+      settle(line, channel);
       found.push(line);
     }
     if (found.length === 0) return;
-    for (const line of found) {
-      settled.current.add(line.id);
-      settle(line, channel);
-    }
     setSending((lines) => lines.filter((line) => !found.some((item) => item.id === line.id)));
-    // Only `channel` brings new stored lines; the lines on their way are read as they are now.
-  }, [channel]);
+    // Only `channel` brings new stored lines, and a line just heard to fail is looked for at once; the lines on their
+    // way are otherwise read as they are now.
+  }, [channel, failedKey]);
 
   const send = (outgoing: Outgoing) => {
     const line: Sending = {

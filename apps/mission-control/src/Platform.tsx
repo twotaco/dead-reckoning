@@ -1,7 +1,7 @@
 import { OLD_READING_MINUTES } from "@dead-reckoning/domain/reading-age";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 
-import { channelRows, clockTime, gapBefore, mergeLines, reachesKept, type Person } from "./channel-lines.js";
+import { channelRows, clockTime, gapBefore, mergeLines, ownLines, reachesKept, type Person } from "./channel-lines.js";
 import { useChannelScroll, useLoadAtTop } from "./channel-scroll.js";
 import { PublicEpisodes, type PublicEpisode } from "./Episodes.js";
 import { SocialCallback } from "./SocialAccounts.js";
@@ -494,6 +494,8 @@ export type ChannelEntry = Readonly<{
   sequence?: number;
   /** The member who sent it; null for anyone else, absent from an older server. */
   senderUserId?: string | null;
+  /** The id the reader's browser gave the line: only on the reader's own lines, in their member view. */
+  clientId?: string | null;
   /** An action this message proposed, and where it stands; members only. */
   proposal?: Readonly<{
     actionId: string;
@@ -779,9 +781,18 @@ export function Channel({ entries, header, composer, decide, portraits, people, 
   const [loading, setLoading] = useState<"idle" | "loading" | "failed">("idle");
   // While a hole between the kept lines and a new snapshot is being filled, the new lines wait, so none is skipped.
   const [filling, setFilling] = useState(false);
+  // Each fill that finishes looks at the newest snapshot again; one arriving while a fill runs doesn't start another.
+  const [fills, setFills] = useState(0);
   const keptRef = useRef(kept);
   keptRef.current = kept;
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
+  const fillRunning = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
+    // The fill under way takes this snapshot in when it finishes.
+    if (fillRunning.current) return;
     const gap = gapBefore(keptRef.current, entries, CHANNEL_PAGE);
     if (gap === null) {
       setKept((previous) => mergeLines(previous, entries));
@@ -791,7 +802,7 @@ export function Channel({ entries, header, composer, decide, portraits, people, 
     // Starting again from the new lines, with Show earlier above them, is better than a silent hole.
     const startOver = (lines: readonly ChannelEntry[]) => { setKept(lines); setMore(true); };
     if (loadEarlier === undefined) { startOver(entries); return; }
-    let active = true;
+    fillRunning.current = true;
     setFilling(true);
     void (async () => {
       let found: readonly ChannelEntry[] = entries;
@@ -799,7 +810,7 @@ export function Channel({ entries, header, composer, decide, portraits, people, 
       try {
         for (let read = 0; read < FILL_PAGES; read += 1) {
           const page = await loadEarlier(before);
-          if (!active) return;
+          if (!mounted.current) return;
           found = mergeLines(page.entries, found);
           const first = page.entries[0]?.sequence;
           if (!page.more || first === undefined || reachesKept(page.entries, keptRef.current)) {
@@ -810,16 +821,21 @@ export function Channel({ entries, header, composer, decide, portraits, people, 
         }
         startOver(found);
       } catch {
-        if (active) startOver(entries);
+        if (mounted.current) startOver(entriesRef.current);
       } finally {
-        if (active) setFilling(false);
+        fillRunning.current = false;
+        if (mounted.current) {
+          setFilling(false);
+          setFills((count) => count + 1);
+        }
       }
     })();
-    return () => { active = false; };
-  }, [entries, loadEarlier]);
-  // From the first frame a hole is seen, not only once the filling starts, so the hole is never drawn.
+  }, [entries, loadEarlier, fills]);
+  // From the first frame a hole is seen, not only once the filling starts, so the hole is never drawn. The reader's own
+  // lines are drawn meanwhile, so a line they just sent never leaves the page while the lines before it are read.
   const holding = filling || gapBefore(kept, entries, CHANNEL_PAGE) !== null;
-  const lines = useMemo(() => (holding ? kept : mergeLines(kept, entries)), [holding, kept, entries]);
+  const lines = useMemo(() => (holding ? mergeLines(kept, ownLines(entries, ownUserId)) : mergeLines(kept, entries)),
+    [holding, kept, entries, ownUserId]);
   const waiting = pending ?? [];
   const all = useMemo(
     () => [...lines, ...waiting.map((line) => pendingEntry(line, ownUserId, ownName ?? "You"))],

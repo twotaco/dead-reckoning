@@ -144,6 +144,11 @@ export function gapBefore(kept: readonly LineLike[], snapshot: readonly LineLike
   return first;
 }
 
+/** The reader's own lines among a snapshot's: drawn even while the lines before them are still being read. */
+export function ownLines<T extends LineLike>(lines: readonly T[], ownUserId: string | null | undefined): T[] {
+  return ownUserId == null ? [] : lines.filter((line) => line.kind === "member" && line.senderUserId === ownUserId);
+}
+
 /** A page read to fill a hole reaches the lines already kept. */
 export function reachesKept(page: readonly LineLike[], kept: readonly LineLike[]): boolean {
   const keptNewest = newestSequence(kept);
@@ -151,19 +156,24 @@ export function reachesKept(page: readonly LineLike[], kept: readonly LineLike[]
   return keptNewest === null || first === undefined || first <= keptNewest;
 }
 
-/** What matches the reader's line on its way to the line the World stored. */
-export type OwnSent = Readonly<{ text: string; hasPicture: boolean; afterSequence: number | null }>;
+/** What matches the reader's line on its way to the line the World stored: the id it was sent with, and what it said. */
+export type OwnSent = Readonly<{ clientId: string; text: string; hasPicture: boolean; afterSequence: number | null }>;
 
 /**
- * The stored line that is the reader's line on its way: from the reader, with the same words, a picture when it had
- * one, and newer than the newest line the page had when it was sent. So a line whose answer was lost (stored, but the
- * page heard a failure) is known to be in the Channel, and isn't offered again.
+ * The stored line that is the reader's line on its way. The World gives back the id the browser sent each of the
+ * reader's own lines with, so the line with that id is the one. Only a stored line that carries no id (from an older
+ * server) is matched by what it said: from the reader, with the same words, a picture when it had one, newer than the
+ * newest line the page had when it was sent, and not already `taken` by another line. So a line whose answer was lost
+ * (stored, but the page heard a failure) is known to be in the Channel, and isn't offered again.
  */
-export function storedCopy<T extends LineLike & Readonly<{ text: string; showedPicture: boolean }>>(
-  sent: OwnSent, lines: readonly T[], ownUserId: string | null | undefined,
+export function storedCopy<T extends LineLike & Readonly<{ text: string; showedPicture: boolean; clientId?: string | null | undefined }>>(
+  sent: OwnSent, lines: readonly T[], ownUserId: string | null | undefined, taken: ReadonlySet<string> = new Set(),
 ): T | undefined {
   if (ownUserId == null) return undefined;
-  return lines.find((line) => line.kind === "member" && line.senderUserId === ownUserId && line.text === sent.text
+  const own = (line: T) => line.kind === "member" && line.senderUserId === ownUserId;
+  const byId = lines.find((line) => own(line) && line.clientId === sent.clientId);
+  if (byId !== undefined) return byId;
+  return lines.find((line) => own(line) && line.clientId == null && !taken.has(line.id) && line.text === sent.text
     && line.showedPicture === sent.hasPicture && line.sequence !== undefined
     && (sent.afterSequence === null || line.sequence > sent.afterSequence));
 }
