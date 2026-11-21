@@ -103,6 +103,11 @@ Rules that hold for every group:
 - [x] R4 A reading dated up to 5 seconds before the claim counts when it arrived after it.
 - [x] R5 An `expect` needs `within`; reasons stay within 500 characters.
 - [x] R6 A device report for a capability the device's registry entry does not name is dropped at finish.
+- [x] R7 A miss is decided at judging time from the latest fresh reading in the window (the stuck relay is failed, not inconclusive).
+- [x] R8 Evidence has a window (result time plus `within`); another action's answer is never evidence.
+- [x] R9 The clock grace applies only to the action's own linked answer.
+- [x] R10 A device report's `wanted` must agree with the stored command.
+- [x] R11 `answeredBy` is refused on an entry that returns nothing.
 
 ## Notes
 

@@ -31,7 +31,7 @@ function report(capability: string, before: unknown, value: unknown, seconds: nu
 }
 
 function input(overrides: Partial<ClassifyInput>): ClassifyInput {
-  return { commandStatus: "sent", claimedAt: CLAIMED, now: NOW, within: 0, returns: "nothing", evidence: [], ...overrides };
+  return { commandStatus: "sent", claimedAt: CLAIMED, finishedAt: NOW, now: NOW, within: 0, returns: "nothing", evidence: [], ...overrides };
 }
 
 const DOOR = { reading: "door.reading.state", becomes: "open" } as const;
@@ -74,14 +74,14 @@ describe("classifyOutcome, rule by rule", () => {
   });
 
   it("becomes missed before within has passed is not a miss: the device may still be moving (3.3)", () => {
-    const result = classifyOutcome(input({ expect: DOOR, within: 30, evidence: [reading("o1", DOOR.reading, "closed", 10)] }));
+    const result = classifyOutcome(input({ expect: DOOR, within: 30, now: at(20), evidence: [reading("o1", DOOR.reading, "closed", 10)] }));
     expect(result.outcome).toBe("inconclusive");
     expect(result.missing).toBe("a reading of door.reading.state after the command");
   });
 
-  it("becomes missed after within is failed and cites the reading (3.1, 3.3)", () => {
-    const miss = reading("o2", DOOR.reading, "closed", 45);
-    const result = classifyOutcome(input({ expect: DOOR, within: 30, evidence: [reading("o1", DOOR.reading, "closed", 10), miss] }));
+  it("becomes missed is failed once within has passed, citing the latest reading in the window (3.1, 3.3)", () => {
+    const miss = reading("o2", DOOR.reading, "closed", 25);
+    const result = classifyOutcome(input({ expect: DOOR, within: 30, now: at(31), evidence: [reading("o1", DOOR.reading, "closed", 10), miss] }));
     expect(result).toEqual({ outcome: "failed", reason: "A reading after the command showed door.reading.state as closed, not open.", cited: [miss], missing: null });
   });
 
@@ -96,7 +96,7 @@ describe("classifyOutcome, rule by rule", () => {
   it("changes not met by the device's before-and-after is failed once within has passed", () => {
     const same = report("plug.reading.on", true, true, 3);
     expect(classifyOutcome(input({ expect: { reading: "plug.reading.on", changes: true }, evidence: [same] })).outcome).toBe("failed");
-    expect(classifyOutcome(input({ expect: { reading: "plug.reading.on", changes: true }, within: 10, evidence: [same] })).outcome).toBe("inconclusive");
+    expect(classifyOutcome(input({ expect: { reading: "plug.reading.on", changes: true }, within: 10, now: at(5), evidence: [same] })).outcome).toBe("inconclusive");
   });
 
   it("changes cannot be shown by an Observation alone, which has no before", () => {
@@ -156,11 +156,26 @@ describe("classifyOutcome, rule by rule", () => {
     });
 
     it("is never met by the other value: inconclusive before the device's time, failed after it (the stuck relay)", () => {
-      const stuck = (seconds: number) => reading("o1", "plug.reading.power", true, seconds, { answersAction: true });
-      const off = { action: "switch", power: "off" };
-      expect(classifyOutcome(input({ expect: POWER, within: 10, settings: off, evidence: [stuck(3)] })).outcome).toBe("inconclusive");
-      expect(classifyOutcome(input({ expect: POWER, within: 10, settings: off, evidence: [stuck(12)] })))
-        .toMatchObject({ outcome: "failed", reason: "A reading after the command showed plug.reading.power as true, not off." });
+      // As the Gateway does it: its one fresh reading, the linked answer, about 2 seconds after the claim; the result at 3 s.
+      const stuck = reading("o1", "plug.reading.power", true, 2, { answersAction: true });
+      const timing = { expect: POWER, within: 10, settings: { action: "switch", power: "off" }, finishedAt: at(3), evidence: [stuck] };
+      expect(classifyOutcome(input({ ...timing, now: at(3) })).outcome).toBe("inconclusive");
+      expect(classifyOutcome(input({ ...timing, now: at(43) })))
+        .toEqual({ outcome: "failed", reason: "A reading after the command showed plug.reading.power as true, not off.", cited: [stuck], missing: null });
+    });
+
+    it("never lets a later action's answer, or a reading after the window, settle this action (review finding B)", () => {
+      const timing = { expect: POWER, within: 10, settings: { action: "switch", power: "off" }, finishedAt: at(3), now: at(43) };
+      const stuck = reading("o1", "plug.reading.power", true, 2, { answersAction: true });
+      // A retry 30 s later works; its answer names the retry, and comes after this action's window anyway.
+      const retry = reading("o2", "plug.reading.power", false, 33, { answersOtherAction: true });
+      expect(classifyOutcome(input({ ...timing, evidence: [stuck, retry] }))).toMatchObject({ outcome: "failed", cited: [stuck] });
+      // A person turning it off by hand after the window does not count either.
+      const byHand = reading("o3", "plug.reading.power", false, 20);
+      expect(classifyOutcome(input({ ...timing, evidence: [stuck, byHand] }))).toMatchObject({ outcome: "failed", cited: [stuck] });
+      // Inside the window, a reading of the asked-for value counts.
+      const inWindow = reading("o4", "plug.reading.power", false, 9);
+      expect(classifyOutcome(input({ ...timing, evidence: [stuck, inWindow] }))).toMatchObject({ outcome: "successful", cited: [inWindow] });
     });
 
     it("lets a matching reading win over one that does not match", () => {
@@ -199,11 +214,22 @@ describe("classifyOutcome, rule by rule", () => {
     });
   });
 
-  it("counts a reading the device dated a few seconds before the claim when it arrived after it (a slow clock)", () => {
-    const slow = reading("o1", DOOR.reading, "open", -3, { receivedAt: at(2) });
+  it("counts the action's own answer dated up to 5 seconds before the claim when it arrived after it (a slow clock), and nothing else", () => {
+    const slow = reading("o1", DOOR.reading, "open", -3, { receivedAt: at(2), answersAction: true });
     expect(classifyOutcome(input({ expect: DOOR, evidence: [slow] })).outcome).toBe("successful");
-    expect(classifyOutcome(input({ expect: DOOR, evidence: [reading("o1", DOOR.reading, "open", -30, { receivedAt: at(2) })] })).outcome).toBe("inconclusive");
-    expect(classifyOutcome(input({ expect: DOOR, evidence: [reading("o1", DOOR.reading, "open", -3, { receivedAt: at(-1) })] })).outcome).toBe("inconclusive");
+    expect(classifyOutcome(input({ expect: DOOR, evidence: [{ ...slow, at: at(-30) }] })).outcome).toBe("inconclusive");
+    expect(classifyOutcome(input({ expect: DOOR, evidence: [{ ...slow, receivedAt: at(-1) }] })).outcome).toBe("inconclusive");
+    // Any other reading dated before the claim (the plug already off; the last run's path) uses the claim as a strict cutoff.
+    expect(classifyOutcome(input({ expect: DOOR, evidence: [reading("o1", DOOR.reading, "open", -3, { receivedAt: at(2) })] })).outcome).toBe("inconclusive");
+  });
+
+  it("trusts a device report's asked-for value only when the stored command agrees (review finding 3)", () => {
+    const muted = report("alarm.reading.muted", false, true, 3, true);
+    expect(classifyOutcome(input({ settings: { action: "tuya-command", code: "muffling", value: true }, evidence: [muted] })).outcome).toBe("successful");
+    expect(classifyOutcome(input({ settings: { action: "tuya-command", code: "muffling", value: false }, evidence: [muted] })).outcome).toBe("inconclusive");
+    // A command that only asks for something to happen (an unlock) wants it done.
+    const unlocked = report("lock.event.unlock", false, true, 3, true);
+    expect(classifyOutcome(input({ settings: { action: "tuya-operation", operation: "door-lock-remote-unlock" }, evidence: [unlocked] })).outcome).toBe("successful");
   });
 
   it("keeps every reason within 500 characters, however long the reading", () => {

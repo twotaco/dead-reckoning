@@ -1744,9 +1744,9 @@ describe("how an action went", () => {
   });
 
   it("says a shown miss failed, citing the reading, and delivers it; the board's word alone fails nothing", async () => {
-    const DOCKED = { ...FIND_ENTRY, label: "going back to the dock", do: "dock", expect: { reading: "local.telemetry.robot-state", becomes: "docked" } };
+    const DOCKED = { ...FIND_ENTRY, label: "going back to the dock", do: "dock", within: 240, expect: { reading: "local.telemetry.robot-state", becomes: "docked" } };
     const stuck = { id: "obs-stuck", providerId: "p-roomba", providerAlias: "Moulder's chassis", observationType: "local.telemetry.robot-state",
-      fact: { summary: "Stuck.", value: "stuck" }, at: "2026-11-07T03:10:30.000Z", mediaIds: [] };
+      fact: { summary: "Stuck.", value: "stuck" }, at: "2026-11-07T03:09:30.000Z", mediaIds: [] };
     const failed = world(outcome({ entry: DOCKED }, { label: "going back to the dock", response: { summary: "The motors stalled.", outcome: "failed" } }), { readings: [stuck] });
     await failed.run("action_outcome", job);
     expect(failed.posted[0]).toMatchObject({
@@ -1864,17 +1864,22 @@ describe("how an action went", () => {
     });
 
     it("says failed, never successful, when the plug was asked to turn off and its answer still reads on (a stuck relay)", async () => {
-      const stuck = { ...power("obs-stuck", true, "2026-11-07T03:10:25.000Z"), fact: { summary: "Power on.", value: true, answersAction: "a1" } };
-      const off = () => plug({ resultObservationId: "obs-stuck" }, { label: "turning the plug off", command: { action: "switch", power: "off" } });
-      const { run, posted, settled } = world(off(), { readings: [stuck] });
-      await run("action_outcome", job);
-      expect(settled).toEqual([expect.objectContaining({ outcome: "failed" })]);
-      expect(posted[0]).toMatchObject({ body: "Turning the plug off failed. A reading after the command showed plug.reading.power as true, not off.", observationIds: ["obs-stuck"] });
-      // Read before the device's time was up, it is not yet a miss: the job waits.
-      const early = world(off(), { readings: [{ ...stuck, at: "2026-11-07T03:05:10.000Z" }], now: () => Date.parse(FINISHED) + 10_000 });
+      // As the Gateway does it: claimed 3 s before the result, its one fresh reading the linked answer 2 s after the claim.
+      const stuck = { ...power("obs-stuck", true, "2026-11-07T03:09:59.000Z"), fact: { summary: "Power on.", value: true, answersAction: "a1" } };
+      const off = () => plug({ resultObservationId: "obs-stuck", claimedAt: "2026-11-07T03:09:57.000Z" },
+        { label: "turning the plug off", command: { action: "switch", power: "off" } });
+      // At the result the device has not had its time yet: the job waits.
+      const early = world(off(), { readings: [stuck], now: () => Date.parse(FINISHED) + 1_000 });
       await early.run("action_outcome", job);
       expect(early.posted).toEqual([]);
       expect(early.queued).toEqual([expect.objectContaining({ dedupeKey: "outcome:a1:wait" })]);
+      // After its wait, nothing newer came, and the answer did not show off: failed, citing it.
+      // A retry 30 s later that worked answers another action and is after this one's window: it is not cited.
+      const retry = { ...power("obs-retry", false, "2026-11-07T03:10:30.000Z"), fact: { summary: "Power off.", value: false, answersAction: "a2" } };
+      const { run, posted, settled } = world(off(), { readings: [stuck, retry], now: () => Date.parse(FINISHED) + 51_000 });
+      await run("action_outcome", { ...job, waited: true });
+      expect(settled).toEqual([expect.objectContaining({ outcome: "failed" })]);
+      expect(posted[0]).toMatchObject({ body: "Turning the plug off failed. A reading after the command showed plug.reading.power as true, not off.", observationIds: ["obs-stuck"] });
     });
 
     it("waits for the reading, then says inconclusive and what was missing; the board's successful is not passed on", async () => {

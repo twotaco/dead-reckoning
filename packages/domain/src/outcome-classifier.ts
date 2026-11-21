@@ -45,8 +45,8 @@ export type EvidenceItem = Readonly<{
   value: unknown;
   /** ISO time the reading was taken (the device's own time when it gave one). Anything taken before the claim is not evidence. */
   at: string;
-  /** observation only: ISO time the server received it. A reading the device dated a few seconds before the claim
-   * but that arrived after it still counts, since a board's clock may run a little slow (CLOCK_GRACE_SECONDS). */
+  /** observation only: ISO time the server received it. The action's own linked answer dated a few seconds before the
+   * claim but received after it still counts, since a board's clock may run a little slow (CLOCK_GRACE_SECONDS). */
   receivedAt?: string;
   source: "observation" | "device_report";
   /** device_report only: the reading just before the command. Absent when the device could not read it. */
@@ -55,12 +55,20 @@ export type EvidenceItem = Readonly<{
   wanted?: unknown;
   /** observation only: the Observation is the device's own linked answer to this action (`result_observation_id`). */
   answersAction?: boolean;
+  /** observation only: the Observation names another action as the one it answers. It is never evidence for this one. */
+  answersOtherAction?: boolean;
 }>;
 
 export type ClassifyInput = Readonly<{
   commandStatus: CommandStatus;
   /** When the device's board or Gateway claimed the command. Without one, no evidence is fresh. */
   claimedAt: string | null;
+  /**
+   * When the board or Gateway reported the result (the time of judging at finish). Evidence counts only up to
+   * `finishedAt + within`, the action's window, so a later action's or a person's reading never settles this one.
+   * Without it, the window ends at `claimedAt + within`.
+   */
+  finishedAt?: string | null | undefined;
   /** The time of judging, ISO. */
   now: string;
   /** Seconds the device may take to show the result (the entry's `within`); 0 when the entry has none. */
@@ -236,26 +244,44 @@ function returnedWords(returns: EvidenceReturns): string {
   return returns === "picture" ? "picture" : returns === "path" ? "path" : "reading";
 }
 
-/** Taken after the claim, or dated by the device a few seconds before it but received after it. */
-function isFresh(item: EvidenceItem, claimed: number): boolean {
+/**
+ * Evidence for this action: taken in its window (from the claim to `finishedAt + within`) and not another action's
+ * answer. Only the action's own linked answer gets the clock grace: dated up to CLOCK_GRACE_SECONDS before the claim
+ * but received after it. Everything else uses the claim as a strict cutoff.
+ */
+function isFresh(item: EvidenceItem, claimed: number, windowEnds: number): boolean {
   const at = time(item.at);
-  if (Number.isNaN(at)) return false;
+  if (Number.isNaN(at) || item.answersOtherAction === true || at > windowEnds) return false;
   if (at >= claimed) return true;
   const received = time(item.receivedAt);
-  return !Number.isNaN(received) && received > claimed && at >= claimed - CLOCK_GRACE_SECONDS * 1_000;
+  return item.answersAction === true && !Number.isNaN(received) && received > claimed && at >= claimed - CLOCK_GRACE_SECONDS * 1_000;
+}
+
+/**
+ * The device report's `wanted` agrees with the command that was stored: it equals one of the command's values, or the
+ * command carries no value but its operation (an unlock: it asks only that the thing happen), and `wanted` is true.
+ */
+function wantedAgrees(wanted: unknown, settings: Readonly<Record<string, unknown>>): boolean {
+  const values = Object.entries(settings).filter(([key, value]) => key !== "action" && EXPECTED(value)).map(([, value]) => value);
+  if (values.some((value) => sameReading(wanted, value))) return true;
+  return wanted === true && !values.some((value) => typeof value === "number" || typeof value === "boolean");
 }
 
 /** The rules for a command that reached the device (or may have): rules 3 to 6 of the design. */
 function judgeEvidence(input: ClassifyInput): Classification {
   const claimed = time(input.claimedAt);
-  const withinEnds = claimed + Math.max(0, input.within) * 1_000;
+  const within = Math.max(0, input.within) * 1_000;
+  const finished = time(input.finishedAt);
+  const windowEnds = (Number.isNaN(finished) ? claimed : Math.max(finished, claimed)) + within;
   const expect = input.expect;
   const wanted = expect === undefined ? null : wantedOf(expect, input.settings ?? {});
-  // Taken at or after the action's time limit: the device has had its `within` to show the result (Requirement 3.3).
-  const late = (item: EvidenceItem) => time(item.at) >= withinEnds;
+  // The device has had its `within` since the claim to show the result: from now, a reading that does not show it
+  // is a miss (Requirement 3.3). Before, it may still be moving.
+  const timeUp = time(input.now) >= claimed + within;
+  const latest = (items: readonly EvidenceItem[]) => [...items].sort((a, b) => time(a.at) - time(b.at)).at(-1);
 
-  // Rule 3: only what was taken after the claim, and never a device report that already showed the expected value.
-  const fresh = Number.isNaN(claimed) ? [] : input.evidence.filter((item) => isFresh(item, claimed) && !(
+  // Rule 3: only what was taken in the action's window, and never a device report that already showed the expected value.
+  const fresh = Number.isNaN(claimed) ? [] : input.evidence.filter((item) => isFresh(item, claimed, windowEnds) && !(
     item.source === "device_report" && wanted !== null && expect !== undefined && item.capability === expect.reading
     && "before" in item && wanted.shows(item.before)));
 
@@ -270,9 +296,9 @@ function judgeEvidence(input: ClassifyInput): Classification {
         const first = changed[0]!;
         return { outcome: "successful", reason: `A reading after the command showed ${expect.reading} change from ${words(first.before)} to ${words(first.value)}.`, cited: changed, missing: null };
       }
-      const unchanged = compared.filter(late);
-      if (unchanged.length > 0) {
-        return { outcome: "failed", reason: `A reading after the command showed ${expect.reading} still ${words(unchanged[0]!.value)}.`, cited: unchanged, missing: null };
+      const last = timeUp ? latest(compared) : undefined;
+      if (last !== undefined) {
+        return { outcome: "failed", reason: `A reading after the command showed ${expect.reading} still ${words(last.value)}.`, cited: [last], missing: null };
       }
     } else if (wanted === null) {
       return { outcome: "inconclusive", reason: "The command did not carry the value its expectation names.", cited: [], missing: "the value the command asked for" };
@@ -282,11 +308,10 @@ function judgeEvidence(input: ClassifyInput): Classification {
       if (met.length > 0) {
         return { outcome: "successful", reason: `A reading after the command showed ${expect.reading} as ${wanted.said}.`, cited: met, missing: null };
       }
-      // A reading that does not match shows a miss only once the device has had its time; before that it may still be moving.
-      const missed = readings.filter(late);
-      if (missed.length > 0) {
-        const last = missed[missed.length - 1]!;
-        return { outcome: "failed", reason: `A reading after the command showed ${expect.reading} as ${words(last.value)}, not ${wanted.said}.`, cited: missed, missing: null };
+      // Once the device has had its time, the latest reading in the window that does not match is a miss.
+      const last = timeUp ? latest(readings) : undefined;
+      if (last !== undefined) {
+        return { outcome: "failed", reason: `A reading after the command showed ${expect.reading} as ${words(last.value)}, not ${wanted.said}.`, cited: [last], missing: null };
       }
     }
     return { outcome: "inconclusive", reason: "Nothing showed whether it happened.", cited: [], missing: `a reading of ${expect.reading} after the command` };
@@ -295,7 +320,8 @@ function judgeEvidence(input: ClassifyInput): Classification {
   // Without an Expectation, the device's own before-and-after counts when it shows a change to the value the
   // command asked for (Requirement 5.6). A change to anything else, or one with no asked-for value, shows nothing.
   const changed = fresh.filter((item) => item.source === "device_report" && "before" in item && item.before !== null
-    && "wanted" in item && !sameReading(item.before, item.value) && sameReading(item.value, item.wanted));
+    && "wanted" in item && !sameReading(item.before, item.value) && sameReading(item.value, item.wanted)
+    && wantedAgrees(item.wanted, input.settings ?? {}));
   if (changed.length > 0) {
     const first = changed[0]!;
     return { outcome: "successful", reason: `The device read ${first.capability} as ${words(first.before)} before the command and ${words(first.value)} after it.`, cited: changed, missing: null };

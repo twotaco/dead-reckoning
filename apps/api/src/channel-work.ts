@@ -506,7 +506,10 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         const routing = await repositories.channel.routing(job.environmentId, action.providerId);
         // Every fresh reading of the device since the claim, and its linked result, is evidence the classifier may use.
         const readings = (returns === "nothing" && expectation === undefined) || routing === null ? []
-          : await repositories.channel.readingsBetween(job.environmentId, action.providerId, since, at, 10);
+          // Up to the end of the action's window (its finish plus its `within`), never to now: a later action's reading,
+          // or a person's, is not evidence for this one.
+          : await repositories.channel.readingsBetween(job.environmentId, action.providerId, since,
+            new Date(Math.min(Date.parse(at), Date.parse(finishedAt) + (entry?.within ?? 0) * 1_000)).toISOString(), 10);
         const linkedResult = out.resultObservationId === null || readings.some((reading) => reading.id === out.resultObservationId) ? null
           : await repositories.channel.observation(job.environmentId, out.resultObservationId);
         const observed = linkedResult === null ? readings : [...readings, linkedResult];
@@ -515,13 +518,14 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         const classification = classifyOutcome({
           commandStatus,
           claimedAt: out.claimedAt,
+          finishedAt,
           now: at,
           within: entry?.within ?? 0,
           returns,
           expect: expectation,
           answeredBy: typeof entry?.answeredBy === "string" ? entry.answeredBy : undefined,
           settings: action.command ?? {},
-          evidence: [...observed.map((reading) => evidenceOf(reading, out.resultObservationId)), ...(report === null ? [] : [report])],
+          evidence: [...observed.map((reading) => evidenceOf(reading, actionId, out.resultObservationId)), ...(report === null ? [] : [report])],
           deviceSaid: typeof action.response?.outcome === "string" ? action.response.outcome : null,
         });
         // Not shown yet, and the device may still show it: wait once, until its time has passed.
@@ -921,12 +925,13 @@ function outcomeBody(action: DeviceActionSummary, outcome: ActionOutcome, reason
 }
 
 /** A reading of the action's own device as an Evidence_Item: taken at the device's own time when it gave one. */
-function evidenceOf(reading: ChannelObservation, resultObservationId: string | null): EvidenceItem {
+function evidenceOf(reading: ChannelObservation, actionId: string, resultObservationId: string | null): EvidenceItem {
   const fact = typeof reading.fact === "object" && reading.fact !== null ? reading.fact as Record<string, unknown> : {};
   return {
     id: reading.id, capability: reading.observationType, value: "value" in fact ? fact.value : null,
     at: reading.sourceTime ?? reading.at, receivedAt: reading.at, source: "observation",
     answersAction: reading.id === resultObservationId,
+    answersOtherAction: typeof fact.answersAction === "string" && fact.answersAction !== actionId,
   };
 }
 
