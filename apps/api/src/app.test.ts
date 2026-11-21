@@ -775,11 +775,18 @@ describe("fixture mode", () => {
     }
   });
 
-  it("says fixtureMode in /api/config only when it is on, and leaves /health as it was", async () => {
+  it("says fixtureMode in /api/config only when the fixture flow is reachable, and leaves /health as it was", async () => {
     const off = apiWith();
     expect((await off.inject({ method: "GET", url: "/api/config" })).json()).toEqual({ auth: null });
     const on = apiWith({ fixtureMode: true });
     expect((await on.inject({ method: "GET", url: "/api/config" })).json()).toEqual({ auth: null, fixtureMode: true });
+    // The flag is on but the fixture flow can't be reached behind a sign-in boundary or the member check: not said.
+    const authentication: InteractiveAuthenticationBoundary = { authenticateInteractive: async () => undefined };
+    expect((await apiWith({ fixtureMode: true, authentication }).inject({ method: "GET", url: "/api/config" })).json())
+      .toEqual({ auth: null });
+    const users = { canOperate: async () => false } as unknown as UserWorldsService;
+    expect((await apiWith({ fixtureMode: true, users, showcaseEnvironmentId: LOCAL_MISSION_CONTROL_SCOPE.environmentId })
+      .inject({ method: "GET", url: "/api/config" })).json()).toEqual({ auth: null });
     const health = { status: "ok", service: "dead-reckoning-api", execution: "bounded-request" };
     expect((await off.inject({ method: "GET", url: "/health" })).json()).toEqual(health);
     expect((await on.inject({ method: "GET", url: "/health" })).json()).toEqual(health);

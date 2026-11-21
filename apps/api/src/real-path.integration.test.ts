@@ -5,9 +5,11 @@
  * and no hardware: the Channel model is a stub.
  */
 import { createHash, randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
 
 import type { ChannelModel, MateThought, ThoughtInput } from "@dead-reckoning/application";
 import { environmentId, organizationId } from "@dead-reckoning/domain";
+import { createSelectedObservationAdapter } from "@dead-reckoning/environment-gateway";
 import {
   PgPendingWorkQueue,
   PgTenantTransactionRunner,
@@ -22,7 +24,7 @@ import { PgWorldService } from "./animates-world.js";
 import { channelWorkHandlers } from "./channel-work.js";
 import { ControllerService } from "./controllers.js";
 import { PgMissionControlRepository } from "./mission-control-store.js";
-import { LocalMissionControlService } from "./mission-control.js";
+import { LocalMissionControlService, type SelectedObservationSource } from "./mission-control.js";
 import { PendingWorkWorker } from "./worker.js";
 
 const databaseUrl = process.env.POSTGRES_TEST_DATABASE_URL;
@@ -81,8 +83,6 @@ describeDatabase("the real path, from a board's HTTP report to its Mate in the C
       "SELECT id, continuity, version FROM app.mate WHERE environment_id = $1", [seed.environment])).rows);
     await pool.query("INSERT INTO app.environment (id, organization_id, name) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
       [otherWorld, seed.organization, `${NAME} other world`]);
-    // No pending work may be left in the seeded World from before, so the worker below claims only this test's job.
-    await pool.query("DELETE FROM app.pending_work WHERE environment_id = $1", [seed.environment]);
 
     controllers = new ControllerService(pool, runner);
     // A board on a robot, set up as an owner does it: one device of a board with the robot as its part, and a Mate
@@ -119,8 +119,28 @@ describeDatabase("the real path, from a board's HTTP report to its Mate in the C
     return paired.token;
   }
 
-  /** The API as the deployed service builds it for boards: no Mission Control service, no fixture mode, no session. */
+  /** The board routes with nothing else: no Mission Control service, no fixture mode, no session. */
   const realApi = () => createApi({ controllers });
+
+  /** The durable Mission Control service, as server.ts builds it for the seeded World. */
+  const missionControlWith = (liveObservationSource: SelectedObservationSource) => new LocalMissionControlService({
+    liveObservationSource,
+    durable: new PgMissionControlRepository(runner, { principalId: seed.agent, organizationId: seed.organization, environmentId: seed.environment }),
+    scope: { organizationId: organizationId(seed.organization), environmentId: environmentId(seed.environment) },
+  });
+
+  /**
+   * The API as server.ts builds it: with a Mission Control service, whose live source is the capability-manifest
+   * selection, so the board route also calls acceptGenuineObservation.
+   */
+  const productionApi = async () => {
+    const selection = JSON.parse(await readFile(new URL("../../../artifacts/capability-manifest/selection.json", import.meta.url), "utf8")) as unknown;
+    return createApi({ controllers, missionControl: missionControlWith(createSelectedObservationAdapter(selection)) });
+  };
+
+  /** Rows of this test file's own: each is tied to one of its devices' Observations or created since it started. */
+  const turnsFor = async (observationId: string) => (await pool.query<{ id: string; input_kind: string; observation_id: string | null }>(
+    "SELECT id, input_kind, observation_id FROM app.character_turn WHERE id = $1 OR observation_id = $1", [observationId])).rows;
 
   const report = (key: string, summary = "Front bumper pressed.") => ({
     key, observationType: STATE, at: new Date().toISOString(),
@@ -230,8 +250,13 @@ describeDatabase("the real path, from a board's HTTP report to its Mate in the C
   });
 
   it("keeps the job in PostgreSQL across a restart, and a new worker runs it once", async () => {
-    // Earlier tests ran their jobs by hand; mark them done so only this test's job is waiting.
-    await pool.query("UPDATE app.pending_work SET status = 'done' WHERE environment_id = $1 AND status = 'pending'", [seed.environment]);
+    // This file's earlier tests ran their jobs by hand; mark only those done. Any other due job, from another test file,
+    // is set aside for the length of this test and put back afterwards, so the worker below can claim only this one.
+    await pool.query("UPDATE app.pending_work SET status = 'done' WHERE environment_id = $1 AND status = 'pending' AND created_at >= $2",
+      [seed.environment, startedAt]);
+    const setAside = (await pool.query<{ id: string }>(`
+      UPDATE app.pending_work SET run_after = run_after + interval '1 day'
+      WHERE status IN ('pending', 'running') AND run_after <= now() AND created_at < $1 RETURNING id`, [startedAt])).rows.map((row) => row.id);
     const first = realApi();
     const created = await post(first, token, report("bump-4"));
     const observationId = created.json().observationId as string;
@@ -260,6 +285,7 @@ describeDatabase("the real path, from a board's HTTP report to its Mate in the C
       expect(await new PgPendingWorkQueue(restartedPool).claim("another-worker")).toBeNull();
     } finally {
       await restartedPool.end();
+      await pool.query("UPDATE app.pending_work SET run_after = run_after - interval '1 day' WHERE id = ANY($1)", [setAside]);
     }
   });
 
@@ -321,50 +347,93 @@ describeDatabase("the real path, from a board's HTTP report to its Mate in the C
     expect((await pool.query("SELECT 1 FROM app.observation WHERE id = $1", [typedId])).rows).toHaveLength(0);
     expect((await pool.query("SELECT 1 FROM app.pending_work WHERE payload->>'observationId' = $1", [typedId])).rows).toHaveLength(0);
 
-    // The World view: the typed turn is manual and shown as typed in; the board's reports are genuine and have no manual turn.
+    // The World view: the typed turn is manual and shown as typed in.
     const snapshot = await runner.run({ ...owner, operation: "tenant_read" }, (repositories) => repositories.world.loadWorkspace(seed.environment));
-    const timeline = snapshot!.timeline;
-    expect(timeline.find((item) => item.id === typedId)).toMatchObject({ kind: "turn", inputKind: "manual" });
-    const boardReports = (await pool.query<{ id: string }>("SELECT id FROM app.observation WHERE provider_id = ANY($1)", [[body, otherBody]])).rows
-      .map((row) => row.id);
-    expect(boardReports.length).toBeGreaterThan(0);
-    const manualTurnsForReports = await pool.query("SELECT 1 FROM app.character_turn WHERE input_kind = 'manual' AND (observation_id = ANY($1) OR id = ANY($1))",
-      [boardReports]);
-    expect(manualTurnsForReports.rows).toHaveLength(0);
+    expect(snapshot!.timeline.find((item) => item.id === typedId)).toMatchObject({ kind: "turn", inputKind: "manual" });
+    const world = await new PgWorldService(runner, { ...owner, operation: "tenant_read" }, seed.environment).getWorld();
+    expect(world.smallWorld.timeline.find((entry) => entry.id === typedId)).toMatchObject({ genuine: false, source: "Typed in by hand" });
+  });
+
+  it("built like production, still writes no turn outside the Channel for a board's report", async () => {
+    const before = Number((await pool.query("SELECT count(*) FROM app.character_turn WHERE environment_id = $1", [seed.environment])).rows[0].count);
+    const versions = (await pool.query("SELECT id, version FROM app.mate WHERE environment_id = $1 ORDER BY id", [seed.environment])).rows;
+    const api = await productionApi();
+    const created = await post(api, token, report("bump-7"));
+    await api.close();
+    expect(created.statusCode).toBe(201);
+    const observationId = created.json().observationId as string;
+    // The report is queued for the Channel as on the plain board routes ...
+    expect(await jobsFor(observationId)).toEqual([expect.objectContaining({ dedupe_key: `observation:${observationId}` })]);
+    // ... and the selection's live source is unavailable, so acceptGenuineObservation writes no turn and changes no Mate.
+    expect(await turnsFor(observationId)).toEqual([]);
+    expect(Number((await pool.query("SELECT count(*) FROM app.character_turn WHERE environment_id = $1", [seed.environment])).rows[0].count))
+      .toBe(before);
+    expect((await pool.query("SELECT id, version FROM app.mate WHERE environment_id = $1 ORDER BY id", [seed.environment])).rows).toEqual(versions);
+  });
+
+  it("records a turn made from a board's Observation as genuine_physical, and the World view shows it as genuine", async () => {
+    // A live source that has been promoted, so the board route's acceptGenuineObservation writes a turn for the report.
+    const promoted: SelectedObservationSource = {
+      observe: async () => ({
+        status: "available",
+        reason: "Promoted for this test.",
+        selectedCapability: { installedDeviceId: body, capability: STATE, probe: "real-path-test" },
+        fakeFallback: { enabled: false, label: "DETERMINISTIC FAKE INPUT", countsAsGenuinePhysicalObservation: false },
+      }),
+    };
+    const api = createApi({ controllers, missionControl: missionControlWith(promoted) });
+    const created = await post(api, token, report("bump-8", `${NAME}: bumper pressed by hand.`));
+    await api.close();
+    expect(created.statusCode).toBe(201);
+    const observationId = created.json().observationId as string;
+
+    expect(await turnsFor(observationId)).toEqual([{ id: observationId, input_kind: "genuine_physical", observation_id: observationId }]);
+    const snapshot = await runner.run({ ...owner, operation: "tenant_read" }, (repositories) => repositories.world.loadWorkspace(seed.environment));
+    expect(snapshot!.timeline.find((item) => item.id === observationId)).toMatchObject({ kind: "turn", inputKind: "genuine_physical" });
     // The seed has no observer account; the owner reads the same view the public viewer does.
     const world = await new PgWorldService(runner, { ...owner, operation: "tenant_read" }, seed.environment).getWorld();
-    const shown = world.smallWorld.timeline;
-    expect(shown.find((entry) => entry.id === typedId)).toMatchObject({ genuine: false, source: "Typed in by hand" });
-    const shownReports = shown.filter((item) => boardReports.includes(item.id));
-    expect(shownReports.length).toBeGreaterThan(0);
-    for (const entry of shownReports) {
-      expect(entry.genuine).toBe(true);
-      expect([`${NAME} body`, `${NAME} other body`]).toContain(entry.source);
-    }
+    const entry = world.smallWorld.timeline.find((item) => item.id === observationId);
+    // The turn's record names its source as the old Mission Control flow does, not by the device's alias.
+    expect(entry).toMatchObject({ genuine: true, source: "Authenticated physical Provider", summary: `${NAME}: bumper pressed by hand.` });
   });
 
   it("carries nothing from the typed source anywhere on the real path", async () => {
-    const reports = (await pool.query<{ id: string; provider_id: string; source_identity: string }>(
-      "SELECT id, provider_id, source_identity FROM app.observation WHERE provider_id = ANY($1)", [[body, otherBody]])).rows;
-    expect(reports.length).toBeGreaterThanOrEqual(5);
-    for (const row of reports) {
+    // Its own report, carried to a spoken line, so the test stands alone.
+    const api = realApi();
+    const created = await post(api, token, report("bump-9"));
+    await api.close();
+    const observationId = created.json().observationId as string;
+    const [job] = await jobsFor(observationId);
+    const model = {
+      think: vi.fn(speaking(`${NAME} mate`)),
+      speak: vi.fn(async () => ({ say: "That was me.", addressMateIds: [], showImage: false, picture: null, propose: null })),
+      summarize: vi.fn(async () => "Quiet."),
+    } as unknown as ChannelModel;
+    const handlers = channelWorkHandlers({ runner, model });
+    await handlers.observation!(claimed(job!, "observation", { observationId }), as);
+    await handlers.perceive!(await perceiveJob(observationId), as);
+
+    // Every Observation any Channel line in the World cites, and every Observation a Thought or a job is about.
+    const cited = (await pool.query<{ id: string; provider_id: string; source_identity: string }>(`
+      SELECT DISTINCT o.id, o.provider_id, o.source_identity
+      FROM app.channel_message AS m JOIN app.observation AS o ON o.id = ANY(m.observation_ids)
+      WHERE m.environment_id = $1`, [seed.environment])).rows;
+    expect(cited.map((row) => row.id)).toContain(observationId);
+    const perceived = (await pool.query<{ provider_id: string; source_identity: string }>(`
+      SELECT o.provider_id, o.source_identity FROM app.mate_thought AS t JOIN app.observation AS o ON o.id = t.perception_id
+      WHERE t.environment_id = $1`, [seed.environment])).rows;
+    expect(perceived.length).toBeGreaterThan(0);
+    const queued = (await pool.query<{ provider_id: string; source_identity: string }>(`
+      SELECT o.provider_id, o.source_identity FROM app.pending_work AS w JOIN app.observation AS o ON o.id::text = w.payload->>'observationId'
+      WHERE w.environment_id = $1`, [seed.environment])).rows;
+    expect(queued.length).toBeGreaterThan(0);
+    for (const row of [...cited, ...perceived, ...queued]) {
       expect(row.provider_id).not.toBe(FIXTURE_PROVIDER);
       expect(row.source_identity).not.toBe(FIXTURE_SOURCE);
     }
-    // No Observation, Channel line, Thought or job in the World comes from the typed source.
+    // And no stored Observation comes from the typed source at all.
     expect((await pool.query("SELECT 1 FROM app.observation WHERE provider_id = $1 OR source_identity = $2",
       [FIXTURE_PROVIDER, FIXTURE_SOURCE])).rows).toHaveLength(0);
-    const ids = reports.map((row) => row.id);
-    const lines = await pool.query<{ observation_ids: string[]; sender_label: string }>(
-      "SELECT observation_ids, sender_label FROM app.channel_message WHERE environment_id = $1 AND observation_ids && $2::uuid[]",
-      [seed.environment, ids]);
-    expect(lines.rows.length).toBeGreaterThan(0);
-    for (const line of lines.rows) expect(line.sender_label).not.toBe("Local fixture source");
-    expect((await pool.query("SELECT 1 FROM app.channel_message WHERE environment_id = $1 AND sender_label = 'Local fixture source'",
-      [seed.environment])).rows).toHaveLength(0);
-    // The only manual turns in the World were typed, and none of them cites a board's Observation.
-    expect((await pool.query("SELECT 1 FROM app.character_turn WHERE environment_id = $1 AND input_kind = 'manual' AND observation_id IS NOT NULL",
-      [seed.environment])).rows).toHaveLength(0);
   });
 
   async function cleanup(): Promise<void> {
@@ -377,10 +446,14 @@ describeDatabase("the real path, from a board's HTTP report to its Mate in the C
     const typedTurns = (await pool.query<{ id: string }>(
       "SELECT id FROM app.character_turn WHERE environment_id = $1 AND record->'observation'->>'summary' LIKE $2",
       [seed.environment, `${NAME}%`])).rows.map((row) => row.id);
-    await pool.query("DELETE FROM app.character_turn WHERE id = ANY($1)", [typedTurns]);
+    await pool.query("DELETE FROM app.character_turn WHERE id = ANY($1) OR id = ANY($2) OR observation_id = ANY($2)", [typedTurns, observations]);
     await pool.query("DELETE FROM app.mate_thought WHERE mate_id = ANY($1) OR perception_id = ANY($2)", [mates, observations]);
     await pool.query("DELETE FROM app.channel_message WHERE sender_mate_id = ANY($1) OR observation_ids && $2::uuid[]", [mates, observations]);
-    await pool.query("DELETE FROM app.pending_work WHERE environment_id = $1 AND created_at >= $2", [seed.environment, startedAt]);
+    // This file's jobs: those about its Observations (from any earlier run too), and any created since it started.
+    await pool.query(`
+      DELETE FROM app.pending_work WHERE environment_id = $1
+        AND (created_at >= $2 OR payload->>'observationId' = ANY($3) OR dedupe_key = ANY($4))`,
+    [seed.environment, startedAt, observations, observations.map((id) => `perceive:${id}`)]);
     await pool.query("DELETE FROM app.model_usage_record WHERE actor_id = ANY($1)", [mates]);
     await pool.query("DELETE FROM app.turn_input_record WHERE mate_id = ANY($1)", [mates]);
     await pool.query("DELETE FROM app.embodiment WHERE mate_id = ANY($1)", [mates]);

@@ -226,7 +226,8 @@ const alsoAcceptedOrigins = (process.env.ANIMATES_ALSO_ACCEPTED_ORIGINS ?? "")
   .split(",").map((origin) => origin.trim()).filter((origin) => origin !== "");
 
 // Fixture data only when asked for, and said out loud: never a silent fallback.
-const fixtureMode = fixtureModeFromEnvironment(process.env);
+const { fixtureMode, warning: fixtureModeWarning } = fixtureModeFromEnvironment(process.env);
+if (fixtureModeWarning !== undefined) console.warn(fixtureModeWarning);
 if (fixtureMode) console.warn(FIXTURE_MODE_LOG_LINE);
 
 const api = createApi({

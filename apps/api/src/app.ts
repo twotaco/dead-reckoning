@@ -131,6 +131,10 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
     maxParamLength: 300,
   });
   const missionControl = options.missionControl ?? new LocalMissionControlService();
+  // The typed fixture flow answers without sign-in only with the flag on and no sign-in boundary of any kind configured.
+  const fixtureReachable = options.fixtureMode === true
+    && options.authentication === undefined
+    && !(options.users !== undefined && options.showcaseEnvironmentId !== undefined);
 
   api.get("/health", async () => ({
     status: "ok",
@@ -215,8 +219,8 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
 
   api.get("/api/config", async () => ({
     auth: options.publicConfig ?? null,
-    // Said only when on, so anyone checking a deploy can see fixture data is being served.
-    ...(options.fixtureMode === true ? { fixtureMode: true as const } : {}),
+    // Said only when the fixture flow is reachable, so anyone checking a deploy can see fixture data is being served.
+    ...(fixtureReachable ? { fixtureMode: true as const } : {}),
   }));
 
   if (options.mcp !== undefined) registerMcpRoute(api, options.mcp);
@@ -246,7 +250,7 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
             message: "Sign in as a member of this world to send it an observation.",
           });
         }
-      } else if (options.authentication === undefined && options.fixtureMode !== true) {
+      } else if (options.authentication === undefined && !fixtureReachable) {
         // No sign-in boundary and no fixture mode: never fall back to fixture data.
         return reply.code(401).send({
           status: "error",
@@ -257,7 +261,7 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
           request,
           options.authentication,
           "observation_ingest",
-          options.fixtureMode === true,
+          fixtureReachable,
         );
       }
       if (authentication === undefined) {
