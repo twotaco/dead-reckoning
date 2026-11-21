@@ -654,6 +654,27 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
       request.params.providerId, request.body ?? {})),
   );
 
+  // Steer gateway cameras: the owner saves, renames and removes a camera's views, and sets where a free look may point.
+  api.post<{ Params: WorldParams & { providerId: string }; Body: Record<string, unknown> }>(
+    "/api/worlds/:environmentId/devices/:providerId/views",
+    (request, reply) => send(reply, () => users.saveDeviceView(bearerToken(request), request.params.environmentId,
+      request.params.providerId, request.body ?? {})),
+  );
+  api.patch<{ Params: WorldParams & { providerId: string; viewId: string }; Body: Record<string, unknown> }>(
+    "/api/worlds/:environmentId/devices/:providerId/views/:viewId",
+    (request, reply) => send(reply, () => users.renameDeviceView(bearerToken(request), request.params.environmentId,
+      request.params.viewId, request.body ?? {})),
+  );
+  api.delete<{ Params: WorldParams & { providerId: string; viewId: string } }>(
+    "/api/worlds/:environmentId/devices/:providerId/views/:viewId",
+    (request, reply) => send(reply, () => users.removeDeviceView(bearerToken(request), request.params.environmentId, request.params.viewId)),
+  );
+  api.put<{ Params: WorldParams & { providerId: string; capability: string; setting: string }; Body: Record<string, unknown> }>(
+    "/api/worlds/:environmentId/devices/:providerId/ranges/:capability/:setting",
+    (request, reply) => send(reply, () => users.setSettingRange(bearerToken(request), request.params.environmentId,
+      request.params.providerId, request.params.capability, request.params.setting, request.body ?? {})),
+  );
+
   // The owner sets one capability In use, Not using or Not on this device.
   api.put<{ Params: WorldParams & { providerId: string; capability: string }; Body: Record<string, unknown> }>(
     "/api/worlds/:environmentId/devices/:providerId/capabilities/:capability/use",

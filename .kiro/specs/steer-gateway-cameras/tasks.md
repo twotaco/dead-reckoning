@@ -24,7 +24,7 @@ Rules that hold for every group:
   - [x] 1.4 Extend the classifier in its own module, `packages/domain/src/outcome-classifier.ts`, as the design's "The classifier" says. Change only what task 1.1 found missing: the `matches` form, its tolerance, the command's settings as input, and a match winning over a miss came with Classify outcomes and are used as they are; this story adds a device report whose values are named fields, the already-there rule and reason, and the cited Result_Observation. In the same commit, edit Classify outcomes from post-action evidence's `requirements.md` in place (Requirements 2.5, 5.4 and 5.6) and its `design.md`, saying which story changed them.
     - Notes (1.1): the classifier on the Classify outcomes build has the `matches` form with `tolerance` and `"{setting}"` placeholders (filled from `settings`, the stored command), and a matching reading wins. It has no cited Result_Observation beside the deciding reading, no already-there reason (a report whose `before` matched was dropped and the outcome fell to "Nothing showed whether it happened"), and refused a device report whose value is an object. The ONVIF element names are in `docs/devices/rtsp-onvif-pan-tilt.md`.
     - Notes (1.2): `catalog.check_gateway_ways()` latest in `…068`; `catalog.check_action_entries()` in `…071` (from `…060`); `app.action_command(jsonb, jsonb)` in `…060` (first `…059`); `app.list_gateway_devices(bytea)` in `…057`; `app.set_capability_switch` in `…057` (an administrator of the World, operation `action_approval`). `app.try_device_action` and `app.propose_device_action` (`…057`) set `command` and `stopping_condition` from `app.bounded_command`, which calls `app.action_command` with the first model by slug that names the capability; only a movement proposal carries a hash (`approved_command_sha256`), so a trigger may add fields to a look's command.
-    - Notes (1.3): the observation parser (`parseControllerObservation`) accepts any object `fact`, so an object `fact.value` is accepted today and needs no change. `mergeDevice` puts an action feature in `controls` only for the `command:`, `operation:` and `set:` prefixes. `RtspOnvifDriver` has no `has_controls`, so `claim_pass` never claims for a camera today. `PgChannelRepository.routing` gives a Mate its device's capability definitions.
+    - Notes (1.3): the observation parser (`parseControllerObservation`) accepts any object `fact`, so an object `fact.value` is accepted today and needs no change. `mergeDevice` puts an action feature in `controls` only for the `command:`, `operation:` and `set:` prefixes. `RtspOnvifDriver` has no `has_controls`, so `claim_pass` never claims for a camera today. `PgChannelRepository.crew` (through its private `#capabilities`) gives a Mate its device's capability definitions with their Action_Entries.
     - _Requirements: 8.1, 8.2, 8.4 to 8.7_
   - [x]* 1.5 Write the property tests, in the classifier's own property test file
     - **Property 1: A look is successful only when the Position read back matches**: over generated commands, before and after positions and tolerances, `successful` needs an after-reading after the claim within tolerance and a before-reading that did not match; acceptance or a still alone never gives it. The existing three properties hold for the new form.
@@ -65,14 +65,14 @@ Rules that hold for every group:
   - [x] 2.6 Run the checks. Run the migration on a freshly recreated throwaway database as well as on the existing one, and say which was done. Name in the report the test files that prove 2.4 and 2.5.
   - Proved by: `packages/postgres/src/steer-cameras.integration.test.ts`, `packages/postgres/src/steer-cameras.property.test.ts` and `packages/postgres/src/migrations.test.ts`.
 
-- [ ] 3. The API and the Channel
-  - [ ] 3.1 In `apps/api/src/gateways.ts`: `mergeDevice` puts `pan-tilt` and `free-pan-tilt` in `controls`; `checks` accepts an optional `presets` list for a device that maps `pan-tilt` and calls the presets function; `observe` accepts a `position` value of two numbers and a `forAction` string (only if task 1.3 found it refused today).
+- [x] 3. The API and the Channel
+  - [x] 3.1 In `apps/api/src/gateways.ts`: `mergeDevice` puts `pan-tilt` and `free-pan-tilt` in `controls`; `checks` accepts an optional `presets` list for a device that maps `pan-tilt` and calls the presets function; `observe` accepts a `position` value of two numbers and a `forAction` string (only if task 1.3 found it refused today).
     - _Requirements: 1.4, 1.6, 2.2, 3.2, 3.3, 10.4_
-  - [ ] 3.2 Add the member routes for views and ranges, and `views`, `ranges` and `lastOwnMoveAt` to the device detail. Add `PAN_TILT_GATEWAY_VERSION` to `gateway-version.ts` and the "needs updating to turn the camera" state for a Pan_Tilt_Camera on an older Gateway.
+  - [x] 3.2 Add the member routes for views and ranges, and `views`, `ranges` and `lastOwnMoveAt` to the device detail. Add `PAN_TILT_GATEWAY_VERSION` to `gateway-version.ts` and the "needs updating to turn the camera" state for a Pan_Tilt_Camera on an older Gateway.
     - _Requirements: 3.1, 3.4, 3.6, 5.4, 5.8, 9.1, 9.2, 10.3_
-  - [ ] 3.3 Where `PgChannelRepository` gives a Mate its actions, give a `view` setting the device's Saved_View names as its choices, or "no views saved yet", and an `ownerRange` setting the device's range, or "the owner has not set where it may look yet". Add nothing else about cameras to the prompt.
+  - [x] 3.3 Where `PgChannelRepository` gives a Mate its actions, give a `view` setting the device's Saved_View names as its choices, or "no views saved yet", and an `ownerRange` setting the device's range, or "the owner has not set where it may look yet". Add nothing else about cameras to the prompt.
     - _Requirements: 4.3, 9.3_
-  - [ ] 3.4 Write the tests, in new files (`apps/api/src/steer-cameras.test.ts`, `apps/api/src/steer-cameras.integration.test.ts`):
+  - [x] 3.4 Write the tests, in new files (`apps/api/src/steer-cameras.test.ts`, `apps/api/src/steer-cameras.integration.test.ts`):
     - A claim and a result for an assigned camera's Look work, and are refused for a device not assigned, a bad token and a bad id.
     - A turning capability's passing check stores its text and does not make it Available.
     - Presets in a checks report are stored; a malformed list is refused; a list for a camera without `pan-tilt` is refused.
@@ -83,7 +83,7 @@ Rules that hold for every group:
     - A camera on an older Gateway shows the update note.
     - The camera, Tuya and Tapo API tests pass unchanged.
     - _Requirements: 1.4, 1.6, 2.2, 3.2, 3.6, 4.3, 6.1, 8.8, 10.3, 10.4, 10.5_
-  - [ ] 3.5 Run the checks. Name in the report the test files that prove 3.4.
+  - [x] 3.5 Run the checks. Name in the report the test files that prove 3.4.
   - Proved by: `apps/api/src/steer-cameras.test.ts` and `apps/api/src/steer-cameras.integration.test.ts`.
 
 - [ ] 4. The Gateway program

@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { DeviceActionError, MovementCapabilityError, ReturnPolicyError } from "@dead-reckoning/postgres";
 import { parseOwnerReturnRequest, returnPolicyFor, returnPolicyView, ReturnPolicyInputError, type ReturnPolicyView } from "./return-policy.js";
 import type {
+  TenantRepositories,
   TenantTransactionRunner,
   VerifiedPrincipalContext,
   WorldSetupRepository,
@@ -303,6 +304,61 @@ export class UserWorldsService {
     } catch (error) {
       if (error instanceof DeviceActionError) {
         throw new UserWorldsError(error.code === "not_allowed" ? "forbidden" : "invalid_input", sentence(error.message));
+      }
+      throw error;
+    }
+    return this.getWorld(accessToken, environmentId);
+  }
+
+  /**
+   * Steer gateway cameras: the owner saves a view of a camera from one of its stills that carries a position
+   * (`{ name, observationId }`), renames one (`{ name }`), or removes one. Removing a view taken from the camera's
+   * own preset leaves the preset on the camera.
+   */
+  async saveDeviceView(accessToken: string | undefined, environmentId: string, providerId: string,
+    input: Readonly<{ name?: unknown; observationId?: unknown }>): Promise<MemberWorldView> {
+    const name = typeof input.name === "string" ? input.name : "";
+    const observationId = typeof input.observationId === "string" ? input.observationId : "";
+    if (!DEVICE_ID.test(providerId) || !DEVICE_ID.test(observationId)) {
+      throw new UserWorldsError("invalid_input", "Choose a still of this device to save as a view.");
+    }
+    return this.#steer(accessToken, environmentId, (actions) => actions.saveView(environmentId, providerId, name, observationId));
+  }
+
+  async renameDeviceView(accessToken: string | undefined, environmentId: string, viewId: string, input: Readonly<{ name?: unknown }>): Promise<MemberWorldView> {
+    if (!DEVICE_ID.test(viewId)) throw new UserWorldsError("not_found", "That view isn't in this world.");
+    const name = typeof input.name === "string" ? input.name : "";
+    return this.#steer(accessToken, environmentId, (actions) => actions.renameView(environmentId, viewId, name));
+  }
+
+  async removeDeviceView(accessToken: string | undefined, environmentId: string, viewId: string): Promise<MemberWorldView> {
+    if (!DEVICE_ID.test(viewId)) throw new UserWorldsError("not_found", "That view isn't in this world.");
+    return this.#steer(accessToken, environmentId, (actions) => actions.removeView(environmentId, viewId));
+  }
+
+  /** The owner sets where a free look may point for one setting (`{ smallest, largest }`), or clears it with two nulls. */
+  async setSettingRange(accessToken: string | undefined, environmentId: string, providerId: string, capability: string, setting: string,
+    input: Readonly<{ smallest?: unknown; largest?: unknown }>): Promise<MemberWorldView> {
+    const amount = (value: unknown) => value === null || value === undefined ? null
+      : typeof value === "number" && Number.isFinite(value) ? value : Number.NaN;
+    const [smallest, largest] = [amount(input.smallest), amount(input.largest)];
+    if (!DEVICE_ID.test(providerId) || capability.length > MAX_CAPABILITY_NAME || setting.length > 30
+      || Number.isNaN(smallest) || Number.isNaN(largest)) {
+      throw new UserWorldsError("invalid_input", "A range is a smallest and a largest number, or neither.");
+    }
+    return this.#steer(accessToken, environmentId, (actions) => actions.setRange(environmentId, providerId, capability, setting, smallest, largest));
+  }
+
+  /** Runs one change to where a device may look as the owner, mapping the database's refusal to the owner's words. */
+  async #steer(accessToken: string | undefined, environmentId: string,
+    change: (actions: TenantRepositories["deviceActions"]) => Promise<unknown>): Promise<MemberWorldView> {
+    const membership = await this.#owner(accessToken, environmentId);
+    try {
+      await this.runner.run(contextFor(membership, "action_approval"), (repositories) => change(repositories.deviceActions));
+    } catch (error) {
+      if (error instanceof DeviceActionError) {
+        const code = error.code === "not_allowed" ? "forbidden" : error.code === "not_found" ? "not_found" : "invalid_input";
+        throw new UserWorldsError(code, sentence(error.message));
       }
       throw error;
     }

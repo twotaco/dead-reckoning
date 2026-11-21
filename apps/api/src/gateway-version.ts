@@ -18,6 +18,12 @@ export function isOlderVersion(reported: string, current: string): boolean {
   return false;
 }
 
+/**
+ * The first version of the Gateway program that turns a camera (Steer gateway cameras). A camera on an older one
+ * keeps its stills and motion, and its card asks for the Gateway to be updated to turn it.
+ */
+export const PAN_TILT_GATEWAY_VERSION = "0.4.0";
+
 let served: string | null | undefined;
 
 /** The version of the gateway program this server offers at /api/gateway/gateway.py, read once. */

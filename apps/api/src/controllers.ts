@@ -8,6 +8,7 @@ import {
   ReturnPolicyError,
   ObservationIngestError,
   ObservationIngestService,
+  type CameraPreset,
   type ClaimedDeviceAction,
   type DeviceInventory,
   type InventoryPart,
@@ -162,8 +163,12 @@ export class ControllerService {
   }
 
   /** Records what a device's reporter found, for a device already authenticated. */
-  async reportFor({ context, providerId }: DeviceScope, inventory: DeviceInventory): Promise<void> {
-    await this.runner.run(context, (repositories) => repositories.controller.report(providerId, inventory));
+  async reportFor({ context, providerId }: DeviceScope, inventory: DeviceInventory, presets?: readonly CameraPreset[]): Promise<void> {
+    await this.runner.run(context, async (repositories) => {
+      await repositories.controller.report(providerId, inventory);
+      // Steer gateway cameras: a camera's own presets, read with its checks, in the same transaction.
+      if (presets !== undefined) await repositories.deviceActions.recordPresets(providerId, presets);
+    });
   }
 
   /**

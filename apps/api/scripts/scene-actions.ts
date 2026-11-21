@@ -13,7 +13,7 @@ export function sceneAction(
   requested: Readonly<Record<string, unknown>>,
 ): { command: Record<string, unknown>; label: string } {
   const entry = capability?.action;
-  const settings = Object.fromEntries(Object.entries(entry?.settings ?? {}).map(([setting, spec]) => [setting, requested[setting] ?? spec.default]));
+  const settings = Object.fromEntries(Object.entries(entry?.settings ?? {}).map(([setting, spec]) => [setting, requested[setting] ?? ("default" in spec ? spec.default : undefined)]));
   return {
     command: { action: entry?.do ?? name, ...settings },
     label: actionLabel({ name, ...(capability === undefined ? {} : { summary: capability.summary }), ...(entry === undefined ? {} : { action: entry }) }, settings),
