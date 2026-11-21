@@ -155,8 +155,11 @@ function harness() {
     putDraft: async (address, bytes, paintedBy) => { drafts.set(keyOf(address), { bytes, paintedBy }); },
     keep: async (address) => {
       const draft = drafts.get(keyOf(address));
-      if (draft !== undefined) { kept.set(keyOf(address), draft.bytes); drafts.delete(keyOf(address)); }
-      return kept.has(keyOf(address));
+      if (kept.has(keyOf(address))) return "kept";
+      if (draft === undefined) return null;
+      kept.set(keyOf(address), draft.bytes);
+      drafts.delete(keyOf(address));
+      return "moved";
     },
     // As S3SkinImageStore: only a fresh draft painted for this member, never a picture already kept.
     keepDraft: async (address, paintedBy) => {
@@ -446,6 +449,29 @@ describe("People in the Channel: the API", () => {
     expect(channel).toHaveLength(lines + 3);
   });
 
+  it("gives a member the id their browser gave each of their own lines, and no one else's", async () => {
+    const { api } = harness();
+    for (const who of ["owner", "operator"] as const) {
+      await api.inject({ method: "PUT", url: `/api/worlds/${WORLD}/me`, headers: auth(who), payload: { displayName: who === "owner" ? "Sam" : "Ola" } });
+    }
+    const send = (who: "owner" | "operator", clientId?: string) => api.inject({
+      method: "POST", url: `/api/worlds/${WORLD}/channel`, headers: auth(who), payload: { text: "ok", ...(clientId === undefined ? {} : { clientId }) },
+    });
+    await send("owner", "sending-a");
+    await send("owner");
+    await send("operator", "sending-b");
+    type Entry = { kind: string; senderUserId: string | null; clientId?: string | null };
+    const idsOf = (entries: Entry[]) => entries.map((entry) => ("clientId" in entry ? entry.clientId : "absent"));
+    const mine = (await api.inject({ method: "GET", url: `/api/worlds/${WORLD}`, headers: auth("owner") })).json().smallWorld.channel as Entry[];
+    // Mates' lines, the owner's two (one sent with no id), and the operator's, which is not the owner's to read.
+    expect(idsOf(mine)).toEqual(["absent", "absent", "sending-a", null, "absent"]);
+    const theirs = (await api.inject({ method: "GET", url: `/api/worlds/${WORLD}`, headers: auth("operator") })).json().smallWorld.channel as Entry[];
+    expect(idsOf(theirs)).toEqual(["absent", "absent", "absent", "absent", "sending-b"]);
+    // Earlier pages carry it the same way.
+    const page = (await api.inject({ method: "GET", url: `/api/worlds/${WORLD}/channel?before=6`, headers: auth("owner") })).json().entries as Entry[];
+    expect(idsOf(page)).toEqual(["absent", "absent", "sending-a", null, "absent"]);
+  });
+
   it("gives earlier pages their proposals, with the still of the view a look asks for, reading only that page's", async () => {
     const { api, channel, proposals, views, proposalsAsked } = harness();
     for (let sequence = 3; sequence <= 70; sequence += 1) channel.push(line(sequence));
@@ -496,7 +522,8 @@ describe("People in the Channel: the public World", () => {
 
   it("pages through the public Channel, and shows people with their portraits", async () => {
     const lines = Array.from({ length: 70 }, (_, index) => line(index + 1, index === 69
-      ? { senderKind: "member", senderMateId: null, senderUserId: OWNER, senderLabel: "Sam", body: "", mediaIds: ["5f000000-0000-4000-8000-000000000001"] }
+      ? { senderKind: "member", senderMateId: null, senderUserId: OWNER, senderLabel: "Sam", body: "", mediaIds: ["5f000000-0000-4000-8000-000000000001"],
+        request: { clientId: "sending-1" } }
       : {}));
     const portrait = "5f000000-0000-4000-8000-000000000002";
     const runner: TenantTransactionRunner = {
@@ -513,7 +540,7 @@ describe("People in the Channel: the public World", () => {
       } as unknown as TenantRepositories),
     };
     const images: SkinImageStore = {
-      putDraft: async () => undefined, keep: async () => true, keepDraft: async () => false, remove: async () => undefined,
+      putDraft: async () => undefined, keep: async () => "kept" as const, keepDraft: async () => false, remove: async () => undefined,
       read: async (address) => (address.imageId === portrait ? { body: new Uint8Array([0xff, 0xd8]) } : null),
     };
     const api = createApi({ missionControl: new LocalMissionControlService(), world: new PgWorldService(runner, PUBLIC, WORLD, undefined, images) });
@@ -524,6 +551,8 @@ describe("People in the Channel: the public World", () => {
       kind: "member", text: "", speaker: "Sam", senderUserId: OWNER, showedPicture: true,
       pictureUrl: "/api/world/stills/5f000000-0000-4000-8000-000000000001.jpg", sequence: 70,
     });
+    // The browser's id for a line is only ever its sender's, in their member view.
+    expect(view.smallWorld.channel.at(-1)).not.toHaveProperty("clientId");
     // A member's kept portrait is public with the World, as a Mate's is.
     expect((await api.inject({ method: "GET", url: `/api/world/skin/${portrait}.jpg` })).statusCode).toBe(200);
 
@@ -531,6 +560,9 @@ describe("People in the Channel: the public World", () => {
     expect(earlier.entries.map((entry: { sequence: number }) => entry.sequence)).toEqual(Array.from({ length: 10 }, (_, index) => index + 1));
     expect(earlier.more).toBe(false);
     expect(earlier.entries[0]).not.toHaveProperty("proposal");
+    const last = (await api.inject({ method: "GET", url: "/api/world/channel?before=71" })).json();
+    expect(last.entries.at(-1)).toMatchObject({ sequence: 70, kind: "member" });
+    expect(last.entries.at(-1)).not.toHaveProperty("clientId");
     expect((await api.inject({ method: "GET", url: "/api/world/channel?before=nope" })).statusCode).toBe(400);
   });
 

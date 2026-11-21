@@ -81,6 +81,17 @@ describe("member portrait drafts", () => {
     expect(await store.keepDraft(address, MEMBER)).toBe(false);
   });
 
+  it("says whether keeping moved a fresh draft or found a picture already kept", async () => {
+    const objects = new Map<string, Stored>();
+    const store = bucket(objects);
+    expect(await store.keep(address)).toBeNull();
+    await store.putDraft(address, new Uint8Array([0xff, 0xd8]));
+    expect(await store.keep(address)).toBe("moved");
+    expect(objects.has(S3SkinImageStore.draftKey(address))).toBe(false);
+    // Kept already (it may be on show): nothing moved this time.
+    expect(await store.keep(address)).toBe("kept");
+  });
+
   it("reads a draft for the member it was painted for, for the owner, and for no one else", async () => {
     const objects = new Map<string, Stored>();
     const store = bucket(objects);

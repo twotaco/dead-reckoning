@@ -249,7 +249,7 @@ describe("PgWorldService and /api/world", () => {
     };
     const reads: unknown[] = [];
     const images = {
-      putDraft: async () => undefined, keep: async () => true, remove: async () => undefined,
+      putDraft: async () => undefined, keep: async () => "kept" as const, remove: async () => undefined,
       read: async (address: unknown, options: unknown) => { reads.push([address, options]); return { body: new TextEncoder().encode("jpeg") }; },
     };
     const api = createApi({
@@ -279,7 +279,7 @@ describe("PgWorldService and /api/world", () => {
     };
     const reads: unknown[] = [];
     const images = {
-      putDraft: async () => undefined, keep: async () => true, remove: async () => undefined,
+      putDraft: async () => undefined, keep: async () => "kept" as const, remove: async () => undefined,
       read: async (address: unknown, options: unknown) => { reads.push([address, options]); return { body: new TextEncoder().encode("jpeg") }; },
     };
     const api = createApi({

@@ -17,7 +17,7 @@ import {
   type PortraitPainter, type WorldTheme, type WorldThemeDesign,
 } from "@dead-reckoning/application";
 import { draftPost, fitsLimit, PLATFORMS, PLATFORM_NAMES, PostError, type PlatformName } from "@dead-reckoning/episodes";
-import type { PostMode } from "@dead-reckoning/postgres";
+import type { ChannelMessageRecord, PostMode } from "@dead-reckoning/postgres";
 
 import {
   CHANNEL_PAGE, channelEntry, deviceActionView, GATEWAY_ONLINE_MS, projectWorld, proposalView, viewPicture,
@@ -141,6 +141,16 @@ export class UserWorldsError extends Error {
     super(message);
     this.name = "UserWorldsError";
   }
+}
+
+/**
+ * The browser's id for a line the reader sent (kept as `request.clientId` when it was posted), so the page knows its
+ * own line once stored; null when it gave none. Nothing on anyone else's line, or on a line that isn't a member's.
+ */
+export function ownClientId(message: ChannelMessageRecord | undefined, userId: string): Readonly<{ clientId?: string | null }> {
+  if (message === undefined || message.senderKind !== "member" || message.senderUserId !== userId) return {};
+  const clientId = message.request?.["clientId"];
+  return { clientId: typeof clientId === "string" ? clientId : null };
 }
 
 export type MemberWorldView = WorldView & Readonly<{
@@ -274,11 +284,16 @@ export class UserWorldsService {
     const lastActions = new Map(actions.map((action) => [action.providerId, deviceActionView(action)]));
     const steeringOf = new Map(world.smallWorld.devices.map((device) => [device.id, device.steering ?? null]));
     const byMessage = proposalsByMessage(proposals, environmentId, steeringOf);
+    const messages = new Map(snapshot.channel.map((message) => [message.id, message]));
     return {
       ...world,
       smallWorld: {
         ...world.smallWorld,
-        channel: world.smallWorld.channel.map((entry) => ({ ...entry, proposal: byMessage.get(entry.id) ?? null })),
+        channel: world.smallWorld.channel.map((entry) => ({
+          ...entry,
+          proposal: byMessage.get(entry.id) ?? null,
+          ...ownClientId(messages.get(entry.id), membership.userId),
+        })),
         devices: world.smallWorld.devices.map((device) => ({ ...device, lastAction: lastActions.get(device.id) ?? null })),
       },
       world: {
@@ -331,6 +346,7 @@ export class UserWorldsService {
       entries: page.lines.map((message) => ({
         ...channelEntry(message, mateNames, memberStillPath(environmentId)),
         proposal: byMessage.get(message.id) ?? null,
+        ...ownClientId(message, membership.userId),
       })),
       more: page.more,
     };
@@ -798,7 +814,8 @@ export class UserWorldsService {
     if (next === undefined) throw new UserWorldsError("invalid_input", "That picture isn't one of this world's.");
     const picture = (id: string) => ({ organizationId: membership.organizationId, environmentId, imageId: id });
     // Keeping it moves the draft into the World's pictures, and fails for anyone else's id.
-    if (next !== null && !(await this.skins.images.keep(picture(next)))) {
+    const kept = next === null ? null : await this.skins.images.keep(picture(next));
+    if (next !== null && kept === null) {
       throw new UserWorldsError("invalid_input", "That picture isn't one of this world's.");
     }
     let previous: string | null;
@@ -806,7 +823,8 @@ export class UserWorldsService {
       previous = await this.runner.run(contextFor(membership, "tenant_admin"), (repositories) =>
         repositories.worldSetup.setMatePortrait(environmentId, mateId, next));
     } catch (failure) {
-      if (next !== null) await this.skins.images.remove(picture(next)).catch(() => undefined);
+      // Only a draft this call moved is removed, and only when nothing shows it: a picture already kept may be on show.
+      if (next !== null && kept === "moved") await this.#removeUnshown(membership, next);
       throw failure;
     }
     if (previous !== null && previous !== next) await this.#removeUnshown(membership, previous);
@@ -843,7 +861,8 @@ export class UserWorldsService {
     const next = theme?.backdrop?.imageId ?? null;
     // A backdrop must be a picture painted for this world: keeping it moves
     // the draft into the world's media, and fails for anyone else's id.
-    if (next !== null && !(await this.skins?.images.keep(picture(next)))) {
+    const kept = next === null ? null : await this.skins?.images.keep(picture(next)) ?? null;
+    if (next !== null && kept === null) {
       throw new UserWorldsError("invalid_input", "That background picture isn't one of this world's.");
     }
     const prompt = input !== null && typeof input.prompt === "string" ? input.prompt.trim() : null;
@@ -851,7 +870,8 @@ export class UserWorldsService {
     try {
       view = await this.setup(accessToken, environmentId, (setup) => setup.setTheme(environmentId, theme, theme === null ? null : prompt));
     } catch (failure) {
-      if (next !== null && next !== previous) await this.skins?.images.remove(picture(next)).catch(() => undefined);
+      // Only a draft this call moved is removed, and only when nothing shows it: a picture already kept may be on show.
+      if (next !== null && kept === "moved") await this.#removeUnshown(membership, next);
       throw failure;
     }
     // The replaced picture is no longer shown anywhere.

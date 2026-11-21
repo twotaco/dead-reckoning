@@ -329,6 +329,11 @@ export type ChannelEntry = Readonly<{
   pictureUrl: string | null;
   /** An action this message proposed, and where it stands; members only. */
   proposal?: ProposalView | null;
+  /**
+   * The id the reader's browser gave the line, so it knows its own line once stored; null when it gave none. Only in
+   * the member view, and only on the reader's own lines: never in the public view or on anyone else's line.
+   */
+  clientId?: string | null;
 }>;
 
 /** A Mate's proposed action in the Channel. */

@@ -21,11 +21,17 @@ export type ReadOptions = Readonly<{ includeDraft: boolean; draftPaintedBy?: str
  * expires on its own after a day; saving the skin keeps it with the world's
  * media, and replacing or resetting the skin removes the kept one.
  */
+/** What keeping a picture did: moved a fresh draft, found one already kept, or found nothing. */
+export type KeepResult = "moved" | "kept" | null;
+
 export interface SkinImageStore {
   /** Stores a draft; `paintedBy` records the member it was painted for, so only they can keep it as their portrait. */
   putDraft(address: SkinImageAddress, jpeg: Uint8Array, paintedBy?: string): Promise<void>;
-  /** Moves a draft into the world's media; true if the picture is kept afterwards. */
-  keep(address: SkinImageAddress): Promise<boolean>;
+  /**
+   * Moves a draft into the world's media: "moved" when this call moved it, "kept" when a picture was already kept under
+   * that id (nothing moved, and it may be on show), or null when there is no such picture.
+   */
+  keep(address: SkinImageAddress): Promise<KeepResult>;
   /**
    * Moves a fresh draft painted for this member into the world's media. False, changing nothing, when there is no
    * such draft, it was painted for someone else (or no one), or a picture is already kept under that id: a member
@@ -122,8 +128,8 @@ export class S3SkinImageStore implements SkinImageStore {
     return true;
   }
 
-  async keep(address: SkinImageAddress): Promise<boolean> {
-    if (await this.#exists(S3SkinImageStore.keptKey(address))) return true;
+  async keep(address: SkinImageAddress): Promise<KeepResult> {
+    if (await this.#exists(S3SkinImageStore.keptKey(address))) return "kept";
     try {
       await this.s3.send(new CopyObjectCommand({
         Bucket: this.bucket,
@@ -131,10 +137,10 @@ export class S3SkinImageStore implements SkinImageStore {
         Key: S3SkinImageStore.keptKey(address),
       }));
     } catch {
-      return false;
+      return null;
     }
     await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: S3SkinImageStore.draftKey(address) })).catch(() => undefined);
-    return true;
+    return "moved";
   }
 
   async putStill(objectKey: string, jpeg: Uint8Array): Promise<void> {
