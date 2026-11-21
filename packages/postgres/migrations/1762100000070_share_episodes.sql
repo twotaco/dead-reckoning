@@ -367,7 +367,8 @@ $$;
 
 -- A post that is still `posting` with no live job behind it was interrupted. It is never sent again by itself,
 -- because the Platform may already have it. A job that is waiting to run, or running under a live claim, is alive.
-CREATE FUNCTION app.fail_interrupted_posts(lease_seconds integer DEFAULT 300)
+-- The lease is fixed at the worker's 300 seconds and is not an argument: a caller must not be able to shorten it.
+CREATE FUNCTION app.fail_interrupted_posts()
 RETURNS integer
 LANGUAGE plpgsql
 VOLATILE
@@ -388,7 +389,7 @@ BEGIN
       SELECT 1 FROM app.pending_work AS work
       WHERE work.id = post.work_id
         AND (work.status = 'pending'
-          OR (work.status = 'running' AND work.claimed_at >= now() - make_interval(secs => lease_seconds)))
+          OR (work.status = 'running' AND work.claimed_at >= now() - interval '300 seconds'))
     );
   GET DIAGNOSTICS failed = ROW_COUNT;
   RETURN failed;
@@ -691,7 +692,7 @@ REVOKE ALL ON FUNCTION app.delete_social_account(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION app.read_social_credential(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION app.update_social_credential(uuid, uuid, bytea, timestamptz, timestamptz, timestamptz, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION app.social_refresh_due() FROM PUBLIC;
-REVOKE ALL ON FUNCTION app.fail_interrupted_posts(integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION app.fail_interrupted_posts() FROM PUBLIC;
 REVOKE ALL ON FUNCTION app.clean_social_connect_states() FROM PUBLIC;
 REVOKE ALL ON FUNCTION app.create_episode_posts(uuid, uuid, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION app.create_manual_episode_post(uuid, uuid, uuid, jsonb) FROM PUBLIC;
@@ -711,7 +712,7 @@ GRANT EXECUTE ON FUNCTION app.delete_social_account(uuid, uuid) TO dead_reckonin
 GRANT EXECUTE ON FUNCTION app.read_social_credential(uuid, uuid) TO dead_reckoning_runtime;
 GRANT EXECUTE ON FUNCTION app.update_social_credential(uuid, uuid, bytea, timestamptz, timestamptz, timestamptz, text) TO dead_reckoning_runtime;
 GRANT EXECUTE ON FUNCTION app.social_refresh_due() TO dead_reckoning_runtime;
-GRANT EXECUTE ON FUNCTION app.fail_interrupted_posts(integer) TO dead_reckoning_runtime;
+GRANT EXECUTE ON FUNCTION app.fail_interrupted_posts() TO dead_reckoning_runtime;
 GRANT EXECUTE ON FUNCTION app.clean_social_connect_states() TO dead_reckoning_runtime;
 GRANT EXECUTE ON FUNCTION app.create_episode_posts(uuid, uuid, jsonb) TO dead_reckoning_runtime;
 GRANT EXECUTE ON FUNCTION app.create_manual_episode_post(uuid, uuid, uuid, jsonb) TO dead_reckoning_runtime;
@@ -746,7 +747,7 @@ DROP FUNCTION app.cancel_episode_posts(uuid, uuid, boolean);
 DROP FUNCTION app.create_manual_episode_post(uuid, uuid, uuid, jsonb);
 DROP FUNCTION app.create_episode_posts(uuid, uuid, jsonb);
 DROP FUNCTION app.clean_social_connect_states();
-DROP FUNCTION app.fail_interrupted_posts(integer);
+DROP FUNCTION app.fail_interrupted_posts();
 DROP FUNCTION app.social_refresh_due();
 DROP FUNCTION app.update_social_credential(uuid, uuid, bytea, timestamptz, timestamptz, timestamptz, text);
 DROP FUNCTION app.read_social_credential(uuid, uuid);

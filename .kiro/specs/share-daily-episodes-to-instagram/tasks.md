@@ -48,6 +48,7 @@ Rules that hold for every group:
     - The existing row-level security and tenant-isolation tests pass.
     - _Requirements: 1.4, 2.3, 2.4, 2.6, 2.7, 3.5, 4.1, 4.3, 4.4, 4.6, 7.8, 7.10_
   - [x] 1.7 Run the checks, on a fresh throwaway database and on the existing one, and say which was done.
+    - _Done on a fresh throwaway database only. The checks on the existing `dead_reckoning_test` were not run: it holds an out-of-order record `1762100000065_capability_verbs`._
   - Proved by: `packages/postgres/src/social-posts.property.test.ts`, `packages/postgres/src/social-posts.integration.test.ts`, `packages/postgres/src/migrations.test.ts`, the unchanged episode tests, and the unchanged tenant-isolation tests.
 
 - [ ] 2. Sealing logins, drafting captions, and the Platform table
