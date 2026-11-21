@@ -18,6 +18,7 @@ const CURATED_TYPES: Record<string, string> = {
   "tuya-door-lock": "lock", "tuya-smoke-alarm": "alarm",
   "irobot-roomba-960": "robot", "irobot-braava-jet-m6": "robot",
   "smart-light-switch": "switch", "raspberry-pi-zero-w": "board", "something-built": "other",
+  "tapo-l530e": "light", "tapo-p105": "switch", // Tapo plugs and lights through the gateway, Requirement 2.6
 };
 const HOUSEKEEPING = [
   "tuya.reading.battery", "tuya.reading.battery-percentage", "tuya.reading.battery-state",

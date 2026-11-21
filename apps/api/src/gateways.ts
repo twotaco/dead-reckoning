@@ -236,9 +236,9 @@ function mergeDevice(row: DeviceRow): Merged {
     if (typeof capability !== "string") continue;
     features[feature] = capability;
     // An action feature is declared so models can say they have it; the Gateway never reports it.
-    // Only a command or a named operation is a Control it may check; shortcut: told apart by name, not a flag.
+    // Only a command, a named operation or a Tapo set control is a Control it may check; shortcut: told apart by name, not a flag.
     if (featureKind(row.protocol.features, feature) !== "action") checkable.add(capability);
-    else if (feature.startsWith("command:") || feature.startsWith("operation:")) controls.add(capability);
+    else if (feature.startsWith("command:") || feature.startsWith("operation:") || feature.startsWith("set:")) controls.add(capability);
   }
   const connectionFields = Object.fromEntries(Object.entries(row.protocol.connectionFields).map(([name, field]) => {
     const { default: protocolDefault, ...rest } = field;

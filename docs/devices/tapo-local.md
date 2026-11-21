@@ -46,7 +46,7 @@ The P105 is expected to report `device_on` only (it reports no power use). Not y
 
 Not yet verified. The library sends each as a `set_device_info` call with only the named fields, and says nothing about a light that is off. The registry's set controls therefore also send `device_on: true`, so a brightness request is never a silent change to a light that is off (design decision 3). The live check records what the bulb does.
 
-One wire detail: the library's colour call (`set_hsv`) sends `color_temp: 0` with `hue` and `saturation`, because "if set, color_temp takes precedence over hue and saturation" (`smart/modules/color.py`). The Gateway driver does the same, and reads back only the fields the registry's template names.
+One wire detail: the library's colour call (`set_hsv`) sends `color_temp: 0` with `hue` and `saturation`, because "if set, color_temp takes precedence over hue and saturation" (`smart/modules/color.py`). The registry's set-colour template therefore names `color_temp: 0` itself (migration 068), so the Gateway sends exactly the template's fields and adds nothing of its own, and it reads back the same fields.
 
 ## What the account needs
 
