@@ -166,7 +166,12 @@ function harness() {
       drafts.delete(keyOf(address));
       return true;
     },
-    read: async (address) => { const body = kept.get(keyOf(address)); return body === undefined ? null : { body }; },
+    read: async (address, { includeDraft, draftPaintedBy }) => {
+      const draft = drafts.get(keyOf(address));
+      const body = kept.get(keyOf(address))
+        ?? (draft !== undefined && (includeDraft || (draftPaintedBy !== undefined && draft.paintedBy === draftPaintedBy)) ? draft.bytes : undefined);
+      return body === undefined ? null : { body };
+    },
     remove: vi.fn(async (address: SkinImageAddress) => { kept.delete(keyOf(address)); }),
     putStill: async (key, bytes) => { stored.push({ key, bytes: bytes.length }); },
     readStill: async () => ({ body: new Uint8Array([0xff, 0xd8]) }),
@@ -455,6 +460,26 @@ describe("People in the Channel: the API", () => {
     const entry = page.entries.find((item: { id: string }) => item.id === "line-5");
     expect(entry.proposal).toMatchObject({ actionId: "act-1", state: "waiting_for_approval", viewPictureUrl: `/api/worlds/${WORLD}/stills/${still}.jpg` });
     expect(proposalsAsked.at(-1)).toEqual(Array.from({ length: 10 }, (_, index) => `line-${index + 1}`));
+  });
+
+  it("shows a member the draft painted for them, and someone else's draft only to the owner", async () => {
+    const { api } = harness();
+    const designed: Record<string, string> = {};
+    for (const who of ["owner", "operator", "observer"] as const) {
+      await api.inject({ method: "PUT", url: `/api/worlds/${WORLD}/me`, headers: auth(who), payload: { displayName: who } });
+      const draft = await api.inject({ method: "POST", url: `/api/worlds/${WORLD}/me/portrait/design`, headers: auth(who), payload: { description: "Scarf" } });
+      designed[who] = (draft.json() as { url: string }).url;
+    }
+    const status = async (who: "owner" | "operator" | "observer", url: string) =>
+      (await api.inject({ method: "GET", url, headers: auth(who) })).statusCode;
+    // Each member sees their own draft.
+    for (const who of ["owner", "operator", "observer"] as const) expect(await status(who, designed[who]!)).toBe(200);
+    // The operator and the observer don't see the owner's draft or each other's; the owner sees every draft.
+    expect(await status("operator", designed.owner!)).toBe(404);
+    expect(await status("operator", designed.observer!)).toBe(404);
+    expect(await status("observer", designed.owner!)).toBe(404);
+    expect(await status("observer", designed.operator!)).toBe(404);
+    expect(await status("owner", designed.operator!)).toBe(200);
   });
 
   it("gives the member's World its time zone at the top, as the public World has it", async () => {

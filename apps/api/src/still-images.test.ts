@@ -47,6 +47,10 @@ describe("member portrait drafts", () => {
         objects.set(key, found);
         return {};
       }
+      if (kind === "GetObjectCommand") {
+        if (!objects.has(key)) throw new Error("NoSuchKey");
+        return { Body: new Uint8Array([0xff, 0xd8]), ContentLength: 2 };
+      }
       if (kind === "DeleteObjectCommand") {
         objects.delete(key);
         return {};
@@ -75,5 +79,20 @@ describe("member portrait drafts", () => {
     // Already kept (a Mate's portrait, the backdrop, anyone's): refused even with a matching draft beside it.
     await store.putDraft(address, new Uint8Array([0xff, 0xd8]), MEMBER);
     expect(await store.keepDraft(address, MEMBER)).toBe(false);
+  });
+
+  it("reads a draft for the member it was painted for, for the owner, and for no one else", async () => {
+    const objects = new Map<string, Stored>();
+    const store = bucket(objects);
+    await store.putDraft(address, new Uint8Array([0xff, 0xd8]), MEMBER);
+    expect(await store.read(address, { includeDraft: false, draftPaintedBy: MEMBER })).toMatchObject({ length: 2 });
+    expect(await store.read(address, { includeDraft: true })).toMatchObject({ length: 2 });
+    expect(await store.read(address, { includeDraft: false, draftPaintedBy: "someone-else" })).toBeNull();
+    expect(await store.read(address, { includeDraft: false })).toBeNull();
+    // A draft painted for no one is the owner's only.
+    const unpainted = { ...address, imageId: "7a000000-0000-4000-8000-0000000000cc" };
+    await store.putDraft(unpainted, new Uint8Array([0xff, 0xd8]));
+    expect(await store.read(unpainted, { includeDraft: false, draftPaintedBy: MEMBER })).toBeNull();
+    expect(await store.read(unpainted, { includeDraft: true })).toMatchObject({ length: 2 });
   });
 });

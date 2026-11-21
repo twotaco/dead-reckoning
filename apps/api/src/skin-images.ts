@@ -13,6 +13,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
 export type SkinImageAddress = Readonly<{ organizationId: string; environmentId: string; imageId: string }>;
 export type SkinImage = Readonly<{ body: NodeJS.ReadableStream | Uint8Array; length?: number }>;
+/** Which drafts a read may fall back to: any (the owner's), or only one painted for this member. */
+export type ReadOptions = Readonly<{ includeDraft: boolean; draftPaintedBy?: string }>;
 
 /**
  * Skin backgrounds. A designed picture starts as a draft, which storage
@@ -30,7 +32,10 @@ export interface SkinImageStore {
    * can't claim a picture that is already the World's.
    */
   keepDraft(address: SkinImageAddress, paintedBy: string): Promise<boolean>;
-  read(address: SkinImageAddress, options: Readonly<{ includeDraft: boolean }>): Promise<SkinImage | null>;
+  /**
+   * A kept picture, or else its draft: any draft with `includeDraft`, or only one painted for `draftPaintedBy`.
+   */
+  read(address: SkinImageAddress, options: ReadOptions): Promise<SkinImage | null>;
   remove(address: SkinImageAddress): Promise<void>;
   /** A device's still, by the key its media record holds. */
   readStill?(objectKey: string): Promise<SkinImage | null>;
@@ -152,10 +157,16 @@ export class S3SkinImageStore implements SkinImageStore {
     }
   }
 
-  async read(address: SkinImageAddress, options: Readonly<{ includeDraft: boolean }>): Promise<SkinImage | null> {
-    const keys = [S3SkinImageStore.keptKey(address), ...(options.includeDraft ? [S3SkinImageStore.draftKey(address)] : [])];
+  async read(address: SkinImageAddress, options: ReadOptions): Promise<SkinImage | null> {
+    const draftKey = S3SkinImageStore.draftKey(address);
+    const keys = [S3SkinImageStore.keptKey(address), ...(options.includeDraft || options.draftPaintedBy !== undefined ? [draftKey] : [])];
     for (const key of keys) {
       try {
+        // A member sees a draft only when it was painted for them.
+        if (key === draftKey && !options.includeDraft) {
+          const head = await this.s3.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }));
+          if (head.Metadata?.[PAINTED_BY] !== options.draftPaintedBy) continue;
+        }
         const result = await this.s3.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
         if (result.Body === undefined) continue;
         return {

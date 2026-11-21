@@ -868,13 +868,14 @@ export class UserWorldsService {
     return key === null ? null : this.skins.images.readStill(key);
   }
 
-  /** A skin picture for members of the world; drafts only for its owner, who designed them. */
+  /** A skin picture for members of the world; drafts for its owner, and for the member a draft was painted for. */
   async skinImage(accessToken: string | undefined, environmentId: string, imageId: string): Promise<SkinImage | null> {
     const membership = await this.#membership(accessToken, environmentId);
     if (this.skins === undefined || !isImageId(imageId)) return null;
     return this.skins.images.read(
       { organizationId: membership.organizationId, environmentId, imageId },
-      { includeDraft: membership.role === "administrator" },
+      // The owner sees every draft; any member sees a draft painted for them (their portrait before they save it).
+      { includeDraft: membership.role === "administrator", draftPaintedBy: membership.userId },
     );
   }
 
