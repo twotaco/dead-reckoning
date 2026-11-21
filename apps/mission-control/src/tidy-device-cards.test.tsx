@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { cardRows, type CardCapability } from "./card-rows.js";
 import { gatewayLoginCommand, needsLogin } from "./Gateways.js";
-import { WorldSetup, type MemberWorldView } from "./MakerPages.js";
+import { type MemberWorldView } from "./MakerPages.js";
+import { WorldSetup } from "./setup-with-device-manage.js";
 import type { DeviceModel, FoundParts } from "./Platform.js";
 
 const NOW = new Date("2026-11-20T12:00:00.000Z");
@@ -133,31 +134,7 @@ describe("the lock's senses, grouped (Requirement 4)", () => {
   });
 });
 
-describe("hiding a sense (Requirement 5.2, 5.8)", () => {
-  it("moves the doorbell to Hidden senses, with Show", () => {
-    const html = render([device({ found: round([{ ok: true }]), capabilities: lockCapabilities({ doorbell: { hidden: true } }) })]);
-    expect(html).toContain("More (2)");
-    expect(html).toContain("Hidden senses (1)");
-    const hidden = html.slice(html.indexOf("Hidden senses (1)"));
-    expect(hidden).toContain("Someone rang the doorbell");
-    expect(hidden).toContain(">Show<");
-  });
-
-  it("offers Hide on a sense and none on a Control", () => {
-    const html = render([device({ found: round([{ ok: true }]), capabilities: [
-      sense("tuya.reading.battery-state", "Battery level"),
-      { name: "tuya.action.remote-unlock", kind: "action", summary: "Unlock the door", status: "unverified", detail: "" },
-    ] })]);
-    expect(html.match(/>Hide</gu)).toHaveLength(1);
-  });
-
-  it("names each Hide and Show button for the sense it acts on", () => {
-    const html = render([device({ found: round([{ ok: true }]), capabilities: lockCapabilities({ doorbell: { hidden: true } }) })]);
-    expect(html).toContain('aria-label="Hide Battery level"');
-    expect(html).toContain('aria-label="Hide fingerprint"');
-    expect(html).toContain('aria-label="Show Someone rang the doorbell"');
-  });
-
+describe("a group whose senses are all Not on this device (Device cards at a glance Requirement 7.7)", () => {
   it("drops a group's row when every sense in it is hidden", () => {
     const hiddenAll = lockCapabilities().map((item) => (item.card?.group === "alarms" ? { ...item, hidden: true } : item));
     expect(render([device({ found: round([{ ok: true }]), capabilities: hiddenAll })])).not.toContain("Alarms:");

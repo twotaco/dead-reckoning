@@ -1,7 +1,8 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 
 import { ChannelPicture, formatWhen } from "./Platform.js";
-import { ReturnSafety, ReturnSafetyPanel, settingLabel, type ReturnPolicyView } from "./ReturnSafety.js";
+import { LimitFields, type LimitView } from "./LimitFields.js";
+import { ReturnSafetyPanel, type ReturnPolicyView } from "./ReturnSafety.js";
 import { apiRequest } from "./session.js";
 
 /** What the API shows about one Body's bounded movement. The board is the authority; this is what it said. */
@@ -137,34 +138,20 @@ function readinessLine(view: MovementCapabilityView): string {
   }
 }
 
-/** The Bounded movement section: the owner's switch and limits, the board's readiness, and the last movement. */
-export function BoundedMovementPanel({ alias, view, owner, onSave, saving = false, error, now = new Date() }: Readonly<{
-  alias: string;
-  view: MovementCapabilityView;
-  owner: boolean;
-  onSave?: (enabled: boolean, values: Readonly<Record<string, number>>) => void;
-  saving?: boolean;
-  error?: string | undefined;
-  now?: Date;
-}>) {
-  const adjustable = view.settings.filter((setting) => setting.ownerAdjustable);
-  const [enabled, setEnabled] = useState(view.enabled);
-  const [draft, setDraft] = useState<Record<string, string>>(() => Object.fromEntries(adjustable.map((setting) => [
-    setting.name, String(setting.pendingValue ?? setting.activeValue),
-  ])));
+/** The bounded limits as the shared form shows them. */
+export function movementLimits(view: MovementCapabilityView): readonly LimitView[] {
+  return view.settings.map((setting) => ({
+    name: setting.name, unit: setting.unit, safeMinimum: setting.safeMinimum, modelDefault: setting.modelDefault,
+    modelCeiling: setting.modelCeiling, inForce: setting.activeValue, yours: setting.pendingValue, adjustable: setting.ownerAdjustable,
+  }));
+}
+
+/** The status part of Bounded movement: the owner's choice, the board's readiness, and the last movement. */
+export function BoundedStatusBody({ view, now = new Date() }: Readonly<{ view: MovementCapabilityView; now?: Date }>) {
   if (!view.supported) return null;
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    const values: Record<string, number> = {};
-    for (const setting of adjustable) {
-      const value = Number(draft[setting.name]);
-      if (Number.isFinite(value) && value !== setting.modelDefault) values[setting.name] = value;
-    }
-    onSave?.(enabled, values);
-  };
   const lines = executionLines(view.execution);
   return (
-    <section className="return-safety bounded-movement" aria-label={`Bounded movement for ${alias}`}>
+    <>
       <h5>Bounded movement</h5>
       <ul className="return-status">
         <li>{view.enabled ? "Turned on" : "Turned off"}{view.pending ? ", waiting for its board to apply your latest choice" : ""}.</li>
@@ -177,60 +164,84 @@ export function BoundedMovementPanel({ alias, view, owner, onSave, saving = fals
         {view.loop != null && <MovementLoopLines loop={view.loop} {...(now ? { now } : {})} />}
         {view.reportedAt !== null && <li className="muted">{`Reported ${formatWhen(view.reportedAt, now)}.`}</li>}
       </ul>
-      <form onSubmit={submit} className="return-settings" aria-label={`Bounded movement settings for ${alias}`}>
-        {owner && (
-          <label className="bounded-switch">
-            <input type="checkbox" checked={enabled} disabled={saving} onChange={(event) => setEnabled(event.target.checked)} />
-            {" "}Let its Mate propose short moves (each one still needs your approval or the World&apos;s Auto mode)
-          </label>
-        )}
-        <table>
-          <thead>
-            <tr><th scope="col">Limit</th><th scope="col">Allowed</th><th scope="col">In force</th>{owner && <th scope="col">Yours</th>}</tr>
-          </thead>
-          <tbody>
-            {view.settings.map((setting) => {
-              const label = settingLabel(setting.name);
-              return (
-                <tr key={setting.name}>
-                  <th scope="row">{label}</th>
-                  <td>{setting.safeMinimum} to {setting.modelCeiling} {setting.unit} (default {setting.modelDefault})</td>
-                  <td>
-                    {`${setting.activeValue} ${setting.unit}${setting.source === "default" ? " (default)" : " (yours)"}`}
-                    {setting.pendingValue !== null && <span className="muted"> · waiting for the board: {setting.pendingValue} {setting.unit}</span>}
-                  </td>
-                  {owner && (
-                    <td>
-                      {setting.ownerAdjustable ? (
-                        <label>
-                          <span className="visually-hidden">{label} in {setting.unit}</span>
-                          <input type="number" min={setting.safeMinimum} max={setting.modelCeiling} step="any" required
-                            value={draft[setting.name] ?? ""} disabled={saving}
-                            onChange={(event) => setDraft({ ...draft, [setting.name]: event.target.value })} />
-                          {" "}{setting.unit}
-                        </label>
-                      ) : "fixed"}
-                    </td>
-                  )}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        {error !== undefined && <p className="form-error" role="alert">{error}</p>}
-        {owner && <button type="submit" className="small-button" disabled={saving}>Save movement settings</button>}
-      </form>
+    </>
+  );
+}
+
+/** The permission to propose short moves. It is the owner's, not a limit, so it sits beside the movement it governs. */
+export function BoundedPermission({ view, owner, saving = false, onToggle }: Readonly<{
+  view: MovementCapabilityView;
+  owner: boolean;
+  saving?: boolean;
+  onToggle?: (enabled: boolean) => void;
+}>) {
+  if (!view.supported || !owner) return null;
+  return (
+    <label className="bounded-switch">
+      <input type="checkbox" checked={view.enabled} disabled={saving} onChange={() => onToggle?.(!view.enabled)} />
+      {" "}Let its Mate propose short moves (each one still needs your approval or the World&apos;s Auto mode)
+    </label>
+  );
+}
+
+/** The limits part of Bounded movement: one field for each limit. */
+export function BoundedLimits({ alias, view, owner, onSave, saving = false, error, alwaysOpen = false }: Readonly<{
+  alwaysOpen?: boolean;
+  alias: string;
+  view: MovementCapabilityView;
+  owner: boolean;
+  onSave?: (values: Readonly<Record<string, number>>) => void;
+  saving?: boolean;
+  error?: string | undefined;
+}>) {
+  if (!view.supported) return null;
+  return (
+    <LimitFields key={view.requestedAt ?? "none"} alias={alias} heading="Bounded movement" limits={movementLimits(view)} owner={owner}
+      saving={saving} error={error} saveLabel="Save movement settings" alwaysOpen={alwaysOpen} {...(onSave ? { onSave } : {})} />
+  );
+}
+
+/** The whole Bounded movement section: status, the owner's permission, then the limits. */
+export function BoundedMovementPanel({ alias, view, owner, onSave, onToggle, saving = false, error, now = new Date() }: Readonly<{
+  alias: string;
+  view: MovementCapabilityView;
+  owner: boolean;
+  onSave?: (values: Readonly<Record<string, number>>) => void;
+  onToggle?: (enabled: boolean) => void;
+  saving?: boolean;
+  error?: string | undefined;
+  now?: Date;
+}>) {
+  if (!view.supported) return null;
+  return (
+    <section className="return-safety bounded-movement" aria-label={`Bounded movement for ${alias}`}>
+      <BoundedStatusBody view={view} now={now} />
+      <BoundedPermission view={view} owner={owner} saving={saving} {...(onToggle ? { onToggle } : {})} />
+      <BoundedLimits alias={alias} view={view} owner={owner} saving={saving} error={error} {...(onSave ? { onSave } : {})} />
     </section>
   );
 }
 
-/** Loads a Body's bounded movement and saves the owner's choices; shows nothing for a device without it. */
-export function BoundedMovement({ worldId, deviceId, alias, owner }: Readonly<{
-  worldId: string;
-  deviceId: string;
-  alias: string;
-  owner: boolean;
-}>) {
+/** The limits the owner has chosen, as the request carries them: only those that differ from the model's default. */
+function chosenValues(view: MovementCapabilityView): Record<string, number> {
+  const values: Record<string, number> = {};
+  for (const setting of view.settings.filter((item) => item.ownerAdjustable)) {
+    const value = setting.pendingValue ?? setting.activeValue;
+    if (value !== setting.modelDefault) values[setting.name] = value;
+  }
+  return values;
+}
+
+/** Loads a Body's bounded movement and saves the owner's choices; the view is null for a device without it. */
+export function useBoundedMovement(worldId: string, deviceId: string): Readonly<{
+  view: MovementCapabilityView | null;
+  /** Saves the limits, keeping the permission as it is. */
+  saveLimits: (values: Readonly<Record<string, number>>) => void;
+  /** Saves the permission, keeping the limits as they are. */
+  toggle: (enabled: boolean) => void;
+  saving: boolean;
+  error: string | undefined;
+}> {
   const [view, setView] = useState<MovementCapabilityView | null>(null);
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
@@ -243,8 +254,8 @@ export function BoundedMovement({ worldId, deviceId, alias, owner }: Readonly<{
     );
     return () => { active = false; };
   }, [path]);
-  if (view === null) return null;
   const save = async (enabled: boolean, values: Readonly<Record<string, number>>) => {
+    if (view === null) return;
     setSaving(true);
     setError(undefined);
     try {
@@ -262,30 +273,15 @@ export function BoundedMovement({ worldId, deviceId, alias, owner }: Readonly<{
       setSaving(false);
     }
   };
-  return <BoundedMovementPanel key={view.requestedAt ?? "none"} alias={alias} view={view} owner={owner}
-    onSave={(enabled, values) => { void save(enabled, values); }} saving={saving} error={error} />;
+  return {
+    view,
+    saveLimits: (values) => { if (view !== null) void save(view.enabled, values); },
+    toggle: (enabled) => { if (view !== null) void save(enabled, chosenValues(view)); },
+    saving, error,
+  };
 }
 
-/**
- * A device card's safety sections, in reading order: Safe Return Home (its missed-return
- * alert comes first), then bounded movement's controls. Bounded movement only reads the
- * sibling's alert; it never creates or changes one.
- */
-export function DeviceSafety({ worldId, deviceId, alias, owner }: Readonly<{
-  worldId: string;
-  deviceId: string;
-  alias: string;
-  owner: boolean;
-}>) {
-  return (
-    <>
-      <ReturnSafety worldId={worldId} deviceId={deviceId} alias={alias} owner={owner} />
-      <BoundedMovement worldId={worldId} deviceId={deviceId} alias={alias} owner={owner} />
-    </>
-  );
-}
-
-/** The same order as DeviceSafety, from views already loaded. */
+/** Both status parts and both limit parts in one place, from views already loaded. */
 export function DeviceSafetyPanels({ alias, returnView, movementView, owner, now }: Readonly<{
   alias: string;
   returnView: ReturnPolicyView | null;

@@ -322,6 +322,26 @@ export class UserWorldsService {
     return this.getWorld(accessToken, environmentId);
   }
 
+  /** The owner sets one capability In use, Not using or Not on this device; one control for what the switch and the hide link did. */
+  async setCapabilityUse(
+    accessToken: string | undefined,
+    environmentId: string,
+    providerId: string,
+    capability: string,
+    use: unknown,
+  ): Promise<MemberWorldView> {
+    const membership = await this.#owner(accessToken, environmentId);
+    if (!DEVICE_ID.test(providerId) || capability.length > MAX_CAPABILITY_NAME) {
+      throw new UserWorldsError("invalid_input", "That is not a device and capability of this world.");
+    }
+    if (use !== "in_use" && use !== "not_using" && use !== "not_on_device") {
+      throw new UserWorldsError("invalid_input", "Say whether it is in use, not using, or not on this device.");
+    }
+    await this.runner.run(contextFor(membership, "action_approval"), (repositories) =>
+      repositories.worldSetup.setCapabilityUse(environmentId, providerId, capability, use));
+    return this.getWorld(accessToken, environmentId);
+  }
+
   /** The owner turns one physical capability On or Off. Off expires its waiting actions; approval is not touched. */
   async setCapabilitySwitch(
     accessToken: string | undefined,

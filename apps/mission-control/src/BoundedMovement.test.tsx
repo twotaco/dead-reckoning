@@ -34,9 +34,9 @@ const render = (v: MovementCapabilityView, owner = true, error?: string) =>
 describe("the Bounded movement section", () => {
   it("shows every range, default, value in force, unit and source, with inclusive endpoints on the inputs", () => {
     const html = render(view());
-    for (const text of ["Bounded movement", "Forward distance", "50 to 1000 mm (default 500)", "1000 mm (yours)",
-      "Reverse distance", "50 to 300 mm (default 200)", "200 mm (default)", "Turn heading change", "5 to 180 degrees (default 180)",
-      "Speed", "50 to 150 mm/s (default 150)", "50 mm/s (yours)", "Step count", "1 to 6 steps (default 5)",
+    for (const text of ["Bounded movement", "Forward distance", "50 to 1000 mm (default 500)", "Forward distance: 1000 mm",
+      "Reverse distance", "50 to 300 mm (default 200)", "Turn heading change", "5 to 180 degrees (default 180)",
+      "Speed", "50 to 150 mm/s (default 150)", "Speed: 50 mm/s", "Step count", "1 to 6 steps (default 5)",
       "Aggregate distance", "50 to 2000 mm (default 2000)", "Planned movement time", "1 to 30 seconds (default 30)",
       "Turned on", "Ready: its Mate can propose short moves for you to approve.", "Movement check on this device: passed",
       `Reported ${formatWhen("2026-11-15T10:00:00.000Z", NOW)}.`]) {
@@ -52,7 +52,7 @@ describe("the Bounded movement section", () => {
     expect(render(view({ enabled: false, exposedToMate: false }))).toContain("Turned off");
     const pending = render(view({ pending: true, settings: settings.map((s) => s.name === "speed" ? { ...s, pendingValue: 100 } : s) }));
     expect(pending).toContain("waiting for its board to apply your latest choice");
-    expect(pending).toContain("waiting for the board: 100 mm/s");
+    expect(pending).toContain("Waiting for the device: 50 now");
     expect(render(view({ readiness: "validation_required", validationResult: null, exposedToMate: false })))
       .toContain("Needs a supervised movement check on this device before its Mate can use it.");
     const unavailable = render(view({ readiness: "unavailable", readinessFailures: ["Safe Return Home doesn't govern this Body yet"] }));
@@ -90,7 +90,7 @@ describe("the Bounded movement section", () => {
     const html = render(view(), false);
     expect(html).not.toContain("<input");
     expect(html).not.toContain("Save movement settings");
-    expect(html).toContain("1000 mm (yours)");
+    expect(html).toContain("Forward distance: 1000 mm");
     expect(html).toContain("Ready: its Mate can propose short moves for you to approve.");
   });
 
