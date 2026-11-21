@@ -128,6 +128,6 @@ Rules that hold for every group:
   - _Requirements: 8.1 to 8.6_
 
 - [ ] 7. Follow-ups from the live check (21 November 2026)
-  - [ ] 7.1 Route python-kasa's own logging through `redact()`, or silence it, so no device address or login reaches `gateway.log` (Requirement 1.4).
-  - [ ] 7.2 When python-kasa raises `UnsupportedDeviceError` naming TPAP, report a failed check that says to turn on Third-Party Compatibility in the Tapo app, not "did not answer". Mark it `unreachable`, so no status changes.
+  - [x] 7.1 Route python-kasa's own logging through `redact()`, or silence it, so no device address or login reaches `gateway.log` (Requirement 1.4).
+  - [x] 7.2 When python-kasa raises `UnsupportedDeviceError` naming TPAP, report a failed check that says to turn on Third-Party Compatibility in the Tapo app, not "did not answer". Mark it `unreachable`, so no status changes.
   - _Requirements: 1.4, 1.7, 4.6_
