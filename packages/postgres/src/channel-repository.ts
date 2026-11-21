@@ -1,5 +1,5 @@
 import type { QueryResultRow } from "pg";
-import { actionEntryOf, type ActionEntry } from "@dead-reckoning/domain";
+import { actionEntryOf, entryForDevice, type ActionEntry } from "@dead-reckoning/domain";
 
 import type { RepositoryTransactionClient } from "./repositories.js";
 import type { VerifiedPrincipalContext } from "./transaction-runner.js";
@@ -712,15 +712,30 @@ export class PgChannelRepository implements ChannelRepository {
     const parts = isRecord(inventory.rows[0]?.inventory) && Array.isArray(inventory.rows[0]!.inventory.parts) ? inventory.rows[0]!.inventory.parts : [];
     const camera = parts.find((part): part is Record<string, unknown> => isRecord(part) && part.via === "camera" && typeof part.facing === "string");
     const facing = typeof camera?.facing === "string" ? camera.facing : undefined;
+    // Steer gateway cameras: a view setting's choices are this device's views, and a setting the owner limits takes
+    // this device's range. Read only for a device that has such a setting.
+    const steers = result.rows.some((row) => Object.values(actionEntryOf(row.definition)?.settings ?? {})
+      .some((setting) => setting.type === "view" || (setting.type === "number" && setting.ownerRange === true)));
+    const viewNames = !steers ? [] : (await this.client.query<Row>(`
+      SELECT name FROM app.device_view WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3 AND removed_at IS NULL
+      ORDER BY lower(name)
+    `, [this.context.organizationId, environmentId, providerId])).rows.map((row) => String(row.name));
+    const ranges = !steers ? [] : (await this.client.query<Row>(`
+      SELECT capability_name, setting, smallest::float AS smallest, largest::float AS largest FROM app.action_setting_range
+      WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3
+    `, [this.context.organizationId, environmentId, providerId])).rows;
+    const rangesOf = (capability: string) => Object.fromEntries(ranges.filter((range) => range.capability_name === capability)
+      .map((range) => [String(range.setting), { smallest: Number(range.smallest), largest: Number(range.largest) }]));
     return result.rows.map((row) => {
       const definition = isRecord(row.definition) ? row.definition : {};
+      const entry = actionEntryOf(definition);
       return {
         name: String(row.name),
         kind: String(row.kind),
         summary: typeof definition.summary === "string" ? definition.summary : String(row.name),
         status: row.status === "available" || row.status === "unavailable" ? row.status : "unverified" as const,
         ...(definition.trigger === undefined ? {} : { trigger: definition.trigger }),
-        ...(actionEntryOf(definition) === undefined ? {} : { action: actionEntryOf(definition)! }),
+        ...(entry === undefined ? {} : { action: steers ? entryForDevice(entry, viewNames, rangesOf(String(row.name))) : entry }),
         ...(facing !== undefined && String(row.name).startsWith("pi.camera.") ? { facing } : {}),
       };
     });

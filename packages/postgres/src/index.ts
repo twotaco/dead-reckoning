@@ -70,7 +70,10 @@ export type {
 export {
   PgWorldRepository,
   type ConnectionProtocolRecord,
+  type DeviceSteering,
+  type DeviceViewRecord,
   type RegistryDeviceModel,
+  type SettingRangeRecord,
   type TimelineRecord,
   type WorkspaceSnapshot,
   type WorldRepository,
@@ -184,6 +187,7 @@ export {
 export {
   DeviceActionError,
   PgDeviceActionRepository,
+  type CameraPreset,
   type BoundedMovementProposalRecord,
   type ClaimedDeviceAction,
   type DeviceActionRepository,

@@ -5,13 +5,16 @@ Run with:  python3 -m pytest packages/gateway/test_animates_gateway.py
 """
 import base64
 import hashlib
+import io
 import json
 import os
+import re
 import sys
 import tempfile
 import time
 import unittest
 import unittest.mock
+import urllib.error
 import urllib.parse
 import xml.etree.ElementTree as ET
 
@@ -1527,6 +1530,61 @@ class TestTuyaActions(TuyaCase):
         result = self.driver(LOCK).run_action({"action": "tuya-operation", "operation": "door-lock-remote-unlock"})
         self.assertEqual(result["outcome"], "inconclusive")
 
+    def test_a_command_carries_the_devices_before_and_after_reading_as_evidence(self):
+        self.cloud.status["muffling"] = False
+        result = self.driver(ALARM).run_action({"action": "tuya-command", "code": "muffling", "value": True})
+        evidence = result["response"]["evidence"]
+        self.assertEqual({k: evidence[k] for k in ("capability", "before", "value", "wanted")},
+                         {"capability": "tuya.action.alarm-mute", "before": False, "value": True, "wanted": True})
+        self.assertRegex(evidence["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        # The program's own word is still sent, unchanged, for older servers.
+        self.assertEqual(result["outcome"], "successful")
+
+    def test_evidence_names_the_read_capability_when_the_registry_maps_the_code(self):
+        mapped = {**ALARM, "features": {**ALARM["features"], "status:muffling": "tuya.reading.muted"},
+                  "capabilities": [*ALARM["capabilities"], {"name": "tuya.reading.muted", "kind": "read"}]}
+        self.cloud.status["muffling"] = False
+        result = self.driver(mapped).run_action({"action": "tuya-command", "code": "muffling", "value": True})
+        self.assertEqual(result["response"]["evidence"]["capability"], "tuya.reading.muted")
+
+    def test_a_reading_that_already_held_the_value_or_did_not_change_is_reported_as_it_was(self):
+        self.cloud.status["muffling"] = True
+        result = self.driver(ALARM).run_action({"action": "tuya-command", "code": "muffling", "value": True})
+        self.assertEqual((result["response"]["evidence"]["before"], result["response"]["evidence"]["value"]), (True, True))
+        self.cloud.status["muffling"] = False
+        self.cloud.apply_commands = False
+        result = self.driver(ALARM).run_action({"action": "tuya-command", "code": "muffling", "value": True})
+        self.assertEqual((result["response"]["evidence"]["before"], result["response"]["evidence"]["value"]), (False, False))
+        # It still says what was asked for, so the server can see the reading did not reach it.
+        self.assertIs(result["response"]["evidence"]["wanted"], True)
+
+    def test_no_evidence_when_the_reading_before_the_command_failed(self):
+        self.cloud.status["muffling"] = False
+        driver = self.driver(ALARM)
+        real = driver._status
+        calls = []
+        driver._status = lambda: calls.append(1) or (_ for _ in ()).throw(gw.TuyaError("network", "x")) if not calls else real()
+        result = driver.run_action({"action": "tuya-command", "code": "muffling", "value": True})
+        self.assertEqual(result["outcome"], "inconclusive")
+        self.assertNotIn("evidence", result["response"])
+
+    def test_no_evidence_for_a_command_that_was_not_sent(self):
+        self.cloud.command_error = "command or value not support"
+        result = self.driver(ALARM).run_action({"action": "tuya-command", "code": "muffling", "value": True})
+        self.assertNotIn("evidence", result["response"])
+
+    def test_the_unlock_carries_the_locks_log_as_evidence(self):
+        self.cloud.lock_awake = True
+        result = self.driver(LOCK).run_action({"action": "tuya-operation", "operation": "door-lock-remote-unlock"})
+        evidence = result["response"]["evidence"]
+        self.assertEqual({k: evidence[k] for k in ("capability", "before", "value", "wanted")},
+                         {"capability": "tuya.action.remote-unlock", "before": False, "value": True, "wanted": True})
+
+    def test_a_sleeping_lock_reports_its_log_showed_no_unlock(self):
+        result = self.driver(LOCK).run_action({"action": "tuya-operation", "operation": "door-lock-remote-unlock"})
+        self.assertEqual(result["outcome"], "inconclusive")
+        self.assertEqual((result["response"]["evidence"]["before"], result["response"]["evidence"]["value"]), (False, False))
+
     def test_a_ticket_tuya_refuses_is_not_sent(self):
         self.cloud.ticket_ok = False
         result = self.driver(LOCK).run_action({"action": "tuya-operation", "operation": "door-lock-remote-unlock"})
@@ -1571,6 +1629,16 @@ class TestTuyaClaimLoop(TuyaCase):
         self.assertEqual((result["sent"], result["outcome"]), ("uncertain", "inconclusive"))
         self.assertEqual([r for r, _b in self.calls if r.endswith("/claim")], [])
         self.assertFalse(os.path.exists(gw.claim_path("dev-alarm")))
+
+    def test_a_restart_after_an_unlock_claim_reports_it_uncertain_and_never_unlocks_again(self):
+        # Classify outcomes, Requirement 6.4: the unlock, as the command above, through the real driver.
+        self.action = {"actionId": "a2", "claimId": "c2", "command": {"action": "tuya-operation", "operation": "door-lock-remote-unlock"}}
+        gw.save_private_json(gw.claim_path("dev-lock"), {"actionId": "a2", "claimId": "c2", "result": None})
+        gw.claim_pass(self.CONFIG, {"dev-lock": self.driver(LOCK)}, self.post)
+        self.assertEqual([p for m, p, _b in self.cloud.requests if m == "POST"], [])
+        result = [b for r, b in self.calls if r.endswith("/a2/result")][0]
+        self.assertEqual((result["sent"], result["outcome"]), ("uncertain", "inconclusive"))
+        self.assertEqual([r for r, _b in self.calls if r.endswith("/claim")], [])
 
     def test_the_claim_is_written_before_anything_is_sent(self):
         seen = []
@@ -2536,6 +2604,619 @@ class TestTapoLibraryLogging(unittest.TestCase):
         self.assertNotIn("192.168.7.41", lines[0])
         self.assertNotIn("owner@example.test", lines[0])
         self.assertIn("Host is ***", lines[0])
+
+
+# ------------------------------------------------------ Steer gateway cameras ---
+
+PTZ_LOOK = "onvif.ptz-control"
+PTZ_FREE = "onvif.ptz-free"
+PTZ_POSITION = "onvif.ptz-position"
+PTZ_AIM = {"reading": PTZ_POSITION, "matches": {"pan": "{pan}", "tilt": "{tilt}"}, "tolerance": 0.03}
+#: Calls that would change the camera rather than move it for a look: never written into the program.
+PTZ_FORBIDDEN = {"SetPreset", "RemovePreset", "SetHomePosition", "GotoHomePosition", "ContinuousMove", "RelativeMove",
+                 "SetConfiguration", "Stop", "CreatePresetTour", "ModifyPresetTour", "OperatePresetTour", "RemovePresetTour"}
+PTZ_MOVES = {"AbsoluteMove", "GotoPreset"}
+
+
+def _ptz_device(features=None, views=None, ranges=None):
+    return {
+        "id": "cam-1", "name": "Deck cam",
+        "features": features if features is not None else {
+            "still": "rtsp.frame-observation", "motion": "onvif.event-observation",
+            "pan-tilt": PTZ_LOOK, "free-pan-tilt": PTZ_FREE, "position": PTZ_POSITION},
+        "capabilities": [
+            {"name": "rtsp.frame-observation", "kind": "read"},
+            {"name": "onvif.event-observation", "kind": "read"},
+            {"name": PTZ_LOOK, "kind": "physical_action", "action": {
+                "label": "looking at {view} for {seconds} seconds, then back", "do": "camera-look", "returns": "picture", "within": 40,
+                "settings": {"view": {"type": "view", "label": "View"},
+                             "seconds": {"type": "number", "min": 5, "max": 600, "step": 1, "default": 30}},
+                "expect": PTZ_AIM}},
+            {"name": PTZ_FREE, "kind": "physical_action", "sensitive": True, "action": {
+                "label": "looking at pan {pan}, tilt {tilt} for {seconds} seconds, then back", "do": "camera-free-look",
+                "returns": "picture", "within": 40,
+                "settings": {"pan": {"type": "number", "min": -1, "max": 1, "step": 0.01, "default": 0, "ownerRange": True},
+                             "tilt": {"type": "number", "min": -1, "max": 1, "step": 0.01, "default": 0, "ownerRange": True},
+                             "seconds": {"type": "number", "min": 5, "max": 600, "step": 1, "default": 30}},
+                "expect": PTZ_AIM}},
+            {"name": PTZ_POSITION, "kind": "read"},
+        ],
+        "views": views if views is not None else [{"name": "the gate", "pan": 0.5, "tilt": -0.2}, {"name": "Drive", "pan": -0.5, "tilt": 0, "preset": "p1"}],
+        "ranges": ranges if ranges is not None else [
+            {"capability": PTZ_FREE, "setting": "pan", "smallest": -0.5, "largest": 0.5},
+            {"capability": PTZ_FREE, "setting": "tilt", "smallest": -1, "largest": 0}],
+        "connectionFields": {}, "settings": {},
+    }
+
+
+class FakeOnvifCamera:
+    """A camera's ONVIF device, media and PTZ services, as the gateway calls them. Records every operation."""
+
+    def __init__(self, position=(0.0, -1.0), presets=None, ptz=True, generic=True, moves=True, reports=True):
+        self.position = {"pan": position[0], "tilt": position[1]}
+        self.presets = presets if presets is not None else {"p1": ("Drive", -0.5, 0.0), "p2": ("No spot", None, None)}
+        self.ptz, self.generic, self.moves, self.reports = ptz, generic, moves, reports
+        self.calls: list[str] = []
+        self.moves_sent: list[tuple] = []
+        self.refuse_move = False
+        self.lose_move_answer = False
+        self.fail_after_moves: int | None = None
+        self.on_status = None  # called before each GetStatus answer, to move the camera on its own
+
+    def __call__(self, url, body, username="", password="", clock_offset=0.0, timeout=30):
+        op = re.search(r"<\w+:(\w+)", body).group(1)
+        self.calls.append(op)
+        ns = ('xmlns:tt="http://www.onvif.org/ver10/schema" xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"'
+              ' xmlns:trt="http://www.onvif.org/ver10/media/wsdl"')
+        if op == "GetCapabilities":
+            ptz = "<tt:PTZ><tt:XAddr>http://cam/onvif/ptz</tt:XAddr></tt:PTZ>" if self.ptz else ""
+            return ET.fromstring(f"<r {ns}><tt:Media><tt:XAddr>http://cam/onvif/media</tt:XAddr></tt:Media>{ptz}</r>")
+        if op == "GetProfiles":
+            return ET.fromstring(f'<r {ns}><trt:Profiles token="main"><tt:Name>main</tt:Name></trt:Profiles>'
+                                 f'<trt:Profiles token="prof1"><tt:PTZConfiguration token="ptz"><tt:NodeToken>node1</tt:NodeToken>'
+                                 '</tt:PTZConfiguration></trt:Profiles></r>')
+        if op == "GetNodes":
+            uri = gw.GENERIC_PAN_TILT_SPACE if self.generic else "http://www.onvif.org/ver10/tptz/PanTiltSpaces/PositionSphericalSpace"
+            return ET.fromstring(f'<r {ns}><tptz:PTZNode token="node1"><tt:SupportedPTZSpaces><tt:AbsolutePanTiltPositionSpace>'
+                                 f'<tt:URI>{uri}</tt:URI><tt:XRange><tt:Min>-1</tt:Min><tt:Max>1</tt:Max></tt:XRange>'
+                                 '<tt:YRange><tt:Min>-1</tt:Min><tt:Max>1</tt:Max></tt:YRange></tt:AbsolutePanTiltPositionSpace>'
+                                 '</tt:SupportedPTZSpaces></tptz:PTZNode></r>')
+        if op == "GetStatus":
+            if self.on_status is not None:
+                self.on_status(self)
+            spot = (f'<tt:Position><tt:PanTilt x="{self.position["pan"]}" y="{self.position["tilt"]}"/></tt:Position>'
+                    if self.reports else "")
+            return ET.fromstring(f"<r {ns}><tptz:PTZStatus>{spot}<tt:MoveStatus><tt:PanTilt>IDLE</tt:PanTilt></tt:MoveStatus>"
+                                 "</tptz:PTZStatus></r>")
+        if op == "GetPresets":
+            items = "".join(
+                f'<tptz:Preset token="{token}"><tt:Name>{name}</tt:Name>'
+                + (f'<tt:PTZPosition><tt:PanTilt x="{pan}" y="{tilt}"/></tt:PTZPosition>' if pan is not None else "")
+                + "</tptz:Preset>" for token, (name, pan, tilt) in self.presets.items())
+            return ET.fromstring(f"<r {ns}>{items}</r>")
+        if op in PTZ_MOVES:
+            if self.fail_after_moves is not None and len(self.moves_sent) >= self.fail_after_moves:
+                raise urllib.error.URLError("timed out")
+            if self.refuse_move:
+                fault = b'<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"><s:Body><s:Fault><s:Reason><s:Text>Position out of bounds</s:Text></s:Reason></s:Fault></s:Body></s:Envelope>'
+                raise urllib.error.HTTPError(url, 400, "Bad Request", None, io.BytesIO(fault))
+            if op == "AbsoluteMove":
+                found = re.search(r'x="([-0-9.e]+)" y="([-0-9.e]+)"', body)
+                target = {"pan": float(found.group(1)), "tilt": float(found.group(2))}
+            else:
+                token = re.search(r"<tptz:PresetToken>([^<]+)</tptz:PresetToken>", body).group(1)
+                _name, pan, tilt = self.presets[token]
+                target = {"pan": pan, "tilt": tilt}
+            self.moves_sent.append((op, target))
+            if self.lose_move_answer:
+                raise urllib.error.URLError("connection reset")
+            if self.moves:
+                self.position = dict(target)
+            return ET.fromstring("<r/>")
+        return ET.fromstring("<r/>")
+
+
+class PtzCase(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        for name, value in (("STATE_DIR", os.path.join(self.folder, "state")), ("LOG_FILE", os.path.join(self.folder, "gateway.log")),
+                            ("EVENTS_FILE", os.path.join(self.folder, "events.jsonl"))):
+            patcher = unittest.mock.patch.object(gw, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.clock = FakeClock()
+        self.camera = FakeOnvifCamera()
+        self.reports = []
+
+    def driver(self, device=None, settings=None, camera=None):
+        def report(feature, summary, picture=None, details=None, value=None, source_time=None, key=None, answers_action=None):
+            self.reports.append({"feature": feature, "summary": summary, "picture": picture, "details": details or {},
+                                 "value": value, "answers": answers_action})
+        driver = gw.RtspOnvifDriver(device or _ptz_device(), {"address": "10.0.0.9", "username": "cam-user", "password": "hunter2-cam"},
+                                    settings or {}, report, soap=camera or self.camera, clock=self.clock, sleep=self.clock.sleep)
+        driver._take_still = lambda: (b"\xff\xd8jpeg", "Still taken (1 KB).")
+        driver._get_clock_offset = lambda: 0.0
+        return driver
+
+    def moves(self, camera=None):
+        return [call for call in (camera or self.camera).calls if call in PTZ_MOVES]
+
+    def of(self, feature):
+        return [r for r in self.reports if r["feature"] == feature]
+
+
+class TestPtzChecks(PtzCase):
+    def test_a_camera_with_an_absolute_generic_space_passes_and_its_presets_are_read_without_a_move(self):
+        driver = self.driver()
+        results = driver.check()
+        self.assertTrue(results["pan-tilt"][0])
+        self.assertTrue(results["free-pan-tilt"][0])
+        self.assertEqual(results["position"], (True, "Pointing at pan 0.00, tilt -1.00, not at a saved view."))
+        self.assertEqual(driver.presets_report(), [{"token": "p1", "name": "Drive", "pan": -0.5, "tilt": 0.0},
+                                                   {"token": "p2", "name": "No spot", "pan": None, "tilt": None}])
+        self.assertEqual(self.moves(), [])
+
+    def test_a_camera_without_pan_or_tilt_or_a_generic_space_fails_with_words(self):
+        results = self.driver(camera=FakeOnvifCamera(ptz=False)).check()
+        self.assertEqual(results["pan-tilt"], (False, "this camera reports no pan or tilt"))
+        self.assertEqual(results["position"], (False, "this camera reports no pan or tilt"))
+        self.assertTrue("still" in results)
+        results = self.driver(camera=FakeOnvifCamera(generic=False)).check()
+        self.assertEqual(results["free-pan-tilt"], (False, "this camera offers no absolute move in a generic pan and tilt space"))
+
+    def test_a_camera_that_does_not_say_where_it_points_fails_position_only(self):
+        results = self.driver(camera=FakeOnvifCamera(reports=False)).check()
+        self.assertEqual(results["position"], (False, "the camera does not report where it points"))
+        self.assertTrue(results["pan-tilt"][0])
+
+    def test_a_camera_that_does_not_turn_is_checked_as_before_and_never_claimed(self):
+        device = _ptz_device(features={"still": "rtsp.frame-observation", "motion": "onvif.event-observation"})
+        driver = self.driver(device)
+        self.assertEqual(set(driver.check()), {"still", "motion"})
+        self.assertFalse(driver.has_controls)
+        self.assertIsNone(driver.presets_report())
+        self.assertEqual(self.camera.calls, [])
+
+    def test_post_checks_sends_the_presets_with_the_checks(self):
+        driver = self.driver()
+        sent = []
+        with unittest.mock.patch.object(gw, "call", lambda server, method, route, body=None, token=None: sent.append(body)):
+            gw.post_checks({"server": "s", "token": "t"}, _ptz_device(), driver, gw.RtspOnvifDriver)
+        self.assertEqual(sent[0]["presets"][0], {"token": "p1", "name": "Drive", "pan": -0.5, "tilt": 0.0})
+        self.assertEqual({c["capability"] for c in sent[0]["checks"]} >= {PTZ_LOOK, PTZ_FREE, PTZ_POSITION}, True)
+
+
+class TestPtzPositionLoop(PtzCase):
+    def test_the_first_read_is_sent_a_small_change_is_not_and_a_larger_one_is_an_own_move(self):
+        driver = self.driver()
+        driver.position_step()
+        self.assertEqual([r["value"] for r in self.of("position")], [{"pan": 0.0, "tilt": -1.0}])
+        self.camera.position = {"pan": 0.02, "tilt": -1.0}
+        driver.position_step()
+        self.assertEqual(len(self.of("position")), 1)
+        self.camera.position = {"pan": 0.5, "tilt": -0.2}
+        driver.position_step()
+        moved = self.of("position")[-1]
+        self.assertEqual(moved["details"], {"movedBy": "itself"})
+        self.assertEqual(moved["summary"], "Pointing at the gate. Moved on its own.")
+        self.assertEqual(self.moves(), [])
+
+    def test_a_routine_reading_is_sent_after_its_interval(self):
+        driver = self.driver(settings={"routinePositionMinutes": 15})
+        driver.position_step()
+        self.clock.sleep(14 * 60)
+        driver.position_step()
+        self.assertEqual(len(self.of("position")), 1)
+        self.clock.sleep(61)
+        driver.position_step()
+        self.assertEqual(len(self.of("position")), 2)
+
+    def test_each_still_carries_the_position_read_just_before_it(self):
+        driver = self.driver()
+        self.assertEqual(driver._still_details(), {"position": {"pan": 0.0, "tilt": -1.0}})
+        plain = self.driver(_ptz_device(features={"still": "rtsp.frame-observation"}))
+        self.assertEqual(plain._still_details(), {})
+
+    def test_a_camera_that_does_not_report_its_position_sends_none(self):
+        self.driver(camera=FakeOnvifCamera(reports=False)).position_step()
+        self.assertEqual(self.of("position"), [])
+
+
+class TestPtzLook(PtzCase):
+    LOOK = {"action": "camera-look", "view": "the gate", "seconds": 30, "pan": 0.5, "tilt": -0.2}
+
+    def test_a_look_by_position_reads_moves_once_reads_again_and_sends_the_still_and_the_position(self):
+        driver = self.driver()
+        result = driver.run_action(dict(self.LOOK), "a1")
+        self.assertEqual(self.camera.moves_sent, [("AbsoluteMove", {"pan": 0.5, "tilt": -0.2})])
+        self.assertEqual((result["sent"], result["outcome"]), ("sent", "inconclusive"))
+        evidence = result["response"]["evidence"]
+        self.assertEqual({k: evidence[k] for k in ("capability", "value", "before", "wanted")},
+                         {"capability": PTZ_POSITION, "value": {"pan": 0.5, "tilt": -0.2}, "before": {"pan": 0.0, "tilt": -1.0},
+                          "wanted": {"pan": 0.5, "tilt": -0.2}})
+        still = self.of("still")[0]
+        self.assertEqual((still["answers"], still["details"]), ("a1", {"position": {"pan": 0.5, "tilt": -0.2}}))
+        position = self.of("position")[0]
+        self.assertEqual(position["details"], {"forAction": "a1", "movedBy": "gateway"})
+        self.assertIsNone(position["answers"])
+        self.assertEqual(position["summary"], "Pointing at the gate.")
+        self.assertIn("Turned for looking at the gate for 30 seconds, then back.", result["response"]["summary"])
+        self.assertEqual(driver._hold["returnTo"], {"pan": 0.0, "tilt": -1.0})
+
+    def test_a_look_by_preset_goes_to_the_preset_and_a_preset_gone_is_refused(self):
+        driver = self.driver()
+        result = driver.run_action({**self.LOOK, "view": "Drive", "pan": -0.5, "tilt": 0, "preset": "p1"}, "a1")
+        self.assertEqual(self.camera.moves_sent, [("GotoPreset", {"pan": -0.5, "tilt": 0.0})])
+        self.assertEqual(result["sent"], "sent")
+        gone = self.driver().run_action({**self.LOOK, "view": "Old", "pan": 0.1, "tilt": 0, "preset": "p9"}, "a2")
+        self.assertEqual(gone["sent"], "not_sent")
+        self.assertIn("the camera no longer has that preset", gone["response"]["summary"])
+        self.assertEqual(len(self.camera.moves_sent), 1)
+
+    def test_a_refused_move_is_not_sent_with_the_cameras_reason(self):
+        self.camera.refuse_move = True
+        result = self.driver().run_action(dict(self.LOOK), "a1")
+        self.assertEqual(result["sent"], "not_sent")
+        self.assertIn("Position out of bounds", result["response"]["summary"])
+        self.assertEqual(self.of("still"), [])
+
+    def test_a_lost_answer_after_the_move_is_uncertain_and_holds_nothing(self):
+        self.camera.lose_move_answer = True
+        driver = self.driver()
+        result = driver.run_action(dict(self.LOOK), "a1")
+        self.assertEqual((result["sent"], result["outcome"]), ("uncertain", "inconclusive"))
+        self.assertIsNone(driver._hold)
+
+    def test_a_still_that_does_not_come_keeps_the_position_evidence(self):
+        driver = self.driver()
+        driver._take_still = lambda: (None, "ffmpeg failed")
+        result = driver.run_action(dict(self.LOOK), "a1")
+        self.assertEqual(result["sent"], "sent")
+        self.assertIn("The picture didn't come.", result["response"]["summary"])
+        self.assertEqual(result["response"]["evidence"]["value"], {"pan": 0.5, "tilt": -0.2})
+        self.assertEqual(self.of("still"), [])
+        self.assertEqual(len(self.of("position")), 1)
+
+    def test_a_camera_that_stops_short_is_reported_where_it_is(self):
+        self.camera.moves = False
+        result = self.driver().run_action(dict(self.LOOK), "a1")
+        self.assertEqual(result["response"]["evidence"]["value"], {"pan": 0.0, "tilt": -1.0})
+
+    def test_commands_it_may_not_run_are_refused_before_anything_moves(self):
+        driver = self.driver()
+        free = {"action": "camera-free-look", "pan": 0.2, "tilt": -0.5, "seconds": 30}
+        for command, words in (
+            ({"action": "camera-dance"}, "not a command the registry maps"),
+            ({**self.LOOK, "extra": 1}, "not a command the registry maps"),
+            ({k: v for k, v in self.LOOK.items() if k != "pan"}, "not a command the registry maps"),
+            ({**self.LOOK, "pan": 1.5}, "pan is outside what the camera can turn to"),
+            ({**self.LOOK, "tilt": True}, "tilt is outside"),
+            ({**self.LOOK, "seconds": 9999}, "seconds is outside"),
+            ({**free, "preset": "p1"}, "not a command the registry maps"),
+            ({**free, "pan": 0.6}, "pan must be from -0.5 to 0.5 here"),
+            ({**free, "tilt": 0.3}, "tilt must be from -1 to 0 here"),
+        ):
+            result = driver.run_action(command, "a1")
+            self.assertEqual(result["sent"], "not_sent", command)
+            self.assertIn(words, result["response"]["summary"], command)
+        self.assertEqual(self.moves(), [])
+        no_range = self.driver(_ptz_device(ranges=[])).run_action(free, "a2")
+        self.assertIn("the owner has not set where it may look yet", no_range["response"]["summary"])
+        self.assertEqual(self.moves(), [])
+        self.assertEqual(self.driver().run_action(free, "a3")["sent"], "sent")
+
+    def test_a_narrowed_range_from_a_new_device_list_is_used_at_the_next_claim(self):
+        driver = self.driver()
+        driver.update_device(_ptz_device(ranges=[{"capability": PTZ_FREE, "setting": "pan", "smallest": 0, "largest": 0.1},
+                                                 {"capability": PTZ_FREE, "setting": "tilt", "smallest": -1, "largest": 0}]))
+        result = driver.run_action({"action": "camera-free-look", "pan": 0.2, "tilt": -0.5, "seconds": 30}, "a1")
+        self.assertIn("pan must be from 0 to 0.1 here", result["response"]["summary"])
+
+    def test_motion_while_turning_and_settling_is_kept_but_not_reported(self):
+        driver = self.driver(settings={"settleSeconds": 5})
+        message = {"topic": "tns1:RuleEngine/CellMotionDetector/Motion", "source": {}, "data": {"IsMotion": "true"}}
+        driver._moving_now()
+        driver._on_detection_start("IsMotion", message)
+        driver._settling()
+        driver._on_detection_start("IsMotion", message)
+        self.assertEqual(self.of("motion"), [])
+        self.clock.sleep(6)
+        driver._on_detection_start("IsMotion", message)
+        motion = self.of("motion")
+        self.assertEqual(len(motion), 1)
+        self.assertEqual(motion[0]["details"]["position"], {"pan": 0.0, "tilt": -1.0})
+
+    def test_motion_events_during_a_turn_are_still_written_to_the_event_log(self):
+        driver = self.driver()
+        driver._moving_now()
+
+        def soap(url, body, *args, **kwargs):
+            if "GetCapabilities" in body:
+                return ET.fromstring("<e><Events><XAddr>http://cam/events</XAddr></Events></e>")
+            if "CreatePullPointSubscription" in body:
+                return ET.fromstring(TestMotionSubscription.SUBSCRIBED)
+            if "PullMessages" in body:
+                driver._stop_event.set()
+                return _pull(_note("tns1:RuleEngine/CellMotionDetector/Motion", '<tt:SimpleItem Name="IsMotion" Value="true"/>'))
+            return ET.fromstring("<e/>")
+
+        with unittest.mock.patch.object(gw, "_soap_post", soap), \
+             unittest.mock.patch.object(gw, "renew_deadline", lambda root: time.time() + 3600):
+            driver._run_subscription()
+        self.assertEqual(self.of("motion"), [])
+        with open(gw.EVENTS_FILE, encoding="utf-8") as handle:
+            self.assertEqual(len(handle.readlines()), 1)
+
+
+class TestPtzHold(PtzCase):
+    LOOK = TestPtzLook.LOOK
+
+    def test_the_camera_turns_back_to_where_it_was_once_the_hold_has_passed(self):
+        driver = self.driver()
+        driver.run_action(dict(self.LOOK), "a1")
+        self.clock.sleep(20)
+        driver.position_step()
+        self.assertEqual(len(self.camera.moves_sent), 1)
+        self.clock.sleep(11)
+        driver.position_step()
+        self.assertEqual(self.camera.moves_sent[-1], ("AbsoluteMove", {"pan": 0.0, "tilt": -1.0}))
+        back = self.of("position")[-1]
+        self.assertEqual(back["details"], {"returnedAfter": "a1", "movedBy": "gateway"})
+        self.assertIn("Turned back after looking at the gate for 30 seconds, then back.", back["summary"])
+        self.assertIsNone(driver._hold)
+        driver.position_step()
+        self.assertEqual(len(self.camera.moves_sent), 2)
+
+    def test_a_look_while_holding_keeps_the_first_way_back(self):
+        driver = self.driver()
+        driver.run_action(dict(self.LOOK), "a1")
+        driver.run_action({**self.LOOK, "view": "Drive", "pan": -0.5, "tilt": 0, "preset": "p1"}, "a2")
+        self.assertEqual(driver._hold["returnTo"], {"pan": 0.0, "tilt": -1.0})
+        self.clock.sleep(31)
+        driver.position_step()
+        self.assertEqual(self.camera.moves_sent[-1], ("AbsoluteMove", {"pan": 0.0, "tilt": -1.0}))
+
+    def test_an_own_move_while_holding_ends_it_with_no_turn_back(self):
+        driver = self.driver()
+        driver.run_action(dict(self.LOOK), "a1")
+        self.camera.position = {"pan": -0.8, "tilt": -0.2}
+        driver.position_step()
+        self.assertIsNone(driver._hold)
+        moved = self.of("position")[-1]
+        self.assertEqual(moved["details"], {"movedBy": "itself"})
+        self.clock.sleep(60)
+        driver.position_step()
+        self.assertEqual(len(self.camera.moves_sent), 1)
+
+    def test_a_failed_turn_back_is_said_and_not_tried_again(self):
+        driver = self.driver()
+        driver.run_action(dict(self.LOOK), "a1")
+        self.camera.fail_after_moves = 1
+        self.clock.sleep(31)
+        driver.position_step()
+        said = self.of("position")[-1]
+        self.assertIn("Couldn't turn back", said["summary"])
+        self.assertEqual(said["details"]["returnedAfter"], "a1")
+        self.assertIn("error", said["details"])
+        calls = len(self.camera.calls)
+        self.clock.sleep(60)
+        driver.position_step()
+        self.assertNotIn("AbsoluteMove", self.camera.calls[calls:])
+
+    def test_a_look_while_holding_is_never_read_as_an_own_move_by_the_position_loop(self):
+        # Review of #136: the position thread runs as soon as the look lets go of the camera; the new hold must be in place.
+        import threading
+        driver = self.driver()
+        driver.run_action(dict(self.LOOK), "a1")
+        seen = []
+        report = driver._report
+
+        def interleaved(feature, *args, **kwargs):
+            report(feature, *args, **kwargs)
+            if feature == "still" and not seen:
+                seen.append(True)
+                thread = threading.Thread(target=driver.position_step)
+                thread.start()
+                thread.join(5)
+
+        driver._report = interleaved
+        driver.run_action({**self.LOOK, "view": "Drive", "pan": -0.5, "tilt": 0, "preset": "p1"}, "a2")
+        self.assertEqual(seen, [True])
+        self.assertEqual([r for r in self.of("position") if r["details"].get("movedBy") == "itself"], [])
+        self.assertIsNone(driver._own_move_at)
+        self.assertEqual(driver._hold["returnTo"], {"pan": 0.0, "tilt": -1.0})
+        self.assertEqual(driver._hold["leftAt"], {"pan": -0.5, "tilt": 0.0})
+
+    def test_an_uncertain_move_or_an_unread_position_while_holding_ends_the_hold_with_no_turn_back(self):
+        driver = self.driver()
+        driver.run_action(dict(self.LOOK), "a1")
+        self.camera.lose_move_answer = True
+        self.assertEqual(driver.run_action({**self.LOOK, "pan": 0.1}, "a2")["sent"], "uncertain")
+        self.assertIsNone(driver._hold)
+        self.camera.lose_move_answer = False
+        driver.run_action(dict(self.LOOK), "a3")
+        self.camera.reports = False
+        driver.run_action({**self.LOOK, "pan": 0.1}, "a4")
+        self.assertIsNone(driver._hold)
+        moves = len(self.camera.moves_sent)
+        self.clock.sleep(60)
+        self.camera.reports = True
+        driver.position_step()
+        self.assertEqual(len(self.camera.moves_sent), moves)
+
+    def test_a_position_that_is_not_a_finite_number_is_not_a_position(self):
+        self.camera.position = {"pan": float("nan"), "tilt": 0.0}
+        driver = self.driver()
+        self.assertIsNone(driver._read_position())
+        driver.position_step()
+        self.assertEqual(self.of("position"), [])
+        self.camera.presets = {"p1": ("Bad", float("inf"), 0.0)}
+        self.assertEqual(driver._read_presets(), [{"token": "p1", "name": "Bad", "pan": None, "tilt": None}])
+
+    def test_stopping_during_a_move_stops_waiting_at_once(self):
+        driver = self.driver(settings={"moveSeconds": 30})
+        driver._sleep = lambda seconds: None  # as the stop event's wait returns at once once set
+        self.camera.on_status = lambda camera: camera.position.update({})
+        driver._discover()
+        driver.stop()
+        before = self.camera.calls.count("GetStatus")
+        driver._wait_until_stopped()
+        self.assertEqual(self.camera.calls.count("GetStatus"), before)
+
+    def test_a_hold_longer_than_the_device_allows_is_clamped_and_said(self):
+        driver = self.driver(settings={"holdSeconds": 60})
+        result = driver.run_action({**self.LOOK, "seconds": 300}, "a1")
+        self.assertIn("It holds 60 seconds, the longest this camera may hold.", result["response"]["summary"])
+        self.assertEqual(driver._hold["until"], self.clock.now + 60)
+
+    def test_a_restart_forgets_the_hold_and_moves_nothing(self):
+        driver = self.driver()
+        driver.run_action(dict(self.LOOK), "a1")
+        self.assertIsNotNone(driver._hold)
+        driver.stop()
+        restarted = self.driver()
+        with unittest.mock.patch.object(gw.threading, "Thread"):
+            restarted.start()
+        self.assertIsNone(restarted._hold)
+        self.assertEqual([name for name in os.listdir(gw.STATE_DIR) if name.endswith(".hold.json")] if os.path.isdir(gw.STATE_DIR) else [], [])
+        self.clock.sleep(120)
+        restarted.position_step()
+        self.assertEqual(len(self.camera.moves_sent), 1)
+        self.assertEqual(self.of("position")[-1]["value"], {"pan": 0.5, "tilt": -0.2})
+
+    def test_a_restart_after_a_claim_reports_it_uncertain_and_never_sends_it_again(self):
+        config = {"server": "http://animates", "token": "gateway-token"}
+        calls = []
+
+        def post(server, method, route, body=None, token=None):
+            calls.append((route, body))
+            return {"action": None} if route.endswith("/claim") else {"status": "ok"}
+
+        gw.save_private_json(gw.claim_path("cam-1"), {"actionId": "a1", "claimId": "c1", "result": None})
+        gw.claim_pass(config, {"cam-1": self.driver()}, post)
+        gw.wait_for_actions()
+        result = [b for r, b in calls if r.endswith("/a1/result")][0]
+        self.assertEqual(result["sent"], "uncertain")
+        self.assertEqual(self.moves(), [])
+
+    def test_a_claimed_look_runs_once_through_the_claim_loop_and_answers_with_its_id(self):
+        config = {"server": "http://animates", "token": "gateway-token"}
+        calls, actions = [], [{"actionId": "a7", "claimId": "c7", "command": dict(self.LOOK)}]
+
+        def post(server, method, route, body=None, token=None):
+            calls.append((route, body))
+            return {"action": actions.pop() if actions else None} if route.endswith("/claim") else {"status": "ok"}
+
+        driver = self.driver()
+        gw.claim_pass(config, {"cam-1": driver}, post)
+        gw.wait_for_actions()
+        gw.claim_pass(config, {"cam-1": driver}, post)
+        gw.wait_for_actions()
+        result = [b for r, b in calls if r.endswith("/a7/result")][0]
+        self.assertEqual(result["sent"], "sent")
+        self.assertEqual(self.of("still")[0]["answers"], "a7")
+        self.assertEqual(len(self.camera.moves_sent), 1)
+
+
+class TestPtzProperties(PtzCase):
+    """Properties 2 and 3 of the design, over generated runs against a fake camera that records every call."""
+
+    def test_no_move_is_sent_for_a_command_outside_the_camera_the_owners_range_or_the_entry(self):
+        import random
+        rng = random.Random(20261121)
+        values = [-2, -1, -0.6, -0.5, -0.2, 0, 0.1, 0.5, 0.51, 1, 1.5, True, "0.2", None]
+        for _ in range(300):
+            camera = FakeOnvifCamera()
+            driver = self.driver(camera=camera)
+            command = {"action": rng.choice(["camera-look", "camera-free-look", "camera-spin"])}
+            for name in rng.sample(["view", "seconds", "pan", "tilt", "preset", "zoom"], rng.randint(0, 6)):
+                command[name] = rng.choice(values + ["the gate", "p1", 30, 5, 700])
+            result = driver.run_action(command, "a")
+            if camera.moves_sent:
+                _op, target = camera.moves_sent[0]
+                self.assertTrue(-1 <= target["pan"] <= 1 and -1 <= target["tilt"] <= 1, command)
+                if command["action"] == "camera-free-look":
+                    self.assertTrue(-0.5 <= command["pan"] <= 0.5 and -1 <= command["tilt"] <= 0, command)
+                    self.assertEqual(set(command), {"action", "pan", "tilt", "seconds"}, command)
+                else:
+                    self.assertEqual(command["action"], "camera-look", command)
+            else:
+                self.assertIn(result["sent"], ("not_sent",), command)
+
+    def test_the_camera_never_moves_except_for_a_claimed_look_and_its_one_turn_back(self):
+        import random
+        rng = random.Random(1121)
+        for _run in range(60):
+            camera = FakeOnvifCamera()
+            driver = self.driver(camera=camera)
+            looks = turn_backs_allowed = 0
+            restarted = False
+            for _step in range(rng.randint(5, 25)):
+                step = rng.choice(["check", "read", "look", "free", "own", "wait", "restart", "still"])
+                if step == "check":
+                    driver.check()
+                elif step == "read":
+                    driver.position_step()
+                elif step == "still":
+                    driver._still_details()
+                elif step in ("look", "free"):
+                    command = dict(TestPtzLook.LOOK) if step == "look" else {"action": "camera-free-look", "pan": 0.2, "tilt": -0.4, "seconds": 10}
+                    before = len(camera.moves_sent)
+                    if driver.run_action(command, f"a{looks}")["sent"] == "sent":
+                        looks += 1
+                        turn_backs_allowed += 1
+                    self.assertLessEqual(len(camera.moves_sent) - before, 1)
+                elif step == "own":
+                    camera.position = {"pan": rng.choice([-0.9, 0.9]), "tilt": rng.choice([-0.9, 0.0])}
+                elif step == "wait":
+                    self.clock.sleep(rng.choice([4, 12, 40]))
+                    driver.position_step()
+                elif step == "restart":
+                    driver.stop()
+                    driver = self.driver(camera=camera)
+                    with unittest.mock.patch.object(gw.threading, "Thread"):
+                        driver.start()
+                    restarted = True
+                    turn_backs_allowed = 0
+                    moves_at_restart = len(camera.moves_sent)
+            self.assertLessEqual(len(camera.moves_sent), looks + max(turn_backs_allowed, looks))
+            self.assertFalse(set(camera.calls) & PTZ_FORBIDDEN)
+            if restarted:
+                # After the last restart, only new looks (and their turn backs) moved it.
+                self.assertTrue(all(op in PTZ_MOVES for op, _t in camera.moves_sent[moves_at_restart:]))
+
+    def test_the_program_holds_no_call_that_writes_a_preset_or_changes_the_patrol(self):
+        with open(gw.__file__, encoding="utf-8") as handle:
+            source = handle.read()
+        for name in PTZ_FORBIDDEN:
+            self.assertNotIn(f"tptz:{name}", source, name)
+
+
+class TestPtzNoLoginLeaks(PtzCase):
+    def test_nothing_reported_logged_or_returned_holds_the_cameras_login(self):
+        gw.SECRETS.update({"cam-user", "hunter2-cam"})
+        self.addCleanup(gw.SECRETS.difference_update, {"cam-user", "hunter2-cam"})
+
+        class Leaky(FakeOnvifCamera):
+            def __call__(self, url, body, username="", password="", clock_offset=0.0, timeout=30):
+                if "AbsoluteMove" in body and self.lose_move_answer:
+                    raise urllib.error.URLError(f"reset talking to {username}:{password}@10.0.0.9")
+                return super().__call__(url, body, username, password, clock_offset, timeout)
+
+        camera = Leaky()
+        driver = self.driver(camera=camera)
+        results = [driver.check(), driver.run_action(dict(TestPtzLook.LOOK), "a1")]
+        camera.lose_move_answer = True
+        results.append(driver.run_action({**TestPtzLook.LOOK, "pan": 0.1}, "a2"))
+        camera.fail_after_moves = 0
+        self.clock.sleep(40)
+        driver.position_step()
+        with open(gw.LOG_FILE, encoding="utf-8") if os.path.exists(gw.LOG_FILE) else io.StringIO("") as handle:
+            logged = handle.read()
+        everything = json.dumps([results, [{k: v for k, v in r.items() if k != "picture"} for r in self.reports]], default=str) + logged
+        self.assertIn("reset talking to", everything)
+        self.assertNotIn("hunter2-cam", everything)
+        self.assertNotIn("cam-user", everything)
 
 
 if __name__ == "__main__":

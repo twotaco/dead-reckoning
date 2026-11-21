@@ -35,7 +35,7 @@ What already exists, and is reused as it is:
 | `catalog.check_action_entries()`, `app.action_command(jsonb, jsonb)` | `…059`, `…060`, and the `expect` check of `…071_classify_outcomes.sql` | Gain the `view` setting type and the `ownerRange` flag. |
 | Device actions: `app.try_device_action`, `app.propose_device_action`, `app.bounded_command`, `app.claim_device_action`, `app.finish_device_action`, `app.record_action_result` | migrations 019 to 071 | Not changed. A trigger on `app.action_record` resolves views and checks the range wherever an action is stored. |
 | The Control_Switch and `sensitive` | `…057` | `onvif.ptz-free` is `sensitive`, so it starts Off. |
-| `classifyOutcome`, `expect`, `response.evidence`, `app.settle_action_outcome`, the `action_outcome` job | Classify outcomes from post-action evidence (`packages/domain/src/outcome-classifier.ts`, `…071`, `apps/api/src/channel-work.ts`) | Extended with the `matches` form, the cited result, and the already-there reason. Every device gets them. |
+| `classifyOutcome`, `expect`, `response.evidence`, `app.settle_action_outcome`, the `action_outcome` job | Classify outcomes from post-action evidence (`packages/domain/src/outcome-classifier.ts`, `…071`, `apps/api/src/channel-work.ts`) | Its `matches` form, `"{setting}"` placeholders and tolerance are used as built. Extended with field readings in a device report, the cited result, and the already-there rule. Every device gets them. |
 | The Gateway program: `RtspOnvifDriver`, `_soap_post`, `_take_still`, `claim_pass`, `_claim_one`, `make_reporter`, `post_checks`, `wants_action_id`, `background_actions`, `record_event`, `redact` | `packages/gateway/animates_gateway.py` | The camera driver gains PTZ calls, a position loop and `run_action`. |
 | Device list, checks, observations, claim, finish | `GatewayService` in `apps/api/src/gateways.ts`, `app.list_gateway_devices` (latest form read in task 1.2) | The list carries views and ranges; `checks` takes presets; `mergeDevice` treats the two turning features as controls. |
 | Gateway program version and `isOlderVersion` | `apps/api/src/gateway-version.ts`, `packages/gateway/program-version.txt` | The card says which Gateway needs updating to turn a camera. |
@@ -48,7 +48,7 @@ What is new:
 - Two capabilities on the C520WS, `onvif.ptz-free` and `onvif.ptz-position`, and Action_Entries with an `expect` for both turning actions.
 - Two tables, `app.device_view` and `app.action_setting_range`, with row-level security, and the functions that write them.
 - The trigger `app.resolve_device_settings` on `app.action_record`.
-- The `matches` Expectation form in the shared classifier, made in Classify outcomes' own spec and module.
+- In the shared classifier, made in Classify outcomes' own spec and module: field readings in a device report, the cited result, and the already-there rule (the `matches` form itself came with Classify outcomes).
 - PTZ in the camera driver, the Hold and the turn back.
 - `docs/devices/rtsp-onvif-pan-tilt.md`, the live check record.
 
@@ -113,7 +113,7 @@ and the way's features become `{"still": …, "motion": …, "pan-tilt": "onvif.
 
 - **`"type": "view"`**: a setting whose choices are the Saved_Views of the device. It takes only `label`. It has no `default` and no `choices`. An entry may have at most one. A view setting's command fields `pan`, `tilt` and `preset` are filled from the view, so an entry with a view setting may not also have a setting named `pan`, `tilt` or `preset`.
 - **`"ownerRange": true`** on a number setting: on each device the setting accepts only values inside that device's Owner_Range for it.
-- The `matches` Expectation: an object of field names to a `{setting}` placeholder or a fixed string, number or boolean, each placeholder naming a setting of the entry or a field a view setting fills (`pan`, `tilt`); `tolerance` a number from 0 to 1. (This rule belongs with the classifier's form; see "The classifier" below.)
+- An `expect` placeholder may also name a field a view setting fills (`pan`, `tilt`, `preset`) when the entry has a view setting. The rest of the `expect` rules are `…071`'s, unchanged. (Changed when built: the `matches` rule itself is Classify outcomes'.)
 
 `app.action_command(definition, requested)` is replaced as a copy of its latest form (`…059`) with one branch: a `view` setting accepts a string of 1 to 40 characters and stores it, and has no default (a proposal without it is refused "say which view"). It stays IMMUTABLE and knows nothing of the device; the trigger below does.
 
@@ -165,24 +165,15 @@ This is the one place, as V2 Requirement 3.4 asks, and it needs no copy of the t
 
 ### The classifier
 
-This is made in Classify outcomes from post-action evidence's own spec and module, because that story owns the classifier (Requirement 8.2). Its Requirement 2.2 gains the form, its rule 3 and rule 4 gain the tolerance, and Requirement 5.4 gains the cited result:
+This is made in Classify outcomes from post-action evidence's own spec and module (`packages/domain/src/outcome-classifier.ts`), because that story owns the classifier (Requirement 8.2).
 
-```ts
-type Expectation =
-  | Readonly<{ reading: string; becomes: string | number | boolean }>
-  | Readonly<{ reading: string; changes: true }>
-  | Readonly<{ reading: string; matches: Readonly<Record<string, string | number | boolean>>; tolerance: number }>;
+**Changed when built.** Classify outcomes (PR #135) was built after this spec was written and already has what this section first planned to add: the `matches` form (`{"reading", "matches": {field: value}, "tolerance"}`), `"{setting}"` placeholders filled from the stored command (`settings` in the classifier's input, the whole value only, naming one of the entry's settings), `tolerance` for numbers (default 0), a matching reading winning over a miss, and `answeredBy`. Those are used as they are, and nothing is added a second time. A look's Expectation is `{"reading": "<position capability>", "matches": {"pan": "{pan}", "tilt": "{tilt}"}, "tolerance": 0.03}`; the `pan` and `tilt` a view fills are allowed as placeholders by this story's copy of the registry check (below). What this story adds to the classifier, for every device:
 
-type ClassifyInput = Readonly<{ …as it is…; command: Readonly<Record<string, unknown>> }>;
-```
+- **A device report made of fields.** A Device_Answer's `evidence` `value`, `before` and `wanted` may each be a plain value (as before) or an object of 1 to 10 named plain fields, such as `{"pan": 0.5, "tilt": -0.2}`. Nothing nested. Two such readings are the same when every field is.
+- **Already there.** When the device's own fresh report of the expected reading shows its `before` already matched, the outcome is `inconclusive` with "It already showed that before the command.", missing "a change the command made", whatever other reading came after it: a reading that matches after the command cannot show the command did it. (Before this story such a report was dropped and a later Observation that matched could still make it successful.)
+- **Citing what it returns.** When an action whose entry returns a picture, a reading or a path is successful by its Expectation, its own linked Result_Observation (the still), when it came after the claim, is cited after the reading that decided it.
 
-- **Filling.** Each `"{name}"` in `matches` is replaced by `command[name]`. A placeholder the command lacks makes the Expectation unusable, and the outcome is inconclusive with "the action's command does not say what to expect".
-- **Matching.** An Evidence_Item matches when its `value` is an object and, for each field, a number within `tolerance` of the filled number, or equal for anything else.
-- **Rule 3**, for `matches`: a device report whose `before` matches is dropped, and if that leaves nothing for the reading, the reason is "it already showed that before the command".
-- **Rule 4**, for `matches`: a remaining item that matches gives `successful`; one that does not, once past `within`, gives `failed`; otherwise `inconclusive`. A match anywhere wins over a miss, because a camera on patrol may move away after the look.
-- **Citing.** When the entry returns a picture, a reading or a path and the action has a linked Result_Observation, a `successful` outcome cites it after the reading that decided it.
-
-The property tests of that story extend to the new form: never `successful` without a citation, never `failed` from missing evidence, a reading before the claim never changes the result.
+The table and property tests of that story extend to these: never `successful` without a citation, never `failed` from missing evidence, a reading before the claim never changes the result, and a look's Property 1 below.
 
 ### Gateway API
 
@@ -243,7 +234,7 @@ One migration, `1762100000072_steer_gateway_cameras.sql` (071 is Classify outcom
 - Updates the C520WS model's definitions and way, and adds the two new capabilities to installed C520WS devices as unverified, in a `-- backfill` block like `…059`'s.
 - Its Down section drops what it created, restores each replaced function and the protocol row, and removes the two capabilities.
 
-Classify outcomes' own migration (071) and module are where the `matches` form goes (task 1). If that story is merged before this one is built without the form, task 1 adds it in this story's migration as a copy of `catalog.check_action_entries()` and in `outcome-classifier.ts`, and edits that spec's requirements in place in the same pull request.
+Classify outcomes' own migration (071) already checks the `matches` form; this story's copy of `catalog.check_action_entries()` adds only the view and `ownerRange` rules and the view's placeholders. The classifier additions (fields in a device report, already there, the cited result) are in `outcome-classifier.ts` and need no migration.
 
 ## Correctness Properties
 
@@ -310,7 +301,23 @@ The existing redaction test is extended to every PTZ call, Observation, result a
 8. **A restart moves nothing**, even mid-Hold. A camera left at a view stays there until its patrol or the next look moves it.
 9. **Motion is not reported while the Gateway moves the camera, and for `settleSeconds` after**, because the camera's own turn sets off its motion detection. Real motion in those seconds is lost; the event log keeps it.
 10. **A new setting type (`view`) and a new flag (`ownerRange`)**, owned by this story, rather than registry-only work. The Mates and the Channel epic line says Steer gateway cameras adds "only registry entries and protocol code"; views and ranges are per device, so the database needs to know them. V2's Requirements 1 to 3 apply to the new type unchanged, so V2 is not edited.
-11. **The classifier is extended in its own story's spec and module** (Requirement 8.2), not judged in camera code. If Classify outcomes is built without the `matches` form, task 1 adds it there.
+11. **The classifier is extended in its own story's spec and module** (Requirement 8.2), not judged in camera code. Classify outcomes was built with the `matches` form, so this story adds only field readings in a device report, the cited result and the already-there rule (see "The classifier").
 12. **Tilt is unproven on the C520WS.** Its tilt read -1 throughout on 19 November and did not move on 4 November. The entry ships tilt with the generic range and the live check records what is true; if tilt does not move, the entry's tilt setting is fixed at what the camera reports and the Action_Label drops it.
 13. **`rtsp-onvif` stays version 1**, with features added, so an older Gateway keeps its cameras' stills and motion and the card asks for an update to turn them.
 14. **Migration 1762100000072**, after 071 for Classify outcomes, checked again when built.
+
+## Changed when built
+
+The build (tasks 1 to 5) followed this design except where this section says. Each change keeps the requirements; where a requirement's wording changed, it says so.
+
+1. **The classifier was already there.** Classify outcomes (PR #135) was built first with the `matches` form, `"{setting}"` placeholders from the stored command, `tolerance`, `answeredBy`, and a matching reading winning. This story uses them as they are and adds only: device reports made of named fields, the already-there rule, and the cited result (see "The classifier"; Requirement 8.2 reworded). The already-there rule is stronger than first written: when the device's own report shows the reading already matched before the command, the outcome is inconclusive whatever reading came after it, because the Gateway's own position Observation after a look would otherwise make an already-there look successful. It applies to every device. Two existing tests that used a one-level object as their example of malformed evidence now use a nested one (`outcome-classifier.test.ts`, `apps/api/src/controllers.test.ts`), since a one-level object is now allowed.
+2. **The pan-tilt rule is its own trigger.** "A way that maps `pan-tilt` or `free-pan-tilt` must map `position`" is `catalog.check_pan_tilt_ways()` on its own trigger, as 059, 062 and 066 added theirs, rather than a copy of `catalog.check_gateway_ways()`, which is not changed.
+3. **A removed preset view stays removed.** `app.device_view` has `removed_at`: removing a view taken from a camera preset only marks it, so the next check does not add it back (Requirement 3.4), and the preset's token stays unique per device. A view saved from a still is deleted. The table also keeps `still_observation_id`. `app.record_camera_presets` returns how many presets it left out (no position, removed by the owner, or past 20 views).
+4. **A narrowed range lapses waiting free looks at once.** `app.set_action_setting_range` expires a waiting, unclaimed action the new range no longer allows ("the owner changed where it may look"), as turning a switch Off does, and the Gateway still refuses one at claim from the ranges in its device list (Requirement 5.7). The Gateway gets the current views and ranges on every pass of the device list through a generic `update_device` hook in `sync_drivers`.
+5. **Every action feature is a control.** `mergeDevice` now treats any protocol feature of kind `action` as a control the Gateway may check (before: only the `command:`, `operation:` and `set:` prefixes), since every action feature now has code behind it. `apps/api/src/gateways.test.ts`'s test that refused a pan-tilt check now accepts it.
+6. **The card reads `steering`.** The device detail carries one `steering` object for a device whose entries take a view or an owner range (generic: `steersByView`): its views (with the still each was saved from), the owner's ranges, where it points (its position reading's latest value), `lastOwnMoveAt`, `movesOnItsOwn` (an own move in the last 24 hours) and `recentStills`, its last six stills that carry a position, which is where Save as a view lives (the page had no list of stills). The public view drops it. The Gateway line has `turnsNeedUpdate` against `PAN_TILT_GATEWAY_VERSION` (0.4.0, the program this story ships).
+7. **The approval card shows the view's still** through a `viewPictureUrl` on the proposal, while it waits; its label already names the view, the hold and "then back".
+8. **What a Mate is given** comes from `entryForDevice` (`packages/domain/src/action-entry.ts`): a view setting gets the device's view names as `choices`, or a `note` when there are none; an owner-limited number gets the device's range as its `min` and `max`, or a `note`. These two keys are filled per device and never appear in the registry.
+9. **The Gateway**: an own move is any change beyond the tolerance between two reads the Gateway did not make; the hold's length is the command's `seconds`; the program is 0.4.0. Motion detections while the Gateway turns the camera and for `settleSeconds` after are written to the event log and not reported.
+10. **Tests outside the new files.** `gateway.integration.test.ts` (the camera's way and capability names, and a `position` reading in its example way), `migrations.test.ts` (two tables), `world-isolation-manifest.ts` (two entries), and one new test in `channel-work.test.ts` for a look's Outcome_Line, beside the action outcome tests whose harness it needs.
+11. **Changed at review (PR #136).** The Gateway sets a look's hold before it lets go of the camera, so the position loop never reads a look-while-holding as an own move, and an uncertain move or an unread position while holding ends the earlier hold (no turn back). The hold lives only in memory: no `<device>.hold.json` is written, so a restart has nothing to act on. Waiting for a move stops at once when the driver stops, and a position or preset that is not a finite number is no position. In the database, the owner's range is checked by one helper, `app.owner_range_refusal`, when an action is stored or its command changes (the trigger is now `BEFORE INSERT OR UPDATE OF command`) and again by `app.claim_device_action()`, replaced as a copy of 035's with one step that closes unsent a waiting action outside the range set now; a limited setting left out takes the registry default moved inside the owner's range and onto its step (`app.owner_range_default`), the same value `entryForDevice` tells a Mate. A preset name cut at 40 characters is trimmed. The device detail reads the last own move and the recent stills only for a device that turns, through two partial indexes on `app.observation`, and the Down section puts the look's status back to untested.

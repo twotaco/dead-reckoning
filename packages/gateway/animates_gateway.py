@@ -27,6 +27,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import os
 import platform
 import queue
@@ -43,7 +44,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.3.2"
+VERSION = "0.4.0"
 DEVICE_LOOP_SECONDS = 300
 # How often the gateway looks for a changed login between passes, so rerunning
 # `login` (say, after a camera moves to a new address) reconnects it in seconds.
@@ -310,6 +311,8 @@ def _soap_envelope(body_xml: str, username: str = "", password: str = "",
         ' xmlns:tds="http://www.onvif.org/ver10/device/wsdl"'
         ' xmlns:tev="http://www.onvif.org/ver10/events/wsdl"'
         ' xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2"'
+        ' xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"'
+        ' xmlns:trt="http://www.onvif.org/ver10/media/wsdl"'
         ' xmlns:tt="http://www.onvif.org/ver10/schema">'
         f"{header}"
         f"<s:Body>{body_xml}</s:Body>"
@@ -522,15 +525,19 @@ def cmd_tools(offer: bool, ask=input, which=shutil.which, run=subprocess.run, de
 
 
 class RtspOnvifDriver:
-    """Speaks RTSP (stills via ffmpeg) and ONVIF events (motion via SOAP 1.2)."""
+    """Speaks RTSP (stills via ffmpeg), ONVIF events (motion via SOAP 1.2) and, for a camera that turns, ONVIF PTZ."""
 
     protocol = "rtsp-onvif"
     version = 1
-    checkable_features = frozenset({"still", "motion"})
+    checkable_features = frozenset({"still", "motion", "position", "pan-tilt", "free-pan-tilt"})
     #: Programs this driver needs on the computer, and what for.
     needs = {"ffmpeg": "to take pictures from cameras"}
+    #: _claim_one passes the claimed look's id, so its still can answer it.
+    wants_action_id = True
+    #: A look takes a while (a move, a still): claim_pass runs it on a thread of its own per device.
+    background_actions = True
 
-    def __init__(self, device: dict, login: dict, settings: dict, report) -> None:
+    def __init__(self, device: dict, login: dict, settings: dict, report, soap=None, clock=None, sleep=None) -> None:
         self._device = device
         self._login = login
         self._settings = settings
@@ -544,6 +551,27 @@ class RtspOnvifDriver:
         self._subscribed = False
         self._motion_failed = False
         self._ffmpeg_warned = False
+        # Pan and tilt (Steer gateway cameras): only for a way that maps a turning feature or the position reading.
+        self._soap = soap
+        self._clock = clock or time.time
+        self._sleep = sleep or self._stop_event.wait
+        features = device.get("features", {}) or {}
+        definitions = {d.get("name"): d for d in device.get("capabilities", []) or [] if isinstance(d, dict)}
+        self._turning: dict[str, dict] = {feature: definitions.get(features[feature], {"name": features[feature]})
+                                          for feature in ("pan-tilt", "free-pan-tilt") if feature in features}
+        self._reads_position = "position" in features
+        self._ptz_lock = threading.RLock()
+        self._ptz: dict | None = None
+        self._clock_offset: float | None = None
+        self._position: dict | None = None
+        self._sent_position: dict | None = None
+        self._sent_at = float("-inf")
+        self._own_move_at: float | None = None
+        self._last_presets: list[dict] | None = None
+        self._hold: dict | None = None
+        self._hold_lock = threading.Lock()
+        self._quiet_until = 0.0
+        self._wake = threading.Event()
 
     # ------------------------------------------------------------------ login helpers
 
@@ -630,7 +658,9 @@ class RtspOnvifDriver:
         self._check_status["still"] = (jpeg is not None, msg)
         if "motion" not in self._check_status:
             self._check_status["motion"] = (False, "Motion listener not started yet.")
-        return dict(self._check_status)
+        results = dict(self._check_status)
+        self._check_ptz(results)
+        return results
 
     def reach_reason(self, result: str) -> str | None:
         """Why a failed check failed when the cause was not the feature: the login, or reaching the camera."""
@@ -643,11 +673,16 @@ class RtspOnvifDriver:
 
     def start(self) -> None:
         self._stop_event.clear()
+        # A hold lives only in memory, so a restart forgets it: the camera stays where it is (Requirement 7.6).
         threading.Thread(target=self._motion_loop, daemon=True).start()
         threading.Thread(target=self._still_loop, daemon=True).start()
+        if self._reads_position:
+            threading.Thread(target=self._position_loop, daemon=True).start()
 
     def stop(self) -> None:
+        """Stops the loops. A hold's turn back is cancelled with them, and the camera is not moved."""
         self._stop_event.set()
+        self._wake.set()
 
     # ------------------------------------------------------------------ motion
 
@@ -785,12 +820,16 @@ class RtspOnvifDriver:
             pass
 
     def _on_detection_start(self, name: str, message: dict) -> None:
+        if self._clock() < self._quiet_until:
+            # The camera's own turn sets off its motion detection: kept in the event log (record_event), not reported.
+            return
         self._last_motion_at = time.time()
+        position = self._still_details()
         jpeg, _ = self._take_still()
         summary = detection_summary(message, name)
         if jpeg is None:
             summary += " The picture didn't come."
-        details = {"detection": name, "topic": message["topic"], "source": message["source"], "data": message["data"]}
+        details = {"detection": name, "topic": message["topic"], "source": message["source"], "data": message["data"], **position}
         self._report("motion", summary, jpeg, details)
 
     # ------------------------------------------------------------------ routine stills
@@ -808,10 +847,528 @@ class RtspOnvifDriver:
             if not self._check_status.get("still", (False, ""))[0]:
                 last_still_at = now
                 continue
+            position = self._still_details()
             jpeg, _ = self._take_still()
             if jpeg is not None:
-                self._report("still", "A routine still.", jpeg)
+                if position:
+                    self._report("still", "A routine still.", jpeg, position)
+                else:
+                    self._report("still", "A routine still.", jpeg)
             last_still_at = now
+
+    # ------------------------------------------------------------------ pan and tilt (Steer gateway cameras)
+    #
+    # Only for a device whose registry way maps a turning feature (`pan-tilt`, `free-pan-tilt`) and `position`.
+    # The camera is moved only to run a claimed look and to turn it back after the look's hold; checks, position
+    # reads and stills never move it, a restart never moves it, and no call that writes a preset, a home position
+    # or the camera's patrol, nor a continuous or relative move, is in this program.
+
+    @property
+    def has_controls(self) -> bool:
+        """A camera is claimed for only when it turns and its position can be read back."""
+        return bool(self._turning) and self._reads_position
+
+    def update_device(self, device: dict) -> None:
+        """The device list was read again: keep its views and the owner's ranges current, nothing else."""
+        if device.get("id") == self._device.get("id"):
+            self._device = {**self._device, "views": device.get("views", []), "ranges": device.get("ranges", [])}
+
+    def _ptz_setting(self, name: str, default: float) -> float:
+        try:
+            return float(self._settings.get(name, default))
+        except (TypeError, ValueError):
+            return float(default)
+
+    def _tolerance(self) -> float:
+        for definition in self._turning.values():
+            tolerance = ((definition.get("action") or {}).get("expect") or {}).get("tolerance")
+            if isinstance(tolerance, (int, float)) and not isinstance(tolerance, bool) and tolerance >= 0:
+                return float(tolerance)
+        return 0.0
+
+    def _far(self, a: dict | None, b: dict | None) -> bool:
+        """Two positions differ by more than the registry's tolerance (an unknown one is never far)."""
+        if a is None or b is None:
+            return False
+        tolerance = self._tolerance() + 1e-9
+        return abs(a["pan"] - b["pan"]) > tolerance or abs(a["tilt"] - b["tilt"]) > tolerance
+
+    def _soap_call(self, url: str, body: str, timeout: int = 10) -> ET.Element:
+        if self._clock_offset is None:
+            self._clock_offset = self._get_clock_offset()
+        post = self._soap or _soap_post
+        return post(url, body, str(self._login_val("username", "")), str(self._login_val("password", "")),
+                    self._clock_offset, timeout=timeout)
+
+    def _discover(self, fresh: bool = False) -> dict:
+        """The PTZ service, the profile that turns, and its absolute generic space; read once and kept."""
+        with self._ptz_lock:
+            if self._ptz is not None and not fresh:
+                return self._ptz
+            root = self._soap_call(self._device_url(), "<tds:GetCapabilities><tds:Category>All</tds:Category></tds:GetCapabilities>")
+            ptz_el, media_el = _find_local(root, "PTZ"), _find_local(root, "Media")
+            ptz_url = _find_local(ptz_el, "XAddr") if ptz_el is not None else None
+            media_url = _find_local(media_el, "XAddr") if media_el is not None else None
+            if ptz_url is None or not (ptz_url.text or "").strip():
+                raise PtzUnavailable("this camera reports no pan or tilt")
+            ptz = (ptz_url.text or "").strip()
+            media = (media_url.text or "").strip() if media_url is not None and media_url.text else self._device_url()
+            profiles = self._soap_call(media, "<trt:GetProfiles/>")
+            token, node = None, None
+            for profile in _all_local(profiles, "Profiles"):
+                config = next((el for el in profile.iter() if _local(el) == "PTZConfiguration"), None)
+                if config is not None and profile.get("token"):
+                    token = profile.get("token")
+                    node_el = _find_local(config, "NodeToken")
+                    node = (node_el.text or "").strip() if node_el is not None else None
+                    break
+            if token is None:
+                raise PtzUnavailable("this camera has no profile that pans or tilts")
+            space = None
+            nodes = self._soap_call(ptz, "<tptz:GetNodes/>")
+            for each in _all_local(nodes, "PTZNode"):
+                if node and each.get("token") not in (None, node):
+                    continue
+                for absolute in _all_local(each, "AbsolutePanTiltPositionSpace"):
+                    uri = _find_local(absolute, "URI")
+                    if uri is not None and (uri.text or "").strip() == GENERIC_PAN_TILT_SPACE:
+                        space = {"pan": _range_of(absolute, "XRange"), "tilt": _range_of(absolute, "YRange")}
+                        break
+                if space is not None:
+                    break
+            self._ptz = {"url": ptz, "profile": token, "space": space}
+            return self._ptz
+
+    def _status(self) -> tuple[dict | None, bool]:
+        """Where the camera points ({pan, tilt}, or None when it does not say), and whether it is still moving."""
+        with self._ptz_lock:
+            ptz = self._discover()
+            root = self._soap_call(ptz["url"], f"<tptz:GetStatus><tptz:ProfileToken>{_xml(ptz['profile'])}</tptz:ProfileToken></tptz:GetStatus>")
+        position_el = _find_local(root, "Position")
+        pan_tilt = _find_local(position_el, "PanTilt") if position_el is not None else None
+        position = None
+        if pan_tilt is not None:
+            try:
+                position = {"pan": round(float(pan_tilt.get("x")), 6), "tilt": round(float(pan_tilt.get("y")), 6)}
+                if not all(math.isfinite(value) for value in position.values()):
+                    position = None
+            except (TypeError, ValueError):
+                position = None
+        move = _find_local(root, "MoveStatus")
+        moving_el = _find_local(move, "PanTilt") if move is not None else None
+        moving = moving_el is not None and (moving_el.text or "").strip().upper() == "MOVING"
+        return position, moving
+
+    def _read_position(self) -> dict | None:
+        position, _moving = self._status()
+        return position
+
+    def _read_presets(self) -> list[dict]:
+        """The camera's own presets: its token, its name, and its position when it gives one. Never written."""
+        with self._ptz_lock:
+            ptz = self._discover()
+            root = self._soap_call(ptz["url"], f"<tptz:GetPresets><tptz:ProfileToken>{_xml(ptz['profile'])}</tptz:ProfileToken></tptz:GetPresets>")
+        presets = []
+        for preset in _all_local(root, "Preset"):
+            token = preset.get("token")
+            if not token or len(token) > 64:
+                continue
+            name_el = _find_local(preset, "Name")
+            spot = _find_local(preset, "PTZPosition")
+            pan_tilt = _find_local(spot, "PanTilt") if spot is not None else None
+            pan = tilt = None
+            if pan_tilt is not None:
+                try:
+                    pan, tilt = round(float(pan_tilt.get("x")), 6), round(float(pan_tilt.get("y")), 6)
+                except (TypeError, ValueError):
+                    pan = tilt = None
+                if pan is not None and not (math.isfinite(pan) and math.isfinite(tilt) and -1 <= pan <= 1 and -1 <= tilt <= 1):
+                    pan = tilt = None
+            presets.append({"token": token, "name": ((name_el.text or "") if name_el is not None else "")[:80], "pan": pan, "tilt": tilt})
+        return presets[:16]
+
+    def presets_report(self) -> list[dict] | None:
+        """The presets read with the last check, for post_checks to send; None for a camera that does not turn to views."""
+        return self._last_presets if "pan-tilt" in self._turning else None
+
+    def _absolute_move(self, position: dict) -> None:
+        ptz = self._discover()
+        self._soap_call(ptz["url"],
+                        f"<tptz:AbsoluteMove><tptz:ProfileToken>{_xml(ptz['profile'])}</tptz:ProfileToken>"
+                        f"<tptz:Position><tt:PanTilt x=\"{position['pan']}\" y=\"{position['tilt']}\" space=\"{GENERIC_PAN_TILT_SPACE}\"/>"
+                        "</tptz:Position></tptz:AbsoluteMove>")
+
+    def _goto_preset(self, token: str) -> None:
+        ptz = self._discover()
+        self._soap_call(ptz["url"],
+                        f"<tptz:GotoPreset><tptz:ProfileToken>{_xml(ptz['profile'])}</tptz:ProfileToken>"
+                        f"<tptz:PresetToken>{_xml(token)}</tptz:PresetToken></tptz:GotoPreset>")
+
+    def _wait_until_stopped(self) -> None:
+        deadline = self._clock() + self._ptz_setting("moveSeconds", 15)
+        while self._clock() < deadline and not self._stop_event.is_set():
+            self._sleep(MOVE_POLL_SECONDS)
+            if self._stop_event.is_set():
+                return  # stopping: the read after the move says where it got to
+            try:
+                _position, moving = self._status()
+            except Exception:  # noqa: BLE001 - the read after the move says what came of it
+                return
+            if not moving:
+                return
+
+    def _moving_now(self) -> None:
+        """Motion detections are kept in the event log and not reported while the Gateway turns the camera."""
+        self._quiet_until = float("inf")
+
+    def _settling(self) -> None:
+        self._quiet_until = self._clock() + self._ptz_setting("settleSeconds", 5)
+
+    def _check_ptz(self, results: dict[str, tuple[bool, str]]) -> None:
+        mapped = (["position"] if self._reads_position else []) + list(self._turning)
+        if not mapped:
+            return
+        try:
+            ptz = self._discover(fresh=True)
+            position = self._read_position()
+            if self._reads_position:
+                results["position"] = (True, self._position_words(position)) if position is not None else (
+                    False, "the camera does not report where it points")
+            for feature in self._turning:
+                results[feature] = (True, "The camera can make an absolute move in its generic pan and tilt space. No move was sent to find out.") \
+                    if ptz["space"] is not None else (False, "this camera offers no absolute move in a generic pan and tilt space")
+            if "pan-tilt" in self._turning:
+                try:
+                    self._last_presets = self._read_presets()
+                except Exception as error:  # noqa: BLE001 - presets are optional: views saved from stills still work
+                    log(f"Couldn't read a camera's presets: {redact(str(error))[:200]}")
+                    self._last_presets = None
+        except PtzUnavailable as error:
+            for feature in mapped:
+                results[feature] = (False, str(error))
+        except urllib.error.HTTPError as error:
+            said = "The camera refused the login." if error.code == 401 else f"The camera's control answered HTTP {error.code}."
+            for feature in mapped:
+                results[feature] = (False, said)
+        except Exception as error:  # noqa: BLE001 - a check never stops the gateway
+            for feature in mapped:
+                results[feature] = (False, redact(str(error))[:200])
+
+    # ------------------------------------------------------------------ where it points
+
+    def _view_at(self, position: dict | None) -> str | None:
+        """The name of the owner's saved view this position is, when it is within the tolerance of one. Words only."""
+        if position is None:
+            return None
+        for view in self._device.get("views") or []:
+            try:
+                if not self._far(position, {"pan": float(view["pan"]), "tilt": float(view["tilt"])}):
+                    return str(view["name"])[:40]
+            except (KeyError, TypeError, ValueError):
+                continue
+        return None
+
+    def _position_words(self, position: dict | None) -> str:
+        if position is None:
+            return "Where it points could not be read."
+        view = self._view_at(position)
+        if view is not None:
+            return f"Pointing at {view}."
+        return f"Pointing at pan {position['pan']:.2f}, tilt {position['tilt']:.2f}, not at a saved view."
+
+    def _send_position(self, position: dict, extra: str = "", details: dict | None = None) -> None:
+        summary = self._position_words(position) + (f" {extra}" if extra else "")
+        self._report("position", summary, None, details or {}, dict(position))
+        self._sent_position, self._sent_at = dict(position), self._clock()
+
+    def _still_details(self) -> dict:
+        """A still's details: the position read just before it was taken, for a camera whose position is read."""
+        if not self._reads_position:
+            return {}
+        try:
+            position = self._read_position()
+        except Exception:  # noqa: BLE001 - a still is sent without its position rather than not at all
+            return {}
+        return {} if position is None else {"position": position}
+
+    def position_step(self) -> None:
+        """One read of where the camera points: report a change or a routine reading, and look after a hold."""
+        with self._ptz_lock:
+            position = self._read_position()
+            if position is None:
+                return
+            now = self._clock()
+            with self._hold_lock:
+                hold = self._hold
+            if hold is not None:
+                if self._far(position, hold["leftAt"]):
+                    # Something else is steering it (its patrol, tracking, the maker's app): the hold ends, no turn back.
+                    self._end_hold()
+                    self._position, self._own_move_at = position, now
+                    self._send_position(position, f"Moved on its own while holding after {hold.get('label', 'a look')}, so it was not turned back.",
+                                        {"movedBy": "itself"})
+                    return
+                if now >= hold["until"]:
+                    self._turn_back(hold)
+                    return
+            last, self._position = self._position, position
+            if last is not None and self._far(position, last):
+                self._own_move_at = now
+                self._send_position(position, "Moved on its own.", {"movedBy": "itself"})
+            elif self._sent_position is None or self._far(position, self._sent_position) \
+                    or now - self._sent_at >= self._ptz_setting("routinePositionMinutes", 120) * 60:
+                self._send_position(position)
+
+    def _position_loop(self) -> None:
+        failing = False
+        while not self._stop_event.is_set():
+            try:
+                self.position_step()
+                if failing:
+                    log("Reading where a camera points works again.")
+                failing = False
+            except Exception as error:  # noqa: BLE001 - one bad read never stops the loop
+                if not failing:
+                    log(f"Couldn't read where a camera points: {redact(str(error))[:200]}")
+                failing = True
+            wait = HOLD_POLL_SECONDS if self._hold is not None else self._ptz_setting("positionSeconds", 60)
+            self._wake.wait(wait)
+            self._wake.clear()
+
+    # ------------------------------------------------------------------ a look and its hold
+
+    def _start_hold(self, hold: dict) -> None:
+        """Holds in memory only: nothing on disk, so a restart can never turn the camera back."""
+        with self._hold_lock:
+            self._hold = hold
+        self._wake.set()
+
+    def _end_hold(self) -> None:
+        with self._hold_lock:
+            self._hold = None
+
+    def _turn_back(self, hold: dict) -> None:
+        """At the end of a hold: one move back to where the camera was before the look, then where it now points."""
+        label = hold.get("label", "a look")
+        details: dict = {"returnedAfter": hold.get("actionId"), "movedBy": "gateway"}
+        self._end_hold()
+        self._moving_now()
+        try:
+            self._absolute_move(hold["returnTo"])
+            self._wait_until_stopped()
+            position = self._read_position()
+        except Exception as error:  # noqa: BLE001 - said once, and never tried again
+            self._settling()
+            reason = redact(str(error))[:200]
+            log(f"Couldn't turn a camera back after {label}: {reason}")
+            position = None
+            try:
+                position = self._read_position()
+            except Exception:  # noqa: BLE001
+                position = None
+            if position is not None:
+                self._position = position
+                self._send_position(position, f"Couldn't turn back after {label}: {reason}", {**details, "error": reason})
+            return
+        self._settling()
+        if position is None:
+            log(f"Turned a camera back after {label}, but where it points could not be read.")
+            return
+        self._position = position
+        back = not self._far(position, hold["returnTo"])
+        self._send_position(position, f"Turned back after {label}." if back else f"Turned back after {label}, but it did not get there.",
+                            details if back else {**details, "error": "it did not get back to where it was"})
+
+    def _control_for(self, command: dict) -> tuple[str, dict] | tuple[None, None]:
+        for feature, definition in self._turning.items():
+            if (definition.get("action") or {}).get("do") == command.get("action"):
+                return feature, definition
+        return None, None
+
+    def _refusal(self, command: dict, feature: str, definition: dict) -> str | None:
+        """Why a claimed command is not one this camera may run, or None. Nothing is moved before this says None."""
+        entry = definition.get("action") or {}
+        settings = entry.get("settings") or {}
+        if not isinstance(settings, dict):
+            return "that is not a command the registry maps to this camera"
+        views = [name for name, spec in settings.items() if isinstance(spec, dict) and spec.get("type") == "view"]
+        required = {"action", *settings} | ({"pan", "tilt"} if views else set())
+        allowed = required | ({"preset"} if views else set())
+        if not required <= set(command) <= allowed:
+            return "that is not a command the registry maps to this camera"
+        for name, spec in settings.items():
+            value = command[name]
+            if spec.get("type") == "view":
+                if not isinstance(value, str) or not 1 <= len(value.strip()) <= 40:
+                    return "that is not a command the registry maps to this camera"
+            elif spec.get("type") == "number":
+                if not _is_number(value) or not spec.get("min", float("-inf")) <= value <= spec.get("max", float("inf")):
+                    return f"{name} is outside what the registry allows"
+            elif value not in (spec.get("choices") or []):
+                return "that is not a command the registry maps to this camera"
+        if "preset" in command and (not isinstance(command["preset"], str) or not 1 <= len(command["preset"]) <= 64):
+            return "that is not a command the registry maps to this camera"
+        space = (self._ptz or {}).get("space") or {"pan": (-1.0, 1.0), "tilt": (-1.0, 1.0)}
+        for axis in ("pan", "tilt"):
+            low, high = space.get(axis) or (-1.0, 1.0)
+            if not _is_number(command[axis]) or not max(-1.0, low) <= command[axis] <= min(1.0, high):
+                return f"{axis} is outside what the camera can turn to"
+        capability = definition.get("name")
+        for name, spec in settings.items():
+            if spec.get("type") == "number" and spec.get("ownerRange") is True:
+                bounds = next((r for r in self._device.get("ranges") or []
+                               if r.get("capability") == capability and r.get("setting") == name), None)
+                if bounds is None:
+                    return "the owner has not set where it may look yet"
+                if not bounds.get("smallest") <= command[name] <= bounds.get("largest"):
+                    return f"{name} must be from {bounds.get('smallest')} to {bounds.get('largest')} here, the range the owner allows"
+        return None
+
+    def run_action(self, command: dict, action_id: str | None = None) -> dict:
+        """Run one claimed look: read, one move, wait, read, a still, then hold. Says how far it got; never the outcome."""
+        feature, definition = self._control_for(command)
+        if definition is None:
+            return _result("not_sent", "failed", "The gateway refused it: that is not a command the registry maps to this camera.")
+        try:
+            self._discover()
+        except PtzUnavailable as error:
+            return _result("not_sent", "failed", f"The gateway refused it: {error}. Nothing was sent.")
+        except Exception as error:  # noqa: BLE001
+            return _result("not_sent", "failed", f"Couldn't reach the camera's control: {redact(str(error))[:200]}. Nothing was sent.")
+        refusal = self._refusal(command, feature, definition)
+        if refusal is not None:
+            return _result("not_sent", "failed", f"The gateway refused it: {refusal}. Nothing was sent.")
+        wanted = {"pan": round(float(command["pan"]), 6), "tilt": round(float(command["tilt"]), 6)}
+        label = _look_label(definition, command)
+        seconds = command.get("seconds")
+        hold_seconds = float(seconds) if _is_number(seconds) else 30.0
+        longest = self._ptz_setting("holdSeconds", 120)
+        clamped = hold_seconds > longest
+        hold_seconds = min(hold_seconds, longest)
+        capability = self._device.get("features", {}).get("position", "")
+        with self._ptz_lock:
+            try:
+                before = self._read_position()
+                if "preset" in command and command["preset"] not in {p["token"] for p in self._read_presets()}:
+                    return _result("not_sent", "failed", "The gateway refused it: the camera no longer has that preset. Nothing was sent.")
+            except urllib.error.HTTPError as error:
+                return _result("not_sent", "failed", f"The camera refused to say where it points (HTTP {error.code}). Nothing was sent.")
+            except Exception as error:  # noqa: BLE001
+                return _result("not_sent", "failed", f"Couldn't reach the camera's control: {redact(str(error))[:200]}. Nothing was sent.")
+            with self._hold_lock:
+                holding = self._hold
+            # A look while still holding keeps the first look's way back, unless the camera has moved since.
+            return_to = holding["returnTo"] if holding is not None and before is not None and not self._far(before, holding["leftAt"]) else before
+            self._moving_now()
+            try:
+                if "preset" in command:
+                    self._goto_preset(command["preset"])
+                else:
+                    self._absolute_move(wanted)
+            except urllib.error.HTTPError as error:
+                self._settling()
+                return _result("not_sent", "failed", f"The camera refused the move: HTTP {error.code}{_fault_words(error)}.")
+            except Exception as error:  # noqa: BLE001 - it may have arrived: never sent again
+                self._settling()
+                # Where it points is not known now, so an earlier look's hold cannot judge it or turn it back.
+                self._end_hold()
+                return _result("uncertain", "inconclusive",
+                               f"The camera did not answer after the move was sent ({redact(str(error))[:120]}), so the gateway cannot say whether it turned.")
+            self._wait_until_stopped()
+            try:
+                after = self._read_position()
+            except Exception:  # noqa: BLE001
+                after = None
+            self._settling()
+            if after is not None:
+                self._position = after
+            # The hold is set before the lock is let go, so the position loop never judges the new position against an
+            # earlier look's hold (Requirement 7.3). Without a position read before the move, nothing can be turned
+            # back to, and an earlier hold ends with it.
+            if return_to is not None:
+                self._start_hold({"returnTo": return_to, "leftAt": after if after is not None else wanted,
+                                  "until": self._clock() + hold_seconds, "actionId": action_id, "label": label})
+            else:
+                self._end_hold()
+            jpeg, said = self._take_still()
+        if jpeg is not None and "still" in self._device.get("features", {}):
+            details = {} if after is None else {"position": after}
+            self._report("still", f"{label[:1].upper()}{label[1:]}: the view after turning.", jpeg, details, answers_action=action_id)
+        if after is not None:
+            self._send_position(after, "", {"forAction": action_id, "movedBy": "gateway"})
+        words = [f"Turned for {label}."]
+        if after is None:
+            words.append("Where it points afterwards could not be read.")
+        else:
+            words.append(self._position_words(after))
+        if jpeg is None:
+            words.append("The picture didn't come.")
+        if clamped:
+            words.append(f"It holds {int(hold_seconds)} seconds, the longest this camera may hold.")
+        if return_to is None:
+            words.append("Where it pointed before could not be read, so it will not be turned back.")
+        evidence = None
+        if after is not None and capability:
+            evidence = {"capability": capability, "value": after, "wanted": wanted, "at": iso_now(),
+                        **({"before": before} if before is not None else {})}
+        return _result("sent", "inconclusive", " ".join(words), evidence)
+
+
+# -------------------------------------------------- pan and tilt helpers ---
+
+#: ONVIF's generic absolute pan and tilt space: -1 to 1 on each axis.
+GENERIC_PAN_TILT_SPACE = "http://www.onvif.org/ver10/tptz/PanTiltSpaces/PositionGenericSpace"
+#: How often a moving camera is asked whether it has stopped.
+MOVE_POLL_SECONDS = 0.5
+#: How often a holding camera's position is read, to see an own move and the end of the hold.
+HOLD_POLL_SECONDS = 5
+
+
+class PtzUnavailable(Exception):
+    """The camera does not offer what turning needs; its words are the check's result."""
+
+
+def _all_local(root: ET.Element | None, tag: str) -> list[ET.Element]:
+    return [] if root is None else [el for el in root.iter() if _local(el) == tag]
+
+
+def _range_of(space: ET.Element, tag: str) -> tuple[float, float]:
+    """An axis's Min and Max in a PTZ space, or -1 to 1 when the camera does not say."""
+    axis = _find_local(space, tag)
+    try:
+        low, high = _find_local(axis, "Min"), _find_local(axis, "Max")  # type: ignore[arg-type]
+        return float(low.text), float(high.text)  # type: ignore[union-attr, arg-type]
+    except (AttributeError, TypeError, ValueError):
+        return -1.0, 1.0
+
+
+def _xml(text: str) -> str:
+    """A token or name the camera gave, safe inside an element."""
+    return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def _is_number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _fault_words(error: urllib.error.HTTPError) -> str:
+    """The reason in a refused call's SOAP fault, short and redacted, or nothing."""
+    try:
+        body = error.read().decode("utf-8", "replace")
+        text = _find_local(ET.fromstring(body), "Text")
+    except Exception:  # noqa: BLE001 - a fault with no readable reason is still a refusal
+        return ""
+    finally:
+        error.close()
+    words = (text.text or "").strip() if text is not None else ""
+    return f" ({redact(words)[:120]})" if words else ""
+
+
+def _look_label(definition: dict, command: dict) -> str:
+    """The action's label with its settings filled from the command, as Animates names it."""
+    entry = definition.get("action") or {}
+    label = str(entry.get("label") or definition.get("summary") or "a look")
+    return re.sub(r"\{(\w+)\}", lambda m: str(command.get(m.group(1), m.group(0))), label)
 
 
 def routine_still_due(now: float, last_still_at: float, last_motion_at: float, interval: float) -> bool:
@@ -1076,11 +1633,13 @@ class TuyaCloudDriver:
         self._states: dict[str, str] = {}   # Status_Code -> feature
         self._events: dict[str, str] = {}
         self._controls: dict[str, dict] = {}  # feature -> the capability definition
+        self._reading_names: dict[str, str] = {}  # Status_Code -> the read capability it is reported as
         for feature, capability in device.get("features", {}).items():
             definition = definitions.get(capability, {})
             if feature.startswith("status:"):
                 code = feature[len("status:"):]
                 (self._events if definition.get("reports") == "event" else self._states)[code] = feature
+                self._reading_names[code] = str(capability)
             elif feature.startswith(("command:", "operation:")):
                 self._controls[feature] = definition
         self._last_sent: dict[str, tuple[object, float]] = {}
@@ -1305,6 +1864,16 @@ class TuyaCloudDriver:
         except TuyaError as error:
             return _result("not_sent", "failed", str(error))
 
+    def _evidence_name(self, code: str, control: str) -> str:
+        """The capability a before-and-after reading of this code is evidence of: its read capability when the registry
+        maps one, else the control's own capability (the setting the command changes)."""
+        if code in self._reading_names:
+            return self._reading_names[code]
+        for feature, definition in self._controls.items():
+            if feature in (f"command:{control}", f"operation:{control}"):
+                return str(definition.get("name") or self._device.get("features", {}).get(feature, ""))
+        return ""
+
     def _send_command(self, code: str, value: object) -> dict:
         try:
             before = self._status()
@@ -1322,16 +1891,19 @@ class TuyaCloudDriver:
             status = self._status()
         except TuyaError:
             status = {}
+        # The device's own before-and-after, for the server's classifier; none when either reading is missing.
+        evidence = _evidence(self._evidence_name(code, code), before.get(code) if before is not None else None,
+                             status.get(code), value) if before is not None and code in before and code in status else None
         if code in status and same_value(status[code], value):
             if before is None:
                 return _result("sent", "inconclusive", "Tuya accepted the command, but there is no proof the device acted: "
                                "its reading before the command could not be read to compare.")
             if code in before and same_value(before[code], value):
                 return _result("sent", "inconclusive", "Tuya accepted the command, but there is no proof the device acted: "
-                               f"it already reported {code} as {value} before the command.")
-            return _result("sent", "successful", f"Tuya accepted the command and the device now reports {code} as {value}.")
+                               f"it already reported {code} as {value} before the command.", evidence)
+            return _result("sent", "successful", f"Tuya accepted the command and the device now reports {code} as {value}.", evidence)
         return _result("sent", "inconclusive",
-                       "Tuya accepted the command, but there is no proof the device acted: its new reading did not show the change.")
+                       "Tuya accepted the command, but there is no proof the device acted: its new reading did not show the change.", evidence)
 
     def _remote_unlock(self) -> dict:
         started = self._clock() * 1000 - CLOCK_SLACK_MS
@@ -1348,10 +1920,11 @@ class TuyaCloudDriver:
             raise
         # Tuya answers success even when a sleeping lock dropped the command: only the log shows it.
         deadline = self._clock() + UNLOCK_WAIT_SECONDS
-        reached = unlocked = False
+        reached = unlocked = read = False
         while True:
             try:
                 entries, _cut = self._logs(["remote_no_dp_key", "unlock_app"], started, self._clock() * 1000 + 60000)
+                read = True
             except TuyaError:
                 entries = []
             keys = [e["time"] for e in entries if e["code"] == "remote_no_dp_key" and e["time"] >= started]
@@ -1360,11 +1933,14 @@ class TuyaCloudDriver:
             if unlocked or self._clock() >= deadline:
                 break
             self._sleep(UNLOCK_POLL_SECONDS)
+        # The lock's own log, before and after the command reached it: no unlock before, and whether one followed.
+        # None when the log could never be read.
+        evidence = _evidence(self._evidence_name("unlock_app", "door-lock-remote-unlock"), False, unlocked, True) if read else None
         if unlocked:
-            return _result("sent", "successful", "The lock logged the command, then the unlock.")
+            return _result("sent", "successful", "The lock logged the command, then the unlock.", evidence)
         if reached:
-            return _result("sent", "inconclusive", "The command reached the lock, but no unlock was logged.")
-        return _result("sent", "inconclusive", f"Tuya accepted the command, but it {MSG_ASLEEP}.")
+            return _result("sent", "inconclusive", "The command reached the lock, but no unlock was logged.", evidence)
+        return _result("sent", "inconclusive", f"Tuya accepted the command, but it {MSG_ASLEEP}.", evidence)
 
     # ------------------------------------------------------------------ start / stop
 
@@ -1390,8 +1966,25 @@ class TuyaCloudDriver:
             self._stop_event.wait(wait)
 
 
-def _result(sent: str, outcome: str, summary: str) -> dict:
-    return {"sent": sent, "outcome": outcome, "response": {"summary": redact(summary)[:500]}}
+def _result(sent: str, outcome: str, summary: str, evidence: dict | None = None) -> dict:
+    """A claimed action's result. `outcome` is this program's own word, kept for older servers; the server decides the
+    outcome from the evidence. `evidence`, when given, is the device's own before-and-after reading."""
+    response: dict = {"summary": redact(summary)[:500]}
+    if evidence is not None:
+        response["evidence"] = evidence
+    return {"sent": sent, "outcome": outcome, "response": response}
+
+
+def _evidence(capability: str, before: object, value: object, wanted: object) -> dict | None:
+    """A before-and-after reading the server can read ({capability, value, before, wanted, at}): the reading before the
+    command, after it, and the value the command asked for. None when a value is not a plain one (text, a number,
+    true or false, or nothing) or the capability has no name."""
+    plain = (str, int, float, bool, type(None))
+    if not capability or not all(isinstance(item, plain) for item in (before, value, wanted)):
+        return None
+    if any(isinstance(item, str) and len(item) > 200 for item in (before, value, wanted)):
+        return None
+    return {"capability": capability, "value": value, "before": before, "wanted": wanted, "at": iso_now()}
 
 
 # ------------------------------------------------------- tapo-local driver ---
@@ -2094,10 +2687,15 @@ def post_checks(config: dict, device: dict, driver, driver_class) -> None:
     if not checks:
         return
 
+    body: dict = {"agentVersion": VERSION, "checks": checks}
+    # A camera that turns to saved views sends the presets it read with its checks (Steer gateway cameras).
+    presets = getattr(driver, "presets_report", lambda: None)() if driver is not None else None
+    if isinstance(presets, list):
+        body["presets"] = presets
     try:
         call(config["server"], "POST",
              f"/api/gateway/devices/{device_id}/checks",
-             {"agentVersion": VERSION, "checks": checks},
+             body,
              token=config["token"])
     except (GatewayError, urllib.error.URLError, OSError) as error:
         log(f"Couldn't post checks for {device.get('name', device_id)}: {redact(str(error))}")
@@ -2208,6 +2806,11 @@ def sync_drivers(config: dict, devices: list, outbox: Outbox,
                 log(f"Driver started for {name}")
             except Exception as error:  # noqa: BLE001
                 log(f"Failed to start driver for {device_id}: {redact(str(error))}")
+
+        # A running driver that keeps parts of the device list (a camera's views and its owner's ranges) gets them again.
+        update = getattr(running.get(device_id), "update_device", None)
+        if callable(update):
+            update(device)
 
         # Post checks for this device (one failing device never stops the others)
         try:

@@ -46,6 +46,13 @@ export type ConnectionProtocol = Readonly<{
 
 type ModelLabel = Readonly<{ id: string; manufacturer: string; model: string }>;
 
+/** What a settled outcome rests on (Classify outcomes from post-action evidence, Requirement 7). */
+export type OutcomeEvidenceView = Readonly<{
+  reason: string;
+  missing: string | null;
+  cited: readonly Readonly<{ reading: string; at: string; summary: string | null }>[];
+}>;
+
 export type DeviceActionView = Readonly<{
   id: string;
   capability: string;
@@ -54,6 +61,8 @@ export type DeviceActionView = Readonly<{
   outcome: "successful" | "failed" | "inconclusive" | null;
   summary: string;
   at: string;
+  /** What the settled outcome rests on; null or absent until it is settled. */
+  evidence?: OutcomeEvidenceView | null;
 }>;
 
 /** A sense's place on the device card, from its registry entry. */
@@ -132,8 +141,9 @@ export type WorldView = Readonly<{
           does?: string;
           do: string;
           settings?: Readonly<Record<string,
-            | Readonly<{ type: "number"; label?: string; unit?: string; min: number; max: number; step?: number; default: number }>
-            | Readonly<{ type: "choice"; label?: string; choices: readonly string[]; default: string }>>>;
+            | Readonly<{ type: "number"; label?: string; unit?: string; min: number; max: number; step?: number; default: number; ownerRange?: boolean }>
+            | Readonly<{ type: "choice"; label?: string; choices: readonly string[]; default: string }>
+            | Readonly<{ type: "view"; label?: string }>>>;
           returns: "picture" | "reading" | "path" | "nothing";
           within?: number;
         }>;
@@ -173,9 +183,13 @@ export type WorldView = Readonly<{
         needsUpdate: boolean;
         version: string | null;
         updateAvailable: boolean;
+        /** The device turns, and the Gateway's program is older than the first that turns a camera. */
+        turnsNeedUpdate?: boolean;
       }> | null;
       /** The latest physical action on it (Try it, or a Mate's); members only. */
       lastAction?: DeviceActionView | null;
+      /** Where a camera that turns may look; null or absent for any other device, and for the public. */
+      steering?: SteeringView | null;
     }>[];
     /** The World's Channel, oldest first. */
     channel: readonly ChannelEntry[];
@@ -479,7 +493,23 @@ export type ChannelEntry = Readonly<{
     summary: string;
     /** The picture the device sent back for it, once one is linked. */
     pictureUrl?: string | null;
+    /** What the settled outcome rests on; null or absent until it is settled. */
+    evidence?: OutcomeEvidenceView | null;
+    /** For a look at a saved view: the still that view was saved from. */
+    viewPictureUrl?: string | null;
   }> | null;
+}>;
+
+/** Steer gateway cameras: a camera's saved views, the owner's ranges, where it points and whether it moves on its own. */
+export type SteeringView = Readonly<{
+  views: readonly Readonly<{
+    id: string; name: string; pan: number; tilt: number; source: "still" | "camera_preset"; presetName: string | null; stillUrl: string | null;
+  }>[];
+  ranges: readonly Readonly<{ capability: string; setting: string; smallest: number; largest: number }>[];
+  position: Readonly<{ pan: number; tilt: number }> | null;
+  lastOwnMoveAt: string | null;
+  movesOnItsOwn: boolean;
+  recentStills: readonly Readonly<{ observationId: string; at: string; pan: number; tilt: number; url: string }>[];
 }>;
 
 /** The picture a Mate showed: loaded with the member's session where it isn't public. */
@@ -505,6 +535,27 @@ const PROPOSAL_LABELS: Readonly<Record<NonNullable<ChannelEntry["proposal"]>["st
   lapsed: "Didn't do",
 };
 
+/**
+ * What an outcome rests on: what was missing when nobody can say, and each Observation it cites with its reading and
+ * time, so the owner can check it (Classify outcomes from post-action evidence, Requirement 7).
+ */
+export function OutcomeEvidence({ evidence }: Readonly<{ evidence: OutcomeEvidenceView }>) {
+  return (
+    <div className="outcome-evidence">
+      {evidence.missing === null ? null : <p className="muted">What would settle it: {evidence.missing}.</p>}
+      {evidence.cited.length === 0 ? null : (
+        <ul className="outcome-cited">
+          {evidence.cited.map((cited, index) => (
+            <li key={`${index}-${cited.reading}-${cited.at}`} className="muted">
+              Shown by <code>{cited.reading}</code>, {formatWhen(cited.at)}{cited.summary === null ? "" : `: ${cited.summary}`}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** A Mate's proposed action under its message, with Approve and Decline while it waits. */
 export function ProposalBox({ proposal, speaker, decide }: Readonly<{
   proposal: NonNullable<ChannelEntry["proposal"]>;
@@ -518,9 +569,16 @@ export function ProposalBox({ proposal, speaker, decide }: Readonly<{
     <div className={`proposal proposal-${proposal.state}`}>
       <p>
         <strong>{PROPOSAL_LABELS[proposal.state]}:</strong> {proposal.what}
-        {outcome ? ` (${outcome})` : ""}. <span className="muted">{proposal.summary}</span>
+        {outcome ? ` (${outcome})` : ""}. <span className="muted">{proposal.evidence ? proposal.evidence.reason : proposal.summary}</span>
       </p>
-      {proposal.pictureUrl ? <ChannelPicture url={proposal.pictureUrl} speaker={speaker} /> : null}
+      {proposal.evidence ? <OutcomeEvidence evidence={proposal.evidence} /> : null}
+      {proposal.pictureUrl ? <ChannelPicture url={proposal.pictureUrl} speaker={speaker} />
+        : proposal.viewPictureUrl && proposal.state === "waiting_for_approval" ? (
+          <>
+            <p className="muted">The view it asks to turn to, as it was saved. It turns back afterwards.</p>
+            <ChannelPicture url={proposal.viewPictureUrl} speaker={speaker} />
+          </>
+        ) : null}
       {proposal.state === "waiting_for_approval" && decide && (
         <div className="found-actions">
           <button type="button" className="small-button" onClick={() => decide(proposal.actionId, true)}>

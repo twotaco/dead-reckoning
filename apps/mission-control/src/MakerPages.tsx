@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 
 import {
-  boardLine, BUILT_MODEL, PlainPage, Channel, CrewList, DeviceCards, EarlierTurns, formatWhen, isWorldId, loadWorld, MateCards, Skinned, WorldEpisodes,
-  WorldHead, WORLD_REFRESH_MS,
+  boardLine, BUILT_MODEL, PlainPage, Channel, CrewList, DeviceCards, EarlierTurns, formatWhen, isWorldId, loadWorld, MateCards, OutcomeEvidence, Skinned,
+  WorldEpisodes, WorldHead, WORLD_REFRESH_MS,
   type DeviceActionView, type DeviceModel, type FoundParts, type Route, type WorldView,
 } from "./Platform.js";
 import { useBackdrop, usePortrait, type WorldTheme } from "./skin.js";
@@ -18,6 +18,7 @@ import {
 import { apiRequest, sendSignInLink, type SessionState } from "./session.js";
 import { BoundedPermission, useBoundedMovement } from "./BoundedMovement.js";
 import { ActivityAndChecks, AdvancedFold, Connection, Fold, WhatItCanDo, type SetUse } from "./DevicePage.js";
+import { MovesOnItsOwnNote, ViewsSection, WhereItMayLook } from "./CameraSteering.js";
 import { DeviceAlerts, useReturnPolicy } from "./ReturnSafety.js";
 import { cardSummary, useOf } from "./device-summary.js";
 import { VERBS } from "./registry-find.js";
@@ -1198,7 +1199,11 @@ type ActionSetting = NonNullable<NonNullable<TryCapability["action"]>["settings"
 function actionName(capability: Readonly<{ summary: string; action?: TryCapability["action"] }>): string {
   const entry = capability.action;
   if (entry === undefined) return capability.summary;
-  return entry.label.replace(/\{([^{}]*)\}/gu, (whole: string, name: string) => String(entry.settings?.[name]?.default ?? whole));
+  return entry.label.replace(/\{([^{}]*)\}/gu, (whole: string, name: string) => {
+    const setting = entry.settings?.[name];
+    // A view has no default: unnamed, it reads "a view".
+    return setting?.type === "view" ? "a view" : String(setting?.default ?? whole);
+  });
 }
 
 /** Where an action marks itself as the one that sends a device home (its registry verb is `dock`). */
@@ -1216,10 +1221,24 @@ export function TryPanel({ device, capabilities, change, onDone }: Readonly<{
   const capability = capabilities.find((item) => item.name === chosen) ?? capabilities[0];
   if (capability === undefined) return null;
   const settings = Object.entries(capability.action?.settings ?? {});
-  const valueOf = (name: string, setting: ActionSetting) => typed[`${capability.name}:${name}`] ?? String(setting.default);
+  // Steer gateway cameras: a view is one of the device's own saved views, and a setting the owner limits takes its range.
+  const viewNames = (device.steering?.views ?? []).map((view) => view.name);
+  const rangeOf = (name: string) => device.steering?.ranges.find((range) => range.capability === capability.name && range.setting === name);
+  const fallback = (name: string, setting: ActionSetting): string => {
+    if (setting.type === "view") return viewNames[0] ?? "";
+    const range = setting.type === "number" && setting.ownerRange === true ? rangeOf(name) : undefined;
+    return range === undefined || setting.type !== "number" ? String(setting.default)
+      : String(Math.min(range.largest, Math.max(range.smallest, setting.default)));
+  };
+  const valueOf = (name: string, setting: ActionSetting) => typed[`${capability.name}:${name}`] ?? fallback(name, setting);
+  const blocked = settings.some(([, setting]) => setting.type === "view") && viewNames.length === 0
+    ? "No views are saved yet: save one from a still under Views first."
+    : settings.some(([name, setting]) => setting.type === "number" && setting.ownerRange === true && rangeOf(name) === undefined)
+      ? "Set where it may look first, under Where it may look." : null;
   return (
     <form className="found-panel" onSubmit={(event) => {
       event.preventDefault();
+      if (blocked !== null) return;
       const given = Object.fromEntries(settings.map(([name, setting]) =>
         [name, setting.type === "number" ? Number(valueOf(name, setting)) : valueOf(name, setting)]));
       void change(`/devices/${device.id}/try`, "POST", { capability: capability.name, settings: given }).then((ok) => { if (ok) onDone(); });
@@ -1237,26 +1256,32 @@ export function TryPanel({ device, capabilities, change, onDone }: Readonly<{
         </div>
       )}
       <p>{capability.action?.does ?? capability.summary}</p>
-      {settings.map(([name, setting]) => (
-        <label key={name} className="inline-field">
-          {setting.label ?? name}{" "}
-          {setting.type === "number" ? (
-            <input type="number" min={setting.min} max={setting.max} step={setting.step ?? "any"} value={valueOf(name, setting)}
-              onChange={(event) => setTyped({ ...typed, [`${capability.name}:${name}`]: event.target.value })} aria-label={setting.label ?? name} />
-          ) : (
-            <select value={valueOf(name, setting)} aria-label={setting.label ?? name}
-              onChange={(event) => setTyped({ ...typed, [`${capability.name}:${name}`]: event.target.value })}>
-              {setting.choices.map((choice) => <option key={choice} value={choice}>{choice}</option>)}
-            </select>
-          )}
-          {setting.type === "number" && ` ${setting.unit ?? ""} (${setting.min} to ${setting.max})`}
-        </label>
-      ))}
+      {settings.map(([name, setting]) => {
+        const range = setting.type === "number" && setting.ownerRange === true ? rangeOf(name) : undefined;
+        const [low, high] = setting.type !== "number" ? [0, 0] : range === undefined ? [setting.min, setting.max] : [range.smallest, range.largest];
+        return (
+          <label key={name} className="inline-field">
+            {setting.label ?? name}{" "}
+            {setting.type === "number" ? (
+              <input type="number" min={low} max={high} step={setting.step ?? "any"} value={valueOf(name, setting)}
+                onChange={(event) => setTyped({ ...typed, [`${capability.name}:${name}`]: event.target.value })} aria-label={setting.label ?? name} />
+            ) : (
+              <select value={valueOf(name, setting)} aria-label={setting.label ?? name}
+                onChange={(event) => setTyped({ ...typed, [`${capability.name}:${name}`]: event.target.value })}>
+                {(setting.type === "view" ? viewNames : setting.choices).map((choice) => <option key={choice} value={choice}>{choice}</option>)}
+              </select>
+            )}
+            {setting.type === "number" && ` ${setting.unit ?? ""} (${low} to ${high}${range === undefined ? "" : ", the range you allow"})`}
+          </label>
+        );
+      })}
+      {blocked !== null && <p className="form-error">{blocked}</p>}
+      {settings.some(([, setting]) => setting.type === "view") && <p className="muted">It turns there, takes a still, holds, then turns back.</p>}
       <p className="muted">{device.gateway == null
         ? "It runs once, as soon as the board picks it up. Make sure the floor around it is clear."
         : "It runs once, as soon as its gateway picks it up, and only if the device itself shows it happened."}</p>
       <div className="found-actions">
-        <button type="submit" className="small-button">Start</button>
+        <button type="submit" className="small-button" disabled={blocked !== null}>Start</button>
         <button type="button" onClick={onDone}>Cancel</button>
       </div>
     </form>
@@ -1275,13 +1300,15 @@ export function ActionStatus({ action }: Readonly<{ action: DeviceActionView }>)
   const label = action.state === "done" && action.outcome !== null
     ? { successful: "Worked", failed: "Didn't work", inconclusive: "Not sure it worked" }[action.outcome]
     : ACTION_STATE_LABELS[action.state];
-  return (
+  const status = (
     <p className={`muted action-status action-${action.state}${action.outcome ? ` action-${action.outcome}` : ""}`}
       role={action.state === "waiting" || action.state === "running" ? "status" : undefined}>
       <strong>{action.requestedBy === "owner" ? "Try it" : "Last action"}: {label}.</strong>{" "}
-      {action.summary} <span className="muted">{formatWhen(action.at)}</span>
+      {action.evidence ? action.evidence.reason : action.summary} <span className="muted">{formatWhen(action.at)}</span>
     </p>
   );
+  if (!action.evidence) return status;
+  return <div className="action-outcome">{status}<OutcomeEvidence evidence={action.evidence} /></div>;
 }
 
 /** The board connected and found the parts already confirmed: say so, with what each check returned. */
@@ -1642,6 +1669,8 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
       )}
 
       <WhatItCanDo device={device} showAges={tuya} {...(owner ? { setUse } : {})} permission={permission} />
+      <ViewsSection device={device} owner={owner} change={change} />
+      <WhereItMayLook device={device} owner={owner} change={change} />
       {device.capabilities.some((capability) => capability.name === REMOTE_UNLOCK) && <RemoteUnlockNote />}
 
       <ActivityAndChecks device={device} alias={device.alias}
@@ -1785,6 +1814,10 @@ export function DeviceCard({ worldId, slug, device, mate, registry, change, open
         </div>
       </div>
       <p className={`wt-status${tone}`}>{summary.status}</p>
+      <MovesOnItsOwnNote device={device} />
+      {owner && !onPage && device.gateway?.turnsNeedUpdate === true && (
+        <p className="muted device-note">{device.gateway.name} needs updating to turn this camera: open it for the command.</p>
+      )}
       {mate ? (
         <div className="wt-mate-strip">
           {onPortrait === undefined ? <Avatar name={mate.name} portraitUrl={mate.portraitUrl} size="small" /> : (
