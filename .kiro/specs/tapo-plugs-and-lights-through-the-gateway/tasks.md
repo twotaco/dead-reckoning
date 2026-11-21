@@ -65,8 +65,8 @@ Rules that hold for every group:
   - [x] 3.4 Run the checks. Name in the report the test files that prove 3.3.
   - Proved by: `apps/api/src/tapo-gateway.test.ts` and `apps/api/src/tapo-gateway.integration.test.ts`.
 
-- [ ] 4. The Gateway program
-  - [ ] 4.1 In `packages/gateway/animates_gateway.py`, add `TapoLocalDriver` with the contract in the design, registered in `DRIVERS` as `("tapo-local", 1)`:
+- [x] 4. The Gateway program
+  - [x] 4.1 In `packages/gateway/animates_gateway.py`, add `TapoLocalDriver` with the contract in the design, registered in `DRIVERS` as `("tapo-local", 1)`:
     - One `asyncio` loop in the driver's thread, with a time limit on every call, and a `connect(address, email, password)` seam the tests replace.
     - A lazy import of the library from `~/.animates-gateway/lib`, so a Gateway with no Tapo device needs nothing.
     - A lock and a minimum gap per device, so a read, a check and a command never overlap.
@@ -75,20 +75,20 @@ Rules that hold for every group:
     - A check of `sys.version_info` before the import: on Python older than 3.11 the library is never imported and each Tapo device reports one failed check, reason `unreachable`, saying Python 3.11 or later is needed and how to install it.
     - `run_action(command, action_id)`: refuse any command that is not exactly a registry-mapped control's action and settings, check the limits again, send exactly the template's fields, wait `settleSeconds`, read once, compare with a tolerance of 1 for numbers, send the one answer Observation with `answersAction`, and return `{sent, outcome, response}` (successful, inconclusive, or not sent) as the design says.
     - _Requirements: 1.6, 1.9, 3.1 to 3.4, 3.7 to 3.9, 4.1, 4.2, 4.4, 4.5, 4.7, 4.8, 5.3 to 5.8, 5.10, 5.12_
-  - [ ] 4.2 Change `_claim_one` to pass the action's id to `run_action`, give `TuyaCloudDriver.run_action` and the camera driver an ignored second argument, and give `make_reporter` an optional `answers_action` that goes into `fact.answersAction`. The camera and Tuya paths send exactly what they sent before.
+  - [x] 4.2 Change `_claim_one` to pass the action's id to `run_action`, give `TuyaCloudDriver.run_action` and the camera driver an ignored second argument, and give `make_reporter` an optional `answers_action` that goes into `fact.answersAction`. The camera and Tuya paths send exactly what they sent before.
     - _Requirements: 5.8, 7.1_
-  - [ ] 4.3 Login, redaction and tools:
+  - [x] 4.3 Login, redaction and tools:
     - `cmd_login` asks for the three Tapo fields, hides the password, and offers to reuse another Tapo device's account (a function beside `tuya_project_to_reuse`).
     - `add_to_secrets` treats every `tapo-local` value that is not a choice from a list as private, so the email, password and address are scrubbed.
     - `tools` lists the Tapo library as missing only when a Tapo device is assigned, and its offer installs the pinned version into `~/.animates-gateway/lib`.
     - Raise the program's version and update `packages/gateway/program-version.txt` by the repository's own rule, in the same commit.
     - _Requirements: 1.2 to 1.5, 7.2, 7.3, 7.5_
-  - [ ]* 4.4 Write the property tests
+  - [x]* 4.4 Write the property tests
     - **Property 1: Only registry-mapped fields are ever sent**: over generated commands and settings against a fake device, the fake receives only template fields, with settings inside the entry's limits, and a command outside them sends nothing.
     - **Validates: Requirements 1.9, 5.3, 5.12**
     - **Property 2: A success is never claimed from the device's acceptance**: a fake that accepts and changes nothing, one that changes, and one that stops answering give inconclusive, successful and inconclusive.
     - **Validates: Requirements 5.5, 5.6**
-  - [ ] 4.5 Write the Gateway tests in `packages/gateway/test_animates_gateway.py` (new test classes; none of the existing tests change):
+  - [x] 4.5 Write the Gateway tests in `packages/gateway/test_animates_gateway.py` (new test classes; none of the existing tests change):
     - Reading: first read sends all fields, an unchanged value is not repeated before the routine interval, a changed one is, a field the device did not report is not sent, and a state changed by hand is reported on the next read.
     - A device that does not answer: no Observation, a failed check with `unreachable`, and a growing wait with its limit.
     - A refused login gives `login` and the Third_Party_Compatibility words; a missing library gives the install line once an hour with the reason `unreachable` and changes no capability's status; on a faked Python 3.9 the library is never imported, each Tapo device gets one failed check with the Python message and reason `unreachable`, the camera and Tuya drivers still run, and the Gateway still starts; a Gateway with no Tapo device never imports the library.
@@ -100,7 +100,7 @@ Rules that hold for every group:
     - Two devices are called side by side and one device never twice at once.
     - The camera and Tuya tests pass unchanged.
     - _Requirements: 1.2 to 1.6, 3.1 to 3.9, 4.1 to 4.8, 5.3 to 5.10, 7.1, 7.5_
-  - [ ] 4.6 Run the checks, including `npm run test:gateway`. Name in the report the test classes that prove 4.5.
+  - [x] 4.6 Run the checks, including `npm run test:gateway`. Name in the report the test classes that prove 4.5.
   - Proved by: the classes added to `packages/gateway/test_animates_gateway.py`.
 
 - [ ] 5. Mission Control
