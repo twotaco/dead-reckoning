@@ -74,19 +74,20 @@ Rules that hold for every group:
   - [x] 4.2 Run the checks. If only Markdown changed in this group, say they were skipped for it.
   - Proved by: a diff showing only those lines changed.
 
-- [ ] 5. Owner: look at it on the live registry (needs the owner)
+- [x] 5. Owner: look at it on the live registry (needs the owner)
   - [x] 5.1 Deploy the story, as the owner does for any story. This step is the owner's.
   - [x] 5.2 Open `/registry` on animates.world, signed out and signed in. Search "temperature", "doorbell" and "I2C" and check each finds a model. Choose the Unlocks chip and proven, and check the door lock shows. Choose Camera, and check both cameras show. Choose Measures, and check the lock and the smoke alarm's battery do not bring them in. Open a card in the middle of the list and check no other card moves column.
-  - [ ] 5.3 Search for something that is not there, press Add a device model, and check the model name is what was typed. Type something into the form first, then search again and press the button, and check nothing typed was lost. Propose one model with a type and Verbs, and check it appears with its type and tags.
-  - [ ] 5.4 Look at the screenshots listed in Design, Testing in both modes.
+  - [x] 5.3 Replaced by The registry fills itself (Devices and bodies epic), which removes the propose form. Search for something that is not there, press Add a device model, and check the model name is what was typed. Type something into the form first, then search again and press the button, and check nothing typed was lost. Propose one model with a type and Verbs, and check it appears with its type and tags.
+  - [x] 5.4 Look at the screenshots listed in Design, Testing in both modes.
   - [x] 5.5 Ask a connected agent to read the registry and check each model has a `type` and each capability has `verbs`.
   - [x] 5.6 Record what was seen in the pull request and say which of these was not done.
   - _Requirements: 1 to 7, 9_
-  - **Owner's results, 21 November 2026, on animates.world.** 5.2 and 5.5 passed; 5.3 passed in part; 5.4 was not done.
+  - **Owner's results, 21 November 2026, on animates.world.** 5.2, 5.4 and 5.5 passed; 5.3 passed in part and is replaced.
     - Searching "temperature", "doorbell" and "I2C" each found a model.
     - Unlocks with proven showed the door lock.
     - Camera showed both cameras. The Raspberry Pi camera shows as unproven: it has sent photos to the Channel, but has not passed a device check.
     - Measures included the smoke alarm, correctly, through its smoke level. The battery readings alone bring no device in.
     - Opening a card moves no other card between columns. Its row grows to the open card's height, which the owner accepted.
-    - 5.3: Add a device model starts with the searched words. Keeping typed text, and a submitted proposal with its type and Verbs, were not checked: the owner filled in a proposal but did not submit it.
+    - 5.3: Add a device model starts with the searched words. Keeping typed text, and a submitted proposal with its type and Verbs, were not checked: the owner filled in a proposal but did not submit it, and found the form asks for what a person can't know and lets anyone publish junk. The owner chose to remove it: The registry fills itself (Devices and bodies epic) registers models from what devices report at setup.
+    - 5.4: 28 screenshots of the public registry, shots 1 to 7 at 1440 and 390 pixels wide in daytime and Kiroween, taken from animates.world; the owner found them good. Shot 8, the propose form, was not taken, because the form is being removed.
     - 5.5: a connected agent's `inspect_registry` returned a type for every model and `verbs` for every capability, with empty lists only for the battery readings, `local.telemetry.robot-state` and `pi.usb.serial-relay`. It reported 15 models in its header but listed 14; which one it left out was not found.
