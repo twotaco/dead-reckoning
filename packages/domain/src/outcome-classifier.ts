@@ -64,7 +64,7 @@ export type ClassifyInput = Readonly<{
 
 export type Classification = Readonly<{
   outcome: ActionOutcome;
-  /** Plain words, shown to the owner and the Mate. */
+  /** Plain words, shown to the owner and the Mate. For `inconclusive` it ends with "Missing: <missing>." */
   reason: string;
   /** The Evidence_Items that decided it. Never empty for `successful`, never empty for a `failed` that was sent. */
   cited: readonly EvidenceItem[];
@@ -232,13 +232,14 @@ export function classifyOutcome(input: ClassifyInput): Classification {
   }
   const judged = judgeEvidence(input);
   // Rule 2: a lost connection is inconclusive until something shows the result.
-  if (input.commandStatus === "uncertain" && judged.outcome !== "successful") {
-    return { outcome: "inconclusive", reason: UNCERTAIN_REASON, cited: [], missing: judged.missing ?? "a reading after the command" };
-  }
-  if (judged.outcome === "inconclusive" && input.deviceSaid === "successful") {
-    return { ...judged, reason: UNBACKED_SUCCESS_REASON };
-  }
-  return judged;
+  const settled = input.commandStatus === "uncertain" && judged.outcome !== "successful"
+    ? { outcome: "inconclusive" as const, reason: UNCERTAIN_REASON, cited: [], missing: judged.missing ?? "a reading after the command" }
+    : judged.outcome === "inconclusive" && input.deviceSaid === "successful" ? { ...judged, reason: UNBACKED_SUCCESS_REASON }
+      : judged;
+  // An inconclusive outcome names what is missing in its own words (Requirement 4.1).
+  return settled.outcome === "inconclusive" && settled.missing !== null
+    ? { ...settled, reason: `${settled.reason} Missing: ${settled.missing}.` }
+    : settled;
 }
 
 /** The Observation ids a Classification cites, for `post_observation_ids`. */

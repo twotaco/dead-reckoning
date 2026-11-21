@@ -29,25 +29,25 @@ Rules that hold for every group:
   - [x] 1.5 Run the checks.
   - Proved by: `packages/domain/src/outcome-classifier.test.ts` and the property tests in `packages/domain/src/outcome-classifier.property.test.ts`.
 
-- [ ] 2. The database: `expect`, the reason, and settling an outcome
-  - [ ] 2.1 Read the latest forms of `catalog.check_action_entries` (`...059`), `app.finish_device_action` (`...019`), and `app.record_action_result` (`...059`). List in the migration's header comment which migration each came from.
-  - [ ] 2.2 Add the migration `1762100000071_classify_outcomes.sql`, with a `-- Down Migration` section that removes what it added and restores `catalog.check_action_entries` exactly:
+- [x] 2. The database: `expect`, the reason, and settling an outcome
+  - [x] 2.1 Read the latest forms of `catalog.check_action_entries` (`...059`), `app.finish_device_action` (`...019`), and `app.record_action_result` (`...059`). List in the migration's header comment which migration each came from.
+  - [x] 2.2 Add the migration `1762100000071_classify_outcomes.sql`, with a `-- Down Migration` section that removes what it added and restores `catalog.check_action_entries` exactly:
     - `app.action_record.outcome_reason text`, with a comment.
     - `catalog.check_action_entries` extended to check `expect`, with a plain message for each rule in the design.
     - `app.settle_action_outcome(target_action_id, given_outcome, given_reason, observation_ids)`: only the character agent (`character_write`), the action's own World, the action finished, not yet settled, an outcome of the three, the cited Observations in the same World and from the action's own device. The first settlement stays.
     - The `expect` objects from task 1.1's list, only for actions where it found a fit.
     - _Requirements: 2.2, 4.4, 5.3, 5.4_
-  - [ ] 2.3 In `packages/postgres/src/device-action-repository.ts`, make `finish` classify with `classifyOutcome` before calling `app.finish_device_action`, and pass the classifier's outcome in place of the board's word. Add `settleOutcome(actionId, classification)` beside `recordActionResult`. Add `reason` to `DeviceActionSummary`. Keep accepting `outcome` in `DeviceActionResult`, and ignore it.
+  - [x] 2.3 In `packages/postgres/src/device-action-repository.ts`, make `finish` classify with `classifyOutcome` before calling `app.finish_device_action`, and pass the classifier's outcome in place of the board's word. Add `settleOutcome(actionId, classification)` beside `recordActionResult`. Add `reason` to `DeviceActionSummary`. Keep accepting `outcome` in `DeviceActionResult`, and ignore it.
     - _Requirements: 1.4, 5.2, 5.4, 5.7_
-  - [ ] 2.4 Update `packages/postgres/MIGRATIONS.md` with one entry, and update `packages/postgres/src/migrations.test.ts` only where it asserts the list or the columns, listing each change.
-  - [ ] 2.5 Update the existing tests that sent `outcome: "successful"` and expected it stored, and list each one in the pull request with Requirement 1.4. Do not touch any other.
-  - [ ] 2.6 Write database integration tests with `POSTGRES_TEST_DATABASE_URL` set:
+  - [x] 2.4 Update `packages/postgres/MIGRATIONS.md` with one entry, and update `packages/postgres/src/migrations.test.ts` only where it asserts the list or the columns, listing each change.
+  - [x] 2.5 Update the existing tests that sent `outcome: "successful"` and expected it stored, and list each one in the pull request with Requirement 1.4. Do not touch any other.
+  - [x] 2.6 Write database integration tests with `POSTGRES_TEST_DATABASE_URL` set:
     - The registry check accepts none and refuses each malformed `expect`, with its message.
     - Finish stores `failed` for not sent, `inconclusive` for uncertain, and `inconclusive` for a board that says `successful` with no evidence.
     - `app.settle_action_outcome`: once only; another World, an unfinished action, another device's Observation and a made-up outcome are refused; the ids and reason are stored.
     - The existing row-level security and tenant-isolation tests pass.
     - _Requirements: 1.4, 2.2, 4.4, 5.2 to 5.4_
-  - [ ] 2.7 Run the checks, on a freshly recreated throwaway database and on the existing one, and say which was done.
+  - [x] 2.7 Run the checks, on a freshly recreated throwaway database and on the existing one, and say which was done.
   - Proved by: `packages/postgres/src/classify-outcomes.integration.test.ts`, the changed tests listed in the pull request, and `packages/postgres/src/migrations.test.ts`.
 
 - [ ] 3. The Channel: classify, settle, then say it

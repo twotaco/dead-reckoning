@@ -44,7 +44,7 @@ describe("classifyOutcome, rule by rule", () => {
   it("uncertain with no later evidence is inconclusive and names what is missing (4.2)", () => {
     const result = classifyOutcome(input({ commandStatus: "uncertain", expect: DOOR }));
     expect(result.outcome).toBe("inconclusive");
-    expect(result.reason).toBe(UNCERTAIN_REASON);
+    expect(result.reason).toBe(`${UNCERTAIN_REASON} Missing: a reading of door.reading.state after the command.`);
     expect(result.missing).toBe("a reading of door.reading.state after the command");
   });
 
@@ -130,7 +130,7 @@ describe("classifyOutcome, rule by rule", () => {
 
   it("returns a picture and only a reading arrives: inconclusive, naming the picture", () => {
     const result = classifyOutcome(input({ returns: "picture", within: 30, evidence: [reading("o0", "pi.sound.level", 3, 2)] }));
-    expect(result).toEqual({ outcome: "inconclusive", reason: "Nothing came back from the device after the command.", cited: [], missing: "the device's own picture after the command" });
+    expect(result).toEqual({ outcome: "inconclusive", reason: "Nothing came back from the device after the command. Missing: the device's own picture after the command.", cited: [], missing: "the device's own picture after the command" });
   });
 
   it("returns a reading or a path and the device's own report arrives: successful (2.3)", () => {
@@ -140,7 +140,7 @@ describe("classifyOutcome, rule by rule", () => {
 
   it("returns nothing and has no Expectation: inconclusive, never successful (4.3)", () => {
     const result = classifyOutcome(input({ returns: "nothing", evidence: [reading("o1", "robot.state", "docked", 30)] }));
-    expect(result).toEqual({ outcome: "inconclusive", reason: NOTHING_SENSES_REASON, cited: [], missing: "a sense that can show it" });
+    expect(result).toEqual({ outcome: "inconclusive", reason: `${NOTHING_SENSES_REASON} Missing: a sense that can show it.`, cited: [], missing: "a sense that can show it" });
   });
 
   it("missing evidence is never failed (3.4)", () => {
@@ -156,7 +156,7 @@ describe("classifyOutcome, rule by rule", () => {
         it(`returns ${returns}, ${expectation === undefined ? "no expect" : "becomes" in expectation ? "becomes" : "changes"}`, () => {
           const result = classifyOutcome(input({ returns, within: 30, expect: expectation, deviceSaid: "successful" }));
           expect(result.outcome).toBe("inconclusive");
-          expect(result.reason).toBe(UNBACKED_SUCCESS_REASON);
+          expect(result.reason).toBe(`${UNBACKED_SUCCESS_REASON} Missing: ${result.missing}.`);
           expect(result.cited).toEqual([]);
           expect(result.missing).not.toBeNull();
         });
