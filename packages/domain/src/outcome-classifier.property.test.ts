@@ -88,17 +88,18 @@ describe("outcome classifier properties", () => {
           ...(still ? [{ id: "00000000-0000-4000-8000-000000000001", capability: "cam.reading.still", value: null,
             at: iso(CLAIMED_MS + 5_000), source: "observation" as const, answersAction: true }] : []),
         ];
+        // The result came 10 seconds after the claim, so the action's window ends 50 seconds after it.
         const result = classifyOutcome({
-          commandStatus, claimedAt: iso(CLAIMED_MS), now: iso(CLAIMED_MS + 600_000), within: 40, returns: "picture",
+          commandStatus, claimedAt: iso(CLAIMED_MS), finishedAt: iso(CLAIMED_MS + 10_000), now: iso(CLAIMED_MS + 600_000), within: 40, returns: "picture",
           expect: { reading: POSITION, matches: { pan: "{pan}", tilt: "{tilt}" }, tolerance },
           settings: { action: "camera-look", seconds: 30, ...asked }, evidence,
         });
-        const shown = seconds >= 0 && close(after) && !(before !== undefined && close(before));
+        const shown = seconds >= 0 && seconds <= 50 && close(after) && !(before !== undefined && close(before));
         expect(result.outcome === "successful").toBe(shown);
         if (result.outcome === "successful") expect(result.cited[0]).toBe(evidence[0]);
         // A still alone never makes it successful.
         expect(classifyOutcome({
-          commandStatus, claimedAt: iso(CLAIMED_MS), now: iso(CLAIMED_MS + 600_000), within: 40, returns: "picture",
+          commandStatus, claimedAt: iso(CLAIMED_MS), finishedAt: iso(CLAIMED_MS + 10_000), now: iso(CLAIMED_MS + 600_000), within: 40, returns: "picture",
           expect: { reading: POSITION, matches: { pan: "{pan}", tilt: "{tilt}" }, tolerance },
           settings: { action: "camera-look", seconds: 30, ...asked }, evidence: evidence.slice(1),
         }).outcome).not.toBe("successful");
