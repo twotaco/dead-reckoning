@@ -2494,5 +2494,49 @@ class TestTapoLibraryWrapper(unittest.TestCase):
         self.assertEqual(raised.exception.kind, "login")
 
 
+    def test_a_tpap_device_says_to_turn_on_third_party_compatibility_and_stays_unreachable(self):
+        import asyncio
+
+        class UnsupportedDeviceError(Exception):
+            pass
+
+        class Discover:
+            @staticmethod
+            async def discover_single(host, **options):
+                raise UnsupportedDeviceError("Unsupported device SMART.TAPOPLUG with encrypt_type='TPAP', lv=2")
+
+        kasa = unittest.mock.MagicMock()
+        kasa.Discover = Discover
+        kasa.Credentials = lambda email, password: None
+        kasa.AuthenticationError = type("Authentication", (Exception,), {})
+        with self.assertRaises(gw.TapoError) as raised:
+            asyncio.new_event_loop().run_until_complete(gw._kasa_connector(lambda: kasa)("h", "e", "p"))
+        self.assertEqual(raised.exception.kind, "unreachable")
+        self.assertIn("Third-Party Compatibility", str(raised.exception))
+        self.assertNotIn("did not answer", str(raised.exception))
+
+
+class TestTapoLibraryLogging(unittest.TestCase):
+    def test_a_library_log_record_naming_the_address_is_written_with_it_replaced(self):
+        import logging
+        gw.SECRETS.update({"192.168.7.41", "owner@example.test", "hunter2-tapo"})
+        self.addCleanup(gw.SECRETS.clear)
+        lines = []
+        library = logging.getLogger("kasa")
+        saved = (list(library.handlers), library.level, library.propagate)
+        self.addCleanup(lambda: (library.handlers.__setitem__(slice(None), saved[0]), library.setLevel(saved[1]), setattr(library, "propagate", saved[2])))
+        with unittest.mock.patch.object(gw, "LOG_FILE", os.devnull), unittest.mock.patch("builtins.open", unittest.mock.mock_open()) as opened:
+            gw.guard_library_logging()
+            gw.guard_library_logging()
+            logging.getLogger("kasa.transports.klaptransport").warning(
+                "Query failed after successful authentication: Host is 192.168.7.41, Response status is 403, Request was {'u': 'owner@example.test'}")
+            lines = [c.args[0] for c in opened().write.call_args_list]
+        self.assertEqual(sum(isinstance(h, gw._LibraryLogHandler) for h in library.handlers), 1)
+        self.assertEqual(len(lines), 1)
+        self.assertNotIn("192.168.7.41", lines[0])
+        self.assertNotIn("owner@example.test", lines[0])
+        self.assertIn("Host is ***", lines[0])
+
+
 if __name__ == "__main__":
     unittest.main()
