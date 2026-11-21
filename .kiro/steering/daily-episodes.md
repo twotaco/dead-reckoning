@@ -18,7 +18,7 @@ The episodes are the product people watch. They show the continuing life, they a
 - **Real material only.** Every clip, still, and reading on screen was genuinely captured that day (or, for a callback, on an earlier day). Never generate, alter, or composite imagery to depict something that did not happen. Title cards, reading cards, captions, and graphic overlays are fine.
 - **No disclaimers on the characters.** It is an obvious Halloween story of AI-wrapped devices. Don't badge lines as opinion or fiction; that ruins the fun. The real timestamp and camera name on the footage already make the real part obvious.
 - **Don't pad.** A quiet day makes a short episode ("Nothing came to the window today. Moulder is suspicious of that, too.") or no episode. Never invent visitors, actions, or readings to fill time.
-- **You approve.** Drafts wait in Mission Control for approval, regeneration, or discard. Nothing is posted automatically.
+- **You approve, or choose Auto.** Drafts wait in Mission Control for approval, regeneration, or discard. An episode goes only to social accounts the owner connected: after the owner approves that post, or automatically for an account the owner set to Auto.
 - **Rights-clear audio.** Character voices from Amazon Polly and simple generated sound. No third-party music.
 
 ## Format
