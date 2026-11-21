@@ -22,9 +22,9 @@ Rules that hold for every group:
 
 ## Tasks
 
-- [ ] 1. The database: profiles, member stills and picture lines
-  - [ ] 1.1 Read `app.channel_message` and its policies (`...013`), `app.media_object` and its policies (`...009`, `...032`), `app.membership` (`...000`), how `share_episodes` (`...070`) added the `social_account_manage` operation, and `app.operation_is`. Write in the migration's header which migration each piece came from.
-  - [ ] 1.2 Add the migration as the design says:
+- [x] 1. The database: profiles, member stills and picture lines
+  - [x] 1.1 Read `app.channel_message` and its policies (`...013`), `app.media_object` and its policies (`...009`, `...032`), `app.membership` (`...000`), how `share_episodes` (`...070`) added the `social_account_manage` operation, and `app.operation_is`. Write in the migration's header which migration each piece came from.
+  - [x] 1.2 Add the migration as the design says:
     - `app.member_profile`, with row-level security forced, select by World scope and insert and update of one's own row only;
     - the `member_profile` operation;
     - the policy `media_object_insert_member`;
@@ -32,12 +32,12 @@ Rules that hold for every group:
 
     Down: drop what was added, restore the body check as `...013` has it, and refuse with a plain message if a line with an empty body exists.
     - _Requirements: 1.1, 1.3, 1.4, 1.8, 3.3, 3.6, 3.8, 6.4_
-  - [ ] 1.3 Add `member_profile` to `packages/postgres/src/world-isolation-manifest.ts`, add the repository methods (`profiles`, `saveProfile`, `setPortrait`, `addMemberStill`, `channelBefore`), and update `MIGRATIONS.md` and `migrations.test.ts` only where it asserts a list this changes.
+  - [x] 1.3 Add `member_profile` to `packages/postgres/src/world-isolation-manifest.ts`, add the repository methods (`profiles`, `saveProfile`, `setPortrait`, `addMemberStill`, `channelBefore`), and update `MIGRATIONS.md` and `migrations.test.ts` only where it asserts a list this changes.
     - _Requirements: 1.1, 3.6, 5.6, 6.4_
-  - [ ]* 1.4 Property test in `packages/postgres/src/people-in-the-channel.property.test.ts`
+  - [x]* 1.4 Property test in `packages/postgres/src/people-in-the-channel.property.test.ts`
     - **Property 1: For any string, the Display_Name is accepted exactly when its trimmed length is 1 to 40**
     - **Validates: Requirements 1.3**
-  - [ ] 1.5 Database integration tests in `packages/postgres/src/people-in-the-channel.integration.test.ts`, with every case the design's Testing section lists for the database.
+  - [x] 1.5 Database integration tests in `packages/postgres/src/people-in-the-channel.integration.test.ts`, with every case the design's Testing section lists for the database.
 
 - [ ] 2. The API: profiles, pictures and paging
   - [ ] 2.1 Add `PUT …/me`, the `me/portrait` design and save routes (painted draft, uploaded photo, or null), reusing the Mate portrait code and `S3SkinImageStore`. Add the `member_profile` operation to `contextFor`.

@@ -2,6 +2,7 @@ import type { QueryResultRow } from "pg";
 import type { ActionEntry } from "@dead-reckoning/domain";
 
 import { PgChannelRepository, type ChannelMessageRecord } from "./channel-repository.js";
+import { PgPeopleRepository, type MemberProfileRecord } from "./people-repository.js";
 import type { RepositoryTransactionClient } from "./repositories.js";
 import type { VerifiedPrincipalContext } from "./transaction-runner.js";
 
@@ -121,6 +122,8 @@ export type WorkspaceSnapshot = Readonly<{
   }>;
   /** The World's Channel, oldest first. */
   channel: readonly ChannelMessageRecord[];
+  /** The World's people: each member who chose a name here, with their portrait. Absent means none. */
+  people?: readonly MemberProfileRecord[];
   mates: readonly Readonly<{
     id: string;
     name: string;
@@ -338,6 +341,7 @@ export class PgWorldRepository implements WorldRepository {
         ORDER BY o.received_at DESC, o.id DESC LIMIT ${TIMELINE_LIMIT}
       `, scope);
     const channel = await new PgChannelRepository(this.client, this.context).recent(environmentId, CHANNEL_LIMIT);
+    const people = await new PgPeopleRepository(this.client, this.context).profiles(environmentId);
     const director = (environmentRow.director ?? {}) as { scenario?: unknown; heartbeatMinutes?: unknown; moveBudget?: unknown; spendAlarmTokens?: unknown; mode?: unknown; hours?: unknown };
     const timeline: TimelineRecord[] = [
       ...turns.rows.map((row): TimelineRecord => ({
@@ -380,6 +384,7 @@ export class PgWorldRepository implements WorldRepository {
         hours: operatingHours(director.hours),
       },
       channel,
+      people,
       mates: mates.rows.map((row) => {
         const profile = (row.profile ?? {}) as { identitySummary?: unknown; personalityTraits?: unknown };
         return {

@@ -438,6 +438,17 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
     ownershipNote: appendOnly,
   },
   {
+    table: "member_profile",
+    class: "world",
+    ownership: "world",
+    seed: `INSERT INTO app.member_profile (organization_id, environment_id, user_id, display_name)
+      VALUES ({{org}}, {{env}}, {{id:administrator}}, 'Person {{W}}')`,
+    key: { organization_id: "{{org}}", environment_id: "{{env}}", user_id: "{{id:administrator}}" },
+    reader: read("administrator"),
+    // Each member writes only their own row, under the member_profile operation.
+    writer: update("administrator", "member_profile", "display_name = 'Changed'"),
+  },
+  {
     table: "mate_thought",
     class: "world",
     ownership: "world",
