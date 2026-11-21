@@ -25,3 +25,4 @@ export * from "./channel.js";
 export * from "./freshness.js";
 export * from "./memory.js";
 export * from "./mate-portrait.js";
+export * from "./social-credentials.js";

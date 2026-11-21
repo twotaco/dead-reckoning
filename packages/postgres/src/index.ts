@@ -114,7 +114,22 @@ export {
   type EpisodeRepository,
   type EpisodeStatus,
   type FinishedEpisode,
+  type PostDraft,
+  type PostDrafts,
 } from "./episode-repository.js";
+
+export {
+  PgSocialRepository,
+  type EpisodePostRecord,
+  type FinishPostInput,
+  type PostMode,
+  type PostState,
+  type SaveAccountInput,
+  type SocialAccountRecord,
+  type SocialAccountStatus,
+  type SocialPlatformName,
+  type UpdateCredentialInput,
+} from "./social-repository.js";
 
 export {
   PgPendingWorkQueue,

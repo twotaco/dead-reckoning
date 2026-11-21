@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { DeviceActionError, MovementCapabilityError, ReturnPolicyError } from "@dead-reckoning/postgres";
 import { parseOwnerReturnRequest, returnPolicyFor, returnPolicyView, ReturnPolicyInputError, type ReturnPolicyView } from "./return-policy.js";
 import type {
@@ -10,9 +10,11 @@ import type {
 } from "@dead-reckoning/postgres";
 
 import {
-  matePortraitPrompt, mentionedMates, parseWorldTheme, PortraitError, validateWorldTheme, WorldThemeError,
+  matePortraitPrompt, mentionedMates, parseWorldTheme, PortraitError, seal, signState, validateWorldTheme, verifyState, WorldThemeError,
   type PortraitPainter, type WorldTheme, type WorldThemeDesign,
 } from "@dead-reckoning/application";
+import { draftPost, fitsLimit, PLATFORMS, PLATFORM_NAMES, PostError, type PlatformName } from "@dead-reckoning/episodes";
+import type { PostMode } from "@dead-reckoning/postgres";
 
 import { deviceActionView, GATEWAY_ONLINE_MS, projectWorld, proposalView, type WorldView } from "./animates-world.js";
 import { installCommand, newPairingCode } from "./controllers.js";
@@ -28,6 +30,8 @@ import { gatewayInstallCommand } from "./gateways.js";
 import { postMemberMessage } from "./channel-work.js";
 import { loopFor } from "./movement-loop-view.js";
 import { projectEpisode, type EpisodeLauncher, type EpisodeMedia, type EpisodeView } from "./episodes.js";
+import { charsLeft, projectPost, type SocialPlatformView } from "./social-posts.js";
+import type { SocialServices } from "./social-services.js";
 import { isImageId, memberImagePath, memberStillPath, themeView, type SkinImage, type SkinImageStore, type ThemeView } from "./skin-images.js";
 
 export type OrganizationRole = "administrator" | "operator" | "observer";
@@ -195,6 +199,7 @@ export class UserWorldsService {
     private readonly runner: TenantTransactionRunner,
     private readonly episodes: Readonly<{ media?: EpisodeMedia; launcher?: EpisodeLauncher }> = {},
     private readonly skins?: SkinStudio,
+    private readonly social?: Readonly<{ services: SocialServices; publicOrigin?: string }>,
   ) {}
 
   readonly #designsByUser = new Map<string, number[]>();
@@ -680,9 +685,175 @@ export class UserWorldsService {
 
   async listEpisodes(accessToken: string | undefined, environmentId: string): Promise<readonly EpisodeView[]> {
     const membership = await this.#membership(accessToken, environmentId);
-    const records = await this.runner.run(contextFor(membership, "tenant_read"), (repositories) =>
-      repositories.episodes.list(environmentId));
-    return records.map(projectEpisode);
+    return this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => {
+      const records = await repositories.episodes.list(environmentId);
+      const posts = await repositories.social.listPosts(environmentId, records.map((record) => record.id));
+      const accounts = new Map((await repositories.social.listAccounts(environmentId)).map((account) => [account.id, account]));
+      return records.map((record) => {
+        const mine = posts.filter((post) => post.episodeId === record.id)
+          .map((post) => projectPost(post, post.accountId === null ? undefined : accounts.get(post.accountId)));
+        // An episode with no post shows none, so the list is as it was for a World with no account.
+        return mine.length === 0 ? projectEpisode(record) : { ...projectEpisode(record), posts: mine };
+      });
+    });
+  }
+
+  // ── Social accounts and posts ──────────────────────────────────────────────
+
+  /** One row for each Platform: what it needs, whether this server can post to it, and the connected account. Members only. */
+  async listSocial(accessToken: string | undefined, environmentId: string): Promise<readonly SocialPlatformView[]> {
+    const membership = await this.#membership(accessToken, environmentId);
+    const accounts = await this.runner.run(contextFor(membership, "tenant_read"), (repositories) => repositories.social.listAccounts(environmentId));
+    return PLATFORM_NAMES.map((name) => {
+      const facts = PLATFORMS[name];
+      const account = accounts.find((item) => item.platform === name);
+      return {
+        platform: name, label: facts.label, needs: facts.needs, captionLimit: facts.captionLimit, hashtagLimit: facts.hashtagLimit ?? null,
+        available: this.social?.services.platform(name) !== undefined,
+        account: account === undefined ? null : { id: account.id, name: account.accountName, mode: account.postMode, status: account.status },
+      };
+    });
+  }
+
+  /** The Platform's consent address for this owner, with a signed state that is good for 10 minutes and once. */
+  async socialConnect(accessToken: string | undefined, environmentId: string, platformName: string): Promise<Readonly<{ url: string }>> {
+    const membership = await this.#owner(accessToken, environmentId);
+    const { platform, name, keys, origin } = this.#socialPlatform(platformName);
+    const nonce = randomBytes(18).toString("base64url");
+    const expires = Date.now() + 10 * 60_000;
+    const state = signState(keys, { environmentId, platform: name, userId: membership.userId, nonce, expires });
+    await socialQuery(() => this.runner.run(contextFor(membership, "social_account_manage"), (repositories) =>
+      repositories.social.beginConnect(environmentId, name, createHash("sha256").update(nonce).digest(), new Date(expires))));
+    return { url: platform.authorizeUrl(state, `${origin}/social/${name}/callback`) };
+  }
+
+  /** The Platform sent the owner back. The state must be ours, this owner's, this World's and Platform's, unspent and under 10 minutes old. */
+  async socialComplete(
+    accessToken: string | undefined, environmentId: string, platformName: string,
+    input: Readonly<{ code?: unknown; state?: unknown; error?: unknown; errorDescription?: unknown }>,
+  ): Promise<readonly SocialPlatformView[]> {
+    const membership = await this.#owner(accessToken, environmentId);
+    const { platform, name, keys, origin } = this.#socialPlatform(platformName);
+    const invalid = new UserWorldsError("invalid_input", "That sign-in is not valid or has run out. Start again from Connect.");
+    const payload = typeof input.state === "string" ? verifyState(keys, input.state) : null;
+    if (payload === null || payload.environmentId !== environmentId || payload.platform !== name || payload.userId !== membership.userId
+      || typeof payload.expires !== "number" || payload.expires < Date.now() || typeof payload.nonce !== "string") throw invalid;
+    const spent = await socialQuery(() => this.runner.run(contextFor(membership, "social_account_manage"), (repositories) =>
+      repositories.social.spendConnectState(environmentId, name, createHash("sha256").update(payload.nonce as string).digest())));
+    if (!spent) throw invalid;
+    if (typeof input.error === "string" && input.error !== "") {
+      const why = typeof input.errorDescription === "string" ? input.errorDescription.slice(0, 200) : input.error.slice(0, 200);
+      throw new UserWorldsError("invalid_input", `${PLATFORMS[name].label} did not allow it: ${why}`);
+    }
+    if (typeof input.code !== "string" || input.code === "" || input.code.length > 2_000) throw invalid;
+    try {
+      const { credential, accountName } = await platform.exchange(input.code, `${origin}/social/${name}/callback`);
+      await socialQuery(() => this.runner.run(contextFor(membership, "social_account_manage"), (repositories) => repositories.social.saveAccount({
+        environmentId, platform: name, accountName, sealedCredential: seal(keys, { environmentId, platform: name }, JSON.stringify(credential)),
+        issuedAt: new Date(credential.issuedAt), expiresAt: credential.expiresAt === null ? null : new Date(credential.expiresAt),
+        refreshDueAt: platform.refreshDueAt(credential),
+      })));
+    } catch (error) {
+      if (error instanceof PostError) throw new UserWorldsError("invalid_input", error.reason);
+      throw error;
+    }
+    return this.listSocial(accessToken, environmentId);
+  }
+
+  async socialSetMode(accessToken: string | undefined, environmentId: string, accountId: string, mode: unknown): Promise<readonly SocialPlatformView[]> {
+    const membership = await this.#owner(accessToken, environmentId);
+    if (mode !== "ask" && mode !== "auto") throw new UserWorldsError("invalid_input", "Choose Ask me first or Post automatically.");
+    await socialQuery(() => this.runner.run(contextFor(membership, "social_account_manage"), (repositories) =>
+      repositories.social.setPostMode(environmentId, accountId, mode as PostMode)));
+    return this.listSocial(accessToken, environmentId);
+  }
+
+  /**
+   * Deletes the login and cancels the account's waiting and queued posts. Posted and failed posts stay with their links.
+   * shortcut: no Platform offers a revoke today (Instagram has none), so nothing is revoked at the Platform. Add it when
+   * an adapter has `revoke`, which needs the worker's access to read the login.
+   */
+  async socialDisconnect(accessToken: string | undefined, environmentId: string, accountId: string): Promise<readonly SocialPlatformView[]> {
+    const membership = await this.#owner(accessToken, environmentId);
+    await socialQuery(() => this.runner.run(contextFor(membership, "social_account_manage"), (repositories) =>
+      repositories.social.deleteAccount(environmentId, accountId)));
+    return this.listSocial(accessToken, environmentId);
+  }
+
+  /** "Post this episode": one waiting post for one account, for a draft or approved episode. A Reviewer only. */
+  async createPost(accessToken: string | undefined, environmentId: string, episodeId: string, accountId: unknown): Promise<readonly EpisodeView[]> {
+    const membership = await this.#reviewer(accessToken, environmentId);
+    if (typeof accountId !== "string") throw new UserWorldsError("invalid_input", "Choose an account.");
+    await socialQuery(() => this.runner.run(contextFor(membership, "episode_review"), async (repositories) => {
+      const episode = await repositories.episodes.find(environmentId, episodeId);
+      const account = await repositories.social.findAccount(environmentId, accountId);
+      if (episode === null || account === null) throw new UserWorldsError("not_found", "That episode or account was not found.");
+      await repositories.social.createPost(environmentId, episodeId, accountId, draftPost(episode.postText ?? "", PLATFORMS[account.platform]));
+    }));
+    return this.listEpisodes(accessToken, environmentId);
+  }
+
+  /** Edits a waiting or failed post, refusing a caption over the Platform's limit. */
+  async editPost(
+    accessToken: string | undefined, environmentId: string, episodeId: string, postId: string,
+    input: Readonly<{ caption?: unknown; hashtags?: unknown }>,
+  ): Promise<readonly EpisodeView[]> {
+    const membership = await this.#reviewer(accessToken, environmentId);
+    const caption = typeof input.caption === "string" ? input.caption.trim() : "";
+    const hashtags = Array.isArray(input.hashtags) ? input.hashtags.map((tag) => (typeof tag === "string" ? tag.trim() : "")) : [];
+    if (caption === "" || caption.length > 10_000) throw new UserWorldsError("invalid_input", "Write a caption.");
+    if (hashtags.length > 200 || hashtags.some((tag) => !/^#\S+$/u.test(tag))) {
+      throw new UserWorldsError("invalid_input", "Each hashtag starts with # and has no spaces.");
+    }
+    await socialQuery(() => this.runner.run(contextFor(membership, "episode_review"), async (repositories) => {
+      const post = await repositories.social.findPost(environmentId, postId);
+      if (post === null || post.episodeId !== episodeId) throw new UserWorldsError("not_found", "That post was not found.");
+      const rules = PLATFORMS[post.platform];
+      if (!fitsLimit(caption, hashtags, rules)) {
+        const over = -charsLeft(caption, hashtags, post.platform);
+        throw new UserWorldsError("invalid_input", rules.hashtagLimit !== undefined && hashtags.length > rules.hashtagLimit
+          ? `${rules.label} allows ${rules.hashtagLimit} hashtags.`
+          : `That is ${over} character${over === 1 ? "" : "s"} over ${rules.label}'s limit of ${rules.captionLimit}.`);
+      }
+      await repositories.social.editPost(environmentId, postId, caption, hashtags);
+    }));
+    return this.listEpisodes(accessToken, environmentId);
+  }
+
+  /** Post now, "Approve and post", and Try again. Approving a waiting post on a Draft approves the episode in the same transaction. */
+  async approvePost(accessToken: string | undefined, environmentId: string, episodeId: string, postId: string): Promise<readonly EpisodeView[]> {
+    const membership = await this.#reviewer(accessToken, environmentId);
+    await socialQuery(() => this.runner.run(contextFor(membership, "episode_review"), async (repositories) => {
+      const post = await repositories.social.findPost(environmentId, postId);
+      if (post === null || post.episodeId !== episodeId) throw new UserWorldsError("not_found", "That post was not found.");
+      const episode = await repositories.episodes.find(environmentId, episodeId);
+      if (post.state === "waiting" && episode?.status === "draft") await repositories.episodes.review(environmentId, episodeId, "approved");
+      await repositories.social.approvePost(environmentId, postId);
+    }));
+    return this.listEpisodes(accessToken, environmentId);
+  }
+
+  async cancelPost(accessToken: string | undefined, environmentId: string, episodeId: string, postId: string): Promise<readonly EpisodeView[]> {
+    const membership = await this.#reviewer(accessToken, environmentId);
+    await socialQuery(() => this.runner.run(contextFor(membership, "episode_review"), async (repositories) => {
+      const post = await repositories.social.findPost(environmentId, postId);
+      if (post === null || post.episodeId !== episodeId) throw new UserWorldsError("not_found", "That post was not found.");
+      await repositories.social.cancelPost(environmentId, postId);
+    }));
+    return this.listEpisodes(accessToken, environmentId);
+  }
+
+  /** The Platform, its adapter and the keys, or the reason this server cannot connect it. */
+  #socialPlatform(platformName: string) {
+    const name = PLATFORM_NAMES.find((candidate) => candidate === platformName) as PlatformName | undefined;
+    if (name === undefined) throw new UserWorldsError("not_found", "That platform is not supported.");
+    const platform = this.social?.services.platform(name);
+    const keys = this.social?.services.keys;
+    const origin = this.social?.publicOrigin?.replace(/\/+$/u, "");
+    if (platform === undefined || keys === undefined || origin === undefined) {
+      throw new UserWorldsError("forbidden", `${PLATFORMS[name].label} is not available on this server.`);
+    }
+    return { platform, name, keys, origin };
   }
 
   async episodeVideo(
@@ -797,7 +968,7 @@ export class UserWorldsService {
 
 function contextFor(
   membership: MemberWorld,
-  operation: "tenant_read" | "tenant_admin" | "episode_review" | "channel_speak" | "action_approval",
+  operation: "tenant_read" | "tenant_admin" | "episode_review" | "channel_speak" | "action_approval" | "social_account_manage",
 ): VerifiedPrincipalContext {
   return {
     principalId: membership.userId,
@@ -819,6 +990,19 @@ async function makerQuery<T>(run: () => Promise<T>): Promise<T> {
     if ((pgError.code === "22023" || pgError.code === "23514") && typeof pgError.message === "string") {
       throw new UserWorldsError("invalid_input", capitalize(pgError.message));
     }
+    throw error;
+  }
+}
+
+/** The database's own refusals for a social account or post, as sentences for the maker. */
+async function socialQuery<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await makerQuery(run);
+  } catch (error) {
+    const pgError = error as { code?: string; message?: string };
+    if (pgError.code === "P0002" && typeof pgError.message === "string") throw new UserWorldsError("invalid_input", sentence(pgError.message));
+    if (pgError.code === "23505") throw new UserWorldsError("invalid_input", "That episode already has a post for that account.");
+    if (pgError.code === "42501") throw new UserWorldsError("forbidden", "You can't do that for this World.");
     throw error;
   }
 }

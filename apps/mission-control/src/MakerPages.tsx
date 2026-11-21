@@ -487,7 +487,7 @@ export function WorldPage({ session, navigate, address, initialWorld, deviceId }
       {deviceId === undefined && shown === "episodes" && (
         <section aria-label="Episodes">
           {member !== undefined
-            ? <EpisodeReview environmentId={environmentId} canReview={member.world.role !== "observer"} />
+            ? <EpisodeReview environmentId={environmentId} canReview={member.world.role !== "observer"} isOwner={member.world.role === "administrator"} />
             : <WorldEpisodes world={view} />}
         </section>
       )}
@@ -514,7 +514,7 @@ export function WorldPage({ session, navigate, address, initialWorld, deviceId }
 }
 
 type WorldTab = "channel" | "crew" | "episodes" | "access" | "settings";
-const WORLD_TABS: readonly Readonly<{ id: WorldTab; label: string }>[] = [
+export const WORLD_TABS: readonly Readonly<{ id: WorldTab; label: string }>[] = [
   { id: "channel", label: "Channel" },
   { id: "crew", label: "Mates & devices" },
   { id: "episodes", label: "Episodes" },
