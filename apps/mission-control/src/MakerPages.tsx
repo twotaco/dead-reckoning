@@ -11,8 +11,8 @@ import { EpisodeReview } from "./Episodes.js";
 import { AgentAccess } from "./AgentAccess.js";
 import { AgentProposals } from "./AgentProposals.js";
 import {
-  GatewayReach, GatewaysPanel, isTuyaModel, reachedByGateway, ReachedThrough,
-  needsLogin, RemoteUnlockNote, REMOTE_UNLOCK, TuyaSteps, useGateways,
+  GatewayReach, GatewaysPanel, doesNotAnswer, isTapoModel, isTuyaModel, reachedByGateway, ReachedThrough,
+  needsLogin, RemoteUnlockNote, REMOTE_UNLOCK, TapoSilentNote, TapoSteps, TuyaSteps, useGateways,
   type GatewaySummary,
 } from "./Gateways.js";
 import { cardRows, type CardCapability } from "./card-rows.js";
@@ -1495,6 +1495,7 @@ function DeviceCard({ worldId, device, mate, waiting, registry, gateways, change
   // Try it: the device's actions this site knows how to run, and why they can't run right now.
   // A Tuya Control is tried from the capability's own summary, not from a list here.
   const tuya = isTuyaModel(registry.find((model) => model.id === device.model.id));
+  const tapo = isTapoModel(registry.find((model) => model.id === device.model.id));
   const behindGateway = device.gateway != null;
   const actions = device.capabilities.filter((capability) => capability.kind === "action" && (tuya || capability.action !== undefined));
   const tryables = actions.filter((capability) => capability.enabled !== false);
@@ -1595,6 +1596,8 @@ function DeviceCard({ worldId, device, mate, waiting, registry, gateways, change
       {device.board && <p className={`muted board-line${device.board.online ? " board-online" : ""}`}>{boardLine(device.board)}</p>}
       <GatewayReach device={device} reachedByModel={!device.board && reachedByGateway(registry.find((model) => model.id === device.model.id))} />
       {tuya && needsLogin(device) && <TuyaSteps />}
+      {tapo && needsLogin(device) && <TapoSteps />}
+      {tapo && doesNotAnswer(device) && <TapoSilentNote />}
 
       {command !== null ? (
         <ConnectLine command={command} waiting={waitingFor !== null} reach={device.board?.reach ?? null}
