@@ -1601,7 +1601,9 @@ describe("a picture reaches only the Thoughts it was shown to", () => {
   });
 
   it("gives no image for a line that shows none, or one with a picture the Mate did not describe", async () => {
-    for (const line of [said({ mediaIds: [] }), said({ request: null }), said({ senderKind: "member", senderMateId: null })]) {
+    // People in the Channel (Requirement 4.1) replaces the member case: a member's line with a picture now gives it, so
+    // the member's line here shows none.
+    for (const line of [said({ mediaIds: [] }), said({ request: null }), said({ senderKind: "member", senderMateId: null, mediaIds: [] })]) {
       const { run, model, stills } = harness({ recent: [line] });
       model.think.mockImplementation(quiet);
       await run("perceive", job);
@@ -1648,7 +1650,8 @@ describe("a picture reaches only the Thoughts it was shown to", () => {
       shown: { perception: told, line: said(), receivers: ["moulder", "scullery"], sees: ["moulder", "scullery"] },
       captured: { perception: told, line: said({ mediaIds: [], request: null }), receivers: ["moulder", "scullery"], sees: [] },
       undescribed: { perception: told, line: said({ request: null }), receivers: ["moulder", "scullery"], sees: [] },
-      member: { perception: { ...told, from: "member" as const, source: "Owner" }, line: said({ senderKind: "member", senderMateId: null }), receivers: ["moulder", "deep-focus", "scullery"], sees: [] },
+      // People in the Channel (Requirement 4.1): a member's picture is shown, so every Mate that thinks about the line sees it.
+      member: { perception: { ...told, from: "member" as const, source: "Owner" }, line: said({ senderKind: "member", senderMateId: null }), receivers: ["moulder", "deep-focus", "scullery"], sees: ["moulder", "deep-focus", "scullery"] },
     };
     await fc.assert(fc.asyncProperty(fc.constantFrom(...(Object.keys(cases) as (keyof typeof cases)[])), async (name) => {
       const c = cases[name];

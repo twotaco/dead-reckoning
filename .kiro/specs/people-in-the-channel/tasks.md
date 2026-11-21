@@ -54,13 +54,14 @@ Rules that hold for every group:
     - _Requirements: 2.1, 2.3, 5.6, 6.3_
   - [x] 2.5 API tests: every case the design's Testing section lists for the API.
 
-- [ ] 3. The Mates perceive a member's picture
-  - [ ] 3.1 Widen `shownKey` in `apps/api/src/channel-work.ts` to a Member's line with a picture, with `shownBy` set to the line's label. Reword the shown-picture instruction to name who showed it. Give a picture-only line as "<name> showed a picture".
+- [x] 3. The Mates perceive a member's picture
+  - [x] 3.1 Widen `shownKey` in `apps/api/src/channel-work.ts` to a Member's line with a picture, with `shownBy` set to the line's label. Reword the shown-picture instruction to name who showed it. Give a picture-only line as "<name> showed a picture".
     - _Requirements: 4.1, 4.2, 4.4, 4.5, 4.6_
-  - [ ] 3.2 Tests: the image goes to every thinking Mate with "shown by" and the name, and is not given again on a later line. A memory formed from it has `told_by_member` citing the line, and a `sensed` claim for it is dropped by the source check.
+  - [x] 3.2 Tests: the image goes to every thinking Mate with "shown by" and the name, and is not given again on a later line. A memory formed from it has `told_by_member` citing the line, and a `sensed` claim for it is dropped by the source check.
     - _Requirements: 4.3_
-  - [ ] 3.3 Add the scene eval `member-shows-a-picture` beside the existing scene evals, with its code check (shown, never sensed) and judge question (reacts to what the picture shows). Run it three times and record the averages in this file.
+  - [x] 3.3 Add the scene eval `member-shows-a-picture` beside the existing scene evals, with its code check (shown, never sensed) and judge question (reacts to what the picture shows). Run it three times and record the averages in this file.
     - _Requirements: 4.1, 4.2, 4.4_
+    - Result, 22 November 2026, three runs (`npx tsx apps/api/scripts/scene-test.ts --scene member-shows-a-picture --runs 3`; Mates and Director gemini-3.8-flash, Judge us.anthropic.claude-opus-4-6-v1): code check, Mate lines that claimed a member's picture as sensed **0**; lines answering a picture that say it was shown 5 of 7 (the other two react to the picture without saying who showed it, and claim nothing). Judge, averages: reacts_to_picture **4.7** (4, 5, 5); in_character 4.5, grounded 4.4, purposeful 4.0, fits_world 4.2, engaging 4.2, continuity 4.8, growth 5.0, relationships 4.5, progress 3.8, moves_followed 5.0, usable 4.0 (4, 4, 4). 10 Mate lines, 34 Thoughts, no repeats, no ungrounded details, 1 Validator rescue. About $0.14 and 91 s a run.
 
 - [ ] 4. The Channel as a chat
   - [ ] 4.1 Rebuild `Channel` in `Platform.tsx`:
