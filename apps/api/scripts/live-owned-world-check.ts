@@ -177,22 +177,6 @@ try {
     check(error instanceof UserWorldsError && error.code === "not_found", "stranger is refused");
   }
   check((await users.listWorlds("stranger-token")).every((item) => item.environmentId !== id), "stranger doesn't list the maker's world");
-
-  const proposal = await users.proposeModel("maker-token", {
-    manufacturer: "Live Check", model: `Cam ${randomUUID().slice(0, 8)}`, connectionType: "local_bridge",
-    capabilities: [{ name: "camera.still-frame", kind: "read", summary: "Capture a still." }],
-  });
-  view = await users.setup("maker-token", id, (setup) =>
-    setup.addDevice(id, { alias: "Proposed cam", model: proposal.id }));
-  const proposed = view.registry.find((model) => model.manufacturer === "Live Check");
-  check(proposed?.origin === "proposed" && proposed.provenCapabilities === 0, "proposal is in the registry, not yet proven");
-  check(view.smallWorld.devices.some((item) => item.alias === "Proposed cam"), "a proposed model can be added to a world");
-  try {
-    await users.proposeModel("maker-token", { manufacturer: "Live Check", model: proposed!.model, capabilities: [] });
-    check(false, "invalid proposal is refused");
-  } catch (error) {
-    check(error instanceof UserWorldsError && error.code === "invalid_input", "invalid proposal is refused with a reason");
-  }
 } finally {
   await pool.end();
   await cleanUp();

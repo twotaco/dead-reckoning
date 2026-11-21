@@ -224,7 +224,7 @@ describe("the owner's gateway routes", () => {
     };
     const directory: WorldDirectory = {
       listWorlds: async () => [member(OWNED, "administrator"), member(SHARED, "observer")],
-      createWorld: vi.fn(), proposeModel: vi.fn(),
+      createWorld: vi.fn(),
     } as unknown as WorldDirectory;
     const users = new UserWorldsService(verifier, directory, runner);
     const api = createApi({ missionControl: new LocalMissionControlService(), users, publicOrigin: "https://animates.example" });

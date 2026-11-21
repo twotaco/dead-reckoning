@@ -1,23 +1,13 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { gatewayBody, GatewayMapping, GATEWAY_UPDATE_COMMAND, type GatewayDraft } from "./Gateways.js";
-import { capabilityBody, WorldSetup, type MemberWorldView } from "./MakerPages.js";
-import { readingAge, type ConnectionProtocol, type DeviceModel } from "./Platform.js";
+import { GATEWAY_UPDATE_COMMAND } from "./Gateways.js";
+import { WorldSetup, type MemberWorldView } from "./MakerPages.js";
+import { readingAge, type DeviceModel } from "./Platform.js";
 
 const NOW = new Date("2026-11-19T12:00:00.000Z");
 const ago = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000).toISOString();
-const noop = () => undefined;
 
-const tuyaProtocol: ConnectionProtocol = {
-  slug: "tuya-cloud", version: 1, name: "Tuya cloud", summary: "Smart Life devices.",
-  features: {
-    "status:*": { kind: "reading", summary: "A Tuya status code." },
-    "command:*": { kind: "action", summary: "A Tuya command code." },
-    "operation:door-lock-remote-unlock": { kind: "action", summary: "Remote unlock." },
-  },
-  connectionFields: {}, settings: {},
-};
 const tuyaModel: DeviceModel = {
   id: "tuya-door-lock", manufacturer: "Tuya", model: "Door lock", category: "Lock", connection: "vendor_cloud", connectionDetail: "",
   connections: [{ via: "cloud", summary: "Through Tuya's cloud.", reachedBy: ["gateway"], protocol: "tuya-cloud" }],
@@ -90,38 +80,5 @@ describe("a Tuya device's card", () => {
     const html = setup([device("tuya-door-lock", [], { gateway: { id: "g1", name: "Study Mac", online: true, lastSeenAt: ago(1), needsUpdate: true, version: null, updateAvailable: false } })]);
     expect(html).toContain("Study Mac needs updating to reach this device");
     expect(html).toContain(GATEWAY_UPDATE_COMMAND);
-  });
-});
-
-describe("Add a device model for Tuya", () => {
-  const caps = [{ name: "acme.temp", kind: "read" as const }, { name: "acme.unlock", kind: "physical_action" as const }];
-  const mapping = (value: GatewayDraft) => renderToStaticMarkup(<GatewayMapping protocols={[tuyaProtocol]} capabilities={caps} value={value} onChange={noop} />);
-
-  it("lets the maker type a code for each pattern feature and map it, beside the fixed operation", () => {
-    const html = mapping({ protocol: "tuya-cloud", features: { "status:va_temperature": "acme.temp" }, defaults: {} });
-    expect(html).toContain("A Tuya status code.");
-    expect(html).toContain("A Tuya command code.");
-    expect(html).toContain("Map this code");
-    expect(html).toContain(">va_temperature<");
-    expect(html).toContain('id="gateway-feature-operation:door-lock-remote-unlock"');
-  });
-
-  it("sends pattern features that fall under a pattern, and drops one under no feature", () => {
-    const body = gatewayBody({
-      protocol: "tuya-cloud",
-      features: { "status:va_temperature": "acme.temp", "command:switch_1": "acme.unlock", "operation:door-lock-remote-unlock": "acme.unlock", "nonsense:x": "acme.temp", "status:": "acme.temp" },
-      defaults: {},
-    }, [tuyaProtocol]);
-    expect(body.features).toEqual({ "status:va_temperature": "acme.temp", "command:switch_1": "acme.unlock", "operation:door-lock-remote-unlock": "acme.unlock" });
-  });
-
-  it("writes a Control with its command and sensitive mark, and an Event, and nothing extra otherwise", () => {
-    expect(capabilityBody({ name: "tuya.action.unlock", kind: "physical_action", summary: "Unlock.", commandCode: "lock_motor_state", commandValue: "false", sensitive: true }))
-      .toEqual({ name: "tuya.action.unlock", kind: "physical_action", summary: "Unlock.", command: { code: "lock_motor_state", value: false }, sensitive: true });
-    expect(capabilityBody({ name: "tuya.action.level", kind: "physical_action", summary: "Level.", commandCode: "level", commandValue: "3" }).command)
-      .toEqual({ code: "level", value: 3 });
-    expect(capabilityBody({ name: "tuya.event.doorbell", kind: "read", summary: "Doorbell.", event: true })).toMatchObject({ reports: "event" });
-    expect(capabilityBody({ name: "a.b", kind: "read", summary: "x" })).toEqual({ name: "a.b", kind: "read", summary: "x" });
-    expect(capabilityBody({ name: "a.b", kind: "physical_action", summary: "x", commandCode: "  " })).toEqual({ name: "a.b", kind: "physical_action", summary: "x" });
   });
 });
