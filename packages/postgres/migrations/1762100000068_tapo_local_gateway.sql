@@ -326,6 +326,8 @@ $$;
 -- white temperature range (2500 to 6500 K is the library's default) and whether a device that is off takes a
 -- brightness or colour change (the set controls also send device_on: true). The live check corrects them.
 -- A control's switch value is the word on or off; the Gateway turns it into true or false for device_on.
+-- Set colour names color_temp 0 in its template: the bulb takes a colour only when no white temperature is set
+-- (python-kasa's set_hsv sends color_temp 0 for the same reason), so the Gateway sends exactly the template and adds nothing.
 -- Every control returns a reading, so the Mate that proposed it is told the fresh state once.
 INSERT INTO catalog.device_model (
   slug, manufacturer, model, name, adapter_kind, category, connection_type, connection_detail, device_type,
@@ -359,7 +361,7 @@ INSERT INTO catalog.device_model (
                "settings":{"hue":{"type":"number","label":"Hue","unit":"degrees","min":0,"max":360,"step":1,"default":120},
                            "saturation":{"type":"number","label":"Saturation","unit":"percent","min":0,"max":100,"step":1,"default":100}},
                "returns":"reading","within":10},
-     "tapo":{"fields":{"device_on":true,"hue":"{hue}","saturation":"{saturation}"},"answer":"hue"}}
+     "tapo":{"fields":{"device_on":true,"hue":"{hue}","saturation":"{saturation}","color_temp":0},"answer":"hue"}}
   ]$$::jsonb,
   $$[{
     "via": "wifi", "reachedBy": ["gateway"], "protocol": "tapo-local",

@@ -31,6 +31,7 @@ const ids = Object.freeze({
   mate: "7f000000-0000-4000-8000-000000000009",
 });
 const NAME = "Tapo gateway test";
+const DOWN_CHECK_DATABASE = "dr_tapo_down_check";
 const SWITCH = "tapo.action.switch";
 const BRIGHTNESS = "tapo.action.set-brightness";
 const WHITE = "tapo.action.set-white-temperature";
@@ -124,6 +125,7 @@ describeDatabase("PostgreSQL: Tapo plugs and lights through the Gateway (the dat
   afterAll(async () => {
     await cleanup(pool);
     await pool.end();
+    await dropThrowaway(databaseUrl, DOWN_CHECK_DATABASE);
   });
 
   describe("the registry's check", () => {
@@ -228,7 +230,7 @@ describeDatabase("PostgreSQL: Tapo plugs and lights through the Gateway (the dat
     expect(JSON.stringify(bulb.protocol.connectionFields)).not.toMatch(/"default"/u);
     const colour = bulb.capabilities.find((capability) => capability.name === COLOUR)!;
     expect(colour.action?.do).toBe("tapo-set-colour");
-    expect(colour.tapo).toEqual({ fields: { device_on: true, hue: "{hue}", saturation: "{saturation}" }, answer: "hue" });
+    expect(colour.tapo).toEqual({ fields: { device_on: true, hue: "{hue}", saturation: "{saturation}", color_temp: 0 }, answer: "hue" });
   });
 
   it("refuses a setting outside its limits with a sentence, and stores one inside them as the command", async () => {
@@ -350,7 +352,7 @@ describeDatabase("PostgreSQL: Tapo plugs and lights through the Gateway (the dat
   // (migrating is a no-op the next time); the Down section runs inside a transaction that is rolled back.
   it("applies to a fresh database, and its Down Migration puts the earlier state back", async () => {
     const admin = new Pool({ connectionString: databaseUrl, max: 1 });
-    const name = "dr_tapo_down_check";
+    const name = DOWN_CHECK_DATABASE;
     try {
       const found = await admin.query("SELECT 1 FROM pg_database WHERE datname = $1", [name]);
       if (found.rowCount === 0) await admin.query(`CREATE DATABASE ${name}`);
@@ -389,6 +391,17 @@ describeDatabase("PostgreSQL: Tapo plugs and lights through the Gateway (the dat
     }
   }, 180_000);
 });
+
+/** The throwaway database the down-migration check makes is removed when the file's tests end, so none is left behind. */
+async function dropThrowaway(url: string | undefined, name: string): Promise<void> {
+  if (!url) return;
+  const admin = new Pool({ connectionString: url, max: 1 });
+  try {
+    await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+  } finally {
+    await admin.end();
+  }
+}
 
 async function cleanup(pool: Pool): Promise<void> {
   const gateways = await pool.query<{ id: string; service_principal_id: string }>(

@@ -1729,7 +1729,7 @@ def _tapo_device(device_id="lamp", reads=("device_on", "brightness", "color_temp
             "white-temperature": ("tapo.action.set-white-temperature", "tapo-set-white-temperature",
                                   {"kelvin": number(2500, 6500, 2700, 100)}, {"device_on": True, "color_temp": "{kelvin}"}, "color_temp"),
             "colour": ("tapo.action.set-colour", "tapo-set-colour", {"hue": number(0, 360, 120), "saturation": number(0, 100, 100)},
-                       {"device_on": True, "hue": "{hue}", "saturation": "{saturation}"}, "hue"),
+                       {"device_on": True, "hue": "{hue}", "saturation": "{saturation}", "color_temp": 0}, "hue"),
         }
         for name, (capability, do, settings, fields, answer) in controls_by.items():
             features[f"set:{name}"] = capability
@@ -1755,6 +1755,8 @@ class FakeTapoDevice:
         self.silent = False
         self.sent: list = []
         self.silent_after_send = False
+        self.disconnected = 0
+        self.timeout_in_set = False
         self.active = 0
         self.most_active = 0
         self.slow = 0.0
@@ -1779,9 +1781,14 @@ class FakeTapoDevice:
     def state(self):
         return dict(self._state)
 
+    async def disconnect(self):
+        self.disconnected += 1
+
     async def set(self, fields):
         await self._enter()
         self.sent.append(dict(fields))
+        if self.timeout_in_set:
+            raise gw.TapoError("unreachable", "The device did not answer.")
         if self.refuses:
             raise gw.TapoError("refused", self.refuses)
         if self.accepts:
@@ -1962,12 +1969,23 @@ class TestTapoFailures(TapoCase):
 
         gw.save_login("cam", {"host": "x"})
         gw.save_login("lamp", dict(TAPO_LOGIN))
+        posted = []
+        running, in_use = {}, {}
+        # The Python is said to be 3.9 whatever this one is, and the Tapo driver's own thread is not started,
+        # so nothing here depends on the Python the tests run on or on a thread's timing.
         with unittest.mock.patch.dict(gw.DRIVERS, {("rtsp-onvif", 1): Probe}), \
-                unittest.mock.patch.object(gw, "post_checks", lambda *a, **k: None), \
+                unittest.mock.patch.object(gw, "python_version", lambda: (3, 9, 25)), \
+                unittest.mock.patch.object(gw.TapoLocalDriver, "start", lambda self: None), \
+                unittest.mock.patch.object(gw, "post_checks", lambda config, dev, driver, cls: posted.append((dev["id"], driver))), \
                 unittest.mock.patch.object(gw, "_import_kasa") as imported:
-            gw.sync_drivers({"server": "s", "token": "t"}, [camera, device], unittest.mock.MagicMock(), running={}, in_use={})
+            gw.sync_drivers({"server": "s", "token": "t"}, [camera, device], unittest.mock.MagicMock(), running=running, in_use=in_use)
+            checks = running["lamp"].check()
         self.assertEqual(started, ["cam"])
-        imported.assert_not_called()  # a driver is made for the lamp, but nothing is imported until it connects
+        self.assertEqual(sorted(running), ["cam", "lamp"])
+        self.assertEqual([item[0] for item in posted], ["cam", "lamp"])  # the camera is checked as before
+        imported.assert_not_called()  # the library is never imported on an old Python
+        self.assertEqual(len(checks), 9)
+        self.assertTrue(all(not ok and "Python 3.11 or later" in text for ok, text in checks.values()))
 
     def test_a_gateway_with_no_tapo_device_never_imports_the_library(self):
         camera = {"id": "cam", "name": "Cam", "protocol": {"slug": "rtsp-onvif", "version": 1}, "features": {}}
@@ -1977,6 +1995,54 @@ class TestTapoFailures(TapoCase):
             self.assertFalse(gw.tapo_library_missing([camera]))
         imported.assert_not_called()
         self.assertNotIn("kasa", sys.modules)
+
+
+class TestTapoStop(TapoCase):
+    def test_stop_disconnects_the_device_on_its_loop_closes_the_loop_and_starts_nothing_new(self):
+        driver = self.driver()
+        driver.read_pass()
+        loop, thread_count = driver._loop, len(self.connects)
+        self.assertFalse(loop.is_closed())
+        driver.stop()
+        self.assertEqual(self.fake.disconnected, 1)
+        deadline = time.time() + 5
+        while not loop.is_closed() and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(loop.is_closed())
+        self.assertIsNone(driver._loop)
+        # A step that was already on its way finds the driver stopped, and cannot connect again.
+        with self.assertRaises(gw.TapoError):
+            driver.read_pass()
+        self.assertEqual(driver.run_action({"action": "tapo-switch", "power": "on"}, "a")["sent"], "not_sent")
+        self.assertEqual(len(self.connects), thread_count)
+        self.assertIsNone(driver._loop)
+
+    def test_stopping_a_driver_that_never_connected_is_harmless(self):
+        driver = self.driver()
+        driver.stop()
+        driver.stop()
+        self.assertIsNone(driver._loop)
+
+
+class TestTapoLibraryLoading(unittest.TestCase):
+    def test_any_failure_to_load_the_library_is_reported_as_the_library_missing(self):
+        import builtins
+        real = builtins.__import__
+
+        def failing(error):
+            def fake(name, *args, **kwargs):
+                if name == "kasa":
+                    raise error
+                return real(name, *args, **kwargs)
+            return fake
+
+        for error in (ImportError("none"), OSError("wrong architecture"), RuntimeError("bad build")):
+            with unittest.mock.patch.dict(sys.modules, {}, clear=False), unittest.mock.patch("builtins.__import__", failing(error)):
+                sys.modules.pop("kasa", None)
+                with self.assertRaises(gw.TapoError) as raised:
+                    gw._import_kasa()
+            self.assertEqual(raised.exception.kind, "library")
+            self.assertIn("tools --offer", str(raised.exception))
 
 
 class TestTapoChecks(TapoCase):
@@ -2001,7 +2067,8 @@ class TestTapoActions(TapoCase):
         ({"action": "tapo-switch", "power": "off"}, {"device_on": False}),
         ({"action": "tapo-set-brightness", "brightness": 75}, {"device_on": True, "brightness": 75}),
         ({"action": "tapo-set-white-temperature", "kelvin": 4000}, {"device_on": True, "color_temp": 4000}),
-        ({"action": "tapo-set-colour", "hue": 200, "saturation": 80}, {"device_on": True, "hue": 200, "saturation": 80}),
+        ({"action": "tapo-set-colour", "hue": 200, "saturation": 80},
+         {"device_on": True, "hue": 200, "saturation": 80, "color_temp": 0}),
     ]
 
     def test_each_control_succeeds_with_a_fresh_reading_and_an_answer_naming_the_action(self):
@@ -2049,10 +2116,39 @@ class TestTapoActions(TapoCase):
         self.assertEqual((result["sent"], result["outcome"]), ("sent", "inconclusive"))
         self.assertIn("no proof", result["response"]["summary"])
 
-    def test_a_device_that_stops_answering_after_the_command_is_inconclusive(self):
+    def test_a_device_that_stops_answering_after_the_command_is_uncertain_and_says_it_may_have_arrived(self):
         self.fake.silent_after_send = True
         result = self.driver().run_action({"action": "tapo-set-brightness", "brightness": 10}, "a")
-        self.assertEqual((result["sent"], result["outcome"]), ("sent", "inconclusive"))
+        self.assertEqual((result["sent"], result["outcome"]), ("uncertain", "inconclusive"))
+        self.assertIn("may have reached the device", result["response"]["summary"])
+
+    def test_a_timeout_or_connection_error_while_the_command_is_sent_is_uncertain_not_not_sent(self):
+        self.fake.timeout_in_set = True
+        result = self.driver().run_action({"action": "tapo-switch", "power": "off"}, "a")
+        self.assertEqual((result["sent"], result["outcome"]), ("uncertain", "inconclusive"))
+        self.assertIn("may have reached the device", result["response"]["summary"])
+        self.assertEqual(len(self.fake.sent), 1)  # it was tried once and not again
+
+        async def lost(address, email, password):
+            device = FakeTapoDevice()
+
+            async def set_then_drop(fields):
+                raise OSError("connection reset")
+            device.set = set_then_drop
+            return device
+        result = self.driver(connect=lost).run_action({"action": "tapo-switch", "power": "off"}, "a")
+        self.assertEqual((result["sent"], result["outcome"]), ("uncertain", "inconclusive"))
+
+    def test_only_a_failure_before_the_command_is_not_sent(self):
+        driver = self.driver()
+        for command in ({"action": "tapo-set-brightness", "brightness": 500}, {"action": "tapo-nonsense"}):
+            self.assertEqual(driver.run_action(command, "a")["sent"], "not_sent")
+        self.unreachable = True  # the connection fails before anything is sent
+        self.assertEqual(self.driver().run_action({"action": "tapo-switch", "power": "on"}, "a")["sent"], "not_sent")
+        self.login_refused = True
+        self.unreachable = False
+        self.assertEqual(self.driver().run_action({"action": "tapo-switch", "power": "on"}, "a")["sent"], "not_sent")
+        self.assertEqual(self.fake.sent, [])
 
     def test_a_device_that_cannot_be_reached_before_the_command_gets_nothing_sent(self):
         self.unreachable = True
@@ -2091,7 +2187,7 @@ class TestTapoProperties(TapoCase):
             for sent in self.fake.sent:
                 self.assertTrue(set(sent) <= template_fields, (command, sent))
                 for field, (low, high) in limits.items():
-                    if field in sent:
+                    if field in sent and not (field == "color_temp" and sent[field] == 0):  # 0 is the colour template's fixed value
                         self.assertTrue(low <= sent[field] <= high, (command, sent))
             if result["sent"] == "not_sent":
                 self.assertEqual(self.fake.sent, [], command)
@@ -2185,20 +2281,53 @@ class TestTapoClaimLoop(TapoCase):
     def test_a_claimed_action_runs_once_gets_its_id_and_its_result_is_reported(self):
         driver = self.driver()
         gw.claim_pass(self.CONFIG, {"lamp": driver}, self.post)
+        gw.wait_for_actions()
         result = [b for r, b in self.calls if r.endswith("/a1/result")][0]
         self.assertEqual((result["claimId"], result["sent"], result["outcome"]), ("c1", "sent", "successful"))
         self.assertEqual([r["answers"] for r in self.reports], ["a1"])
         gw.claim_pass(self.CONFIG, {"lamp": driver}, self.post)
+        gw.wait_for_actions()
         self.assertEqual(len(self.fake.sent), 1)
 
     def test_a_restart_after_a_claim_reports_it_uncertain_and_never_sends_it_again(self):
         gw.save_private_json(gw.claim_path("lamp"), {"actionId": "a1", "claimId": "c1", "result": None})
         driver = self.driver()
         gw.claim_pass(self.CONFIG, {"lamp": driver}, self.post)
+        gw.wait_for_actions()
         self.assertEqual(self.fake.sent, [])
         result = [b for r, b in self.calls if r.endswith("/a1/result")][0]
         self.assertEqual((result["sent"], result["outcome"]), ("uncertain", "inconclusive"))
         self.assertFalse(os.path.exists(gw.claim_path("lamp")))
+
+    def test_a_slow_tapo_action_never_holds_up_another_devices_claim(self):
+        self.fake.slow = 1.0
+        slow = self.driver()
+        slow._clock, slow._sleep = time.time, time.sleep
+        other = unittest.mock.MagicMock(has_controls=True, background_actions=False)
+        other.run_action.return_value = {"sent": "sent", "outcome": "successful", "response": {"summary": "ok"}}
+        routes = []
+
+        def post(server, method, route, body=None, token=None):
+            routes.append(route)
+            if route.endswith("/claim"):
+                action, self.action = self.action, {"actionId": "a2", "claimId": "c2", "command": {"action": "dock"}}
+                return {"action": action}
+            return {"status": "ok"}
+
+        started = time.time()
+        gw.claim_pass(self.CONFIG, {"lamp": slow, "alarm": other}, post)
+        self.assertLess(time.time() - started, 0.5)  # the pass returned while the bulb's action was still running
+        self.assertTrue(any("/alarm/actions/" in route and route.endswith("/result") for route in routes))
+        gw.wait_for_actions()
+
+    def test_the_next_pass_does_not_start_a_second_claim_for_a_device_still_busy(self):
+        self.fake.slow = 0.6
+        driver = self.driver()
+        driver._clock, driver._sleep = time.time, time.sleep
+        gw.claim_pass(self.CONFIG, {"lamp": driver}, self.post)
+        gw.claim_pass(self.CONFIG, {"lamp": driver}, self.post)
+        gw.wait_for_actions()
+        self.assertEqual([r for r, _b in self.calls if r.endswith("/claim")], ["/api/gateway/devices/lamp/actions/claim"])
 
     def test_the_camera_and_tuya_drivers_are_called_with_the_command_alone(self):
         driver = unittest.mock.MagicMock(has_controls=True)
@@ -2285,7 +2414,7 @@ class TestTapoTools(unittest.TestCase):
 class TestTapoLibraryWrapper(unittest.TestCase):
     """The one place the library is touched, with a stand-in for the library itself."""
 
-    def test_it_signs_in_with_the_account_reads_fields_and_sets_a_colour_with_color_temp_zero(self):
+    def test_it_signs_in_with_the_account_reads_fields_and_sends_exactly_the_fields_it_is_given(self):
         import asyncio
         queries = []
 
@@ -2319,13 +2448,31 @@ class TestTapoLibraryWrapper(unittest.TestCase):
 
         async def go():
             device = await connect("192.168.7.41", "a@b.test", "pw")
-            await device.set({"device_on": True, "hue": 10, "saturation": 20})
+            await device.set({"device_on": True, "hue": 10, "saturation": 20, "color_temp": 0})
             return device.state()
 
         state = asyncio.new_event_loop().run_until_complete(go())
         self.assertEqual(state, {"device_on": True, "hue": 5})
         self.assertEqual((Discover.seen["host"], Discover.seen["credentials"]), ("192.168.7.41", ("a@b.test", "pw")))
         self.assertEqual(queries, [{"set_device_info": {"device_on": True, "hue": 10, "saturation": 20, "color_temp": 0}}])
+
+    def test_it_disconnects_the_library_device_and_never_fails_doing_so(self):
+        import asyncio
+
+        class Device:
+            closed = 0
+
+            async def disconnect(self):
+                Device.closed += 1
+
+        class Broken:
+            async def disconnect(self):
+                raise RuntimeError("already closed")
+
+        loop = asyncio.new_event_loop()
+        loop.run_until_complete(gw._KasaDevice(unittest.mock.MagicMock(), Device()).disconnect())
+        loop.run_until_complete(gw._KasaDevice(unittest.mock.MagicMock(), Broken()).disconnect())
+        self.assertEqual(Device.closed, 1)
 
     def test_a_refused_account_is_a_login_error(self):
         import asyncio
