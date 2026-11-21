@@ -689,3 +689,17 @@ dialog.wt-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
   font-size: 0.8125rem; font-weight: 700;
 }
 .world-skin .device-open { min-height: 2.75rem; }
+
+/* The device page: its sections, rows and folded Advanced part. */
+.world-skin .device-page { display: flex; flex-direction: column; gap: var(--s5); }
+.world-skin .device-page .setup-list { margin: 0; }
+.world-skin .device-section { display: flex; flex-direction: column; gap: var(--s3); }
+.world-skin .device-section h4 { margin: 0; font-size: 1.125rem; }
+.world-skin .device-advanced { padding: var(--s4); border: 1px solid var(--rule); border-radius: var(--r); }
+.world-skin .device-advanced > summary { min-height: 2.75rem; display: flex; align-items: center; cursor: pointer; font-weight: 700; }
+.world-skin .device-page button, .world-skin .device-page .button-link, .world-skin .device-page summary { min-height: 2.75rem; }
+.world-skin .use-switch-row { display: inline-flex; align-items: center; gap: var(--s2); }
+.world-skin .device-page .link-button { min-height: 2.75rem; }
+.world-skin .limit-field { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s2); }
+.world-skin .limit-field small { flex-basis: 100%; }
+.world-skin .device-page :is(.device-readings, .device-checks, .device-names, .changed-limits) { margin: 0; padding-left: var(--s5); overflow-wrap: anywhere; }

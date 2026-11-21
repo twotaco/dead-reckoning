@@ -1,6 +1,7 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 
 import { formatWhen } from "./Platform.js";
+import { LimitFields, type LimitView } from "./LimitFields.js";
 import { apiRequest } from "./session.js";
 
 /** What the API shows an owner about one Body's Safe Return Home. The board is the authority; this is what it said. */
@@ -49,11 +50,7 @@ export function clockTime(iso: string): string {
   return new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
-/** "idleTimeout" → "Idle timeout": registry names read as plain words, whatever the device. */
-export function settingLabel(name: string): string {
-  const words = name.replace(/([a-z0-9])([A-Z])/gu, "$1 $2").toLowerCase();
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
+export { settingLabel } from "./LimitFields.js";
 
 const REASONS: Readonly<Record<string, string>> = {
   blocked_return_path: "its way home was blocked",
@@ -105,33 +102,21 @@ export function MissedReturnAlert({ alias, alert }: Readonly<{ alias: string; al
   );
 }
 
-/** The Return safety section: a missed-return alert first, then status, then the owner's bounded settings. */
-export function ReturnSafetyPanel({ alias, view, owner, onSave, saving = false, error, now = new Date() }: Readonly<{
-  alias: string;
-  view: ReturnPolicyView;
-  owner: boolean;
-  onSave?: (values: Readonly<Record<string, number>>) => void;
-  saving?: boolean;
-  error?: string | undefined;
-  now?: Date;
-}>) {
+/** The return limits as the shared form shows them. */
+export function returnLimits(view: ReturnPolicyView): readonly LimitView[] {
+  return view.settings.map((setting) => ({
+    name: setting.name, unit: setting.unit, safeMinimum: setting.safeMinimum, modelDefault: setting.modelDefault,
+    modelCeiling: setting.modelCeiling, inForce: setting.activeValue, yours: setting.pendingValue ?? setting.requestedValue, adjustable: true,
+  }));
+}
+
+/** The status part of Return safety: a missed-return alert first, then the heading and the board's report. */
+export function ReturnStatusBody({ alias, view, now = new Date() }: Readonly<{ alias: string; view: ReturnPolicyView; now?: Date }>) {
   const status = view.status;
   const alert = status?.alert ?? null;
-  const [draft, setDraft] = useState<Record<string, string>>(() => Object.fromEntries(view.settings.map((setting) => [
-    setting.name, String(setting.pendingValue ?? setting.requestedValue ?? setting.activeValue ?? setting.modelDefault),
-  ])));
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    const values: Record<string, number> = {};
-    for (const setting of view.settings) {
-      const value = Number(draft[setting.name]);
-      if (Number.isFinite(value) && value !== setting.modelDefault) values[setting.name] = value;
-    }
-    onSave?.(values);
-  };
   if (!view.supported) return null;
   return (
-    <section className="return-safety" aria-label={`Return safety for ${alias}`}>
+    <>
       {alert !== null && <MissedReturnAlert alias={alias} alert={alert} />}
       <h5>Return safety</h5>
       {status === null ? (
@@ -151,55 +136,55 @@ export function ReturnSafetyPanel({ alias, view, owner, onSave, saving = false, 
           <li className="muted">{`Reported ${formatWhen(status.reportedAt, now)}.`}</li>
         </ul>
       )}
-      <form onSubmit={submit} className="return-settings" aria-label={`Return settings for ${alias}`}>
-        <table>
-          <thead>
-            <tr><th scope="col">Setting</th><th scope="col">Allowed</th><th scope="col">In force</th><th scope="col">{owner ? "Yours" : "Chosen"}</th></tr>
-          </thead>
-          <tbody>
-            {view.settings.map((setting) => {
-              const label = settingLabel(setting.name);
-              return (
-                <tr key={setting.name}>
-                  <th scope="row">{label}</th>
-                  <td>{setting.safeMinimum} to {setting.modelCeiling} {setting.unit} (default {setting.modelDefault})</td>
-                  <td>
-                    {setting.activeValue === null ? "not reported" : `${setting.activeValue} ${setting.unit}`}
-                    {setting.pendingValue !== null && <span className="muted"> · waiting for the board: {setting.pendingValue} {setting.unit}</span>}
-                  </td>
-                  <td>
-                    {owner ? (
-                      <label>
-                        <span className="visually-hidden">{label} in {setting.unit}</span>
-                        <input type="number" min={setting.safeMinimum} max={setting.modelCeiling} step="any" required
-                          value={draft[setting.name] ?? ""} disabled={saving}
-                          onChange={(event) => setDraft({ ...draft, [setting.name]: event.target.value })} />
-                        {" "}{setting.unit}
-                      </label>
-                    ) : (
-                      `${setting.requestedValue ?? setting.modelDefault} ${setting.unit}${setting.requestedValue === null ? " (default)" : ""}`
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        {view.pending && <p className="muted">Your latest choice is waiting for the board to apply it.</p>}
-        {error !== undefined && <p className="form-error" role="alert">{error}</p>}
-        {owner && <button type="submit" className="small-button" disabled={saving}>Save return settings</button>}
-      </form>
+    </>
+  );
+}
+
+/** The limits part of Return safety: one field for each limit. */
+export function ReturnLimits({ alias, view, owner, onSave, saving = false, error, alwaysOpen = false }: Readonly<{
+  alwaysOpen?: boolean;
+  alias: string;
+  view: ReturnPolicyView;
+  owner: boolean;
+  onSave?: (values: Readonly<Record<string, number>>) => void;
+  saving?: boolean;
+  error?: string | undefined;
+}>) {
+  if (!view.supported) return null;
+  return (
+    <LimitFields key={view.requestedAt ?? "none"} alias={alias} heading="Return safety" limits={returnLimits(view)} owner={owner}
+      saving={saving} error={error} saveLabel="Save return settings" alwaysOpen={alwaysOpen}
+      note={view.pending ? "Your latest choice is waiting for the board to apply it." : undefined}
+      {...(onSave ? { onSave } : {})} />
+  );
+}
+
+/** The whole Return safety section: status, then the owner's limits. */
+export function ReturnSafetyPanel({ alias, view, owner, onSave, saving = false, error, now = new Date() }: Readonly<{
+  alias: string;
+  view: ReturnPolicyView;
+  owner: boolean;
+  onSave?: (values: Readonly<Record<string, number>>) => void;
+  saving?: boolean;
+  error?: string | undefined;
+  now?: Date;
+}>) {
+  if (!view.supported) return null;
+  return (
+    <section className="return-safety" aria-label={`Return safety for ${alias}`}>
+      <ReturnStatusBody alias={alias} view={view} now={now} />
+      <ReturnLimits alias={alias} view={view} owner={owner} saving={saving} error={error} {...(onSave ? { onSave } : {})} />
     </section>
   );
 }
 
-/** Loads a Body's return safety and saves the owner's settings; shows nothing for a device without a return policy. */
-export function ReturnSafety({ worldId, deviceId, alias, owner }: Readonly<{
-  worldId: string;
-  deviceId: string;
-  alias: string;
-  owner: boolean;
-}>) {
+/** Loads a Body's return safety and saves the owner's settings; the view is null for a device without a return policy. */
+export function useReturnPolicy(worldId: string, deviceId: string): Readonly<{
+  view: ReturnPolicyView | null;
+  save: (values: Readonly<Record<string, number>>) => void;
+  saving: boolean;
+  error: string | undefined;
+}> {
   const [view, setView] = useState<ReturnPolicyView | null>(null);
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
@@ -212,8 +197,8 @@ export function ReturnSafety({ worldId, deviceId, alias, owner }: Readonly<{
     );
     return () => { active = false; };
   }, [path]);
-  if (view === null) return null;
   const save = async (values: Readonly<Record<string, number>>) => {
+    if (view === null) return;
     setSaving(true);
     setError(undefined);
     try {
@@ -231,8 +216,7 @@ export function ReturnSafety({ worldId, deviceId, alias, owner }: Readonly<{
       setSaving(false);
     }
   };
-  return <ReturnSafetyPanel key={view.requestedAt ?? "none"} alias={alias} view={view} owner={owner}
-    onSave={(values) => { void save(values); }} saving={saving} error={error} />;
+  return { view, save: (values) => { void save(values); }, saving, error };
 }
 
 /** The missed-return alert for the top of a device card. It asks for the same return policy and draws only the alert. */
