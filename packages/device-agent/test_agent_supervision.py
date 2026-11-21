@@ -158,6 +158,32 @@ class AgentSupervisionTest(unittest.TestCase):
         self.assertEqual(runner.results[-1]["outcome"], "inconclusive")
         self.assertEqual(rig.session()["phase"], "alerted")
 
+    def test_a_run_that_never_cleans_says_so_with_the_roombas_error(self):
+        # Seen 2026-11-21: start was accepted, the Roomba stopped at once with error 7 on a
+        # flat battery, and the result still said it cleaned for 46 seconds.
+        rig = self.supervised()
+        watcher = FakeWatcher()
+        runner = Runner({"server": "x", "token": "t"}, watcher, rig.sup)
+        original = runner.run_for
+
+        def failed(seconds, each_second=None):
+            watcher.current = "charge"
+            watcher.snapshot = lambda: {"phase": "charge", "error": 7}
+            return original(seconds, each_second)
+
+        runner.run_for = failed
+        runner.run(claimed(30))
+        summary = runner.results[-1]["summary"]
+        self.assertIn("never reported cleaning", summary)
+        self.assertIn("error 7", summary)
+        self.assertNotIn("cleaned for", summary)
+
+    def test_a_run_reports_the_seconds_it_actually_cleaned(self):
+        rig = self.supervised()
+        runner = Runner({"server": "x", "token": "t"}, FakeWatcher(), rig.sup)
+        runner.run(claimed(30))
+        self.assertRegex(runner.results[-1]["summary"], r"^Started and cleaned for \d+ seconds; ")
+
     def test_refused_admission_sends_nothing(self):
         rig = self.supervised()
         rig.driver.battery = {"available": True, "valid": True, "percent": 5.0}
@@ -249,6 +275,38 @@ class StartSupervisorTest(unittest.TestCase):
         supervisor = self.start()
         with self.assertRaises(return_home.AdmissionRefused):
             supervisor.admit({"actionId": "a"}, "direct_drive", "drive_direct_return")
+
+    def test_the_port_is_found_again_on_every_reconnect(self):
+        # Unplugged and plugged back in, the Roomba came back as ttyACM1 while ttyACM0 was held.
+        opened = []
+        saved = (animates_agent.usb_open_interface_port, animates_agent.roomba_960_driver.SerialTransport)
+        ports = iter(["/dev/ttyACM0", "/dev/ttyACM1"])
+        animates_agent.usb_open_interface_port = lambda: next(ports)
+        animates_agent.roomba_960_driver.SerialTransport = lambda path: opened.append(path) or self.roomba
+        try:
+            self.write_state(self.valid_state())
+            safety = animates_agent.start_safe_return_home({"server": "x", "token": "t"}, port="/dev/ttyACM0",
+                                                           store_path=self.path)
+            safety.driver._open()  # noqa: SLF001
+            safety.driver._open()  # noqa: SLF001
+        finally:
+            animates_agent.usb_open_interface_port, animates_agent.roomba_960_driver.SerialTransport = saved
+        self.assertEqual(opened, ["/dev/ttyACM0", "/dev/ttyACM1"])
+
+    def test_rest_lets_the_roomba_charge_and_survives_a_failure(self):
+        self.write_state(self.valid_state())
+        safety = animates_agent.start_safe_return_home({"server": "x", "token": "t"}, driver=self.driver,
+                                                       store_path=self.path)
+        self.roomba.values[34] = 0x02
+        self.driver.perform_effect({"kind": "stop", "reason": "test"})
+        self.clock.mono += 60
+        safety.rest()
+        self.assertEqual(self.roomba.mode, 1)  # Passive: charging again
+
+        def broken():
+            raise OSError("gone")
+        self.driver.rest_at_home = broken
+        safety.rest()  # logged, not raised
 
     def test_unreadable_state_stops_the_wheels_and_blocks(self):
         with open(self.path, "w", encoding="utf-8") as fh:
