@@ -124,6 +124,12 @@ class DeviceDriver(object):
 
     play_local_alert(pattern, outputs):
         {"played": bool, ...}
+
+    rest_at_home():
+        {"rested": bool, ...}. Called often while the agent runs. When the
+        Body is at home and nothing is moving, the Driver puts the device back
+        in the state in which it charges. It never starts a connection or
+        moves anything. Drivers whose devices need nothing keep the default.
     """
 
     def manifest(self) -> Dict[str, Any]:
@@ -166,3 +172,6 @@ class DeviceDriver(object):
 
     def play_local_alert(self, pattern: Dict[str, Any], outputs: List[str]) -> Dict[str, Any]:
         raise NotImplementedError
+
+    def rest_at_home(self) -> Dict[str, Any]:
+        return {"rested": False}

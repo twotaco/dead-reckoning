@@ -14,7 +14,7 @@ const world = {
   platform: { name: "Animates", tagline: "" },
   worlds: [
     { id: "dead-reckoning", name: "Dead Reckoning", status: "live", featured: true, route: "/world", summary: "A Halloween mystery." },
-    { id: "cottage-guardian", name: "Cottage Guardian", status: "planned", featured: false, route: null, summary: "Looks after a house." },
+    { id: "home_guardian", name: "Home Guardian", status: "planned", featured: false, route: null, summary: "Looks after a house." },
   ],
   smallWorld: { name: "Dead Reckoning", description: "", mates: [], devices: [], channel: [], timeline: [], episodes: [] },
   registry: [],
@@ -49,8 +49,8 @@ describe("the Animates homepage", () => {
   it("shows a card per World, Live now or Coming next, and only a World with a route is a link", () => {
     const out = render(world);
     expect(out).toMatch(/<a class="home-world" href="\/world">[\s\S]*?Live now[\s\S]*?Dead Reckoning/u);
-    expect(out).toMatch(/<article class="home-world">[\s\S]*?Coming next[\s\S]*?Cottage Guardian/u);
-    expect(out).not.toMatch(/<a class="home-world" href="[^"]*">[\s\S]{0,400}Cottage Guardian/u);
+    expect(out).toMatch(/<article class="home-world">[\s\S]*?Coming next[\s\S]*?Home Guardian/u);
+    expect(out).not.toMatch(/<a class="home-world" href="[^"]*">[\s\S]{0,400}Home Guardian/u);
   });
 
   it("shows the featured World's own painted picture when its skin has one, and homepage art otherwise", () => {

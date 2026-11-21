@@ -3,6 +3,8 @@ import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import type { EpisodeRecord } from "@dead-reckoning/postgres";
 
+import type { PostView } from "./social-posts.js";
+
 /** What the browser sees of an episode. Storage keys never leave the server. */
 export type EpisodeView = Readonly<{
   id: string;
@@ -16,6 +18,8 @@ export type EpisodeView = Readonly<{
   statusReason: string | null;
   hasVideo: boolean;
   updatedAt: string;
+  /** The posts made for this episode, for members only; absent when there are none, and never in the public view. */
+  posts?: readonly PostView[];
 }>;
 
 export function projectEpisode(record: EpisodeRecord): EpisodeView {
@@ -55,6 +59,11 @@ export class S3EpisodeMedia implements EpisodeMedia {
       Key: videoKey,
       ...(download ? { ResponseContentDisposition: "attachment; filename=\"episode.mp4\"" } : {}),
     }), { expiresIn: VIDEO_LINK_SECONDS });
+  }
+
+  /** A link that stays valid for `seconds`, for a Platform to fetch the video. Signed just before it is handed over, never stored. */
+  async signedLink(videoKey: string, seconds: number): Promise<string> {
+    return getSignedUrl(this.s3, new GetObjectCommand({ Bucket: this.bucket, Key: videoKey }), { expiresIn: seconds });
   }
 }
 

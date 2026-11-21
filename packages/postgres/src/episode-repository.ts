@@ -50,7 +50,15 @@ export type FinishedEpisode = Readonly<{
   plan: unknown;
   videoKey: string;
   seconds: number;
+  /** The same as the `drafts` argument; given here, a caller's existing three-argument call keeps its shape. */
+  drafts?: PostDrafts;
 }>;
+
+/** One Platform's draft of a post, as the episode task drafts it: caption, hashtags and format. */
+export type PostDraft = Readonly<{ caption: string; hashtags: readonly string[]; format: string }>;
+
+/** One draft for each Platform, keyed by the Platform's name. A World with no account on a Platform gets no post for it. */
+export type PostDrafts = Readonly<Record<string, PostDraft>>;
 
 export class EpisodeConflictError extends Error {
   constructor(message: string) {
@@ -63,7 +71,8 @@ export interface EpisodeRepository {
   loadDay(environmentId: string, localDate: string): Promise<DayRecords | null>;
   /** Claims the date for a new render; refuses if that day's episode is already approved. */
   beginEpisode(environmentId: string, localDate: string): Promise<string>;
-  finishEpisode(environmentId: string, episodeId: string, episode: FinishedEpisode): Promise<EpisodeRecord>;
+  /** `drafts` makes one post for each connected account, in the same transaction. None by default. */
+  finishEpisode(environmentId: string, episodeId: string, episode: FinishedEpisode, drafts?: PostDrafts): Promise<EpisodeRecord>;
   endEpisode(environmentId: string, episodeId: string, status: "failed" | "skipped", reason: string): Promise<void>;
   list(environmentId: string, options?: Readonly<{ approvedOnly?: boolean }>): Promise<readonly EpisodeRecord[]>;
   find(environmentId: string, episodeId: string): Promise<EpisodeRecord | null>;
@@ -102,7 +111,8 @@ export class PgEpisodeRepository implements EpisodeRepository {
       WHERE o.organization_id = $1 AND o.environment_id = $2
         AND o.received_at ${rangeSql.replace("{col}", "o.received_at")}
         AND NOT EXISTS (SELECT 1 FROM app.provider_capability AS h
-          WHERE h.provider_id = o.provider_id AND h.name = o.observation_type AND h.hidden_by_owner AND h.removed_at IS NULL)
+          WHERE h.provider_id = o.provider_id AND h.name = o.observation_type
+            AND (h.hidden_by_owner OR (NOT h.owner_enabled AND h.kind IN ('read', 'query'))) AND h.removed_at IS NULL)
       ORDER BY o.received_at, o.id
     `, range);
     const mediaIds = observations.rows.flatMap((row) => (Array.isArray(row.media_ids) ? row.media_ids.map(String) : []));
@@ -176,10 +186,13 @@ export class PgEpisodeRepository implements EpisodeRepository {
     `, [this.context.organizationId, environmentId, localDate]);
     const id = result.rows[0]?.id;
     if (id === undefined) throw new EpisodeConflictError("That day's episode is already approved.");
+    // The same episode goes back to rendering, so posts drafted for the old video are cancelled, failed ones too.
+    await this.client.query("SELECT app.cancel_episode_posts($1, $2, true)", [environmentId, id]);
     return String(id);
   }
 
-  async finishEpisode(environmentId: string, episodeId: string, episode: FinishedEpisode): Promise<EpisodeRecord> {
+  async finishEpisode(environmentId: string, episodeId: string, episode: FinishedEpisode, draftsArgument?: PostDrafts): Promise<EpisodeRecord> {
+    const drafts = draftsArgument ?? episode.drafts ?? {};
     this.#assertScope(environmentId);
     // Day numbers count only days that produced an episode.
     const result = await this.client.query<Row>(`
@@ -197,6 +210,9 @@ export class PgEpisodeRepository implements EpisodeRepository {
       JSON.stringify(episode.plan), episode.videoKey, episode.seconds]);
     const row = result.rows[0];
     if (row === undefined) throw new EpisodeConflictError("The episode is no longer rendering.");
+    if (Object.keys(drafts).length > 0) {
+      await this.client.query("SELECT app.create_episode_posts($1, $2, $3::jsonb)", [environmentId, episodeId, JSON.stringify(drafts)]);
+    }
     return toEpisode(row);
   }
 
@@ -238,6 +254,9 @@ export class PgEpisodeRepository implements EpisodeRepository {
     `, [this.context.organizationId, environmentId, episodeId, status]);
     const row = result.rows[0];
     if (row === undefined) throw new EpisodeConflictError("Only a rendered episode can be approved or discarded.");
+    if (status === "discarded") {
+      await this.client.query("SELECT app.cancel_episode_posts($1, $2, false)", [environmentId, episodeId]);
+    }
     return toEpisode(row);
   }
 
