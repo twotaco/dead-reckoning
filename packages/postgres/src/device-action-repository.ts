@@ -411,7 +411,15 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
     // The outcome is the classifier's for what is known now: how far the command got and the device's own
     // before-and-after. The board's word is never the outcome; the Observations come later, in the action_outcome job.
     const known = await this.client.query<Row>(`
-      SELECT a.claimed_at, now() AS received_at, found.definition
+      SELECT a.claimed_at, now() AS received_at, a.command, found.definition,
+        -- Every capability the device's registry entry (its model and its parts' models) names.
+        ARRAY(SELECT item->>'name'
+              FROM app.installed_device AS d
+              JOIN catalog.device_model AS m
+                ON m.id = d.device_model_id
+                OR m.id IN (SELECT part.device_model_id FROM app.installed_device_part AS part WHERE part.provider_id = d.provider_id)
+              CROSS JOIN LATERAL jsonb_array_elements(m.capability_definitions) AS item
+              WHERE d.provider_id = a.provider_id) AS known_capabilities
       FROM app.action_record AS a
       JOIN app.provider_capability AS c ON c.id = a.capability_id
       ${DEFINITION_JOIN}
@@ -420,7 +428,12 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
     const row = known.rows[0];
     const receivedAt = new Date(row === undefined ? Date.now() : row.received_at as string).toISOString();
     const entry = row === undefined ? undefined : actionEntryOf(row.definition);
-    const report = deviceReportOf(result.response, receivedAt);
+    // The device's own evidence counts only for a capability its registry entry names; any other is dropped, here and
+    // from the Device_Answer that is stored.
+    const knownCapabilities = Array.isArray(row?.known_capabilities) ? row.known_capabilities as string[] : [];
+    const given = deviceReportOf(result.response, receivedAt);
+    const report = given !== null && knownCapabilities.includes(given.capability) ? given : null;
+    const answer = given !== null && report === null ? withoutEvidence(result.response) : result.response;
     const classification = classifyOutcome({
       commandStatus: result.sent,
       claimedAt: row?.claimed_at === null || row?.claimed_at === undefined ? null : new Date(row.claimed_at as string).toISOString(),
@@ -428,11 +441,13 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
       within: entry?.within ?? 0,
       returns: entry?.returns ?? "nothing",
       expect: expectationOf(entry?.expect),
+      answeredBy: typeof entry?.answeredBy === "string" ? entry.answeredBy : undefined,
+      settings: isRecord(row?.command) ? row.command : {},
       evidence: report === null ? [] : [report],
       deviceSaid: result.outcome ?? null,
     });
     // The board's own word is kept in the Device_Answer, where it is a record of what the device said (Requirement 5.2).
-    const response = result.outcome === undefined || "outcome" in result.response ? result.response : { ...result.response, outcome: result.outcome };
+    const response = result.outcome === undefined || "outcome" in answer ? answer : { ...answer, outcome: result.outcome };
     await this.#call("SELECT app.finish_device_action($1, $2, $3, $4, $5)",
       [actionId, claimId, result.sent, JSON.stringify(response), classification.outcome]);
     // One job reports how it went, in the same transaction; the World is the one this board or Gateway is scoped to.
@@ -448,15 +463,11 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
   }
 
   async settleOutcome(actionId: string, classification: Classification): Promise<boolean> {
-    try {
-      await this.client.query("SELECT app.settle_action_outcome($1, $2, $3, $4::uuid[])",
-        [actionId, classification.outcome, classification.reason, citedObservationIds(classification)]);
-      return true;
-    } catch (error) {
-      // Already settled: the first settlement stays, and that is not a failure.
-      if ((error as { code?: string }).code === "55000") return false;
-      return refused(error);
-    }
+    // False when it was already settled: the first settlement stays, and that is not a failure. The function returns
+    // it rather than raising, so the transaction stays usable for what the caller does next.
+    const result = await this.#call<{ settled: boolean }>("SELECT app.settle_action_outcome($1, $2, $3, $4::uuid[]) AS settled",
+      [actionId, classification.outcome, classification.reason, citedObservationIds(classification)]);
+    return result.rows[0]?.settled === true;
   }
 
   async outcomeOf(environmentId: string, actionId: string): Promise<ActionOutcomeInput | null> {
@@ -515,6 +526,11 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
       throw new DeviceActionError("not_allowed", "That world is outside this request's scope.");
     }
   }
+}
+
+/** A Device_Answer without its `evidence`. */
+function withoutEvidence(response: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
+  return Object.fromEntries(Object.entries(response).filter(([key]) => key !== "evidence"));
 }
 
 /** A database refusal as a DeviceActionError with the database's own reason; anything else is thrown as it is. */

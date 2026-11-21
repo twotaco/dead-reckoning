@@ -1531,8 +1531,8 @@ class TestTuyaActions(TuyaCase):
         self.cloud.status["muffling"] = False
         result = self.driver(ALARM).run_action({"action": "tuya-command", "code": "muffling", "value": True})
         evidence = result["response"]["evidence"]
-        self.assertEqual({k: evidence[k] for k in ("capability", "before", "value")},
-                         {"capability": "tuya.action.alarm-mute", "before": False, "value": True})
+        self.assertEqual({k: evidence[k] for k in ("capability", "before", "value", "wanted")},
+                         {"capability": "tuya.action.alarm-mute", "before": False, "value": True, "wanted": True})
         self.assertRegex(evidence["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         # The program's own word is still sent, unchanged, for older servers.
         self.assertEqual(result["outcome"], "successful")
@@ -1552,6 +1552,8 @@ class TestTuyaActions(TuyaCase):
         self.cloud.apply_commands = False
         result = self.driver(ALARM).run_action({"action": "tuya-command", "code": "muffling", "value": True})
         self.assertEqual((result["response"]["evidence"]["before"], result["response"]["evidence"]["value"]), (False, False))
+        # It still says what was asked for, so the server can see the reading did not reach it.
+        self.assertIs(result["response"]["evidence"]["wanted"], True)
 
     def test_no_evidence_when_the_reading_before_the_command_failed(self):
         self.cloud.status["muffling"] = False
@@ -1572,8 +1574,8 @@ class TestTuyaActions(TuyaCase):
         self.cloud.lock_awake = True
         result = self.driver(LOCK).run_action({"action": "tuya-operation", "operation": "door-lock-remote-unlock"})
         evidence = result["response"]["evidence"]
-        self.assertEqual({k: evidence[k] for k in ("capability", "before", "value")},
-                         {"capability": "tuya.action.remote-unlock", "before": False, "value": True})
+        self.assertEqual({k: evidence[k] for k in ("capability", "before", "value", "wanted")},
+                         {"capability": "tuya.action.remote-unlock", "before": False, "value": True, "wanted": True})
 
     def test_a_sleeping_lock_reports_its_log_showed_no_unlock(self):
         result = self.driver(LOCK).run_action({"action": "tuya-operation", "operation": "door-lock-remote-unlock"})

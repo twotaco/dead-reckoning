@@ -26,8 +26,8 @@ function reading(id: string, capability: string, value: unknown, seconds: number
   return { id, capability, value, at: at(seconds), source: "observation", ...extra };
 }
 
-function report(capability: string, before: unknown, value: unknown, seconds: number): EvidenceItem {
-  return { id: null, capability, value, before, at: at(seconds), source: "device_report" };
+function report(capability: string, before: unknown, value: unknown, seconds: number, wanted?: unknown): EvidenceItem {
+  return { id: null, capability, value, before, at: at(seconds), source: "device_report", ...(wanted === undefined ? {} : { wanted }) };
 }
 
 function input(overrides: Partial<ClassifyInput>): ClassifyInput {
@@ -115,28 +115,102 @@ describe("classifyOutcome, rule by rule", () => {
     expect(result.outcome).toBe("inconclusive");
   });
 
-  it("without an Expectation, the device's own before-and-after counts only when it shows a change (5.6)", () => {
-    const changed = report("alarm.reading.muted", false, true, 3);
+  it("without an Expectation, the device's own before-and-after counts only when it changed to the value asked for (5.6)", () => {
+    const changed = report("alarm.reading.muted", false, true, 3, true);
     expect(classifyOutcome(input({ evidence: [changed] }))).toMatchObject({ outcome: "successful", cited: [changed] });
-    expect(classifyOutcome(input({ evidence: [report("alarm.reading.muted", true, true, 3)] })).outcome).toBe("inconclusive");
+    expect(classifyOutcome(input({ evidence: [report("alarm.reading.muted", true, true, 3, true)] })).outcome).toBe("inconclusive");
+    // A change to something other than what was asked for, or with nothing asked for, shows nothing (review finding 3).
+    expect(classifyOutcome(input({ evidence: [report("alarm.reading.muted", true, false, 3, true)] })).outcome).toBe("inconclusive");
+    expect(classifyOutcome(input({ evidence: [report("alarm.reading.muted", false, true, 3)] })).outcome).toBe("inconclusive");
     expect(classifyOutcome(input({ evidence: [{ id: null, capability: "alarm.reading.muted", value: true, at: at(3), source: "device_report" }] })).outcome)
       .toBe("inconclusive");
   });
 
   it("returns a picture and the linked picture arrives: successful, citing it (2.3)", () => {
-    const picture = reading("o1", "pi.camera.frame-observation", null, 8, { answersAction: true, hasPicture: true });
+    const picture = reading("o1", "pi.camera.frame-observation", null, 8, { answersAction: true });
     const result = classifyOutcome(input({ returns: "picture", within: 30, evidence: [reading("o0", "pi.sound.level", 3, 2), picture] }));
     expect(result).toEqual({ outcome: "successful", reason: "Its picture came back after the command.", cited: [picture], missing: null });
   });
 
-  it("returns a picture and only a reading arrives: inconclusive, naming the picture", () => {
-    const result = classifyOutcome(input({ returns: "picture", within: 30, evidence: [reading("o0", "pi.sound.level", 3, 2)] }));
+  it("returns a picture and only a reading, or another picture, arrives: inconclusive, naming the picture", () => {
+    const routine = reading("o2", "pi.camera.frame-observation", null, 5);
+    const result = classifyOutcome(input({ returns: "picture", within: 30, evidence: [reading("o0", "pi.sound.level", 3, 2), routine] }));
     expect(result).toEqual({ outcome: "inconclusive", reason: "Nothing came back from the device after the command. Missing: the device's own picture after the command.", cited: [], missing: "the device's own picture after the command" });
   });
 
-  it("returns a reading or a path and the device's own report arrives: successful (2.3)", () => {
-    expect(classifyOutcome(input({ returns: "reading", evidence: [reading("o1", "tapo.reading.power", true, 2)] })).outcome).toBe("successful");
-    expect(classifyOutcome(input({ returns: "path", evidence: [reading("o1", "robot.path", [], 200)] })).outcome).toBe("successful");
+  it("returns a reading or a path: only its linked answer, or a reading of the capability that answers it, counts (2.3)", () => {
+    expect(classifyOutcome(input({ returns: "reading", evidence: [reading("o1", "tapo.reading.power", true, 2, { answersAction: true })] })).outcome).toBe("successful");
+    expect(classifyOutcome(input({ returns: "path", answeredBy: "robot.path", evidence: [reading("o1", "robot.path", [], 200)] })).outcome).toBe("successful");
+    // Any other reading of the device, such as a status heartbeat, shows nothing about this action (review finding 1).
+    expect(classifyOutcome(input({ returns: "reading", evidence: [reading("o1", "tapo.reading.power", true, 2)] })).outcome).toBe("inconclusive");
+    expect(classifyOutcome(input({ returns: "path", answeredBy: "robot.path", evidence: [reading("o1", "robot.state", "run", 20)] })).outcome).toBe("inconclusive");
+  });
+
+  describe("an expected value taken from the command's own settings", () => {
+    const POWER = { reading: "plug.reading.power", becomes: "{power}" } as const;
+
+    it("is met by a reading of the value the command asked for: a switch's on and off match true and false", () => {
+      const on = reading("o1", "plug.reading.power", true, 3, { answersAction: true });
+      expect(classifyOutcome(input({ expect: POWER, within: 10, settings: { action: "switch", power: "on" }, evidence: [on] })))
+        .toMatchObject({ outcome: "successful", cited: [on], reason: "A reading after the command showed plug.reading.power as on." });
+    });
+
+    it("is never met by the other value: inconclusive before the device's time, failed after it (the stuck relay)", () => {
+      const stuck = (seconds: number) => reading("o1", "plug.reading.power", true, seconds, { answersAction: true });
+      const off = { action: "switch", power: "off" };
+      expect(classifyOutcome(input({ expect: POWER, within: 10, settings: off, evidence: [stuck(3)] })).outcome).toBe("inconclusive");
+      expect(classifyOutcome(input({ expect: POWER, within: 10, settings: off, evidence: [stuck(12)] })))
+        .toMatchObject({ outcome: "failed", reason: "A reading after the command showed plug.reading.power as true, not off." });
+    });
+
+    it("lets a matching reading win over one that does not match", () => {
+      const result = classifyOutcome(input({ expect: POWER, within: 10, settings: { power: "on" },
+        evidence: [reading("o1", "plug.reading.power", false, 12), reading("o2", "plug.reading.power", true, 14)] }));
+      expect(result).toMatchObject({ outcome: "successful", cited: [expect.objectContaining({ id: "o2" })] });
+    });
+
+    it("compares a number within its tolerance", () => {
+      const level = { reading: "light.reading.brightness", becomes: "{brightness}", tolerance: 1 } as const;
+      const at50 = { brightness: 50 };
+      expect(classifyOutcome(input({ expect: level, within: 10, settings: at50, evidence: [reading("o1", level.reading, 51, 3)] })).outcome).toBe("successful");
+      expect(classifyOutcome(input({ expect: level, within: 10, settings: at50, evidence: [reading("o1", level.reading, 53, 12)] })).outcome).toBe("failed");
+      expect(classifyOutcome(input({ expect: { ...level, tolerance: 0 }, within: 10, settings: at50, evidence: [reading("o1", level.reading, 51, 12)] })).outcome).toBe("failed");
+    });
+
+    it("compares an object reading field by field with matches", () => {
+      const aim = { reading: "cam.reading.position", matches: { pan: "{pan}", tilt: "{tilt}" }, tolerance: 2 } as const;
+      const asked = { pan: 30, tilt: -10 };
+      const close = reading("o1", aim.reading, { pan: 31, tilt: -9, zoom: 1 }, 4);
+      expect(classifyOutcome(input({ expect: aim, within: 10, settings: asked, evidence: [close] })))
+        .toMatchObject({ outcome: "successful", reason: "A reading after the command showed cam.reading.position as pan 30, tilt -10." });
+      const off = reading("o2", aim.reading, { pan: 30, tilt: 5 }, 12);
+      expect(classifyOutcome(input({ expect: aim, within: 10, settings: asked, evidence: [off] })).outcome).toBe("failed");
+      expect(classifyOutcome(input({ expect: aim, within: 10, settings: asked, evidence: [reading("o3", aim.reading, 30, 12)] })).outcome).toBe("failed");
+    });
+
+    it("is inconclusive when the command did not carry the setting it names", () => {
+      expect(classifyOutcome(input({ expect: POWER, within: 10, settings: {}, evidence: [reading("o1", "plug.reading.power", true, 3)] })))
+        .toMatchObject({ outcome: "inconclusive", missing: "the value the command asked for" });
+    });
+
+    it("drops a device report that already showed the asked-for value before the command (2.5)", () => {
+      expect(classifyOutcome(input({ expect: POWER, within: 10, settings: { power: "on" },
+        evidence: [report("plug.reading.power", true, true, 3)] })).outcome).toBe("inconclusive");
+    });
+  });
+
+  it("counts a reading the device dated a few seconds before the claim when it arrived after it (a slow clock)", () => {
+    const slow = reading("o1", DOOR.reading, "open", -3, { receivedAt: at(2) });
+    expect(classifyOutcome(input({ expect: DOOR, evidence: [slow] })).outcome).toBe("successful");
+    expect(classifyOutcome(input({ expect: DOOR, evidence: [reading("o1", DOOR.reading, "open", -30, { receivedAt: at(2) })] })).outcome).toBe("inconclusive");
+    expect(classifyOutcome(input({ expect: DOOR, evidence: [reading("o1", DOOR.reading, "open", -3, { receivedAt: at(-1) })] })).outcome).toBe("inconclusive");
+  });
+
+  it("keeps every reason within 500 characters, however long the reading", () => {
+    const long = "x".repeat(2_000);
+    const result = classifyOutcome(input({ expect: { reading: "a.reading.b", becomes: long }, within: 0, evidence: [reading("o1", "a.reading.b", `${long}y`, 3)] }));
+    expect(result.outcome).toBe("failed");
+    expect(result.reason.length).toBeLessThanOrEqual(500);
   });
 
   it("returns nothing and has no Expectation: inconclusive, never successful (4.3)", () => {
@@ -180,13 +254,19 @@ describe("expectationOf", () => {
     expect(expectationOf({ reading: "a.b", changes: false })).toBeUndefined();
     expect(expectationOf({ reading: "a.b", becomes: { x: 1 } })).toBeUndefined();
     expect(expectationOf({ reading: "", becomes: 1 })).toBeUndefined();
+    expect(expectationOf({ reading: "a.b", becomes: "{x}", tolerance: 1 })).toEqual({ reading: "a.b", becomes: "{x}", tolerance: 1 });
+    expect(expectationOf({ reading: "a.b", matches: { pan: "{pan}", tilt: 0 } })).toEqual({ reading: "a.b", matches: { pan: "{pan}", tilt: 0 } });
+    expect(expectationOf({ reading: "a.b", matches: {} })).toBeUndefined();
+    expect(expectationOf({ reading: "a.b", matches: { pan: [1] } })).toBeUndefined();
+    expect(expectationOf({ reading: "a.b", becomes: 1, tolerance: -1 })).toBeUndefined();
+    expect(expectationOf({ reading: "a.b", changes: true, tolerance: 1 })).toBeUndefined();
   });
 });
 
 describe("the device's own evidence", () => {
   it("is read from the Device_Answer at the server's time", () => {
-    const response = { summary: "ok", evidence: { capability: "tuya.reading.alarm-state", value: true, before: false, at: "2026-11-21T09:00:00Z" } };
-    expect(deviceReportOf(response, NOW)).toEqual({ id: null, capability: "tuya.reading.alarm-state", value: true, before: false, at: NOW, source: "device_report" });
+    const response = { summary: "ok", evidence: { capability: "tuya.reading.alarm-state", value: true, before: false, wanted: true, at: "2026-11-21T09:00:00Z" } };
+    expect(deviceReportOf(response, NOW)).toEqual({ id: null, capability: "tuya.reading.alarm-state", value: true, before: false, wanted: true, at: NOW, source: "device_report" });
   });
 
   it("is dropped when malformed", () => {
@@ -207,5 +287,7 @@ describe("splitReason", () => {
     const result = classifyOutcome(input({ expect: DOOR }));
     expect(splitReason(result.reason)).toEqual({ reason: "Nothing showed whether it happened.", missing: result.missing });
     expect(splitReason("Its picture came back after the command.")).toEqual({ reason: "Its picture came back after the command.", missing: null });
+    // Only an inconclusive reason has a missing part, whatever words a reading put in another one.
+    expect(splitReason("A reading showed x as a Missing: b.", "successful")).toEqual({ reason: "A reading showed x as a Missing: b.", missing: null });
   });
 });

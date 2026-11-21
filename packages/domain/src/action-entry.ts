@@ -24,6 +24,11 @@ export type ActionEntry = Readonly<{
    * `becomes` a value, or `changes`. Without one, the outcome rests on what the action returns arriving.
    */
   expect?: Expectation;
+  /**
+   * The read capability of the same model whose fresh Observation is what the action returns, such as a robot's path
+   * reading for a run. Without one, only the device's own linked answer to the action counts as what it returned.
+   */
+  answeredBy?: string;
 }>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {

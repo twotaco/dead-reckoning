@@ -17,15 +17,16 @@ function item(after: boolean) {
     offset,
     source: fc.constantFrom("observation" as const, "device_report" as const),
     before: fc.option(VALUE, { nil: undefined }),
+    wanted: fc.option(VALUE, { nil: undefined }),
     answersAction: fc.boolean(),
-    hasPicture: fc.boolean(),
-  }).map(({ offset: seconds, source, before, id, answersAction, hasPicture, ...rest }): EvidenceItem => ({
+  }).map(({ offset: seconds, source, before, wanted, id, answersAction, ...rest }): EvidenceItem => ({
     ...rest,
     at: iso(CLAIMED_MS + seconds * 1_000),
     source,
     id: source === "observation" ? id ?? "00000000-0000-4000-8000-000000000000" : null,
     ...(source === "device_report" && before !== undefined ? { before } : {}),
-    ...(source === "observation" ? { answersAction, hasPicture } : {}),
+    ...(source === "device_report" && wanted !== undefined ? { wanted } : {}),
+    ...(source === "observation" ? { answersAction } : {}),
   }));
 }
 
@@ -33,6 +34,8 @@ const EXPECTATION: fc.Arbitrary<Expectation | undefined> = fc.oneof(
   fc.constant(undefined),
   fc.record({ reading: fc.constantFrom(...CAPABILITIES), becomes: fc.oneof(fc.constantFrom("open", "on"), fc.integer({ min: 0, max: 3 }), fc.boolean()) }),
   fc.record({ reading: fc.constantFrom(...CAPABILITIES), changes: fc.constant(true as const) }),
+  fc.record({ reading: fc.constantFrom(...CAPABILITIES), becomes: fc.constantFrom("{level}", "{power}"), tolerance: fc.constantFrom(0, 1) }),
+  fc.record({ reading: fc.constantFrom(...CAPABILITIES), matches: fc.constant({ level: "{level}" }) }),
 );
 
 const INPUT: fc.Arbitrary<ClassifyInput> = fc.record({
@@ -42,6 +45,8 @@ const INPUT: fc.Arbitrary<ClassifyInput> = fc.record({
   within: fc.integer({ min: 0, max: 300 }),
   returns: fc.constantFrom("picture" as const, "reading" as const, "path" as const, "nothing" as const),
   expect: EXPECTATION,
+  answeredBy: fc.option(fc.constantFrom(...CAPABILITIES), { nil: undefined }),
+  settings: fc.record({ level: fc.integer({ min: 0, max: 3 }), power: fc.constantFrom("on", "off") }),
   evidence: fc.array(item(true), { maxLength: 6 }),
   deviceSaid: fc.constantFrom("successful", "failed", "inconclusive", null),
 });

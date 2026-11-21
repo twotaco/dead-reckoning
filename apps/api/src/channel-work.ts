@@ -519,6 +519,8 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           within: entry?.within ?? 0,
           returns,
           expect: expectation,
+          answeredBy: typeof entry?.answeredBy === "string" ? entry.answeredBy : undefined,
+          settings: action.command ?? {},
           evidence: [...observed.map((reading) => evidenceOf(reading, out.resultObservationId)), ...(report === null ? [] : [report])],
           deviceSaid: typeof action.response?.outcome === "string" ? action.response.outcome : null,
         });
@@ -923,8 +925,8 @@ function evidenceOf(reading: ChannelObservation, resultObservationId: string | n
   const fact = typeof reading.fact === "object" && reading.fact !== null ? reading.fact as Record<string, unknown> : {};
   return {
     id: reading.id, capability: reading.observationType, value: "value" in fact ? fact.value : null,
-    at: reading.sourceTime ?? reading.at, source: "observation",
-    answersAction: reading.id === resultObservationId, hasPicture: reading.mediaIds.length > 0,
+    at: reading.sourceTime ?? reading.at, receivedAt: reading.at, source: "observation",
+    answersAction: reading.id === resultObservationId,
   };
 }
 

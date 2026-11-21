@@ -1805,7 +1805,8 @@ describe("how an action went", () => {
   });
 
   describe("a run that returns its path", () => {
-    const RUN = { label: "a 45-second run, then back to the dock", does: "Runs.", do: "bounded-run", settings: {}, returns: "path" as const, within: 240 };
+    const RUN = { label: "a 45-second run, then back to the dock", does: "Runs.", do: "bounded-run", settings: {}, returns: "path" as const, within: 240,
+      answeredBy: "local.telemetry.robot-path" };
     const run45 = () => outcome({ entry: RUN }, { capability: "local.action.bounded-start-stop", label: "a 45-second run, then back to the dock",
       command: { action: "bounded-run", seconds: 45 }, response: { summary: "Ran 45 s, back on the dock." } });
     const reading = { id: "obs-state", providerId: "p-roomba", providerAlias: "Moulder's chassis", observationType: "local.telemetry.robot-state",
@@ -1825,10 +1826,15 @@ describe("how an action went", () => {
       expect(delivered(queued)).toEqual([["moulder"]]);
     });
 
-    it("cites the device's own reading for a run that returns its path", async () => {
-      const { run, posted } = world(run45(), { readings: [reading] });
+    it("cites the path reading that answers a run, and no other reading of the robot", async () => {
+      const path = { ...reading, id: "obs-path", observationType: "local.telemetry.robot-path", fact: { summary: "The path of the run." } };
+      const { run, posted } = world(run45(), { readings: [reading, path] });
       await run("action_outcome", job);
-      expect(posted[0]).toMatchObject({ body: "A 45-second run, then back to the dock: Its path came back after the command.", observationIds: ["obs-state"] });
+      expect(posted[0]).toMatchObject({ body: "A 45-second run, then back to the dock: Its path came back after the command.", observationIds: ["obs-path"] });
+      // A status reading alone is not the run's path (review finding 1).
+      const status = world(run45(), { readings: [reading] });
+      await status.run("action_outcome", job);
+      expect(status.posted[0]).toMatchObject({ body: expect.stringContaining("not sure it happened"), observationIds: [] });
     });
 
     it("wakes the Mate by the line when the run did not go ahead", async () => {
@@ -1839,21 +1845,36 @@ describe("how an action went", () => {
   });
 
   describe("classify, settle, then say it (Classify outcomes from post-action evidence)", () => {
-    const SWITCH = { label: "turning the plug on", do: "switch", settings: {}, returns: "nothing" as const, within: 20,
-      expect: { reading: "plug.reading.power", becomes: true } };
+    const SWITCH = { label: "turning the plug {power}", do: "switch", settings: {}, returns: "reading" as const, within: 20,
+      expect: { reading: "plug.reading.power", becomes: "{power}" } };
     const plug = (over: Record<string, unknown> = {}, action: Record<string, unknown> = {}) =>
-      outcome({ entry: SWITCH, ...over }, { capability: "plug.action.switch", label: "turning the plug on", response: { summary: "Sent.", outcome: "successful" }, ...action });
+      outcome({ entry: SWITCH, ...over }, { capability: "plug.action.switch", label: "turning the plug on", command: { action: "switch", power: "on" },
+        response: { summary: "Sent.", outcome: "successful" }, ...action });
     const power = (id: string, value: unknown, at: string) => ({ id, providerId: "p-roomba", providerAlias: "Moulder's chassis",
       observationType: "plug.reading.power", fact: { summary: `Power ${String(value)}.`, value }, at, mediaIds: [] });
 
     it("says successful, citing the fresh reading that meets the expect, and settles it once", async () => {
       const { run, posted, settled, queued } = world(plug(), { readings: [power("obs-on", true, "2026-11-07T03:10:05.000Z")] });
       await run("action_outcome", job);
-      expect(settled).toEqual([expect.objectContaining({ outcome: "successful", reason: "A reading after the command showed plug.reading.power as true." })]);
+      expect(settled).toEqual([expect.objectContaining({ outcome: "successful", reason: "A reading after the command showed plug.reading.power as on." })]);
       expect(posted).toEqual([expect.objectContaining({
-        body: "Turning the plug on: A reading after the command showed plug.reading.power as true.", observationIds: ["obs-on"] })]);
+        body: "Turning the plug on: A reading after the command showed plug.reading.power as on.", observationIds: ["obs-on"] })]);
       // Its reading did not wake the Mate (no trigger), so the line does, once.
       expect(delivered(queued)).toEqual([["moulder"]]);
+    });
+
+    it("says failed, never successful, when the plug was asked to turn off and its answer still reads on (a stuck relay)", async () => {
+      const stuck = { ...power("obs-stuck", true, "2026-11-07T03:10:25.000Z"), fact: { summary: "Power on.", value: true, answersAction: "a1" } };
+      const off = () => plug({ resultObservationId: "obs-stuck" }, { label: "turning the plug off", command: { action: "switch", power: "off" } });
+      const { run, posted, settled } = world(off(), { readings: [stuck] });
+      await run("action_outcome", job);
+      expect(settled).toEqual([expect.objectContaining({ outcome: "failed" })]);
+      expect(posted[0]).toMatchObject({ body: "Turning the plug off failed. A reading after the command showed plug.reading.power as true, not off.", observationIds: ["obs-stuck"] });
+      // Read before the device's time was up, it is not yet a miss: the job waits.
+      const early = world(off(), { readings: [{ ...stuck, at: "2026-11-07T03:05:10.000Z" }], now: () => Date.parse(FINISHED) + 10_000 });
+      await early.run("action_outcome", job);
+      expect(early.posted).toEqual([]);
+      expect(early.queued).toEqual([expect.objectContaining({ dedupeKey: "outcome:a1:wait" })]);
     });
 
     it("waits for the reading, then says inconclusive and what was missing; the board's successful is not passed on", async () => {
@@ -1905,7 +1926,7 @@ describe("how an action went", () => {
     it("judges the device's own before-and-after in its answer, without an expect", async () => {
       const MUTE = { label: "muting the alarm", do: "mute", settings: {}, returns: "nothing" as const };
       const { run, posted } = world(outcome({ entry: MUTE }, { label: "muting the alarm", response: {
-        summary: "Muted.", evidence: { capability: "alarm.reading.muted", before: false, value: true, at: FINISHED } } }));
+        summary: "Muted.", evidence: { capability: "alarm.reading.muted", before: false, value: true, wanted: true, at: FINISHED } } }));
       await run("action_outcome", job);
       expect(posted[0]).toMatchObject({ body: "Muting the alarm: The device read alarm.reading.muted as false before the command and true after it.", observationIds: [] });
     });

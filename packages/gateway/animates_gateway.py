@@ -43,7 +43,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.3.3"
+VERSION = "0.3.4"
 DEVICE_LOOP_SECONDS = 300
 # How often the gateway looks for a changed login between passes, so rerunning
 # `login` (say, after a camera moves to a new address) reconnects it in seconds.
@@ -1336,7 +1336,7 @@ class TuyaCloudDriver:
             status = {}
         # The device's own before-and-after, for the server's classifier; none when either reading is missing.
         evidence = _evidence(self._evidence_name(code, code), before.get(code) if before is not None else None,
-                             status.get(code)) if before is not None and code in before and code in status else None
+                             status.get(code), value) if before is not None and code in before and code in status else None
         if code in status and same_value(status[code], value):
             if before is None:
                 return _result("sent", "inconclusive", "Tuya accepted the command, but there is no proof the device acted: "
@@ -1378,7 +1378,7 @@ class TuyaCloudDriver:
             self._sleep(UNLOCK_POLL_SECONDS)
         # The lock's own log, before and after the command reached it: no unlock before, and whether one followed.
         # None when the log could never be read.
-        evidence = _evidence(self._evidence_name("unlock_app", "door-lock-remote-unlock"), False, unlocked) if read else None
+        evidence = _evidence(self._evidence_name("unlock_app", "door-lock-remote-unlock"), False, unlocked, True) if read else None
         if unlocked:
             return _result("sent", "successful", "The lock logged the command, then the unlock.", evidence)
         if reached:
@@ -1418,15 +1418,16 @@ def _result(sent: str, outcome: str, summary: str, evidence: dict | None = None)
     return {"sent": sent, "outcome": outcome, "response": response}
 
 
-def _evidence(capability: str, before: object, value: object) -> dict | None:
-    """A before-and-after reading the server can read ({capability, value, before, at}), or None when a value is not a
-    plain one (text, a number, true or false, or nothing) or the capability has no name."""
+def _evidence(capability: str, before: object, value: object, wanted: object) -> dict | None:
+    """A before-and-after reading the server can read ({capability, value, before, wanted, at}): the reading before the
+    command, after it, and the value the command asked for. None when a value is not a plain one (text, a number,
+    true or false, or nothing) or the capability has no name."""
     plain = (str, int, float, bool, type(None))
-    if not capability or not isinstance(before, plain) or not isinstance(value, plain):
+    if not capability or not all(isinstance(item, plain) for item in (before, value, wanted)):
         return None
-    if isinstance(before, str) and len(before) > 200 or isinstance(value, str) and len(value) > 200:
+    if any(isinstance(item, str) and len(item) > 200 for item in (before, value, wanted)):
         return None
-    return {"capability": capability, "value": value, "before": before, "at": iso_now()}
+    return {"capability": capability, "value": value, "before": before, "wanted": wanted, "at": iso_now()}
 
 
 # ------------------------------------------------------- tapo-local driver ---

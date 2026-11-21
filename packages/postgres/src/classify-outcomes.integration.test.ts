@@ -138,12 +138,19 @@ describeDatabase("PostgreSQL: classify outcomes from post-action evidence (the d
       try {
         await client.query("BEGIN");
         for (const expectation of [undefined, { reading: "test.reading.state", becomes: "open" }, { reading: "test.reading.state", becomes: 3 },
-          { reading: "test.reading.state", becomes: true }, { reading: "test.reading.state", changes: true }]) {
+          { reading: "test.reading.state", becomes: true }, { reading: "test.reading.state", changes: true },
+          { reading: "test.reading.state", becomes: "{power}" }, { reading: "test.reading.state", becomes: "{power}", tolerance: 1 },
+          { reading: "test.reading.state", matches: { pan: "{power}", tilt: 0 }, tolerance: 0.5 }]) {
           await client.query("SAVEPOINT attempt");
           await client.query("UPDATE catalog.device_model SET capability_definitions = $1::jsonb WHERE slug = 'smart-light-switch'",
             [definitions(expectation)]);
           await client.query("ROLLBACK TO SAVEPOINT attempt");
         }
+        // An entry may name the reading that answers it.
+        await client.query("SAVEPOINT attempt");
+        await client.query("UPDATE catalog.device_model SET capability_definitions = $1::jsonb WHERE slug = 'smart-light-switch'",
+          [definitions(undefined, { answeredBy: "test.reading.state" })]);
+        await client.query("ROLLBACK TO SAVEPOINT attempt");
         await client.query("ROLLBACK");
       } finally {
         client.release();
@@ -152,6 +159,17 @@ describeDatabase("PostgreSQL: classify outcomes from post-action evidence (the d
 
     it("refuses each malformed expect with its own sentence", async () => {
       const client = await pool.connect();
+      const attemptEntry = async (entry: Record<string, unknown>) => {
+        await client.query("SAVEPOINT attempt");
+        try {
+          await client.query("UPDATE catalog.device_model SET capability_definitions = $1::jsonb WHERE slug = 'smart-light-switch'", [definitions(undefined, entry)]);
+          return null;
+        } catch (error) {
+          return error as { code: string; message: string };
+        } finally {
+          await client.query("ROLLBACK TO SAVEPOINT attempt");
+        }
+      };
       const attempt = async (expectation: unknown) => {
         await client.query("SAVEPOINT attempt");
         try {
@@ -169,19 +187,32 @@ describeDatabase("PostgreSQL: classify outcomes from post-action evidence (the d
           ["not an object", "open", /expects must be an object/],
           ["a list", [], /expects must be an object/],
           ["an unknown key", { reading: "test.reading.state", becomes: 1, within: 3 }, /may only name a reading/],
+          ["a setting it does not have", { reading: "test.reading.state", becomes: "{speed}" }, /uses \{speed\}, which is not one of its settings/],
+          ["a half placeholder", { reading: "test.reading.state", becomes: "{power" }, /which is not one of its settings/],
+          ["a tolerance below zero", { reading: "test.reading.state", becomes: 1, tolerance: -1 }, /tolerance .* at least zero/],
+          ["a tolerance beside changes", { reading: "test.reading.state", changes: true, tolerance: 1 }, /tolerance .* beside becomes or matches/],
+          ["no fields to match", { reading: "test.reading.state", matches: {} }, /1 to 10 fields/],
+          ["a field that is a list", { reading: "test.reading.state", matches: { pan: [1] } }, /text, a number, true or false, or a \{setting\}/],
           ["no reading", { becomes: 1 }, /must name a reading of the same model/],
           ["a reading of another model", { reading: "tapo.reading.power", becomes: true }, /must name a reading of the same model/],
           ["an action, not a reading", { reading: "test.action.door", becomes: true }, /must name a reading of the same model/],
-          ["neither", { reading: "test.reading.state" }, /either what the reading becomes or that it changes/],
-          ["both", { reading: "test.reading.state", becomes: 1, changes: true }, /either what the reading becomes or that it changes/],
+          ["neither", { reading: "test.reading.state" }, /exactly one of what the reading becomes, what it matches, or that it changes/],
+          ["both", { reading: "test.reading.state", becomes: 1, changes: true }, /exactly one of what the reading becomes, what it matches, or that it changes/],
           ["changes false", { reading: "test.reading.state", changes: false }, /changes: true/],
-          ["becomes an object", { reading: "test.reading.state", becomes: { a: 1 } }, /text, a number, or true or false/],
-          ["becomes null", { reading: "test.reading.state", becomes: null }, /text, a number, or true or false/],
+          ["becomes an object", { reading: "test.reading.state", becomes: { a: 1 } }, /text, a number, true or false, or a \{setting\}/],
+          ["becomes null", { reading: "test.reading.state", becomes: null }, /text, a number, true or false, or a \{setting\}/],
         ];
         for (const [what, expectation, sentence] of bad) {
           const error = await attempt(expectation);
           expect(error, what).toMatchObject({ code: "23514", message: expect.stringMatching(sentence) });
         }
+        // An entry with an expect needs its time, even when it returns nothing (review finding 5).
+        expect(await attempt({ reading: "test.reading.state", becomes: 1, noWithin: true })).toMatchObject({ code: "23514" });
+        expect(await attemptEntry({ returns: "nothing", within: undefined, expect: { reading: "test.reading.state", becomes: 1 } }))
+          .toMatchObject({ code: "23514", message: expect.stringMatching(/needs the time it takes/) });
+        // What answers an entry must be a reading of the same model.
+        expect(await attemptEntry({ answeredBy: "tapo.reading.power" }))
+          .toMatchObject({ code: "23514", message: expect.stringMatching(/what answers .* must be a reading of the same model/) });
         await client.query("ROLLBACK");
       } finally {
         client.release();
@@ -221,9 +252,33 @@ describeDatabase("PostgreSQL: classify outcomes from post-action evidence (the d
       await clearJobs();
       await clearActions();
       const actionId = await finished(ids.robot, FIND, { sent: "sent", outcome: "inconclusive", response: {
-        summary: "Played its sound.", evidence: { capability: "local.telemetry.robot-state", before: "idle", value: "playing", at: new Date().toISOString() },
+        summary: "Played its sound.", evidence: { capability: "local.telemetry.robot-state", before: "idle", value: "playing", wanted: "playing", at: new Date().toISOString() },
       } });
       expect((await row(actionId)).outcome).toBe("successful");
+    });
+
+    it("drops the device's own evidence for a capability its registry entry does not name (review finding 6)", async () => {
+      await clearJobs();
+      await clearActions();
+      const actionId = await finished(ids.robot, FIND, { sent: "sent", response: {
+        summary: "Played its sound.", evidence: { capability: "tapo.reading.power", before: false, value: true, wanted: true, at: new Date().toISOString() },
+      } });
+      const stored = await row(actionId);
+      expect(stored.outcome).toBe("inconclusive");
+      expect(stored.device_response).toEqual({ summary: "Played its sound." });
+    });
+
+    it("gives each Tapo control an expect from its own setting, and the Roomba's run the reading that answers it", async () => {
+      const rows = await pool.query(`
+        SELECT d->>'name' AS name, d->'action'->'expect' AS expect, d->'action'->>'answeredBy' AS answered_by
+        FROM catalog.device_model AS m CROSS JOIN LATERAL jsonb_array_elements(m.capability_definitions) AS d
+        WHERE m.slug IN ('tapo-p105', 'irobot-roomba-960') AND d ? 'action' ORDER BY 1`);
+      expect(rows.rows).toEqual([
+        { name: "local.action.bounded-start-stop", expect: null, answered_by: "local.telemetry.robot-path" },
+        { name: "local.action.dock", expect: null, answered_by: null },
+        { name: "local.action.find", expect: null, answered_by: null },
+        { name: "tapo.action.switch", expect: { reading: "tapo.reading.power", becomes: "{power}" }, answered_by: null },
+      ]);
     });
 
     it("finishes as the same classifier would decide with what is known at finish", async () => {
@@ -244,8 +299,14 @@ describeDatabase("PostgreSQL: classify outcomes from post-action evidence (the d
       const picture = await addObservation(ids.camera, `classify-outcomes-${actionId}`);
       expect(await settle(actionId, settled("successful", "Its picture came back after the command.", [picture]))).toBe(true);
       expect(await row(actionId)).toMatchObject({ outcome: "successful", outcome_reason: "Its picture came back after the command.", post_observation_ids: [picture] });
-      // A second settlement, even a different one, changes nothing.
+      // A second settlement, even a different one, changes nothing, and leaves the transaction usable (review finding 2).
       expect(await settle(actionId, settled("failed", "Something else."))).toBe(false);
+      const sameTransaction = await runner.run(asAgent, async (repositories) => {
+        const again = await repositories.deviceActions.settleOutcome(actionId, settled("failed", "Something else."));
+        const read = await repositories.deviceActions.outcomeOf(seed.environment, actionId);
+        return { again, outcome: read?.action.outcome };
+      });
+      expect(sameTransaction).toEqual({ again: false, outcome: "successful" });
       expect(await row(actionId)).toMatchObject({ outcome: "successful", outcome_reason: "Its picture came back after the command.", post_observation_ids: [picture] });
       // The owner's summary shows the reason and what it cites.
       const [latest] = (await runner.run(asOwner("tenant_read"), (repositories) => repositories.deviceActions.latest(seed.environment)))
@@ -306,11 +367,17 @@ describeDatabase("PostgreSQL: classify outcomes from post-action evidence (the d
   });
 });
 
-function definitions(expectation: unknown): string {
+function definitions(expectation: unknown, entry: Record<string, unknown> = {}): string {
+  const noWithin = typeof expectation === "object" && expectation !== null && "noWithin" in expectation;
+  const expected = noWithin
+    ? Object.fromEntries(Object.entries(expectation as Record<string, unknown>).filter(([key]) => key !== "noWithin"))
+    : expectation;
   return JSON.stringify([
     { name: "test.reading.state", kind: "read", summary: "A test reading." },
     { name: "test.action.door", kind: "physical_action", summary: "A test action.",
-      action: { label: "x", do: "open-door", settings: {}, returns: "nothing", ...(expectation === undefined ? {} : { expect: expectation }) } },
+      action: { label: "x", do: "open-door", settings: { power: { type: "choice", choices: ["on", "off"], default: "on" } },
+                returns: "reading", ...(noWithin ? {} : { within: 10 }),
+                ...(expected === undefined ? {} : { expect: expected }), ...entry } },
   ]);
 }
 

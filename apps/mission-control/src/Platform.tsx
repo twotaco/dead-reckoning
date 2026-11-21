@@ -526,8 +526,8 @@ export function OutcomeEvidence({ evidence }: Readonly<{ evidence: OutcomeEviden
       {evidence.missing === null ? null : <p className="muted">What would settle it: {evidence.missing}.</p>}
       {evidence.cited.length === 0 ? null : (
         <ul className="outcome-cited">
-          {evidence.cited.map((cited) => (
-            <li key={`${cited.reading}-${cited.at}`} className="muted">
+          {evidence.cited.map((cited, index) => (
+            <li key={`${index}-${cited.reading}-${cited.at}`} className="muted">
               Shown by <code>{cited.reading}</code>, {formatWhen(cited.at)}{cited.summary === null ? "" : `: ${cited.summary}`}
             </li>
           ))}

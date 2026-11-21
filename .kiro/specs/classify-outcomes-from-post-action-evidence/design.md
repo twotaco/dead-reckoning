@@ -103,6 +103,20 @@ The classifier never returns `failed` for missing evidence (3.4), and never `suc
 - **The board's word is stored in the Device_Answer as `outcome`** when the response does not already carry one, and the result route no longer requires it.
 - **A bounded movement sequence is not settled by the job**: it reports through its Look_Again, as before, so its outcome is the one classified at finish.
 
+### Changed at review (PR #135)
+
+An independent review found the first build too generous in places. What changed:
+
+- **Rule 5 counts only the action's own answer.** For `returns` of `reading` or `path` (and `picture`), only the linked result (`answersAction`) or a fresh Observation of the read capability the entry names in its new `answeredBy` counts. Before, any fresh Observation of the device counted, so a robot's status heartbeat was "its path came back", and a stuck plug's linked reading of the wrong value was a success. The Roomba's run now names `local.telemetry.robot-path`.
+- **Expectations take their value from the command.** `becomes` and the new `matches` accept `"{setting}"`, filled from the stored command, with an optional numeric `tolerance`; `matches` compares an object reading field by field (for a pan and a tilt). The words on and off match a reading of true and false. The Tapo controls now carry such an `expect` (switch: `tapo.reading.power` becomes `{power}`; brightness, white temperature and colour: their reading becomes the setting, tolerance 1, colour judged by its hue). A reading that does not match is inconclusive before claim + `within` and failed after; it is never successful, and a matching reading wins. A command missing the named setting is inconclusive.
+- **The device's own before-and-after carries `wanted`**, the value the command asked for. Without an `expect`, a report counts only when it changed to `wanted`. The Gateway sends it (VERSION 0.3.4).
+- **A device report for a capability the device's registry entry does not name is dropped** at finish, from the classification and from the stored Device_Answer (in the repository, which has the registry; the controller only checks the shape).
+- **`app.settle_action_outcome` returns false when already settled** instead of raising, so the caller's transaction stays usable.
+- **A reading the device dated up to 5 seconds before the claim counts when it arrived after it** (`CLOCK_GRACE_SECONDS`), for a board whose clock runs slow.
+- **An entry with an `expect` needs its `within`**, and a reason never exceeds 500 characters (values in it are cut to 60).
+- **`splitReason` splits only an inconclusive reason.**
+- The registry check refuses each malformed form, an unknown `{setting}`, a negative tolerance, a tolerance beside `changes`, a `matches` of no fields, and an `answeredBy` that is not a reading of the same model.
+
 The device's own word: the Gateway's Tuya driver already reads the device before and after. It now puts that in `response.evidence` as `{ capability, value, before, at }`. The server turns it into an Evidence_Item of source `device_report`. Boards that send no `evidence` are judged on Observations alone, so the Roomba's "dock" is `inconclusive` until the Roomba's own state reading arrives and an `expect` says what it must show. That is the honest result today (see decision 2).
 
 ## The registry's `expect`
@@ -133,7 +147,7 @@ Read on the merged main of 2026-11-21 (migrations up to `1762100000070`). Tapo a
 | tuya-door-lock | `tuya.action.remote-unlock` | no entry | - | the Gateway's unlock log, `tuya.event.unlock-app` (rule 5a below) | none: no entry |
 | raspberry-pi-zero-w, smart-light-switch, tplink-tapo-c520ws | `pi.usb.serial-relay`, `local.action.bounded-on-then-off`, `onvif.ptz-control` | no entry | - | none | none: no entry |
 
-So the migration adds no `expect` to any entry. The check, the type and the classifier are in place for the stories that add one with the capability they need.
+So the first build added no `expect` to any entry. After review, the Tapo controls get one whose value comes from their own setting, and the Roomba's run names its path reading in `answeredBy` (see "Changed at review").
 
 ## Where it runs
 

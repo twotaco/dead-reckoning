@@ -95,6 +95,15 @@ Rules that hold for every group:
   - [ ] 7.4 Record what the owner saw. Decide whether a late reading should be able to upgrade an inconclusive outcome (design decision 3).
   - _Requirements: 1 to 7_
 
+## Review fixes (PR #135)
+
+- [x] R1 Rule 5 counts only the linked result or the entry's `answeredBy` reading; expectations take `"{setting}"`, `tolerance` and `matches`; the Tapo controls and the Roomba's run get them in 1762100000071.
+- [x] R2 `app.settle_action_outcome` returns false when already settled, tested with a query after it in the same transaction.
+- [x] R3 The device's before-and-after carries `wanted`; without an `expect` it counts only when it changed to it.
+- [x] R4 A reading dated up to 5 seconds before the claim counts when it arrived after it.
+- [x] R5 An `expect` needs `within`; reasons stay within 500 characters.
+- [x] R6 A device report for a capability the device's registry entry does not name is dropped at finish.
+
 ## Notes
 
 - Tasks marked with `*` are optional property tests. They are included in this plan.

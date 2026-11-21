@@ -184,7 +184,7 @@ export type OutcomeEvidenceView = Readonly<{
 export function outcomeEvidenceView(action: DeviceActionSummary): OutcomeEvidenceView | null {
   if (action.reason === null) return null;
   return {
-    ...splitReason(action.reason),
+    ...splitReason(action.reason, action.outcome),
     cited: action.cited.map((cited) => ({ reading: cited.capability, at: cited.at, summary: cited.summary })),
   };
 }
