@@ -275,11 +275,13 @@ BEGIN
                           AND other.value->>'name' = entry->>'answeredBy' AND other.value->>'kind' = 'read')) THEN
       RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'what answers ' || who || ' must be a reading of the same model';
     END IF;
+    IF entry ? 'answeredBy' AND entry->>'returns' = 'nothing' THEN
+      RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = who || ' returns nothing, so no reading answers it';
+    END IF;
   END LOOP;
   RETURN NEW;
 END;
 $$;
-
 
 -- ── A view setting is named, and stored as given ───────────────────────────
 -- A copy of 1762100000060's app.action_command, with the `view` branch.
@@ -1171,8 +1173,10 @@ BEGIN
                           AND other.value->>'name' = entry->>'answeredBy' AND other.value->>'kind' = 'read')) THEN
       RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'what answers ' || who || ' must be a reading of the same model';
     END IF;
+    IF entry ? 'answeredBy' AND entry->>'returns' = 'nothing' THEN
+      RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = who || ' returns nothing, so no reading answers it';
+    END IF;
   END LOOP;
   RETURN NEW;
 END;
 $$;
-

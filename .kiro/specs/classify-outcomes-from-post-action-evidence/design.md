@@ -117,6 +117,15 @@ An independent review found the first build too generous in places. What changed
 - **`splitReason` splits only an inconclusive reason.**
 - The registry check refuses each malformed form, an unknown `{setting}`, a negative tolerance, a tolerance beside `changes`, a `matches` of no fields, and an `answeredBy` that is not a reading of the same model.
 
+### Changed at the verification pass
+
+- **A miss is decided at judging time.** Once `now` is past claim + `within`, the latest fresh reading of the expected capability in the window that does not match is a miss, citing it. Before, a miss needed the reading itself taken after claim + `within`, so a stuck relay, whose only reading is the Gateway's answer about 2 seconds after the command, stayed inconclusive.
+- **Evidence has a window.** It ends at the result time (`finishedAt`, a new input; the time of judging at finish) plus `within`; without a result time, at claim + `within`. The job reads readings only up to that end. An Observation that names another action as the one it answers (`answersOtherAction`) is never evidence. So a retry that works, or a person switching the plug by hand later, cannot settle an earlier action.
+- **The clock grace applies only to the action's own linked answer** (Requirement 2.4). Every other reading uses the claim as a strict cutoff.
+- **A device report's `wanted` is checked against the stored command**: it must equal one of the command's values, or the command must carry no value but its operation and `wanted` be true (an unlock).
+- **`answeredBy` is refused on an entry that returns nothing.**
+- **Not done, and why:** the review asked to drop an Observation that already showed the wanted value before the claim, "if consistent". It is not: deciding it needs readings from before the claim to change the result, which Requirement 2.4 and Property 3 forbid. The device report case (2.5) is decided by the report's own `before`, which is part of the report. A Tapo switch commanded to the state it was already in is therefore judged successful from its answer; the owner may want 2.5 widened, which would change Property 3.
+
 The device's own word: the Gateway's Tuya driver already reads the device before and after. It now puts that in `response.evidence` as `{ capability, value, before, at }`. The server turns it into an Evidence_Item of source `device_report`. Boards that send no `evidence` are judged on Observations alone, so the Roomba's "dock" is `inconclusive` until the Roomba's own state reading arrives and an `expect` says what it must show. That is the honest result today (see decision 2).
 
 ## The registry's `expect`

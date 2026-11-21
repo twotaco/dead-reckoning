@@ -213,6 +213,9 @@ describeDatabase("PostgreSQL: classify outcomes from post-action evidence (the d
         // What answers an entry must be a reading of the same model.
         expect(await attemptEntry({ answeredBy: "tapo.reading.power" }))
           .toMatchObject({ code: "23514", message: expect.stringMatching(/what answers .* must be a reading of the same model/) });
+        // Nor may an action that returns nothing name one (review finding E).
+        expect(await attemptEntry({ returns: "nothing", within: undefined, answeredBy: "test.reading.state" }))
+          .toMatchObject({ code: "23514", message: expect.stringMatching(/returns nothing, so no reading answers it/) });
         await client.query("ROLLBACK");
       } finally {
         client.release();
@@ -252,7 +255,7 @@ describeDatabase("PostgreSQL: classify outcomes from post-action evidence (the d
       await clearJobs();
       await clearActions();
       const actionId = await finished(ids.robot, FIND, { sent: "sent", outcome: "inconclusive", response: {
-        summary: "Played its sound.", evidence: { capability: "local.telemetry.robot-state", before: "idle", value: "playing", wanted: "playing", at: new Date().toISOString() },
+        summary: "Played its sound.", evidence: { capability: "local.telemetry.robot-state", before: false, value: true, wanted: true, at: new Date().toISOString() },
       } });
       expect((await row(actionId)).outcome).toBe("successful");
     });

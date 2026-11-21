@@ -480,6 +480,7 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
     const classification = classifyOutcome({
       commandStatus: result.sent,
       claimedAt: row?.claimed_at === null || row?.claimed_at === undefined ? null : new Date(row.claimed_at as string).toISOString(),
+      finishedAt: receivedAt,
       now: receivedAt,
       within: entry?.within ?? 0,
       returns: entry?.returns ?? "nothing",
