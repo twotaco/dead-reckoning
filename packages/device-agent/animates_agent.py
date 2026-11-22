@@ -813,12 +813,13 @@ def find_audio(rules: list) -> list:
     """The board's sound card, when a registry rule names it (A board's voice and sense of motion)."""
     if voice_and_motion is None:
         return []
-    listen = False
+    listen, speak, mode = False, False, "button"
     if VOICE is not None:
         if VOICE.settings is None:
             VOICE.read_settings()
-        listen = VOICE.listen_enabled()
-    return voice_and_motion.find_audio(rules, part, VOICE_CONFIG, listen_allowed=listen, running=VOICE)
+        listen, speak, mode = VOICE.listen_enabled(), VOICE.speak_allowed(), VOICE.listening_mode()
+    return voice_and_motion.find_audio(rules, part, VOICE_CONFIG, listen_allowed=listen, running=VOICE,
+                                       speak_allowed=speak, mode=mode)
 
 
 def inventory(rules: list, facing: str | None = None) -> dict:
@@ -1208,6 +1209,9 @@ class ActionRunner:
             claimed = self.claim()
             if claimed:
                 self.run(claimed)
+            # A line is handed to the speaker at once, so whatever waits behind it is claimed now, not five seconds later.
+            if claimed and (claimed.get("command") or {}).get("action") == "speak":
+                continue
             time.sleep(ACTION_POLL_SECONDS)
 
     def claim(self) -> dict | None:
@@ -1334,11 +1338,13 @@ class ActionRunner:
             if time.time() >= check_at:
                 check_at = time.time() + ACTION_POLL_SECONDS
                 claimed = self.claim()
+                # A Mate's line plays while the run goes on, and whatever waits behind it is claimed at once.
+                while claimed and (claimed.get("command") or {}).get("action") == "speak":
+                    self.speak(claimed)
+                    claimed = self.claim()
                 if claimed and (claimed.get("command") or {}).get("action") == "dock":
                     return claimed
-                if claimed and (claimed.get("command") or {}).get("action") == "speak":
-                    self.speak(claimed)  # a Mate's line plays while the run goes on
-                elif claimed:
+                if claimed:
                     self.finish(claimed, "not_sent", "failed", "It was busy with another action.", keep_ledger=True)
             if each_second is not None:
                 each_second()

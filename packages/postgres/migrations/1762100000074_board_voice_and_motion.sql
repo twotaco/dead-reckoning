@@ -679,7 +679,9 @@ REVOKE ALL ON FUNCTION app.set_voice_settings(uuid, uuid, jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.set_voice_settings(uuid, uuid, jsonb) TO dead_reckoning_runtime;
 
 -- What the board's agent reads for its own device: the speak and listen switches, whether the speaker works, the
--- listening mode and Keep_Audio. A switch is on only while the owner has it In use and the device is not paused.
+-- listening mode and Keep_Audio, whether it is quiet hours now in the World's time zone, and whether the device is a
+-- Mate's Body (what is heard is only for its own Mate). A switch is on only while the owner has it In use and the
+-- device is not paused.
 CREATE FUNCTION app.board_voice_settings()
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -693,6 +695,10 @@ DECLARE
   placed app.installed_device%ROWTYPE;
   speak app.provider_capability;
   heard app.provider_capability;
+  zone text;
+  local_now time;
+  quiet_from time;
+  quiet_to time;
 BEGIN
   IF device_id IS NULL THEN
     RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'only a device''s board reads its voice settings';
@@ -704,6 +710,10 @@ BEGIN
   END IF;
   speak := app.voice_capability(device_id, 'speak');
   heard := app.voice_capability(device_id, 'heard');
+  SELECT e.time_zone INTO zone FROM app.environment AS e WHERE e.organization_id = device.organization_id AND e.id = device.environment_id;
+  local_now := (now() AT TIME ZONE coalesce(zone, 'UTC'))::time;
+  quiet_from := (placed.voice_settings->>'quietFrom')::time;
+  quiet_to := (placed.voice_settings->>'quietTo')::time;
   RETURN jsonb_build_object(
     'speak', jsonb_build_object(
       'present', speak.id IS NOT NULL,
@@ -715,7 +725,11 @@ BEGIN
     'listening', coalesce(placed.voice_settings->>'listening', 'button'),
     'keepAudio', coalesce((placed.voice_settings->'keepAudio')::boolean, false),
     'quietFrom', placed.voice_settings->'quietFrom',
-    'quietTo', placed.voice_settings->'quietTo');
+    'quietTo', placed.voice_settings->'quietTo',
+    'quietNow', coalesce(CASE WHEN quiet_from = quiet_to THEN false
+                              WHEN quiet_from < quiet_to THEN local_now >= quiet_from AND local_now < quiet_to
+                              ELSE local_now >= quiet_from OR local_now < quiet_to END, false),
+    'embodied', EXISTS (SELECT 1 FROM app.embodiment AS e WHERE e.provider_id = device_id));
 END;
 $$;
 
@@ -771,6 +785,11 @@ BEGIN
   IF audio_id IS NULL OR audio_bytes IS NULL OR audio_bytes NOT BETWEEN 2 AND 16000000 THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'a spoken line needs its audio';
   END IF;
+  -- A line is said aloud once: a retried job never queues it again (the index below holds this under concurrency too).
+  IF line_id IS NULL OR EXISTS (SELECT 1 FROM app.action_record AS a
+                                WHERE a.provider_id = body.id AND a.command->>'action' = 'speak' AND a.parameters->>'line' = line_id::text) THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'that line is already queued to be said aloud';
+  END IF;
   INSERT INTO app.action_record (organization_id, environment_id, provider_id, capability_id, mate_id, requested_by,
                                  purpose, parameters, stopping_condition, intended_result,
                                  approval_status, approval, command, expires_at)
@@ -784,6 +803,9 @@ BEGIN
   RETURN queued;
 END;
 $$;
+
+CREATE UNIQUE INDEX action_record_one_speech_per_line_idx ON app.action_record ((parameters->>'line'))
+  WHERE command->>'action' = 'speak';
 
 REVOKE ALL ON FUNCTION app.queue_speech(uuid, uuid, uuid, integer, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.queue_speech(uuid, uuid, uuid, integer, uuid) TO dead_reckoning_runtime;
@@ -802,6 +824,8 @@ AS $$
     AND a.command->>'action' = 'speak' AND a.command->>'audio' ~ '^[0-9a-f-]{36}$'
     AND a.command_status = 'claimed' AND a.finished_at IS NULL
     AND a.claimed_at > now() - interval '10 minutes'
+    -- Never later than its line's ten minutes, however late a board took it (Requirement 2.7).
+    AND a.created_at > now() - interval '10 minutes'
 $$;
 
 REVOKE ALL ON FUNCTION app.claimed_speech(uuid) FROM PUBLIC;
@@ -950,9 +974,13 @@ BEGIN
   END IF;
   -- A board's voice and sense of motion: an action whose entry says it is not for a Mate is never a Mate's proposal.
   IF bounded->>'action' = 'speak' OR EXISTS (
-       SELECT 1 FROM catalog.device_model AS model
+       SELECT 1 FROM app.installed_device AS placed
+       JOIN catalog.device_model AS model
+         ON model.id = placed.device_model_id
+         OR model.id IN (SELECT part.device_model_id FROM app.installed_device_part AS part WHERE part.provider_id = placed.provider_id)
        CROSS JOIN LATERAL jsonb_array_elements(model.capability_definitions) AS definition(value)
-       WHERE definition.value->>'name' = capability_name AND definition.value->'action'->'mate' = 'false'::jsonb) THEN
+       WHERE placed.provider_id = body.id
+         AND definition.value->>'name' = capability_name AND definition.value->'action'->'mate' = 'false'::jsonb) THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'that action is not one a Mate asks for';
   END IF;
   IF NOT capability.owner_enabled THEN
@@ -1131,6 +1159,7 @@ DROP INDEX app.action_record_one_open_per_device_idx;
 CREATE UNIQUE INDEX action_record_one_open_per_device_idx ON app.action_record (provider_id)
   WHERE finished_at IS NULL AND approval_status IN ('pending', 'approved') AND coalesce(command->>'action', '') <> 'dock';
 
+DROP INDEX app.action_record_one_speech_per_line_idx;
 DROP FUNCTION app.claimed_speech(uuid);
 DROP FUNCTION app.queue_speech(uuid, uuid, uuid, integer, uuid);
 DROP FUNCTION app.board_voice_settings();

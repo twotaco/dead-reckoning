@@ -8,6 +8,7 @@ import io
 import math
 import struct
 import subprocess
+import time
 import unittest
 from unittest import mock
 
@@ -145,7 +146,7 @@ class FindAudioTest(unittest.TestCase):
     def test_finds_the_card_a_rule_names_in_an_aplay_listing(self):
         cards = vm.parse_cards(APLAY_LISTING)
         self.assertEqual([card["id"] for card in cards], ["vc4hdmi", "seeed2micvoicec"])
-        found = vm.find_audio(RULES, animates_agent.part, cards=cards, checks=lambda matched, listen, running=None: [])
+        found = vm.find_audio(RULES, animates_agent.part, cards=cards, checks=lambda matched, listen, **_kwargs: [])
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0]["model"], "respeaker-2mics-hat-v2")
         self.assertEqual(found[0]["via"], "audio")
@@ -179,7 +180,7 @@ class ChecksTest(unittest.TestCase):
     def test_each_part_has_its_own_check_and_says_what_was_done_not_what_was_heard_or_seen(self):
         run = mock.Mock(return_value=subprocess.CompletedProcess([], 0, stdout=pcm(1)))
         checks = vm.audio_checks(self.matched(), True, popen=Popen(Process(0)), run=run, button_opener=lambda wiring: (Button([False]), None),
-                                 lights_factory=Lights)
+                                 lights_factory=Lights, mode="always")
         by_name = {item["capability"]: item for item in checks}
         self.assertEqual(set(by_name), {vm.SPEAK, vm.LIGHTS, vm.HEARD, vm.BUTTON})
         self.assertTrue(all(item["ok"] for item in checks))
@@ -197,9 +198,41 @@ class ChecksTest(unittest.TestCase):
     def test_a_failing_player_short_audio_lights_or_button_fail_their_own_check_only(self):
         run = mock.Mock(return_value=subprocess.CompletedProcess([], 0, stdout=pcm(0.5)))
         checks = vm.audio_checks(self.matched(), True, popen=Popen(Process(1, error=b"no such device")), run=run,
-                                 button_opener=lambda wiring: (None, "ioctl: busy"), lights_factory=lambda *a: Lights(fail=True))
+                                 button_opener=lambda wiring: (None, "ioctl: busy"), lights_factory=lambda *a: Lights(fail=True), mode="always")
         self.assertEqual({item["capability"]: item["ok"] for item in checks},
                          {vm.SPEAK: False, vm.LIGHTS: False, vm.HEARD: False, vm.BUTTON: False})
+
+    def test_listening_by_button_the_check_never_opens_the_microphones(self):
+        commands = []
+
+        def run(command, **_kwargs):
+            commands.append(command)
+            return subprocess.CompletedProcess(command, 0, stdout=APLAY_LISTING.replace("PLAYBACK", "CAPTURE"))
+        checks = vm.audio_checks(self.matched(), True, popen=Popen(Process(0)), run=run, button_opener=lambda wiring: (Button([]), None),
+                                 lights_factory=Lights, mode="button")
+        self.assertEqual(commands, [["arecord", "-l"]])
+        heard = next(item for item in checks if item["capability"] == vm.HEARD)
+        self.assertTrue(heard["ok"])
+        self.assertIn("only while the button is held", heard["result"])
+
+    def test_listening_all_the_time_the_check_records_with_the_listening_colour_on(self):
+        lights = Lights()
+        running = mock.Mock(recorder=None, button=None, lights=lights)
+        run = mock.Mock(return_value=subprocess.CompletedProcess([], 0, stdout=pcm(1)))
+        vm.audio_checks(self.matched(), True, popen=Popen(Process(0)), run=run, lights_factory=Lights, running=running, mode="always")
+        self.assertEqual(lights.shown, ["listening", None])
+        self.assertEqual(run.call_args[0][0][:2], ["arecord", "-q"])
+
+    def test_the_tone_waits_while_speaking_is_off_or_quiet_and_plays_once_it_may(self):
+        popen = Popen(Process(0))
+        quiet = vm.audio_checks(self.matched(), False, popen=popen, button_opener=lambda wiring: (Button([]), None),
+                                lights_factory=Lights, speak_allowed=False)
+        self.assertNotIn(vm.SPEAK, [item["capability"] for item in quiet])
+        self.assertEqual(popen.commands, [])
+        later = vm.audio_checks(self.matched(), False, popen=popen, button_opener=lambda wiring: (Button([]), None),
+                                lights_factory=Lights, speak_allowed=True)
+        self.assertIn(vm.SPEAK, [item["capability"] for item in later])
+        self.assertEqual(len(popen.commands), 1)
 
     def test_the_tone_and_the_lights_run_once_per_agent_start(self):
         popen = Popen(Process(0), Process(0))
@@ -255,6 +288,14 @@ class SpeakingTest(unittest.TestCase):
         self.assertEqual(reports[0], ("not_sent", "failed", "Couldn't fetch the audio."))
         self.assertEqual(reports[1][:2], ("not_sent", "failed"))
         self.assertIn("status 1", reports[1][2])
+
+    def test_a_line_is_not_played_in_quiet_hours(self):
+        quiet = dict(settings(), quietNow=True)
+        popen = Popen(Process(0))
+        part, _s, _u, reports, report, *_ = voice(answer=quiet, popen=popen)
+        part.play_line({"actionId": "a1"}, report, fetch=lambda claimed: pcm(0.2))
+        self.assertEqual(reports, [("not_sent", "failed", "It is quiet hours, so the line wasn't played.")])
+        self.assertEqual(popen.commands, [])
 
     def test_a_line_is_not_played_while_speaking_is_off_and_stops_when_it_is_turned_off(self):
         part, _s, _u, reports, report, *_ = voice(answer=settings(speak=False), popen=Popen(Process(0)))
@@ -363,6 +404,24 @@ class ListeningTest(unittest.TestCase):
         self.assertFalse(part.may_record())
         clock.now += 1
         self.assertTrue(part.may_record())
+
+    def test_a_recording_stops_when_a_line_starts_to_play(self):
+        popen = Popen(Process(stdout=pcm(5, 1000)))
+        part, _sent, uploads, *_ = voice(popen=popen)
+        part.button = Button([True] * 50)
+        reads = {"n": 0}
+        original = part.recorder.read
+
+        def read(count):
+            reads["n"] += 1
+            if reads["n"] == 4:
+                part.speaker.playing = True  # a line starts while the button is still held
+            return original(count)
+        part.recorder.read = read
+        part.hold_to_talk()
+        self.assertEqual(len(uploads), 1)
+        self.assertEqual(len(uploads[0]), 4 * vm.BYTES_PER_SECOND // 10)  # what came before the line, nothing after
+        self.assertFalse(part.recorder.open)
 
     def test_turning_listening_off_mid_recording_discards_it(self):
         popen = Popen(Process(stdout=pcm(5, 1000)))
@@ -500,6 +559,28 @@ class MotionTest(unittest.TestCase):
         part, sent, *_ = voice(roomba_moving=lambda: True)
         part.motion_forever(samples=iter(still(0, 2) + [(2.0, (0.0, 0.0, 3.0))] + still(2.01, 1)))
         self.assertEqual(sent, [])
+
+    def test_nothing_is_classified_while_the_board_moves(self):
+        part, sent, *_ = voice()
+        part.gate.hold("roomba")
+        with mock.patch.object(vm.MotionClassifier, "feed", side_effect=AssertionError("classified while moving")):
+            part.motion_forever(samples=iter(still(0, 2) + [(2.0, (0.0, 0.0, 3.0))]))
+        self.assertEqual(sent, [])
+
+    def test_each_sample_costs_little_however_long_the_board_runs(self):
+        classifier = vm.MotionClassifier()
+        samples = [(i / vm.MOTION_HERTZ, (0.01 * math.sin(i), 0.02 * math.cos(i), 1 + 0.2 * math.sin(i / 7))) for i in range(5000)]
+        for now, sample in samples[:500]:
+            classifier.feed(now, sample)
+        started = time.perf_counter()
+        for now, sample in samples[500:]:
+            classifier.feed(now, sample)
+        per_sample = (time.perf_counter() - started) / 4500
+        # A desktop does one in well under 40 µs; a Pi Zero W is roughly twenty times slower, so at 50 samples a second
+        # the accelerometer costs it a few percent of its one core at most.
+        self.assertLess(per_sample, 40e-6)
+        # The windows hold only their own seconds of samples, however long it runs.
+        self.assertLess(len(classifier.axes[0].items), vm.MOTION_HERTZ * 1.5)
 
 
 class StartingTest(unittest.TestCase):
@@ -647,6 +728,48 @@ class AgentWiringTest(unittest.TestCase):
                 runner.run_for(1)
         fake.speak.assert_called_once()
         self.assertEqual(runner.finished, [])
+
+    def test_after_handing_a_line_to_the_speaker_it_claims_again_at_once(self):
+        fake = mock.Mock()
+        runner = self.Runner()
+        line = {"actionId": "l", "claimId": "c", "command": {"action": "speak", "audio": "x"}}
+        dock = {"actionId": "d", "claimId": "c", "command": {"action": "dock"}}
+        claims = [line, dock]
+        slept = []
+
+        class Stop(Exception):
+            pass
+
+        def sleep(seconds):
+            slept.append(seconds)
+            raise Stop
+
+        with mock.patch.object(animates_agent, "VOICE", fake), mock.patch.object(self.Runner, "recover"), \
+                mock.patch.object(self.Runner, "claim", side_effect=lambda: claims.pop(0)), \
+                mock.patch("time.sleep", side_effect=sleep):
+            with self.assertRaises(Stop):
+                runner.forever()
+        fake.speak.assert_called_once()
+        # The dock behind the line was run with no wait between them (here it finds no Roomba connected, and says so).
+        self.assertEqual(runner.finished, [("not_sent", "failed", "The Roomba wasn't connected, so nothing was sent.", False)])
+        self.assertEqual(slept, [animates_agent.ACTION_POLL_SECONDS])  # only after the dock
+
+    def test_during_a_run_a_line_and_the_dock_behind_it_are_both_taken_at_once(self):
+        fake = mock.Mock()
+        runner = self.Runner()
+        line = {"actionId": "l", "claimId": "c", "command": {"action": "speak", "audio": "x"}}
+        dock = {"actionId": "d", "claimId": "c", "command": {"action": "dock"}}
+        claims = [line, dock]
+        with mock.patch.object(animates_agent, "VOICE", fake), \
+                mock.patch.object(self.Runner, "claim", side_effect=lambda: claims.pop(0) if claims else None), \
+                mock.patch.object(animates_agent, "ACTION_POLL_SECONDS", 0), mock.patch("time.sleep"), \
+                mock.patch.object(animates_agent, "run_shots", return_value=[]):
+            runner.watcher = mock.Mock()
+            times = iter([0, 0, 0.5, 1.0, 99, 99, 99])
+            with mock.patch("time.time", side_effect=lambda: next(times, 99)):
+                recall = runner.run_for(5)
+        fake.speak.assert_called_once()
+        self.assertEqual(recall, dock)
 
 
 if __name__ == "__main__":

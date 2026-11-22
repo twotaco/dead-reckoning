@@ -12,6 +12,7 @@ how many there are) comes from the registry entry's `match` and `wiring`, and a 
 from __future__ import annotations
 
 import array
+import collections
 import json
 import math
 import os
@@ -40,6 +41,7 @@ MOTION_EVERY_SECONDS = 10  # at most one Motion_Event of each kind this often (R
 MOTION_QUIET_AFTER_SECONDS = 3  # nothing sent while the Roomba moves or a line plays, or for this long after (6.5)
 CHECK_RECORD_SECONDS = 1  # the microphones' check
 CHECK_RECORD_SHARE = 0.9  # passes when at least this share of the expected bytes arrive
+MOTION_HERTZ = 50  # accelerometer samples a second: enough for a knock, light enough for a Pi Zero (Requirement 6)
 
 # ── The capabilities, as the registry names them ────────────────────────────
 SPEAK = "respeaker.speaker.speak"
@@ -496,7 +498,7 @@ def adxl345_identify(bus: str, address: int, i2c) -> bool:
 
 def adxl345_start(device) -> None:
     device.write(0x31, 0x01)  # DATA_FORMAT: ±4 g, 10-bit, right-justified
-    device.write(0x2C, 0x0A)  # BW_RATE: 100 Hz
+    device.write(0x2C, 0x09)  # BW_RATE: 50 Hz
     device.write(0x2D, 0x08)  # POWER_CTL: measuring
 
 
@@ -549,11 +551,61 @@ def angle_between(a: tuple, b: tuple) -> float:
     return math.degrees(math.acos(cosine))
 
 
+class Window:
+    """
+    A sliding window of timed values, kept incrementally so a small board does no rescanning: a running sum, and the
+    largest and smallest values in deques that each value enters and leaves once.
+    """
+
+    def __init__(self, seconds: float):
+        self.seconds = seconds
+        self.items = collections.deque()  # (t, value)
+        self.total = 0.0
+        self.high = collections.deque()  # (t, value), values falling
+        self.low = collections.deque()  # (t, value), values rising
+
+    def push(self, now: float, value: float) -> None:
+        self.items.append((now, value))
+        self.total += value
+        while self.high and self.high[-1][1] <= value:
+            self.high.pop()
+        self.high.append((now, value))
+        while self.low and self.low[-1][1] >= value:
+            self.low.pop()
+        self.low.append((now, value))
+        cutoff = now - self.seconds
+        while self.items and self.items[0][0] < cutoff:
+            self.total -= self.items.popleft()[1]
+        while self.high and self.high[0][0] < cutoff:
+            self.high.popleft()
+        while self.low and self.low[0][0] < cutoff:
+            self.low.popleft()
+
+    def spread(self) -> float:
+        return self.high[0][1] - self.low[0][1] if self.items else 0.0
+
+    def largest(self) -> float:
+        return self.high[0][1] if self.items else 0.0
+
+    def mean(self) -> float:
+        return self.total / len(self.items) if self.items else 0.0
+
+    def span(self) -> float:
+        return self.items[-1][0] - self.items[0][0] if len(self.items) >= 2 else 0.0
+
+    def clear(self) -> None:
+        self.items.clear()
+        self.high.clear()
+        self.low.clear()
+        self.total = 0.0
+
+
 class MotionClassifier:
     """
     Turns accelerometer samples (in g, with their time in seconds) into Motion_Events, each a measurement of the board
     and nothing about its cause (Requirement 6). Every threshold is a first value with its reason, to be tuned on the
-    real board with the Roomba running and still (task 7.4). Pure: no clock, no I/O.
+    real board with the Roomba running and still (task 7.4). Pure: no clock, no I/O; each sample costs a fixed, small
+    amount of work, since every window is kept incrementally.
     """
     KNOCK_JUMP_G = 1.5  # the magnitude changes by more than this…
     KNOCK_WINDOW_S = 0.05  # …within this long: a short, sharp spike
@@ -564,11 +616,15 @@ class MotionClassifier:
     LIFT_CHANGE_G = 0.15  # lifted: the vertical component changed by more than this…
     LIFT_HOLD_S = 0.5  # …for this long…
     LIFT_LEVEL_DEGREES = 15.0  # …while it stayed within this of level
-    CARRY_SPREAD_G = 0.08  # carried: the magnitude kept varying by more than this…
+    CARRY_WINDOW_S = 0.5  # carried: over each half second…
+    CARRY_SPREAD_G = 0.08  # …the magnitude varies by more than this…
     CARRY_HOLD_S = 3.0  # …for this long
 
     def __init__(self):
-        self.samples: list = []  # (t, (x, y, z), magnitude), the last few seconds
+        self.knock = Window(self.KNOCK_WINDOW_S)
+        self.axes = [Window(self.STILL_WINDOW_S) for _ in range(3)]
+        self.size_second = Window(self.STILL_WINDOW_S)
+        self.carry = Window(self.CARRY_WINDOW_S)
         self.rest = None  # the gravity direction at the last still moment
         self.tip_since = None
         self.lift_since = None
@@ -577,34 +633,29 @@ class MotionClassifier:
         self.carry_peak = 0.0
         self.knock_until = -1.0
 
-    def _window(self, now: float, seconds: float) -> list:
-        return [s for s in self.samples if s[0] >= now - seconds]
-
     def feed(self, now: float, sample: tuple) -> list:
         """One sample in; the events it completes out, each (kind, peak g, milliseconds)."""
         size = magnitude(sample)
-        self.samples.append((now, sample, size))
-        while self.samples and self.samples[0][0] < now - max(self.CARRY_HOLD_S, self.STILL_WINDOW_S) - 0.5:
-            self.samples.pop(0)
+        self.knock.push(now, size)
+        self.size_second.push(now, size)
+        self.carry.push(now, size)
+        for axis, value in zip(self.axes, sample):
+            axis.push(now, value)
         events = []
 
         # Knocked: a short, sharp spike.
-        recent = self._window(now, self.KNOCK_WINDOW_S)
-        sizes = [s[2] for s in recent]
-        if len(sizes) >= 2 and max(sizes) - min(sizes) > self.KNOCK_JUMP_G and now >= self.knock_until:
-            events.append(("knocked", round(max(sizes), 2), int(round((recent[-1][0] - recent[0][0]) * 1000)) or 10))
+        if len(self.knock.items) >= 2 and self.knock.spread() > self.KNOCK_JUMP_G and now >= self.knock_until:
+            events.append(("knocked", round(self.knock.largest(), 2), int(round(self.knock.span() * 1000)) or 10))
             self.knock_until = now + 0.5
 
         # The resting direction, taken whenever the board has been still for a second.
-        second = self._window(now, self.STILL_WINDOW_S)
-        spans = len(second) >= 2 and second[-1][0] - second[0][0] >= self.STILL_WINDOW_S * 0.9
-        average = tuple(sum(s[1][i] for s in second) / len(second) for i in range(3)) if second else sample
+        spans = self.axes[0].span() >= self.STILL_WINDOW_S * 0.9
+        average = tuple(axis.mean() for axis in self.axes)
         # Still: neither the size nor the direction of what it measures changes, on any axis, for a second.
-        still = spans and all(max(s[1][i] for s in second) - min(s[1][i] for s in second) < self.STILL_SPREAD_G for i in range(3))
-        if self.rest is None and still:
-            self.rest = average
-            return events
+        still = spans and all(axis.spread() < self.STILL_SPREAD_G for axis in self.axes)
         if self.rest is None:
+            if still:
+                self.rest = average
             return events
 
         tilt = angle_between(average, self.rest)
@@ -612,8 +663,10 @@ class MotionClassifier:
         if spans and tilt > self.TIP_DEGREES:
             self.tip_since = now if self.tip_since is None else self.tip_since
             if now - self.tip_since >= self.TIP_HOLD_S:
-                events.append(("tipped", round(max(s[2] for s in second), 2), int(round((now - self.tip_since) * 1000))))
+                events.append(("tipped", round(self.size_second.largest(), 2), int(round((now - self.tip_since) * 1000))))
                 self.rest, self.tip_since = (average if still else None), None
+                if self.rest is None:
+                    return events
         else:
             self.tip_since = None
 
@@ -631,9 +684,7 @@ class MotionClassifier:
             self.lift_since = None
 
         # Carried: the magnitude keeps varying for three seconds.
-        short = self._window(now, 0.5)
-        moving = len(short) >= 2 and max(s[2] for s in short) - min(s[2] for s in short) > self.CARRY_SPREAD_G
-        if moving:
+        if len(self.carry.items) >= 2 and self.carry.spread() > self.CARRY_SPREAD_G:
             if self.carry_since is None:
                 self.carry_since, self.carry_peak = now, 0.0
             self.carry_peak = max(self.carry_peak, size)
@@ -645,7 +696,7 @@ class MotionClassifier:
 
         # A still moment becomes the new resting direction, except while a tip is being timed: a board that fell over and
         # lies still is tipped, not newly at rest. After the tip is reported, its new position is the rest.
-        if still and self.tip_since is None and (self.rest is None or angle_between(average, self.rest) <= self.TIP_DEGREES):
+        if still and self.tip_since is None and angle_between(average, self.rest) <= self.TIP_DEGREES:
             self.rest = average
         return events
 
@@ -752,6 +803,14 @@ class VoiceAndMotion:
             speak = (self.settings or {}).get("speak") or {}
             return speak.get("enabled") is True
 
+    def quiet_now(self) -> bool:
+        with self.settings_lock:
+            return (self.settings or {}).get("quietNow") is True
+
+    def speak_allowed(self) -> bool:
+        """Speaking switched on and not quiet hours: when the board may make a sound at all, a test tone included."""
+        return self.speak_enabled() and not self.quiet_now()
+
     def listening_mode(self) -> str:
         with self.settings_lock:
             return "always" if (self.settings or {}).get("listening") == "always" else "button"
@@ -834,6 +893,8 @@ class VoiceAndMotion:
         self.read_settings()
         if not self.speak_enabled():
             return report(claimed, "not_sent", "failed", "Speaking is turned off by the owner, so the line wasn't played.")
+        if self.quiet_now():
+            return report(claimed, "not_sent", "failed", "It is quiet hours, so the line wasn't played.")
         try:
             audio = (fetch or self.fetch_audio)(claimed)
         except (urllib.error.URLError, OSError, ValueError) as error:
@@ -930,6 +991,8 @@ class VoiceAndMotion:
                     break
                 if not self.listen_enabled():
                     return  # turned off while recording: discarded (Requirement 4.7)
+                if self.speaker is not None and self.speaker.busy():
+                    break  # a line started playing: what came before it is sent, nothing during it (Requirement 4.5)
         finally:
             self.close_microphones()
         self.deliver(b"".join(chunks))
@@ -979,7 +1042,11 @@ class VoiceAndMotion:
 
     # ── motion ──
     def motion_forever(self, samples=None) -> None:
-        """Reads the accelerometer at about 100 Hz and sends what the gate lets through (Requirement 6)."""
+        """
+        Reads the accelerometer at MOTION_HERTZ and sends what the gate lets through (Requirement 6). While the Roomba
+        moves or a line plays nothing would be sent, so nothing is classified either: the board spends no time on it,
+        and the classifier starts afresh (learning its rest again) once the board is quiet.
+        """
         classifier = MotionClassifier()
         if samples is None:
             bus, address = self.motion
@@ -989,13 +1056,22 @@ class VoiceAndMotion:
 
             def readings():
                 while True:
+                    if self.motion_busy():
+                        yield self.clock(), None
+                        self.sleep(0.25)
+                        continue
                     yield self.clock(), adxl345_read(device)
-                    self.sleep(0.01)
+                    self.sleep(1.0 / MOTION_HERTZ)
             samples = readings()
+        paused = False
         for now, sample in samples:
+            if sample is None or self.motion_busy():
+                paused = True
+                continue
+            if paused:
+                classifier, paused = MotionClassifier(), False
             for kind, peak, ms in classifier.feed(now, sample):
-                busy = self.roomba_moving() or (self.speaker is not None and self.speaker.busy(0))
-                if self.gate.allows(kind, busy):
+                if self.gate.allows(kind):
                     self.send(MOTION[kind], {"capability": MOTION[kind], "summary": MOTION_SUMMARY[kind], "peakG": peak, "ms": ms})
 
     def motion_busy(self) -> bool:
@@ -1013,7 +1089,7 @@ CHECK_CACHE: dict = {}  # checks that make a sound or a light run once per agent
 
 
 def audio_checks(audio: dict, listen_allowed: bool, popen=subprocess.Popen, run=subprocess.run, button_opener=open_button,
-                 lights_factory=Lights, running=None) -> list:
+                 lights_factory=Lights, running=None, speak_allowed: bool = True, mode: str = "button") -> list:
     """
     The Voice_Part's checks (Requirement 9). The test tone and the lights run once per agent start and then report their
     last result, so the board does not beep every few minutes. Once the parts are running (`running`, the agent's
@@ -1025,9 +1101,7 @@ def audio_checks(audio: dict, listen_allowed: bool, popen=subprocess.Popen, run=
     key = (audio["card"]["id"], device)
     cached = CHECK_CACHE.get(key)
     if cached is None:
-        played, said = Speaker(device, popen).play(tone())
-        cached = {SPEAK: {"capability": SPEAK, "ok": played,
-                          "result": "Played a one-second test tone." if played else said}}
+        cached = {}
         try:
             lights = lights_factory(wiring.get("ledSpi", "/dev/spidev0.0"), int(wiring.get("ledCount", 3)))
             lights.write("listening")
@@ -1037,14 +1111,20 @@ def audio_checks(audio: dict, listen_allowed: bool, popen=subprocess.Popen, run=
         except (OSError, ValueError) as error:
             cached[LIGHTS] = {"capability": LIGHTS, "ok": False, "result": f"The lights couldn't be set: {getattr(error, 'strerror', None) or error}."}
         CHECK_CACHE[key] = cached
-    checks.extend([cached[SPEAK], cached[LIGHTS]])
-    # The microphones are opened only while the owner allows listening; otherwise there is no check, and nothing changes.
+    # The test tone honours the owner's switch and quiet hours: while either keeps the board silent there is no check,
+    # and nothing changes; it plays at the first report when the board may make a sound.
+    if SPEAK not in cached and speak_allowed:
+        played, said = Speaker(device, popen).play(tone())
+        cached[SPEAK] = {"capability": SPEAK, "ok": played, "result": "Played a one-second test tone." if played else said}
+    checks.extend(cached[name] for name in (SPEAK, LIGHTS) if name in cached)
+    # The microphones are checked only while the owner allows listening; otherwise there is no check, and nothing changes.
     microphones_busy = running is not None and running.recorder is not None and running.recorder.open
     if listen_allowed and not microphones_busy:
-        heard = CHECK_CACHE.get(key + ("listen",))
+        heard = CHECK_CACHE.get(key + ("listen", mode))
         if heard is None:
-            heard = microphone_check(device, run)
-            CHECK_CACHE[key + ("listen",)] = heard
+            heard = microphone_check(device, audio["card"]["id"], run, mode=mode,
+                                     lights=(running.lights if running is not None else None))
+            CHECK_CACHE[key + ("listen", mode)] = heard
         checks.append(heard)
     if running is not None and running.button is not None:
         try:
@@ -1062,8 +1142,31 @@ def audio_checks(audio: dict, listen_allowed: bool, popen=subprocess.Popen, run=
     return checks
 
 
-def microphone_check(device: str, run=subprocess.run) -> dict:
-    """Opens the microphones for one second; passes when audio frames arrived (Requirement 9.2)."""
+def microphone_check(device: str, card_id: str, run=subprocess.run, mode: str = "button", lights=None) -> dict:
+    """
+    The microphones' check. Listening while the button is held, the board never opens them without a press (Requirement
+    4.2), so it checks only that the capture device is there (`arecord -l`). Listening all the time, it opens them for
+    one second with the listening colour on (Requirement 7.2) and passes when audio frames arrived (Requirement 9.2).
+    """
+    if mode != "always":
+        try:
+            listing = run(["arecord", "-l"], capture_output=True, text=True, timeout=10)
+            found = any(card["id"] == card_id for card in parse_cards((listing.stdout or "") + (listing.stderr or "")))
+        except (OSError, subprocess.SubprocessError):
+            found = False
+        return {"capability": HEARD, "ok": found,
+                "result": "The microphones are there; they open only while the button is held." if found
+                else "No capture device for this card."}
+    if lights is not None:
+        lights.show("listening")
+    try:
+        return _record_check(device, run)
+    finally:
+        if lights is not None:
+            lights.show(None)
+
+
+def _record_check(device: str, run=subprocess.run) -> dict:
     expected = CHECK_RECORD_SECONDS * BYTES_PER_SECOND
     try:
         answer = run(["arecord", "-q", "-D", device] + RAW_FORMAT + ["-d", str(CHECK_RECORD_SECONDS)],
@@ -1077,7 +1180,7 @@ def microphone_check(device: str, run=subprocess.run) -> dict:
 
 
 def find_audio(rules: list, part, config: dict | None = None, listen_allowed: bool = False, cards=None, checks=audio_checks,
-               running=None) -> list:
+               running=None, speak_allowed: bool = True, mode: str = "button") -> list:
     """
     The board's sound cards that a registry rule names, as parts with their checks (Requirement 9). Each part carries,
     for the agent only, which card it is and how it is wired (`_audio`, removed before the inventory is sent).
@@ -1086,7 +1189,7 @@ def find_audio(rules: list, part, config: dict | None = None, listen_allowed: bo
     for matched in match_audio(rules, list_cards() if cards is None else cards, config):
         card = matched["card"]
         item = part("audio", f"Sound card {card['id']} (card {card['card']})", matched["model"],
-                    checks=checks(matched, listen_allowed, running=running))
+                    checks=checks(matched, listen_allowed, running=running, speak_allowed=speak_allowed, mode=mode))
         item["_audio"] = {"card": card["card"], "id": card["id"], "wiring": matched["wiring"]}
         found.append(item)
     return found

@@ -8,7 +8,7 @@ import type { VerifiedPrincipalContext } from "./transaction-runner.js";
 
 import { operatingHours, worldMode } from "./director-settings.js";
 import { readSpendAlarm, readTalkativeness, type OperatingHours, type WorldMode } from "./world-setup-repository.js";
-import { settingsOf, type VoiceSettings } from "./voice-repository.js";
+import { NOT_HEARD_SQL, settingsOf, type VoiceSettings } from "./voice-repository.js";
 
 /** A board's voice: the owner's settings on a device, and how its latest line said aloud ended. */
 export type DeviceVoice = Readonly<{
@@ -370,6 +370,8 @@ export class PgWorldRepository implements WorldRepository {
           ON p.id = o.provider_id AND p.organization_id = o.organization_id AND p.environment_id = o.environment_id
         WHERE o.organization_id = $1 AND o.environment_id = $2
           AND NOT EXISTS (SELECT 1 FROM app.character_turn AS t WHERE t.observation_id = o.id)
+          -- What a board heard is for its own Mate only (a board's voice, Requirement 5.2).
+          AND ${NOT_HEARD_SQL}
         ORDER BY o.received_at DESC, o.id DESC LIMIT ${TIMELINE_LIMIT}
       `, scope);
     const channel = await new PgChannelRepository(this.client, this.context).recent(environmentId, CHANNEL_LIMIT);

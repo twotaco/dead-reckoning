@@ -160,6 +160,8 @@ export class ControllerService {
     if (!settings.listen.present || !settings.listen.enabled || settings.listen.capability === null) {
       throw new ControllerError("invalid_input", "Listening is turned off by the owner, so the recording was not taken.");
     }
+    // What a board hears is only for the Mate whose Body it is; a device with no Mate takes no recording.
+    if (!settings.embodied) throw new ControllerError("invalid_input", "This device is no Mate's Body, so the recording was not taken.");
     if (this.#hearing.has(scope.providerId)) throw new ControllerError("busy", "Another recording from this board is still being heard.");
     this.#hearing.add(scope.providerId);
     const capability = settings.listen.capability;
@@ -196,8 +198,9 @@ export class ControllerService {
       at: heardAt.toISOString(),
       fact: {
         capability,
-        // Labelled as the speech service's: what a person said, as it made it out, never certainly their words.
-        summary: `Heard, as the speech service made it out: "${said}"`,
+        // The words are kept out of the summary, which other places show; only the Mate is given them, labelled as the
+        // speech service's: what a person said as it made it out, never certainly their words.
+        summary: "Someone spoke to the board.",
         words: said,
         seconds: recordingSeconds(audio.byteLength),
         madeBy: "speech-service",

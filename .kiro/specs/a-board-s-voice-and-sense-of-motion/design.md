@@ -303,3 +303,17 @@ Built on 22 November 2026, on the branch `story/a-board-s-voice-and-sense-of-mot
 ### Still to check (task 7)
 
 The ALSA card name; the speaker socket (or the 3.5 mm jack); the Grove socket that is I2C; the accelerometer's address; which way of reading the button works (GPIO character device or libgpiod's tools, and which version); that the codec driver builds and loads on kernel 6.18; that SPI is on for the lights; that Polly's generative engine gives 16 kHz PCM in each listed voice; that the Channel's Gemini model takes a WAV recording; and every threshold.
+
+### Fixes after review (22 November 2026)
+
+An independent review of the pull request found the following, fixed on the same branch:
+
+- **What a board hears stays private.** The words are no longer in an Observation's `fact.summary`, which the World's timeline and other places show; the summary is "Someone spoke to the board." and the words are in `fact.words`, which only the Mate is given (its Perception's summary is built from them, labelled as possibly wrong). A read marked `"heard": true` is also left out of the World's timeline for everyone and out of a Daily Episode's input (`NOT_HEARD_SQL`, in `world-repository.ts` and `episode-repository.ts`), so no member, the public, or an episode meets it (Requirement 5.2). Tests prove a transcript never appears in public `GET /api/world`, a member's World, or the day's episode input.
+- **Only a Mate's Body hears.** `POST /api/controller/audio` refuses a device that is no Mate's Body (`embodied` in `app.board_voice_settings`), and the observation job drops a heard reading from a device with no Mate instead of posting it as a Shared Tool's card.
+- **The accelerometer is light on a Pi Zero.** It is read at 50 Hz (`MOTION_HERTZ`); every window is kept incrementally (`Window`: a deque with a running sum and monotonic deques for the largest and smallest), so a sample costs a fixed small amount of work; and nothing is classified while the Roomba moves or a line plays (the classifier starts afresh after). A test bounds the cost per sample (under 40 µs on a desktop, a few percent of a Pi Zero's core at 50 Hz).
+- **A line no longer delays what waits behind it.** After handing a line to the speaker the runner claims again at once, in its own loop and during a Wi-Fi run; `app.claim_device_action` is unchanged.
+- **A line is queued once.** `app.queue_speech` refuses a second Speak_Action for the same Channel line, and a unique partial index holds that under concurrency.
+- **Listening honours Requirements 4.2, 4.5 and 7.2.** Hold-to-talk stops when a line starts to play (what came before is sent). The microphones' check opens them only when the owner has chosen to listen all the time, with the listening colour on; listening by button, it checks only that the capture device is listed (`arecord -l`).
+- **No line plays late or in quiet hours.** `app.claimed_speech` also requires the line to be under ten minutes old, and the board reads `quietNow` from its settings and does not play a line during quiet hours.
+- **The test tone honours the owner.** It plays only while speaking is switched on and it is not quiet hours; otherwise there is no speaker check yet, and nothing changes.
+- **`mate: false` is read from the Body's own models**, not from any model with a capability of the same name, in `app.propose_device_action`.

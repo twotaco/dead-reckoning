@@ -89,9 +89,10 @@ describeDatabase("PostgreSQL: a board's voice and sense of motion (the database)
     pool.query("UPDATE app.provider_capability SET status = $3 WHERE provider_id = $1 AND name = $2", [provider, name, status]);
   const setUse = (provider: string, name: string, use: string) =>
     runner.run(asOwner("action_approval"), (repositories) => repositories.worldSetup.setCapabilityUse(seed.environment, provider, name, use as "in_use"));
-  const queue = (mate = ids.mate, bytes = 32_000) =>
+  /** Each queued line is a different Channel line, as each is in the Channel; `line` repeats one. */
+  const queue = (mate = ids.mate, bytes = 32_000, line: string = randomUUID()) =>
     runner.run(asAgent, (repositories) => repositories.voice.queueSpeech({
-      environmentId: seed.environment, mateId: mate, audioId: randomUUID(), bytes, lineId,
+      environmentId: seed.environment, mateId: mate, audioId: randomUUID(), bytes, lineId: line,
     }));
   const propose = (capability: string, settings: Record<string, unknown> = {}) =>
     runner.run(asAgent, (repositories) => repositories.deviceActions.propose(seed.environment, ids.mate, capability, settings, "A test.", lineId));
@@ -327,6 +328,29 @@ describeDatabase("PostgreSQL: a board's voice and sense of motion (the database)
     await clearActions();
   });
 
+  it("never serves a line more than ten minutes after it was queued, however late the board took it", async () => {
+    const queued = await queue();
+    await claim();
+    const fetch = () => runner.run(asBoard(board, "action_claim"), (repositories) => repositories.voice.claimedSpeech(queued));
+    expect(await fetch()).not.toBeNull();
+    await pool.query("UPDATE app.action_record SET created_at = now() - interval '11 minutes' WHERE id = $1", [queued]);
+    expect(await fetch()).toBeNull();
+    await clearActions();
+  });
+
+  it("queues a line once: a retried job for the same line is refused", async () => {
+    const line = randomUUID();
+    await queue(ids.mate, 32_000, line);
+    await expect(queue(ids.mate, 32_000, line)).rejects.toMatchObject({ code: "invalid_input", message: "That line is already queued to be said aloud." });
+    // The index holds it even past the function's own check.
+    await expect(pool.query(`INSERT INTO app.action_record (organization_id, environment_id, provider_id, capability_id, purpose, parameters,
+        stopping_condition, intended_result, approval_status, command)
+      SELECT organization_id, environment_id, provider_id, capability_id, purpose, parameters, stopping_condition, intended_result, 'rejected', command
+      FROM app.action_record WHERE parameters->>'line' = $1`, [line])).rejects.toMatchObject({ code: "23505" });
+    expect(Number((await pool.query("SELECT count(*) FROM app.action_record WHERE parameters->>'line' = $1", [line])).rows[0].count)).toBe(1);
+    await clearActions();
+  });
+
   it("lets only the owner set a device's voice settings, and only to allowed values", async () => {
     await setSettings({ quietFrom: "22:30", quietTo: "07:00", listening: "always", keepAudio: true });
     expect((await pool.query("SELECT voice_settings FROM app.installed_device WHERE provider_id = $1", [ids.robot])).rows[0].voice_settings)
@@ -334,7 +358,7 @@ describeDatabase("PostgreSQL: a board's voice and sense of motion (the database)
     const read = await runner.run(asBoard(board, "controller_report"), (repositories) => repositories.voice.boardSettings());
     expect(read).toEqual({
       speak: { present: true, enabled: true, working: true }, listen: { present: true, enabled: false, capability: HEARD },
-      listening: "always", keepAudio: true, quietFrom: "22:30", quietTo: "07:00",
+      listening: "always", keepAudio: true, quietFrom: "22:30", quietTo: "07:00", quietNow: expect.any(Boolean), embodied: true,
     });
     await setSettings({});
 
@@ -360,6 +384,13 @@ describeDatabase("PostgreSQL: a board's voice and sense of motion (the database)
     expect((await read()).listen.enabled).toBe(false);
     await pool.query("UPDATE app.provider SET paused_at = NULL WHERE id = $1", [ids.robot]);
     await setUse(ids.robot, HEARD, "not_using");
+    // Quiet hours are read in the World's time zone: nearly all day is quiet now, whichever minute this runs in.
+    expect((await read()).quietNow).toBe(false);
+    await setSettings({ quietFrom: "00:00", quietTo: "23:59" });
+    const first = (await read()).quietNow;
+    await setSettings({ quietFrom: "23:59", quietTo: "23:58" });
+    expect(first || (await read()).quietNow).toBe(true);
+    await setSettings({});
     // Not for anyone but a board.
     await expect(runner.run(asOwner("tenant_read"), (repositories) => repositories.voice.boardSettings())).rejects.toMatchObject({ code: "not_allowed" });
   });

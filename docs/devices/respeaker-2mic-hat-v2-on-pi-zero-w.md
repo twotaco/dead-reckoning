@@ -85,10 +85,10 @@ A board's own settings go in `~/.animates/config.json` under `voiceWiring`, for 
 
 The checks, and when they run:
 
-- **Speaker**: a one-second tone through `aplay`, on the first report after the agent starts (not every five minutes); "Played", never "heard". Restarting the agent is how to check it again, until boards have a Check now.
-- **Microphones**: one second from `arecord`, only once the owner has turned listening on; passes at 90% of the expected bytes.
+- **Speaker**: a one-second tone through `aplay`, on the first report after the agent starts while speaking is on and it is not quiet hours (not every five minutes); "Played", never "heard". Restarting the agent is how to check it again, until boards have a Check now.
+- **Microphones**: only once the owner has turned listening on. Listening by button, only that the capture device is listed (`arecord -l`); listening all the time, one second from `arecord` with the listening colour on, passing at 90% of the expected bytes.
 - **Button**: read on every report.
 - **Lights**: a colour sent once per agent start; "sent", never "seen".
-- **Accelerometer**: one reading on every report, passing at 0.8 to 1.2 g in total; skipped while the Roomba moves or a line plays.
+- **Accelerometer**: read at 50 Hz while the board is still; one reading on every report, passing at 0.8 to 1.2 g in total; skipped while the Roomba moves or a line plays.
 
 The motion thresholds (`MotionClassifier` in `voice_and_motion.py`) and the loudness test for listening all the time (`PhraseFinder`) are first values, each with its reason beside it, for tuning on the board with the Roomba running and still (task 7.4).

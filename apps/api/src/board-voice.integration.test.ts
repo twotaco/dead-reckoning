@@ -12,6 +12,7 @@ import { PgTenantTransactionRunner, type ClaimedWork, type VerifiedPrincipalCont
 import { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { PgWorldService } from "./animates-world.js";
 import { createApi } from "./app.js";
 import { channelWorkHandlers, crewMember } from "./channel-work.js";
 import { ControllerService, type BoardVoice } from "./controllers.js";
@@ -110,8 +111,8 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
   let runner: PgTenantTransactionRunner;
   let controllers: ControllerService;
   let api: ReturnType<typeof createApi>;
-  const devices = { robot: "", plainRobot: "", foreign: "" };
-  const boards = { robot: "", plainRobot: "" };
+  const devices = { robot: "", plainRobot: "", foreign: "", loose: "" };
+  const boards = { robot: "", plainRobot: "", loose: "" };
   const voice = standInSpeech();
   const storage = standInStore();
   const logs: string[] = [];
@@ -183,6 +184,10 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
     controllers = new ControllerService(pool, runner, undefined, boardVoice);
     boards.robot = await pairBoard(devices.robot);
     boards.plainRobot = await pairBoard(devices.plainRobot);
+    // The same parts on a device no Mate is: a Shared Tool, which must hear nothing.
+    devices.loose = await runner.run(owner(), (repositories) =>
+      repositories.worldSetup.addDevice(ids.world, { alias: "Voice API loose robot", model: "irobot-roomba-960", parts }));
+    boards.loose = await pairBoard(devices.loose);
     model = {
       think: vi.fn(),
       speak: vi.fn(async () => ({ say, addressMateIds: [], showImage: false, picture: null, propose: null })),
@@ -402,7 +407,7 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       const read = await api.inject({ method: "GET", url: "/api/controller/voice-settings", headers: asBoard(boards.robot) });
       expect(read.json().voiceSettings).toEqual({
         speak: { present: true, enabled: true, working: true }, listen: { present: true, enabled: false, capability: HEARD },
-        listening: "always", keepAudio: true, quietFrom: null, quietTo: null,
+        listening: "always", keepAudio: true, quietFrom: null, quietTo: null, quietNow: false, embodied: true,
       });
       const plain = await api.inject({ method: "GET", url: "/api/controller/voice-settings", headers: asBoard(boards.plainRobot) });
       expect(plain.json().voiceSettings).toMatchObject({ speak: { present: false, enabled: false }, listen: { present: false, enabled: false } });
@@ -455,7 +460,8 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       const [observation] = await heard();
       expect(observation.fact).toMatchObject({
         capability: HEARD, words: "Is anyone home?", seconds: 2, madeBy: "speech-service",
-        summary: 'Heard, as the speech service made it out: "Is anyone home?"',
+        // The words are never in the summary, which other places show.
+        summary: "Someone spoke to the board.",
       });
       expect(observation.fact).not.toHaveProperty("keptAudioId");
       expect(storage.log.put).toEqual([]);
@@ -468,8 +474,49 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
         receiverMateIds: [ids.hearer],
         perception: { id: observation.id, kind: "told", from: "reading", source: "someone Voice API robot heard" },
       });
-      expect(String((perceive!.payload.perception as { summary: string }).summary)).toContain("as the speech service made it out");
+      expect(String((perceive!.payload.perception as { summary: string }).summary))
+        .toBe('Heard, as the speech service made it out (it may be wrong): "Is anyone home?"');
       expect(String((perceive!.payload.perception as { reported?: string }).reported)).toContain("speech-service");
+    });
+
+    it("never shows what was heard to the public, to other members' timeline, or to a Daily Episode", async () => {
+      await listen("in_use");
+      voice.hears("The spare key is under the blue pot");
+      const { observationId } = await hear();
+      expect(observationId).not.toBeNull();
+      const secret = /spare key|blue pot/iu;
+      // The public World, as the site shows it.
+      const viewer: VerifiedPrincipalContext = { principalId: ids.operator, principalType: "interactive_user", organizationRole: "operator",
+        organizationId: ids.organization, environmentIds: [ids.world], operation: "tenant_read" };
+      const publicApi = createApi({ missionControl: new LocalMissionControlService(), world: new PgWorldService(runner, viewer, ids.world) });
+      const shown = await publicApi.inject({ method: "GET", url: "/api/world" });
+      expect(shown.statusCode).toBe(200);
+      expect(shown.body).not.toMatch(secret);
+      expect(JSON.stringify(shown.json().smallWorld.timeline)).not.toContain(observationId);
+      await publicApi.close();
+      // A member's view of the World.
+      const member = await api.inject({ method: "GET", url: `/api/worlds/${ids.world}`, headers: asMember("operator") });
+      expect(member.body).not.toMatch(secret);
+      // The day's input to its Daily Episode.
+      const today = new Date().toISOString().slice(0, 10);
+      const day = await runner.run(owner("tenant_read"), (repositories) => repositories.episodes.loadDay(ids.world, today));
+      expect(JSON.stringify(day)).not.toMatch(secret);
+    });
+
+    it("takes no recording on a device that is no Mate's Body, and a heard reading there goes nowhere", async () => {
+      await setUse(devices.loose, HEARD, "in_use");
+      const refused = await send(boards.loose, pcm(2));
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json().message).toContain("no Mate's Body");
+      expect(voice.calls.transcribe).toBe(0);
+      // Even a heard reading a board sends by itself is dropped, not posted as a Shared Tool's card.
+      const result = await controllers.observe(boards.loose, { key: "heard-loose-1", observationType: HEARD, at: new Date().toISOString(),
+        fact: { capability: HEARD, summary: "Someone spoke to the board.", words: "The spare key is under the blue pot" } });
+      const before = (await pool.query("SELECT count(*)::int AS n FROM app.channel_message WHERE environment_id = $1", [ids.world])).rows[0].n;
+      await handlers().observation!(job("observation", { observationId: result.observation.id }), as);
+      expect((await pool.query("SELECT count(*)::int AS n FROM app.channel_message WHERE environment_id = $1", [ids.world])).rows[0].n).toBe(before);
+      expect(await pending("perceive")).toEqual([]);
+      await setUse(devices.loose, HEARD, "not_using");
     });
 
     it("makes no Observation and wakes no one when no words were found or the speech service failed, and logs no words", async () => {

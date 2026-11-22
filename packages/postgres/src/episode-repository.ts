@@ -1,5 +1,6 @@
 import type { QueryResultRow } from "pg";
 
+import { NOT_HEARD_SQL } from "./voice-repository.js";
 import type { RepositoryTransactionClient } from "./repositories.js";
 import type { VerifiedPrincipalContext } from "./transaction-runner.js";
 
@@ -113,6 +114,8 @@ export class PgEpisodeRepository implements EpisodeRepository {
         AND NOT EXISTS (SELECT 1 FROM app.provider_capability AS h
           WHERE h.provider_id = o.provider_id AND h.name = o.observation_type
             AND (h.hidden_by_owner OR (NOT h.owner_enabled AND h.kind IN ('read', 'query'))) AND h.removed_at IS NULL)
+        -- What a board heard is for its own Mate only, never an episode, which may be made public.
+        AND ${NOT_HEARD_SQL}
       ORDER BY o.received_at, o.id
     `, range);
     const mediaIds = observations.rows.flatMap((row) => (Array.isArray(row.media_ids) ? row.media_ids.map(String) : []));

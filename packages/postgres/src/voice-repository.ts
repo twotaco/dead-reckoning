@@ -26,7 +26,22 @@ export type BoardVoiceSettings = Readonly<{
   keepAudio: boolean;
   quietFrom: string | null;
   quietTo: string | null;
+  /** It is quiet hours now, in the World's time zone. */
+  quietNow: boolean;
+  /** The device is a Mate's Body: only then is what it hears taken, since it is only for that Mate. */
+  embodied: boolean;
 }>;
+
+/**
+ * SQL that keeps out an Observation `o` of a read whose registry entry says `"heard": true`: what a board heard is for its
+ * own Mate only, never the World's timeline, a Daily Episode, or anyone else (Requirement 5.2).
+ */
+export const NOT_HEARD_SQL = `NOT EXISTS (SELECT 1 FROM app.installed_device AS heard_on
+          JOIN catalog.device_model AS heard_model
+            ON heard_model.id = heard_on.device_model_id
+            OR heard_model.id IN (SELECT part.device_model_id FROM app.installed_device_part AS part WHERE part.provider_id = heard_on.provider_id)
+          CROSS JOIN LATERAL jsonb_array_elements(heard_model.capability_definitions) AS heard_item
+          WHERE heard_on.provider_id = o.provider_id AND heard_item->>'name' = o.observation_type AND heard_item->'heard' = 'true'::jsonb)`;
 
 /** Everything the `speak` work needs to decide whether a posted line is said aloud, and how. */
 export type SpokenLineContext = Readonly<{
@@ -178,6 +193,7 @@ export class PgVoiceRepository implements VoiceRepository {
       if (code === "42501") throw new VoiceError("not_allowed", message);
       if (code === "22023") throw new VoiceError("invalid_input", message);
       if (code === "P0002") throw new VoiceError("not_found", message);
+      if (code === "23505") throw new VoiceError("invalid_input", "That line is already queued to be said aloud.");
       throw error;
     }
   }
@@ -216,6 +232,8 @@ function boardSettingsOf(value: Record<string, unknown>): BoardVoiceSettings {
     keepAudio: value.keepAudio === true,
     quietFrom: typeof value.quietFrom === "string" ? value.quietFrom : null,
     quietTo: typeof value.quietTo === "string" ? value.quietTo : null,
+    quietNow: value.quietNow === true,
+    embodied: value.embodied === true,
   };
 }
 

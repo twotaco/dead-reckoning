@@ -724,14 +724,17 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         // A result that names its own device's action always wakes its Mate too, with its own picture: the answer to a request.
         const answered = lookAgain ? false : await linkActionResult(repositories, job.environmentId, observation);
         if (!decision.fires && !lookAgain && !answered) return;
+        // What a board heard is for the Mate whose Body heard it, and no one else: with no Mate, it goes nowhere.
+        const heard = routing.capabilities.some((capability) => capability.heard === true && capability.name === observation.observationType);
+        if (heard && routing.mateId === null) return;
         if (routing.mateId !== null) {
           // Its own device sensed it: only that Mate perceives it, and it need not speak. What its Body heard said to it
           // (a read marked "heard") is something told to it, by someone it heard, not a reading.
           const crew = await repositories.channel.crew(job.environmentId);
-          const heard = routing.capabilities.some((capability) => capability.heard === true && capability.name === observation.observationType);
           await deliver(repositories, job.environmentId, {
             id: observation.id, kind: heard ? "told" : "sensed",
-            source: heard ? `someone ${routing.providerAlias} heard` : routing.providerAlias, summary: observationSummary(observation),
+            source: heard ? `someone ${routing.providerAlias} heard` : routing.providerAlias,
+            summary: heard ? heardSummary(observation) : observationSummary(observation),
             ...deviceOutput(observation), at: observation.at, from: "reading",
           }, receiversOf({ kind: "reading", mateId: routing.mateId }, crew.map((mate) => mate.id)));
           return;
@@ -1298,6 +1301,14 @@ export function crewMember(mate: ChannelMate, actions: readonly DeviceActionSumm
 
 function isFacing(value: unknown): value is NonNullable<CrewMember["senses"][number]["facing"]> {
   return typeof value === "string" && ["forward", "rear", "left", "right", "up", "down"].includes(value);
+}
+
+/** What a board heard, as its Mate is told it: the words, labelled as the speech service's and possibly wrong. */
+export function heardSummary(observation: Pick<ChannelObservation, "fact">): string {
+  const fact = typeof observation.fact === "object" && observation.fact !== null ? observation.fact as Record<string, unknown> : {};
+  const words = typeof fact.words === "string" ? fact.words.trim() : "";
+  return words === "" ? "Someone spoke to the board, but no words were made out."
+    : `Heard, as the speech service made it out (it may be wrong): "${words}"`;
 }
 
 /** What a reading says; with `now`, a Tuya reading also says how long ago its device reported it, and when that is old. */
