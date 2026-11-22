@@ -121,7 +121,7 @@ This story does all of these. Nothing new for anyone to learn.
  └─────────────────────────────────┴────────────────┘       ↑ sits above the keyboard
 ```
 
-- **Height:** `.wt-channel-main` becomes a column whose height is `100dvh` minus the space above it, measured once on load and on resize (a `ResizeObserver` on the World head and tabs), with a minimum of 28rem. The Crew list beside it scrolls on its own on desktop, and on a phone it moves under the Channel tab's pane as today. The page doesn't scroll on desktop unless the screen is shorter than the minimum.
+- **Height:** `.wt-channel-main` becomes a column whose height is `100dvh` minus the space above it, measured on load, on resize, when the web fonts arrive and when anything appears above it (a `ResizeObserver` and a `MutationObserver`), with a minimum of 18rem. On the Channel tab the World head is one short row: a smaller title, the status badge beside it and the description cut to one line (hidden on phones), so the newest line and the Composer show with no scrolling on a 13-inch laptop and a small phone. (Changed in review: with a 28rem minimum and the full head, the Composer fell below the fold at 1280x720 and on iPhones.) The Crew list beside it scrolls on its own on desktop, and on a phone it moves under the Channel tab's pane as today. The page doesn't scroll on desktop unless the screen is shorter than the minimum.
 - **Composer:** pinned at the bottom of the column. On a phone, `padding-bottom: env(safe-area-inset-bottom)`, and `dvh` keeps it above the keyboard. Attach button on the left (an icon button labelled "Show a picture"), the text area, Send on the right. A chosen picture shows as a 64px thumbnail above the text with a remove button.
 - **Earlier turns** moves from under the Channel to a link in the Channel's header line ("Earlier turns"), opening the same fold as a dialog, so nothing sits under the pinned Composer.
 - **Name first:** with no Member_Profile, the Composer shows one field, "What should the Mates call you?", with Save and an optional "Add a portrait" link, in place of the text area. After saving it becomes the normal Composer.
@@ -143,7 +143,8 @@ This story does all of these. Nothing new for anyone to learn.
   - Prepending earlier lines: note `scrollHeight` before, and after drawing add the difference to `scrollTop`, so the view doesn't move.
   - An `IntersectionObserver` on a sentinel at the top loads earlier lines once per page, while more exist.
 - Sending: the line is added at once with "Sending…", the pane scrolls to the bottom, and the refreshed view replaces it. On failure, the line stays marked "Not sent. Try again", with the words and picture kept.
-- The list is `role="log"` with `aria-live="polite"`. The pane has `tabindex="0"` and an `aria-label`, so it can be scrolled with keys.
+- The pane is `role="region"`, labelled "Channel lines", with `tabindex="0"`, so it can be scrolled with keys.
+- The list itself is not a live region. A separate polite status reads out new lines from others: the line itself, or "N new lines. The newest, <name>: …". A page of earlier lines, and your own line going from sending to sent, are not read out. (Changed in review: a live list would read out a whole page of earlier lines, and your own line twice.)
 
 ### Keys
 

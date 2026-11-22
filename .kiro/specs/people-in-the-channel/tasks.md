@@ -76,7 +76,7 @@ Rules that hold for every group:
     - _Requirements: 2.1, 2.2, 2.3, 2.5, 2.6, 2.7, 3.7, 5.1, 6.1_
   - [x] 4.2 Add `useChannelScroll`: open at the bottom, stay at the bottom only when At_Newest, the "New lines" button with its count, earlier lines on reaching the top with the view held still, and "Show earlier". Write the scroll rules as pure functions and test them on a fake pane.
     - _Requirements: 5.3, 5.4, 5.5, 5.6_
-  - [x] 4.3 Lay out the Channel_Pane and pinned Composer: full height below the head and tabs, measured with a `ResizeObserver`, with a minimum height. Add the safe-area padding and `dvh` on phones. Move Earlier turns to a link in the Channel's header that opens a dialog. Add `role="log"`, polite announcements and a focusable pane.
+  - [x] 4.3 Lay out the Channel_Pane and pinned Composer: full height below the head and tabs, measured with a `ResizeObserver`, with a minimum height. Add the safe-area padding and `dvh` on phones. Move Earlier turns to a link in the Channel's header that opens a dialog. Add polite announcements of new lines and a focusable pane (see the design's Scrolling section).
     - _Requirements: 5.2, 5.10, 5.12, 6.1_
   - [x] 4.4 Component tests: every case the design's Testing section lists for components.
 
