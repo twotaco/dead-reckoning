@@ -36,7 +36,7 @@ export type BoardVoiceSettings = Readonly<{
  * SQL that keeps out an Observation `o` of a read whose registry entry says `"heard": true`: what a board heard is for its
  * own Mate only, never the World's timeline, a Daily Episode, or anyone else (Requirement 5.2).
  */
-export const NOT_HEARD_SQL = `NOT EXISTS (SELECT 1 FROM app.installed_device AS heard_on
+export const NOT_HEARD_SQL = `coalesce(o.fact->'heard', 'false'::jsonb) <> 'true'::jsonb AND NOT EXISTS (SELECT 1 FROM app.installed_device AS heard_on
           JOIN catalog.device_model AS heard_model
             ON heard_model.id = heard_on.device_model_id
             OR heard_model.id IN (SELECT part.device_model_id FROM app.installed_device_part AS part WHERE part.provider_id = heard_on.provider_id)
@@ -86,6 +86,8 @@ export interface VoiceRepository {
   spokenLine(environmentId: string, messageId: string): Promise<SpokenLineContext | null>;
   /** A Speak_Action's audio and whether it may be deleted, or null when the action is not one. */
   speechState(environmentId: string, actionId: string): Promise<SpeechState | null>;
+  /** The names of a device's reads whose registry entries say `"heard": true`: only the server's transcription reports them. */
+  heardCapabilities(providerId: string): Promise<readonly string[]>;
 }
 
 type Row = QueryResultRow & Record<string, unknown>;
@@ -182,6 +184,20 @@ export class PgVoiceRepository implements VoiceRepository {
     const row = result.rows[0];
     if (row === undefined || typeof row.audio !== "string" || !UUID.test(row.audio)) return null;
     return { audioId: row.audio, done: row.done === true };
+  }
+
+  async heardCapabilities(providerId: string): Promise<readonly string[]> {
+    if (!UUID.test(providerId)) return [];
+    const result = await this.client.query<Row>(`
+      SELECT DISTINCT item->>'name' AS name
+      FROM app.installed_device AS d
+      JOIN catalog.device_model AS m
+        ON m.id = d.device_model_id
+        OR m.id IN (SELECT part.device_model_id FROM app.installed_device_part AS part WHERE part.provider_id = d.provider_id)
+      CROSS JOIN LATERAL jsonb_array_elements(m.capability_definitions) AS item
+      WHERE d.provider_id = $1 AND item->'heard' = 'true'::jsonb
+    `, [providerId]);
+    return result.rows.map((row) => String(row.name));
   }
 
   async #call<T extends QueryResultRow>(sql: string, values: readonly unknown[]): Promise<{ rows: T[] }> {

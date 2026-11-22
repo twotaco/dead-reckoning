@@ -723,6 +723,11 @@ class MotionGate:
             self.reasons.discard(reason)
             self.busy_until = max(self.busy_until, self.clock() + MOTION_QUIET_AFTER_SECONDS)
 
+    def settle(self) -> None:
+        """Something that shakes the board just ended: send nothing for the next few seconds."""
+        with self.lock:
+            self.busy_until = max(self.busy_until, self.clock() + MOTION_QUIET_AFTER_SECONDS)
+
     def allows(self, kind: str, extra_busy: bool = False) -> bool:
         now = self.clock()
         with self.lock:
@@ -794,9 +799,11 @@ class VoiceAndMotion:
         return self.settings
 
     def listen_enabled(self) -> bool:
+        """Listening is allowed: the owner's switch is on, and the device is a Mate's Body (what it hears is that Mate's)."""
         with self.settings_lock:
-            listen = (self.settings or {}).get("listen") or {}
-            return listen.get("enabled") is True
+            settings = self.settings or {}
+            listen = settings.get("listen") or {}
+            return listen.get("enabled") is True and settings.get("embodied") is not False
 
     def speak_enabled(self) -> bool:
         with self.settings_lock:
@@ -1069,7 +1076,10 @@ class VoiceAndMotion:
                 paused = True
                 continue
             if paused:
+                # Back from moving or speaking: the quiet seconds after it start now, whatever ended it (the Roomba's own
+                # schedule or app as much as an action), so the bump of docking is never reported (Requirement 6.5).
                 classifier, paused = MotionClassifier(), False
+                self.gate.settle()
             for kind, peak, ms in classifier.feed(now, sample):
                 if self.gate.allows(kind):
                     self.send(MOTION[kind], {"capability": MOTION[kind], "summary": MOTION_SUMMARY[kind], "peakG": peak, "ms": ms})
@@ -1118,7 +1128,9 @@ def audio_checks(audio: dict, listen_allowed: bool, popen=subprocess.Popen, run=
         cached[SPEAK] = {"capability": SPEAK, "ok": played, "result": "Played a one-second test tone." if played else said}
     checks.extend(cached[name] for name in (SPEAK, LIGHTS) if name in cached)
     # The microphones are checked only while the owner allows listening; otherwise there is no check, and nothing changes.
-    microphones_busy = running is not None and running.recorder is not None and running.recorder.open
+    # Not while the microphones are already recording, nor while a line plays or just after (Requirement 4.5).
+    microphones_busy = running is not None and ((running.recorder is not None and running.recorder.open)
+                                                or (running.speaker is not None and running.speaker.busy()))
     if listen_allowed and not microphones_busy:
         heard = CHECK_CACHE.get(key + ("listen", mode))
         if heard is None:

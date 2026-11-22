@@ -28,6 +28,11 @@
 --                                                             nothing else changed. The 7- and 11-argument forms call it
 --                                                             and are unchanged)
 --   action_record_one_open_per_device_idx     1762100000022  (rebuilt with Speak_Actions left out of it)
+--   app.agent_read_events(bigint, integer), app.agent_read_health(integer)
+--                                             1762100000039  (replaced, never redefined since: copies in which an
+--                                                             Observation marked heard (fact.heard, set only by the
+--                                                             server's transcription) has its words and kept
+--                                                             recording's id taken out; nothing else changed)
 --   app.claim_device_action()                 1762100000072  (read, not changed: it claims the oldest approved action,
 --                                                             expires one not picked up in time, and closes one taken
 --                                                             and never reported after 15 minutes, all as a
@@ -1120,6 +1125,165 @@ BEGIN
 END;
 $$;
 
+-- ── What a board heard stays out of the agent read tools ─────────────────
+-- Copies of 1762100000039's: an Observation marked heard keeps its summary, length and time for diagnostics, but its
+-- words and a kept recording's id are its own Mate's only (Requirement 5.2).
+CREATE OR REPLACE FUNCTION app.agent_read_events(after_seq bigint, max_events integer)
+RETURNS TABLE (kind text, seq bigint, at timestamptz, detail jsonb)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = app, pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE
+  s record;
+BEGIN
+  SELECT * INTO s FROM app.agent_read_scope('read_events_since');
+  IF NOT (s.can_read_channel OR s.can_read_diagnostics) THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'this connection may read no events';
+  END IF;
+  IF after_seq IS NULL OR after_seq < 0 OR max_events IS NULL OR max_events < 1 OR max_events > 500 THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'read after a position of 0 or more, at most 500 events';
+  END IF;
+  RETURN QUERY
+  SELECT e.kind, e.seq, e.at, e.detail FROM (
+    SELECT 'channel_entry'::text AS kind, m.world_event_seq AS seq, m.created_at AS at,
+      pg_catalog.jsonb_build_object(
+        'entryId', m.id,
+        'speakerKind', m.sender_kind,
+        'mateId', m.sender_mate_id,
+        'speaker', m.sender_label,
+        'addressedTo', coalesce((
+          SELECT pg_catalog.jsonb_agg(a.display_name ORDER BY a.display_name)
+            FROM app.mate AS a
+           WHERE a.organization_id = m.organization_id AND a.environment_id = m.environment_id
+             AND a.id = ANY (m.addressee_mate_ids)), '[]'::jsonb),
+        'wakeReason', m.wake_reason,
+        'text', m.body,
+        'observationIds', pg_catalog.to_jsonb(m.observation_ids),
+        'pictureNote', m.request ->> 'picture',
+        'pictureKeys', CASE WHEN s.can_see_pictures
+          THEN app.agent_picture_keys(m.organization_id, m.environment_id, pg_catalog.to_jsonb(m.media_ids))
+          ELSE '[]'::jsonb END,
+        'hasPicture', pg_catalog.cardinality(m.media_ids) > 0,
+        'timing', t.turn_timing
+      ) AS detail
+      FROM app.channel_message AS m
+      LEFT JOIN app.turn_input_record AS t ON t.channel_entry_id = m.id AND t.organization_id = m.organization_id
+     WHERE s.can_read_channel
+       AND m.organization_id = s.organization_id AND m.environment_id = s.environment_id
+       AND m.world_event_seq > after_seq
+    UNION ALL
+    SELECT 'observation', o.world_event_seq, o.received_at,
+      pg_catalog.jsonb_build_object(
+        'observationId', o.id,
+        'deviceId', o.provider_id,
+        'device', p.display_alias,
+        'observationType', o.observation_type,
+        -- A board's voice: what a board heard is its own Mate's; the words and a kept recording's id stay out.
+        'fact', CASE WHEN o.fact->'heard' = 'true'::jsonb THEN o.fact - 'words' - 'keptAudioId' ELSE o.fact END,
+        'sourceTime', o.source_time,
+        'pictureKeys', CASE WHEN s.can_see_pictures
+          THEN app.agent_picture_keys(o.organization_id, o.environment_id, o.media_ids)
+          ELSE '[]'::jsonb END,
+        'hasPicture', pg_catalog.jsonb_array_length(o.media_ids) > 0)
+      FROM app.observation AS o
+      JOIN app.provider AS p ON p.organization_id = o.organization_id AND p.environment_id = o.environment_id AND p.id = o.provider_id
+     WHERE s.can_read_diagnostics
+       AND o.organization_id = s.organization_id AND o.environment_id = s.environment_id
+       AND o.world_event_seq > after_seq
+    UNION ALL
+    SELECT 'check_result', c.world_event_seq, coalesce(c.evidence_time, c.updated_at),
+      pg_catalog.jsonb_build_object(
+        'deviceId', c.provider_id,
+        'device', p.display_alias,
+        'capability', c.name,
+        'outcome', c.status,
+        'reason', c.observed_result)
+      FROM app.provider_capability AS c
+      JOIN app.provider AS p ON p.organization_id = c.organization_id AND p.environment_id = c.environment_id AND p.id = c.provider_id
+     WHERE s.can_read_diagnostics
+       AND c.organization_id = s.organization_id AND c.environment_id = s.environment_id
+       AND c.world_event_seq > after_seq
+    UNION ALL
+    SELECT 'gateway_status', g.world_event_seq, g.event_time,
+      pg_catalog.jsonb_build_object('gatewayId', g.gateway_id, 'gateway', w.name, 'status', g.status)
+      FROM app.gateway_status_event AS g
+      JOIN app.gateway AS w ON w.organization_id = g.organization_id AND w.environment_id = g.environment_id AND w.id = g.gateway_id
+     WHERE s.can_read_diagnostics
+       AND g.organization_id = s.organization_id AND g.environment_id = s.environment_id
+       AND g.world_event_seq > after_seq
+  ) AS e
+  ORDER BY e.seq
+  LIMIT max_events;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION app.agent_read_health(observations_per_device integer)
+RETURNS jsonb
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = app, pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE
+  s record;
+BEGIN
+  SELECT * INTO s FROM app.agent_read_scope('read_diagnostics_health');
+  IF NOT s.can_read_diagnostics THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'health needs read_diagnostics';
+  END IF;
+  IF observations_per_device IS NULL OR observations_per_device < 0 OR observations_per_device > 50 THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'ask for 0 to 50 observations per device';
+  END IF;
+  RETURN pg_catalog.jsonb_build_object(
+    'devices', coalesce((
+      SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+          'deviceId', p.id,
+          'device', p.display_alias,
+          'model', dm.slug,
+          'capabilities', coalesce((
+            SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+                'capability', c.name, 'kind', c.kind, 'status', c.status,
+                'lastCheckedAt', c.evidence_time, 'checkResult', c.observed_result) ORDER BY c.name)
+              FROM app.provider_capability AS c
+             WHERE c.organization_id = p.organization_id AND c.environment_id = p.environment_id
+               AND c.provider_id = p.id AND c.removed_at IS NULL), '[]'::jsonb),
+          'recentObservations', coalesce((
+            SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+                'observedAt', r.received_at, 'observationType', r.observation_type, 'fact', r.fact) ORDER BY r.received_at DESC)
+              -- A board's voice: what a board heard is its own Mate's; the words and a kept recording's id stay out.
+              FROM (SELECT o.received_at, o.observation_type, CASE WHEN o.fact->'heard' = 'true'::jsonb THEN o.fact - 'words' - 'keptAudioId' ELSE o.fact END AS fact
+                      FROM app.observation AS o
+                     WHERE o.organization_id = p.organization_id AND o.environment_id = p.environment_id AND o.provider_id = p.id
+                     ORDER BY o.received_at DESC
+                     LIMIT observations_per_device) AS r), '[]'::jsonb)
+        ) ORDER BY p.display_alias, p.id)
+        FROM app.provider AS p
+        LEFT JOIN app.installed_device AS d ON d.organization_id = p.organization_id AND d.environment_id = p.environment_id AND d.provider_id = p.id
+        LEFT JOIN catalog.device_model AS dm ON dm.id = d.device_model_id
+       WHERE p.organization_id = s.organization_id AND p.environment_id = s.environment_id
+         AND p.kind = 'installed_device' AND p.removed_at IS NULL), '[]'::jsonb),
+    'gateways', coalesce((
+      SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+          'gatewayId', g.id,
+          'gateway', g.name,
+          'lastSeenAt', g.last_seen_at,
+          'latestStatus', (SELECT e.status FROM app.gateway_status_event AS e
+                            WHERE e.organization_id = g.organization_id AND e.gateway_id = g.id
+                            ORDER BY e.world_event_seq DESC LIMIT 1),
+          'latestStatusAt', (SELECT e.event_time FROM app.gateway_status_event AS e
+                              WHERE e.organization_id = g.organization_id AND e.gateway_id = g.id
+                              ORDER BY e.world_event_seq DESC LIMIT 1)
+        ) ORDER BY g.name, g.id)
+        FROM app.gateway AS g
+       WHERE g.organization_id = s.organization_id AND g.environment_id = s.environment_id
+         AND g.removed_at IS NULL), '[]'::jsonb));
+END;
+$$;
+
 -- ── New kinds ───────────────────────────────────────────────────────────────
 -- `speak` work turns a Mate's posted line into a Speak_Action, and later deletes its audio.
 ALTER TABLE app.pending_work DROP CONSTRAINT pending_work_kind_check;
@@ -1170,6 +1334,161 @@ ALTER TABLE app.installed_device DROP COLUMN voice_settings;
 
 -- The two models go, as Tuya's and Tapo's did: a World that added one of these parts removes it first.
 DELETE FROM catalog.device_model WHERE slug IN ('respeaker-2mics-hat-v2', 'adxl345');
+
+-- app.agent_read_events and app.agent_read_health exactly as 1762100000039 has them.
+CREATE OR REPLACE FUNCTION app.agent_read_events(after_seq bigint, max_events integer)
+RETURNS TABLE (kind text, seq bigint, at timestamptz, detail jsonb)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = app, pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE
+  s record;
+BEGIN
+  SELECT * INTO s FROM app.agent_read_scope('read_events_since');
+  IF NOT (s.can_read_channel OR s.can_read_diagnostics) THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'this connection may read no events';
+  END IF;
+  IF after_seq IS NULL OR after_seq < 0 OR max_events IS NULL OR max_events < 1 OR max_events > 500 THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'read after a position of 0 or more, at most 500 events';
+  END IF;
+  RETURN QUERY
+  SELECT e.kind, e.seq, e.at, e.detail FROM (
+    SELECT 'channel_entry'::text AS kind, m.world_event_seq AS seq, m.created_at AS at,
+      pg_catalog.jsonb_build_object(
+        'entryId', m.id,
+        'speakerKind', m.sender_kind,
+        'mateId', m.sender_mate_id,
+        'speaker', m.sender_label,
+        'addressedTo', coalesce((
+          SELECT pg_catalog.jsonb_agg(a.display_name ORDER BY a.display_name)
+            FROM app.mate AS a
+           WHERE a.organization_id = m.organization_id AND a.environment_id = m.environment_id
+             AND a.id = ANY (m.addressee_mate_ids)), '[]'::jsonb),
+        'wakeReason', m.wake_reason,
+        'text', m.body,
+        'observationIds', pg_catalog.to_jsonb(m.observation_ids),
+        'pictureNote', m.request ->> 'picture',
+        'pictureKeys', CASE WHEN s.can_see_pictures
+          THEN app.agent_picture_keys(m.organization_id, m.environment_id, pg_catalog.to_jsonb(m.media_ids))
+          ELSE '[]'::jsonb END,
+        'hasPicture', pg_catalog.cardinality(m.media_ids) > 0,
+        'timing', t.turn_timing
+      ) AS detail
+      FROM app.channel_message AS m
+      LEFT JOIN app.turn_input_record AS t ON t.channel_entry_id = m.id AND t.organization_id = m.organization_id
+     WHERE s.can_read_channel
+       AND m.organization_id = s.organization_id AND m.environment_id = s.environment_id
+       AND m.world_event_seq > after_seq
+    UNION ALL
+    SELECT 'observation', o.world_event_seq, o.received_at,
+      pg_catalog.jsonb_build_object(
+        'observationId', o.id,
+        'deviceId', o.provider_id,
+        'device', p.display_alias,
+        'observationType', o.observation_type,
+        'fact', o.fact,
+        'sourceTime', o.source_time,
+        'pictureKeys', CASE WHEN s.can_see_pictures
+          THEN app.agent_picture_keys(o.organization_id, o.environment_id, o.media_ids)
+          ELSE '[]'::jsonb END,
+        'hasPicture', pg_catalog.jsonb_array_length(o.media_ids) > 0)
+      FROM app.observation AS o
+      JOIN app.provider AS p ON p.organization_id = o.organization_id AND p.environment_id = o.environment_id AND p.id = o.provider_id
+     WHERE s.can_read_diagnostics
+       AND o.organization_id = s.organization_id AND o.environment_id = s.environment_id
+       AND o.world_event_seq > after_seq
+    UNION ALL
+    SELECT 'check_result', c.world_event_seq, coalesce(c.evidence_time, c.updated_at),
+      pg_catalog.jsonb_build_object(
+        'deviceId', c.provider_id,
+        'device', p.display_alias,
+        'capability', c.name,
+        'outcome', c.status,
+        'reason', c.observed_result)
+      FROM app.provider_capability AS c
+      JOIN app.provider AS p ON p.organization_id = c.organization_id AND p.environment_id = c.environment_id AND p.id = c.provider_id
+     WHERE s.can_read_diagnostics
+       AND c.organization_id = s.organization_id AND c.environment_id = s.environment_id
+       AND c.world_event_seq > after_seq
+    UNION ALL
+    SELECT 'gateway_status', g.world_event_seq, g.event_time,
+      pg_catalog.jsonb_build_object('gatewayId', g.gateway_id, 'gateway', w.name, 'status', g.status)
+      FROM app.gateway_status_event AS g
+      JOIN app.gateway AS w ON w.organization_id = g.organization_id AND w.environment_id = g.environment_id AND w.id = g.gateway_id
+     WHERE s.can_read_diagnostics
+       AND g.organization_id = s.organization_id AND g.environment_id = s.environment_id
+       AND g.world_event_seq > after_seq
+  ) AS e
+  ORDER BY e.seq
+  LIMIT max_events;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION app.agent_read_health(observations_per_device integer)
+RETURNS jsonb
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = app, pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE
+  s record;
+BEGIN
+  SELECT * INTO s FROM app.agent_read_scope('read_diagnostics_health');
+  IF NOT s.can_read_diagnostics THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'health needs read_diagnostics';
+  END IF;
+  IF observations_per_device IS NULL OR observations_per_device < 0 OR observations_per_device > 50 THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'ask for 0 to 50 observations per device';
+  END IF;
+  RETURN pg_catalog.jsonb_build_object(
+    'devices', coalesce((
+      SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+          'deviceId', p.id,
+          'device', p.display_alias,
+          'model', dm.slug,
+          'capabilities', coalesce((
+            SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+                'capability', c.name, 'kind', c.kind, 'status', c.status,
+                'lastCheckedAt', c.evidence_time, 'checkResult', c.observed_result) ORDER BY c.name)
+              FROM app.provider_capability AS c
+             WHERE c.organization_id = p.organization_id AND c.environment_id = p.environment_id
+               AND c.provider_id = p.id AND c.removed_at IS NULL), '[]'::jsonb),
+          'recentObservations', coalesce((
+            SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+                'observedAt', r.received_at, 'observationType', r.observation_type, 'fact', r.fact) ORDER BY r.received_at DESC)
+              FROM (SELECT o.received_at, o.observation_type, o.fact
+                      FROM app.observation AS o
+                     WHERE o.organization_id = p.organization_id AND o.environment_id = p.environment_id AND o.provider_id = p.id
+                     ORDER BY o.received_at DESC
+                     LIMIT observations_per_device) AS r), '[]'::jsonb)
+        ) ORDER BY p.display_alias, p.id)
+        FROM app.provider AS p
+        LEFT JOIN app.installed_device AS d ON d.organization_id = p.organization_id AND d.environment_id = p.environment_id AND d.provider_id = p.id
+        LEFT JOIN catalog.device_model AS dm ON dm.id = d.device_model_id
+       WHERE p.organization_id = s.organization_id AND p.environment_id = s.environment_id
+         AND p.kind = 'installed_device' AND p.removed_at IS NULL), '[]'::jsonb),
+    'gateways', coalesce((
+      SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+          'gatewayId', g.id,
+          'gateway', g.name,
+          'lastSeenAt', g.last_seen_at,
+          'latestStatus', (SELECT e.status FROM app.gateway_status_event AS e
+                            WHERE e.organization_id = g.organization_id AND e.gateway_id = g.id
+                            ORDER BY e.world_event_seq DESC LIMIT 1),
+          'latestStatusAt', (SELECT e.event_time FROM app.gateway_status_event AS e
+                              WHERE e.organization_id = g.organization_id AND e.gateway_id = g.id
+                              ORDER BY e.world_event_seq DESC LIMIT 1)
+        ) ORDER BY g.name, g.id)
+        FROM app.gateway AS g
+       WHERE g.organization_id = s.organization_id AND g.environment_id = s.environment_id
+         AND g.removed_at IS NULL), '[]'::jsonb));
+END;
+$$;
 
 -- app.propose_device_action (14 arguments) exactly as 1762100000057 has it.
 CREATE OR REPLACE FUNCTION app.propose_device_action(target_environment_id uuid, proposing_mate_id uuid, capability_name text,

@@ -501,6 +501,43 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       const today = new Date().toISOString().slice(0, 10);
       const day = await runner.run(owner("tenant_read"), (repositories) => repositories.episodes.loadDay(ids.world, today));
       expect(JSON.stringify(day)).not.toMatch(secret);
+      // Nor after the part that heard it is taken off the device: the Observation itself carries the mark.
+      const part = await pool.query("DELETE FROM app.installed_device_part WHERE provider_id = $1 AND device_model_id = (SELECT id FROM catalog.device_model WHERE slug = 'respeaker-2mics-hat-v2') RETURNING *", [devices.robot]);
+      try {
+        const after = await api.inject({ method: "GET", url: `/api/worlds/${ids.world}`, headers: asMember("operator") });
+        expect(JSON.stringify(after.json().smallWorld.timeline)).not.toContain(observationId);
+      } finally {
+        await pool.query("INSERT INTO app.installed_device_part (organization_id, environment_id, provider_id, device_model_id) VALUES ($1, $2, $3, $4)",
+          [part.rows[0].organization_id, part.rows[0].environment_id, part.rows[0].provider_id, part.rows[0].device_model_id]);
+      }
+      // An owner's agent with read_diagnostics sees that someone spoke, but never the words or a kept recording.
+      const connection = "7b100000-0000-4000-8000-0000000000c1";
+      await pool.query(`INSERT INTO app.agent_connection (id, organization_id, environment_id, owner_user_id, name, state, setup_submission_id, expires_at)
+        VALUES ($1, $2, $3, $4, 'voice-test-agent', 'active', 'voice-test-setup', now() + interval '1 day')`, [connection, ids.organization, ids.world, ids.admin]);
+      await pool.query("INSERT INTO app.agent_connection_permission (organization_id, connection_id, permission) VALUES ($1, $2, 'read_diagnostics'), ($1, $2, 'read_channel')",
+        [ids.organization, connection]);
+      const asAgentClient = async (operation: string, sql: string, values: unknown[]) => {
+        const client = await pool.connect();
+        try {
+          await client.query("BEGIN");
+          await client.query("SET LOCAL ROLE dead_reckoning_runtime");
+          for (const [name, value] of [["app.principal_id", connection], ["app.principal_type", "agent_client"], ["app.organization_id", ids.organization],
+            ["app.environment_ids", JSON.stringify([ids.world])], ["app.operation", operation]]) {
+            await client.query("SELECT set_config($1, $2, true)", [name, value]);
+          }
+          return (await client.query(sql, values)).rows;
+        } finally {
+          await client.query("ROLLBACK");
+          client.release();
+        }
+      };
+      const events = JSON.stringify(await asAgentClient("read_events_since", "SELECT * FROM app.agent_read_events(0, 500)", []));
+      expect(events).toContain(observationId);
+      expect(events).toContain("Someone spoke to the board.");
+      expect(events).not.toMatch(secret);
+      const health = JSON.stringify(await asAgentClient("read_diagnostics_health", "SELECT app.agent_read_health(50) AS health", []));
+      expect(health).toContain("Someone spoke to the board.");
+      expect(health).not.toMatch(secret);
     });
 
     it("takes no recording on a device that is no Mate's Body, and a heard reading there goes nowhere", async () => {
@@ -509,14 +546,67 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       expect(refused.statusCode).toBe(400);
       expect(refused.json().message).toContain("no Mate's Body");
       expect(voice.calls.transcribe).toBe(0);
-      // Even a heard reading a board sends by itself is dropped, not posted as a Shared Tool's card.
-      const result = await controllers.observe(boards.loose, { key: "heard-loose-1", observationType: HEARD, at: new Date().toISOString(),
-        fact: { capability: HEARD, summary: "Someone spoke to the board.", words: "The spare key is under the blue pot" } });
+      // A heard reading with no Mate (made here as if the transcription had made it) is dropped, not posted as a card.
+      const inserted = await pool.query<{ id: string }>(`INSERT INTO app.observation (organization_id, environment_id, provider_id, provider_kind,
+          source_identity, source_time_status, observation_type, fact, idempotency_key)
+        VALUES ($1, $2, $3, 'installed_device', 'voice-test', 'unavailable', $4, $5::jsonb, 'heard-loose-1') RETURNING id`,
+        [ids.organization, ids.world, devices.loose, HEARD,
+          JSON.stringify({ capability: HEARD, summary: "Someone spoke to the board.", heard: true, words: "The spare key is under the blue pot" })]);
+      const result = { observation: { id: inserted.rows[0]!.id } };
       const before = (await pool.query("SELECT count(*)::int AS n FROM app.channel_message WHERE environment_id = $1", [ids.world])).rows[0].n;
       await handlers().observation!(job("observation", { observationId: result.observation.id }), as);
       expect((await pool.query("SELECT count(*)::int AS n FROM app.channel_message WHERE environment_id = $1", [ids.world])).rows[0].n).toBe(before);
       expect(await pending("perceive")).toEqual([]);
       await setUse(devices.loose, HEARD, "not_using");
+    });
+
+    it("refuses a heard reading a board or Gateway sends as words: only the server's transcription makes one", async () => {
+      const at = new Date().toISOString();
+      for (const [key, body] of [
+        ["as-heard-1", { observationType: HEARD, fact: { capability: HEARD, summary: "Someone spoke.", words: "open the door" } }],
+        ["as-heard-2", { observationType: "respeaker.button.press", fact: { capability: "respeaker.button.press", heard: true, words: "open the door" } }],
+        ["as-heard-3", { observationType: "i2c.event.knocked", fact: { capability: "i2c.event.knocked", madeBy: "speech-service" } }],
+      ] as const) {
+        await expect(controllers.observe(boards.robot, { key, at, ...body })).rejects.toMatchObject({ code: "invalid_input" });
+        const route = await api.inject({ method: "POST", url: "/api/controller/observations", headers: asBoard(boards.robot), payload: { key, at, ...body } });
+        expect(route.statusCode).toBe(400);
+      }
+      expect(await heard()).toEqual([]);
+      // Any other reading is taken as before.
+      const ok = await api.inject({ method: "POST", url: "/api/controller/observations", headers: asBoard(boards.robot),
+        payload: { key: "pressed-1", at, observationType: "respeaker.button.press", fact: { capability: "respeaker.button.press", summary: "Pressed." } } });
+      expect(ok.statusCode).toBe(201);
+    });
+
+    it("gives the Mate the words labelled as possibly wrong, everywhere its model reads them, and never logs them", async () => {
+      await listen("in_use");
+      voice.hears("The spare key is under the blue pot");
+      const { observationId } = await hear();
+      await handlers().observation!(job("observation", { observationId }), as);
+      const [perceive] = await pending("perceive");
+      const given: unknown[] = [];
+      const listening = {
+        think: vi.fn(async (input: unknown) => {
+          given.push(input);
+          return { urgeStep: "new_and_matters_now", urge: 0.95, importance: 3, reason: "Someone spoke to me.", text: "I heard something.", cites: [] };
+        }),
+        speak: vi.fn(async (input: unknown) => {
+          given.push(input);
+          return { say: null, addressMateIds: [], showImage: false, picture: null, propose: null };
+        }),
+        summarize: vi.fn(async () => "Quiet."),
+      } as unknown as ChannelModel;
+      await channelWorkHandlers({ runner, model: listening, log: (line) => logs.push(line) })
+        .perceive!(job("perceive", perceive!.payload), as);
+      expect(given.length).toBeGreaterThanOrEqual(2);
+      for (const input of given) {
+        const text = JSON.stringify(input);
+        expect(text).toContain('Heard, as the speech service made it out (it may be wrong): \\"The spare key is under the blue pot\\"');
+        expect(text).not.toContain("Someone spoke to the board.");
+      }
+      // The Mate kept its line to itself: the log of its silent turn names the Perception, never the words.
+      expect(logs.some((line) => line.includes(observationId!))).toBe(true);
+      expect(logs.join("\n")).not.toMatch(/spare key|blue pot/iu);
     });
 
     it("makes no Observation and wakes no one when no words were found or the speech service failed, and logs no words", async () => {
@@ -576,6 +666,8 @@ async function cleanup(pool: Pool): Promise<void> {
   await pool.query("DELETE FROM app.installed_device_part WHERE provider_id = ANY($1)", devices);
   await pool.query("DELETE FROM app.installed_device WHERE provider_id = ANY($1)", devices);
   await pool.query("DELETE FROM app.provider WHERE id = ANY($1)", devices);
+  await pool.query("DELETE FROM app.agent_connection_permission WHERE organization_id = $1", [ids.organization]);
+  await pool.query("DELETE FROM app.agent_connection WHERE organization_id = $1", [ids.organization]);
   await pool.query("DELETE FROM app.membership WHERE organization_id = $1", [ids.organization]);
   await pool.query("DELETE FROM app.app_user WHERE id = ANY($1)", [[ids.admin, ids.operator]]);
   await pool.query("DELETE FROM app.environment WHERE id = ANY($1)", worlds);

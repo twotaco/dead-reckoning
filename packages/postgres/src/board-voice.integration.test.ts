@@ -436,7 +436,8 @@ describeDatabase("PostgreSQL: a board's voice and sense of motion (the database)
     const definitions = async (client: PoolClient) => (await client.query(`
       SELECT p.oid::regprocedure::text AS name, p.prosrc FROM pg_proc AS p
       WHERE p.oid IN ('catalog.check_action_entries()'::regprocedure, 'catalog.check_gateway_ways()'::regprocedure,
-                      'app.try_device_action(uuid, uuid, text, jsonb)'::regprocedure,
+                      'app.try_device_action(uuid, uuid, text, jsonb)'::regprocedure, 'app.agent_read_events(bigint, integer)'::regprocedure,
+                      'app.agent_read_health(integer)'::regprocedure,
                       'app.propose_device_action(uuid, uuid, text, jsonb, text, uuid, uuid, uuid, uuid, text, text, jsonb, text, boolean)'::regprocedure)
       ORDER BY 1`)).rows;
     const shape = async (client: PoolClient) => (await client.query(`
@@ -461,6 +462,8 @@ describeDatabase("PostgreSQL: a board's voice and sense of motion (the database)
         "app.try_device_action": latest("1762100000057_tuya_cloud_gateway.sql", "CREATE OR REPLACE FUNCTION app.try_device_action("),
         "catalog.check_action_entries": latest("1762100000072_steer_gateway_cameras.sql", "CREATE OR REPLACE FUNCTION catalog.check_action_entries()"),
         "catalog.check_gateway_ways": latest("1762100000068_tapo_local_gateway.sql", "CREATE OR REPLACE FUNCTION catalog.check_gateway_ways()"),
+        "app.agent_read_events": latest("1762100000039_agent_read_tools.sql", "CREATE FUNCTION app.agent_read_events("),
+        "app.agent_read_health": latest("1762100000039_agent_read_tools.sql", "CREATE FUNCTION app.agent_read_health("),
       };
       for (const row of after) {
         const key = Object.keys(original).find((name) => row.name.startsWith(name))! as keyof typeof original;

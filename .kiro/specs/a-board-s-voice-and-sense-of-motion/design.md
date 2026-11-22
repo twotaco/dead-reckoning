@@ -317,3 +317,14 @@ An independent review of the pull request found the following, fixed on the same
 - **No line plays late or in quiet hours.** `app.claimed_speech` also requires the line to be under ten minutes old, and the board reads `quietNow` from its settings and does not play a line during quiet hours.
 - **The test tone honours the owner.** It plays only while speaking is switched on and it is not quiet hours; otherwise there is no speaker check yet, and nothing changes.
 - **`mate: false` is read from the Body's own models**, not from any model with a capability of the same name, in `app.propose_device_action`.
+
+A second verification pass found more, also fixed:
+
+- **The agent read tools.** `app.agent_read_events` and `app.agent_read_health` (039, never redefined) returned every Observation's whole fact to an owner's agent with read_diagnostics. Migration 074 replaces both with copies that take `words` and `keptAudioId` out of a heard Observation's fact; the agent still sees that someone spoke, when, and for how long. Down restores 039's bodies exactly. `agent_read_turn_facts` (latest 065) is not changed: a Mate's Thoughts and turn inputs about what it heard may quote the words, as its own Channel line may; whether an owner's agent should see those is an open question for the owner, in the pull request.
+- **The log.** A Mate's silent turn on something its board heard logs the Perception's id and that it was heard, never its summary (Requirement 8.6).
+- **What the model is given.** `observationSummary` now returns the labelled words ("Heard, as the speech service made it out (it may be wrong): …") for a heard Observation, so the Perception, the Mate's sensed reading, its latest reports and its Thought input all carry the label (Requirement 5.6, 8.5).
+- **The dock's bump.** When the board stops being busy (its Roomba moving for any reason, including its own schedule, or a line playing), the motion gate starts its three quiet seconds then (`MotionGate.settle`), so the bump of docking is not reported (Requirement 6.5).
+- **The board honours `embodied`.** On a device that is no Mate's Body, listening reads as off on the board too.
+- **The microphones' check** never runs while a line plays or just after.
+- **A heard reading comes only from the transcription.** `observeFor` refuses, from a board or a Gateway, an Observation of a heard capability or one claiming to be heard or made by the speech service; only the server's own transcription path makes one.
+- **The mark is on the Observation.** The server's transcription sets `fact.heard = true`, and every filter (`NOT_HEARD_SQL`, the agent reads, `observationSummary`) checks it first, so taking the part off the device later does not bring old transcripts back into view.

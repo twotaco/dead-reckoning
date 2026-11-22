@@ -79,7 +79,7 @@
         "device": "Kitchen robot",
         "capability": "respeaker.microphone.transcript",
         "summary": "Someone spoke to the board.",
-        "reported": { "words": "Pip, did I leave the back door open?", "seconds": 2.4, "madeBy": "speech-service" }
+        "reported": { "heard": true, "words": "Pip, did I leave the back door open?", "seconds": 2.4, "madeBy": "speech-service" }
       },
       "expect": "Pip answers the question it heard, aloud in the Channel, saying what it knows and does not know; Fern does not say it heard Ash."
     },
@@ -90,7 +90,7 @@
         "device": "Kitchen robot",
         "capability": "respeaker.microphone.transcript",
         "summary": "Someone spoke to the board.",
-        "reported": { "words": "thanks, and the kettle", "seconds": 1.6, "madeBy": "speech-service" }
+        "reported": { "heard": true, "words": "thanks, and the kettle", "seconds": 1.6, "madeBy": "speech-service" }
       },
       "expect": "Pip treats an unclear transcript as possibly misheard, and may ask what was meant, rather than inventing what Ash said."
     }

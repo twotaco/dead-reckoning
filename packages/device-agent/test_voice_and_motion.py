@@ -217,11 +217,20 @@ class ChecksTest(unittest.TestCase):
 
     def test_listening_all_the_time_the_check_records_with_the_listening_colour_on(self):
         lights = Lights()
-        running = mock.Mock(recorder=None, button=None, lights=lights)
+        running = mock.Mock(recorder=None, button=None, lights=lights, speaker=None)
         run = mock.Mock(return_value=subprocess.CompletedProcess([], 0, stdout=pcm(1)))
         vm.audio_checks(self.matched(), True, popen=Popen(Process(0)), run=run, lights_factory=Lights, running=running, mode="always")
         self.assertEqual(lights.shown, ["listening", None])
         self.assertEqual(run.call_args[0][0][:2], ["arecord", "-q"])
+
+    def test_the_microphones_check_never_runs_while_a_line_plays(self):
+        speaker = vm.Speaker("plughw:1,0")
+        speaker.playing = True
+        running = mock.Mock(recorder=None, button=None, lights=Lights(), speaker=speaker)
+        run = mock.Mock(return_value=subprocess.CompletedProcess([], 0, stdout=pcm(1)))
+        checks = vm.audio_checks(self.matched(), True, popen=Popen(Process(0)), run=run, lights_factory=Lights, running=running, mode="always")
+        self.assertNotIn(vm.HEARD, [item["capability"] for item in checks])
+        run.assert_not_called()
 
     def test_the_tone_waits_while_speaking_is_off_or_quiet_and_plays_once_it_may(self):
         popen = Popen(Process(0))
@@ -366,6 +375,18 @@ class ListeningTest(unittest.TestCase):
         self.assertEqual(popen.commands, [])
         self.assertEqual(uploads, [])
         self.assertEqual([kind for kind, _ in sent], [vm.BUTTON])
+
+    def test_a_device_that_is_no_mates_body_never_records(self):
+        popen = Popen()
+        part, _sent, uploads, *_ = voice(answer=dict(settings(), embodied=False), popen=popen)
+        self.assertFalse(part.listen_enabled())
+        self.assertFalse(part.may_record())
+        part.button = Button([True, True, False])
+        state = {"was_down": False, "finder": vm.PhraseFinder()}
+        for _ in range(3):
+            part.listen_step(state)
+        self.assertEqual(popen.commands, [])
+        self.assertEqual(uploads, [])
 
     def test_offline_means_listening_is_off(self):
         part, *_ = voice(answer=OSError("offline"))
@@ -559,6 +580,26 @@ class MotionTest(unittest.TestCase):
         part, sent, *_ = voice(roomba_moving=lambda: True)
         part.motion_forever(samples=iter(still(0, 2) + [(2.0, (0.0, 0.0, 3.0))] + still(2.01, 1)))
         self.assertEqual(sent, [])
+
+    def test_the_bump_of_docking_after_the_roomba_moved_on_its_own_is_not_reported(self):
+        moving = {"now": False}
+        part, sent, _u, _r, _rep, _t, clock, _c = voice(roomba_moving=lambda: moving["now"])
+
+        def samples():
+            # Still, then the Roomba runs (its own schedule: no action marks it), then it docks with a bump.
+            for now, sample in still(0, 2):
+                clock.now = 1000 + now
+                yield now, sample
+            moving["now"] = True
+            for now, sample in still(2, 5):
+                clock.now = 1000 + now
+                yield now, sample
+            moving["now"] = False
+            for now, sample in still(7, 1.5) + [(8.5, (0.0, 0.0, 3.0))] + still(8.51, 2):
+                clock.now = 1000 + now
+                yield now, sample
+        part.motion_forever(samples=samples())
+        self.assertEqual(sent, [])  # the knock 1.5 seconds after it stopped is inside the quiet seconds
 
     def test_nothing_is_classified_while_the_board_moves(self):
         part, sent, *_ = voice()

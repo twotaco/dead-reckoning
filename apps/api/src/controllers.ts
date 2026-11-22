@@ -201,13 +201,15 @@ export class ControllerService {
         // The words are kept out of the summary, which other places show; only the Mate is given them, labelled as the
         // speech service's: what a person said as it made it out, never certainly their words.
         summary: "Someone spoke to the board.",
+        // The mark that keeps it out of every view but its own Mate's, whatever later happens to the device's parts.
+        heard: true,
         words: said,
         seconds: recordingSeconds(audio.byteLength),
         madeBy: "speech-service",
         ...(keptAudioId === undefined ? {} : { keptAudioId }),
       },
       mediaIds: [],
-    });
+    }, true);
     return { observationId: result.observation.id };
   }
 
@@ -305,8 +307,16 @@ export class ControllerService {
   }
 
   /** The same, for a device already authenticated; the scope's operation must be observation_ingest. */
-  async observeFor({ context, providerId, source = "controller" }: DeviceScope, body: unknown): Promise<ObservationIngestResult> {
+  async observeFor({ context, providerId, source = "controller" }: DeviceScope, body: unknown,
+    transcribed = false): Promise<ObservationIngestResult> {
     const input = parseControllerObservation(body);
+    // What a board heard reaches Animates only as a recording, which the server checks and transcribes itself: a board
+    // or a Gateway never sends it as words, so it can never get round the owner's switch, the Mate or the labels.
+    if (!transcribed) {
+      const heard = input.fact.heard === true || input.fact.madeBy === "speech-service"
+        || (await this.runner.run(context, (repositories) => repositories.voice.heardCapabilities(providerId))).includes(input.observationType);
+      if (heard) throw new ControllerError("invalid_input", "What a board hears is sent as a recording, never as words.");
+    }
     try {
       return await new ObservationIngestService(this.runner).ingest(context, {
         schemaVersion: 1,
