@@ -158,8 +158,9 @@ const boardStills = new S3Client({ region: awsRegion });
 
 // The device agent a board downloads when its owner pastes the line from the device card.
 const deviceAgentDir = new URL("../../../packages/device-agent/", import.meta.url);
-// The agent's Safe Return Home and bounded movement modules, served by name from this fixed list only.
-const DEVICE_AGENT_MODULES = ["device_driver.py", "return_home.py", "roomba_960_driver.py", "bounded_movement.py", "movement_loop.py"] as const;
+// The agent's Safe Return Home, bounded movement, and voice and motion modules, served by name from this fixed list only.
+const DEVICE_AGENT_MODULES = ["device_driver.py", "return_home.py", "roomba_960_driver.py", "bounded_movement.py", "movement_loop.py",
+  "voice_and_motion.py"] as const;
 const deviceAgent = existsSync(new URL("animates_agent.py", deviceAgentDir))
   ? {
       installer: await readFile(new URL("install.sh", deviceAgentDir), "utf8"),

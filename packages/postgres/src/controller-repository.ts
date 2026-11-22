@@ -36,7 +36,11 @@ export type DeviceInventory = Readonly<{
 }>;
 
 /** A registry model's public rules for recognizing it on a board. */
-export type RecognitionRule = Readonly<{ model: string; via: string; protocol: string | null; match: unknown }>;
+export type RecognitionRule = Readonly<{
+  model: string; via: string; protocol: string | null; match: unknown;
+  /** How the part is wired, when its way says (a board's voice: the button's GPIO, the lights' SPI device and count). */
+  wiring?: Readonly<Record<string, unknown>>;
+}>;
 
 export class ControllerReportError extends Error {
   constructor(message: string) {
@@ -77,12 +81,14 @@ export class PgControllerRepository implements ControllerRepository {
       ORDER BY m.slug, c.position
     `);
     return result.rows.map((row) => {
-      const connection = row.connection as { via?: unknown; protocol?: unknown; match?: unknown };
+      const connection = row.connection as { via?: unknown; protocol?: unknown; match?: unknown; wiring?: unknown };
+      const wiring = connection.wiring;
       return {
         model: String(row.slug),
         via: typeof connection.via === "string" ? connection.via : "",
         protocol: typeof connection.protocol === "string" ? connection.protocol : null,
         match: connection.match ?? null,
+        ...(typeof wiring === "object" && wiring !== null && !Array.isArray(wiring) ? { wiring: wiring as Record<string, unknown> } : {}),
       };
     });
   }

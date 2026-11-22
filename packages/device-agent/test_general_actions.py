@@ -76,8 +76,10 @@ class HandlerTableTest(unittest.TestCase):
         self.assertEqual(runner.finished, [("not_sent", "failed", "This board doesn't know that action.")] * 2)
 
     def test_the_movement_verbs_are_still_in_the_table(self):
+        # A board's voice and sense of motion (Requirement 1.2) adds speak and show-light beside them.
         self.assertEqual(sorted(Runner(Watcher()).handlers()),
-                         ["bounded-movement-sequence", "bounded-run", "dock", "end-movement-loop", "find", "take-picture"])
+                         ["bounded-movement-sequence", "bounded-run", "dock", "end-movement-loop", "find", "show-light", "speak",
+                          "take-picture"])
 
 
 class TakePictureTest(unittest.TestCase):

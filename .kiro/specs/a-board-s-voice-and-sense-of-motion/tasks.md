@@ -77,10 +77,10 @@ Rules that hold for every group:
   - _Requirements: 4.1, 4.6, 5.1-5.8, 8.2, 8.4, 8.6_
   - _Tests that prove it: 3.3._
 
-- [ ] 4. The board program
-  - [ ] 4.1 Add `packages/device-agent/voice_and_motion.py` with `find_audio`, `Speaker`, `Listener`, `MotionReader`, `Lights` and the shared suppression lock, using only the standard library, `aplay` and `arecord`. Wire it into `animates_agent.py` (the handler table, the inventory finders, the Roomba run's start and end, the settings poll), and add the module to `install.sh` and the agent's module route. Everything starts only when its part is found.
-  - [ ] 4.2 Add the accelerometer to `I2C_DRIVERS` so `find_i2c` identifies and checks it, and give the five checks in the design.
-  - [ ] 4.3 Write `packages/device-agent/test_voice_and_motion.py`:
+- [x] 4. The board program
+  - [x] 4.1 Add `packages/device-agent/voice_and_motion.py` with `find_audio`, `Speaker`, `Listener`, `MotionReader`, `Lights` and the shared suppression lock, using only the standard library, `aplay` and `arecord`. Wire it into `animates_agent.py` (the handler table, the inventory finders, the Roomba run's start and end, the settings poll), and add the module to `install.sh` and the agent's module route. Everything starts only when its part is found.
+  - [x] 4.2 Add the accelerometer to `I2C_DRIVERS` so `find_i2c` identifies and checks it, and give the five checks in the design.
+  - [x] 4.3 Write `packages/device-agent/test_voice_and_motion.py`:
     - `find_audio` finds the card in a captured `aplay -l` listing, and finds nothing without it.
     - Each classifier on recorded sample sequences: knock, tip, lift, carry, a Roomba run, and a still board; each gives the right event or none.
     - The ten-second rate limit, and no event during a run, during playback, or for three seconds after either.
@@ -90,7 +90,7 @@ Rules that hold for every group:
     - The `speak` handler reports `successful` when the player exits 0, `not_sent` when the audio cannot be fetched or the player exits non-zero, and never says "heard".
     - The `show-light` handler.
     - A board with neither part starts none of this, and an exception in any part does not stop the Roomba's agent.
-  - [ ] 4.4 Run `npm run build`, `npm run lint`, `npm test`, `npm run test:device-agent`, and report the counts.
+  - [x] 4.4 Run `npm run build`, `npm run lint`, `npm test`, `npm run test:device-agent`, and report the counts.
   - _Requirements: 1.4, 2.11, 4.1-4.7, 6.1-6.7, 7.1-7.4, 8.1, 8.3, 9.1-9.5_
   - _Tests that prove it: 4.3._
 
