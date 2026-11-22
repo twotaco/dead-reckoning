@@ -8,6 +8,14 @@ import type { VerifiedPrincipalContext } from "./transaction-runner.js";
 
 import { operatingHours, worldMode } from "./director-settings.js";
 import { readSpendAlarm, readTalkativeness, type OperatingHours, type WorldMode } from "./world-setup-repository.js";
+import { settingsOf, type VoiceSettings } from "./voice-repository.js";
+
+/** A board's voice: the owner's settings on a device, and how its latest line said aloud ended. */
+export type DeviceVoice = Readonly<{
+  settings: VoiceSettings;
+  /** The latest Speak_Action that ended, with what the board or the database said; null before any. */
+  lastSpoken: Readonly<{ at: string; commandStatus: string; summary: string | null; blockedReason: string | null }> | null;
+}>;
 export type RegistryDeviceModel = Readonly<{
   id: string;
   slug: string | null;
@@ -74,6 +82,19 @@ export type DeviceSteering = Readonly<{
   recentStills?: readonly Readonly<{ observationId: string; at: string; pan: number; tilt: number; mediaId: string }>[];
 }>;
 
+function voiceOf(row: Record<string, unknown>): DeviceVoice {
+  const last = typeof row.last_spoken === "object" && row.last_spoken !== null ? row.last_spoken as Record<string, unknown> : null;
+  return {
+    settings: settingsOf(row.voice_settings),
+    lastSpoken: last === null || typeof last.at !== "string" ? null : {
+      at: new Date(last.at).toISOString(),
+      commandStatus: String(last.commandStatus),
+      summary: typeof last.summary === "string" ? last.summary : null,
+      blockedReason: typeof last.blockedReason === "string" ? last.blockedReason : null,
+    },
+  };
+}
+
 function steeringOf(row: Record<string, unknown>): DeviceSteering {
   const list = (value: unknown) => Array.isArray(value)
     ? value.filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null) : [];
@@ -135,6 +156,8 @@ export type WorkspaceSnapshot = Readonly<{
     bodyProviderId: string | null;
     /** The Mate's portrait in the World's image store, or null for none. */
     portraitImageId: string | null;
+    /** A board's voice: the voice its lines are said aloud in, or null for the default. */
+    speechVoice?: string | null;
   }>[];
   devices: readonly Readonly<{
     providerId: string;
@@ -162,6 +185,8 @@ export type WorkspaceSnapshot = Readonly<{
     }> | null;
     /** Steer gateway cameras: where a camera that turns may look. Absent from older snapshots. */
     steering?: DeviceSteering;
+    /** A board's voice and sense of motion: the owner's voice and hearing settings. Absent from older snapshots. */
+    voice?: DeviceVoice;
   }>[];
   capabilities: readonly Readonly<{
     providerId: string;
@@ -254,6 +279,13 @@ export class PgWorldRepository implements WorldRepository {
                h.id AS held_id, h.board AS held_board, h.host AS held_host, h.held_at,
                i.inventory, i.reported_at AS inventory_reported_at, i.confirmed_at AS inventory_confirmed_at,
                g.id AS gateway_id, g.name AS gateway_name, g.last_seen_at AS gateway_last_seen_at, g.speaks AS gateway_speaks,
+               -- A board's voice: the owner's settings and how the latest line said aloud ended.
+               d.voice_settings,
+               (SELECT jsonb_build_object('at', a.finished_at, 'commandStatus', a.command_status,
+                                          'summary', a.device_response->>'summary', 'blockedReason', a.blocked_reason)
+                FROM app.action_record AS a
+                WHERE a.provider_id = p.id AND a.command->>'action' = 'speak' AND a.finished_at IS NOT NULL
+                ORDER BY a.finished_at DESC LIMIT 1) AS last_spoken,
                -- Steer gateway cameras: the device's Saved_Views, the ranges its owner set, and its last move of its own.
                (SELECT jsonb_agg(jsonb_build_object('id', v.id, 'name', v.name, 'pan', v.pan, 'tilt', v.tilt, 'source', v.source,
                                                     'presetName', v.preset_name, 'stillMediaId', v.still_media_id) ORDER BY v.name)
@@ -395,6 +427,7 @@ export class PgWorldRepository implements WorldRepository {
           talkativeness: readTalkativeness(profile),
           bodyProviderId: row.body_provider_id === null || row.body_provider_id === undefined ? null : String(row.body_provider_id),
           portraitImageId: row.portrait_image_id === null || row.portrait_image_id === undefined ? null : String(row.portrait_image_id),
+          speechVoice: typeof (profile as { speechVoice?: unknown }).speechVoice === "string" ? String((profile as { speechVoice: string }).speechVoice) : null,
         };
       }),
       devices: devices.rows.map((row) => ({
@@ -423,6 +456,7 @@ export class PgWorldRepository implements WorldRepository {
           speaks: speaksList(row.gateway_speaks),
         },
         steering: steeringOf(row),
+        voice: voiceOf(row),
         found: row.inventory === null || row.inventory === undefined ? null : {
           inventory: row.inventory,
           reportedAt: isoTime(row.inventory_reported_at),

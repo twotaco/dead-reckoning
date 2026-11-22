@@ -94,12 +94,12 @@ Rules that hold for every group:
   - _Requirements: 1.4, 2.11, 4.1-4.7, 6.1-6.7, 7.1-7.4, 8.1, 8.3, 9.1-9.5_
   - _Tests that prove it: 4.3._
 
-- [ ] 5. The web app
-  - [ ] 5.1 On a board's card, add the Voice and hearing block (quiet hours, listening mode, keep recordings), shown only when the board has the part, and the Mate's voice choice on its settings. Read the real props of each Crew component from source before using it.
-  - [ ] 5.2 Show whether listening is on and in which mode, and a failed Speak_Action's reason, on the card.
-  - [ ] 5.3 Offer the lights action in Try it with its two colours, from its entry.
-  - [ ] 5.4 Component tests: the block shows only for a board with the part; saving sends one request; the listening mode shows only with the switch on; Try it offers lights and not speak; a card with no part is unchanged.
-  - [ ] 5.5 Run `npm run build`, `npm run lint`, `npm test`, and report the counts.
+- [x] 5. The web app
+  - [x] 5.1 On a board's card, add the Voice and hearing block (quiet hours, listening mode, keep recordings), shown only when the board has the part, and the Mate's voice choice on its settings. Read the real props of each Crew component from source before using it.
+  - [x] 5.2 Show whether listening is on and in which mode, and a failed Speak_Action's reason, on the card.
+  - [x] 5.3 Offer the lights action in Try it with its two colours, from its entry.
+  - [x] 5.4 Component tests: the block shows only for a board with the part; saving sends one request; the listening mode shows only with the switch on; Try it offers lights and not speak; a card with no part is unchanged.
+  - [x] 5.5 Run `npm run build`, `npm run lint`, `npm test`, and report the counts.
   - _Requirements: 3.2, 3.4, 4.8, 7.3, 9.6_
 
 - [ ] 6. The scenes, the epic and the notes

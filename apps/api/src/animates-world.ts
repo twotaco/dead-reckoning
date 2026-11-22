@@ -9,7 +9,7 @@ import type {
   WorkspaceSnapshot,
 } from "@dead-reckoning/postgres";
 
-import { parseWorldTheme } from "@dead-reckoning/application";
+import { parseWorldTheme, SPEECH_VOICES } from "@dead-reckoning/application";
 import { actionEntryOf, splitReason, type ActionEntry } from "@dead-reckoning/domain";
 import { isImageId, publicImagePath, publicStillPath, themeView, type SkinImage, type SkinImageStore, type ThemeView } from "./skin-images.js";
 
@@ -26,6 +26,8 @@ export type WorldView = Readonly<{
   worldSlug: string;
   /** The World's own time zone (IANA), for showing its times as its day runs; null when none is known. */
   timeZone: string | null;
+  /** A board's voice: the voices a Mate's lines may be said aloud in. */
+  speechVoices?: readonly string[];
   platform: Readonly<{ name: string; tagline: string }>;
   /** The world's skin, or null for the default look. */
   theme: ThemeView | null;
@@ -47,6 +49,8 @@ export type WorldView = Readonly<{
       traits: readonly string[];
       /** 0.5 (quiet) to 1.5 (chatty). */
       talkativeness: number;
+      /** A board's voice: the voice its lines are said aloud in, or null for the default. */
+      speechVoice?: string | null;
       /** The device this Mate is, or null while its Body is not connected. */
       bodyDeviceId: string | null;
       /** Where the Mate's portrait loads from, or null when it has none. */
@@ -109,6 +113,8 @@ export type WorldView = Readonly<{
       lastAction?: DeviceActionView | null;
       /** Steer gateway cameras: where a device that turns may look; null for any other device. */
       steering?: SteeringView | null;
+      /** A board's voice and sense of motion: speaking and listening on a device with a speaker or microphones; null otherwise, and for the public. */
+      voice?: VoiceView | null;
     }>[];
     timeline: readonly TimelineEntry[];
     /** The World's Channel, oldest first. */
@@ -164,6 +170,23 @@ export type GatewayLink = Readonly<{
 }>;
 
 /** Steer gateway cameras: a device that turns to saved views or a free position, as its card and page show it. */
+/** A board's voice: what the card shows of a device's speaker and microphones, and the owner's settings for them. */
+export type VoiceView = Readonly<{
+  /** The device has a speaker (an action that does `speak`), and its capability's name. */
+  speaker: string | null;
+  /** The device has microphones (a read marked heard), and its capability's name. */
+  microphones: string | null;
+  /** Listening as it is now: off until the owner turns the listen capability on, then by button or all the time. */
+  listening: "off" | "button" | "always";
+  /** The owner's chosen mode, kept while listening is off. */
+  mode: "button" | "always";
+  keepAudio: boolean;
+  quietFrom: string | null;
+  quietTo: string | null;
+  /** The latest line the board was to say aloud and did not, with why; null when the last one played or none has. */
+  lastFailed: Readonly<{ at: string; reason: string }> | null;
+}>;
+
 export type SteeringView = Readonly<{
   /** The device's Saved_Views. */
   views: readonly Readonly<{
@@ -192,6 +215,40 @@ export function steersByView(definitions: readonly unknown[]): boolean {
 }
 
 const OWN_MOVE_MS = 24 * 3_600_000;
+
+/**
+ * A board's voice: the card's view of a device's speaker and microphones, found by what their registry entries say (an
+ * action that does `speak`, a read marked `"heard": true`), never by a model's name; null for a device with neither.
+ */
+export function voiceView(
+  device: WorkspaceSnapshot["devices"][number],
+  defined: readonly Readonly<{ name: string; kind?: unknown; action?: unknown; heard?: unknown }>[],
+  capabilities: readonly WorkspaceSnapshot["capabilities"][number][],
+): VoiceView | null {
+  const present = (name: string) => capabilities.find((capability) => capability.name === name && capability.hidden !== true);
+  const speaker = defined.find((item) => actionEntryOf(item)?.do === "speak" && present(item.name) !== undefined)?.name ?? null;
+  const microphones = defined.find((item) => item.kind === "read" && item.heard === true && present(item.name) !== undefined)?.name ?? null;
+  if (speaker === null && microphones === null) return null;
+  const settings = device.voice?.settings ?? {};
+  const mode = settings.listening === "always" ? "always" as const : "button" as const;
+  const listening = microphones !== null && present(microphones)?.ownerEnabled === true ? mode : "off" as const;
+  const last = device.voice?.lastSpoken ?? null;
+  return {
+    speaker, microphones, listening, mode,
+    keepAudio: settings.keepAudio === true,
+    quietFrom: settings.quietFrom ?? null,
+    quietTo: settings.quietTo ?? null,
+    // A line the owner's own switch cancelled did not fail; one the board didn't take or couldn't play did.
+    lastFailed: last === null || last.commandStatus === "sent" || (last.blockedReason ?? "").startsWith("the owner") ? null
+      : { at: last.at, reason: sentenceOf(last.blockedReason ?? last.summary ?? "It wasn't played.") },
+  };
+}
+
+function sentenceOf(text: string): string {
+  const trimmed = text.trim();
+  const capital = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+  return /[.!?]$/u.test(capital) ? capital : `${capital}.`;
+}
 
 function steeringView(
   steering: NonNullable<WorkspaceSnapshot["devices"][number]["steering"]> | undefined,
@@ -480,6 +537,8 @@ export class PgWorldService implements WorldService {
           board: device.board === null ? null : { ...device.board, reach: null, held: null },
           // Where a camera in someone's home may look is for its members.
           steering: null,
+          // So are a home's quiet hours and whether its microphones listen.
+          voice: null,
         })),
         episodes: episodes.flatMap((episode) => (episode.dayNumber === null || episode.title === null ? [] : [{
           id: episode.id,
@@ -646,6 +705,7 @@ export function projectWorld(
       steering: steeringView(device.steering, defined, (capability) =>
         snapshot.capabilities.find((item) => item.providerId === device.providerId && item.name === capability)?.latestValue ?? null,
       stillPath, now),
+      voice: voiceView(device, defined, snapshot.capabilities.filter((capability) => capability.providerId === device.providerId)),
     };
   });
 
@@ -654,6 +714,7 @@ export function projectWorld(
     worldId: snapshot.environment.id,
     worldSlug: snapshot.environment.slug,
     timeZone: snapshot.environment.timeZone ?? null,
+    speechVoices: SPEECH_VOICES,
     theme: themeView(parseWorldTheme(snapshot.environment.theme), imagePath),
     platform: {
       name: "Animates",
@@ -676,6 +737,7 @@ export function projectWorld(
         identitySummary: mate.identitySummary,
         traits: mate.traits,
         talkativeness: mate.talkativeness,
+        speechVoice: mate.speechVoice ?? null,
         bodyDeviceId: mate.bodyProviderId,
         portraitUrl: mate.portraitImageId === null ? null : imagePath(mate.portraitImageId),
       })),

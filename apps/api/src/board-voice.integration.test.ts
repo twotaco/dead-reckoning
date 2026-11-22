@@ -384,6 +384,19 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       expect((await pool.query("SELECT profile ? 'speechVoice' AS has FROM app.mate WHERE id = $1", [ids.hearer])).rows[0].has).toBe(false);
     });
 
+    it("shows members the device's voice and the voices to choose from, and gives the board its part's wiring", async () => {
+      await setVoice({ quietFrom: "22:00", quietTo: "07:00" });
+      const world = (await api.inject({ method: "GET", url: `/api/worlds/${ids.world}`, headers: asMember("operator") })).json();
+      const deviceOf = (id: string) => world.smallWorld.devices.find((device: { id: string }) => device.id === id);
+      expect(deviceOf(devices.robot).voice).toMatchObject({ speaker: SPEAK, microphones: HEARD, listening: "off", quietFrom: "22:00", quietTo: "07:00" });
+      expect(deviceOf(devices.plainRobot).voice).toBeNull();
+      expect(world.speechVoices).toEqual(expect.arrayContaining(["Matthew", "Amy"]));
+      const rules = (await api.inject({ method: "GET", url: "/api/controller/recognition", headers: asBoard(boards.robot) })).json().rules;
+      expect(rules).toContainEqual({ model: "respeaker-2mics-hat-v2", via: "audio", protocol: null, match: { soundCard: "seeed2micvoicec" },
+        wiring: { buttonGpio: 17, ledSpi: "/dev/spidev0.0", ledCount: 3 } });
+      expect(rules).toContainEqual({ model: "adxl345", via: "i2c", protocol: null, match: { i2cAddresses: [83, 29] } });
+    });
+
     it("gives the board its own switches and settings", async () => {
       await setVoice({ listening: "always", keepAudio: true });
       const read = await api.inject({ method: "GET", url: "/api/controller/voice-settings", headers: asBoard(boards.robot) });
