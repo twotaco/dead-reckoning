@@ -21,8 +21,16 @@ class MemoryImages implements SkinImageStore {
   async putDraft(address: SkinImageAddress) { this.drafts.add(this.#key(address)); }
   async keep(address: SkinImageAddress) {
     const key = this.#key(address);
-    if (this.drafts.delete(key)) this.kept.add(key);
-    return this.kept.has(key);
+    if (this.kept.has(key)) return "kept" as const;
+    if (!this.drafts.delete(key)) return null;
+    this.kept.add(key);
+    return "moved" as const;
+  }
+  async keepDraft(address: SkinImageAddress) {
+    const key = this.#key(address);
+    if (this.kept.has(key) || !this.drafts.delete(key)) return false;
+    this.kept.add(key);
+    return true;
   }
   async read() { return null; }
   async remove(address: SkinImageAddress) { this.kept.delete(this.#key(address)); this.drafts.delete(this.#key(address)); }
@@ -31,7 +39,8 @@ class MemoryImages implements SkinImageStore {
 function service(role: MemberWorld["role"] = "administrator", painter?: PortraitPainter) {
   const images = new MemoryImages();
   let portrait: string | null = null;
-  const setMatePortrait = vi.fn(async (_world: string, _mate: string, imageId: string | null) => {
+  const setMatePortrait = vi.fn(async (_world: string, mate: string, imageId: string | null) => {
+    if (mate !== MATE) throw new Error("No such Mate in this World.");
     const previous = portrait;
     portrait = imageId;
     return previous;
@@ -58,7 +67,7 @@ function service(role: MemberWorld["role"] = "administrator", painter?: Portrait
     portraits: { painter: paint, styleReferences: async () => [] },
   });
   vi.spyOn(users, "getWorld").mockResolvedValue({} as MemberWorldView);
-  return { users, images, setMatePortrait, paint, current: () => portrait };
+  return { users, images, setMatePortrait, paint, snapshot, current: () => portrait };
 }
 
 describe("Mate portraits", () => {
@@ -99,6 +108,28 @@ describe("Mate portraits", () => {
     await users.saveMatePortrait("good", OWNED, MATE, null);
     expect(current()).toBeNull();
     expect(images.kept.size).toBe(0);
+  });
+
+  it("a save that fails keeps a picture already kept, and removes only a draft it moved that nothing shows", async () => {
+    const { users, images, snapshot } = service();
+    const unknownMate = randomUUID();
+    // Another Mate's portrait, already kept and on show: a failed save naming it leaves it where it is.
+    const shown = randomUUID();
+    const key = `${ORG}/${OWNED}/${shown}`;
+    images.kept.add(key);
+    snapshot.mates.push({ ...snapshot.mates[0]!, id: randomUUID(), portraitImageId: shown as unknown as null });
+    await expect(users.saveMatePortrait("good", OWNED, unknownMate, shown)).rejects.toThrow("No such Mate");
+    expect(images.kept.has(key)).toBe(true);
+    // A kept picture nothing shows is still not this call's to remove: it moved nothing.
+    const unshown = randomUUID();
+    images.kept.add(`${ORG}/${OWNED}/${unshown}`);
+    await expect(users.saveMatePortrait("good", OWNED, unknownMate, unshown)).rejects.toThrow("No such Mate");
+    expect(images.kept.has(`${ORG}/${OWNED}/${unshown}`)).toBe(true);
+    // A fresh draft this call moved, shown nowhere: removed again.
+    const draft = await users.designMatePortrait("good", OWNED, MATE, undefined);
+    if (!("imageId" in draft)) throw new Error("expected a draft");
+    await expect(users.saveMatePortrait("good", OWNED, unknownMate, draft.imageId)).rejects.toThrow("No such Mate");
+    expect([...images.kept, ...images.drafts].some((stored) => stored.endsWith(draft.imageId))).toBe(false);
   });
 
   it("is for the World's owner only", async () => {

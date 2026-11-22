@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 
 import {
-  boardLine, BUILT_MODEL, PlainPage, Channel, CrewList, DeviceCards, EarlierTurns, formatWhen, isWorldId, loadWorld, MateCards, OutcomeEvidence, Skinned,
+  boardLine, BUILT_MODEL, PlainPage, DeviceCards, formatWhen, isWorldId, loadWorld, MateCards, OutcomeEvidence, Skinned,
   WorldEpisodes, WorldHead, WORLD_REFRESH_MS,
   type DeviceActionView, type DeviceModel, type FoundParts, type Route, type WorldView,
 } from "./Platform.js";
@@ -25,6 +25,8 @@ import { VERBS } from "./registry-find.js";
 import { Avatar } from "./ui/Avatar.js";
 import { ConfirmDialog, Dialog } from "./ui/Dialog.js";
 import { PortraitDialog } from "./ui/Portrait.js";
+import { ChannelTab } from "./ChannelTab.js";
+import type { Me } from "./People.js";
 
 export type MemberWorld = Readonly<{
   environmentId: string;
@@ -58,6 +60,8 @@ export type MemberWorldView = WorldView & Readonly<{
     /** The world's time zone; its hours are in it. */
     timeZone: string;
   }>;
+  /** The signed-in member in this World: displayName is null until they choose one. Absent from an older server. */
+  me?: Me;
 }>;
 
 export type SpendWarningView = Readonly<{ tokens: number; alarm: number }>;
@@ -452,22 +456,7 @@ export function WorldPage({ session, navigate, address, initialWorld, deviceId }
         ? <DevicePage view={member} deviceId={deviceId} change={change} owner={member.world.canEdit} goBack={() => goTab("crew")} />
         : <DeviceNotFound href={`/worlds/${view.worldSlug}`} label="Back to the World" onGo={() => goTab("channel")} />)}
       {deviceId === undefined && shown === "channel" && (
-        <div className="wt-channel-layout">
-          <div className="wt-channel-main">
-            <section aria-label="Channel" className="wt-channel">
-              <Channel entries={view.smallWorld.channel} portraits={portraits}
-                speak={member?.world.canSpeak ? <SpeakBox environmentId={environmentId} onSpoken={setView} /> : undefined}
-                decide={member?.world.canApprove ? (actionId, approve) => { void change(`/actions/${actionId}/decision`, "POST", { approve }); } : undefined} />
-            </section>
-            <details className="earlier-turns">
-              <summary>Earlier turns</summary>
-              <EarlierTurns world={view} />
-            </details>
-          </div>
-          <aside className="wt-crew" aria-label="About this World">
-            <CrewList world={view} portraits={portraits} />
-          </aside>
-        </div>
+        <ChannelTab view={view} member={member} environmentId={environmentId} change={change} setView={setView} portraits={portraits} />
       )}
       {deviceId === undefined && shown === "crew" && (member?.world.canEdit ? <WorldSetup view={member} change={change} open={openDevice} /> : (
         <>
@@ -772,55 +761,6 @@ export function SkinDesigner({ view, preview, onPreview, onSaved, environmentId 
         </>
       )}
     </section>
-  );
-}
-
-/** A member speaks in the Channel; the Mates answer through the worker, so the page checks back a few times. */
-/** Enter sends; Shift+Enter is a new line. Not while an input method is still composing (Japanese, Chinese…). */
-export const enterSends = (key: Readonly<{ key: string; shiftKey: boolean; isComposing: boolean }>): boolean =>
-  key.key === "Enter" && !key.shiftKey && !key.isComposing;
-
-export function SpeakBox({ environmentId, onSpoken }: Readonly<{ environmentId: string; onSpoken: (view: MemberWorldView) => void }>) {
-  const [text, setText] = useState("");
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string>();
-  const [waiting, setWaiting] = useState(false);
-  const url = `/api/worlds/${environmentId}`;
-
-  async function send() {
-    setSending(true);
-    setError(undefined);
-    try {
-      onSpoken(await apiRequest<MemberWorldView>(`${url}/channel`, { method: "POST", body: { text } }));
-      setText("");
-      setWaiting(true);
-      for (const delay of [6_000, 15_000, 30_000, 60_000]) {
-        window.setTimeout(() => {
-          void apiRequest<MemberWorldView>(url).then(onSpoken, () => undefined);
-          if (delay === 60_000) setWaiting(false);
-        }, delay);
-      }
-    } catch (failure) {
-      setError(messageOf(failure));
-    } finally {
-      setSending(false);
-    }
-  }
-
-  return (
-    <form className="speak-form" onSubmit={(event) => { event.preventDefault(); void send(); }}>
-      <label className="visually-hidden" htmlFor="speak-text">Say something to the World</label>
-      <textarea id="speak-text" required maxLength={1000} value={text} placeholder="Say something. Name a Mate to ask them directly. Enter sends; Shift+Enter for a new line."
-        onChange={(event) => setText(event.target.value)}
-        onKeyDown={(event) => {
-          if (!enterSends({ key: event.key, shiftKey: event.shiftKey, isComposing: event.nativeEvent.isComposing })) return;
-          event.preventDefault();
-          if (!sending && text.trim() !== "") event.currentTarget.form?.requestSubmit();
-        }} />
-      <button type="submit" disabled={sending || text.trim() === ""}>{sending ? "Sending…" : "Send to World"}</button>
-      {waiting && <span className="muted" role="status">The Mates are thinking…</span>}
-      {error !== undefined && <p className="form-error" role="alert">{error}</p>}
-    </form>
   );
 }
 

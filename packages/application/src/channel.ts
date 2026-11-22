@@ -227,6 +227,11 @@ export type MateTurnInput = Readonly<{
   addressedBy?: string;
   /** The World is live and inside its operating hours: its tested actions run without anyone approving them. */
   actsOnItsOwn: boolean;
+  /**
+   * A picture someone showed the Channel with the line this Mate is answering: `by` is who showed it. The picture
+   * itself follows the data, as a sensed picture does. Never one this Mate's own device sensed.
+   */
+  shown?: Readonly<{ by: string; image?: Uint8Array }>;
   /** One of its own actions still waiting for a person or running, if any. */
   myAction?: string;
   /** Its last proposal, if it didn't go ahead, and the reason. */
@@ -251,8 +256,13 @@ export type Perception = Readonly<{
   summary: string;
   /** What the device itself sent for this reading, as it sent it, apart from its summary: its own labels, values and codes. Absent when it sent only a summary. */
   reported?: string;
-  /** Only for a reading from its own Body that is a picture, or a picture another Mate showed in the Channel. */
+  /** Only for a reading from its own Body that is a picture, or a picture a member or another Mate showed in the Channel. */
   image?: Uint8Array;
+  /**
+   * Who showed the Channel the picture given with this line: the member or Mate that said it, under the name they spoke
+   * as. Present only with such a picture; never with one this Mate's own device sensed.
+   */
+  shownBy?: string;
 }>;
 
 /** A reading from a Mate's own Body, as that Mate is given it to say what it alone perceived. */
@@ -1229,7 +1239,7 @@ Never add a guess, a theory, a character's opinion, what only a character said, 
 
 /** The honesty rules every Mate is given, for its Thought and for its line. The text is `prompts.md` of the story Mates choose when to speak, word for word. */
 const HONESTY = `What you know is exactly this: mate.latestReports, your own device's reports (summary, and in reported what the device itself sent, with its own labels, values, codes and times); what you sensed just now; the channel: situation (shared by everyone), facts (how things stand, as the cast established from evidence: each has text; importance, from 1 to 5; since, when it became so; changes, how many states came before it; first, when the first of those began; and before, the latest of them, newest first, each with from and until. Take them as settled, though you may disagree about what they mean) and recent (the latest lines); and your inner life (mate.beliefs, goals, feelings, memories). Each memory and belief has from, where it came from: seen (your own device sensed it), told (someone said it) or concluded (you worked it out). Only seen is something you saw. That is every record you have: no archive, recordings or earlier frames, and your past is only your memories. If you have no device, you know only what you were told.
-A reading is not words to repeat: interpret it with everything else you know. A device's labels and codes are its own guesses; when there is a picture, decide from the picture. You may guess what things are, what they mean and what to do next, and act on it; when you say a guess, say it is one. State what others said as told by them. A line's picture note is that character's interpretation of its picture: not a record of what it holds, and not something you saw.
+A reading is not words to repeat: interpret it with everything else you know. A device's labels and codes are its own guesses; when there is a picture, decide from the picture. You may guess what things are, what they mean and what to do next, and act on it; when you say a guess, say it is one. State what others said as told by them. A line's picture note is that character's interpretation of its picture: not a record of what it holds, and not something you saw. A picture given with perception.shownBy, or with shown when you speak, is one that perception.shownBy (or shown.by) showed the channel: you did not sense it and no device took it for you. Say it was shown to you, and say what it shows as your reading of it, not as fact.
 Never state a reading, sense, time, event or picture content that nothing you were given contains, and never say that something did not happen unless your own device's senses cover it. Your device reports when it reports: you cannot look or check again during this turn. Times are in the World's own clock (world.now is the time there now).`;
 
 export const THINK_SYSTEM = `You are one character in a World of devices with characters: the one named in mate.name, and only that one. You are your own device (mate.body), or nothing physical if it has none. The other characters in crew and in the channel are separate beings with their own devices; never think as one of them.
@@ -1364,16 +1374,18 @@ export class BedrockChannelModel implements ChannelModel {
   }
 
   async speak(input: MateTurnInput): Promise<MateTurn> {
-    const { sensed, ...rest } = input;
+    const { sensed, shown, ...rest } = input;
     // The data first, the task last: the JSON, then any picture, then the closing line.
     const content: ContentBlock[] = [{
       text: JSON.stringify({
         ...rest,
         ...(sensed === undefined ? {} : { sensed: { id: sensed.id, source: sensed.source, at: sensed.at, summary: sensed.summary } }),
+        ...(shown === undefined ? {} : { shown: { by: shown.by } }),
         task: "take_your_turn",
       }),
     }];
     if (sensed?.image !== undefined) content.push({ image: { format: "jpeg", source: { bytes: sensed.image } } });
+    else if (shown?.image !== undefined) content.push({ image: { format: "jpeg", source: { bytes: shown.image } } });
     content.push({ text: TURN_CLOSING });
     let ended: { stopReason: string | null; text: string } = { stopReason: null, text: "" };
     const raw = await this.#call(this.#config.mateModelId, mateSystem(input.mate), content, "mate_turn", mateTurnSchema(input), 1_000, (answer) => { ended = answer; });

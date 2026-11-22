@@ -85,7 +85,7 @@ export async function signOut(): Promise<void> {
 
 /** A failed API call; `fields` holds field-safe messages when the server sent them. */
 export class ApiError extends Error {
-  constructor(message: string, readonly fields: Readonly<Record<string, string>> = {}) {
+  constructor(message: string, readonly fields: Readonly<Record<string, string>> = {}, /** The HTTP status, when the server answered. */ readonly status?: number) {
     super(message);
     this.name = "ApiError";
   }
@@ -93,15 +93,24 @@ export class ApiError extends Error {
 
 /** JSON request to the Animates API with the session token attached. */
 export async function apiRequest<T>(path: string, init?: Readonly<{ method?: string; body?: unknown }>): Promise<T> {
+  return send<T>(path, init?.method ?? "GET", init?.body === undefined ? undefined : { type: "application/json", body: JSON.stringify(init.body) });
+}
+
+/** A picture to the Animates API as the raw request body, with the session token attached. */
+export async function apiUpload<T>(path: string, picture: Blob, method = "POST"): Promise<T> {
+  return send<T>(path, method, { type: picture.type || "image/jpeg", body: picture });
+}
+
+async function send<T>(path: string, method: string, content?: Readonly<{ type: string; body: BodyInit }>): Promise<T> {
   await supabaseClient();
   const token = currentAccessToken();
   const response = await fetch(path, {
-    method: init?.method ?? "GET",
+    method,
     headers: {
-      ...(init?.body === undefined ? {} : { "content-type": "application/json" }),
+      ...(content === undefined ? {} : { "content-type": content.type }),
       ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
     },
-    ...(init?.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+    ...(content === undefined ? {} : { body: content.body }),
   });
   if (!response.ok) {
     let message = "Request failed.";
@@ -113,7 +122,7 @@ export async function apiRequest<T>(path: string, init?: Readonly<{ method?: str
     } catch {
       // Keep the generic message.
     }
-    throw new ApiError(message, fields);
+    throw new ApiError(message, fields, response.status);
   }
   return response.json() as Promise<T>;
 }

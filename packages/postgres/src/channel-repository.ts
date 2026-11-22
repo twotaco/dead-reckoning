@@ -159,6 +159,8 @@ export type MateThoughtRecord = Readonly<NewMateThought & {
 export interface ChannelRepository {
   post(message: NewChannelMessage): Promise<ChannelMessageRecord>;
   recent(environmentId: string, limit?: number): Promise<readonly ChannelMessageRecord[]>;
+  /** Up to `limit` lines before a sequence, oldest first, and whether any earlier line is left. */
+  channelBefore(environmentId: string, before: number, limit?: number): Promise<ChannelPage>;
   crew(environmentId: string): Promise<readonly ChannelMate[]>;
   observation(environmentId: string, observationId: string): Promise<ChannelObservation | null>;
   routing(environmentId: string, providerId: string): Promise<ObservationRouting | null>;
@@ -220,6 +222,9 @@ export interface ChannelRepository {
   readingsBetween(environmentId: string, providerId: string, after: string | null, upTo: string, limit?: number): Promise<readonly ChannelObservation[]>;
 }
 
+/** A page of earlier lines, oldest first, and whether any line before them is left. */
+export type ChannelPage = Readonly<{ lines: readonly ChannelMessageRecord[]; more: boolean }>;
+
 /** A member's message: the Mates it names, and the same member's previous message. */
 export type MemberMessageContext = Readonly<{
   addresseeMateIds: readonly string[];
@@ -260,6 +265,17 @@ export class PgChannelRepository implements ChannelRepository {
       ORDER BY sequence DESC LIMIT $3
     `, [this.context.organizationId, environmentId, Math.max(1, Math.min(limit, 200))]);
     return result.rows.map(toMessage).reverse();
+  }
+
+  async channelBefore(environmentId: string, before: number, limit = 60): Promise<ChannelPage> {
+    this.#assertScope(environmentId);
+    const size = Math.max(1, Math.min(limit, 200));
+    const result = await this.client.query<Row>(`
+      SELECT * FROM app.channel_message
+      WHERE organization_id = $1 AND environment_id = $2 AND sequence < $3
+      ORDER BY sequence DESC LIMIT $4
+    `, [this.context.organizationId, environmentId, before, size + 1]);
+    return { lines: result.rows.slice(0, size).map(toMessage).reverse(), more: result.rows.length > size };
   }
 
   async summary(environmentId: string): Promise<WorldSummary | null> {

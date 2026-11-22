@@ -135,6 +135,20 @@ export {
 } from "./social-repository.js";
 
 export {
+  DISPLAY_NAME_MAX,
+  MEMBER_STILL_FRESH_MS,
+  MAX_CLIENT_LINE_ID,
+  REPEATED_LINE_MS,
+  PeopleError,
+  PgPeopleRepository,
+  displayNameOf,
+  type MemberProfileRecord,
+  type MemberStillStanding,
+  type PeopleErrorCode,
+  type PeopleRepository,
+} from "./people-repository.js";
+
+export {
   PgPendingWorkQueue,
   PgPendingWorkRepository,
   type ClaimedWork,
@@ -158,6 +172,7 @@ export {
   WORLD_FACTS_MAX,
   type ChannelMessageRecord,
   type ChannelObservation,
+  type ChannelPage,
   type ChannelRepository,
   type ChannelSenderKind,
   type ChannelWakeReason,
@@ -197,6 +212,7 @@ export {
   type MovementLoopSummary,
   type OpenMovementLoop,
   type DeviceCommand,
+  type SavedViewStill,
 } from "./device-action-repository.js";
 export {
   PgReturnPolicyRepository,

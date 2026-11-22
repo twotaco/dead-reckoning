@@ -479,74 +479,196 @@
 .world-skin .wt-avatar.small { width: 2.375rem; height: 2.375rem; font-size: 1rem; }
 .world-skin .wt-avatar.large { width: 4.5rem; height: 4.5rem; font-size: 1.75rem; }
 
-/* The Channel */
-.world-skin .wt-channel-layout { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s6); }
-.world-skin .wt-channel-main { flex: 999 1 36rem; min-width: 0; display: flex; flex-direction: column; gap: var(--s4); }
-.world-skin .wt-crew { flex: 1 1 19rem; min-width: 0; display: flex; flex-direction: column; gap: var(--s4); }
-.world-skin .speak-form {
-  display: flex;
+/* The Channel: a chat panel filling the screen below the World's head and tabs, the crew beside it.
+   --channel-top is how far down the page the panel starts, measured by the page. */
+.world-skin:has(.wt-channel-layout) { min-height: 0; }
+.world-skin .platform:has(> .wt-channel-layout) { padding-top: var(--s4); padding-bottom: var(--s4); }
+/* On the Channel tab the World's head is one short band (name, status, and the description cut to one line), so the
+   conversation and the Composer get the screen. The full description is on the World's other tabs. */
+.world-skin .platform:has(> .wt-channel-layout) .breadcrumb { margin-bottom: var(--s1); }
+.world-skin .platform:has(> .wt-channel-layout) .page-head {
+  flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--s3);
-  padding: var(--s4);
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--r);
-  backdrop-filter: blur(12px);
+  gap: var(--s1) var(--s3);
+  padding: var(--s1) 0 0;
 }
-.world-skin .speak-form textarea { flex: 1 1 100%; min-height: 4.5rem; }
-.world-skin .speak-form button[type="submit"] { margin-left: auto; min-height: 2.75rem; padding: 0 var(--s5); }
-.world-skin .speak-form .form-error { flex: 1 1 100%; margin: 0; }
-.world-skin .channel { display: flex; flex-direction: column; gap: var(--s4); margin: 0; padding: 0; list-style: none; background: none; border: 0; }
-.world-skin .channel > li { margin: 0; padding: 0; background: none; border: 0; }
-.world-skin .wt-msg { display: flex; gap: var(--s3); align-items: flex-start; }
-.world-skin .wt-bubble {
-  flex: 1;
+.world-skin.has-backdrop .platform:has(> .wt-channel-layout) .page-head { padding-top: var(--s4); }
+.world-skin .platform:has(> .wt-channel-layout) .page-head h1 { min-width: 0; font-size: clamp(1.5rem, 2.6vw, 2rem); line-height: 1.1; }
+.world-skin .platform:has(> .wt-channel-layout) .page-head .lede-small {
+  order: 3;
+  flex: 1 1 12rem;
+  min-width: 12rem;
+  overflow: hidden;
+  font-size: 0.9375rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.world-skin .platform:has(> .wt-channel-layout) .mode-badge { min-height: 1.875rem; padding-block: 0.125rem; font-size: 0.8125rem; }
+.world-skin .platform:has(> .wt-channel-layout) .world-tabs { margin: var(--s3) 0 var(--s4); }
+.world-skin .wt-channel-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(16rem, 19rem);
+  align-items: start;
+  gap: var(--s5);
+}
+.world-skin .wt-channel-main { min-width: 0; height: max(18rem, calc(100dvh - var(--channel-top, 0px) - var(--s4))); display: flex; flex-direction: column; }
+.world-skin .wt-crew {
   min-width: 0;
+  max-height: max(18rem, calc(100dvh - var(--channel-top, 0px) - var(--s4)));
   display: flex;
   flex-direction: column;
-  gap: var(--s3);
-  padding: var(--s3) 1.125rem var(--s4);
+  gap: var(--s4);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.world-skin .wt-channel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: 0.25rem var(--r) var(--r) var(--r);
+  border-radius: var(--r-outer);
   backdrop-filter: blur(12px);
 }
-.world-skin .channel-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.125rem var(--s2); color: var(--text-soft); font-size: 0.875rem; }
-.world-skin .channel-meta strong { color: var(--text); font-size: 1rem; }
-.world-skin .channel-meta .wt-when { margin-left: auto; color: var(--muted); font-size: 0.8125rem; }
+.world-skin .wt-channel-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s3) var(--s5);
+  border-bottom: 1px solid var(--rule);
+}
+.world-skin .wt-channel-head h2 { font-size: 1.125rem; }
+.world-skin .wt-channel-head .btn-quiet { font-size: 0.875rem; }
+.world-skin .wt-channel-view { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.world-skin .wt-channel-pane {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--s4) var(--s5) var(--s5);
+}
+.world-skin .wt-channel-pane:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+/* Few lines sit at the bottom, by the Composer, as in any chat. */
+.world-skin .wt-channel-lines { min-height: 100%; display: flex; flex-direction: column; justify-content: flex-end; }
+.world-skin .wt-channel-top { align-self: center; margin-bottom: var(--s4); font-size: 0.8125rem; }
+.world-skin .wt-channel-top .btn-quiet { font-size: 0.875rem; }
+.world-skin .wt-channel-empty {
+  margin: auto;
+  max-width: 28rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s4);
+  padding: var(--s6) 0;
+  color: var(--text-soft);
+  text-align: center;
+}
+
+/* The lines */
+.world-skin .channel { display: flex; flex-direction: column; gap: var(--s4); margin: 0; padding: 0; list-style: none; background: none; border: 0; }
+.world-skin .channel > li { margin: 0; padding: 0; background: none; border: 0; }
+.world-skin .channel > li.is-continued { margin-top: calc(0.25rem - var(--s4)); }
+.world-skin .channel-day {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  margin: var(--s2) 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+.world-skin .channel-day::before, .world-skin .channel-day::after { content: ""; flex: 1; height: 1px; background: var(--rule); }
+.world-skin .channel-day > span { padding: 0.125rem 0.75rem; border: 1px solid var(--rule); border-radius: 999px; }
+.world-skin .wt-msg { display: flex; gap: var(--s3); align-items: flex-start; }
+.world-skin .channel .wt-avatar { width: 2rem; height: 2rem; border-width: 2px; font-size: 0.875rem; }
+.world-skin .wt-avatar-gap { flex: none; width: 2rem; }
+.world-skin .wt-bubble {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(40rem, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s2) var(--s4) 0.625rem;
+  background: var(--field);
+  border: 1px solid var(--rule);
+  border-radius: 0.25rem var(--r) var(--r) var(--r);
+}
+.world-skin .is-continued .wt-bubble { border-radius: var(--r); }
+.world-skin .channel-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s2); color: var(--text-soft); font-size: 0.8125rem; }
+.world-skin .channel-meta strong { color: var(--text); font-size: 0.9375rem; }
+.world-skin .channel-meta .wt-when { margin-left: auto; padding-left: var(--s3); color: var(--muted); font-size: 0.75rem; }
 .world-skin .channel-text { max-width: 68ch; white-space: pre-wrap; overflow-wrap: anywhere; }
-.world-skin .channel-member { align-self: flex-end; max-width: min(36rem, 92%); display: flex; flex-direction: column; align-items: flex-end; gap: 0.375rem; }
-.world-skin .channel-member .channel-text {
-  padding: 0.875rem 1.125rem;
+
+/* The reader's own lines: on the right, in the World's accent colour. */
+.world-skin .channel > li.is-own { display: flex; justify-content: flex-end; }
+.world-skin .wt-own { max-width: min(36rem, 85%); flex-direction: column; align-items: flex-end; gap: 0.25rem; }
+.world-skin .wt-own .wt-bubble {
   color: var(--accent-text);
   background: var(--accent);
-  border-radius: var(--r) var(--r) 0.25rem var(--r);
-  font-weight: 500;
+  border-color: var(--accent);
+  border-radius: var(--r) 0.25rem var(--r) var(--r);
 }
-.world-skin .channel-director > p {
-  padding: var(--s1) var(--s2) var(--s1) 0.875rem;
-  color: var(--text-soft);
-  border-left: 2px solid var(--border);
-  font-size: 0.875rem;
-}
-.world-skin .channel-director .channel-meta { display: inline; }
+.world-skin .is-own.is-continued .wt-bubble { border-radius: var(--r); }
+.world-skin .wt-own .wt-caption { color: color-mix(in srgb, var(--accent-text) 78%, var(--accent)); }
+.world-skin .wt-own .channel-picture img { border-color: color-mix(in srgb, var(--accent-text) 25%, var(--accent)); }
+.world-skin .wt-own-meta { color: var(--muted); font-size: 0.75rem; }
+/* A run of the reader's lines shows its time once, under the last. */
+.world-skin .channel > li.is-own:has(+ li.is-own.is-continued) .wt-own-meta.is-time { display: none; }
+.world-skin .is-own:has(.wt-sending) .wt-bubble { opacity: 0.7; }
+.world-skin .wt-not-sent { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s2); color: var(--text); font-weight: 600; }
+.world-skin .wt-not-sent::before { content: ""; align-self: center; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--caution); }
+.world-skin .wt-not-sent .link-button { font-size: 0.75rem; }
+
+/* Device Cards and Director notes: narrow lines across the middle, never in a bubble. */
 .world-skin .channel-card > p {
+  max-width: min(34rem, 100%);
+  margin-inline: auto;
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--s1) var(--s3);
-  padding: var(--s3) var(--s4);
+  justify-content: center;
+  gap: 0 var(--s2);
+  padding: var(--s2) var(--s4);
   color: var(--text-soft);
   background: var(--glass-soft);
   border: 1px dashed var(--border);
   border-radius: var(--r);
-  backdrop-filter: blur(8px);
+  font-size: 0.875rem;
+  text-align: center;
 }
-.world-skin .channel-card .card-kicker { color: var(--text); }
+.world-skin .channel-card .card-kicker { color: var(--text); font-size: 0.875rem; }
+.world-skin .channel-card .wt-when { color: var(--muted); font-size: 0.75rem; }
+.world-skin .channel-director > p {
+  max-width: min(34rem, 100%);
+  margin-inline: auto;
+  color: var(--text-soft);
+  font-size: 0.8125rem;
+  font-style: italic;
+  text-align: center;
+}
+.world-skin .channel-director .channel-meta { display: inline; font-style: normal; font-weight: 700; }
+
+/* Pictures in a line */
 .world-skin .channel-picture { display: block; max-width: min(100%, 32.5rem); margin: 0; }
 .world-skin .channel-picture img { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: var(--r-inner); }
-.world-skin .wt-caption { margin-top: var(--s2); color: var(--muted); font-size: 0.8125rem; }
+/* A picture still on its way keeps its box, so the lines around it don't move when it arrives. */
+.world-skin .channel-picture.is-loading {
+  width: min(100%, 32.5rem);
+  aspect-ratio: 4 / 3;
+  background: var(--field);
+  border: 1px solid var(--border);
+  border-radius: var(--r-inner);
+}
+.world-skin .wt-shown .channel-picture.is-loading { width: 100%; }
+.world-skin .wt-figure.wt-shown { width: 20rem; max-width: 100%; }
+.world-skin .wt-shown .channel-picture { max-width: 100%; }
+.world-skin .wt-caption { margin-top: var(--s1); color: var(--muted); font-size: 0.75rem; }
 .world-skin .proposal {
   display: flex;
   flex-wrap: wrap;
@@ -561,26 +683,124 @@
 .world-skin .proposal > p { flex: 1 1 16rem; }
 .world-skin .proposal .found-actions { margin: 0; }
 .world-skin .proposal-done { background: var(--field); }
-.world-skin .earlier-turns { margin-top: var(--s5); }
-.world-skin .earlier-turns > summary {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2.75rem;
-  padding: 0 var(--s5);
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--r);
-  font-weight: 600;
-  cursor: pointer;
-  backdrop-filter: blur(8px);
+
+/* New lines, while the reader is scrolled up */
+.world-skin .wt-new-lines {
+  position: absolute;
+  bottom: var(--s3);
+  left: 50%;
+  transform: translateX(-50%);
+  min-height: 2.5rem;
+  padding: 0 var(--s4);
+  color: var(--accent-text);
+  background: var(--accent);
+  border-color: var(--accent);
+  border-radius: 999px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  font-size: 0.875rem;
+  font-weight: 700;
 }
-.world-skin .timeline { display: flex; flex-direction: column; gap: var(--s3); margin: var(--s4) 0 0; padding: 0; list-style: none; background: none; }
+.world-skin .wt-new-lines:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--text)); }
+.world-skin .wt-new-count {
+  min-width: 1.375rem;
+  padding: 0 0.375rem;
+  color: var(--accent);
+  background: var(--accent-text);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  line-height: 1.375rem;
+}
+
+/* The Composer, pinned under the lines */
+.world-skin .wt-composer {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s3) var(--s4) calc(var(--s3) + env(safe-area-inset-bottom, 0px));
+  background: var(--card);
+  border-top: 1px solid var(--rule);
+}
+.world-skin .wt-composer-row { display: flex; align-items: flex-end; gap: var(--s2); }
+.world-skin .wt-composer textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 2.75rem;
+  max-height: 9.5rem;
+  max-height: calc(5lh + 1.25rem);
+  padding: 0.5625rem 0.875rem;
+  line-height: 1.5;
+  overflow-y: auto;
+  resize: none;
+}
+.world-skin .wt-composer textarea::placeholder { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.world-skin .wt-composer input { flex: 1; min-width: 0; }
+.world-skin .wt-attach { flex: none; width: 2.75rem; min-height: 2.75rem; padding: 0; color: var(--text-soft); border-color: transparent; }
+.world-skin .wt-attach:hover:not(:disabled) { color: var(--text); }
+.world-skin .wt-composer button[type="submit"] { flex: none; min-height: 2.75rem; padding: 0 var(--s4); }
+/* Send with nothing to send rests in a quiet neutral, fully drawn, rather than a faded accent. */
+.world-skin .wt-composer button.wt-send:disabled {
+  color: var(--muted);
+  background: var(--field);
+  border-color: var(--border);
+  opacity: 1;
+  cursor: default;
+}
+.world-skin .wt-composer-thumb { position: relative; width: 4rem; height: 4rem; margin: var(--s2) 0 0 0.5rem; }
+.world-skin .wt-composer-thumb img { width: 100%; height: 100%; object-fit: cover; border: 1px solid var(--border); border-radius: var(--r-inner); }
+.world-skin .wt-thumb-remove {
+  position: absolute;
+  top: -0.5rem;
+  right: -0.5rem;
+  width: 1.5rem;
+  min-height: 1.5rem;
+  padding: 0;
+  color: var(--surface);
+  background: var(--text);
+  border: 2px solid var(--card);
+  border-radius: 50%;
+}
+.world-skin .wt-thumb-remove:hover:not(:disabled) { background: var(--text); }
+.world-skin .wt-composer > .muted, .world-skin .wt-composer > .form-error { margin: 0; font-size: 0.8125rem; }
+.world-skin .wt-name-first > label { font-weight: 700; }
+
+/* Earlier turns, in a dialog from the Channel's header */
+.world-skin .timeline { display: flex; flex-direction: column; gap: var(--s3); margin: 0; padding: 0; list-style: none; background: none; }
 .world-skin .timeline > li { display: flex; flex-direction: column; gap: var(--s1); padding: var(--s4); }
 .world-skin .timeline-meta { color: var(--muted); font-size: 0.8125rem; }
+
+/* The crew beside the Channel: the World's people, then its Mates */
+.world-skin .wt-crew-heading { margin: 0 0 calc(var(--s2) - var(--s4)); color: var(--muted); font-family: var(--font-body); font-size: 0.8125rem; font-weight: 700; text-transform: none; }
 .world-skin .wt-crew-list { display: flex; flex-direction: column; gap: var(--s3); margin: 0; padding: 0; list-style: none; }
 .world-skin .wt-crew-list li { display: flex; align-items: center; gap: var(--s3); }
 .world-skin .wt-crew-list li > span:nth-child(2) { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .world-skin .wt-crew-list small { color: var(--text-soft); font-size: 0.875rem; }
+.world-skin .wt-crew-list small .btn-quiet { font-size: 0.875rem; }
+.world-skin .wt-rename { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.world-skin .wt-rename input { min-height: 2.5rem; }
+.world-skin .wt-rename-buttons { display: flex; align-items: center; gap: var(--s3); }
+.world-skin .wt-rename .form-error { flex: 1 1 100%; margin: 0; }
+
+/* On a narrow screen the crew moves under the Channel, and Send is an arrow. */
+@media (max-width: 60rem) {
+  .world-skin .wt-channel-layout { grid-template-columns: minmax(0, 1fr); }
+  .world-skin .wt-crew { max-height: none; overflow: visible; }
+}
+@media (max-width: 700px) {
+  /* On a phone the Channel tab's head is the name and status only, and the tabs are tighter. */
+  .world-skin .platform:has(> .wt-channel-layout) { padding-top: var(--s3); }
+  .world-skin .platform:has(> .wt-channel-layout) .page-head { padding: 0; }
+  .world-skin .platform:has(> .wt-channel-layout) .page-head h1 { font-size: 1.5rem; }
+  .world-skin .platform:has(> .wt-channel-layout) .page-head .lede-small { display: none; }
+  .world-skin .platform:has(> .wt-channel-layout) .world-tabs { margin: var(--s2) 0 var(--s3); padding: 0.25rem; }
+  .world-skin .platform:has(> .wt-channel-layout) .world-tabs a { padding: 0.4375rem var(--s3); font-size: 0.9375rem; }
+  .world-skin .wt-channel-pane { padding: var(--s3) var(--s3) var(--s4); }
+  .world-skin .wt-channel-head { padding: var(--s2) var(--s4); }
+  .world-skin .wt-composer { padding-inline: var(--s2) var(--s3); }
+  .world-skin .wt-send-label { display: none; }
+  .world-skin .wt-composer button.wt-send { width: 2.75rem; padding: 0; border-radius: 50%; }
+  .world-skin .wt-own { max-width: 88%; }
+}
 
 /* Mates and devices, read-only */
 .world-skin .mate-grid, .world-skin .device-list {
@@ -644,7 +864,6 @@ dialog.wt-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 }
 .world-skin .wt-field-label { font-size: 0.9375rem; font-weight: 600; }
 .world-skin .wt-figure { margin: 0; }
-.world-skin .channel-card .wt-when { margin-left: auto; color: var(--muted); font-size: 0.8125rem; }
 /* The card's first action, Try it, is its one filled button. */
 .world-skin .device-actions > button:first-child:not(:disabled) {
   color: var(--accent-text);

@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Pool } from "pg";
@@ -145,6 +145,11 @@ describeDatabase("PostgreSQL device actions", () => {
       { ...asOwner("action_approval"), organizationRole: role }, (repositories) => repositories.deviceActions.decide(seed.environment, actionId, approve));
     const [proposal] = await runner.run(asOwner("tenant_read"), (repositories) => repositories.deviceActions.proposals(seed.environment));
     expect(proposal).toMatchObject({ id: actionId, channelMessageId: message.id, approvalStatus: "pending", purpose: "Check the sunroom floor." });
+    // An earlier Channel page asks only for its own lines' proposals.
+    const onLines = (messageIds: readonly string[]) =>
+      runner.run(asOwner("tenant_read"), (repositories) => repositories.deviceActions.proposals(seed.environment, messageIds));
+    expect((await onLines([message.id])).map((item) => item.id)).toEqual([actionId]);
+    expect(await onLines([randomUUID()])).toEqual([]);
 
     // The database refuses an observer approving at all.
     await expect(decide(true, "observer")).rejects.toThrow();

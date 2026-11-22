@@ -67,7 +67,7 @@ import { DeviceActionError, MovementCapabilityError, readTalkativeness } from "@
 
 import { movementPolicyFor } from "./movement-capability.js";
 import { LOOK_AGAIN, askPointer, asksToStop, groundLabels, movementFor } from "./movement-loop-view.js";
-import { citedObservations, deliver, deliverMessage, readingsTheLinesCover, receiversOf, untoldReadings } from "./perceptions.js";
+import { citedObservations, deliver, deliverMessage, lineText, readingsTheLinesCover, receiversOf, untoldReadings } from "./perceptions.js";
 import { socialWorkHandlers, type SocialWorkDependencies } from "./social-post-work.js";
 import type { WorkHandler } from "./worker.js";
 
@@ -360,11 +360,16 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             own.set(mateId, untoldReadings(judged, after));
           }
         }
-        // A picture another Mate showed in the Channel: its line carries the picture and says what it showed.
-        const said = perception.from === "mate" ? loaded.messages.find((message) => message.id === perception.id) : undefined;
-        const shownKey = said !== undefined && said.senderKind === "mate" && said.mediaIds.length > 0 && typeof said.request?.picture === "string"
-          ? await repositories.channel.stillKey(job.environmentId, said.mediaIds) : null;
-        return { ...loaded, receivers, movements, lastSaid, member, own, shownKey };
+        // A picture shown in the Channel with this line: by another Mate (its line says what it showed) or by a member.
+        // Given only with the line that carries it, and with who showed it.
+        const said = perception.from === "mate" || perception.from === "member"
+          ? loaded.messages.find((message) => message.id === perception.id) : undefined;
+        const showsPicture = said !== undefined
+          && (said.senderKind === "member" || (said.senderKind === "mate" && typeof said.request?.picture === "string"))
+          && (said.mediaIds as readonly string[] | undefined ?? []).length > 0;
+        const shownKey = showsPicture ? await repositories.channel.stillKey(job.environmentId, said.mediaIds) : null;
+        const shownBy = shownKey === null ? null : said!.senderLabel;
+        return { ...loaded, receivers, movements, lastSaid, member, own, shownKey, shownBy };
       });
       // Someone already spoke for this Perception (a retry): no one speaks twice from one Perception.
       if (scene.thoughts.some((thought) => thought.spoke)) return;
@@ -381,10 +386,12 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         try {
           const sensed = sensedBy(scene, mate);
           // Its own Body's picture, or one another Mate has shown in the Channel; never one that has not been shown.
-          const shown = sensed !== null && scene.stillKey !== null ? scene.stillKey : scene.shownKey;
+          const own = sensed !== null && scene.stillKey !== null;
+          const shown = own ? scene.stillKey : scene.shownKey;
           const image = shown !== null && dependencies.stills ? await dependencies.stills.read(shown) : null;
           const recalled = recall(mate.continuity, sceneRecallTurn(now(), scene, mate, sensed));
           const thought = await metered(as, job.environmentId, mate.id, () => model.think(thoughtInput(scene, mate, recalled, perception, image, {
+            ...(!own && image !== null && scene.shownBy !== null ? { shownBy: scene.shownBy } : {}),
             movement: scene.movements.get(mate.id), lastSaid: scene.lastSaid.get(mate.id) ?? null,
             spokenTo: spokenToIds.includes(mate.id),
             unreported: ownReadings(scene, mate),
@@ -428,6 +435,9 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       }
       const sensed = sensedBy(scene, mate);
       const image = sensed !== null && scene.stillKey !== null && dependencies.stills ? await dependencies.stills.read(scene.stillKey) : null;
+      // A member's picture goes with the line it answers, as it went to the Thought, and says who showed it.
+      const shownImage = sensed === null && perception.from === "member" && scene.shownKey !== null && dependencies.stills
+        ? await dependencies.stills.read(scene.shownKey) : null;
       const recalled = recall(mate.continuity, sceneRecallTurn(now(), scene, mate, sensed));
       const wake = wakeFor(perception, heartbeat === true);
       const speaking: ModelCallUsage[] = [];
@@ -437,6 +447,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       try {
         turn = await metered(as, job.environmentId, mate.id, () => model.speak(speakInput(scene, mate, recalled, scene.movements.get(mate.id), sensed, image, {
           unreported, wake, thought: { urgeStep: thought.urgeStep ?? stepOf(thought.urge), urge: thought.urge, importance: thought.importance as MateThought["importance"], reason: thought.reason, text: thought.text, cites: thought.cites },
+          ...(shownImage === null || scene.shownBy === null ? {} : { shown: { by: scene.shownBy, image: shownImage } }),
           ...(heartbeat === true ? { request: perception.summary } : {}),
         })), speaking);
       } catch (error) {
@@ -877,7 +888,13 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
 /** Speaking in the Channel as a member: everyone hears it, and each Mate chooses whether to answer. It starts a new Moment. */
 export async function postMemberMessage(
   repositories: TenantRepositories,
-  input: Readonly<{ environmentId: string; userId: string; label: string; text: string; mentionedMateIds: readonly string[] }>,
+  input: Readonly<{
+    environmentId: string; userId: string; label: string; text: string; mentionedMateIds: readonly string[];
+    /** The picture the member showed with it, already checked as theirs. */
+    mediaIds?: readonly string[];
+    /** The id the member's browser gave the line, so a retry finds it instead of posting it again. */
+    clientId?: string;
+  }>,
 ): Promise<ChannelMessageRecord> {
   const message = await repositories.channel.post({
     environmentId: input.environmentId,
@@ -887,6 +904,8 @@ export async function postMemberMessage(
     addresseeMateIds: input.mentionedMateIds,
     wakeReason: "member",
     body: input.text,
+    ...(input.mediaIds === undefined || input.mediaIds.length === 0 ? {} : { mediaIds: input.mediaIds }),
+    ...(input.clientId === undefined ? {} : { request: { clientId: input.clientId } }),
   });
   await deliverMessage(repositories, input.environmentId, message);
   return message;
@@ -1042,7 +1061,10 @@ function mateSide(scene: Scene, mate: ChannelMate, recalled: RecallSet, movement
 function speakInput(
   scene: Scene, mate: ChannelMate, recalled: RecallSet, movement: Awaited<ReturnType<typeof movementFor>>,
   sensed: ChannelObservation | null, image: Uint8Array | null,
-  more: Readonly<{ wake: MateTurnInput["wake"]; request?: string; addressedBy?: string; thought?: MateThought; unreported?: readonly OwnReading[] }>,
+  more: Readonly<{
+    wake: MateTurnInput["wake"]; request?: string; addressedBy?: string; thought?: MateThought; unreported?: readonly OwnReading[];
+    shown?: MateTurnInput["shown"];
+  }>,
 ): MateTurnInput {
   return {
     world: scene.world,
@@ -1061,6 +1083,7 @@ function speakInput(
     ...(more.addressedBy ? { addressedBy: more.addressedBy } : {}),
     ...(more.thought === undefined ? {} : { thought: more.thought }),
     ...(more.unreported === undefined || more.unreported.length === 0 ? {} : { unreported: more.unreported }),
+    ...(more.shown === undefined ? {} : { shown: more.shown }),
     ...(sensed === null ? {} : {
       sensed: {
         id: sensed.id, source: sensed.providerAlias, at: scene.clock(sensed.at), summary: observationSummary(sensed, scene.now), ...deviceOutput(sensed),
@@ -1080,7 +1103,11 @@ function ownReadings(scene: Readonly<{ own: ReadonlyMap<string, readonly Channel
 /** What a Mate is given to think about one Perception. */
 function thoughtInput(
   scene: Scene, mate: ChannelMate, recalled: RecallSet, perception: PerceivePayload["perception"], image: Uint8Array | null,
-  more: Readonly<{ movement: Awaited<ReturnType<typeof movementFor>>; lastSaid: string | null; spokenTo?: boolean; unreported?: readonly OwnReading[] }>,
+  more: Readonly<{
+    movement: Awaited<ReturnType<typeof movementFor>>; lastSaid: string | null; spokenTo?: boolean; unreported?: readonly OwnReading[];
+    /** Who showed the Channel the picture given as `image`, when someone did. */
+    shownBy?: string;
+  }>,
 ): ThoughtInput {
   const side = mateSide(scene, mate, recalled, more.movement);
   return {
@@ -1098,6 +1125,7 @@ function thoughtInput(
         ? observationSummary(scene.observation, scene.now) : perception.summary,
       ...(perception.reported === undefined ? {} : { reported: perception.reported }),
       ...(image === null ? {} : { image }),
+      ...(image === null || more.shownBy === undefined ? {} : { shownBy: more.shownBy }),
     },
     lastSaid: more.lastSaid,
     ...(more.spokenTo === true ? { spokenTo: true } : {}),
@@ -1112,7 +1140,7 @@ function toLine(message: ChannelMessageRecord): ChannelLine {
   // Kept only with a shown picture.
   const picture = message.request?.picture;
   return {
-    id: message.id, speaker: message.senderLabel, kind: message.senderKind, text: message.body, at: message.createdAt,
+    id: message.id, speaker: message.senderLabel, kind: message.senderKind, text: lineText(message), at: message.createdAt,
     // A description of a picture is always its speaker's interpretation, whatever the line was stored with.
     ...(typeof picture === "string" ? { picture, pictureLabel: PICTURE_LABEL } : {}),
   };

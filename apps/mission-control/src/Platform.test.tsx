@@ -2,9 +2,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  ActionStatus, ConnectedNote, ConnectLine, DeviceForm, DirectorSettings, EMPTY_MATE, enterSends, MateForm, modeLine, SkinDesigner, SpeakBox, SpendWarning, TryPanel, WorldSettings,
+  ActionStatus, ConnectedNote, ConnectLine, DeviceForm, DirectorSettings, EMPTY_MATE, MateForm, modeLine, SkinDesigner, SpendWarning, TryPanel, WorldSettings,
   spendWarningOf, warningForAddress, sshLine, suggestSlug, type MemberWorldView,
 } from "./MakerPages.js";
+import { Composer, enterSends } from "./Composer.js";
 import { MateCards } from "./Platform.js";
 import { WorldSetup } from "./setup-with-device-manage.js";
 import { ADDED_AT_SETUP, canonicalPath, Channel, deviceAddress, deviceOf, Platform, routeFor, type ChannelEntry, type WorldView } from "./Platform.js";
@@ -178,7 +179,9 @@ describe("Platform", () => {
     } : entry)) } };
     const html = renderPage("channel", withProposal);
     expect(html).toContain("02:14. Movement, east rail.");
-    expect(html).not.toContain("Send to World");
+    // The box to speak in is the Composer now (People in the Channel, Requirement 3.8).
+    expect(html).not.toContain('id="speak-text"');
+    expect(html).not.toContain('class="wt-composer');
     expect(html).toContain("Asks to do:");
     expect(html).not.toContain("Approve");
     expect(html).not.toContain("Decline");
@@ -198,18 +201,21 @@ describe("Platform", () => {
     expect(html).not.toContain("Test cottage");
   });
 
-  it("shows the Channel newest first, under the box to speak in", () => {
-    const html = renderToStaticMarkup(<Channel entries={world.smallWorld.channel} speak={<form id="speak-box" />} />);
-    expect(html.indexOf("speak-box")).toBeLessThan(html.indexOf("02:14. Movement, east rail."));
-    expect(html.indexOf("02:14. Movement, east rail.")).toBeLessThan(html.indexOf("Humidity 86%. 86 is above 80."));
+  // Replaced by People in the Channel, Requirement 5.1: oldest at the top, the box to speak in under the lines.
+  it("shows the Channel oldest first, over the box to speak in", () => {
+    const html = renderToStaticMarkup(<Channel entries={world.smallWorld.channel} composer={<form id="speak-box" />} />);
+    expect(html.indexOf("Humidity 86%. 86 is above 80.")).toBeLessThan(html.indexOf("02:14. Movement, east rail."));
+    expect(html.indexOf("02:14. Movement, east rail.")).toBeLessThan(html.indexOf("speak-box"));
   });
 
-  it("sends what is typed with Send to World or Enter, keeping Shift+Enter and input-method Enter for writing", () => {
-    expect(renderToStaticMarkup(<SpeakBox environmentId="w1" onSpoken={() => undefined} />)).toContain(">Send to World</button>");
+  // Replaced by People in the Channel, Requirement 5.8: Enter sends with a mouse or trackpad; on a phone only Send sends.
+  it("sends what is typed with Send or Enter, keeping Shift+Enter and input-method Enter for writing", () => {
+    expect(renderToStaticMarkup(<Composer onSend={() => undefined} />)).toMatch(/<button type="submit" class="wt-send" disabled="" aria-label="Send">/u);
     expect(enterSends({ key: "Enter", shiftKey: false, isComposing: false })).toBe(true);
     expect(enterSends({ key: "Enter", shiftKey: true, isComposing: false })).toBe(false);
     expect(enterSends({ key: "Enter", shiftKey: false, isComposing: true })).toBe(false);
     expect(enterSends({ key: "a", shiftKey: false, isComposing: false })).toBe(false);
+    expect(enterSends({ key: "Enter", shiftKey: false, isComposing: false }, false)).toBe(false);
   });
 
   it("lists registry device models without household details", () => {

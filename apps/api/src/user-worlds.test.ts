@@ -120,6 +120,8 @@ function setupHarness(
         social: { listPosts: async () => [], listAccounts: async () => [] },
         channel,
         pendingWork,
+        // Support only: a World's page now reads the member's own name, and speaking needs one (People in the Channel).
+        people: { own: async () => ({ userId: USER, displayName: "Sam", portraitImageId: null }), profiles: async () => [] },
       } as unknown as TenantRepositories);
     },
   };
@@ -142,8 +144,18 @@ function setupHarness(
     putDraft: vi.fn(async (address: SkinImageAddress, jpeg: Uint8Array) => { drafts.set(keyOf(address), jpeg); }),
     keep: async (address) => {
       const draft = drafts.get(keyOf(address));
-      if (draft !== undefined) { kept.set(keyOf(address), draft); drafts.delete(keyOf(address)); }
-      return kept.has(keyOf(address));
+      if (kept.has(keyOf(address))) return "kept";
+      if (draft === undefined) return null;
+      kept.set(keyOf(address), draft);
+      drafts.delete(keyOf(address));
+      return "moved";
+    },
+    keepDraft: async (address) => {
+      const draft = drafts.get(keyOf(address));
+      if (draft === undefined || kept.has(keyOf(address))) return false;
+      kept.set(keyOf(address), draft);
+      drafts.delete(keyOf(address));
+      return true;
     },
     read: async (address, { includeDraft }) => {
       const body = kept.get(keyOf(address)) ?? (includeDraft ? drafts.get(keyOf(address)) : undefined);
@@ -337,7 +349,8 @@ describe("signed-in makers", () => {
     expect(named.statusCode).toBe(200);
     expect(contexts.some((context) => context.operation === "channel_speak")).toBe(true);
     expect(posted[0]).toMatchObject({
-      environmentId: OWNED, senderKind: "member", senderUserId: USER, senderLabel: "Owner",
+      // People in the Channel (Requirement 2.4): a new line goes out under the member's Display_Name, not "Owner".
+      environmentId: OWNED, senderKind: "member", senderUserId: USER, senderLabel: "Sam",
       addresseeMateIds: ["mate-moulder"], wakeReason: "member", body: "Moulder, is the door shut?",
     });
     expect(queued[0]).toMatchObject({
@@ -523,6 +536,26 @@ describe("signed-in makers", () => {
     expect(reset.statusCode).toBe(200);
     expect(setup.setTheme).toHaveBeenLastCalledWith(OWNED, null, null);
     expect(kept.size).toBe(0);
+    await api.close();
+  });
+
+  it("a skin save that fails keeps a picture already kept, and removes only a draft it moved", async () => {
+    const { api, setup, kept, drafts } = setupHarness();
+    const save = (imageId: string) => api.inject({
+      method: "PUT", url: `/api/worlds/${OWNED}/theme`, headers: auth, payload: { theme: { ...THEME, backdrop: { imageId } } },
+    });
+    // A picture already kept under that id (a portrait on show, say): the failed save moved nothing, so removes nothing.
+    const shown = "0b5a8c1e-2d3f-4a6b-9c8d-7e6f5a4b3c2d";
+    kept.set(`${ORG}/${OWNED}/${shown}`, new Uint8Array([1]));
+    vi.mocked(setup.setTheme).mockRejectedValueOnce(new Error("connection lost"));
+    expect((await save(shown)).statusCode).toBe(503);
+    expect(kept.has(`${ORG}/${OWNED}/${shown}`)).toBe(true);
+    // A fresh draft the failed save moved, shown nowhere: removed again.
+    const fresh = "1c6b9d2f-3e4a-4b7c-8d9e-8f7a6b5c4d3e";
+    drafts.set(`${ORG}/${OWNED}/${fresh}`, new Uint8Array([2]));
+    vi.mocked(setup.setTheme).mockRejectedValueOnce(new Error("connection lost"));
+    expect((await save(fresh)).statusCode).toBe(503);
+    expect(kept.has(`${ORG}/${OWNED}/${fresh}`)).toBe(false);
     await api.close();
   });
 

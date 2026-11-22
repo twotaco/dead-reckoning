@@ -188,8 +188,13 @@ export interface DeviceActionRepository {
   linkLookAgain(actionId: string, observationId: string): Promise<void>;
   /** An owner or operator approves or declines a Mate's proposal. */
   decide(environmentId: string, actionId: string, approve: boolean): Promise<void>;
-  /** Mates' proposals in the Channel, newest first, for showing under the messages that made them. */
-  proposals(environmentId: string): Promise<readonly DeviceActionSummary[]>;
+  /**
+   * Mates' proposals in the Channel, newest first, for showing under the messages that made them: the latest 50, or,
+   * given the ids of some lines, every proposal made on those lines.
+   */
+  proposals(environmentId: string, messageIds?: readonly string[]): Promise<readonly DeviceActionSummary[]>;
+  /** Every device's Saved_Views in the World, by name: what a look at a view shows its approver. */
+  savedViews(environmentId: string): Promise<readonly SavedViewStill[]>;
   finish(actionId: string, claimId: string, result: DeviceActionResult): Promise<void>;
   /** Links an Observation that names an action (fact.answersAction) to it; raises not_found when it does not belong. */
   recordActionResult(actionId: string, observationId: string): Promise<void>;
@@ -203,7 +208,12 @@ export interface DeviceActionRepository {
   latest(environmentId: string): Promise<readonly DeviceActionSummary[]>;
 }
 
+/** One of a device's Saved_Views, as a proposal to look at it shows: its name and the still it was saved from. */
+export type SavedViewStill = Readonly<{ providerId: string; name: string; stillMediaId: string | null }>;
+
 type Row = QueryResultRow & Record<string, unknown>;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 
 const SUMMARY_COLUMNS = `a.id, a.provider_id, c.name AS capability, a.requested_by, a.approval_status, a.command_status,
   a.outcome, a.command, a.device_response, a.blocked_reason, a.created_at, a.finished_at, a.channel_message_id, a.purpose,
@@ -436,18 +446,35 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
     await this.#call("SELECT app.decide_device_action($1, $2, $3)", [environmentId, actionId, approve]);
   }
 
-  async proposals(environmentId: string): Promise<readonly DeviceActionSummary[]> {
+  async proposals(environmentId: string, messageIds?: readonly string[]): Promise<readonly DeviceActionSummary[]> {
     this.#assertScope(environmentId);
+    const lines = messageIds?.filter((id) => UUID.test(id)) ?? null;
+    if (lines !== null && lines.length === 0) return [];
     const result = await this.client.query<Row>(`
       SELECT ${SUMMARY_COLUMNS}
       FROM app.action_record AS a
       JOIN app.provider_capability AS c ON c.id = a.capability_id
       ${DEFINITION_JOIN}
       WHERE a.organization_id = $1 AND a.environment_id = $2 AND a.channel_message_id IS NOT NULL
+        AND ($3::uuid[] IS NULL OR a.channel_message_id = ANY ($3::uuid[]))
       ORDER BY a.created_at DESC
-      LIMIT 50
-    `, [this.context.organizationId, environmentId]);
+      LIMIT CASE WHEN $3::uuid[] IS NULL THEN 50 END
+    `, [this.context.organizationId, environmentId, lines]);
     return result.rows.map(summary);
+  }
+
+  async savedViews(environmentId: string): Promise<readonly SavedViewStill[]> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT provider_id, name, still_media_id FROM app.device_view
+      WHERE organization_id = $1 AND environment_id = $2 AND removed_at IS NULL
+      ORDER BY provider_id, name
+    `, [this.context.organizationId, environmentId]);
+    return result.rows.map((row) => ({
+      providerId: String(row.provider_id),
+      name: String(row.name),
+      stillMediaId: row.still_media_id === null || row.still_media_id === undefined ? null : String(row.still_media_id),
+    }));
   }
 
   async finish(actionId: string, claimId: string, result: DeviceActionResult): Promise<void> {

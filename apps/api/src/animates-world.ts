@@ -1,5 +1,6 @@
 import { isOlderVersion, PAN_TILT_GATEWAY_VERSION, servedGatewayVersion } from "./gateway-version.js";
 import type {
+  ChannelMessageRecord,
   ConnectionProtocolRecord,
   DeviceActionSummary,
   TenantTransactionRunner,
@@ -23,6 +24,8 @@ export type WorldView = Readonly<{
   /** The World's id and its fixed address name (/worlds/<slug>). */
   worldId: string;
   worldSlug: string;
+  /** The World's own time zone (IANA), for showing its times as its day runs; null when none is known. */
+  timeZone: string | null;
   platform: Readonly<{ name: string; tagline: string }>;
   /** The world's skin, or null for the default look. */
   theme: ThemeView | null;
@@ -110,6 +113,8 @@ export type WorldView = Readonly<{
     timeline: readonly TimelineEntry[];
     /** The World's Channel, oldest first. */
     channel: readonly ChannelEntry[];
+    /** The World's people: each member who chose a name here, with their portrait. */
+    people: readonly PersonView[];
     episodes: readonly PublicEpisode[];
   }>;
   registry: readonly Readonly<{
@@ -296,21 +301,39 @@ const ONLINE_MS = 12 * 60_000;
 /** A Gateway asks for its devices every five minutes, so one seen in the last ten is online. */
 export const GATEWAY_ONLINE_MS = 10 * 60_000;
 
+/** One of a World's people, as the Channel and the Crew list show them. */
+export type PersonView = Readonly<{
+  userId: string;
+  displayName: string;
+  /** Where their portrait loads from, or null when they have none. */
+  portraitUrl: string | null;
+}>;
+
 export type ChannelEntry = Readonly<{
   id: string;
+  /** Its place in the Channel; the earlier-lines read takes the lines before it. */
+  sequence: number;
   at: string;
   /** Mate speech, a member, the Director's direction, or a device card. */
   kind: "mate" | "member" | "director" | "card";
   speaker: string;
   mateId: string | null;
+  /** The member who said it, on a member's line; null on any other. */
+  senderUserId: string | null;
+  /** The words; empty on a member's line that only shows a picture. */
   text: string;
   addressedTo: readonly string[];
   wake: "trigger" | "mention" | "member" | "heartbeat" | "director" | "none";
   showedPicture: boolean;
-  /** The picture it showed, when it showed one. */
+  /** The picture it showed (a Mate's still or a member's picture), when it showed one. */
   pictureUrl: string | null;
   /** An action this message proposed, and where it stands; members only. */
   proposal?: ProposalView | null;
+  /**
+   * The id the reader's browser gave the line, so it knows its own line once stored; null when it gave none. Only in
+   * the member view, and only on the reader's own lines: never in the public view or on anyone else's line.
+   */
+  clientId?: string | null;
 }>;
 
 /** A Mate's proposed action in the Channel. */
@@ -330,7 +353,10 @@ export type ProposalView = Readonly<{
 }>;
 
 /** The still of the saved view a look asks for, from the device's own views; null when there is none. */
-export function viewPicture(action: Pick<DeviceActionSummary, "command">, steering: SteeringView | null | undefined): string | null {
+export function viewPicture(
+  action: Pick<DeviceActionSummary, "command">,
+  steering: Readonly<{ views: readonly Readonly<{ name: string; stillUrl: string | null }>[] }> | null | undefined,
+): string | null {
   const name = typeof action.command?.view === "string" ? action.command.view.toLowerCase() : null;
   if (name === null || steering == null) return null;
   return steering.views.find((view) => view.name.toLowerCase() === name)?.stillUrl ?? null;
@@ -396,8 +422,24 @@ export interface WorldService {
   episodeVideo?(episodeId: string, download: boolean): Promise<Readonly<{ url: string; expiresInSeconds: number }>>;
   /** The public world's saved skin picture, and nothing else. */
   skinImage?(imageId: string): Promise<SkinImage | null>;
-  /** A still a Mate showed in the public world's Channel. */
+  /** A still a Mate or a member showed in the public world's Channel. */
   still?(mediaId: string): Promise<SkinImage | null>;
+  /** Up to 60 of the public world's Channel lines before a sequence, oldest first. */
+  channelBefore?(before: number): Promise<ChannelPageView>;
+}
+
+/** A page of earlier Channel lines, oldest first, and whether any line before them is left. */
+export type ChannelPageView = Readonly<{ entries: readonly ChannelEntry[]; more: boolean }>;
+
+/** How many earlier lines one read gives. */
+export const CHANNEL_PAGE = 60;
+
+/** The sequence an earlier-lines read starts before: a whole positive number, or null for anything else. */
+export function channelCursor(value: unknown): number | null {
+  const text = typeof value === "string" ? value.trim() : typeof value === "number" ? String(value) : "";
+  if (!/^[1-9][0-9]{0,15}$/u.test(text)) return null;
+  const sequence = Number(text);
+  return Number.isSafeInteger(sequence) ? sequence : null;
 }
 
 export class WorkspaceUnavailableError extends Error {
@@ -456,9 +498,10 @@ export class PgWorldService implements WorldService {
     if (this.images === undefined) return null;
     const snapshot = await this.runner.run(this.viewer, (repositories) => repositories.world.loadWorkspace(this.environmentId));
     const theme = parseWorldTheme(snapshot?.environment.theme ?? null);
-    // Only the pictures the owner kept: the skin's backdrop and each Mate's portrait. Previews never become public.
+    // Only the pictures kept: the skin's backdrop, each Mate's portrait and each member's. Previews never become public.
     const kept = theme?.backdrop?.imageId === imageId
-      || (snapshot?.mates ?? []).some((mate) => mate.portraitImageId === imageId);
+      || (snapshot?.mates ?? []).some((mate) => mate.portraitImageId === imageId)
+      || (snapshot?.people ?? []).some((person) => person.portraitImageId === imageId);
     if (!kept) return null;
     return this.images.read(
       { organizationId: this.viewer.organizationId, environmentId: this.environmentId, imageId },
@@ -470,6 +513,15 @@ export class PgWorldService implements WorldService {
     if (this.images?.readStill === undefined || !isImageId(mediaId)) return null;
     const key = await this.runner.run(this.viewer, (repositories) => repositories.channel.stillKey(this.environmentId, [mediaId]));
     return key === null ? null : this.images.readStill(key);
+  }
+
+  async channelBefore(before: number): Promise<ChannelPageView> {
+    const { page, mates } = await this.runner.run(this.viewer, async (repositories) => ({
+      page: await repositories.channel.channelBefore(this.environmentId, before, CHANNEL_PAGE),
+      mates: await repositories.channel.crew(this.environmentId),
+    }));
+    const mateNames = new Map(mates.map((mate) => [mate.id, mate.name]));
+    return { entries: page.lines.map((message) => channelEntry(message, mateNames, publicStillPath)), more: page.more };
   }
 
   async episodeVideo(episodeId: string, download: boolean): Promise<Readonly<{ url: string; expiresInSeconds: number }>> {
@@ -601,6 +653,7 @@ export function projectWorld(
   return {
     worldId: snapshot.environment.id,
     worldSlug: snapshot.environment.slug,
+    timeZone: snapshot.environment.timeZone ?? null,
     theme: themeView(parseWorldTheme(snapshot.environment.theme), imagePath),
     platform: {
       name: "Animates",
@@ -628,20 +681,11 @@ export function projectWorld(
       })),
       devices,
       timeline: snapshot.timeline.flatMap((item) => toTimelineEntry(item, mateNames)),
-      channel: snapshot.channel.map((message) => ({
-        id: message.id,
-        at: message.createdAt,
-        kind: message.senderKind,
-        speaker: message.senderLabel,
-        mateId: message.senderMateId,
-        text: message.body,
-        addressedTo: message.addresseeMateIds.flatMap((id) => {
-          const name = mateNames.get(id);
-          return name === undefined ? [] : [name];
-        }),
-        wake: message.wakeReason,
-        showedPicture: message.mediaIds.length > 0,
-        pictureUrl: message.mediaIds[0] === undefined ? null : stillPath(message.mediaIds[0]),
+      channel: snapshot.channel.map((message) => channelEntry(message, mateNames, stillPath)),
+      people: (snapshot.people ?? []).map((person) => ({
+        userId: person.userId,
+        displayName: person.displayName,
+        portraitUrl: person.portraitImageId === null ? null : imagePath(person.portraitImageId),
       })),
       episodes: [],
     },
@@ -674,6 +718,34 @@ export function projectWorld(
       provenCapabilities: model.provenCapabilities,
     })),
     protocols: snapshot.protocols ?? [],
+  };
+}
+
+/**
+ * One Channel line as a page shows it. A member's picture is a still like a device's, so it loads from the same place.
+ * A line keeps the name it was sent under.
+ */
+export function channelEntry(
+  message: ChannelMessageRecord,
+  mateNames: ReadonlyMap<string, string>,
+  stillPath: (mediaId: string) => string,
+): ChannelEntry {
+  return {
+    id: message.id,
+    sequence: message.sequence,
+    at: message.createdAt,
+    kind: message.senderKind,
+    speaker: message.senderLabel,
+    mateId: message.senderMateId,
+    senderUserId: message.senderKind === "member" ? message.senderUserId ?? null : null,
+    text: message.body,
+    addressedTo: message.addresseeMateIds.flatMap((id) => {
+      const name = mateNames.get(id);
+      return name === undefined ? [] : [name];
+    }),
+    wake: message.wakeReason,
+    showedPicture: message.mediaIds.length > 0,
+    pictureUrl: message.mediaIds[0] === undefined ? null : stillPath(message.mediaIds[0]),
   };
 }
 
