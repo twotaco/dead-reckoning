@@ -1,6 +1,8 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
-import { speechObjectKey, type SpeechService } from "@dead-reckoning/application";
+import {
+  keptAudioObjectKey, MAX_RECORDING_BYTES, recordingSeconds, speechObjectKey, type SpeechService,
+} from "@dead-reckoning/application";
 import { validDeviceEvidence } from "@dead-reckoning/domain";
 
 import {
@@ -39,7 +41,7 @@ import {
 /** How long a pairing code works. */
 export const PAIRING_MINUTES = 15;
 
-export type ControllerErrorCode = "unauthenticated" | "invalid_input";
+export type ControllerErrorCode = "unauthenticated" | "invalid_input" | "busy";
 
 export class ControllerError extends Error {
   constructor(readonly code: ControllerErrorCode, message: string) {
@@ -79,6 +81,12 @@ export type StillStore = Readonly<{ put(objectKey: string, jpeg: Uint8Array): Pr
 
 /** The largest still a board may send. */
 export const MAX_STILL_BYTES = 1_500_000;
+
+/** A board's voice: what one recording became, once it was heard. */
+export type HeardResult = Readonly<{ observationId: string | null }>;
+
+/** The one content type a recording may have: raw 16-bit mono PCM at 16 kHz. */
+const RECORDING_TYPE = /^audio\/l16;rate=16000(;channels=1)?$/iu;
 
 /**
  * A board's voice and sense of motion: where spoken lines' audio waits and kept recordings are stored (the World's
@@ -129,6 +137,75 @@ export class ControllerService {
     const audioId = await this.#voice(() => this.runner.run(scope.context, (repositories) => repositories.voice.claimedSpeech(actionId)));
     if (audioId === null) return null;
     return this.voice.audio.read(speechObjectKey(scope.context.organizationId, scope.context.environmentIds[0]!, audioId));
+  }
+
+  /**
+   * A board's voice: a recording the board made while listening was allowed. Refused unless the owner's Listen_Switch is
+   * on at this moment, it is raw 16-bit mono PCM at 16 kHz of at most 15 seconds, and no other recording of this board is
+   * being transcribed. Accepted, it is transcribed in memory, after the reply (`done`): with words, one Observation from
+   * the board's own device reaches its Mate; with none, nothing does. The audio is written nowhere unless the owner
+   * turned Keep_Audio on, and neither it nor its words are logged.
+   */
+  async hear(token: string | undefined, contentType: string | undefined, audio: Uint8Array): Promise<Readonly<{ done: Promise<HeardResult> }>> {
+    const scope = await this.#authenticate(token, "observation_ingest");
+    const voice = this.voice;
+    if (voice?.speech === undefined) throw new ControllerError("invalid_input", "This server doesn't take recordings.");
+    if (!RECORDING_TYPE.test((contentType ?? "").replace(/\s+/gu, ""))) {
+      throw new ControllerError("invalid_input", "A recording is sent as audio/L16;rate=16000: raw 16-bit mono PCM at 16 kHz.");
+    }
+    if (audio.byteLength < 2 || audio.byteLength > MAX_RECORDING_BYTES || audio.byteLength % 2 !== 0) {
+      throw new ControllerError("invalid_input", "A recording is at most 15 seconds of 16-bit audio.");
+    }
+    const settings = await this.#voice(() => this.runner.run(scope.context, (repositories) => repositories.voice.boardSettings()));
+    if (!settings.listen.present || !settings.listen.enabled || settings.listen.capability === null) {
+      throw new ControllerError("invalid_input", "Listening is turned off by the owner, so the recording was not taken.");
+    }
+    if (this.#hearing.has(scope.providerId)) throw new ControllerError("busy", "Another recording from this board is still being heard.");
+    this.#hearing.add(scope.providerId);
+    const capability = settings.listen.capability;
+    const done = this.#transcribe(scope, voice, voice.speech, capability, settings.keepAudio, audio)
+      .catch((error: unknown) => {
+        voice.log?.(`Speech: a recording was dropped (${error instanceof Error ? error.name : "unknown"}).`);
+        return { observationId: null } as HeardResult;
+      })
+      .finally(() => { this.#hearing.delete(scope.providerId); });
+    return { done };
+  }
+
+  readonly #hearing = new Set<string>();
+
+  async #transcribe(scope: DeviceScope, voice: BoardVoice, speech: SpeechService, capability: string, keep: boolean,
+    audio: Uint8Array): Promise<HeardResult> {
+    const words = await speech.transcribe(audio);
+    if (words === null || words.trim() === "") return { observationId: null };
+    const heardAt = new Date();
+    let keptAudioId: string | undefined;
+    if (keep) {
+      keptAudioId = randomUUID();
+      const objectKey = keptAudioObjectKey(scope.context.organizationId, scope.context.environmentIds[0]!, keptAudioId);
+      await voice.audio.put(objectKey, audio);
+      const id = keptAudioId;
+      await this.runner.run({ ...scope.context, operation: "media_upload" }, (repositories) => repositories.controller.registerAudio({
+        mediaId: id, objectKey, byteSize: audio.byteLength, sha256: createHash("sha256").update(audio).digest("hex"), capturedAt: heardAt,
+      }));
+    }
+    const said = words.replace(/\s+/gu, " ").trim().slice(0, 1_000);
+    const result = await this.observeFor(scope, {
+      key: `heard-${randomUUID()}`,
+      observationType: capability,
+      at: heardAt.toISOString(),
+      fact: {
+        capability,
+        // Labelled as the speech service's: what a person said, as it made it out, never certainly their words.
+        summary: `Heard, as the speech service made it out: "${said}"`,
+        words: said,
+        seconds: recordingSeconds(audio.byteLength),
+        madeBy: "speech-service",
+        ...(keptAudioId === undefined ? {} : { keptAudioId }),
+      },
+      mediaIds: [],
+    });
+    return { observationId: result.observation.id };
   }
 
   async #voice<T>(work: () => Promise<T>): Promise<T> {

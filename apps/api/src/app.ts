@@ -30,6 +30,7 @@ import { UserWorldsError, type UserWorldsService } from "./user-worlds.js";
 import { AgentAccessError, type AgentAccessManagement } from "./agent-access.js";
 import type { AgentReviewManagement } from "./agent-review.js";
 import { ControllerError, MAX_STILL_BYTES, type ControllerService } from "./controllers.js";
+import { MAX_RECORDING_BYTES } from "@dead-reckoning/application";
 import type { GatewayService } from "./gateways.js";
 import { episodeDate } from "./episodes.js";
 import { isImageId, type SkinImage } from "./skin-images.js";
@@ -910,7 +911,8 @@ function registerControllerRoutes(api: FastifyInstance, options: CreateApiOption
       return await work();
     } catch (error) {
       if (error instanceof ControllerError) {
-        return reply.code(error.code === "unauthenticated" ? 401 : 400).send({ status: "error", message: error.message });
+        return reply.code(error.code === "unauthenticated" ? 401 : error.code === "busy" ? 429 : 400)
+          .send({ status: "error", message: error.message });
       }
       api.log.error(error);
       return reply.code(503).send({ status: "error", message: "Animates is temporarily unavailable." });
@@ -925,6 +927,18 @@ function registerControllerRoutes(api: FastifyInstance, options: CreateApiOption
     stills.post<{ Body: Buffer }>("/api/controller/stills", { bodyLimit: MAX_STILL_BYTES }, (request, reply) =>
       send(reply, async () => ({ mediaId: await controllers.addStill(bearerToken(request),
         Buffer.isBuffer(request.body) ? new Uint8Array(request.body) : new Uint8Array()) })));
+  });
+  // A board's voice: a recording made while the owner allows listening. It is heard after the reply, and kept only if
+  // the owner said so; an oversize body is refused before it is read.
+  api.register(async (recordings) => {
+    recordings.addContentTypeParser(/^audio\/l16/iu, { parseAs: "buffer", bodyLimit: MAX_RECORDING_BYTES },
+      (_request, body, done) => { done(null, body); });
+    recordings.post<{ Body: Buffer }>("/api/controller/audio", { bodyLimit: MAX_RECORDING_BYTES }, (request, reply) =>
+      send(reply, async () => {
+        await controllers.hear(bearerToken(request), request.headers["content-type"],
+          Buffer.isBuffer(request.body) ? new Uint8Array(request.body) : new Uint8Array());
+        return reply.code(202).send({ status: "accepted" });
+      }));
   });
   // The board takes the next approved action for its device, and says how it went.
   api.post("/api/controller/actions/claim", (request, reply) =>

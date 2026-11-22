@@ -395,6 +395,100 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       expect(plain.json().voiceSettings).toMatchObject({ speak: { present: false, enabled: false }, listen: { present: false, enabled: false } });
     });
   });
+
+  describe("hearing a person (task 3.3)", () => {
+    const send = (token: string | null, body: Uint8Array, type = "audio/L16;rate=16000") => api.inject({
+      method: "POST", url: "/api/controller/audio", payload: Buffer.from(body),
+      headers: { "content-type": type, ...(token === null ? {} : asBoard(token)) },
+    });
+    const heard = async () => (await pool.query(
+      "SELECT id, observation_type, fact, media_ids FROM app.observation WHERE provider_id = $1 AND observation_type = $2 ORDER BY received_at", [devices.robot, HEARD])).rows;
+    const listen = (use: "in_use" | "not_using") => setUse(devices.robot, HEARD, use);
+    const hear = async (audio = pcm(2)) => (await (await controllers.hear(boards.robot, "audio/L16;rate=16000", audio)).done);
+
+    beforeEach(async () => {
+      await pool.query("DELETE FROM app.observation WHERE provider_id = $1", [devices.robot]);
+      await pool.query("DELETE FROM app.media_object WHERE environment_id = $1 AND media_kind = 'audio'", [ids.world]);
+      await listen("not_using");
+    });
+
+    it("refuses a recording while listening is off, an oversize one, one in another format, and one from a board that is not paired", async () => {
+      const off = await send(boards.robot, pcm(2));
+      expect(off.statusCode).toBe(400);
+      expect(off.json().message).toContain("turned off by the owner");
+      await listen("in_use");
+      expect((await send(boards.robot, pcm(15.5))).statusCode).toBe(413);
+      expect((await send(boards.robot, pcm(2), "audio/wav")).statusCode).toBe(415);
+      expect((await send(boards.robot, pcm(2), "audio/L16;rate=8000")).statusCode).toBe(400);
+      expect((await send(boards.robot, new Uint8Array(3))).statusCode).toBe(400);
+      expect((await send(null, pcm(2))).statusCode).toBe(401);
+      expect((await send("not-a-board-token-that-is-long-enough-xxxxxx", pcm(2))).statusCode).toBe(401);
+      // A board without the parts has no listening to turn on.
+      expect((await send(boards.plainRobot, pcm(2))).statusCode).toBe(400);
+      expect(voice.calls.transcribe).toBe(0);
+      expect(await heard()).toEqual([]);
+    });
+
+    it("answers 202 before the words are ready, and makes one Observation, labelled as the speech service's, that reaches only its own Mate as something told", async () => {
+      await listen("in_use");
+      const release = voice.hold();
+      const accepted = await send(boards.robot, pcm(2));
+      expect(accepted.statusCode).toBe(202);
+      // A second recording while the first is being heard is refused for now.
+      expect((await send(boards.robot, pcm(1))).statusCode).toBe(429);
+      expect(await heard()).toEqual([]);
+      release();
+      await vi.waitFor(async () => expect(await heard()).toHaveLength(1));
+      const [observation] = await heard();
+      expect(observation.fact).toMatchObject({
+        capability: HEARD, words: "Is anyone home?", seconds: 2, madeBy: "speech-service",
+        summary: 'Heard, as the speech service made it out: "Is anyone home?"',
+      });
+      expect(observation.fact).not.toHaveProperty("keptAudioId");
+      expect(storage.log.put).toEqual([]);
+      expect((await pool.query("SELECT count(*)::int AS n FROM app.media_object WHERE environment_id = $1 AND media_kind = 'audio'", [ids.world])).rows[0].n).toBe(0);
+
+      // The reading path: its trigger fires, and only the Mate whose Body heard it perceives it, as told.
+      await handlers().observation!(job("observation", { observationId: observation.id }), as);
+      const [perceive] = await pending("perceive");
+      expect(perceive!.payload).toMatchObject({
+        receiverMateIds: [ids.hearer],
+        perception: { id: observation.id, kind: "told", from: "reading", source: "someone Voice API robot heard" },
+      });
+      expect(String((perceive!.payload.perception as { summary: string }).summary)).toContain("as the speech service made it out");
+      expect(String((perceive!.payload.perception as { reported?: string }).reported)).toContain("speech-service");
+    });
+
+    it("makes no Observation and wakes no one when no words were found or the speech service failed, and logs no words", async () => {
+      await listen("in_use");
+      voice.hears(null);
+      expect(await hear()).toEqual({ observationId: null });
+      voice.hears("   ");
+      expect(await hear()).toEqual({ observationId: null });
+      expect(await heard()).toEqual([]);
+      expect(await pending("perceive")).toEqual([]);
+      expect(storage.log.put).toEqual([]);
+      expect(logs.join("\n")).not.toMatch(/anyone home/u);
+    });
+
+    it("keeps the recording as audio media linked from its Observation only when the owner turned Keep_Audio on", async () => {
+      await listen("in_use");
+      await setVoice({ keepAudio: true });
+      const { observationId } = await hear(pcm(1));
+      const [observation] = await heard();
+      expect(observation.id).toBe(observationId);
+      const kept = observation.fact.keptAudioId as string;
+      const media = await pool.query("SELECT media_kind, mime_type, byte_size, object_key FROM app.media_object WHERE id = $1", [kept]);
+      expect(media.rows[0]).toMatchObject({ media_kind: "audio", mime_type: "audio/L16" });
+      expect(Number(media.rows[0].byte_size)).toBe(32_000);
+      expect(storage.log.put).toEqual([media.rows[0].object_key]);
+      expect(observation.media_ids).toEqual([]);
+      // What the Mate is given does not include the id of the kept recording.
+      await handlers().observation!(job("observation", { observationId }), as);
+      const [perceive] = await pending("perceive");
+      expect(String((perceive!.payload.perception as { reported?: string }).reported)).not.toContain(kept);
+    });
+  });
 });
 
 async function cleanup(pool: Pool): Promise<void> {

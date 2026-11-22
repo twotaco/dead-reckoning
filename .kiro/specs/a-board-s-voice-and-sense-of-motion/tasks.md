@@ -63,17 +63,17 @@ Rules that hold for every group:
   - [x] 2.8 Run `npm run build`, `npm run lint`, `npm test`, and report the counts.
   - _Tests that prove it: 2.6 and 2.7._
 
-- [ ] 3. Listening and transcripts
-  - [ ] 3.1 Add `POST /api/controller/audio`, shaped like the stills route: content type `audio/L16;rate=16000`, a 480,000-byte limit, the Listen_Switch checked at that moment, one recording at a time per board (429 for a second), 202 on success.
-  - [ ] 3.2 Transcribe the recording in memory. With words, post one Observation from the Mate's own device with the capability `respeaker.microphone.transcript` through the existing observation path, labelled as made by the Speech_Service, so it reaches that one Mate as a `told` Perception. With Keep_Audio on, store the audio as `audio` media linked to the Observation. With it off, write nothing.
-  - [ ] 3.3 API tests:
+- [x] 3. Listening and transcripts
+  - [x] 3.1 Add `POST /api/controller/audio`, shaped like the stills route: content type `audio/L16;rate=16000`, a 480,000-byte limit, the Listen_Switch checked at that moment, one recording at a time per board (429 for a second), 202 on success.
+  - [x] 3.2 Transcribe the recording in memory. With words, post one Observation from the Mate's own device with the capability `respeaker.microphone.transcript` through the existing observation path, labelled as made by the Speech_Service, so it reaches that one Mate as a `told` Perception. With Keep_Audio on, store the audio as `audio` media linked to the Observation. With it off, write nothing.
+  - [x] 3.3 API tests:
     - Refused with the Listen_Switch off, an oversize body, a wrong content type, and a board that is not paired.
     - With it on, one Observation to the right Mate only, and no other Mate perceives it.
     - An empty or failed transcript makes no Observation and wakes no one, and logs no text.
     - With Keep_Audio off, nothing is written to storage (checked with a recording stand-in for the storage client); with it on, one `audio` media row exists, linked.
     - A second recording while one is being transcribed gets 429.
     - A Heard_Line takes the reading path and appears to the Mate as `told`.
-  - [ ] 3.4 Run `npm run build`, `npm run lint`, `npm test`, and report the counts.
+  - [x] 3.4 Run `npm run build`, `npm run lint`, `npm test`, and report the counts.
   - _Requirements: 4.1, 4.6, 5.1-5.8, 8.2, 8.4, 8.6_
   - _Tests that prove it: 3.3._
 
