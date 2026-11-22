@@ -215,6 +215,16 @@ export {
   type SavedViewStill,
 } from "./device-action-repository.js";
 export {
+  PgVoiceRepository,
+  VoiceError,
+  settingsOf,
+  type BoardVoiceSettings,
+  type SpeechState,
+  type SpokenLineContext,
+  type VoiceRepository,
+  type VoiceSettings,
+} from "./voice-repository.js";
+export {
   PgReturnPolicyRepository,
   ReturnPolicyError,
   type ReturnPolicyRepository,

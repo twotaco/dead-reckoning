@@ -8,7 +8,7 @@ Task 7 needs the owner and is the last group. Nothing in tasks 1 to 6 touches pr
 
 Rules that hold for every group:
 
-- Before task 1, confirm the migration number: the next free number on `origin/main` and in every open story branch. It is 1762100000067 at the time of writing. Add one migration. Never edit an existing one. Update `packages/postgres/MIGRATIONS.md` in the same commit. Every migration has a `-- Down Migration` section.
+- Before task 1, confirm the migration number: the next free number on `origin/main` and in every open story branch. It was 1762100000067 at the time of writing; main took 067 to 073 before the build, so the build uses 1762100000074. Add one migration. Never edit an existing one. Update `packages/postgres/MIGRATIONS.md` in the same commit. Every migration has a `-- Down Migration` section.
 - Never weaken or replace a row-level security policy, and add no grant on a table.
 - Do not change an existing test unless this story replaces the behaviour it checks. List every changed test in the pull request with the requirement that replaces its behaviour. The tenant-isolation and transaction-runner tests, the bounded movement and movement loop tests, and the Tuya and Gateway tests pass unchanged. A test that checks the list of media kinds, work kinds or Device Models (for example `packages/postgres/src/migrations.test.ts`) may need one new entry; list each such edit.
 - Bounded movement, the Gateway program, approval rules and the Daily Episode voices are not changed.
@@ -16,9 +16,9 @@ Rules that hold for every group:
 
 ## Tasks
 
-- [ ] 1. The database and the registry
-  - [ ] 1.1 Read the latest form of `app.set_capability_switch`, `action_record_one_open_per_device_idx`, `app.claim_device_action`, `catalog.check_action_entries` and the `pending_work` and `media_kind` checks, and list in the migration's header which migration each came from. Confirm that `packages/episodes` and the agent read tools select media only by `clip` and `still`.
-  - [ ] 1.2 Add the migration `1762100000067_board_voice_and_motion.sql`, with a `-- Down Migration` that restores each replaced function, index and constraint exactly:
+- [x] 1. The database and the registry
+  - [x] 1.1 Read the latest form of `app.set_capability_switch`, `action_record_one_open_per_device_idx`, `app.claim_device_action`, `catalog.check_action_entries` and the `pending_work` and `media_kind` checks, and list in the migration's header which migration each came from. Confirm that `packages/episodes` and the agent read tools select media only by `clip` and `still`.
+  - [x] 1.2 Add the migration `1762100000074_board_voice_and_motion.sql`, with a `-- Down Migration` that restores each replaced function, index and constraint exactly:
     - Two Device Models, `respeaker-2mics-hat-v2` and `adxl345`, with the capabilities and recognition rules in the design, and an untested capability row for each installed device that already has either part.
     - `catalog.check_action_entries` accepts `mate` as a boolean and refuses any other value.
     - `app.installed_device.voice_settings` with its check, and `app.set_voice_settings`.
@@ -27,10 +27,10 @@ Rules that hold for every group:
     - The `speak` work kind, and the `audio` media kind with its `audio/L16` mime type on `app.media_object`.
     - `REVOKE ... FROM PUBLIC` and `GRANT EXECUTE ... TO dead_reckoning_runtime` on each new function, as `...042` and `...059` do.
     - _Requirements: 1.1-1.8, 2.1, 2.7, 2.9, 3.1-3.6, 5.5_
-  - [ ] 1.3 Update `packages/postgres/MIGRATIONS.md`, and `packages/postgres/src/migrations.test.ts` where it asserts a list, listing each change.
-  - [ ]* 1.4 Property test: for any set of open and queued actions on a device, at most one non-speak action is open, and a Speak_Action never changes whether another can be proposed.
+  - [x] 1.3 Update `packages/postgres/MIGRATIONS.md`, and `packages/postgres/src/migrations.test.ts` where it asserts a list, listing each change.
+  - [x]* 1.4 Property test: for any set of open and queued actions on a device, at most one non-speak action is open, and a Speak_Action never changes whether another can be proposed.
     - **Validates: Requirements 2.9, 10.1**
-  - [ ] 1.5 Database integration tests with `POSTGRES_TEST_DATABASE_URL` set:
+  - [x] 1.5 Database integration tests with `POSTGRES_TEST_DATABASE_URL` set:
     - `queue_speech` is refused with the Speak_Switch off or the capability not working, and accepted otherwise, with a ten-minute expiry.
     - A Speak_Action does not block an open run, and a second open run is still refused.
     - `set_voice_settings` refuses another World's device, a non-owner, an unknown key, a bad time and a bad mode.
@@ -38,7 +38,7 @@ Rules that hold for every group:
     - The listen capability starts off for a device that has the part.
     - A definition with `mate: "yes"` is refused by the registry check.
     - Migrating down restores the original index, constraints and function bodies.
-  - [ ] 1.6 Run `npm run build`, `npm run lint`, `npm test`, and report the counts.
+  - [x] 1.6 Run `npm run build`, `npm run lint`, `npm test`, and report the counts.
   - _Tests that prove it: the property test 1.4 and the integration tests 1.5._
 
 - [ ] 2. The Speech_Service and speaking a line

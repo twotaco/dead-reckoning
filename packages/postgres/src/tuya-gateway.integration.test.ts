@@ -319,7 +319,8 @@ describeDatabase("PostgreSQL: Tuya devices through the Gateway (the database)", 
       ["an operation the protocol does not declare", [way({ "operation:open-the-gate": "a.go" })], [control("a.go")], "has no feature operation:open-the-gate"],
       ["an operation that also carries a command", [way({ "operation:door-lock-remote-unlock": "a.go" })], [control("a.go", { code: "go", value: true })], "takes no command"],
       ["a command no way maps", [way({ "status:one": "a.read" })], [read("a.read"), control("a.go", { code: "go", value: true })], "not mapped by any way"],
-      ["a sensitive read", [way({ "status:one": "a.read" })], [{ ...read("a.read"), sensitive: true }], "only a physical action can be marked sensitive"],
+      // A board's voice and sense of motion, Requirement 1.5: a read may now start Off, so only a flag that is not true or false is refused.
+      ["a sensitive flag that is not true or false", [way({ "status:one": "a.read" })], [{ ...read("a.read"), sensitive: "yes" }], "can be marked sensitive, with true or false"],
       ["a read that reports something else", [way({ "status:one": "a.read" })], [{ ...read("a.read"), reports: "sometimes" }], "state or an event"],
     ])("refuses %s", async (_name, connections, capabilities, words) => {
       expect(await refusal(connections, capabilities)).toContain(words);

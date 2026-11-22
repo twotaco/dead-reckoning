@@ -120,6 +120,7 @@ export class PgEpisodeRepository implements EpisodeRepository {
       SELECT id, media_kind, mime_type, object_key, captured_at
       FROM app.media_object
       WHERE organization_id = $1 AND environment_id = $2 AND status = 'available' AND id::text = ANY($3::text[])
+        AND media_kind IN ('still', 'clip')
     `, [org, environmentId, mediaIds]);
     const mediaById = new Map(media.rows.map((row) => [String(row.id), {
       id: String(row.id),

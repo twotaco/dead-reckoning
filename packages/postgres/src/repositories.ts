@@ -31,6 +31,7 @@ import { PgPeopleRepository, type PeopleRepository } from "./people-repository.j
 import { PgControllerRepository, type ControllerRepository } from "./controller-repository.js";
 import { PgGatewayRepository, type GatewayRepository } from "./gateway-repository.js";
 import { PgDeviceActionRepository, type DeviceActionRepository } from "./device-action-repository.js";
+import { PgVoiceRepository, type VoiceRepository } from "./voice-repository.js";
 import { PgMovementCapabilityRepository, type MovementCapabilityRepository } from "./movement-capability-repository.js";
 import { PgReturnPolicyRepository, type ReturnPolicyRepository } from "./return-policy-repository.js";
 import { PgAgentConnectionRepository, type AgentConnectionRepository } from "./agent-connection-repository.js";
@@ -240,6 +241,8 @@ export type TenantRepositories = Readonly<{
   controller: ControllerRepository;
   gateways: GatewayRepository;
   deviceActions: DeviceActionRepository;
+  /** A board's voice and hearing: the owner's settings, what its board reads, and a Mate's lines said aloud. */
+  voice: VoiceRepository;
   movementCapability: MovementCapabilityRepository;
   returnPolicy: ReturnPolicyRepository;
   agentConnections: AgentConnectionRepository;
@@ -1773,6 +1776,7 @@ export function createTenantRepositories(
     controller: new PgControllerRepository(client, context),
     gateways: new PgGatewayRepository(client, context),
     deviceActions: new PgDeviceActionRepository(client, context),
+    voice: new PgVoiceRepository(client, context),
     movementCapability: new PgMovementCapabilityRepository(client, context),
     returnPolicy: new PgReturnPolicyRepository(client, context),
     agentConnections: new PgAgentConnectionRepository(client, context),
