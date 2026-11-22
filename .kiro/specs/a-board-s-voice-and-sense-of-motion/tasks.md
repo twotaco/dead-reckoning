@@ -102,11 +102,11 @@ Rules that hold for every group:
   - [x] 5.5 Run `npm run build`, `npm run lint`, `npm test`, and report the counts.
   - _Requirements: 3.2, 3.4, 4.8, 7.3, 9.6_
 
-- [ ] 6. The scenes, the epic and the notes
-  - [ ] 6.1 Add the scenes `hears-the-owner` and `knocked-and-carried` to `apps/api/scripts/scenes/`, and the scene runner's play of a Heard_Line and a Motion_Event through the same reading path. Run only the offline path; do not call a model.
-  - [ ] 6.2 Add a section on the board's voice and motion setup to `docs/devices/respeaker-2mic-hat-v2-on-pi-zero-w.md`, listing which facts stay "to check" until task 7.
-  - [ ] 6.3 Record the results of groups 1 to 6 in `design.md`, tick the tasks, and keep the epic line at "in progress".
-  - [ ] 6.4 Run `npm run build`, `npm run lint`, `npm test`, `npm run test:device-agent`, and report the counts, with none skipped.
+- [x] 6. The scenes, the epic and the notes
+  - [x] 6.1 Add the scenes `hears-the-owner` and `knocked-and-carried` to `apps/api/scripts/scenes/`, and the scene runner's play of a Heard_Line and a Motion_Event through the same reading path. Run only the offline path; do not call a model.
+  - [x] 6.2 Add a section on the board's voice and motion setup to `docs/devices/respeaker-2mic-hat-v2-on-pi-zero-w.md`, listing which facts stay "to check" until task 7.
+  - [x] 6.3 Record the results of groups 1 to 6 in `design.md`, tick the tasks, and keep the epic line at "in progress".
+  - [x] 6.4 Run `npm run build`, `npm run lint`, `npm test`, `npm run test:device-agent`, and report the counts, with none skipped.
   - _Tests that prove it: the offline scene run, and the full suite._
 
 - [ ] 7. Needs the owner: the hardware, the deploy and the live check
