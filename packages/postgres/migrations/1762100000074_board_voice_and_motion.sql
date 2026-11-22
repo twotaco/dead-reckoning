@@ -710,7 +710,7 @@ BEGIN
       'enabled', coalesce(speak.owner_enabled AND NOT speak.hidden_by_owner, false) AND device.paused_at IS NULL,
       'working', coalesce(speak.status = 'available', false)),
     'listen', jsonb_build_object(
-      'present', heard.id IS NOT NULL,
+      'present', heard.id IS NOT NULL, 'capability', heard.name,
       'enabled', coalesce(heard.owner_enabled AND NOT heard.hidden_by_owner, false) AND device.paused_at IS NULL),
     'listening', coalesce(placed.voice_settings->>'listening', 'button'),
     'keepAudio', coalesce((placed.voice_settings->'keepAudio')::boolean, false),

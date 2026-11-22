@@ -20,7 +20,8 @@ export type VoiceSettings = Readonly<{
 /** What a board reads for its own device. A switch is on only while the owner has it In use and the device is not paused. */
 export type BoardVoiceSettings = Readonly<{
   speak: Readonly<{ present: boolean; enabled: boolean; working: boolean }>;
-  listen: Readonly<{ present: boolean; enabled: boolean }>;
+  /** `capability` is the read that gives what the board heard (its entry says `"heard": true`), or null without one. */
+  listen: Readonly<{ present: boolean; enabled: boolean; capability: string | null }>;
   listening: "button" | "always";
   keepAudio: boolean;
   quietFrom: string | null;
@@ -30,6 +31,8 @@ export type BoardVoiceSettings = Readonly<{
 /** Everything the `speak` work needs to decide whether a posted line is said aloud, and how. */
 export type SpokenLineContext = Readonly<{
   messageId: string;
+  /** When the line was posted, ISO. */
+  createdAt: string;
   body: string;
   senderKind: string;
   mateId: string | null;
@@ -109,7 +112,7 @@ export class PgVoiceRepository implements VoiceRepository {
     this.#assertScope(environmentId);
     if (!UUID.test(messageId)) return null;
     const result = await this.client.query<Row>(`
-      SELECT m.id, m.body, m.sender_kind, m.sender_mate_id, mate.profile->>'speechVoice' AS speech_voice,
+      SELECT m.id, m.created_at, m.body, m.sender_kind, m.sender_mate_id, mate.profile->>'speechVoice' AS speech_voice,
              e.time_zone, p.id AS provider_id, p.paused_at, d.voice_settings,
              c.owner_enabled AND NOT c.hidden_by_owner AND p.paused_at IS NULL AS speak_enabled,
              c.status = 'available' AS speak_working
@@ -137,6 +140,7 @@ export class PgVoiceRepository implements VoiceRepository {
     if (row === undefined) return null;
     return {
       messageId: String(row.id),
+      createdAt: new Date(row.created_at as string).toISOString(),
       body: String(row.body ?? ""),
       senderKind: String(row.sender_kind),
       mateId: row.sender_mate_id === null || row.sender_mate_id === undefined ? null : String(row.sender_mate_id),
@@ -204,7 +208,10 @@ function boardSettingsOf(value: Record<string, unknown>): BoardVoiceSettings {
   const listen = part("listen");
   return {
     speak: { present: speak.present === true, enabled: speak.enabled === true, working: speak.working === true },
-    listen: { present: listen.present === true, enabled: listen.enabled === true },
+    listen: {
+      present: listen.present === true, enabled: listen.enabled === true,
+      capability: typeof listen.capability === "string" ? listen.capability : null,
+    },
     listening: value.listening === "always" ? "always" : "button",
     keepAudio: value.keepAudio === true,
     quietFrom: typeof value.quietFrom === "string" ? value.quietFrom : null,

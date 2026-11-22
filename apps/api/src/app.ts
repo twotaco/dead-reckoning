@@ -33,7 +33,7 @@ import { ControllerError, MAX_STILL_BYTES, type ControllerService } from "./cont
 import type { GatewayService } from "./gateways.js";
 import { episodeDate } from "./episodes.js";
 import { isImageId, type SkinImage } from "./skin-images.js";
-import { WorldThemeError } from "@dead-reckoning/application";
+import { SPEECH_MIME_TYPE, SPEECH_VOICES, WorldThemeError } from "@dead-reckoning/application";
 import { registerMcpRoute, type McpRouteOptions } from "./mcp/mcp-route.js";
 
 export interface InteractiveAuthenticationBoundary {
@@ -650,6 +650,9 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
         identitySummary: stringField(request.body?.identitySummary),
         traits: Array.isArray(request.body?.traits) ? request.body.traits.map(stringField) : [],
         ...optionalNumber("talkativeness", request.body?.talkativeness),
+        // A board's voice: one of the speech service's voices, or null for the default; left out, it stays.
+        ...(request.body !== undefined && request.body !== null && "speechVoice" in request.body
+          ? { speechVoice: speechVoiceField(request.body.speechVoice) } : {}),
       }))),
   );
 
@@ -754,6 +757,13 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
     "/api/worlds/:environmentId/devices/:providerId/ranges/:capability/:setting",
     (request, reply) => send(reply, () => users.setSettingRange(bearerToken(request), request.params.environmentId,
       request.params.providerId, request.params.capability, request.params.setting, request.body ?? {})),
+  );
+
+  // A board's voice: the owner sets quiet hours, the listening mode and whether recordings are kept.
+  api.put<{ Params: WorldParams & { providerId: string }; Body: Record<string, unknown> }>(
+    "/api/worlds/:environmentId/devices/:providerId/voice-settings",
+    (request, reply) => send(reply, () => users.setVoiceSettings(bearerToken(request), request.params.environmentId,
+      request.params.providerId, request.body ?? {})),
   );
 
   // The owner sets one capability In use, Not using or Not on this device.
@@ -924,6 +934,15 @@ function registerControllerRoutes(api: FastifyInstance, options: CreateApiOption
       await controllers.finishAction(bearerToken(request), request.params.actionId, request.body);
       return { status: "ok" };
     }));
+  // A board's voice: the board reads its own speak and listen settings, and fetches the audio of a line it has claimed.
+  api.get("/api/controller/voice-settings", (request, reply) =>
+    send(reply, async () => ({ voiceSettings: await controllers.voiceSettings(bearerToken(request)) })));
+  api.get<{ Params: { actionId: string } }>("/api/controller/speech/:actionId", (request, reply) =>
+    send(reply, async () => {
+      const audio = await controllers.spokenAudio(bearerToken(request), request.params.actionId);
+      if (audio === null) return reply.code(404).send({ status: "error", message: "That line isn't waiting to be said any more." });
+      return reply.type(SPEECH_MIME_TYPE).header("cache-control", "no-store").send(Buffer.from(audio));
+    }));
   // The board reads the movement settings for its own device and reports what it applied.
   api.get("/api/controller/movement-capability", (request, reply) =>
     send(reply, async () => ({ movementCapability: await controllers.movementConfiguration(bearerToken(request)) })));
@@ -1060,6 +1079,13 @@ function optionalNumber<K extends string>(key: K, value: unknown): { [P in K]?: 
 
 function stringField(value: unknown): string {
   return typeof value === "string" ? value : "";
+}
+
+/** A Mate's voice as an owner chose it: one of the speech service's voices, or null for the platform default. */
+function speechVoiceField(value: unknown): string | null {
+  if (value === null || value === "") return null;
+  if (typeof value === "string" && SPEECH_VOICES.includes(value)) return value;
+  throw new WorldSetupError("invalid_input", `A Mate's voice is one of: ${SPEECH_VOICES.join(", ")}.`);
 }
 
 async function authenticateRequest(

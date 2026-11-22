@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
-  DeviceActionError, MAX_CLIENT_LINE_ID, MovementCapabilityError, PeopleError, ReturnPolicyError, displayNameOf, type MemberStillStanding,
+  DeviceActionError, MAX_CLIENT_LINE_ID, MovementCapabilityError, PeopleError, ReturnPolicyError, VoiceError, displayNameOf,
+  type MemberStillStanding, type VoiceSettings,
 } from "@dead-reckoning/postgres";
 import { parseOwnerReturnRequest, returnPolicyFor, returnPolicyView, ReturnPolicyInputError, type ReturnPolicyView } from "./return-policy.js";
 import type {
@@ -580,6 +581,36 @@ export class UserWorldsService {
     }
     await this.runner.run(contextFor(membership, "action_approval"), (repositories) =>
       repositories.worldSetup.setCapabilityUse(environmentId, providerId, capability, use));
+    return this.getWorld(accessToken, environmentId);
+  }
+
+  /**
+   * A board's voice: the owner replaces a device's quiet hours (`quietFrom` and `quietTo`, HH:MM, both or neither; null
+   * or "" for none), listening mode (`button` or `always`) and whether recordings are kept (`keepAudio`). The database
+   * checks every value and that the device is the owner's.
+   */
+  async setVoiceSettings(accessToken: string | undefined, environmentId: string, providerId: string,
+    input: Readonly<Record<string, unknown>>): Promise<MemberWorldView> {
+    const membership = await this.#owner(accessToken, environmentId);
+    if (!DEVICE_ID.test(providerId)) throw new UserWorldsError("invalid_input", "That is not a device of this world.");
+    const none = (value: unknown) => value === undefined || value === null || value === "";
+    const settings: Record<string, unknown> = {};
+    if (!none(input.quietFrom) || !none(input.quietTo)) {
+      settings.quietFrom = input.quietFrom;
+      settings.quietTo = input.quietTo;
+    }
+    if (!none(input.listening)) settings.listening = input.listening;
+    if (input.keepAudio !== undefined) settings.keepAudio = input.keepAudio;
+    try {
+      await this.runner.run(contextFor(membership, "action_approval"), (repositories) =>
+        repositories.voice.setSettings(environmentId, providerId, settings as VoiceSettings));
+    } catch (error) {
+      if (error instanceof VoiceError) {
+        throw new UserWorldsError(error.code === "not_allowed" ? "forbidden" : error.code === "not_found" ? "not_found" : "invalid_input",
+          sentence(error.message));
+      }
+      throw error;
+    }
     return this.getWorld(accessToken, environmentId);
   }
 

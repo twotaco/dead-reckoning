@@ -41,17 +41,17 @@ Rules that hold for every group:
   - [x] 1.6 Run `npm run build`, `npm run lint`, `npm test`, and report the counts.
   - _Tests that prove it: the property test 1.4 and the integration tests 1.5._
 
-- [ ] 2. The Speech_Service and speaking a line
-  - [ ] 2.1 Add `packages/application/src/speech.ts` with the `SpeechService` type, the short voice list, the line cleaner (markup, links, 400-character cut at a sentence end) and the Quiet_Hours test, as pure functions with no I/O.
-  - [ ] 2.2 Add the implementations in `apps/api`: Polly synthesis (raw 16 kHz PCM, generative engine, region from the existing setting) and Gemini transcription (same project and sign-in as `vertex-channel.ts`), behind the interface, with no text or audio in any log line.
-  - [ ] 2.3 Queue a `speak` work item from the place a Mate's line is posted, with the dedupe key `speak:<messageId>`, never failing the post. Add the `speak` handler in `apps/api/src/channel-work.ts` as in the design, and the sweep that deletes audio once its action finishes or expires.
-  - [ ] 2.4 Make the `action_outcome` job return early for a Speak_Action, and make the Channel's list of a Body's actions drop an action whose entry has `mate: false`.
-  - [ ] 2.5 Add `GET /api/controller/speech/:key` and `GET /api/controller/voice-settings` to the board's routes, and `PUT /api/worlds/:environmentId/devices/:providerId/voice-settings` for the owner, and accept `profile.speechVoice` on a Mate's edit, checked against the voice list.
-  - [ ]* 2.6 Property tests
+- [x] 2. The Speech_Service and speaking a line
+  - [x] 2.1 Add `packages/application/src/speech.ts` with the `SpeechService` type, the short voice list, the line cleaner (markup, links, 400-character cut at a sentence end) and the Quiet_Hours test, as pure functions with no I/O.
+  - [x] 2.2 Add the implementations in `apps/api`: Polly synthesis (raw 16 kHz PCM, generative engine, region from the existing setting) and Gemini transcription (same project and sign-in as `vertex-channel.ts`), behind the interface, with no text or audio in any log line.
+  - [x] 2.3 Queue a `speak` work item from the place a Mate's line is posted, with the dedupe key `speak:<messageId>`, never failing the post. Add the `speak` handler in `apps/api/src/channel-work.ts` as in the design, and the sweep that deletes audio once its action finishes or expires.
+  - [x] 2.4 Make the `action_outcome` job return early for a Speak_Action, and make the Channel's list of a Body's actions drop an action whose entry has `mate: false`.
+  - [x] 2.5 Add `GET /api/controller/speech/:key` and `GET /api/controller/voice-settings` to the board's routes, and `PUT /api/worlds/:environmentId/devices/:providerId/voice-settings` for the owner, and accept `profile.speechVoice` on a Mate's edit, checked against the voice list.
+  - [x]* 2.6 Property tests
     - **Property 1: The cleaned line is at most 400 characters, ends at a sentence end or is the whole line, and is empty only if the input has no words**
     - **Property 2: A time is in Quiet_Hours exactly when it falls in the span, including a span across midnight**
     - **Validates: Requirements 2.5, 2.6, 3.2, 3.3**
-  - [ ] 2.7 API tests with a stand-in Speech_Service:
+  - [x] 2.7 API tests with a stand-in Speech_Service:
     - A Mate's line queues one `speak` item; a member's, the Director's and a card's queue none; a Mate with no speaker queues none.
     - The handler queues no Speak_Action with the switch off, in Quiet_Hours, on a failed synthesis, or for a line with no words, and asks the service for nothing in those cases.
     - A queued Speak_Action carries the audio key and is claimed once.
@@ -60,7 +60,7 @@ Rules that hold for every group:
     - The `action_outcome` job posts nothing and wakes no Mate for a Speak_Action, and still does for every other action.
     - A Mate is not given an action whose entry says `mate: false`.
     - The Mate's voice, and the owner's voice settings, are refused when another World's or invalid.
-  - [ ] 2.8 Run `npm run build`, `npm run lint`, `npm test`, and report the counts.
+  - [x] 2.8 Run `npm run build`, `npm run lint`, `npm test`, and report the counts.
   - _Tests that prove it: 2.6 and 2.7._
 
 - [ ] 3. Listening and transcripts

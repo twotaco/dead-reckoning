@@ -1,0 +1,126 @@
+/**
+ * A board's voice and sense of motion: the World's speech service, as the rest of Animates sees it, and the pure rules
+ * for saying a Mate's line aloud. No I/O here: the service is implemented in apps/api, and tests use a stand-in.
+ */
+
+/** Raw audio as boards play and record it: 16-bit little-endian mono PCM at 16 kHz. */
+export const SPEECH_SAMPLE_RATE = 16_000;
+export const SPEECH_MIME_TYPE = "audio/L16;rate=16000";
+
+export type SpeechService = Readonly<{
+  /** The voices a Mate may be given. */
+  voices(): readonly string[];
+  /** Raw 16-bit mono PCM at 16 kHz, or null if it could not be made. Never logs the text. */
+  synthesize(text: string, voice: string): Promise<Uint8Array | null>;
+  /** The words in a recording of raw 16-bit mono PCM at 16 kHz, or null if there were none or it failed. Never logs either. */
+  transcribe(audio: Uint8Array): Promise<string | null>;
+}>;
+
+/**
+ * Generative English voices of the speech service, starting with the Daily Episodes' own. Fixed, so the owner picks
+ * from a short list; a voice the service cannot make simply makes no audio, and the line stays in the Channel.
+ */
+export const SPEECH_VOICES: readonly string[] = Object.freeze(["Matthew", "Amy", "Stephen", "Ruth", "Danielle", "Olivia"]);
+export const DEFAULT_SPEECH_VOICE = "Matthew";
+
+/** The voice a Mate's line is said in: its own when that is one of the list, otherwise the default. */
+export function speechVoiceFor(chosen: unknown, voices: readonly string[] = SPEECH_VOICES): string {
+  return typeof chosen === "string" && voices.includes(chosen) ? chosen : DEFAULT_SPEECH_VOICE;
+}
+
+/** The most characters of a line said aloud (Requirement 2.5). */
+export const MAX_SPOKEN_CHARACTERS = 400;
+
+const SENTENCE_END = /[.!?…]["'”’)\]]*(?=\s|$)/gu;
+const HAS_WORDS = /[\p{L}\p{N}]/u;
+
+/** A line with its links and markup taken out and its spaces made single: the whole of what could be said aloud. */
+export function cleanLine(line: string): string {
+  return line
+    // [words](link) keeps its words; a bare link or address is not read out, though a full stop after it stays.
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/gu, "$1")
+    .replace(/\b(?:https?:\/\/|www\.)\S*?(?=[.,!?;:)\]]*(?:\s|$))/giu, " ")
+    .replace(/<[^>]{0,200}>/gu, " ")
+    // Emphasis and code marks go; headings, quotes and table marks become spaces.
+    .replace(/[*_`~]+/gu, "")
+    .replace(/[#>|]+/gu, " ")
+    .replace(/\s+([.,!?;:…])/gu, "$1")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
+/**
+ * A Mate's line as it is said aloud: links and markup taken out, and at most 400 characters, cut after the last
+ * sentence end inside them. A line with no words says nothing (an empty string). When no sentence ends inside the
+ * first 400 characters, it stops at the last whole word and ends with an ellipsis, so it still ends as a sentence
+ * does. The Channel keeps the whole line; this is only what is spoken.
+ */
+export function spokenText(line: string): string {
+  const text = cleanLine(line);
+  if (!HAS_WORDS.test(text)) return "";
+  if (text.length <= MAX_SPOKEN_CHARACTERS) return text;
+  const head = text.slice(0, MAX_SPOKEN_CHARACTERS);
+  let end = -1;
+  for (const match of head.matchAll(SENTENCE_END)) {
+    const after = match.index + match[0].length;
+    // A sentence end counts only where the next character of the whole line is a space or the line ends.
+    if (after <= MAX_SPOKEN_CHARACTERS && (after === text.length || /\s/u.test(text[after]!))) end = after;
+  }
+  const cut = end > 0 ? head.slice(0, end).trim() : "";
+  if (HAS_WORDS.test(cut)) return cut;
+  // No sentence end with words before it: the last whole word inside the limit, then an ellipsis.
+  const room = text.slice(0, MAX_SPOKEN_CHARACTERS - 1);
+  const space = room.lastIndexOf(" ");
+  const words = (space > 0 ? room.slice(0, space) : room).trim().replace(/[,;:\-–—]+$/u, "");
+  return `${words}…`;
+}
+
+/** Minutes since midnight of an HH:MM time, or null when it is not one. */
+function minutesOf(time: string): number | null {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/u.exec(time);
+  return match === null ? null : Number(match[1]) * 60 + Number(match[2]);
+}
+
+/** The time of day at `at` in a time zone, in minutes since midnight; UTC when the zone is not one the clock knows. */
+export function minutesInZone(at: Date, timeZone: string): number {
+  const read = (zone: string) => {
+    const parts = new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(at);
+    const value = (type: string) => Number(parts.find((part) => part.type === type)?.value ?? "0");
+    return value("hour") * 60 + value("minute");
+  };
+  try {
+    return read(timeZone);
+  } catch {
+    return read("UTC");
+  }
+}
+
+/**
+ * Whether `at` falls inside the owner's quiet hours, read in the World's time zone. The span starts at `from` and ends
+ * just before `to`, and crosses midnight when `to` is earlier than `from`. No span, or a span of nothing, is never quiet.
+ */
+export function inQuietHours(at: Date, quiet: Readonly<{ quietFrom?: string | null; quietTo?: string | null }>, timeZone: string): boolean {
+  const from = typeof quiet.quietFrom === "string" ? minutesOf(quiet.quietFrom) : null;
+  const to = typeof quiet.quietTo === "string" ? minutesOf(quiet.quietTo) : null;
+  if (from === null || to === null || from === to) return false;
+  const now = minutesInZone(at, timeZone);
+  return from < to ? now >= from && now < to : now >= from || now < to;
+}
+
+/** The key a line's audio is kept under in the World's private storage, until its Speak_Action ends. */
+export function speechObjectKey(organizationId: string, environmentId: string, audioId: string): string {
+  return `org/${organizationId}/env/${environmentId}/speech/${audioId}.pcm`;
+}
+
+/** The key a kept recording is stored under, when the owner turned Keep_Audio on. */
+export function keptAudioObjectKey(organizationId: string, environmentId: string, mediaId: string): string {
+  return `org/${organizationId}/env/${environmentId}/audio/${mediaId}.pcm`;
+}
+
+/** The longest recording a board may send: 15 seconds of 16-bit mono PCM at 16 kHz (Requirement 4.4). */
+export const MAX_RECORDING_BYTES = 15 * SPEECH_SAMPLE_RATE * 2;
+
+/** A recording's length in seconds, from its size. */
+export function recordingSeconds(bytes: number): number {
+  return Math.round((bytes / (SPEECH_SAMPLE_RATE * 2)) * 10) / 10;
+}

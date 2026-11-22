@@ -333,7 +333,7 @@ describeDatabase("PostgreSQL: a board's voice and sense of motion (the database)
       .toEqual({ quietFrom: "22:30", quietTo: "07:00", listening: "always", keepAudio: true });
     const read = await runner.run(asBoard(board, "controller_report"), (repositories) => repositories.voice.boardSettings());
     expect(read).toEqual({
-      speak: { present: true, enabled: true, working: true }, listen: { present: true, enabled: false },
+      speak: { present: true, enabled: true, working: true }, listen: { present: true, enabled: false, capability: HEARD },
       listening: "always", keepAudio: true, quietFrom: "22:30", quietTo: "07:00",
     });
     await setSettings({});

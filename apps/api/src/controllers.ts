@@ -1,11 +1,13 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
+import { speechObjectKey, type SpeechService } from "@dead-reckoning/application";
 import { validDeviceEvidence } from "@dead-reckoning/domain";
 
 import {
   DeviceActionError,
   MovementCapabilityError,
   ReturnPolicyError,
+  VoiceError,
   ObservationIngestError,
   ObservationIngestService,
   type CameraPreset,
@@ -15,6 +17,7 @@ import {
   type ObservationIngestResult,
   type RecognitionRule,
   type TenantTransactionRunner,
+  type BoardVoiceSettings,
   type VerifiedPrincipalContext,
 } from "@dead-reckoning/postgres";
 
@@ -78,6 +81,19 @@ export type StillStore = Readonly<{ put(objectKey: string, jpeg: Uint8Array): Pr
 export const MAX_STILL_BYTES = 1_500_000;
 
 /**
+ * A board's voice and sense of motion: where spoken lines' audio waits and kept recordings are stored (the World's
+ * private evidence bucket), and the World's speech service, which transcribes what a board heard.
+ */
+export type BoardVoice = Readonly<{
+  audio: Readonly<{
+    read(objectKey: string): Promise<Uint8Array | null>;
+    put(objectKey: string, audio: Uint8Array): Promise<void>;
+  }>;
+  speech?: SpeechService;
+  log?: (message: string) => void;
+}>;
+
+/**
  * The one device a request may speak for and how to run it: a board's own
  * device, or the device a Gateway's request names. Built by whoever
  * authenticated the request.
@@ -94,7 +110,35 @@ export class ControllerService {
     private readonly database: QueryExecutor,
     private readonly runner: TenantTransactionRunner,
     private readonly stills?: StillStore,
+    private readonly voice?: BoardVoice,
   ) {}
+
+  /** A board's voice: the speak and listen switches and the owner's settings for the board's own device. */
+  async voiceSettings(token: string | undefined): Promise<BoardVoiceSettings> {
+    const { context } = await this.#authenticate(token);
+    return this.#voice(() => this.runner.run(context, (repositories) => repositories.voice.boardSettings()));
+  }
+
+  /**
+   * The audio of a line the board has claimed and not finished, and of no other action; null when there is none, or
+   * when it was already deleted.
+   */
+  async spokenAudio(token: string | undefined, actionId: string): Promise<Uint8Array | null> {
+    const scope = await this.#authenticate(token, "action_claim");
+    if (this.voice === undefined) throw new ControllerError("invalid_input", "This server doesn't say lines aloud.");
+    const audioId = await this.#voice(() => this.runner.run(scope.context, (repositories) => repositories.voice.claimedSpeech(actionId)));
+    if (audioId === null) return null;
+    return this.voice.audio.read(speechObjectKey(scope.context.organizationId, scope.context.environmentIds[0]!, audioId));
+  }
+
+  async #voice<T>(work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      if (error instanceof VoiceError && error.code !== "not_allowed") throw new ControllerError("invalid_input", error.message);
+      throw error;
+    }
+  }
 
   /** A still the board took of what its device sees; returns the id to put on an Observation. */
   async addStill(token: string | undefined, jpeg: Uint8Array): Promise<string> {
@@ -369,7 +413,7 @@ function matching(value: unknown, pattern: RegExp, max: number): string | null {
 }
 const CAPABILITY = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/u;
 const FACINGS = new Set(["forward", "rear", "left", "right", "up", "down"]);
-const VIA = new Set(["board", "camera", "usb", "i2c", "one-wire", "serial", "gpio", "wifi", "other"]);
+const VIA = new Set(["board", "camera", "usb", "i2c", "one-wire", "serial", "gpio", "wifi", "audio", "other"]);
 
 /** Validates what a board sent. It is untrusted input, so everything is bounded. */
 export function parseInventory(body: unknown): DeviceInventory {
