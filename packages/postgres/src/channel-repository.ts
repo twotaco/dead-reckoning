@@ -57,9 +57,17 @@ export type ChannelCapability = Readonly<{
   purpose?: string;
   /** A Mate knows its Body: for a read, how what it senses reaches its Mate, as the start of a sentence. */
   reachesAs?: string;
-  /** A Mate knows its Body: its registry entry says it moves the Body (verbs include "moves"). */
-  moves?: true;
-  /** False when the owner has an action Off (a sense that is Off is never listed: Device cards at a glance); absent means On. */
+  /**
+   * A Mate knows its Body: its registry entry says it moves the Body through space (verbs include "moves" and not
+   * "sees"; a camera that only turns to look counts as looking). Such an action is never used For_Itself.
+   */
+  travels?: true;
+  /** Its registry entry says it reports a state or an event (`reports`). */
+  reports?: "state" | "event";
+  /**
+   * False when the owner has it Off (Not using). A Mate's own Body (`crew`) lists a sense that is Off, so its Mate is
+   * told it is off, never its readings; routing still leaves it out. Absent means On.
+   */
   ownerEnabled?: boolean;
 }>;
 
@@ -77,6 +85,8 @@ export type ChannelMate = Readonly<{
     capabilities: readonly ChannelCapability[];
     /** The device's latest reports, newest first: all the Mate knows about its own state. */
     latest: readonly ChannelObservation[];
+    /** A Mate knows its Body: the newest reading of each sense In use, one per sense. Absent from an older reader. */
+    senseReadings?: readonly ChannelObservation[];
   }> | null;
 }>;
 
@@ -588,8 +598,11 @@ export class PgChannelRepository implements ChannelRepository {
         body: providerId === null ? null : {
           providerId,
           alias: String(row.display_alias),
-          capabilities: await this.#capabilities(environmentId, providerId),
+          // A Mate knows its Body: a sense that is Off is listed too, so its Mate is told it is off (the owner's decision,
+          // replacing Device cards at a glance 7.3's "not as an ability"); its readings never are.
+          capabilities: await this.#capabilities(environmentId, providerId, true),
           latest: await this.#latest(environmentId, providerId),
+          senseReadings: await this.#senseReadings(environmentId, providerId),
         },
       });
     }
@@ -713,7 +726,29 @@ export class PgChannelRepository implements ChannelRepository {
     return result.rows.map(toObservation);
   }
 
-  async #capabilities(environmentId: string, providerId: string): Promise<ChannelCapability[]> {
+  /**
+   * A Mate knows its Body (Requirement 1.7): the newest reading of each of the Body's senses that is In use and not
+   * folded away, so a quiet sense (a battery, a lock) is not pushed out by a busy one.
+   */
+  async #senseReadings(environmentId: string, providerId: string): Promise<ChannelObservation[]> {
+    const result = await this.client.query<Row>(`
+      SELECT o.id, o.provider_id, p.display_alias, o.observation_type, o.fact, o.received_at, o.source_time, o.media_ids, false AS is_event
+      FROM app.provider_capability AS c
+      JOIN app.provider AS p ON p.id = c.provider_id AND p.organization_id = c.organization_id
+      CROSS JOIN LATERAL (
+        SELECT * FROM app.observation AS latest
+        WHERE latest.organization_id = c.organization_id AND latest.environment_id = c.environment_id
+          AND latest.provider_id = c.provider_id AND latest.observation_type = c.name
+        ORDER BY latest.received_at DESC LIMIT 1
+      ) AS o
+      WHERE c.organization_id = $1 AND c.environment_id = $2 AND c.provider_id = $3 AND c.removed_at IS NULL
+        AND c.kind IN ('read', 'query') AND c.owner_enabled AND NOT c.hidden_by_owner
+      ORDER BY c.name
+    `, [this.context.organizationId, environmentId, providerId]);
+    return result.rows.map(toObservation);
+  }
+
+  async #capabilities(environmentId: string, providerId: string, withOff = false): Promise<ChannelCapability[]> {
     const result = await this.client.query<Row>(`
       SELECT c.name, c.kind, c.status, c.owner_enabled, definition AS definition
       FROM app.provider_capability AS c
@@ -728,9 +763,9 @@ export class PgChannelRepository implements ChannelRepository {
         LIMIT 1
       ) AS found ON true
       WHERE c.organization_id = $1 AND c.environment_id = $2 AND c.provider_id = $3 AND c.removed_at IS NULL
-        AND NOT c.hidden_by_owner AND (c.kind NOT IN ('read', 'query') OR c.owner_enabled)
+        AND NOT c.hidden_by_owner AND (c.kind NOT IN ('read', 'query') OR c.owner_enabled OR $4)
       ORDER BY c.name
-    `, [this.context.organizationId, environmentId, providerId]);
+    `, [this.context.organizationId, environmentId, providerId, withOff]);
     // The board reports which way its camera faces; the Body's pictures point that way.
     const inventory = await this.client.query<Row>(`
       SELECT inventory FROM app.device_inventory WHERE organization_id = $1 AND environment_id = $2 AND provider_id = $3
@@ -768,7 +803,8 @@ export class PgChannelRepository implements ChannelRepository {
         ...(typeof definition.reachesAs === "string" && definition.reachesAs.trim() !== "" && String(row.kind) === "read"
           ? { reachesAs: definition.reachesAs.trim() } : {}),
         ...(row.owner_enabled === false ? { ownerEnabled: false } : {}),
-        ...(Array.isArray(definition.verbs) && definition.verbs.includes("moves") ? { moves: true as const } : {}),
+        ...(Array.isArray(definition.verbs) && definition.verbs.includes("moves") && !definition.verbs.includes("sees") ? { travels: true as const } : {}),
+        ...(definition.reports === "state" || definition.reports === "event" ? { reports: definition.reports } : {}),
       };
     });
   }

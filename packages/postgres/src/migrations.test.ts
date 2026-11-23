@@ -308,6 +308,9 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
           name: "local.telemetry.robot-state", kind: "read", summary: "Battery, mission phase, errors, and bin.",
           trigger: { kind: "event", summary: "Started, stuck, an error, bin full, or back on the dock." },
           verbs: [],
+          // A Mate knows its Body (migration 75): it wakes its Mate on events, but it reports a state, so its latest
+          // value is given.
+          reports: "state",
         },
         { name: "local.telemetry.robot-path", kind: "read", summary: "The path of a run, as positions from the dock.", verbs: ["moves"] },
         {

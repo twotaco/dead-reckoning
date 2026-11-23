@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { BOUNDED_MOVEMENT_CAPABILITY } from "@dead-reckoning/domain";
 
-import { capabilityBriefs, LIMITS, type BodyCapability } from "./capability-brief.js";
+import { briefWords, capabilityBriefs, LIMITS, type BodyCapability } from "./capability-brief.js";
 import { BedrockChannelModel, isSilent, loggableAnswer, mateSystem, mateTurnSchema, THINK_SYSTEM, validateMateTurn, type Ability, type MateTurnInput } from "./channel.js";
 
 const base: MateTurnInput = {
@@ -116,7 +116,7 @@ describe("fixes after review (A Mate knows its Body)", () => {
   });
 
   it("never uses an action that moves the Body for itself, in the brief or the turn", () => {
-    const run: BodyCapability = { name: "any.action.run", kind: "physical_action", status: "available", summary: "Run.", moves: true,
+    const run: BodyCapability = { name: "any.action.run", kind: "physical_action", status: "available", summary: "Run.", travels: true,
       action: { label: "a run", do: "bounded-run", settings: {}, returns: "path", within: 60 } };
     const [brief] = capabilityBriefs([run], { actsOnItsOwn: true, busy: false, speech: null, uses: [], now: 0 }).actions;
     expect(brief).not.toHaveProperty("forItself");
@@ -152,5 +152,38 @@ describe("a silent turn's log, end to end (fixes after review)", () => {
     expect(result.sayAloudRefused).toBe(LIMITS.quiet);
     expect(JSON.stringify(result)).not.toContain(words);
     expect(result.silence?.answer).toContain("characters, not logged");
+  });
+});
+
+describe("the owner's decisions (A Mate knows its Body)", () => {
+  const now = { actsOnItsOwn: true, busy: false, speech: null, uses: [], now: 0 };
+  it("lets a camera that only turns to look be used for itself, and never an action that moves the Body through space (Q3)", () => {
+    const turnToLook: BodyCapability = { name: "any.camera.turn-to-look", kind: "physical_action", status: "available", summary: "Turn and look.",
+      action: { label: "turning to look", do: "camera-look", settings: {}, returns: "picture", within: 30, useInterval: 60 } };
+    const [look] = capabilityBriefs([turnToLook], now).actions;
+    expect(look).toMatchObject({ forItself: true });
+    expect(turn({ propose: { action: turnToLook.name, settings: [], forItself: true } }, withActions(look!)).turn.propose)
+      .toEqual({ action: turnToLook.name, settings: {}, forItself: true });
+    const run: BodyCapability = { ...turnToLook, name: "any.action.run", travels: true, action: { ...turnToLook.action!, do: "bounded-run", returns: "path" } };
+    expect(capabilityBriefs([run], now).actions[0]).not.toHaveProperty("forItself");
+  });
+
+  it("says a sense, an action or a speaker that is off is off, never that the owner turned it off (Q1)", () => {
+    const off = { ownerEnabled: false };
+    const briefs = capabilityBriefs([
+      { name: "any.reading.lock", kind: "read", status: "available", summary: "The lock.", latest: "Latest: Locked (1 minute ago).", ...off },
+      { name: "any.action.run", kind: "physical_action", status: "available", summary: "Run.", action: { label: "a run", do: "bounded-run", settings: {}, returns: "nothing" }, ...off },
+      { name: "any.speaker.speak", kind: "physical_action", status: "available", summary: "Speak.", action: { label: "speaking", do: "speak", settings: {}, returns: "nothing", mate: false }, ...off },
+    ], now);
+    expect(briefs.senses[0]).toEqual({ what: "The lock.", working: true, use: "automatic", limits: ["It is off."] });
+    expect(briefs.actions.map((action) => action.limits)).toEqual([["It is off."], ["It is off."]]);
+    expect(JSON.stringify(briefs)).not.toMatch(/owner/u);
+  });
+
+  it("counts a sense's latest reading in its brief's words, and cuts it last (Requirement 1.6, 1.7)", () => {
+    const long = `Latest: ${"word ".repeat(80).trim()} (1 minute ago).`;
+    const [brief] = capabilityBriefs([{ name: "any.reading.x", kind: "read", status: "available", summary: "A reading.", latest: long }], now).senses;
+    expect(briefWords(brief!)).toBeLessThanOrEqual(60);
+    expect(brief!.latest!.startsWith("Latest: word word")).toBe(true);
   });
 });

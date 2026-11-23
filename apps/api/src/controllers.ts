@@ -14,6 +14,7 @@ import {
   ObservationIngestService,
   type CameraPreset,
   type ClaimedDeviceAction,
+  type ClaimKind,
   type DeviceInventory,
   type InventoryPart,
   type ObservationIngestResult,
@@ -128,10 +129,14 @@ export class ControllerService {
     private readonly pause: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
   ) {}
 
-  /** A board's voice: the speak and listen switches and the owner's settings for the board's own device. */
-  async voiceSettings(token: string | undefined): Promise<BoardVoiceSettings> {
+  /**
+   * A board's voice: the speak and listen switches and the owner's settings for the board's own device. `speechClaim`
+   * tells a board (0.6.0 and later) that this server claims Speak_Actions on their own, so it may run its speech loop.
+   */
+  async voiceSettings(token: string | undefined): Promise<BoardVoiceSettings & Readonly<{ speechClaim: true }>> {
     const { context } = await this.#authenticate(token);
-    return this.#voice(() => this.runner.run(context, (repositories) => repositories.voice.boardSettings()));
+    const settings = await this.#voice(() => this.runner.run(context, (repositories) => repositories.voice.boardSettings()));
+    return { ...settings, speechClaim: true };
   }
 
   /**
@@ -359,10 +364,13 @@ export class ControllerService {
    * lock held between, until one is found or the time is up, so a line queued while the board waits is claimed at once.
    * A look that fails mid-wait answers as nothing found, and the board waits as it always has. Older boards send no
    * `wait` and are answered at once, as before. Once `gone` is aborted (the board's connection closed), no further look
-   * is made, so nothing is claimed for a board that is no longer listening.
+   * is made, so nothing is claimed for a board that is no longer listening. `only` ("speak" or "other") limits the claim
+   * to Speak_Actions or to everything else, for a board that runs a speech loop beside its main one (board 0.6.0, which
+   * starts it only when its voice settings say `speechClaim`); anything else claims as before.
    */
-  async claimAction(token: string | undefined, wait?: unknown, gone?: AbortSignal): Promise<ClaimedDeviceAction | null> {
+  async claimAction(token: string | undefined, wait?: unknown, gone?: AbortSignal, only?: unknown): Promise<ClaimedDeviceAction | null> {
     const scope = await this.#authenticate(token, "action_claim");
+    const which: ClaimKind | undefined = only === "speak" || only === "other" ? only : undefined;
     const seconds = typeof wait === "number" && Number.isFinite(wait) ? Math.min(CLAIM_WAIT_MAX_SECONDS, Math.max(0, wait)) : 0;
     const deadline = this.clock() + seconds * 1_000;
     let first = true;
@@ -370,7 +378,7 @@ export class ControllerService {
       if (gone?.aborted === true) return null;
       let found: ClaimedDeviceAction | null;
       try {
-        found = await this.claimActionFor(scope);
+        found = await this.claimActionFor(scope, which);
       } catch (error) {
         if (first) throw error;
         return null;
@@ -382,8 +390,8 @@ export class ControllerService {
   }
 
   /** The same, for a device already authenticated; the scope's operation must be action_claim. */
-  async claimActionFor({ context }: DeviceScope): Promise<ClaimedDeviceAction | null> {
-    return this.runner.run(context, (repositories) => repositories.deviceActions.claimNext());
+  async claimActionFor({ context }: DeviceScope, which?: ClaimKind): Promise<ClaimedDeviceAction | null> {
+    return this.runner.run(context, (repositories) => (which === undefined ? repositories.deviceActions.claimNext() : repositories.deviceActions.claimNext(which)));
   }
 
   /** The movement settings a board should apply for its own device, and no other. */

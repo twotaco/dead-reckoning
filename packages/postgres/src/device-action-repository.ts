@@ -153,7 +153,11 @@ export class DeviceActionError extends Error {
  */
 export interface DeviceActionRepository {
   tryAction(environmentId: string, providerId: string, capability: string, requested: Readonly<Record<string, unknown>>): Promise<string>;
-  claimNext(): Promise<ClaimedDeviceAction | null>;
+  /**
+   * The board claims its next approved action. A Mate knows its Body: `which` limits it to Speak_Actions ("speak", the
+   * board's speech loop) or to everything else ("other", its main loop while the speech loop runs).
+   */
+  claimNext(which?: ClaimKind): Promise<ClaimedDeviceAction | null>;
   /** The owner turns one physical capability On or Off. Off expires its waiting, unclaimed actions. */
   setSwitch(environmentId: string, providerId: string, capability: string, enabled: boolean): Promise<void>;
   /** Steer gateway cameras: the owner saves a Saved_View from one of the device's stills that carries a position. */
@@ -216,6 +220,9 @@ export interface DeviceActionRepository {
   outcomeOf(environmentId: string, actionId: string): Promise<ActionOutcomeInput | null>;
   latest(environmentId: string): Promise<readonly DeviceActionSummary[]>;
 }
+
+/** Which of a board's actions one claim may take: only Speak_Actions, or everything but them. */
+export type ClaimKind = "speak" | "other";
 
 /** How a Mate's proposal is made: `forItself` marks it For_Itself in the same transaction (app.mark_for_itself). */
 export type ProposeOptions = Readonly<{ forItself?: boolean }>;
@@ -343,8 +350,10 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
     return Number(result.rows[0]?.left_out ?? 0);
   }
 
-  async claimNext(): Promise<ClaimedDeviceAction | null> {
-    const result = await this.#call<Row>("SELECT action_id, claim_id, command, requested_by, mate_name, approved_command_json, approved_command_sha256 FROM app.claim_device_action()", []);
+  async claimNext(which?: ClaimKind): Promise<ClaimedDeviceAction | null> {
+    const result = which === undefined
+      ? await this.#call<Row>("SELECT action_id, claim_id, command, requested_by, mate_name, approved_command_json, approved_command_sha256 FROM app.claim_device_action()", [])
+      : await this.#call<Row>("SELECT action_id, claim_id, command, requested_by, mate_name, approved_command_json, approved_command_sha256 FROM app.claim_device_action($1::text)", [which]);
     const row = result.rows[0];
     if (row === undefined) return null;
     return {

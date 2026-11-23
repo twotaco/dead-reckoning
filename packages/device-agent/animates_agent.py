@@ -1202,6 +1202,8 @@ class ActionRunner:
         # settings rebuild it.
         self._supervisor = supervisor
         self._safety = safety
+        # A Mate knows its Body: true once the speech loop claims lines said aloud on its own, so the main loop leaves them.
+        self.speech_loop = False
 
     @property
     def supervisor(self):
@@ -1211,7 +1213,7 @@ class ActionRunner:
         self.recover()
         while True:
             asked = time.monotonic()
-            claimed = self.claim(CLAIM_WAIT_SECONDS)
+            claimed = self.claim_main(CLAIM_WAIT_SECONDS)
             if claimed:
                 self.run(claimed)
             # A line is handed to the speaker at once, so whatever waits behind it is claimed now, not five seconds later.
@@ -1223,10 +1225,47 @@ class ActionRunner:
                 continue
             time.sleep(ACTION_POLL_SECONDS)
 
-    def claim(self, wait: int = 0) -> dict | None:
-        """The next action, if any; with `wait`, the server may hold the request up to that many seconds for one."""
+    def claim_main(self, wait: int = 0) -> dict | None:
+        """What the main loop claims: everything, or everything but lines said aloud while the speech loop takes those."""
+        return self.claim(wait, only="other") if self.speech_loop else self.claim(wait) if wait > 0 else self.claim()
+
+    def speech_claim_supported(self) -> bool:
+        """The server claims lines said aloud on their own: its voice settings say so (servers before 0.6.0 do not)."""
+        settings = getattr(VOICE, "settings", None) if VOICE is not None else None
+        return isinstance(settings, dict) and settings.get("speechClaim") is True
+
+    def speech_forever(self) -> None:
+        """A Mate knows its Body: a second loop, in its own thread, that claims only lines said aloud and hands them to the
+        speaker, so a line is said while the main loop runs a long action. It never touches the Roomba or the ledger, and
+        runs only against a server that claims lines on their own."""
+        while True:
+            try:
+                if not self.speech_claim_supported():
+                    self.speech_loop = False
+                    time.sleep(ACTION_POLL_SECONDS)
+                    continue
+                self.speech_loop = True
+                asked = time.monotonic()
+                claimed = self.claim(CLAIM_WAIT_SECONDS, only="speak")
+                if claimed:
+                    if (claimed.get("command") or {}).get("action") == "speak":
+                        self.speak(claimed)
+                    else:
+                        self.finish(claimed, "not_sent", "failed", "This board's speech loop takes only lines said aloud.", keep_ledger=True)
+                    continue
+                if time.monotonic() - asked < ACTION_POLL_SECONDS:
+                    time.sleep(ACTION_POLL_SECONDS)
+            except Exception as error:  # noqa: BLE001 - the speech loop never stops the board
+                log(f"The speech loop stopped for a moment: {error}")
+                time.sleep(ACTION_POLL_SECONDS)
+
+    def claim(self, wait: int = 0, only: str | None = None) -> dict | None:
+        """The next action, if any; with `wait`, the server may hold the request up to that many seconds for one; with
+        `only` ("speak" or "other"), only lines said aloud or everything else."""
         try:
             body = {"wait": wait} if wait > 0 else {}
+            if only is not None:
+                body["only"] = only
             return call(self.config["server"], "POST", "/api/controller/actions/claim", body, token=self.config["token"]).get("action")
         except (AgentError, urllib.error.URLError, OSError) as error:
             if not isinstance(error, AgentError) or error.status != 401:
@@ -1353,11 +1392,11 @@ class ActionRunner:
                     self.watcher.event(f"{int(time.time() - began)} seconds into the run.", state, still=True)
             if time.time() >= check_at:
                 check_at = time.time() + ACTION_POLL_SECONDS
-                claimed = self.claim()
+                claimed = self.claim_main()
                 # A Mate's line plays while the run goes on, and whatever waits behind it is claimed at once.
                 while claimed and (claimed.get("command") or {}).get("action") == "speak":
                     self.speak(claimed)
-                    claimed = self.claim()
+                    claimed = self.claim_main()
                 if claimed and (claimed.get("command") or {}).get("action") == "dock":
                     return claimed
                 if claimed:
@@ -1798,7 +1837,11 @@ def main() -> int:
     if safety is not None and bounded_movement is not None:
         movement = BoundedMovement(config, safety)
         start_background(movement.forever)
-    start_background(ActionRunner(config, ROOMBA_WATCHER, safety=safety, movement=movement).forever)
+    runner = ActionRunner(config, ROOMBA_WATCHER, safety=safety, movement=movement)
+    start_background(runner.forever)
+    if VOICE is not None:
+        # Lines said aloud are claimed on their own, so they play while a long action runs.
+        start_background(runner.speech_forever)
     while True:
         try:
             found = report(config)

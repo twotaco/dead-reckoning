@@ -918,3 +918,72 @@ class KnowsItsBodyTest(unittest.TestCase):
 
     def test_a_time_to_the_millisecond(self):
         self.assertEqual(vm.iso_millis(1795428000.25), "2026-11-23T10:00:00.250Z")
+
+
+class SpeechLoopTest(unittest.TestCase):
+    """A Mate knows its Body, the owner's decision: lines said aloud are claimed by their own loop, so they play while a
+    long action runs; the main loop then leaves them; and a server that cannot claim them on their own gets no such loop."""
+
+    class Runner(ActionRunner):
+        def __init__(self):
+            super().__init__({"server": "https://example.invalid", "token": "t"}, None)
+            self.finished: list = []
+
+        def finish(self, claimed, sent, outcome, summary, keep_ledger=False, response=None):
+            self.finished.append((claimed["actionId"], sent, outcome, keep_ledger))
+
+    class Stop(Exception):
+        pass
+
+    def loop(self, runner, claims, settings):
+        asked = []
+
+        def claim(wait=0, only=None):
+            asked.append((wait, only))
+            if not claims:
+                raise self.Stop
+            return claims.pop(0)
+
+        voice = mock.Mock()
+        voice.settings = settings
+        with mock.patch.object(animates_agent, "VOICE", voice), mock.patch.object(self.Runner, "claim", side_effect=claim), \
+                mock.patch.object(self.Runner, "write_ledger", side_effect=AssertionError("the speech loop wrote the ledger")), \
+                mock.patch("time.sleep", side_effect=self.Stop), mock.patch("time.monotonic", side_effect=[0, 20, 20, 40, 40, 60]):
+            with self.assertRaises(self.Stop):
+                runner.speech_forever()
+        return voice, asked
+
+    def test_it_claims_only_lines_and_hands_them_to_the_speaker_without_the_ledger(self):
+        runner = self.Runner()
+        line = {"actionId": "l1", "claimId": "c", "command": {"action": "speak", "audio": "x"}}
+        voice, asked = self.loop(runner, [line, None], {"speechClaim": True})
+        self.assertEqual(asked[:2], [(20, "speak"), (20, "speak")])
+        voice.speak.assert_called_once()
+        self.assertTrue(runner.speech_loop)
+        self.assertEqual(runner.finished, [])
+
+    def test_anything_else_it_is_given_is_refused_never_run(self):
+        runner = self.Runner()
+        run = {"actionId": "r1", "claimId": "c", "command": {"action": "bounded-run", "seconds": 30}}
+        voice, _asked = self.loop(runner, [run], {"speechClaim": True})
+        voice.speak.assert_not_called()
+        self.assertEqual(runner.finished, [("r1", "not_sent", "failed", True)])
+
+    def test_against_an_older_server_it_claims_nothing_and_the_main_loop_takes_everything(self):
+        runner = self.Runner()
+        voice, asked = self.loop(runner, [], {"speak": {"present": True}})
+        self.assertEqual(asked, [])
+        self.assertFalse(runner.speech_loop)
+        bodies = []
+        with mock.patch.object(animates_agent, "call", side_effect=lambda server, method, route, body, token=None: bodies.append(body) or {"action": None}):
+            runner.claim_main(20)
+        self.assertEqual(bodies, [{"wait": 20}])
+
+    def test_while_the_speech_loop_runs_the_main_loop_claims_everything_but_lines(self):
+        runner = self.Runner()
+        runner.speech_loop = True
+        bodies = []
+        with mock.patch.object(animates_agent, "call", side_effect=lambda server, method, route, body, token=None: bodies.append(body) or {"action": None}):
+            runner.claim_main(20)
+            runner.claim_main()
+        self.assertEqual(bodies, [{"wait": 20, "only": "other"}, {"only": "other"}])

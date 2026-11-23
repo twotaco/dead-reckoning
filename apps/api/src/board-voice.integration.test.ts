@@ -367,6 +367,12 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       expect(answered.json().action).toMatchObject({ command: { action: "speak" } });
       expect(Date.now() - queuedAt).toBeLessThan(3_000);
       expect(Date.now() - asked).toBeLessThan(8_000);
+      // The board's two loops (the owner's decision Q2): with only a line waiting, the main loop's claim takes nothing and
+      // the speech loop's takes the line.
+      await speakLine(await mateSays(ids.hearer));
+      const claimAs = (only: string) => api.inject({ method: "POST", url: "/api/controller/actions/claim", headers: asBoard(boards.robot), payload: { only } });
+      expect((await claimAs("other")).json().action).toBeNull();
+      expect((await claimAs("speak")).json().action).toMatchObject({ command: { action: "speak" } });
       // Nothing waiting: it answers nothing once the wait is over, and at once without one.
       const before = Date.now();
       expect((await api.inject({ method: "POST", url: "/api/controller/actions/claim", headers: asBoard(boards.robot), payload: {} })).json().action).toBeNull();
@@ -458,6 +464,8 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       expect(read.json().voiceSettings).toEqual({
         speak: { present: true, enabled: true, working: true }, listen: { present: true, enabled: false, capability: HEARD },
         listening: "always", keepAudio: true, quietFrom: null, quietTo: null, quietNow: false, embodied: true, mateName: "Hearer",
+        // A Mate knows its Body: this server claims lines said aloud on their own, so a 0.6.0 board runs its speech loop.
+        speechClaim: true,
       });
       const plain = await api.inject({ method: "GET", url: "/api/controller/voice-settings", headers: asBoard(boards.plainRobot) });
       expect(plain.json().voiceSettings).toMatchObject({ speak: { present: false, enabled: false }, listen: { present: false, enabled: false } });

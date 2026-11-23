@@ -179,3 +179,21 @@ describe("a board's long-poll claim (A Mate knows its Body, Requirement 7.3)", (
     await expect(service(null, 1).controllers.claimAction(TOKEN, 5)).rejects.toThrow("the database went away");
   });
 });
+
+describe("a board's speech loop (A Mate knows its Body, the owner's decision Q2)", () => {
+  const TOKEN = "t".repeat(40);
+  const board = { query: async () => ({ rows: [{ principal_id: "p", organization_id: "o", environment_id: "w", provider_id: "d" }] as never[] }) };
+  it("claims only lines said aloud, or only everything else, as the board asks; anything else claims as before", async () => {
+    const asked: unknown[][] = [];
+    const runner = {
+      run: async (_context: unknown, work: (repositories: TenantRepositories) => Promise<unknown>) =>
+        work({ deviceActions: { claimNext: async (...args: unknown[]) => { asked.push(args); return null; } } } as unknown as TenantRepositories),
+    } as unknown as TenantTransactionRunner;
+    const controllers = new ControllerService(board, runner);
+    await controllers.claimAction(TOKEN, 0, undefined, "speak");
+    await controllers.claimAction(TOKEN, 0, undefined, "other");
+    await controllers.claimAction(TOKEN, 0, undefined, "everything");
+    await controllers.claimAction(TOKEN);
+    expect(asked).toEqual([["speak"], ["other"], [], []]);
+  });
+});

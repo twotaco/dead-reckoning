@@ -19,8 +19,13 @@ export type BodyCapability = Readonly<{
   reachesAs?: string;
   /** False when the owner has it Off; absent means On. */
   ownerEnabled?: boolean;
-  /** Its registry entry says it moves the Body (verbs include "moves"). */
-  moves?: boolean;
+  /** Its registry entry says it moves the Body through space (verbs "moves" without "sees"). */
+  travels?: boolean;
+  /**
+   * A Mate knows its Body (Requirement 1.7): its latest reading, as one plain sentence with how old it is, worked out by
+   * the caller from the stored reading; absent when it has none to give (none yet, an event too old, or it is Off).
+   */
+  latest?: string;
 }>;
 
 /** What else limits a Body's capabilities now, from what the Channel already loads. */
@@ -40,7 +45,7 @@ export type BodyNow = Readonly<{
 /** The limit sentences, in the platform's words (design, section 3). */
 export const LIMITS = Object.freeze({
   notWorking: "It is not working now.",
-  off: "The owner has turned it off.",
+  off: "It is off.",
   approval: "It runs only once a person approves it.",
   quiet: "It is quiet hours, so nothing is said aloud now.",
   busy: "Your Body is busy with another action.",
@@ -72,12 +77,15 @@ export function capabilityBriefs(capabilities: readonly BodyCapability[], now: B
     const notWorking = working ? [] : [LIMITS.notWorking];
     const purpose = capability.purpose === undefined ? {} : { purpose: capability.purpose };
     if (capability.kind === "read" || capability.kind === "query") {
+      // A sense that is Off is told as off, with no reading.
+      const off = capability.ownerEnabled === false;
       senses.push(fit({
         what: capability.summary, working, ...purpose,
+        ...(!off && capability.latest !== undefined ? { latest: capability.latest } : {}),
         ...(capability.reachesAs === undefined ? {} : { reachesAs: capability.reachesAs }),
         ...(IMAGE_SENSE.test(capability.name) ? { takesPictures: true } : {}),
         ...(typeof capability.facing === "string" && FACINGS.includes(capability.facing) ? { facing: capability.facing as ImageSenseFacing } : {}),
-        use: "automatic", limits: notWorking,
+        use: "automatic", limits: [...notWorking, ...(off ? [LIMITS.off] : [])],
       }));
       continue;
     }
@@ -104,7 +112,7 @@ export function capabilityBriefs(capabilities: readonly BodyCapability[], now: B
     }
     const noApproval = entry !== undefined && NO_APPROVAL_VERBS.includes(entry.do);
     // An action that moves the Body is never used for itself: people see movement in the Channel.
-    const gives = entry !== undefined && entry.returns !== "nothing" && capability.moves !== true && capability.name !== BOUNDED_MOVEMENT_CAPABILITY;
+    const gives = entry !== undefined && entry.returns !== "nothing" && capability.travels !== true && capability.name !== BOUNDED_MOVEMENT_CAPABILITY;
     const recent = gives ? recentUse(capability, now) : null;
     actions.push(fit({
       what: entry?.does ?? capability.summary, working, id: capability.name, ...purpose, use: "propose",
@@ -149,7 +157,8 @@ function firstSentence(text: string): string {
 
 /** How many words a brief's own text takes: what it is, what it is for, how it reaches the Mate, and its limits. */
 export function briefWords(ability: Ability): number {
-  return words(ability.what) + words(ability.purpose) + words(ability.reachesAs) + (ability.limits ?? []).reduce((sum, limit) => sum + words(limit), 0);
+  return words(ability.what) + words(ability.purpose) + words(ability.reachesAs) + words(ability.latest)
+    + (ability.limits ?? []).reduce((sum, limit) => sum + words(limit), 0);
 }
 
 /**
@@ -160,7 +169,14 @@ function fit(ability: Ability): Ability {
   let fitted = ability;
   if (briefWords(fitted) > BRIEF_WORDS) fitted = { ...fitted, what: firstSentence(fitted.what) };
   if (briefWords(fitted) > BRIEF_WORDS && fitted.purpose !== undefined) fitted = { ...fitted, purpose: firstSentence(fitted.purpose) };
+  if (briefWords(fitted) > BRIEF_WORDS && fitted.latest !== undefined) fitted = { ...fitted, latest: cutWords(fitted.latest, Math.max(8, BRIEF_WORDS - (briefWords(fitted) - words(fitted.latest)))) };
   return fitted;
+}
+
+/** The first `count` words of a text, with an ellipsis when it is cut. */
+function cutWords(text: string, count: number): string {
+  const all = text.split(/\s+/u).filter((word) => word !== "");
+  return all.length <= count ? text : `${all.slice(0, count).join(" ")}…`;
 }
 
 /** Past BRIEF_COUNT briefs, the owner's actions are left out first, then senses that do not work. */

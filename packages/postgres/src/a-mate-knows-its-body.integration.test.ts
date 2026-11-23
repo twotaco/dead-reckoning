@@ -1,3 +1,4 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -84,6 +85,14 @@ describeDatabase("PostgreSQL: a Mate knows its Body (the database)", () => {
     }
     throw new Error("it was not refused");
   };
+
+  /** Stores one Observation of the robot, `secondsAgo` before now. */
+  async function observe(type: string, fact: Record<string, unknown>, secondsAgo: number): Promise<void> {
+    await pool.query(`INSERT INTO app.observation (organization_id, environment_id, provider_id, provider_kind, source_identity,
+                        source_time_status, observation_type, fact, idempotency_key, received_at)
+                      VALUES ($1, $2, $3, 'installed_device', 'knows-its-body-test', 'unavailable', $4, $5::jsonb, $6, now() - make_interval(secs => $7))`,
+    [seed.organization, seed.environment, ids.robot, type, JSON.stringify(fact), `knows-${type}-${secondsAgo}-${Math.random()}`, secondsAgo]);
+  }
 
   /** The character agent's context on a connection, without changing its role. */
   async function asAgentIn(client: PoolClient): Promise<void> {
@@ -225,9 +234,9 @@ describeDatabase("PostgreSQL: a Mate knows its Body (the database)", () => {
       expect(of(SPEAK)[0]!.purpose).toContain("Your Channel lines are not heard in the room.");
       expect(of("respeaker.microphone.transcript")[0]!.reaches_as).toBe("A person near your Body spoke to you");
       expect(of(PICTURE)[0]!.use_interval).toBe(60);
-      // A camera that turns moves its Body, so it is never used for itself and has no interval (fixes after review).
-      expect(of("onvif.ptz-control")[0]!.use_interval).toBeNull();
-      expect(of("onvif.ptz-free")[0]!.purpose).not.toMatch(/for yourself/u);
+      // The owner's decision: a camera that only turns to look counts as looking, so it may be used for itself.
+      expect(of("onvif.ptz-control")[0]!.use_interval).toBe(60);
+      expect(of("onvif.ptz-free")[0]!.purpose).toMatch(/use it for yourself to check/u);
     });
 
     it("names no World, Mate or household: no capitalised word but a sentence's first, Body, Channel and Try", async () => {
@@ -371,6 +380,68 @@ describeDatabase("PostgreSQL: a Mate knows its Body (the database)", () => {
     });
   });
 
+  describe("the owner's decisions", () => {
+    const sha = (value: string) => createHash("sha256").update(value).digest();
+    async function pairBoard(providerId: string): Promise<string> {
+      const code = randomBytes(18).toString("base64url");
+      await runner.run(asOwner("tenant_admin"), (repositories) =>
+        repositories.worldSetup.createPairing(seed.environment, providerId, sha(code), new Date(Date.now() + 60_000)));
+      const token = randomBytes(32).toString("base64url");
+      await pool.query("SELECT * FROM app.pair_controller($1, $2, 'Raspberry Pi Zero W Rev 1.1')", [sha(code), sha(token)]);
+      return (await pool.query<{ principal_id: string }>("SELECT principal_id FROM app.resolve_controller($1)", [sha(token)])).rows[0]!.principal_id;
+    }
+
+    it("lets a board's speech loop claim only lines said aloud, and its main loop everything else (Q2)", async () => {
+      await clearActions();
+      const board = await pairBoard(ids.robot);
+      const asBoard: VerifiedPrincipalContext = { principalId: board, principalType: "environment_gateway", organizationId: seed.organization,
+        environmentIds: [seed.environment], operation: "action_claim" };
+      const claim = (which?: "speak" | "other") => runner.run(asBoard, (repositories) => repositories.deviceActions.claimNext(which));
+      const run = await propose(RUN, false, ids.mate, lineId);
+      await pool.query("UPDATE app.action_record SET approval_status = 'approved' WHERE id = $1", [run]);
+      const line = await runner.run(asAgent, (repositories) => repositories.voice.queueSpeech({
+        environmentId: seed.environment, mateId: ids.mate, audioId: randomUUID(), bytes: 32_000, lineId: randomUUID() }));
+      // The run is older, but the speech loop takes the line; the main loop then takes the run, and neither takes the other's.
+      expect(await claim("speak")).toMatchObject({ actionId: line, command: { action: "speak" } });
+      expect(await claim("speak")).toBeNull();
+      expect(await claim("other")).toMatchObject({ actionId: run });
+      expect(await claim("other")).toBeNull();
+      // An older board's claim takes either, oldest first, as before.
+      await clearActions();
+      const again = await propose(RUN, false, ids.mate, lineId);
+      await pool.query("UPDATE app.action_record SET approval_status = 'approved' WHERE id = $1", [again]);
+      expect(await claim()).toMatchObject({ actionId: again });
+      await clearActions();
+      await unpair(pool, ids.robot);
+    });
+
+    it("uses a capability that turns to look for itself, but never one that moves the Body through space (Q3)", async () => {
+      await clearActions();
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await asAgentIn(client);
+        const definitions = [{ name: "test.action.turn-and-look", kind: "physical_action", summary: "Turn and look.", verbs: ["moves", "sees"],
+          action: { label: "turning to look", does: "Turns, takes a still and turns back.", do: "take-picture", settings: {}, returns: "picture", within: 30, useInterval: 60 } }];
+        await client.query(MODEL_SQL, [JSON.stringify(definitions)]);
+        await client.query(`INSERT INTO app.installed_device_part (organization_id, environment_id, provider_id, device_model_id)
+                            VALUES ($1, $2, $3, (SELECT id FROM catalog.device_model WHERE slug = 'knows-its-body-test'))`, [seed.organization, seed.environment, ids.robot]);
+        await client.query(`INSERT INTO app.provider_capability (organization_id, environment_id, provider_id, name, kind, owner_enabled, status)
+                            VALUES ($1, $2, $3, 'test.action.turn-and-look', 'physical_action', true, 'available')`, [seed.organization, seed.environment, ids.robot]);
+        const look = (await client.query<{ id: string }>("SELECT app.propose_device_action($1, $2, 'test.action.turn-and-look', '{}'::jsonb, 'A test.', $3, NULL) AS id",
+          [seed.environment, ids.mate, lineId])).rows[0]!.id;
+        await client.query("SELECT app.mark_for_itself($1, $2, $3)", [seed.environment, ids.mate, look]);
+        expect((await client.query("SELECT for_itself FROM app.action_record WHERE id = $1", [look])).rows[0].for_itself).toBe(true);
+      } finally {
+        await client.query("ROLLBACK");
+        client.release();
+      }
+      // A run, whose verbs say only that it moves, is refused.
+      const error = await refusal(propose(RUN, true, ids.mate, lineId));
+      expect((error as Error).message).toMatch(/moves the Body/u);
+    });
+  });
+
   describe("what limits a Mate's speaker now", () => {
     it("reads whether its speaker is present, In use, working, and whether it is quiet hours", async () => {
       const state = () => runner.run(asAgent, (repositories) => repositories.voice.mateSpeechState(seed.environment, ids.mate));
@@ -389,11 +460,18 @@ describeDatabase("PostgreSQL: a Mate knows its Body (the database)", () => {
       await pool.query("UPDATE app.provider_capability SET status = 'available', owner_enabled = true WHERE provider_id = $1 AND name = $2", [ids.robot, SPEAK]);
     });
 
-    it("gives a Mate's own Body its entries' purpose and reachesAs, and marks an action the owner has Off", async () => {
-      const capabilities = async () => (await runner.run(asAgent, (repositories) => repositories.channel.crew(seed.environment)))
-        .find((mate) => mate.id === ids.mate)!.body!.capabilities;
-      // The microphones start Off (sensitive), and a sense that is Off is given to no Mate (Device cards at a glance).
-      expect((await capabilities()).map((capability) => capability.name)).not.toContain("respeaker.microphone.transcript");
+    it("gives a Mate's own Body its entries' purpose and reachesAs, and marks a sense and an action that are Off", async () => {
+      const body = async () => (await runner.run(asAgent, (repositories) => repositories.channel.crew(seed.environment)))
+        .find((mate) => mate.id === ids.mate)!.body!;
+      const capabilities = async () => (await body()).capabilities;
+      // The owner's decision: the microphones start Off (sensitive), and are listed to their own Mate, marked off, with no
+      // reading even when one is stored; routing still leaves them out.
+      await observe("respeaker.microphone.transcript", { heard: true, words: "Hello there" }, 0);
+      const off = await body();
+      expect(off.capabilities.find((capability) => capability.name === "respeaker.microphone.transcript")).toMatchObject({ ownerEnabled: false });
+      expect((off.senseReadings ?? []).map((reading) => reading.observationType)).not.toContain("respeaker.microphone.transcript");
+      const routing = await runner.run(asAgent, (repositories) => repositories.channel.routing(seed.environment, ids.robot));
+      expect(routing!.capabilities.map((capability) => capability.name)).not.toContain("respeaker.microphone.transcript");
       await pool.query("UPDATE app.provider_capability SET owner_enabled = true WHERE provider_id = $1 AND name = 'respeaker.microphone.transcript'", [ids.robot]);
       await pool.query("UPDATE app.provider_capability SET owner_enabled = false WHERE provider_id = $1 AND name = $2", [ids.robot, DOCK]);
       const listed = await capabilities();
@@ -402,8 +480,25 @@ describeDatabase("PostgreSQL: a Mate knows its Body (the database)", () => {
       });
       expect(listed.find((capability) => capability.name === "respeaker.microphone.transcript")!.ownerEnabled).toBeUndefined();
       expect(listed.find((capability) => capability.name === PICTURE)).toMatchObject({ action: expect.objectContaining({ useInterval: 60 }) });
-      expect(listed.find((capability) => capability.name === DOCK)).toMatchObject({ ownerEnabled: false, purpose: expect.stringContaining("dock") });
+      expect(listed.find((capability) => capability.name === DOCK)).toMatchObject({ ownerEnabled: false, purpose: expect.stringContaining("dock"), travels: true });
+      // A run and the dock move the Body through space; a picture is a look.
+      expect(listed.find((capability) => capability.name === RUN)).toMatchObject({ travels: true });
+      expect(listed.find((capability) => capability.name === PICTURE)).not.toHaveProperty("travels");
+      expect(listed.find((capability) => capability.name === "local.telemetry.robot-state")).toMatchObject({ reports: "state" });
       await pool.query("UPDATE app.provider_capability SET owner_enabled = (name <> 'respeaker.microphone.transcript') WHERE provider_id = $1 AND name IN ($2, 'respeaker.microphone.transcript')", [ids.robot, DOCK]);
+      await pool.query("DELETE FROM app.observation WHERE provider_id = $1", [ids.robot]);
+    });
+
+    it("gives the newest reading of each sense, so a busy sense never pushes out a quiet one (Requirement 1.7)", async () => {
+      await observe("local.telemetry.robot-state", { summary: "Battery 80%." }, 600);
+      for (let i = 0; i < 8; i += 1) await observe("respeaker.button.press", { summary: `Press ${i}.` }, 60 - i);
+      const body = (await runner.run(asAgent, (repositories) => repositories.channel.crew(seed.environment))).find((mate) => mate.id === ids.mate)!.body!;
+      // The five newest overall are all presses; the battery is still given, once, beside the newest press.
+      expect(body.latest.map((reading) => reading.observationType)).not.toContain("local.telemetry.robot-state");
+      const readings = body.senseReadings ?? [];
+      expect(readings.filter((reading) => reading.observationType === "local.telemetry.robot-state")).toHaveLength(1);
+      expect(readings.filter((reading) => reading.observationType === "respeaker.button.press").map((reading) => (reading.fact as { summary: string }).summary)).toEqual(["Press 7."]);
+      await pool.query("DELETE FROM app.observation WHERE provider_id = $1", [ids.robot]);
     });
   });
 
@@ -430,6 +525,14 @@ describeDatabase("PostgreSQL: a Mate knows its Body (the database)", () => {
         "catalog.check_gateway_ways": latest("1762100000074_board_voice_and_motion.sql", "CREATE OR REPLACE FUNCTION catalog.check_gateway_ways()"),
       };
       for (const source of Object.values(sources)) expect(down).toContain(source);
+      // The claim for one kind of action is 072's claim, exactly, with its name and one condition changed.
+      const claim072 = latest("1762100000072_steer_gateway_cameras.sql", "CREATE OR REPLACE FUNCTION app.claim_device_action()");
+      const claimStart = sql.indexOf("CREATE FUNCTION app.claim_device_action(which text)");
+      const claim075 = sql.slice(claimStart, claimStart + sql.slice(claimStart).indexOf("\n$$;") + 4);
+      const expectedClaim = claim072.replace("CREATE OR REPLACE FUNCTION app.claim_device_action()", "CREATE FUNCTION app.claim_device_action(which text)")
+        .replace("      AND candidate.command IS NOT NULL\n",
+          "      AND candidate.command IS NOT NULL\n      AND (which IS NULL OR (which = 'speak') = (coalesce(candidate.command->>'action', '') = 'speak'))\n");
+      expect(claim075).toBe(expectedClaim);
       // The Up forms are each that source with one block of lines added, and nothing else changed.
       const up = sql.slice(0, sql.indexOf("-- Down Migration"));
       for (const [name, source] of Object.entries(sources)) {
@@ -451,7 +554,8 @@ describeDatabase("PostgreSQL: a Mate knows its Body (the database)", () => {
         "SELECT slug, capability_definitions AS definitions FROM catalog.device_model ORDER BY slug")).rows;
       const strip = (value: unknown): unknown => {
         if (typeof value !== "object" || value === null || Array.isArray(value)) return value;
-        const rest = Object.fromEntries(Object.entries(value).filter(([key]) => key !== "purpose" && key !== "reachesAs"));
+        const robotState = (value as { name?: unknown }).name === "local.telemetry.robot-state";
+        const rest = Object.fromEntries(Object.entries(value).filter(([key]) => key !== "purpose" && key !== "reachesAs" && !(robotState && key === "reports")));
         if (typeof rest.action === "object" && rest.action !== null) {
           return { ...rest, action: Object.fromEntries(Object.entries(rest.action).filter(([key]) => key !== "useInterval")) };
         }
@@ -486,6 +590,8 @@ describeDatabase("PostgreSQL: a Mate knows its Body (the database)", () => {
           expect(shippedAfter.find((model) => model.slug === slug)!.definitions, slug).toEqual(literal(slug));
         }
         expect((await client.query("SELECT to_regprocedure('app.mark_for_itself(uuid, uuid, uuid)') AS gone")).rows[0].gone).toBeNull();
+        expect((await client.query("SELECT to_regprocedure('app.claim_device_action(text)') AS gone")).rows[0].gone).toBeNull();
+        expect((await client.query("SELECT to_regprocedure('app.claim_device_action()') AS kept")).rows[0].kept).not.toBeNull();
         const column = await client.query("SELECT 1 FROM information_schema.columns WHERE table_schema = 'app' AND table_name = 'action_record' AND column_name = 'for_itself'");
         expect(column.rowCount).toBe(0);
       } finally {
@@ -496,12 +602,24 @@ describeDatabase("PostgreSQL: a Mate knows its Body (the database)", () => {
   });
 });
 
+/** Takes away a board paired for a test: its controller, pairing and service principal. */
+async function unpair(pool: Pool, providerId: string): Promise<void> {
+  const principals = (await pool.query<{ service_principal_id: string }>("SELECT service_principal_id FROM app.controller WHERE provider_id = $1", [providerId]))
+    .rows.map((row) => row.service_principal_id);
+  await pool.query("DELETE FROM app.controller WHERE provider_id = $1", [providerId]);
+  await pool.query("DELETE FROM app.controller_pairing WHERE provider_id = $1", [providerId]);
+  await pool.query("DELETE FROM app.service_principal_environment WHERE service_principal_id = ANY($1)", [principals]);
+  await pool.query("DELETE FROM app.service_principal WHERE id = ANY($1)", [principals]);
+}
+
 async function cleanup(pool: Pool): Promise<void> {
   await pool.query("DELETE FROM app.action_record WHERE provider_id = ANY($1)", [[ids.robot, ids.plain]]);
+  await pool.query("DELETE FROM app.observation WHERE provider_id = ANY($1)", [[ids.robot, ids.plain]]);
   await pool.query("DELETE FROM app.channel_message WHERE sender_mate_id = ANY($1)", [[ids.mate, ids.plainMate]]);
   await pool.query("DELETE FROM app.embodiment WHERE provider_id = ANY($1)", [[ids.robot, ids.plain]]);
   await pool.query("DELETE FROM app.mate WHERE id = ANY($1)", [[ids.mate, ids.plainMate]]);
   for (const id of [ids.robot, ids.plain]) {
+    await unpair(pool, id);
     await pool.query("DELETE FROM app.provider_capability WHERE provider_id = $1", [id]);
     await pool.query("DELETE FROM app.installed_device_part WHERE provider_id = $1", [id]);
     await pool.query("DELETE FROM app.installed_device WHERE provider_id = $1", [id]);

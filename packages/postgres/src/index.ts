@@ -212,6 +212,7 @@ export {
   type MovementLoopSummary,
   type OpenMovementLoop,
   type DeviceCommand,
+  type ClaimKind,
   type ForItselfUse,
   type ProposeOptions,
   type SavedViewStill,

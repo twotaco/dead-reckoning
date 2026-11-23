@@ -15,7 +15,7 @@ import type {
 import { describe, expect, it, vi } from "vitest";
 
 import { channelEntry } from "./animates-world.js";
-import { cardText, channelWorkHandlers, crewMember, deviceOutput, heardSummary } from "./channel-work.js";
+import { agoText, cardText, channelWorkHandlers, crewMember, deviceOutput, heardSummary, LATEST_EVENT_MINUTES, latestOf } from "./channel-work.js";
 import { SILENT_SPEAKER_MARK } from "@dead-reckoning/application";
 
 import { measureScene } from "../scripts/scene-measures.js";
@@ -2428,5 +2428,57 @@ describe("a Mate knows its Body: a line said aloud as everyone sees it", () => {
       createdAt: "2026-11-07T01:02:00.000Z", addresseeMateIds: [], mediaIds: [], request: { saidAloud: true } }] });
     await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
     expect(model.speak.mock.calls[0]![0].recent.find((line) => line.id === "a1")).toMatchObject({ saidAloud: true });
+  });
+});
+
+describe("a Mate knows its Body: each sense's latest reading, and senses that are off (the owner's decisions)", () => {
+  const NOW = Date.parse("2026-11-07T03:00:00.000Z");
+  const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000).toISOString();
+  const reading = (type: string, fact: Record<string, unknown>, minutesAgo: number): ChannelObservation => ({
+    id: `r-${type}`, providerId: "p-roomba", providerAlias: "Moulder's chassis", observationType: type, fact, at: at(minutesAgo), mediaIds: ["m1"],
+  });
+  const STATE = { name: "any.reading.battery", kind: "read", summary: "Battery.", status: "available" as const };
+  const ROBOT = { name: "any.telemetry.state", kind: "read", summary: "State.", status: "available" as const, trigger: { kind: "event" }, reports: "state" as const };
+  const KNOCK = { name: "any.event.knocked", kind: "read", summary: "A knock.", status: "available" as const, trigger: { kind: "event" } };
+  const EARS = { name: "any.microphone.transcript", kind: "read", summary: "What a person said.", status: "available" as const, heard: true as const };
+  const EYES = { name: "any.camera.frame-observation", kind: "read", summary: "A still.", status: "available" as const };
+  const LOCKED = { name: "any.reading.lock", kind: "read", summary: "The lock.", status: "available" as const, ownerEnabled: false };
+
+  it("words a state's latest value with its age, and an event, a picture or speech only by when it last happened", () => {
+    expect(latestOf(STATE, reading(STATE.name, { summary: "Battery 80%." }, 12), NOW)).toBe("Latest: Battery 80% (12 minutes ago).");
+    expect(latestOf(ROBOT, reading(ROBOT.name, { summary: "On the dock, battery 100%." }, 300), NOW)).toBe("Latest: On the dock, battery 100% (5 hours ago).");
+    expect(latestOf(KNOCK, reading(KNOCK.name, { summary: "Knocked." }, 3), NOW)).toBe("Last happened 3 minutes ago.");
+    expect(latestOf(KNOCK, reading(KNOCK.name, { summary: "Knocked." }, LATEST_EVENT_MINUTES + 1), NOW)).toBeNull();
+    const heard = latestOf(EARS, reading(EARS.name, { heard: true, words: "The spare key is under the pot" }, 0), NOW);
+    expect(heard).toBe("Someone last spoke to you just now.");
+    expect(latestOf(EYES, reading(EYES.name, { summary: "A picture taken when asked." }, 61), NOW)).toBe("Last picture taken 1 hour ago.");
+    expect(agoText(at(60 * 72), NOW)).toBe("3 days ago");
+  });
+
+  it("puts each sense's latest reading on its own brief, gives none for a sense that is off, and wakes no one", async () => {
+    const body = { ...roomba, capabilities: [STATE, KNOCK, EARS, EYES, LOCKED], latest: [],
+      senseReadings: [reading(STATE.name, { summary: "Battery 80%." }, 12), reading(KNOCK.name, { summary: "Knocked." }, 2),
+        reading(EARS.name, { heard: true, words: "secret words" }, 1), reading(EYES.name, { summary: "A still." }, 5), reading(LOCKED.name, { summary: "Locked." }, 1)] };
+    const mate = { ...crew[0]!, body };
+    const { run, model, queued } = harness({ crew: [mate, crew[1]!, crew[2]!], now: () => NOW });
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    const senses = new Map(model.speak.mock.calls[0]![0].mate.senses.map((sense) => [sense.what, sense]));
+    expect(senses.get("Battery.")).toMatchObject({ latest: "Latest: Battery 80% (12 minutes ago)." });
+    expect(senses.get("A knock.")).toMatchObject({ latest: "Last happened 2 minutes ago." });
+    expect(senses.get("What a person said.")).toMatchObject({ latest: "Someone last spoke to you 1 minute ago." });
+    expect(senses.get("A still.")).toMatchObject({ latest: "Last picture taken 5 minutes ago." });
+    // Off: told it is off, in those words, and never its reading.
+    expect(senses.get("The lock.")).toEqual({ what: "The lock.", working: true, use: "automatic", limits: ["It is off."] });
+    expect(JSON.stringify(model.speak.mock.calls[0]![0].mate)).not.toContain("secret words");
+    expect(JSON.stringify(model.speak.mock.calls[0]![0])).not.toContain("owner has turned");
+    // The others are never given a sense of this Body that is off.
+    const others = await (async () => {
+      const other = harness({ crew: [mate, crew[1]!, crew[2]!], now: () => NOW });
+      await other.run("mate_turn", { mateId: "deep-focus", wake: "member", chain: 0 });
+      return other.model.speak.mock.calls[0]![0].crew.find((member) => member.id === "moulder")!.senses.map((sense) => sense.what);
+    })();
+    expect(others).not.toContain("The lock.");
+    // Giving the readings wakes no one: nothing is queued for them.
+    expect(queued.filter((work) => work.kind === "perceive")).toEqual([]);
   });
 });

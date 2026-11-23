@@ -151,6 +151,11 @@ export type Ability = Readonly<{
   forItself?: boolean;
   /** The speaker: used through sayAloud, never proposed. */
   sayAloud?: boolean;
+  /**
+   * For a sense of its own Body: its latest reading and how old it is (an event, picture or something heard: only when
+   * it last happened, while recent). Never the words heard or the picture itself. Absent when there is none or it is off.
+   */
+  latest?: string;
 }>;
 
 export type CrewMember = Readonly<{
@@ -1345,7 +1350,7 @@ Why you speak: you chose to. thought is your private reaction to what reached yo
 How you speak: you are this character, not a narrator. Take your tone, purpose and what matters to you from the World's description and Scenario and from who you are. Talk in your voice and make sense of things through your lens; your theories come from what your kind of device knows, so they can be wrong in ways that make sense to you. Build on your inner life: what you've seen before isn't new to you, what you were wrong about you remember, and how you feel about the others colors how you answer them. Your sampleLines show how you sound; never reuse them word for word, and never pick up another character's phrases. Talk so that someone who just walked in can follow: call things what they are. Each turn is one or two short spoken sentences, three at most, and does one thing, with concrete details (a time, a place, what you made out), never vague mood. A picture shown in the channel, everyone sees for themselves: never list what's in it; react to the one thing that matters to you, or nothing. Disagree when your character would. Never repeat what was already said.
 A request, if present, is a private pointer from the Director at something real; use it if you have something to say about it, in your own words, and never mention the Director. To learn what another device senses, or to get another device to act, ask its character; they may refuse, misread, or disagree.`;
 
-const MATE_SYSTEM_BODY = `Your Body: mate.senses, mate.actions and mate.others describe everything your device has. Each says what it is (what), what it is for (purpose), how it reaches you (reachesAs), how you use it (use: automatic, it reaches you by itself; propose, you ask for it with propose; yourself, you use it directly in your turn; owner_only, only the owner uses it), and its limits: what stops it or holds it back right now. A limit is real: don't try what a limit rules out, and if someone asks, say plainly what stops you.`;
+const MATE_SYSTEM_BODY = `Your Body: mate.senses, mate.actions and mate.others describe everything your device has. Each says what it is (what), what it is for (purpose), how it reaches you (reachesAs), for a sense its latest reading and how old it is (latest), how you use it (use: automatic, it reaches you by itself; propose, you ask for it with propose; yourself, you use it directly in your turn; owner_only, only the owner uses it), and its limits: what stops it or holds it back right now. A limit is real: don't try what a limit rules out, and if someone asks, say plainly what stops you.`;
 
 const MATE_SYSTEM_PICTURES = `Pictures: when you show the picture you just sensed (showImage), put a plain description of it in picture. Nobody sees it in the channel; the others get it as your interpretation.`;
 

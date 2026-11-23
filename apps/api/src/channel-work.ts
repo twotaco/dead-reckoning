@@ -72,7 +72,7 @@ import type {
   VerifiedPrincipalContext,
 } from "@dead-reckoning/postgres";
 import {
-  actionLabel, BOUNDED_MOVEMENT_CAPABILITY, classifyOutcome, citedObservationIds, deviceReportOf, expectationOf, forMate, NO_APPROVAL_VERBS,
+  actionLabel, BOUNDED_MOVEMENT_CAPABILITY, classifyOutcome, OLD_READING_MINUTES, citedObservationIds, deviceReportOf, expectationOf, forMate, NO_APPROVAL_VERBS,
   SPEAK_VERB, type ActionOutcome, type CommandStatus, type EvidenceItem,
 } from "@dead-reckoning/domain";
 import { DeviceActionError, MovementCapabilityError, readTalkativeness, VoiceError } from "@dead-reckoning/postgres";
@@ -1301,13 +1301,52 @@ export function ownBody(
   mate: ChannelMate,
   context: Readonly<{ actions: readonly DeviceActionSummary[]; actsOnItsOwn: boolean; now: number; state?: BodyState }>,
 ): BodyBriefs {
-  return capabilityBriefs(mate.body?.capabilities ?? [], {
+  const readings = new Map((mate.body?.senseReadings ?? []).map((reading) => [reading.observationType, reading]));
+  const capabilities = (mate.body?.capabilities ?? []).map((capability) => {
+    const reading = capability.ownerEnabled === false ? undefined : readings.get(capability.name);
+    const latest = reading === undefined ? null : latestOf(capability, reading, context.now);
+    return latest === null ? capability : { ...capability, latest };
+  });
+  return capabilityBriefs(capabilities, {
     actsOnItsOwn: context.actsOnItsOwn,
     busy: openAction(context.actions, mate).myAction !== undefined,
     speech: context.state?.speech ?? null,
     uses: (context.state?.uses ?? []).map((use) => ({ capability: use.capability, at: use.createdAt })),
     now: context.now,
   });
+}
+
+/**
+ * How long ago an event sense's latest reading may be and still be told as "last happened" (A Mate knows its Body,
+ * Requirement 1.7): the age past which a reading is called old (OLD_READING_MINUTES, three hours).
+ */
+export const LATEST_EVENT_MINUTES = OLD_READING_MINUTES;
+
+/** "just now", "5 minutes ago", "3 hours ago", "2 days ago". */
+export function agoText(at: string, now: number): string {
+  const minutes = Math.max(0, Math.floor((now - Date.parse(at)) / 60_000));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
+  return `${Math.floor(hours / 24)} days ago`;
+}
+
+/**
+ * A sense's latest reading as its brief gives it (Requirement 1.7), or null when there is nothing to give. A state:
+ * its latest value and how old it is. An event (its entry reports events, or its trigger is an event and its entry does
+ * not say it reports a state), a picture, or something heard: only when it last happened, and nothing once that is older
+ * than LATEST_EVENT_MINUTES. Never the words heard, and never the picture.
+ */
+export function latestOf(capability: ChannelCapability, reading: ChannelObservation, now: number): string | null {
+  const at = reading.sourceTime ?? reading.at;
+  const ago = agoText(at, now);
+  const recent = now - Date.parse(at) <= LATEST_EVENT_MINUTES * 60_000;
+  if (capability.heard === true || isHeard(reading)) return recent ? `Someone last spoke to you ${ago}.` : null;
+  if (/frame-observation$/u.test(capability.name)) return recent ? `Last picture taken ${ago}.` : null;
+  const trigger = typeof capability.trigger === "object" && capability.trigger !== null ? capability.trigger as { kind?: unknown } : {};
+  if (capability.reports === "event" || (trigger.kind === "event" && capability.reports !== "state")) return recent ? `Last happened ${ago}.` : null;
+  return `Latest: ${readingSays(reading).replace(/[.\s]+$/u, "")} (${ago}).`;
 }
 
 /** A Thought as the speaker needs it: what it thought and how much it wanted to speak. */
@@ -1479,7 +1518,8 @@ export function crewMember(mate: ChannelMate, actions: readonly DeviceActionSumm
     name: mate.name,
     identitySummary: typeof mate.profile.identitySummary === "string" ? mate.profile.identitySummary : "",
     body: mate.body?.alias ?? null,
-    senses: capabilities.filter((capability) => (capability.kind === "read" || capability.kind === "query"))
+    // Another Mate's Body is told only by what it can sense in use (a sense that is Off is its own Mate's to know).
+    senses: capabilities.filter((capability) => (capability.kind === "read" || capability.kind === "query") && capability.ownerEnabled !== false)
       .map((capability) => ({
         what: capability.summary, working: capability.status === "available",
         ...(/frame-observation$/u.test(capability.name) ? { takesPictures: true } : {}),

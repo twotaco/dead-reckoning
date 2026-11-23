@@ -946,8 +946,8 @@ function registerControllerRoutes(api: FastifyInstance, options: CreateApiOption
   api.post("/api/controller/actions/claim", (request, reply) => {
     const gone = new AbortController();
     reply.raw.once("close", () => { if (!reply.raw.writableFinished) gone.abort(); });
-    return send(reply, async () => ({ action: await controllers.claimAction(bearerToken(request),
-      typeof request.body === "object" && request.body !== null ? (request.body as { wait?: unknown }).wait : undefined, gone.signal) }));
+    const body = typeof request.body === "object" && request.body !== null ? request.body as { wait?: unknown; only?: unknown } : {};
+    return send(reply, async () => ({ action: await controllers.claimAction(bearerToken(request), body.wait, gone.signal, body.only) }));
   });
   api.post<{ Params: { actionId: string } }>("/api/controller/actions/:actionId/result", (request, reply) =>
     send(reply, async () => {

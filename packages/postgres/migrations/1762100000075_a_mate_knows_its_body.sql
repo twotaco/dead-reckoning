@@ -18,8 +18,13 @@
 --                                             1762100000074  (read, not changed: app.mark_for_itself is called after it
 --                                                             in the same transaction. Its message_id may be NULL, which
 --                                                             a For_Itself use with no Channel line stores)
---   app.claim_device_action()                 1762100000072  (read, not changed: the long-poll claim calls it again
---                                                             every half second, each call its own transaction)
+--   app.claim_device_action()                 1762100000072  (read, not changed. Beside it, a new overload
+--                                                             app.claim_device_action(which text): an exact copy of
+--                                                             072's body with one condition added, so a board's speech
+--                                                             loop claims only Speak_Actions ('speak') and its main loop
+--                                                             everything else (any other value); NULL claims as the
+--                                                             0-argument form does. The long-poll claim calls either
+--                                                             again every half second, each call its own transaction)
 --
 -- No table is created. No row-level security policy is created, changed or dropped, and no grant is added on a
 -- table. The new function is revoked from PUBLIC and granted to the runtime role, as 074's are.
@@ -561,8 +566,12 @@ WITH given(name, purpose, reaches_as, use_interval) AS (VALUES
   ('pi.camera.take-picture',
    'Look at where you are and what is around you; use it for yourself to check, and share a picture only when it matters.',
    NULL, 60),
-  ('onvif.ptz-control', 'Turn to look at one of the places the owner saved, and show what you see when it matters.', NULL, NULL),
-  ('onvif.ptz-free', 'Turn to look somewhere the owner allows, and show what you see when it matters.', NULL, NULL),
+  ('onvif.ptz-control',
+   'Turn to look at one of the places the owner saved; use it for yourself to check, and share a picture only when it matters.',
+   NULL, 60),
+  ('onvif.ptz-free',
+   'Turn to look somewhere the owner allows; use it for yourself to check, and share a picture only when it matters.',
+   NULL, 60),
   ('local.action.bounded-start-stop', 'Run for a short, bounded time and see the path your Body took.', NULL, NULL),
   ('local.action.dock', 'Go back to the dock to charge, or to stop what your Body is doing and be safe.', NULL, NULL),
   ('local.action.find', 'Make a sound so the people near your Body can find it.', NULL, NULL)
@@ -581,6 +590,17 @@ SET capability_definitions = (
 WHERE EXISTS (SELECT 1 FROM pg_catalog.jsonb_array_elements(model.capability_definitions) AS item(value)
               JOIN given AS g ON g.name = item.value->>'name');
 
+-- A Mate is told each sense's latest reading, and a sense whose trigger is an event is told only when it last happened.
+-- The robot's state reading wakes its Mate on events (started, stuck, back on the dock) but is a state (battery, phase):
+-- it says so, so its latest value is always given. No entry had `reports` here before; Down takes it out again.
+UPDATE catalog.device_model AS model
+SET capability_definitions = (
+  SELECT pg_catalog.jsonb_agg(CASE WHEN t.item->>'name' = 'local.telemetry.robot-state' AND NOT (t.item ? 'reports')
+                                   THEN t.item || '{"reports":"state"}'::jsonb ELSE t.item END ORDER BY t.position)
+  FROM pg_catalog.jsonb_array_elements(model.capability_definitions) WITH ORDINALITY AS t(item, position))
+WHERE EXISTS (SELECT 1 FROM pg_catalog.jsonb_array_elements(model.capability_definitions) AS item(value)
+              WHERE item.value->>'name' = 'local.telemetry.robot-state');
+
 -- ── For_Itself ──────────────────────────────────────────────────────────────
 -- A Mate's use of an action to find something out for itself: its result reaches only that Mate, and no Outcome_Line is
 -- posted. Set only by app.mark_for_itself, in the transaction that made the proposal.
@@ -591,7 +611,8 @@ COMMENT ON COLUMN app.action_record.for_itself IS
 
 -- The character agent marks a Mate's proposal, made just before in the same transaction, as For_Itself. Only that
 -- Mate's own action, not yet claimed, made in this transaction, of an entry that gives something back and does not move
--- the Body (people see movement in the Channel); never one waiting for a person with no Channel line to approve it
+-- the Body through space (its verbs say it moves and not that it sees: people see such movement in the Channel; a
+-- camera that only turns to look counts as looking); never one waiting for a person with no Channel line to approve it
 -- under; and not within the entry's useInterval (60 seconds without one) of the same Mate's last For_Itself use of the
 -- same action. Where the Body's models give the capability more than one entry, any that gives nothing back or moves
 -- refuses it, and the longest interval holds. A refusal rolls the proposal back with it. Its approval stays what
@@ -640,7 +661,7 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'it gives nothing back, so there is nothing to find out with it';
   END IF;
   IF EXISTS (SELECT 1 FROM jsonb_array_elements(entries) AS e(value)
-             WHERE jsonb_typeof(e.value->'verbs') = 'array' AND e.value->'verbs' ? 'moves') THEN
+             WHERE jsonb_typeof(e.value->'verbs') = 'array' AND e.value->'verbs' ? 'moves' AND NOT (e.value->'verbs' ? 'sees')) THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'it moves the Body, so it is asked for in the Channel, where people see it';
   END IF;
   SELECT max(CASE WHEN jsonb_typeof(e.value->'action'->'useInterval') = 'number' THEN (e.value->'action'->>'useInterval')::integer ELSE 60 END)
@@ -660,10 +681,109 @@ $$;
 REVOKE ALL ON FUNCTION app.mark_for_itself(uuid, uuid, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.mark_for_itself(uuid, uuid, uuid) TO dead_reckoning_runtime;
 
+-- ── A claim for one kind of action ──────────────────────────────────────────
+-- A Mate knows its Body, the owner's decision: a board's line said aloud is claimed while the board runs a long action,
+-- by a second loop that claims only Speak_Actions; the main loop then claims everything else. 072's 0-argument form is
+-- unchanged for older boards. FOR UPDATE SKIP LOCKED, as there, keeps two loops from claiming one action twice.
+CREATE FUNCTION app.claim_device_action(which text)
+RETURNS TABLE (action_id uuid, claim_id uuid, command jsonb, requested_by text, mate_name text,
+               approved_command_json text, approved_command_sha256 text)
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog, app
+AS $$
+DECLARE
+  device_id uuid := app.current_controller_provider();
+  claimed app.action_record%ROWTYPE;
+BEGIN
+  IF device_id IS NULL OR NOT app.operation_is('action_claim') THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'only a device''s board claims its actions';
+  END IF;
+  UPDATE app.action_record SET approval_status = 'expired', finished_at = now(), updated_at = now(),
+         blocked_reason = CASE WHEN approval_status = 'pending' THEN 'nobody answered in time'
+                               ELSE 'the board didn''t pick it up in time' END,
+         version = version + 1
+  WHERE provider_id = device_id AND finished_at IS NULL AND command_status = 'not_claimed' AND expires_at <= now();
+  -- Taken but never reported, long past the longest action (a run, then home, is
+  -- about six minutes): the board lost it, perhaps restarting mid-action. Close it
+  -- as inconclusive so the device isn't busy forever.
+  UPDATE app.action_record SET command_status = 'uncertain', outcome = 'inconclusive', finished_at = now(), updated_at = now(),
+         device_response = jsonb_build_object('summary', 'The board took it but never said how it went, so nobody knows.'),
+         version = version + 1
+  WHERE provider_id = device_id AND finished_at IS NULL AND command_status = 'claimed' AND claimed_at <= now() - interval '15 minutes';
+
+  -- A movement action is dispatched only with its stored bytes and a digest that matches them.
+  -- Anything else is closed unsent, never rebuilt from other data.
+  UPDATE app.action_record AS r SET command_status = 'not_sent', finished_at = now(), updated_at = now(),
+         blocked_reason = 'its stored movement command is missing or does not match its digest', version = r.version + 1
+  WHERE r.provider_id = device_id AND r.finished_at IS NULL AND r.command_status = 'not_claimed'
+    AND coalesce(r.command->>'action', '') = 'bounded-movement-sequence'
+    AND (r.approved_command_json IS NULL OR r.approved_command_sha256 IS NULL
+         OR r.approved_command_sha256 <> encode(sha256(convert_to(r.approved_command_json, 'UTF8')), 'hex'));
+
+  -- Nor if the Body is no longer ready for exactly what was approved: the owner's enablement
+  -- applied at their current revision, readiness available, and the same validation key,
+  -- Driver revision and settings. Anything else is closed unsent.
+  UPDATE app.action_record AS r SET command_status = 'not_sent', finished_at = now(), updated_at = now(),
+         approval_status = CASE WHEN r.approval_status = 'pending' THEN 'expired' ELSE r.approval_status END,
+         blocked_reason = 'bounded movement is no longer ready on this device', version = r.version + 1
+  WHERE r.provider_id = device_id AND r.finished_at IS NULL AND r.command_status = 'not_claimed'
+    AND coalesce(r.command->>'action', '') = 'bounded-movement-sequence'
+    AND NOT EXISTS (
+      SELECT 1 FROM app.movement_capability_configuration AS c
+      WHERE c.provider_id = r.provider_id AND c.enabled_requested AND c.enabled_applied
+        AND c.applied_revision = c.owner_request_revision AND c.reported_readiness = 'available'
+        AND c.validation_key = r.approved_command_json::jsonb->>'validationKey'
+        AND c.driver_revision = r.approved_command_json::jsonb->>'driverRevision'
+        AND c.active_settings = r.approved_command_json::jsonb->'settings');
+
+  -- Steer gateway cameras: a setting the owner limits must still be inside the range set now, whatever the device's
+  -- own copy of the ranges says. Anything else is closed unsent, with the reason.
+  UPDATE app.action_record AS r SET command_status = 'not_sent', finished_at = now(), updated_at = now(),
+         blocked_reason = 'it is outside where the owner allows it to look now', version = r.version + 1
+  WHERE r.provider_id = device_id AND r.finished_at IS NULL AND r.command_status = 'not_claimed'
+    AND app.owner_range_refusal(r.provider_id, r.capability_id, r.command) IS NOT NULL;
+
+  UPDATE app.action_record AS a
+  SET claim_id = gen_random_uuid(), claimed_at = now(), command_status = 'claimed', updated_at = now(), version = version + 1
+  WHERE a.id = (
+    SELECT candidate.id FROM app.action_record AS candidate
+    WHERE candidate.provider_id = device_id AND candidate.finished_at IS NULL
+      AND candidate.approval_status = 'approved' AND candidate.command_status = 'not_claimed'
+      AND candidate.command IS NOT NULL
+      AND (which IS NULL OR (which = 'speak') = (coalesce(candidate.command->>'action', '') = 'speak'))
+    ORDER BY candidate.created_at
+    LIMIT 1
+    FOR UPDATE SKIP LOCKED
+  )
+  RETURNING * INTO claimed;
+  IF claimed.id IS NULL THEN RETURN; END IF;
+  RETURN QUERY
+  SELECT claimed.id, claimed.claim_id, claimed.command, claimed.requested_by,
+         (SELECT m.display_name FROM app.mate AS m WHERE m.id = claimed.mate_id),
+         claimed.approved_command_json, claimed.approved_command_sha256;
+END;
+$$;
+
+
+REVOKE ALL ON FUNCTION app.claim_device_action(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app.claim_device_action(text) TO dead_reckoning_runtime;
+
 -- Down Migration
 
+DROP FUNCTION app.claim_device_action(text);
 DROP FUNCTION app.mark_for_itself(uuid, uuid, uuid);
 ALTER TABLE app.action_record DROP COLUMN for_itself;
+
+-- The robot's state reading without the `reports` this migration gave it.
+UPDATE catalog.device_model AS model
+SET capability_definitions = (
+  SELECT pg_catalog.jsonb_agg(CASE WHEN t.item->>'name' = 'local.telemetry.robot-state' THEN t.item - 'reports' ELSE t.item END
+                              ORDER BY t.position)
+  FROM pg_catalog.jsonb_array_elements(model.capability_definitions) WITH ORDINALITY AS t(item, position))
+WHERE EXISTS (SELECT 1 FROM pg_catalog.jsonb_array_elements(model.capability_definitions) AS item(value)
+              WHERE item.value->>'name' = 'local.telemetry.robot-state');
 
 -- The shipped entries without their purpose, reachesAs and useInterval: exactly as they were, since none had them.
 UPDATE catalog.device_model AS model
