@@ -64,8 +64,9 @@ Rules that hold for every group:
     - Checks on the combined work, on a fresh local database: build and lint clean, 224 test files and 2603 tests passed, none skipped, after the review fixes.
   - [x] 4.2 Update the epic's story line to "built in PR #141".
 
-- [ ] 5. Owner: try it on the live World (needs the owner)
-  - [ ] 5.1 Needs the owner. Deploy.
-  - [ ] 5.2 Needs the owner. Signed out, the Channel shows only the talk. A Mate's action is a chip, and pressing it says what it did in one sentence.
-  - [ ] 5.3 Needs the owner. Signed in, the chip shows the details. Show device activity brings the Cards back in place, and stays on after a reload.
-  - [ ] 5.4 Needs the owner. Pressing a Mate in the crew list opens its device. Its page lists the Cards it sent.
+- [x] 5. Owner: try it on the live World (needs the owner)
+  - [x] 5.1 Needs the owner. Deploy.
+  - [x] 5.2 Needs the owner. Signed out, the Channel shows only the talk. A Mate's action is a chip, and pressing it says what it did in one sentence.
+  - [x] 5.3 Needs the owner. Signed in, the chip shows the details. Show device activity brings the Cards back in place, and stays on after a reload.
+  - [x] 5.4 Needs the owner. Pressing a Mate in the crew list opens its device. Its page lists the Cards it sent.
+  - **Owner's results, 23 November 2026, on the live World.** Every check passed: chips inline and opening to what the Mate did, the Channel showing only talk when signed out, Show device activity bringing the Cards back and staying on after a reload, and the crew list opening a Mate's device with its Cards. On the same day the owner found the phone's site bar and breadcrumb took too much of the screen; fixed on main (b648c26) with a Menu button on phones and no breadcrumb on the Channel tab, which gives the Channel about 120 more pixels of height.
