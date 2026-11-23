@@ -681,6 +681,14 @@ describe("the Kiroween switch", () => {
   });
 });
 
+describe("the Animates bar on a phone", () => {
+  it("has a Menu button that starts closed, and keeps every link in the bar for wider screens", () => {
+    const html = renderToStaticMarkup(<Platform initialRoute="/sign-in" initialWorld={world} initialSession={{ kind: "signed_out" }} />);
+    expect(html).toMatch(/<button type="button" class="nav-menu-button" aria-expanded="false" aria-controls="platform-nav-links">/u);
+    expect(html).toMatch(/<div class="nav-links" id="platform-nav-links">[\s\S]*Dead Reckoning[\s\S]*Registry[\s\S]*Sign in/u);
+  });
+});
+
 describe("a device's page address (Device cards at a glance Requirement 5.5)", () => {
   const id = "3a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c41";
 

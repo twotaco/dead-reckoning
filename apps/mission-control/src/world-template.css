@@ -845,6 +845,8 @@
   /* On a phone the Channel tab's head is the name and status only, and the tabs are tighter. */
   .world-skin .platform:has(> .wt-channel-layout) { padding-top: var(--s3); }
   .world-skin .platform:has(> .wt-channel-layout) .page-head { padding: 0; }
+  /* The way back to My worlds is in the Menu; on the Channel tab the screen goes to the conversation. */
+  .world-skin .platform:has(> .wt-channel-layout) .breadcrumb { display: none; }
   .world-skin .platform:has(> .wt-channel-layout) .page-head h1 { font-size: 1.5rem; }
   .world-skin .platform:has(> .wt-channel-layout) .page-head .lede-small { display: none; }
   .world-skin .platform:has(> .wt-channel-layout) .world-tabs { margin: var(--s2) 0 var(--s3); padding: 0.25rem; }

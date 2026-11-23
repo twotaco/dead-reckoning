@@ -405,22 +405,9 @@ export function Platform({
   // The Animates bar is on every page. A World's page wears its own skin below it, so the Kiroween switch is for every other page.
   const device = deviceOf(route);
   const onWorldPage = worldAddress(route) !== null || device !== null;
-  const navClass = `platform-nav pl-nav${route === "/" ? " pl-nav-over" : ""}`;
   return (
     <>
-      <nav className={navClass} aria-label="Animates">
-        <a className="brand" href="/" onClick={navigate("/")}><BrandMark />animates<span>.world</span></a>
-        <div className="nav-links">
-          <NavLink route={route} to="/world" onClick={navigate}>Dead Reckoning</NavLink>
-          <NavLink route={route} to="/registry" onClick={navigate}>Registry</NavLink>
-          {session.kind === "signed_in" && <NavLink route={route} to="/my-worlds" onClick={navigate}>My worlds</NavLink>}
-          {session.kind === "signed_out" && <NavLink route={route} to="/sign-in" onClick={navigate}>Sign in</NavLink>}
-          {session.kind === "signed_in" && (
-            <button type="button" className="link-button nav-button" onClick={() => { void signOut(); }}>Sign out</button>
-          )}
-          {!onWorldPage && <KiroweenSwitch />}
-        </div>
-      </nav>
+      <PlatformNav route={route} session={session} navigate={navigate} onWorldPage={onWorldPage} />
       {onWorldPage ? (
         <WorldPage session={session} navigate={navigate} address={worldAddress(route) ?? device?.slug ?? ""} initialWorld={initialWorld}
           {...(device === null ? {} : { deviceId: device.deviceId })} />
@@ -465,6 +452,66 @@ export function Skinned({ theme, children }: Readonly<{ theme: WorldTheme | null
 }
 
 type Navigate = (to: Route) => (event: MouseEvent<HTMLAnchorElement>) => void;
+
+/**
+ * The Animates bar, on every page. On a phone its links fold behind a Menu button, so a World's Channel keeps the
+ * screen; the menu opens over the page, below the bar, so nothing under it moves.
+ */
+export function PlatformNav({ route, session, navigate, onWorldPage }: Readonly<{
+  route: Route;
+  session: SessionState;
+  navigate: Navigate;
+  onWorldPage: boolean;
+}>) {
+  const [open, setOpen] = useState(false);
+  const navRef = useRef<HTMLElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  // A link followed closes the menu.
+  useEffect(() => setOpen(false), [route]);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      buttonRef.current?.focus();
+    };
+    const onPointer = (event: PointerEvent) => {
+      if (navRef.current !== null && !navRef.current.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onPointer);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onPointer);
+    };
+  }, [open]);
+  const go: Navigate = (to) => (event) => {
+    setOpen(false);
+    navigate(to)(event);
+  };
+  return (
+    <nav ref={navRef} className={`platform-nav pl-nav${route === "/" ? " pl-nav-over" : ""}${open ? " is-open" : ""}`} aria-label="Animates">
+      <a className="brand" href="/" onClick={go("/")}><BrandMark />animates<span>.world</span></a>
+      <button ref={buttonRef} type="button" className="nav-menu-button" aria-expanded={open} aria-controls="platform-nav-links"
+        onClick={() => setOpen((value) => !value)}>
+        <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+          <path d={open ? "M4 4 L14 14 M14 4 L4 14" : "M2 4.5 H16 M2 9 H16 M2 13.5 H16"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+        Menu
+      </button>
+      <div className="nav-links" id="platform-nav-links">
+        <NavLink route={route} to="/world" onClick={go}>Dead Reckoning</NavLink>
+        <NavLink route={route} to="/registry" onClick={go}>Registry</NavLink>
+        {session.kind === "signed_in" && <NavLink route={route} to="/my-worlds" onClick={go}>My worlds</NavLink>}
+        {session.kind === "signed_out" && <NavLink route={route} to="/sign-in" onClick={go}>Sign in</NavLink>}
+        {session.kind === "signed_in" && (
+          <button type="button" className="link-button nav-button" onClick={() => { setOpen(false); void signOut(); }}>Sign out</button>
+        )}
+        {!onWorldPage && <KiroweenSwitch />}
+      </div>
+    </nav>
+  );
+}
 
 /** Turns the lights out: the Animates look's Halloween night, remembered in this browser. */
 export function KiroweenSwitch() {
