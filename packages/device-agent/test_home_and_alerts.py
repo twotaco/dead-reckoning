@@ -207,11 +207,15 @@ class TestProperty10HomeAndAlerts(unittest.TestCase):
             self.assertEqual(session["homeContact"]["method"], "charging_sources_home_base")
             self.assertEqual(alerts(rig), [])
         else:
-            # Not Home in time, or blocked first: one alert, whatever repeated.
+            # Not Home in time, or blocked first: one alert, whatever repeated. Valid Home
+            # evidence after it resolves it (requirement 4.13); it is then held as resolved.
             self.assertEqual(session["phase"], PHASE_ALERTED)
-            self.assertEqual([a["alertId"] for a in alerts(rig)], ["return-alert:%s" % sid])
+            held = alerts(rig) + rig.saved().get("resolvedAlerts", [])
+            self.assertEqual([a["alertId"] for a in held], ["return-alert:%s" % sid])
+            if rig.saved().get("resolvedAlerts"):
+                self.assertTrue(good)  # only real Home evidence ends an alert
             self.assertIsNone(session["homeContact"])
-            self.assertIn(alerts(rig)[0]["reason"], ("blocked_return_path", "return_deadline_reached"))
+            self.assertIn(held[0]["reason"], ("blocked_return_path", "return_deadline_reached"))
         del sender
 
 # ---------------------------------------------------------------------------
@@ -547,3 +551,58 @@ class TestHomeSignalDelivery(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAlertResolvesAtHome(unittest.TestCase):
+    """Requirement 4.13: an acknowledged Missed Return Alert ends by itself once Home Contact is confirmed."""
+
+    def alerted(self, outcomes: List[str]) -> Rig:
+        rig = rig_with()
+        sid = returning(rig)
+        with_sender(rig, outcomes)
+        rig.sup.record_guard_stop(sid, dict(UNSAFE_GUARD), PHASE_ALERTED)
+        return rig
+
+    def test_resolves_once_acknowledged_and_home(self):
+        rig = self.alerted(["ack"])
+        ticks(rig, 5)
+        self.assertEqual(len(alerts(rig)), 1)  # acknowledged, but not home yet
+        alert_id = alerts(rig)[0]["alertId"]
+        rig.driver.at_home = True  # carried back to the dock
+        ticks(rig, 61)
+        self.assertEqual(alerts(rig), [])
+        resolved = rig.saved()["resolvedAlerts"]
+        self.assertEqual([(r["alertId"], r["resolvedBy"]) for r in resolved], [(alert_id, "home_contact")])
+
+    def test_an_unacknowledged_alert_stays_even_at_home(self):
+        # Animates must hear of it first (Requirement 4.9): home does not end delivery.
+        rig = self.alerted(["offline"])
+        rig.driver.at_home = True
+        ticks(rig, 200)
+        self.assertEqual(len(alerts(rig)), 1)
+
+    def test_flawed_home_evidence_never_resolves(self):
+        for name, override in EVIDENCE.items():
+            if name == "valid":
+                continue
+            rig = self.alerted(["ack"])
+            rig.driver.at_home = True
+            rig.driver.evidence_overrides = dict(override)
+            ticks(rig, 130)
+            self.assertEqual(len(alerts(rig)), 1, name)
+
+    def test_never_while_a_movement_is_out(self):
+        rig = self.alerted(["ack"])
+        ticks(rig, 5)
+        rig.driver.at_home = True
+        rig.sup.admit({"actionId": "b"}, *SELF)  # a new movement is out
+        ticks(rig, 30)  # inside its idle timeout: still out
+        self.assertEqual(len(alerts(rig)), 1)
+
+    def test_checks_at_most_once_a_minute(self):
+        rig = self.alerted(["ack"])
+        ticks(rig, 5)
+        before = len([t for t in rig.trace if t == ("read", "home")])
+        ticks(rig, 59)
+        after = len([t for t in rig.trace if t == ("read", "home")])
+        self.assertLessEqual(after - before, 1)

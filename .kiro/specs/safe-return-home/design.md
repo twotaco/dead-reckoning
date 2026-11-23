@@ -760,6 +760,8 @@ The Body card includes a **Return safety** section showing:
 
 An active Missed Return Alert appears before movement controls. It uses `role="alert"` or equivalent semantics and text independent of color. It names the Body, reason, Absolute Return Deadline, Home status, local-signal status, and cloud-delivery status.
 
+An alert resolves itself (Requirement 4.13). Once Animates has acknowledged it, and while no Movement Session is out, the supervisor checks Home Contact at most once a minute, waking the Driver's link first. Valid Home Contact moves the alert from `pendingAlerts` to a short `resolvedAlerts` record (the last 10, each with its resolution time and `resolvedBy: "home_contact"`). The board's next status report then carries no alert, so the card clears. An unacknowledged alert stays active even at Home, because Animates must hear of it first.
+
 ## First Implementation: Roomba 960
 
 The Roomba 960 is the first registry entry and Driver, not platform policy. The fixture and supervised validation use `docs/devices/roomba-960-usb-open-interface.md`.

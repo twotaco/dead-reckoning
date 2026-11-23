@@ -76,6 +76,11 @@ describe("the Bounded movement section", () => {
         "Return: Safe Return Home raised a missed-return alert."]);
     expect(executionLines({ returnState: "returned" })).toContain("Return: its board confirmed it's on the dock.");
     expect(executionLines(null)).toEqual([]);
+    // Dated when the board says when, so an old ending isn't read as news.
+    const now = new Date("2026-11-23T14:00:00Z");
+    const dated = executionLines({ state: "ended", stopState: "failed", at: "2026-11-16T03:18:17Z" }, now);
+    expect(dated[0]).toMatch(/^Last movement \(.+\): ended\.$/u);
+    expect(dated[0]).not.toBe("Last movement: ended.");
     expect(executionLines("nonsense")).toEqual([]);
   });
 

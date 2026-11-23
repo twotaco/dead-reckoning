@@ -1498,14 +1498,14 @@ class ActionRunner:
                                response=bounded_movement.result_response(result, summary))
         # Claim-once: the ledger is durable before anything can move.
         self.write_ledger({"claimed": claimed, "startedAt": iso_now(), "boundedMovement": True})
-        movement.execution = {"actionId": claimed["actionId"], "state": "starting", "movementSessionId": None,
+        movement.execution = {"at": iso_now(), "actionId": claimed["actionId"], "state": "starting", "movementSessionId": None,
                               "activeStep": None, "stopState": None, "terminalReason": None, "returnState": None}
         if movement_loop.loop_of(claimed.get("command")):
             return self.loop_sequence(claimed, verification, executor)
         result = executor.execute(claimed["actionId"], verification, time.monotonic() + MOVEMENT_HARD_LIMIT_SECONDS)
         session = result.get("movementSessionId")
         movement.execution = {
-            "movementSessionId": session, "actionId": claimed["actionId"], "state": executor.status.get("state"),
+            "at": iso_now(), "movementSessionId": session, "actionId": claimed["actionId"], "state": executor.status.get("state"),
             "activeStep": executor.status.get("activeStep"), "stopState": executor.status.get("stopState"),
             "terminalReason": result.get("terminalReason"),
             "returnState": movement.phase(session),
@@ -1533,7 +1533,7 @@ class ActionRunner:
         def finish(sent, outcome, result):
             session = result.get("movementSessionId")
             movement.execution = {
-                "movementSessionId": session, "actionId": claimed["actionId"], "state": executor.status.get("state"),
+                "at": iso_now(), "movementSessionId": session, "actionId": claimed["actionId"], "state": executor.status.get("state"),
                 "activeStep": executor.status.get("activeStep"), "stopState": executor.status.get("stopState"),
                 "terminalReason": result.get("terminalReason"), "returnState": movement.phase(session) if session else None,
             }

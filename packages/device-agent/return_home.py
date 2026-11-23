@@ -1276,6 +1276,11 @@ PHASE_RETURN_IN_PROGRESS = "return_in_progress"
 PHASE_RETURNED = "returned"
 PHASE_ALERTED = "alerted"
 TERMINAL_PHASES = (PHASE_RETURNED, PHASE_ALERTED)
+# How often, while an acknowledged Missed Return Alert waits and nothing is out,
+# the board checks for Home Contact to resolve it (Requirement 4.13).
+ALERT_HOME_CHECK_SECONDS = 60.0
+# Resolved alerts kept on the board for the record, newest last.
+RESOLVED_ALERTS_KEPT = 10
 
 # Nonterminal changes a sibling may append. Entering return goes through
 # movement_ended or a guard stop; terminal phases are internal.
@@ -1361,6 +1366,7 @@ class ReturnSupervisor(object):
         # whitelist has no place for them); restart recovery rebuilds them.
         self._last_activity = monotonic()
         self._last_battery_poll = None  # type: Optional[float]
+        self._last_alert_home_check = None  # type: Optional[float]
         self._self_return_attempts = 0
         self._last_self_return = None  # type: Optional[float]
         # Why return propulsion has stopped for this session, if it has.
@@ -2116,6 +2122,59 @@ class ReturnSupervisor(object):
             if isinstance(alert, dict) and isinstance(alert.get("alertId"), str):
                 self._signal_alert(alert)
                 self._deliver_alert(alert)
+        self._resolve_alerts_at_home()
+
+    def _resolve_alerts_at_home(self) -> None:
+        """
+        A Missed Return Alert stays active until Animates has acknowledged it and
+        the board then confirms Home Contact while no Movement Session is out
+        (Requirement 4.13). Then it ends by itself: the board drops it from its
+        pending alerts and keeps a short record of it.
+        """
+        acknowledged = [a for a in self._state().get("pendingAlerts", [])
+                        if isinstance(a, dict) and isinstance(a.get("alertId"), str)
+                        and (a.get("cloudDelivery") or {}).get("status") == "acknowledged"]
+        if not acknowledged:
+            return
+        session = self._active_session()
+        if session is not None and session["phase"] not in TERMINAL_PHASES:
+            return  # something is out: a later return decides, not this check
+        now = self._monotonic()
+        if self._last_alert_home_check is not None and now - self._last_alert_home_check < ALERT_HOME_CHECK_SECONDS:
+            return
+        self._last_alert_home_check = now
+        policy = self._snapshot.parsed_policy
+        limit = _value_seconds(policy, policy.battery["responseTimeValue"])
+        session_id = acknowledged[-1].get("movementSessionId")
+        rule = dict(policy.home_contact, bodyId=self._body_id, movementSessionId=session_id)
+        try:
+            wake = getattr(self._driver, "wake", None)
+            if wake is not None:
+                wake()
+        except Exception:  # noqa: BLE001 - judged by the reading
+            pass
+        started = self._monotonic()
+        try:
+            evidence = self._driver.read_home_contact(rule, limit)
+        except Exception:  # noqa: BLE001 - no evidence is not Home
+            return
+        elapsed = self._monotonic() - started
+        if _home_problem(evidence, policy.home_contact, self._body_id, session_id, elapsed, limit):
+            return
+        resolved_at = self._now_iso()
+        ids = {a["alertId"] for a in acknowledged}
+        new_state = copy.deepcopy(self._state())
+        new_state["pendingAlerts"] = [a for a in new_state.get("pendingAlerts", [])
+                                      if not (isinstance(a, dict) and a.get("alertId") in ids)]
+        record = [{"alertId": a["alertId"], "movementSessionId": a.get("movementSessionId"), "reason": a.get("reason"),
+                   "createdAt": a.get("createdAt"), "resolvedAt": resolved_at, "resolvedBy": "home_contact"}
+                  for a in acknowledged]
+        kept = [r for r in new_state.get("resolvedAlerts", []) if isinstance(r, dict)]
+        new_state["resolvedAlerts"] = (kept + record)[-RESOLVED_ALERTS_KEPT:]
+        try:
+            self._store.save(new_state)
+        except Exception:  # noqa: BLE001 - tried again at the next check
+            pass
 
     def _signal_alert(self, alert: Dict[str, Any]) -> None:
         """Reserve one repetition durably, then play it. Never more than the cap, across restarts."""

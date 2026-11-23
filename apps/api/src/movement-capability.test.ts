@@ -94,9 +94,18 @@ describe("a board's movement status", () => {
       { ...report, validation: { ...report.validation, checks: Array.from({ length: 30 }, () => ({ name: "a", ok: true })) } },
       { ...report, readinessFailures: Array.from({ length: 20 }, () => "x") },
       { ...report, execution: { state: "x".repeat(500) } },
+      { ...report, execution: { state: "ended", at: "last week" } },
+      { ...report, execution: { state: "ended", at: 5 } },
     ]) {
       expect(() => parseControllerMovementStatus(bad, POLICY)).toThrow(MovementCapabilityInputError);
     }
+  });
+
+  it("keeps when the board last updated a movement, and accepts boards that don't say", () => {
+    const dated = parseControllerMovementStatus({ ...report, execution: { state: "ended", at: "2026-11-16T03:18:17Z" } }, POLICY);
+    expect(dated.status).toMatchObject({ execution: { state: "ended", at: "2026-11-16T03:18:17.000Z" } });
+    const undated = parseControllerMovementStatus({ ...report, execution: { state: "ended" } }, POLICY);
+    expect(undated.status).toMatchObject({ execution: { state: "ended", at: null } });
   });
 
   it("treats a board built for another registry revision as unavailable", () => {

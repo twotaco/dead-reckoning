@@ -74,6 +74,8 @@ export function MovementLoopLines({ loop, now }: Readonly<{ loop: MovementLoopVi
 }
 
 type Execution = Readonly<{
+  /** When the board last updated this movement; null from boards that don't say. */
+  at: string | null;
   actionId: string | null;
   state: string | null;
   activeStep: number | null;
@@ -87,7 +89,7 @@ function execution(value: unknown): Execution | null {
   const record = value as Record<string, unknown>;
   const text = (key: string) => (typeof record[key] === "string" ? record[key] as string : null);
   return {
-    actionId: text("actionId"), state: text("state"), stopState: text("stopState"),
+    at: text("at"), actionId: text("actionId"), state: text("state"), stopState: text("stopState"),
     terminalReason: text("terminalReason"), returnState: text("returnState"),
     activeStep: typeof record.activeStep === "number" ? record.activeStep : null,
   };
@@ -114,11 +116,12 @@ const RETURN_STATES: Readonly<Record<string, string>> = {
   admitted: "not yet moving", moving: "still out",
 };
 
-/** One line per fact; it never claims the Body got anywhere unless its board confirmed Home. */
-export function executionLines(raw: unknown): readonly string[] {
+/** One line per fact, dated when the board says when; it never claims the Body got anywhere unless its board confirmed Home. */
+export function executionLines(raw: unknown, now: Date = new Date()): readonly string[] {
   const run = execution(raw);
   if (run === null) return [];
-  const lines = [`Last movement: ${STATES[run.state ?? ""] ?? run.state ?? "unknown"}${run.activeStep !== null ? `, at step ${run.activeStep}` : ""}.`];
+  const when = run.at === null ? "" : ` (${formatWhen(run.at, now)})`;
+  const lines = [`Last movement${when}: ${STATES[run.state ?? ""] ?? run.state ?? "unknown"}${run.activeStep !== null ? `, at step ${run.activeStep}` : ""}.`];
   if (run.stopState !== null) lines.push(`Stop: ${run.stopState === "stopped" ? "the wheels were stopped" : run.stopState === "failed" ? "the stop command failed" : run.stopState}.`);
   if (run.terminalReason !== null) lines.push(`It ended because ${ENDINGS[run.terminalReason] ?? run.terminalReason}.`);
   if (run.returnState !== null) lines.push(`Return: ${RETURN_STATES[run.returnState] ?? run.returnState}.`);
@@ -149,7 +152,7 @@ export function movementLimits(view: MovementCapabilityView): readonly LimitView
 /** The status part of Bounded movement: the owner's choice, the board's readiness, and the last movement. */
 export function BoundedStatusBody({ view, now = new Date() }: Readonly<{ view: MovementCapabilityView; now?: Date }>) {
   if (!view.supported) return null;
-  const lines = executionLines(view.execution);
+  const lines = executionLines(view.execution, now);
   return (
     <>
       <h5>Bounded movement</h5>

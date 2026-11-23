@@ -162,7 +162,7 @@ This story builds on the existing proposal, approval, authorization, action-ledg
 4. WHEN `ReturnSupervisor.movement_ended` processes a Terminal_Sequence, THE ReturnSupervisor SHALL durably save the final Movement_Session transition before return processing requests a Propulsive_Movement_Effect.
 5. WHEN return processing retries or resumes after an interruption or process restart, THE ReturnSupervisor SHALL determine return work using only the durable Movement_Session state.
 6. WHEN the Owner views bounded movement for a Body, THE Owner_View SHALL show each registry Safe_Minimum, Model_Default, Model_Ceiling, Declared_Unit, active owner-selected or default value, and Durable_Owner_Enablement state.
-7. WHEN the Owner views bounded movement for a Body, THE Owner_View SHALL show the current movement, step, Stop_Effect, terminal, and return state.
+7. WHEN the Owner views bounded movement for a Body, THE Owner_View SHALL show the current movement, step, Stop_Effect, terminal, and return state, with the time the Body's board last updated that movement when the board reports it.
 8. WHILE the Safe_Return_Home_System reports an active missed-return alert for a Body, THE Owner_View SHALL show the sibling alert with the affected Body, alert reason, return deadline, and Home status.
 
 ## Initial Acceptance Proof

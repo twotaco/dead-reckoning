@@ -59,7 +59,7 @@ This story builds on the existing command-ledger, Safe Stop, hard-time-limit, au
 - **Home**: The model-defined location where the Body can enter the Device_Model's intended resting or powered state.
 - **Home_Contact**: Driver-obtained evidence that satisfies the Device_Model_Registry_Entry rules for physical contact with or arrival at Home.
 - **Absolute_Return_Deadline**: The immutable timestamp calculated from the first transition to Return_In_Progress and the active return-deadline setting.
-- **Missed_Return_Alert**: One durable alert for a Movement_Session that records the alert reason, Absolute_Return_Deadline, return and Home status, local-signal status, and cloud-delivery status.
+- **Missed_Return_Alert**: One durable alert for a Movement_Session that records the alert reason, Absolute_Return_Deadline, return and Home status, local-signal status, and cloud-delivery status. It is active from its creation until it is resolved under Requirement 4.13.
 - **Local_Alert_Signal**: The distinctive model-declared sound and light pattern played by a Body when a Missed_Return_Alert is created.
 - **World_Page**: The owner-facing page for one World.
 
@@ -139,6 +139,7 @@ This story builds on the existing command-ledger, Safe Stop, hard-time-limit, au
 10. WHEN the Animates_Service acknowledges a Missed_Return_Alert, THE Local_Device_Agent SHALL durably update the cloud-delivery status within the Missed_Return_Alert before ending delivery retries.
 11. WHEN the Local_Device_Agent restarts with an undelivered Missed_Return_Alert, THE Local_Device_Agent SHALL resume delivery of the same Missed_Return_Alert.
 12. WHEN the Animates_Service receives repeated deliveries of the same Missed_Return_Alert, THE Animates_Service SHALL retain one alert record for the Movement_Session and acknowledge the existing alert.
+13. WHEN the Animates_Service has acknowledged a Missed_Return_Alert and the Safe_Return_Home_System then confirms valid Home_Contact for the Body while no Movement_Session is admitted, moving, or Return_In_Progress, THE Local_Device_Agent SHALL resolve the Missed_Return_Alert: durably remove it from the active alerts, keep a record of its resolution with the time and the Home_Contact that resolved it, and stop reporting it as active.
 
 ### Requirement 5: Show Return Policy and Status to the Owner
 

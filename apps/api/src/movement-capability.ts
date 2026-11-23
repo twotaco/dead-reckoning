@@ -159,7 +159,7 @@ export function parseControllerMovementStatus(body: unknown, policy: BoundedMove
   let execution: Record<string, string | number | null> | null = null;
   if (input.execution !== undefined && input.execution !== null) {
     const e = record(input.execution, "execution");
-    closed(e, ["movementSessionId", "actionId", "state", "activeStep", "stopState", "terminalReason", "returnState"], "execution");
+    closed(e, ["movementSessionId", "actionId", "state", "activeStep", "stopState", "terminalReason", "returnState", "at"], "execution");
     const short = (value: unknown, name: string): string | null => {
       if (value === undefined || value === null) return null;
       if (typeof value !== "string" || value.length > 120) throw new MovementCapabilityInputError(`execution.${name} must be short text.`);
@@ -168,7 +168,12 @@ export function parseControllerMovementStatus(body: unknown, policy: BoundedMove
     if (e.activeStep !== undefined && e.activeStep !== null && (!Number.isSafeInteger(e.activeStep) || (e.activeStep as number) < 0)) {
       throw new MovementCapabilityInputError("execution.activeStep must be a whole number.");
     }
+    // When the board last updated this movement; boards before it was added leave it out.
+    if (e.at !== undefined && e.at !== null && (typeof e.at !== "string" || e.at.length > 40 || Number.isNaN(Date.parse(e.at)))) {
+      throw new MovementCapabilityInputError("execution.at must be a date and time.");
+    }
     execution = {
+      at: typeof e.at === "string" ? new Date(e.at).toISOString() : null,
       movementSessionId: short(e.movementSessionId, "movementSessionId"), actionId: short(e.actionId, "actionId"),
       state: short(e.state, "state"), activeStep: (e.activeStep ?? null) as number | null,
       stopState: short(e.stopState, "stopState"), terminalReason: short(e.terminalReason, "terminalReason"),
