@@ -134,6 +134,8 @@ describeDatabase("PostgreSQL bounded movement (group 3)", () => {
     }));
   const state = (providerId: string) =>
     runner.run(asOwner("tenant_read"), (repositories) => repositories.movementCapability.state(seed.environment, providerId));
+  const capabilityStatus = async (providerId: string) => (await pool.query<{ status: string }>(
+    "SELECT status FROM app.provider_capability WHERE provider_id = $1 AND name = $2 AND removed_at IS NULL", [providerId, MOVE])).rows[0]?.status;
   const exposed = async (providerId: string) => (await pool.query(
     "SELECT 1 FROM app.provider_capability WHERE provider_id = $1 AND name = $2 AND removed_at IS NULL", [providerId, MOVE])).rowCount === 1;
   const propose = (mateId: string, sequence: unknown = SEQUENCE, askedIn: string | null = null) =>
@@ -175,6 +177,15 @@ describeDatabase("PostgreSQL bounded movement (group 3)", () => {
 
     await report(ids.bodyA, 1);
     expect(await exposed(ids.bodyA)).toBe(true);
+    // Its passed Movement Validation is its test: exposed, it is tested, not "unverified".
+    expect(await capabilityStatus(ids.bodyA)).toBe("available");
+    // A try that failed is kept: the validation only promotes an action nobody has tried.
+    await pool.query("UPDATE app.provider_capability SET status = 'unavailable' WHERE provider_id = $1 AND name = $2", [ids.bodyA, MOVE]);
+    await report(ids.bodyA, 1);
+    expect(await capabilityStatus(ids.bodyA)).toBe("unavailable");
+    await pool.query("UPDATE app.provider_capability SET status = 'unverified' WHERE provider_id = $1 AND name = $2", [ids.bodyA, MOVE]);
+    await report(ids.bodyA, 1);
+    expect(await capabilityStatus(ids.bodyA)).toBe("available");
     expect((await state(ids.bodyA))!.config).toMatchObject({ appliedRevision: 1, enabledApplied: true, validationResult: "passed", readiness: "available" });
     // The same request repeated changes nothing.
     expect(await request(ids.bodyA, true, "r1")).toBe(1);
@@ -494,6 +505,7 @@ describeDatabase("PostgreSQL bounded movement (group 3)", () => {
     const status = async (id: string) => (await pool.query("SELECT approval_status FROM app.action_record WHERE id = $1", [id])).rows[0].approval_status;
     try {
       // A live World still asks for an action that has not been tested.
+      await pool.query("UPDATE app.provider_capability SET status = 'unverified' WHERE provider_id = $1 AND name = $2", [ids.bodyA, MOVE]);
       await setDirector({ scenario: "Rounds.", mode: "live" });
       const asks = await propose(ids.mateA);
       if (!("stored" in asks)) throw new Error("must be stored");

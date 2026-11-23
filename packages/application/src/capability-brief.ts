@@ -45,6 +45,8 @@ export type BodyNow = Readonly<{
 /** The limit sentences, in the platform's words (design, section 3). */
 export const LIMITS = Object.freeze({
   notWorking: "It is not working now.",
+  /** An action nobody has tried yet: not broken, only untested, so a person approves it first. */
+  untried: "It has not been tried yet, so a person approves it first.",
   off: "It is off.",
   approval: "It runs only once a person approves it.",
   quiet: "It is quiet hours, so nothing is said aloud now.",
@@ -106,8 +108,12 @@ export function capabilityBriefs(capabilities: readonly BodyCapability[], now: B
       }));
       continue;
     }
+    // An action that has not been tried yet is not broken: only one that was tried and failed is "not working".
+    const untried = capability.status === "unverified";
+    const usable = working || untried;
+    const actionLimits = untried ? [LIMITS.untried] : notWorking;
     if (!forMate(entry)) {
-      others.push(fit({ what: entry?.does ?? capability.summary, working, ...purpose, use: "owner_only", limits: [...notWorking, ...off] }));
+      others.push(fit({ what: entry?.does ?? capability.summary, working: usable, ...purpose, use: "owner_only", limits: [...actionLimits, ...off] }));
       continue;
     }
     const noApproval = entry !== undefined && NO_APPROVAL_VERBS.includes(entry.do);
@@ -115,7 +121,7 @@ export function capabilityBriefs(capabilities: readonly BodyCapability[], now: B
     const gives = entry !== undefined && entry.returns !== "nothing" && capability.travels !== true && capability.name !== BOUNDED_MOVEMENT_CAPABILITY;
     const recent = gives ? recentUse(capability, now) : null;
     actions.push(fit({
-      what: entry?.does ?? capability.summary, working, id: capability.name, ...purpose, use: "propose",
+      what: entry?.does ?? capability.summary, working: usable, id: capability.name, ...purpose, use: "propose",
       ...(noApproval ? { noApproval: true } : {}),
       ...(entry === undefined ? {} : {
         label: actionLabel({ name: capability.name, summary: capability.summary, action: entry }),
@@ -125,8 +131,9 @@ export function capabilityBriefs(capabilities: readonly BodyCapability[], now: B
       }),
       ...(gives ? { forItself: true } : {}),
       limits: [
-        ...notWorking, ...off,
-        ...(noApproval || (now.actsOnItsOwn && working) ? [] : [LIMITS.approval]),
+        ...actionLimits, ...off,
+        // Untried, it says so itself; a tested action runs on its own only in a live World inside its hours.
+        ...(noApproval || untried || (now.actsOnItsOwn && working) ? [] : [LIMITS.approval]),
         ...(now.busy ? [LIMITS.busy] : []),
         ...(recent === null ? [] : [recent]),
       ],

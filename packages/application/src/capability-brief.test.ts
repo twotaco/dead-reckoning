@@ -53,7 +53,11 @@ describe("Capability_Briefs (A Mate knows its Body, Requirement 1)", () => {
     expect(capabilityBriefs([look], calm).actions[0]!.limits).toEqual([LIMITS.approval]);
     // Live and working needs nobody; going home never does.
     expect(capabilityBriefs([look], { ...calm, actsOnItsOwn: true }).actions[0]!.limits).toEqual([]);
-    expect(capabilityBriefs([{ ...look, status: "unverified" }], { ...calm, actsOnItsOwn: true }).actions[0]!.limits).toEqual([LIMITS.notWorking, LIMITS.approval]);
+    // Not tried yet is not broken: it is offered as usable, and a person approves it first, even in a live World.
+    expect(capabilityBriefs([{ ...look, status: "unverified" }], { ...calm, actsOnItsOwn: true }).actions[0]).toMatchObject({ working: true, limits: [LIMITS.untried] });
+    expect(capabilityBriefs([{ ...look, status: "unverified", ownerEnabled: false }], calm).actions[0]!.limits).toEqual([LIMITS.untried, LIMITS.off]);
+    // Tried and failed is not working.
+    expect(capabilityBriefs([{ ...look, status: "unavailable" }], { ...calm, actsOnItsOwn: true }).actions[0]).toMatchObject({ working: false, limits: [LIMITS.notWorking, LIMITS.approval] });
     expect(capabilityBriefs([home], calm).actions[0]!.limits).toEqual([]);
     expect(capabilityBriefs([home], { ...calm, busy: true }).actions[0]!.limits).toEqual([LIMITS.busy]);
     // Used for itself 30 seconds ago, with a 90-second interval; and not once the interval has passed.
