@@ -12,6 +12,7 @@ const databaseUrl = process.env.POSTGRES_TEST_DATABASE_URL;
 const describeDatabase = databaseUrl ? describe : describe.skip;
 
 const MIGRATION = new URL("../migrations/1762100000072_steer_gateway_cameras.sql", import.meta.url);
+const LADDER_MIGRATION = new URL("../migrations/1762100000077_camera_test_ladder.sql", import.meta.url);
 
 const seed = Object.freeze({
   organization: "70adca9e-1562-4f58-bc85-d810278f33c1",
@@ -90,6 +91,12 @@ describeDatabase("PostgreSQL: Steer gateway cameras (the database)", () => {
     runner.run(context, (repositories) => repositories.deviceActions.setRange(context.environmentIds[0]!, providerId, FREE, setting, smallest, largest));
   const tryIt = (providerId: string, capability: string, settings: Record<string, unknown> = {}) =>
     runner.run(asOwner("action_approval"), (repositories) => repositories.deviceActions.tryAction(seed.environment, providerId, capability, settings));
+  /** A free look a Mate proposes: the Owner_Range and the switch limit these (Requirement 12.6). */
+  const proposeFree = (settings: Record<string, unknown>) =>
+    runner.run(asAgent, (repositories) =>
+      repositories.deviceActions.propose(seed.environment, ids.mate, FREE, settings, "Looking over there.", null as never));
+  /** An approved action that a Mate asked for: the claim checks the Owner_Range on these. */
+  const asMates = (id: string) => pool.query("UPDATE app.action_record SET requested_by = 'mate', mate_id = $2 WHERE id = $1", [id, ids.mate]);
   const setSwitch = (providerId: string, capability: string, enabled: boolean) =>
     runner.run(asOwner("action_approval"), (repositories) => repositories.deviceActions.setSwitch(seed.environment, providerId, capability, enabled));
   const recordPresets = (providerId: string, presets: unknown[], principalId = gateway.principalId) =>
@@ -202,7 +209,11 @@ describeDatabase("PostgreSQL: Steer gateway cameras (the database)", () => {
       expect(await state(POSITION)).toMatchObject({ owner_enabled: true });
       await setRange(ids.camera, "pan", -0.5, 0.5);
       await setRange(ids.camera, "tilt", -1, 1);
-      await expect(tryIt(ids.camera, FREE, { pan: 0, tilt: 0 })).rejects.toMatchObject({ message: "That action is switched off." });
+      // A Mate's free look is refused while it is Off; the owner's own Try it is its own approval (Requirement 12.6).
+      await expect(proposeFree({ pan: 0, tilt: 0 })).rejects.toMatchObject({ code: "invalid_input" });
+      const owners = await tryIt(ids.camera, FREE, { pan: 0, tilt: 0 });
+      expect(await action(owners)).toMatchObject({ approval_status: "approved" });
+      await clearActions(ids.camera);
       await pool.query(`INSERT INTO app.device_view (organization_id, environment_id, provider_id, name, pan, tilt, source)
                         VALUES ($1, $2, $3, 'Switch gate', 0.1, 0, 'still')`, [seed.organization, seed.environment, ids.camera]);
       await setSwitch(ids.camera, LOOK, false);
@@ -367,27 +378,27 @@ describeDatabase("PostgreSQL: Steer gateway cameras (the database)", () => {
   describe("storing a free look", () => {
     it("is refused with no range, outside the range, and stored inside it (5.5, 5.6)", async () => {
       await setSwitch(ids.camera, FREE, true);
-      await expect(tryIt(ids.camera, FREE, { pan: 0.1, tilt: 0 })).rejects.toMatchObject({ message: "The owner has not set where it may look yet." });
+      await expect(proposeFree({ pan: 0.1, tilt: 0 })).rejects.toMatchObject({ message: "The owner has not set where it may look yet." });
       await setRange(ids.camera, "pan", -0.5, 0.5);
-      await expect(tryIt(ids.camera, FREE, { pan: 0.1, tilt: 0 })).rejects.toMatchObject({ message: "The owner has not set where it may look yet." });
+      await expect(proposeFree({ pan: 0.1, tilt: 0 })).rejects.toMatchObject({ message: "The owner has not set where it may look yet." });
       await setRange(ids.camera, "tilt", -1, 0);
-      await expect(tryIt(ids.camera, FREE, { pan: 0.6, tilt: 0 })).rejects.toMatchObject({
+      await expect(proposeFree({ pan: 0.6, tilt: 0 })).rejects.toMatchObject({
         message: "Pan must be from -0.5 to 0.5 here, the range the owner allows (it was 0.6)." });
-      const id = await tryIt(ids.camera, FREE, { pan: 0.4, tilt: -0.2, seconds: 15 });
+      const id = await proposeFree({ pan: 0.4, tilt: -0.2, seconds: 15 });
       expect((await action(id)).command).toEqual({ action: "camera-free-look", pan: 0.4, tilt: -0.2, seconds: 15 });
     });
 
     it("lapses a waiting free look the narrowed range no longer allows (5.7)", async () => {
       const waiting = (await pool.query<{ id: string }>("SELECT id FROM app.action_record WHERE provider_id = $1 AND finished_at IS NULL", [ids.camera])).rows[0]!.id;
       await setRange(ids.camera, "pan", -0.5, 0.5);
-      expect(await action(waiting)).toMatchObject({ approval_status: "approved", finished_at: null });
+      expect(await action(waiting)).toMatchObject({ finished_at: null });
       await setRange(ids.camera, "pan", -0.2, 0.2);
       expect(await action(waiting)).toMatchObject({ approval_status: "expired", blocked_reason: "the owner changed where it may look" });
     });
 
     it("fills a setting left out with the default moved inside the owner's range and onto its step, as a Mate is told", async () => {
       await setRange(ids.camera, "pan", 0.23, 0.5);
-      const id = await tryIt(ids.camera, FREE, { tilt: -0.5 });
+      const id = await proposeFree({ tilt: -0.5 });
       expect((await action(id)).command).toMatchObject({ pan: 0.23, tilt: -0.5 });
       expect((await action(id)).stopping_condition).toMatchObject({ pan: 0.23 });
       await clearActions(ids.camera);
@@ -396,6 +407,7 @@ describeDatabase("PostgreSQL: Steer gateway cameras (the database)", () => {
 
     it("closes a waiting free look unsent at the claim when the range no longer allows it, and checks a changed command (5.7)", async () => {
       const id = await tryIt(ids.camera, FREE, { pan: 0.4, tilt: -0.2 });
+      await asMates(id);
       // Narrowed behind the function's back, as a range could be by a direct write: the claim still refuses it.
       await pool.query("UPDATE app.action_setting_range SET smallest = -0.1, largest = 0.1 WHERE provider_id = $1 AND setting = 'pan'", [ids.camera]);
       expect(await runner.run(asGateway(gateway.principalId, "action_claim", ids.camera), (repositories) => repositories.deviceActions.claimNext())).toBeNull();
@@ -403,6 +415,7 @@ describeDatabase("PostgreSQL: Steer gateway cameras (the database)", () => {
         .toMatchObject({ rows: [{ command_status: "not_sent", blocked_reason: "it is outside where the owner allows it to look now", done: true }] });
       await pool.query("UPDATE app.action_setting_range SET smallest = -0.5, largest = 0.5 WHERE provider_id = $1 AND setting = 'pan'", [ids.camera]);
       const inside = await tryIt(ids.camera, FREE, { pan: 0.4, tilt: -0.2 });
+      await asMates(inside);
       await expect(pool.query("UPDATE app.action_record SET command = command || '{\"pan\": 0.9}'::jsonb WHERE id = $1", [inside]))
         .rejects.toMatchObject({ code: "22023" });
       expect(await runner.run(asGateway(gateway.principalId, "action_claim", ids.camera), (repositories) => repositories.deviceActions.claimNext()))
@@ -418,8 +431,36 @@ describeDatabase("PostgreSQL: Steer gateway cameras (the database)", () => {
       await expect(setRange(ids.camera, "pan", 0, 0.1, asOwner("action_approval", seed.environment, "operator"))).rejects.toMatchObject({ code: "not_allowed" });
       await expect(setRange(ids.foreign, "pan", 0, 0.1)).rejects.toMatchObject({ code: "not_allowed" });
       await setRange(ids.camera, "pan", null, null);
-      await expect(tryIt(ids.camera, FREE, { pan: 0, tilt: 0 })).rejects.toMatchObject({ message: "The owner has not set where it may look yet." });
+      await expect(proposeFree({ pan: 0, tilt: 0 })).rejects.toMatchObject({ message: "The owner has not set where it may look yet." });
       await setRange(ids.camera, "pan", -0.5, 0.5);
+    });
+
+    it("lets the owner's own Try it look anywhere the registry allows, with or without a range or the switch (12.6)", async () => {
+      await setSwitch(ids.camera, FREE, false);
+      await setRange(ids.camera, "pan", null, null);
+      const anywhere = await tryIt(ids.camera, FREE, { pan: 0.9, tilt: 0.3 });
+      expect(await action(anywhere)).toMatchObject({ approval_status: "approved", command: { pan: 0.9, tilt: 0.3 } });
+      await clearActions(ids.camera);
+      // Left out, a limited setting takes the registry default in the entry's own range, not the owner's.
+      await setRange(ids.camera, "pan", 0.23, 0.5);
+      const defaulted = await tryIt(ids.camera, FREE, { tilt: -0.5 });
+      expect((await action(defaulted)).command).toMatchObject({ pan: 0, tilt: -0.5 });
+      // The claim does not close the owner's try for being outside the owner's range.
+      expect(await runner.run(asGateway(gateway.principalId, "action_claim", ids.camera), (repositories) => repositories.deviceActions.claimNext()))
+        .toMatchObject({ actionId: defaulted, requestedBy: "owner" });
+      await clearActions(ids.camera);
+      // The registry's own range still holds.
+      await expect(tryIt(ids.camera, FREE, { pan: 1.5, tilt: 0 })).rejects.toMatchObject({ code: "invalid_input" });
+      await setRange(ids.camera, "pan", -0.5, 0.5);
+      await setSwitch(ids.camera, FREE, true);
+    });
+
+    it("keeps the switch for an action the owner does not limit by range: Try it on a switched-off look is refused (12.6)", async () => {
+      await setSwitch(ids.camera, LOOK, false);
+      await expect(tryIt(ids.camera, LOOK, { view: "the gate" })).rejects.toMatchObject({ message: "That action is switched off." });
+      await setSwitch(ids.plug, "tapo.action.switch", false);
+      await expect(tryIt(ids.plug, "tapo.action.switch", { power: "on" })).rejects.toMatchObject({ message: "That action is switched off." });
+      await setSwitch(ids.camera, LOOK, true);
     });
 
     it("leaves every other action's command exactly as it was (10.2)", async () => {
@@ -499,14 +540,26 @@ describeDatabase("PostgreSQL: Steer gateway cameras (the database)", () => {
     });
     try {
       const before = await snapshot();
-      expect(before).toEqual({ tables: 2, trigger: 1, features: ["free-pan-tilt", "motion", "pan-tilt", "position", "still"], capabilities: 5, listColumns: 1,
+      // Migration 077 (the test ladder) adds take-picture after 072, so it is in both snapshots: 072's Down leaves it.
+      expect(before).toEqual({ tables: 2, trigger: 1, features: ["free-pan-tilt", "motion", "pan-tilt", "position", "still", "take-picture"], capabilities: 6, listColumns: 1,
         claimChecksRange: true, indexes: 2 });
       await client.query("BEGIN");
       await client.query(down);
       const after = await snapshot();
       await client.query("ROLLBACK");
-      expect(after).toEqual({ tables: 0, trigger: 0, features: ["motion", "pan-tilt", "still"], capabilities: 3, listColumns: 0,
+      expect(after).toEqual({ tables: 0, trigger: 0, features: ["motion", "pan-tilt", "still", "take-picture"], capabilities: 3, listColumns: 0,
         claimChecksRange: false, indexes: 0 });
+      expect(await snapshot()).toEqual(before);
+      // 077's own Down takes the picture action back out and leaves 072's state as it was.
+      const ladder = readFileSync(LADDER_MIGRATION, "utf8");
+      await client.query("BEGIN");
+      await client.query(ladder.slice(ladder.indexOf("-- Down Migration")));
+      const withoutLadder = await snapshot();
+      const tryChecksSwitch = (await client.query<{ source: string }>(
+        "SELECT pg_get_functiondef(p.oid) AS source FROM pg_proc AS p WHERE p.proname = 'try_device_action'")).rows[0]!.source;
+      await client.query("ROLLBACK");
+      expect(withoutLadder).toEqual({ ...before, features: ["free-pan-tilt", "motion", "pan-tilt", "position", "still"], capabilities: 5 });
+      expect(tryChecksSwitch).toContain("IF NOT capability.owner_enabled THEN");
       expect(await snapshot()).toEqual(before);
     } finally {
       await client.query("ROLLBACK").catch(() => undefined);

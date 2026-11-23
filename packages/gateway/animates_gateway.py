@@ -44,7 +44,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 DEVICE_LOOP_SECONDS = 300
 # How often the gateway looks for a changed login between passes, so rerunning
 # `login` (say, after a camera moves to a new address) reconnects it in seconds.
@@ -529,13 +529,15 @@ class RtspOnvifDriver:
 
     protocol = "rtsp-onvif"
     version = 1
-    checkable_features = frozenset({"still", "motion", "position", "pan-tilt", "free-pan-tilt"})
+    checkable_features = frozenset({"still", "motion", "position", "pan-tilt", "free-pan-tilt", "take-picture"})
     #: Programs this driver needs on the computer, and what for.
     needs = {"ffmpeg": "to take pictures from cameras"}
     #: _claim_one passes the claimed look's id, so its still can answer it.
     wants_action_id = True
     #: A look takes a while (a move, a still): claim_pass runs it on a thread of its own per device.
     background_actions = True
+    #: _claim_one passes who asked for it: the owner's own Try it is held to the registry's range, not the owner's.
+    wants_requester = True
 
     def __init__(self, device: dict, login: dict, settings: dict, report, soap=None, clock=None, sleep=None) -> None:
         self._device = device
@@ -560,6 +562,9 @@ class RtspOnvifDriver:
         self._turning: dict[str, dict] = {feature: definitions.get(features[feature], {"name": features[feature]})
                                           for feature in ("pan-tilt", "free-pan-tilt") if feature in features}
         self._reads_position = "position" in features
+        # Take a picture (Steer gateway cameras, Requirement 12): any camera that maps it, whether or not it turns.
+        self._picture: dict | None = (definitions.get(features["take-picture"], {"name": features["take-picture"]})
+                                      if "take-picture" in features else None)
         self._ptz_lock = threading.RLock()
         self._ptz: dict | None = None
         self._clock_offset: float | None = None
@@ -659,6 +664,9 @@ class RtspOnvifDriver:
         if "motion" not in self._check_status:
             self._check_status["motion"] = (False, "Motion listener not started yet.")
         results = dict(self._check_status)
+        if self._picture is not None:
+            # Taking a picture on request uses the same stream as the still check, so it passes and fails with it.
+            results["take-picture"] = (jpeg is not None, "The camera's stream gave a picture." if jpeg is not None else msg)
         self._check_ptz(results)
         return results
 
@@ -837,14 +845,21 @@ class RtspOnvifDriver:
     def _still_loop(self) -> None:
         still_minutes = int(self._settings.get("stillMinutes", 30))
         interval = still_minutes * 60
-        last_still_at = time.time()
+        # The first still is due at once, so a camera just plugged in shows a picture as soon as its still check passes
+        # (Steer gateway cameras, Requirement 12.5); after that, one every interval.
+        last_still_at = time.time() - interval
+        sent_one = False
         while not self._stop_event.is_set():
-            self._stop_event.wait(60)
+            self._stop_event.wait(60 if sent_one else 10)
             now = time.time()
             if not routine_still_due(now, last_still_at, self._last_motion_at, interval):
                 continue
-            # Only send routine stills while the still check is passing
-            if not self._check_status.get("still", (False, ""))[0]:
+            # Only send routine stills while the still check is passing. A check that has not passed yet does not push
+            # the first still a whole interval back; a failing one waits an interval before the next try.
+            passing = self._check_status.get("still")
+            if passing is None:
+                continue
+            if not passing[0]:
                 last_still_at = now
                 continue
             position = self._still_details()
@@ -854,6 +869,7 @@ class RtspOnvifDriver:
                     self._report("still", "A routine still.", jpeg, position)
                 else:
                     self._report("still", "A routine still.", jpeg)
+                sent_one = True
             last_still_at = now
 
     # ------------------------------------------------------------------ pan and tilt (Steer gateway cameras)
@@ -865,8 +881,8 @@ class RtspOnvifDriver:
 
     @property
     def has_controls(self) -> bool:
-        """A camera is claimed for only when it turns and its position can be read back."""
-        return bool(self._turning) and self._reads_position
+        """A camera is claimed for when it takes pictures on request, or when it turns and its position can be read back."""
+        return self._picture is not None or (bool(self._turning) and self._reads_position)
 
     def update_device(self, device: dict) -> None:
         """The device list was read again: keep its views and the owner's ranges current, nothing else."""
@@ -1180,12 +1196,17 @@ class RtspOnvifDriver:
                             details if back else {**details, "error": "it did not get back to where it was"})
 
     def _control_for(self, command: dict) -> tuple[str, dict] | tuple[None, None]:
+        picture = self._picture
+        if picture is not None and command.get("action") == (picture.get("action") or {}).get("do"):
+            return "take-picture", picture
+        if not self._reads_position:
+            return None, None  # a camera whose position can't be read is never turned
         for feature, definition in self._turning.items():
             if (definition.get("action") or {}).get("do") == command.get("action"):
                 return feature, definition
         return None, None
 
-    def _refusal(self, command: dict, feature: str, definition: dict) -> str | None:
+    def _refusal(self, command: dict, feature: str, definition: dict, requested_by: str | None = None) -> str | None:
         """Why a claimed command is not one this camera may run, or None. Nothing is moved before this says None."""
         entry = definition.get("action") or {}
         settings = entry.get("settings") or {}
@@ -1215,7 +1236,8 @@ class RtspOnvifDriver:
                 return f"{axis} is outside what the camera can turn to"
         capability = definition.get("name")
         for name, spec in settings.items():
-            if spec.get("type") == "number" and spec.get("ownerRange") is True:
+            # The owner's range limits Mates; the owner's own Try it is held to the registry's range above (Requirement 12.6).
+            if spec.get("type") == "number" and spec.get("ownerRange") is True and requested_by != "owner":
                 bounds = next((r for r in self._device.get("ranges") or []
                                if r.get("capability") == capability and r.get("setting") == name), None)
                 if bounds is None:
@@ -1224,18 +1246,36 @@ class RtspOnvifDriver:
                     return f"{name} must be from {bounds.get('smallest')} to {bounds.get('largest')} here, the range the owner allows"
         return None
 
-    def run_action(self, command: dict, action_id: str | None = None) -> dict:
-        """Run one claimed look: read, one move, wait, read, a still, then hold. Says how far it got; never the outcome."""
+    def _take_picture(self, command: dict, definition: dict, action_id: str | None) -> dict:
+        """One still on request: where it points when that can be read, the picture answering the action. No move."""
+        settings = (definition.get("action") or {}).get("settings") or {}
+        if set(command) != {"action", *settings}:
+            return _result("not_sent", "failed", "The gateway refused it: that is not a command the registry maps to this camera.")
+        details = self._still_details()
+        jpeg, said = self._take_still()
+        if jpeg is None:
+            return _result("sent", "inconclusive", f"The picture didn't come: {redact(str(said))[:160]}")
+        self._report("still", "A picture, taken when asked.", jpeg, details, answers_action=action_id)
+        words = "Took a picture."
+        if "position" in details:
+            words += f" {self._position_words(details['position'])}"
+        return _result("sent", "inconclusive", words)
+
+    def run_action(self, command: dict, action_id: str | None = None, requested_by: str | None = None) -> dict:
+        """Run one claimed action: a picture, or a look (read, one move, wait, read, a still, then hold). Says how far
+        it got; never the outcome."""
         feature, definition = self._control_for(command)
         if definition is None:
             return _result("not_sent", "failed", "The gateway refused it: that is not a command the registry maps to this camera.")
+        if feature == "take-picture":
+            return self._take_picture(command, definition, action_id)
         try:
             self._discover()
         except PtzUnavailable as error:
             return _result("not_sent", "failed", f"The gateway refused it: {error}. Nothing was sent.")
         except Exception as error:  # noqa: BLE001
             return _result("not_sent", "failed", f"Couldn't reach the camera's control: {redact(str(error))[:200]}. Nothing was sent.")
-        refusal = self._refusal(command, feature, definition)
+        refusal = self._refusal(command, feature, definition, requested_by)
         if refusal is not None:
             return _result("not_sent", "failed", f"The gateway refused it: {refusal}. Nothing was sent.")
         wanted = {"pan": round(float(command["pan"]), 6), "tilt": round(float(command["tilt"]), 6)}
@@ -2519,7 +2559,10 @@ def _claim_one(config: dict, device_id: str, driver, post) -> None:
     held = {"actionId": action["actionId"], "claimId": action["claimId"], "result": None}
     save_private_json(claim_path(device_id), held)  # before sending, so a restart cannot send it twice
     # Only a driver that says it wants the id gets it; the camera and Tuya drivers are called as before.
-    if getattr(driver, "wants_action_id", False) is True:
+    if getattr(driver, "wants_requester", False) is True:
+        held["result"] = driver.run_action(action.get("command") or {}, action["actionId"],
+                                           requested_by=action.get("requestedBy"))
+    elif getattr(driver, "wants_action_id", False) is True:
         held["result"] = driver.run_action(action.get("command") or {}, action["actionId"])
     else:
         held["result"] = driver.run_action(action.get("command") or {})

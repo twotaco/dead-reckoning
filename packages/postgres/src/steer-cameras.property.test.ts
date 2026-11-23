@@ -13,7 +13,9 @@ const seed = Object.freeze({
   organization: "70adca9e-1562-4f58-bc85-d810278f33c1",
   environment: "f6f357b8-490c-437a-83ea-f0fb88a421de",
   owner: "f3986a6d-7f37-4da6-aa4a-b0dc74d696dc",
+  agent: "d504c891-d4d7-43ba-b30e-8fd9540f134b",
 });
+const MATE = "7c000000-0000-4000-8000-0000000000f9";
 const NAME = "Steer property test";
 const LOOK = "onvif.ptz-control";
 const FREE = "onvif.ptz-free";
@@ -23,6 +25,11 @@ const asOwner = (operation: string): VerifiedPrincipalContext => ({
   principalId: seed.owner, principalType: "interactive_user", organizationRole: "administrator",
   organizationId: seed.organization, environmentIds: [seed.environment], operation,
 });
+
+const asAgent: VerifiedPrincipalContext = {
+  principalId: seed.agent, principalType: "background_agent", organizationId: seed.organization,
+  environmentIds: [seed.environment], operation: "character_write",
+};
 
 const HUNDREDTH = fc.integer({ min: -100, max: 100 }).map((n) => n / 100);
 const VIEW_NAMES = ["the gate", "Drive", "deck", "Pond", "shed"] as const;
@@ -44,6 +51,10 @@ describeDatabase("PostgreSQL: Steer gateway cameras, Property 2 (database half)"
     camera = await runner.run(asOwner("tenant_admin"), (repositories) =>
       repositories.worldSetup.addDevice(seed.environment, { alias: `${NAME} camera`, model: "tplink-tapo-c520ws", gatewayId }));
     await runner.run(asOwner("action_approval"), (repositories) => repositories.deviceActions.setSwitch(seed.environment, camera, FREE, true));
+    await pool.query(`INSERT INTO app.mate (id, organization_id, environment_id, display_name, profile, continuity)
+                      VALUES ($1, $2, $3, 'Steer property Mate', '{}'::jsonb, '{}'::jsonb)`, [MATE, seed.organization, seed.environment]);
+    await pool.query("INSERT INTO app.embodiment (organization_id, environment_id, mate_id, provider_id) VALUES ($1, $2, $3, $4)",
+      [seed.organization, seed.environment, MATE, camera]);
   });
 
   afterAll(async () => {
@@ -52,14 +63,17 @@ describeDatabase("PostgreSQL: Steer gateway cameras, Property 2 (database half)"
   });
 
   // Feature: steer-gateway-cameras, Property 2 (database half): nothing outside the owner's range or the saved views is ever stored
-  it("stores an action only when its view is one of the device's and every ownerRange value is inside the range, with the view's position (4.4, 5.5, 5.6)", async () => {
+  // Steer gateway cameras, Requirement 12.6: the Owner_Range limits a Mate's free look; the owner's own Try it is held only
+  // to the registry's range (all of HUNDREDTH lies inside it).
+  it("stores an action only when its view is one of the device's and, for a Mate, every ownerRange value is inside the range, with the view's position (4.4, 5.5, 5.6, 12.6)", async () => {
     const saved = fc.uniqueArray(fc.record({ name: fc.constantFrom(...VIEW_NAMES), pan: HUNDREDTH, tilt: HUNDREDTH, preset: fc.option(fc.constantFrom("p1", "p2", "p3"), { nil: null }) }),
       { selector: (view) => view.name.toLowerCase(), maxLength: 4 })
       .map((views) => views.filter((view, index) => view.preset === null || views.findIndex((other) => other.preset === view.preset) === index));
     const range = fc.option(fc.tuple(HUNDREDTH, HUNDREDTH).map(([a, b]) => [Math.min(a, b), Math.max(a, b)] as const), { nil: null });
+    const who = fc.constantFrom("owner" as const, "mate" as const);
     const request = fc.oneof(
-      fc.record({ kind: fc.constant("look" as const), view: fc.constantFrom(...VIEW_NAMES, "THE GATE", "nowhere") }),
-      fc.record({ kind: fc.constant("free" as const), pan: HUNDREDTH, tilt: HUNDREDTH }),
+      fc.record({ kind: fc.constant("look" as const), view: fc.constantFrom(...VIEW_NAMES, "THE GATE", "nowhere"), who }),
+      fc.record({ kind: fc.constant("free" as const), pan: HUNDREDTH, tilt: HUNDREDTH, who }),
     );
     await fc.assert(fc.asyncProperty(saved, range, range, request, async (views, panRange, tiltRange, asked) => {
       await pool.query("DELETE FROM app.action_record WHERE provider_id = $1", [camera]);
@@ -78,8 +92,12 @@ describeDatabase("PostgreSQL: Steer gateway cameras, Property 2 (database half)"
       const settings = asked.kind === "look" ? { view: asked.view } : { pan: asked.pan, tilt: asked.tilt };
       let stored: string | null = null;
       try {
-        stored = await runner.run(asOwner("action_approval"), (repositories) =>
-          repositories.deviceActions.tryAction(seed.environment, camera, asked.kind === "look" ? LOOK : FREE, settings));
+        const capability = asked.kind === "look" ? LOOK : FREE;
+        stored = asked.who === "owner"
+          ? await runner.run(asOwner("action_approval"), (repositories) =>
+            repositories.deviceActions.tryAction(seed.environment, camera, capability, settings))
+          : await runner.run(asAgent, (repositories) =>
+            repositories.deviceActions.propose(seed.environment, MATE, capability, settings, "Looking.", null as never));
       } catch (error) {
         expect((error as { code?: string }).code).toBe("invalid_input");
       }
@@ -95,7 +113,7 @@ describeDatabase("PostgreSQL: Steer gateway cameras, Property 2 (database half)"
         }
       } else {
         const inside = (value: number, bounds: readonly [number, number] | null) => bounds !== null && value >= bounds[0] && value <= bounds[1];
-        const allowed = inside(asked.pan, panRange) && inside(asked.tilt, tiltRange);
+        const allowed = asked.who === "owner" || (inside(asked.pan, panRange) && inside(asked.tilt, tiltRange));
         expect(stored !== null).toBe(allowed);
         expect(count.rows[0]!.n).toBe(allowed ? 1 : 0);
       }
@@ -110,7 +128,9 @@ async function cleanup(pool: Pool): Promise<void> {
   const principalIds = gateways.rows.map((row) => row.service_principal_id);
   const providers = await pool.query<{ id: string }>("SELECT id FROM app.provider WHERE display_alias LIKE 'Steer property test%'");
   const providerIds = [providers.rows.map((row) => row.id)];
-  await pool.query("DELETE FROM app.action_record WHERE provider_id = ANY($1)", providerIds);
+  await pool.query("DELETE FROM app.action_record WHERE provider_id = ANY($1) OR mate_id = $2", [providerIds[0], MATE]);
+  await pool.query("DELETE FROM app.embodiment WHERE mate_id = $1", [MATE]);
+  await pool.query("DELETE FROM app.mate WHERE id = $1", [MATE]);
   await pool.query("DELETE FROM app.device_view WHERE provider_id = ANY($1)", providerIds);
   await pool.query("DELETE FROM app.action_setting_range WHERE provider_id = ANY($1)", providerIds);
   await pool.query("DELETE FROM app.provider_capability WHERE provider_id = ANY($1)", providerIds);

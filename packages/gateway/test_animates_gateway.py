@@ -3221,3 +3221,144 @@ class TestPtzNoLoginLeaks(PtzCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------------------------------------------------------------- the test ladder (Requirement 12)
+
+PICTURE = "rtsp.take-picture"
+PICTURE_ENTRY = {"name": PICTURE, "kind": "physical_action", "action": {
+    "label": "take a picture", "do": "take-picture", "settings": {}, "returns": "picture", "within": 30}}
+
+
+def _picture_device(turns=True, **kwargs):
+    device = _ptz_device(**kwargs)
+    if not turns:
+        device["features"] = {"still": "rtsp.frame-observation", "motion": "onvif.event-observation"}
+    device["features"] = {**device["features"], "take-picture": PICTURE}
+    device["capabilities"] = [*device["capabilities"], PICTURE_ENTRY]
+    return device
+
+
+class TestTakePicture(PtzCase):
+    def test_a_picture_is_one_still_answering_the_action_with_where_it_points_and_no_move(self):
+        driver = self.driver(_picture_device())
+        self.assertTrue(driver.has_controls)
+        result = driver.run_action({"action": "take-picture"}, "a1", requested_by="owner")
+        self.assertEqual((result["sent"], result["outcome"]), ("sent", "inconclusive"))
+        self.assertIn("Took a picture.", result["response"]["summary"])
+        still = self.of("still")[0]
+        self.assertEqual((still["answers"], still["details"]), ("a1", {"position": {"pan": 0.0, "tilt": -1.0}}))
+        self.assertEqual(self.moves(), [])
+
+    def test_a_camera_that_does_not_turn_takes_pictures_and_is_never_turned(self):
+        driver = self.driver(_picture_device(turns=False))
+        self.assertTrue(driver.has_controls)
+        self.assertEqual(driver.run_action({"action": "take-picture"}, "a1")["sent"], "sent")
+        self.assertEqual(self.of("still")[0]["details"], {})
+        look = driver.run_action({"action": "camera-look", "view": "the gate", "seconds": 30, "pan": 0.5, "tilt": -0.2}, "a2")
+        self.assertEqual(look["sent"], "not_sent")
+        self.assertEqual(self.camera.calls, [])
+
+    def test_a_picture_that_does_not_come_is_sent_and_says_so(self):
+        driver = self.driver(_picture_device())
+        driver._take_still = lambda: (None, "ffmpeg timed out")
+        result = driver.run_action({"action": "take-picture"}, "a1")
+        self.assertEqual(result["sent"], "sent")
+        self.assertIn("The picture didn't come", result["response"]["summary"])
+        self.assertEqual(self.of("still"), [])
+
+    def test_a_picture_command_with_anything_else_in_it_is_refused(self):
+        result = self.driver(_picture_device()).run_action({"action": "take-picture", "pan": 0.4}, "a1")
+        self.assertEqual(result["sent"], "not_sent")
+        self.assertEqual(self.of("still"), [])
+
+    def test_its_check_passes_and_fails_with_the_still(self):
+        driver = self.driver(_picture_device())
+        self.assertTrue(driver.check()["take-picture"][0])
+        driver._take_still = lambda: (None, "no picture")
+        self.assertEqual(driver.check()["take-picture"], (False, "no picture"))
+        self.assertNotIn("take-picture", self.driver().check())
+
+
+class TestOwnersTryIsItsOwnApproval(PtzCase):
+    FREE = {"action": "camera-free-look", "pan": 0.9, "tilt": 0.3, "seconds": 30}
+
+    def test_a_mates_free_look_outside_the_owners_range_is_refused(self):
+        result = self.driver().run_action(dict(self.FREE), "a1", requested_by="mate")
+        self.assertEqual(result["sent"], "not_sent")
+        self.assertIn("the range the owner allows", result["response"]["summary"])
+        self.assertEqual(self.moves(), [])
+
+    def test_the_owners_try_is_held_only_to_the_registrys_range(self):
+        result = self.driver().run_action(dict(self.FREE), "a1", requested_by="owner")
+        self.assertEqual(self.camera.moves_sent, [("AbsoluteMove", {"pan": 0.9, "tilt": 0.3})])
+        self.assertEqual(result["sent"], "sent")
+        no_range = self.driver(_ptz_device(ranges=[])).run_action(dict(self.FREE), "a2", requested_by="owner")
+        self.assertEqual(no_range["sent"], "sent")
+        outside = self.driver().run_action({**self.FREE, "pan": 1.5}, "a3", requested_by="owner")
+        self.assertEqual(outside["sent"], "not_sent")
+
+    def test_with_no_requester_the_owners_range_still_holds(self):
+        self.assertEqual(self.driver().run_action(dict(self.FREE), "a1")["sent"], "not_sent")
+
+    def test_the_claim_passes_who_asked_to_a_driver_that_wants_it(self):
+        seen = []
+
+        class Camera:
+            wants_requester = True
+            wants_action_id = True
+
+            def run_action(self, command, action_id, requested_by=None):
+                seen.append((command, action_id, requested_by))
+                return gw._result("sent", "inconclusive", "Took a picture.")
+
+        answers = {"/api/gateway/devices/cam-1/actions/claim": {"action": {
+            "actionId": "a1", "claimId": "c1", "command": {"action": "take-picture"}, "requestedBy": "owner"}}}
+
+        def post(server, method, route, body=None, token=None):
+            return answers.get(route, {})
+
+        with unittest.mock.patch.object(gw, "call", post):
+            gw._claim_one({"server": "s", "token": "t"}, "cam-1", Camera(), post)
+        self.assertEqual(seen, [({"action": "take-picture"}, "a1", "owner")])
+
+
+class TestFirstStill(unittest.TestCase):
+    """The first routine still comes as soon as the still check passes, not a whole interval later (Requirement 12.5)."""
+
+    def run_loop(self, statuses):
+        device = {"id": "dev-1", "features": {"still": "cap.frame"}, "connectionFields": {}, "settings": {}}
+        sent, now = [], [1_700_000_000.0]
+        driver = gw.RtspOnvifDriver(device, {"address": "1.2.3.4", "username": "u", "password": "p"},
+                                    {"stillMinutes": 30}, lambda feature, summary, *a, **k: sent.append((now[0], summary)))
+        driver._take_still = lambda: (b"\xff\xd8jpeg", "ok")
+        steps = iter(statuses)
+
+        def wait(seconds):
+            status = next(steps, "stop")
+            if status == "stop":
+                driver._stop_event.set()
+                return True
+            now[0] += seconds
+            if status is not None:
+                driver._check_status["still"] = status
+            return False
+
+        driver._stop_event.wait = wait
+        with unittest.mock.patch.object(gw.time, "time", lambda: now[0]):
+            driver._still_loop()
+        return sent
+
+    def test_the_first_still_is_sent_on_the_first_pass_once_the_check_passes(self):
+        sent = self.run_loop([(True, "ok")])
+        self.assertEqual(sent, [(1_700_000_010.0, "A routine still.")])
+
+    def test_a_check_that_has_not_run_yet_does_not_push_the_first_still_back(self):
+        sent = self.run_loop([None, None, (True, "ok")])
+        self.assertEqual(sent, [(1_700_000_030.0, "A routine still.")])
+
+    def test_after_the_first_the_next_waits_the_interval(self):
+        sent = self.run_loop([(True, "ok")] + [None] * 29)
+        self.assertEqual(len(sent), 1)
+        sent = self.run_loop([(True, "ok")] + [None] * 30)
+        self.assertEqual([at for at, _ in sent], [1_700_000_010.0, 1_700_000_010.0 + 30 * 60])

@@ -29,6 +29,8 @@ It builds on, and does not redefine:
 - **Tidy device cards** and **Device cards at a glance**: a passing check marks a capability working and a failing one not working, a check that could not reach the device changes nothing, and each device has a card and a device page.
 - **Device actions**: a physical action is proposed, approved, claimed once, run and reported, with one open action per device. Approval follows the rules that exist today (Ask while a World is setting up or the action is untested; on its own in a Live World inside its hours once tested). This story changes none of them.
 
+**Changed after the first live try (23 November 2026).** The owner plugged in a new camera and could test nothing for 30 minutes: the first still waited a whole routine interval, a Look needed a Saved_View, a view needed a still, and Free_Look needed its switch and an Owner_Range before even the owner could try it. Requirement 12 makes testing a camera a ladder, simplest first: take a picture, turn and come back, then look at a view. Free_Look's switch and range now limit Mates, not the owner's own Try it.
+
 Out of scope, and kept for later: pausing the maker's patrol while a Mate is looking, where a camera allows it; a Mate ending a look early; zoom; writing presets to a camera; relative moves ("a bit to the left"); steering a camera reached by a board rather than a Gateway; and measuring how many degrees a camera's generic numbers cover.
 
 ## Glossary
@@ -119,7 +121,7 @@ Out of scope, and kept for later: pausing the maker's patrol while a Mate is loo
 2. THE `free-pan-tilt` capability SHALL be a Sensitive_Control, so its Control_Switch starts Off.
 3. THE registry SHALL let an Action_Entry mark a number setting as limited by the owner. On each device, such a setting SHALL accept only values inside the Owner_Range the owner set for it, which lies inside the entry's own range.
 4. THE Device_Page SHALL let the owner set the Owner_Range for pan and for tilt, show the camera's current Position beside it, and say what the generic numbers mean in words ("-1 is one end of its turn, 1 the other").
-5. WHILE no Owner_Range is set for a device, THE database SHALL refuse every Free_Look for it, with the sentence "the owner has not set where it may look yet", whatever its Control_Switch says.
+5. WHILE no Owner_Range is set for a device, THE database SHALL refuse every Free_Look a Mate proposes for it, with the sentence "the owner has not set where it may look yet", whatever its Control_Switch says.
 6. WHEN a Free_Look asks for a pan or tilt outside the Owner_Range, THE database SHALL store nothing and SHALL say which setting was outside and what the range allows, as for any setting outside its entry.
 7. WHEN the owner narrows the Owner_Range, a Free_Look already stored and not yet claimed SHALL be refused when the Gateway claims it if its Position is outside the new range, and SHALL be reported as not sent with that reason.
 8. ONLY a member who may set a device's Control_Switch SHALL set its Owner_Range.
@@ -206,3 +208,18 @@ Out of scope, and kept for later: pausing the maker's patrol while a Mate is loo
 5. THE live check SHALL confirm, with the maker's patrol on, that the card says the camera moves on its own, and that a patrol move during a Hold ends it without a turn back.
 6. THE live check SHALL confirm that no motion detection is reported for the camera's own move, and that one Look proposed by the camera's Mate in the Channel runs through approval.
 7. THE live check SHALL confirm that no part of the camera's Device_Login appears in the Gateway's log, the Device_Card, a command, or any request to Animates.
+
+### Requirement 12: Testing a camera starts with a picture
+
+**User Story:** As an owner who has just plugged in a camera, I want to test it straight away, simplest test first, so that I know it works before I learn about views and ranges.
+
+#### Acceptance Criteria
+
+1. THE `rtsp-onvif` Connection_Protocol SHALL declare a `take-picture` Protocol_Feature (an action), and a Network_Camera's registry entry MAY map it to a physical capability whose Action_Entry uses the shared `take-picture` verb boards already use: no settings, returns a picture. THE C520WS and C200 entries SHALL map it, and installed ones SHALL get it as unverified and On.
+2. THE Gateway SHALL claim and run a take-picture action for any camera that maps it, whether or not the camera can turn: it reads the Position when the camera reports one, takes one Still, and sends it as the Result_Observation that answers the action, carrying that Position. A failed still SHALL be reported as sent with "the picture didn't come". It SHALL send no move.
+3. THE outcome of a take-picture action SHALL be judged by the shared classifier's existing rule for an action that returns a picture, and SHALL need no new rule.
+4. THE picture a take-picture action returns SHALL be a Still of the device like any other, so the owner can save a Saved_View from it.
+5. WHEN a Gateway starts a camera's driver, THE Gateway SHALL send its first routine Still as soon as the camera's still check passes, and not a whole routine interval later. A still check that has not passed yet SHALL NOT push the first Still a further interval back.
+6. FOR an action with a setting the owner limits by range (Free_Look), THE owner's own Try it SHALL be its own approval: it SHALL NOT be refused because the capability's Control_Switch is Off, and the limited setting SHALL accept any value inside the Action_Entry's own range, with or without an Owner_Range. THE database, the claim and the Gateway SHALL apply that switch and the Owner_Range only to actions a Mate proposed. Every other action keeps its Control_Switch for Try it as before, so a switched-off door lock is still not unlocked from Try it.
+7. THE Try it panel SHALL list the device's actions simplest first, with take-picture first, then Free_Look, then Look, and SHALL list Free_Look even while its Control_Switch is Off. Free_Look's pan and tilt SHALL start a small step from where the camera points now, so the first try turns it a little and back. Look SHALL say it needs a saved view, and SHALL NOT keep the owner from trying the other actions.
+8. A Gateway whose program is older than the version that takes pictures SHALL leave take-picture unclaimed, and THE Device_Card SHALL say the Gateway needs updating, with the update command, as for turning (Requirement 10.3).
