@@ -52,7 +52,7 @@ Rules that hold for every group:
     - _Requirements: 4.1, 4.4_
   - [x] 3.2 Component tests for the feed.
 
-- [ ] 4. Look at it
+- [x] 4. Look at it
   - [x] 4.1 Take screenshots in the harness at 1440 and 390 wide, light and dark:
     - the switch off and on;
     - a chip, and its dialog open as a member and as a visitor;
@@ -62,7 +62,7 @@ Rules that hold for every group:
     - Done 23 November 2026, in the screenshot harness. Chips read in both skins at both widths; on a phone the words are cut and the state stays. The dialog gives a visitor one sentence and a member the details. Escape returns focus to the chip. With 200 hidden Cards before the newest page, Show earlier read three pages in a row and stopped at the first with talk.
     - Beyond the design: when every loaded line is hidden there is nothing to scroll, so the Channel reads one earlier page by itself on opening, before showing the empty invitation.
     - Checks on the combined work, on a fresh local database: build and lint clean, 224 test files and 2603 tests passed, none skipped, after the review fixes.
-  - [ ] 4.2 Update the epic's story line to "built in PR #<n>".
+  - [x] 4.2 Update the epic's story line to "built in PR #141".
 
 - [ ] 5. Owner: try it on the live World (needs the owner)
   - [ ] 5.1 Needs the owner. Deploy.
