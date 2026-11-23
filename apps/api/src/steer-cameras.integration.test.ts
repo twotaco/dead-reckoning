@@ -152,13 +152,14 @@ describeDatabase("Steer gateway cameras: the API against PostgreSQL", () => {
     expect(cameraOf(seen.json()).steering).toMatchObject({ views: [{ name: "Drive" }], lastOwnMoveAt: expect.any(String), movesOnItsOwn: true });
   });
 
-  it("gives the camera's Mate its view names, and says when a free look has no range (4.3)", async () => {
+  it("gives the camera's Mate its view names, and a free look's whole range where none is saved (4.3, 4.5)", async () => {
     const crew = await runner.run(agent, (repositories) => repositories.channel.crew(ids.world));
     const member = crewMember(crew.find((mate) => mate.id === ids.mate)!);
     expect(member.actions.find((action) => action.id === LOOK)?.settings?.view).toEqual({ type: "view", label: "View", choices: ["Drive"] });
     expect(member.actions.find((action) => action.id === FREE)?.settings).toMatchObject({
-      pan: { min: -0.5, max: 0.5 }, tilt: { note: "the owner has not set where it may look yet" },
+      pan: { min: -0.5, max: 0.5 }, tilt: { min: -1, max: 1 },
     });
+    expect(member.actions.find((action) => action.id === FREE)?.settings?.tilt).not.toHaveProperty("note");
   });
 
   it("claims a look for its camera, takes its result with the position evidence, and judges it from the position (6.1, 6.4, 8.4)", async () => {

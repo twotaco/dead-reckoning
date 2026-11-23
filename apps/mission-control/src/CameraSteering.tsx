@@ -108,16 +108,17 @@ export function ViewsSection({ device, owner, change }: Readonly<{ device: Devic
   );
 }
 
-/** One ownerRange setting: from and to, saved together, or cleared. */
-function RangeRow({ device, capability, setting, label, change, owner }: Readonly<{
+/** One ownerRange setting: from and to, saved together, or cleared back to the whole range. */
+function RangeRow({ device, capability, setting, label, change, owner, whole }: Readonly<{
   device: Device; capability: string; setting: string; label: string; change: Change; owner: boolean;
+  whole: Readonly<{ min: number; max: number }>;
 }>) {
   const range = device.steering?.ranges.find((item) => item.capability === capability && item.setting === setting);
   const [from, setFrom] = useState(range === undefined ? "" : String(range.smallest));
   const [to, setTo] = useState(range === undefined ? "" : String(range.largest));
   const path = `/devices/${device.id}/ranges/${encodeURIComponent(capability)}/${encodeURIComponent(setting)}`;
   if (!owner) {
-    return <li>{label}: {range === undefined ? "not set" : `from ${range.smallest} to ${range.largest}`}</li>;
+    return <li>{label}: {range === undefined ? `anywhere it can turn (${whole.min} to ${whole.max})` : `from ${range.smallest} to ${range.largest}`}</li>;
   }
   return (
     <li>
@@ -126,9 +127,9 @@ function RangeRow({ device, capability, setting, label, change, owner }: Readonl
         void change(path, "PUT", { smallest: Number(from), largest: Number(to) });
       }}>
         {label} from{" "}
-        <input type="number" min={-1} max={1} step={0.01} value={from} aria-label={`${label} from`} onChange={(event) => setFrom(event.target.value)} />
+        <input type="number" min={whole.min} max={whole.max} step={0.01} value={from} placeholder={String(whole.min)} aria-label={`${label} from`} onChange={(event) => setFrom(event.target.value)} />
         {" "}to{" "}
-        <input type="number" min={-1} max={1} step={0.01} value={to} aria-label={`${label} to`} onChange={(event) => setTo(event.target.value)} />
+        <input type="number" min={whole.min} max={whole.max} step={0.01} value={to} placeholder={String(whole.max)} aria-label={`${label} to`} onChange={(event) => setTo(event.target.value)} />
         <button type="submit" className="small-button" disabled={from === "" || to === ""}>Save</button>
         {range !== undefined && (
           <button type="button" onClick={() => { void change(path, "PUT", { smallest: null, largest: null }); }}>Clear</button>
@@ -144,7 +145,8 @@ export function WhereItMayLook({ device, owner, change }: Readonly<{ device: Dev
   if (steering == null) return null;
   const limited = device.capabilities.flatMap((capability) => Object.entries(capability.action?.settings ?? {})
     .flatMap(([name, setting]) => setting.type === "number" && setting.ownerRange === true
-      ? [{ capability: capability.name, setting: name, label: setting.label ?? name, enabled: capability.enabled !== false }] : []));
+      ? [{ capability: capability.name, setting: name, label: setting.label ?? name, enabled: capability.enabled !== false,
+           whole: { min: setting.min, max: setting.max } }] : []));
   if (limited.length === 0) return null;
   const unset = limited.some((item) => !steering.ranges.some((range) => range.capability === item.capability && range.setting === item.setting));
   return (
@@ -153,10 +155,10 @@ export function WhereItMayLook({ device, owner, change }: Readonly<{ device: Dev
       <ul className="camera-ranges">
         {limited.map((item) => (
           <RangeRow key={`${item.capability}:${item.setting}`} device={device} capability={item.capability} setting={item.setting}
-            label={item.label} change={change} owner={owner} />
+            label={item.label} change={change} owner={owner} whole={item.whole} />
         ))}
       </ul>
-      {unset && <p className="muted">Free looking does nothing until a range is set for each, even with its switch On.</p>}
+      {unset && <p className="muted">With no range saved, a free look may point anywhere the camera can turn. Save a range to keep it narrower.</p>}
     </Fold>
   );
 }

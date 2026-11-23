@@ -31,6 +31,8 @@ It builds on, and does not redefine:
 
 **Changed after the first live try (23 November 2026).** The owner plugged in a new camera and could test nothing for 30 minutes: the first still waited a whole routine interval, a Look needed a Saved_View, a view needed a still, and Free_Look needed its switch and an Owner_Range before even the owner could try it. Requirement 12 makes testing a camera a ladder, simplest first: take a picture, turn and come back, then look at a view. Free_Look's switch and range now limit Mates, not the owner's own Try it.
 
+**Changed again on 24 November 2026.** A Mate asked to look around and was refused because no Owner_Range was set, which the owner had no way to know. With no Owner_Range saved, Free_Look now takes the whole range the camera can turn; the owner saves a range only to narrow it (Requirement 4.5).
+
 Out of scope, and kept for later: pausing the maker's patrol while a Mate is looking, where a camera allows it; a Mate ending a look early; zoom; writing presets to a camera; relative moves ("a bit to the left"); steering a camera reached by a board rather than a Gateway; and measuring how many degrees a camera's generic numbers cover.
 
 ## Glossary
@@ -119,9 +121,9 @@ Out of scope, and kept for later: pausing the maker's patrol while a Mate is loo
 
 1. THE registry SHALL give the `free-pan-tilt` capability an Action_Entry with three settings: pan and tilt, each across the camera's generic range, and the Hold as in Requirement 4.1.
 2. THE `free-pan-tilt` capability SHALL be a Sensitive_Control, so its Control_Switch starts Off.
-3. THE registry SHALL let an Action_Entry mark a number setting as limited by the owner. On each device, such a setting SHALL accept only values inside the Owner_Range the owner set for it, which lies inside the entry's own range.
+3. THE registry SHALL let an Action_Entry mark a number setting as limited by the owner. On each device, such a setting SHALL accept only values inside the Owner_Range the owner set for it, which lies inside the entry's own range, or inside the entry's own range when no Owner_Range is saved.
 4. THE Device_Page SHALL let the owner set the Owner_Range for pan and for tilt, show the camera's current Position beside it, and say what the generic numbers mean in words ("-1 is one end of its turn, 1 the other").
-5. WHILE no Owner_Range is set for a device, THE database SHALL refuse every Free_Look a Mate proposes for it, with the sentence "the owner has not set where it may look yet", whatever its Control_Switch says.
+5. WHILE no Owner_Range is saved for a setting on a device, THE Owner_Range for it SHALL be the entry's own range: a Mate is told that range, and a Free_Look inside it is stored. Clearing a saved Owner_Range SHALL give the whole range back. THE Device_Page SHALL say that with no range saved a free look may point anywhere the camera can turn.
 6. WHEN a Free_Look asks for a pan or tilt outside the Owner_Range, THE database SHALL store nothing and SHALL say which setting was outside and what the range allows, as for any setting outside its entry.
 7. WHEN the owner narrows the Owner_Range, a Free_Look already stored and not yet claimed SHALL be refused when the Gateway claims it if its Position is outside the new range, and SHALL be reported as not sent with that reason.
 8. ONLY a member who may set a device's Control_Switch SHALL set its Owner_Range.
@@ -204,7 +206,7 @@ Out of scope, and kept for later: pausing the maker's patrol while a Mate is loo
 1. THE live check SHALL be run by the owner on their own camera and network, and SHALL not be run by an automated build.
 2. THE live check SHALL record, in `docs/devices/rtsp-onvif-pan-tilt.md`, what the camera reported for its pan and tilt spaces, its Camera_Presets, the Position_Tolerance seen, which direction each end of pan and tilt points, and whether tilt moves, and SHALL correct the registry entry where it differs from what was shipped.
 3. THE live check SHALL confirm, on the C520WS: two Saved_Views saved from Stills; one approved Look to each, seen by the owner, each with its Position read back, a Still from the new view and a successful outcome citing them; and the camera turning back to where it was before each.
-4. THE live check SHALL confirm that a Free_Look is refused while its Control_Switch is Off and while no Owner_Range is set, and that once both are set one inside the range succeeds and one outside it is refused.
+4. THE live check SHALL confirm that a Mate's Free_Look is refused while its Control_Switch is Off, that with the switch On and no Owner_Range saved it may point anywhere the camera can turn, and that once a range is saved one inside it succeeds and one outside it is refused.
 5. THE live check SHALL confirm, with the maker's patrol on, that the card says the camera moves on its own, and that a patrol move during a Hold ends it without a turn back.
 6. THE live check SHALL confirm that no motion detection is reported for the camera's own move, and that one Look proposed by the camera's Mate in the Channel runs through approval.
 7. THE live check SHALL confirm that no part of the camera's Device_Login appears in the Gateway's log, the Device_Card, a command, or any request to Animates.

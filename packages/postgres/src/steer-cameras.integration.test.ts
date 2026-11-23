@@ -376,11 +376,16 @@ describeDatabase("PostgreSQL: Steer gateway cameras (the database)", () => {
   });
 
   describe("storing a free look", () => {
-    it("is refused with no range, outside the range, and stored inside it (5.5, 5.6)", async () => {
+    it("takes the whole range with no range saved, is refused outside a saved range, and stored inside it (4.5, 5.6)", async () => {
       await setSwitch(ids.camera, FREE, true);
-      await expect(proposeFree({ pan: 0.1, tilt: 0 })).rejects.toMatchObject({ message: "The owner has not set where it may look yet." });
+      const anywhere = await proposeFree({ pan: 0.9, tilt: 0.9 });
+      expect((await action(anywhere)).command).toMatchObject({ pan: 0.9, tilt: 0.9 });
+      await clearActions(ids.camera);
+      await expect(proposeFree({ pan: 1.5, tilt: 0 })).rejects.toMatchObject({ code: "invalid_input" });
       await setRange(ids.camera, "pan", -0.5, 0.5);
-      await expect(proposeFree({ pan: 0.1, tilt: 0 })).rejects.toMatchObject({ message: "The owner has not set where it may look yet." });
+      const tiltAnywhere = await proposeFree({ pan: 0.1, tilt: 0.9 });
+      await clearActions(ids.camera);
+      expect(tiltAnywhere).toEqual(expect.any(String));
       await setRange(ids.camera, "tilt", -1, 0);
       await expect(proposeFree({ pan: 0.6, tilt: 0 })).rejects.toMatchObject({
         message: "Pan must be from -0.5 to 0.5 here, the range the owner allows (it was 0.6)." });
@@ -431,7 +436,10 @@ describeDatabase("PostgreSQL: Steer gateway cameras (the database)", () => {
       await expect(setRange(ids.camera, "pan", 0, 0.1, asOwner("action_approval", seed.environment, "operator"))).rejects.toMatchObject({ code: "not_allowed" });
       await expect(setRange(ids.foreign, "pan", 0, 0.1)).rejects.toMatchObject({ code: "not_allowed" });
       await setRange(ids.camera, "pan", null, null);
-      await expect(proposeFree({ pan: 0, tilt: 0 })).rejects.toMatchObject({ message: "The owner has not set where it may look yet." });
+      // Cleared: the whole range again (4.5).
+      const cleared = await proposeFree({ pan: 0.9, tilt: 0 });
+      expect((await action(cleared)).command).toMatchObject({ pan: 0.9 });
+      await clearActions(ids.camera);
       await setRange(ids.camera, "pan", -0.5, 0.5);
     });
 

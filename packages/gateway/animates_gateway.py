@@ -44,7 +44,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 DEVICE_LOOP_SECONDS = 300
 # How often the gateway looks for a changed login between passes, so rerunning
 # `login` (say, after a camera moves to a new address) reconnects it in seconds.
@@ -1020,17 +1020,45 @@ class RtspOnvifDriver:
                         f"<tptz:GotoPreset><tptz:ProfileToken>{_xml(ptz['profile'])}</tptz:ProfileToken>"
                         f"<tptz:PresetToken>{_xml(token)}</tptz:PresetToken></tptz:GotoPreset>")
 
-    def _wait_until_stopped(self) -> None:
-        deadline = self._clock() + self._ptz_setting("moveSeconds", 15)
+    def _wait_until_stopped(self, target: dict | None = None) -> None:
+        """Until the camera has got where it was sent, or stopped on the way, or moveSeconds pass.
+
+        Some cameras (the Tapo C200 and C520WS) say IDLE while they are still turning, so "not moving" alone is not
+        trusted when the camera reports its position: it has arrived when it is within the tolerance of the target, and
+        stopped when two reads in a row agree after it moved. One that never starts moving is waited for only
+        MOVE_START_SECONDS. A camera that reports no position is waited for by its move status alone.
+        """
+        start = self._clock()
+        deadline = start + self._ptz_setting("moveSeconds", 15)
+        last: dict | None = None
+        moved = False
+        still = 0
         while self._clock() < deadline and not self._stop_event.is_set():
             self._sleep(MOVE_POLL_SECONDS)
             if self._stop_event.is_set():
                 return  # stopping: the read after the move says where it got to
             try:
-                _position, moving = self._status()
+                position, moving = self._status()
             except Exception:  # noqa: BLE001 - the read after the move says what came of it
                 return
-            if not moving:
+            if position is None:
+                if not moving:
+                    return
+                continue
+            if target is not None and not self._far(position, target):
+                return
+            if last is not None and _distance(position, last) > MOVE_STILL_DISTANCE:
+                moved, still = True, 0
+            elif last is not None:
+                still += 1
+            last = position
+            if moving:
+                continue
+            if moved and still >= 2:
+                return
+            if not moved and target is None and still >= 2:
+                return
+            if not moved and self._clock() - start >= MOVE_START_SECONDS:
                 return
 
     def _moving_now(self) -> None:
@@ -1171,7 +1199,7 @@ class RtspOnvifDriver:
         self._moving_now()
         try:
             self._absolute_move(hold["returnTo"])
-            self._wait_until_stopped()
+            self._wait_until_stopped(hold["returnTo"])
             position = self._read_position()
         except Exception as error:  # noqa: BLE001 - said once, and never tried again
             self._settling()
@@ -1241,7 +1269,7 @@ class RtspOnvifDriver:
                 bounds = next((r for r in self._device.get("ranges") or []
                                if r.get("capability") == capability and r.get("setting") == name), None)
                 if bounds is None:
-                    return "the owner has not set where it may look yet"
+                    continue  # No range saved: the registry's range, checked above, is the whole limit (Requirement 4.5).
                 if not bounds.get("smallest") <= command[name] <= bounds.get("largest"):
                     return f"{name} must be from {bounds.get('smallest')} to {bounds.get('largest')} here, the range the owner allows"
         return None
@@ -1314,7 +1342,7 @@ class RtspOnvifDriver:
                 self._end_hold()
                 return _result("uncertain", "inconclusive",
                                f"The camera did not answer after the move was sent ({redact(str(error))[:120]}), so the gateway cannot say whether it turned.")
-            self._wait_until_stopped()
+            self._wait_until_stopped(wanted)
             try:
                 after = self._read_position()
             except Exception:  # noqa: BLE001
@@ -1360,6 +1388,15 @@ class RtspOnvifDriver:
 GENERIC_PAN_TILT_SPACE = "http://www.onvif.org/ver10/tptz/PanTiltSpaces/PositionGenericSpace"
 #: How often a moving camera is asked whether it has stopped.
 MOVE_POLL_SECONDS = 0.5
+# How far apart two position reads are before the camera counts as moving between them (generic units).
+MOVE_STILL_DISTANCE = 0.005
+# How long a camera that has not started moving is waited for before its move counts as not happening.
+MOVE_START_SECONDS = 4.0
+
+
+def _distance(a: dict, b: dict) -> float:
+    """The larger of the pan and tilt differences between two positions."""
+    return max(abs(a["pan"] - b["pan"]), abs(a["tilt"] - b["tilt"]))
 #: How often a holding camera's position is read, to see an own move and the end of the hold.
 HOLD_POLL_SECONDS = 5
 
