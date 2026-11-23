@@ -167,6 +167,8 @@ describeDatabase("Steer gateway cameras: the API against PostgreSQL", () => {
     expect(await gateways.claim(token, added.plug)).toBeNull();
     const claimed = await gateways.claim(token, added.camera);
     expect(claimed).toMatchObject({ actionId, command: { action: "camera-look", view: "Drive", seconds: 10, pan: -0.5, tilt: 0, preset: "p1" } });
+    // The Gateway is told who asked, so it holds only a Mate's free look to the owner's range (Requirement 12.6).
+    expect(claimed).toMatchObject({ requestedBy: "owner" });
     const still = await observe("look-still", STILL, { summary: "Looking at Drive.", position: { pan: -0.5, tilt: 0 }, answersAction: actionId });
     await observe("look-pos", POSITION, { summary: "Pointing at Drive.", value: { pan: -0.5, tilt: 0 }, forAction: actionId, movedBy: "gateway" });
     await gateways.finish(token, added.camera, actionId, { claimId: claimed!.claimId, sent: "sent", outcome: "inconclusive", response: {
