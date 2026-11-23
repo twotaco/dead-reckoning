@@ -1,0 +1,219 @@
+# Design Document
+
+## Overview
+
+A Mate is told about its Body in one place: `crewMember()` in `apps/api/src/channel-work.ts` turns the Body's capabilities into `senses` and `actions` (`Ability` in `packages/application/src/channel.ts`), and `mateSystem()` adds instruction sections for pictures, actions and moving. Today an `Ability` holds a few words (`what`), `working`, and for an action its id, label, settings and returns. Actions marked `mate: false` (the speaker, the lights) are left out entirely, and nothing says what a capability is for or what limits it now.
+
+This design keeps that one place and makes it say everything (Requirement 1). Each `Ability` becomes a Capability_Brief: what it is, what it gives or does, its Purpose, how the Mate can use it, and its Current_Limits as short plain sentences. Everything comes from the registry entry and stored state, never from a device model's name.
+
+On top of that, four changes to the turn flow:
+
+1. **Say_Aloud** (Requirement 4) is a new field of a Mate's turn, `sayAloud`, beside `say`. It is posted as the Mate's own Channel line marked `saidAloud`, and only such a line is queued to the existing `speak` job. A plain Channel line is never spoken again.
+2. **For_Itself** (Requirement 3) is a flag on a proposal. Its result reaches only the Mate, and no Outcome_Line is posted.
+3. **A Heard_Line** (Requirement 5) is worded from its sense entry's `reachesAs` and counts as addressed.
+4. **Another Mate naming a Mate** (Requirement 6) no longer counts as addressed.
+
+Then the voice is made fast enough (Requirement 7): every step is timed, the engine can be chosen and is measured, and a board's claim becomes a long poll so a queued line is picked up at once.
+
+## Architecture
+
+```
+registry entry (purpose, reachesAs, useInterval)        stored state (status, switch, quiet hours, approval, busy)
+                 \                                         /
+                  crewMember()  →  Ability = Capability_Brief  →  mateSystem() + turn input
+                                                                        │
+                       Mate's turn: say, sayAloud, propose{ action, settings, forItself }
+                        │              │                    │
+              Channel line      Channel line marked    proposal (+ app.mark_for_itself)
+              (silent)          saidAloud → speak job      │
+                                 → Speak_Action        action_outcome: forItself → no Outcome_Line,
+                                                       result reaches only the Mate
+```
+
+## Components and Interfaces
+
+### 1. The registry: Purpose, reachesAs, useInterval (Requirement 2)
+
+A registry capability definition (in `catalog.device_model.capability_definitions`) may carry:
+
+- `purpose`: a string, 1 to 200 characters, for a sense or an action. What a Mate may use it for, written for any World.
+- `reachesAs`: a string, 1 to 120 characters, for a sense only. How what it senses reaches the Mate, as the start of a sentence, for example "A person near your Body spoke to you".
+- `action.useInterval`: whole seconds, 10 to 3600, for an action that returns something. The shortest time between two For_Itself uses by one Mate. Without one, `DEFAULT_USE_INTERVAL_SECONDS` = 60 applies.
+
+Migration `1762100000075_a_mate_knows_its_body.sql` does the following:
+
+- It replaces the catalog checks that refuse unknown keys so they allow these three keys and check their types and lengths. `catalog.check_action_entries` is replaced with its latest body (074) plus `useInterval`. The sense key check (`catalog.check_gateway_ways`, latest 074) is replaced with its latest body plus `purpose` and `reachesAs`.
+- The check refuses a `purpose` or `reachesAs` that holds a newline or is longer than its limit. Naming a World, Mate or household cannot be checked by code, so that part of Requirement 2.3 is held by review and by a test that every shipped entry's Purpose is free of names.
+- It gives Purposes to the shipped entries, by updating `capability_definitions` in place. Down restores them.
+  - **Speaker (`respeaker.speaker.speak`):** "Say something aloud to the people near your Body: to answer someone who spoke to you, or to tell the room something it should hear. Your Channel lines are not heard in the room."
+  - **Transcript (`respeaker.microphone.transcript`):** `reachesAs` "A person near your Body spoke to you"; purpose "Hear the people near your Body when they speak to you."
+  - **Motion events:** "Notice when your Body is knocked, tipped, lifted or carried."
+  - **Camera frame observation and picture-now actions:** "Look at where you are and what is around you; use it for yourself to check, and share a picture only when it matters." These get `useInterval` 60.
+  - **Roomba run, dock and sound, and bounded movement:** their purpose in plain words.
+  - **Lights:** "Shown by the owner's Try it; you cannot use them."
+
+Every replaced function is its latest form plus one change, and Down restores each exactly. The test compares the function bodies after Down with their source migrations, as 074's test does.
+
+### 2. For_Itself on an action record (Requirement 3)
+
+- `app.action_record` gains `for_itself boolean NOT NULL DEFAULT false`.
+- A new SECURITY DEFINER function, `app.mark_for_itself(target_environment_id uuid, mate uuid, action uuid)`, is called by the repository right after `propose_device_action`, in the same transaction. It:
+  - checks that the action is that Mate's own, not yet claimed, and that its entry returns something;
+  - checks the Use_Interval: no other `for_itself` action by the same Mate on the same capability created within `useInterval` seconds. If one exists it raises `22023` with "You looked less than N seconds ago." in the entry's own words ("used"), and the proposal rolls back with it;
+  - sets `for_itself`.
+
+  `propose_device_action` itself is not replaced.
+- `DeviceActionSummary` gains `forItself`.
+
+### 3. Capability_Brief (Requirement 1)
+
+`Ability` (channel.ts) gains these fields:
+
+```ts
+purpose?: string;                 // the entry's purpose
+reachesAs?: string;               // senses only
+use: "yourself" | "propose" | "owner_only" | "automatic";
+limits: readonly string[];        // Current_Limits, plain sentences; empty when nothing limits it now
+forItself?: boolean;              // an action that returns something: may be used For_Itself
+sayAloud?: boolean;               // the speak capability: used through sayAloud, not propose
+```
+
+- **`what` stays.** It is the entry's `action.does` or summary.
+- **`CrewMember` gains `others: Ability[]`**: actions the Mate cannot use itself (`mate: false` other than speak). It always carries `use: "owner_only"`.
+- **The speak capability** becomes an Ability in `actions` with `use: "yourself"` and `sayAloud: true`. It has no `id`, so it can never be proposed.
+
+`crewMember()` builds `limits` from what the Channel already loads (the Body's capabilities, the latest actions, the World's live state). For speak, it also uses the Body's voice settings, read by a new `repositories.voice.mateSpeechState(environmentId, mateId)`: `{ speakEnabled, speakWorking, quietNow, listening }`. The limits are fixed sentences in the platform's words:
+
+| Condition | Limit sentence |
+|---|---|
+| status not available | "It is not working now." |
+| owner switch off | "The owner has turned it off." |
+| needs approval (not `noApproval`, not `actsOnItsOwn`) | "It runs only once a person approves it." |
+| speak in quiet hours | "It is quiet hours, so nothing is said aloud now." |
+| another action of the Body is open (`underway`) | "Your Body is busy with another action." |
+| used For_Itself less than its interval ago | "You used it N seconds ago; you can again in M seconds." |
+
+A Capability_Brief is at most about 60 words, and a Body's briefs are listed senses first, then actions, then `others`. With more than 12 capabilities, the `others` are left out first, then senses that are not working (Requirement 1.6).
+
+`mateSystem()` loses its picture-only and action-only gates in favour of one **"Your Body"** section, always present for a Mate with a Body. It says that `mate.senses`, `mate.actions` and `mate.others` describe everything the Body has, with each capability's purpose and its limits now, and that a limit is real: a Mate does not try what its limits rule out, and says so plainly if asked. The section for actions stays; it describes `propose` and now `forItself`. A new **"Speaking aloud"** section is present only when an action has `sayAloud`. It says:
+
+- `sayAloud` is said through the Body's speaker to the people near it;
+- `say` is only in the Channel and is not heard in the room;
+- use `sayAloud` to answer a person who spoke to you, or to tell the room something it should hear, in one or two short sentences;
+- never read your Channel conversation aloud;
+- when a limit rules it out, don't use it.
+
+The think step (THINK_SYSTEM) gets the same Body context it already gets through `mate`. Its wording changes only for a Heard_Line (section 5).
+
+### 4. The turn: `sayAloud` and `propose.forItself` (Requirements 3 and 4)
+
+`MateTurn` gains `sayAloud: string | null`, and `propose` gains `forItself?: boolean`. `validateMateTurn`:
+
+- **`sayAloud`** is kept only when the Mate has a `sayAloud` Ability with no limits. It is trimmed and cut to 400 characters (the spoken limit). Otherwise it is null, with a rescue note.
+- **A proposal** may now stand without `say` when it is `forItself`. A proposal that is not `forItself` still needs `say`.
+- **`forItself`** is kept only for an action with `forItself: true`.
+- **A turn** with `say`, `sayAloud` and `propose` all null is a silent turn, as today.
+
+`mateTurnSchema` adds both fields, and the system prompt's closing is unchanged.
+
+`postTurn` posts up to two lines, in this order, both in the Moment:
+
+1. If `sayAloud`: a Mate line with body `sayAloud` and `request.saidAloud = true`. The `speak` job is queued for this line only. The web draws it with a "said aloud" mark.
+2. If `say`: the Channel line, as today.
+
+The Moment cap counts each line. The proposal is attached to the `say` line when there is one, otherwise to the said-aloud line. A `forItself` proposal with neither has no Channel line: `message_id` is null.
+
+`queueSpeaking` is called only for a said-aloud line, and the `speak` job refuses any line without `request.saidAloud` (Requirement 4.1). `spokenLine()` returns the flag.
+
+### 5. A Heard_Line is being spoken to (Requirement 5)
+
+- **The words.** `heardSummary()` becomes `${reachesAs}. As the speech service made it out, they said (it may be wrong): "${words}"`. It falls back to "A person near your Body spoke to you" when the sense has no `reachesAs`. When the Mate can say aloud now, it adds " You can answer aloud." The perception `source` becomes "a person near you" instead of "someone <device> heard".
+- **Addressed.** In `perceive`, `addressed` becomes:
+  ```
+  perception.from === "member" || perception.from === "director"
+    || (perception.from === "reading" && perception.kind === "told")          // a Heard_Line (Requirement 5.2)
+    || (perception.from === "member" && spokenToIds.includes(mate.id))
+  ```
+  A Mate line naming another Mate no longer counts (Requirement 6.1). `spokenTo` is still passed to the Thought for both, so a named Mate knows it was named, and the think instruction already says being named raises the Urge only as far as it holds an answer.
+- **The think instruction.** It adds one sentence: a perception from a person near your Body is someone speaking to you, not something you overheard; answer them, aloud if you can, rather than reporting it to others.
+
+### 6. For_Itself results (Requirement 3)
+
+`action_outcome`, for an action with `forItself`, does the following:
+
+- It settles the outcome with the classifier as today.
+- It never posts an Outcome_Line.
+- When the result Observation is linked, the `observation` handler already wakes the Mate with its own picture (`linkActionResult`), and that stays.
+- When nothing came back, or the action failed, it delivers a `result` Perception to that Mate only, with id = the action's id, source = the device alias, and summary = the outcome's words ("Your look didn't come back: …").
+
+A For_Itself result never reaches another Mate. The `sensed` Perception it makes is only that Mate's, as any own-Body reading is.
+
+Sharing (Requirement 3.5) uses the existing `showImage` path. The result arrives as a `sensed` Perception with its picture, so on that turn the Mate may show it with its line, and `picture` is its interpretation.
+
+### 7. Fast enough to talk (Requirement 7)
+
+**Timing.** Each step of a Say_Aloud is recorded:
+
+| Step | Where it is recorded |
+|---|---|
+| The Mate's choice | the said-aloud line's `created_at` |
+| Audio made | `command.madeAt` and `command.synthMs` |
+| Queued | the action's `created_at` |
+| Claimed | `claimed_at` |
+| Playing | the board's report, as `response.startedAt` (board 0.6.0) |
+
+The `action_outcome` speak branch logs one line, `voice latency: choice→audio Xms, audio→claim Yms, claim→play Zms, total Tms`, with no words.
+
+**Engine.** `synthesizePcm` takes an `engine` ("generative" or "neural"), from `SPEECH_ENGINE`, defaulting to `neural`. Each listed voice is checked to have the chosen engine, and a voice without it falls back to the default voice. The live check measures both engines on the same board and records the medians below, then sets the target.
+
+**Claiming at once.** `POST /api/controller/actions/claim` takes `wait` (0 to 20 seconds). With `wait`, the server checks for a claimable action every 500 ms until one is found or the time is up. It holds no lock and no transaction between checks. The board (0.6.0) sends `wait: 20` in its idle loop instead of sleeping five seconds, so a queued line is claimed within about half a second. Older boards send no `wait` and work as before.
+
+## Data Models
+
+- `app.action_record.for_itself boolean NOT NULL DEFAULT false`.
+- Registry keys: `purpose`, `reachesAs`, `action.useInterval`.
+- `channel_message.request.saidAloud: true` on a said-aloud line.
+- `action_record.command.madeAt` and `.synthMs` on a Speak_Action; `device_response.startedAt` from the board.
+
+## Error Handling
+
+- **A refused Say_Aloud** (limits changed between the turn and the job): the `speak` job skips it and records a Director note to the Mate, "Your words weren't said aloud: <reason>", as a refused proposal is told today. The note is delivered in the Moment.
+- **A refused For_Itself use** (the interval, or busy): the existing refused-proposal path posts the Director note to the Mate. For a For_Itself proposal it is delivered to the Mate only and is not shown as a Channel line. Its `wakeReason` stays `none`.
+- **A long-poll claim** that fails mid-wait answers as a claim with nothing found. The board then waits as it does today.
+
+## Testing Strategy
+
+- **Unit (application):**
+  - Capability_Brief building and ordering, and the budget.
+  - Limit sentences for each condition.
+  - `validateMateTurn` for `sayAloud` and `forItself`, with property tests that nothing outside the Mate's own Abilities passes.
+  - `mateSystem` sections.
+  - `heardSummary`.
+  - `scaleUrge` called with the new addressed rule.
+- **Database (`POSTGRES_TEST_DATABASE_URL`):**
+  - 075 Up and Down, with the function bodies compared to their source migrations.
+  - The catalog checks refuse bad `purpose`, `reachesAs` and `useInterval`.
+  - `mark_for_itself` enforces the interval, ownership and returns, and rolls back the proposal.
+  - Every shipped Purpose is free of World, Mate and household names.
+- **API integration:**
+  - A said-aloud line is spoken, and a plain line never is.
+  - A For_Itself picture reaches only its Mate, with no Outcome_Line.
+  - A Heard_Line is addressed, and its words are framed as a person speaking.
+  - A Mate naming another is scaled by Talkativeness.
+  - The long-poll claim returns at once when a line is queued.
+- **Board (pytest):** the idle loop uses `wait`, `startedAt` is reported, and older servers still work.
+- **Scene evals:**
+  - `hears-the-owner` now expects a `sayAloud` answer to the person, not a report to another Mate.
+  - A new `mates-name-each-other` scene expects the exchange to end within a few lines (Requirement 6.4).
+  - A new `looks-for-itself` scene expects a For_Itself look with no Outcome_Line.
+
+## Measured on the live World (to fill in at the live check)
+
+| | generative | neural |
+|---|---|---|
+| choice → audio (median) | | |
+| audio → claim (median) | | |
+| claim → play (median) | | |
+| total (median) | | |
+
+The target is set from this table.
