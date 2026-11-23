@@ -1638,8 +1638,13 @@ class ActionRunner:
                 log(f"Action {claimed['actionId']}: {summary}")
                 break
             except AgentError as error:
-                log(f"Animates refused the action's result: {error}")
-                break  # already finished, or not ours: nothing to retry
+                if error.status < 500 and error.status != 429:
+                    log(f"Animates refused the action's result: {error}")
+                    break  # already finished, or not ours: nothing to retry
+                # "Temporarily unavailable" and other server-side errors pass, like a
+                # dropped network: retry, or a run that happened is never recorded.
+                log(f"Couldn't report the action's result yet: {error}")
+                time.sleep(min(60, 5 * (attempt + 1)))
             except (urllib.error.URLError, OSError) as error:
                 log(f"Couldn't report the action's result yet: {error}")
                 time.sleep(min(60, 5 * (attempt + 1)))

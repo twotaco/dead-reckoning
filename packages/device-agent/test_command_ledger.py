@@ -145,3 +145,42 @@ class BoardLedgerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ResultDeliveryTest(unittest.TestCase):
+    """A run's result survives Animates being briefly unavailable (seen 2026-11-23: a 503 dropped it)."""
+
+    def setUp(self) -> None:
+        self.saved = animates_agent.ACTION_LEDGER
+        animates_agent.ACTION_LEDGER = os.path.join(tempfile.mkdtemp(), "ledger.json")
+
+    def tearDown(self) -> None:
+        animates_agent.ACTION_LEDGER = self.saved
+
+    def deliver(self, failures: List[Exception]) -> List[str]:
+        posted: List[str] = []
+
+        def call(server, method, route, body=None, token=None):
+            if failures:
+                raise failures.pop(0)
+            posted.append(route)
+            return {}
+
+        runner = animates_agent.ActionRunner({"server": "https://example.invalid", "token": "t"}, Watcher())
+        with unittest.mock.patch.object(animates_agent, "call", side_effect=call), \
+                unittest.mock.patch.object(animates_agent.time, "sleep"):
+            runner.finish(claimed({"action": "bounded-run"}), "sent", "successful", "done")
+        return posted
+
+    def test_a_server_side_error_is_retried(self):
+        posted = self.deliver([animates_agent.AgentError(503, "Animates is temporarily unavailable."),
+                               animates_agent.AgentError(502, "Bad gateway")])
+        self.assertEqual(posted, ["/api/controller/actions/a1/result"])
+
+    def test_a_dropped_network_is_retried(self):
+        posted = self.deliver([OSError("No route to host")])
+        self.assertEqual(posted, ["/api/controller/actions/a1/result"])
+
+    def test_a_refusal_is_final(self):
+        # Already finished, or not this board's: retrying would never help.
+        self.assertEqual(self.deliver([animates_agent.AgentError(409, "already finished")]), [])
