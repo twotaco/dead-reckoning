@@ -19,10 +19,11 @@ export function isOlderVersion(reported: string, current: string): boolean {
 }
 
 /**
- * The first version of the Gateway program that turns a camera (Steer gateway cameras). A camera on an older one
- * keeps its stills and motion, and its card asks for the Gateway to be updated to turn it.
+ * The first version of the Gateway program that turns a camera, takes a picture on request and holds the owner's own
+ * Try it only to the registry's range (Steer gateway cameras, Requirements 10.3 and 12.8; 0.4.0 turned cameras). A
+ * camera on an older one keeps its stills and motion, and its card asks for the Gateway to be updated.
  */
-export const PAN_TILT_GATEWAY_VERSION = "0.4.0";
+export const PAN_TILT_GATEWAY_VERSION = "0.5.0";
 
 let served: string | null | undefined;
 

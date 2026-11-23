@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MovesOnItsOwnNote, ViewsSection, WhereItMayLook } from "./CameraSteering.js";
 import { GATEWAY_UPDATE_COMMAND } from "./Gateways.js";
-import { DeviceCard, DevicePage, TryPanel, type MemberWorldView } from "./MakerPages.js";
+import { DeviceCard, DevicePage, TryPanel, tryState, type MemberWorldView } from "./MakerPages.js";
 import { ProposalBox, type DeviceModel, type SteeringView } from "./Platform.js";
 
 const NOW = new Date("2026-11-21T12:00:00.000Z");
@@ -152,17 +152,55 @@ describe("Try it for a look and a free look (4.6, 5.4)", () => {
     expect(shown).not.toContain("disabled");
   });
 
-  it("cannot start a look with no views, or a free look outside or without the owner's range", () => {
-    expect(panel([LOOK], { steering: steering({ views: [] }) })).toContain("No views are saved yet: save one from a still under Views first.");
-    const free = panel([FREE]);
-    expect(free).toContain("Set where it may look first, under Where it may look.");
-    expect(free).toMatch(/<button type="submit" class="small-button" disabled="">Start<\/button>/u);
+  it("cannot start a look with no views, and says to take a picture first", () => {
+    const shown = panel([LOOK], { steering: steering({ views: [] }) });
+    expect(shown).toContain("No views are saved yet: take a picture first, then save it as a view under Views.");
+    expect(shown).toMatch(/<button type="submit" class="small-button" disabled="">Start<\/button>/u);
+  });
+
+  it("lets the owner start a free look with no range, held only to the registry's range (12.6)", () => {
+    const free = panel([FREE], { steering: steering({ ranges: [] }) });
+    expect(free).not.toContain("disabled");
+    expect(free).toContain('min="-1" max="1"');
+    expect(free).toContain("(-1 to 1)");
     const ranged = panel([FREE], { steering: steering({ ranges: [
       { capability: "onvif.ptz-free", setting: "pan", smallest: -0.5, largest: 0.5 },
       { capability: "onvif.ptz-free", setting: "tilt", smallest: -1, largest: 0 }] }) });
-    expect(ranged).toContain('min="-0.5" max="0.5"');
-    expect(ranged).toContain("(-0.5 to 0.5, the range you allow)");
-    expect(ranged).not.toContain("Set where it may look first");
+    expect(ranged).toContain('min="-1" max="1"');
+    expect(ranged).toContain("(-1 to 1; Mates only -0.5 to 0.5)");
+  });
+
+  it("starts a free look a small step from where the camera points, toward the middle (12.7)", () => {
+    // Pointing at pan 0.25, tilt -0.5: the pan starts 0.1 toward the middle, the tilt where it is.
+    const free = panel([FREE]);
+    expect(free).toMatch(/aria-label="Pan" value="0.15"|value="0.15"[^>]*aria-label="Pan"/u);
+    expect(free).toMatch(/aria-label="Tilt" value="-0.5"|value="-0.5"[^>]*aria-label="Tilt"/u);
+    const nowhere = panel([FREE], { steering: steering({ position: null }) });
+    expect(nowhere).toMatch(/aria-label="Pan" value="0"|value="0"[^>]*aria-label="Pan"/u);
+  });
+});
+
+describe("the test ladder in Try it (12.7)", () => {
+  const PICTURE = {
+    name: "rtsp.take-picture", kind: "action", summary: "Take a picture now.", status: "unverified", detail: "", enabled: true, use: "in_use", verbs: ["sees"],
+    action: { label: "take a picture", does: "Takes one still from the camera when asked and sends it.", do: "take-picture", settings: {}, returns: "picture" as const, within: 30 },
+  };
+
+  it("offers the simplest test first: take a picture, then free look, then look", () => {
+    const shown = html(<TryPanel device={camera({ capabilities: [LOOK, FREE, PICTURE] }) as unknown as Device}
+      capabilities={[LOOK, FREE, PICTURE] as never} change={change} onDone={() => undefined} />);
+    const order = ["take a picture", "looking at pan 0, tilt 0", "looking at a view"].map((label) => shown.indexOf(label));
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    // The first choice is picked, and a picture needs no settings, so it can start straight away.
+    expect(shown).toMatch(/<input type="radio"[^>]*checked=""[^>]*\/><span>take a picture<\/span>/u);
+    expect(shown).not.toContain("disabled");
+  });
+
+  it("lists a switched-off free look for the owner to try, and still not a switched-off look", () => {
+    const off = { ...LOOK, enabled: false, use: "not_using" };
+    const state = tryState(camera({ capabilities: [off, FREE, PICTURE] }) as unknown as Device, [model]);
+    expect(state.tryables.map((capability) => capability.name)).toEqual(["onvif.ptz-free", "rtsp.take-picture"]);
   });
 });
 

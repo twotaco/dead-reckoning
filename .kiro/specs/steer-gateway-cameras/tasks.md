@@ -124,12 +124,22 @@ Rules that hold for every group:
   - [x] 5.5 Run the checks. Name in the report the test files that prove 5.4.
   - Proved by: `apps/mission-control/src/steer-cameras.test.tsx`.
 
-- [ ] 6. Needs the owner: the live check on the owner's own camera
-  - [ ] 6.1 **Needs the owner.** Deploy, run the migration on production by the usual command, and on the Gateway computer that reaches the camera run `update`, then `status`, and confirm the new version. Wait for the next check and confirm on the camera's card that `position`, look and free look passed their checks, and record in `docs/devices/rtsp-onvif-pan-tilt.md` what the camera reported for its spaces and its presets.
-  - [ ] 6.2 **Needs the owner.** Point the camera with the Tapo app at two places, and save each as a view from a still on the Device_Page. Use Try it on a Look to each, watching in the Tapo app. Confirm each turned, read back its Position, sent a still from the new view, was classified successful citing them, and turned back to where it was before. Record the Position_Tolerance seen, which way each end of pan and tilt points, and whether tilt moves; correct the registry entry in a new migration if it differs.
-  - [ ] 6.3 **Needs the owner.** Confirm a Free_Look is refused while its switch is Off and while no range is set. Set a range, turn it On, and confirm one inside the range succeeds and one outside is refused.
-  - [ ] 6.4 **Needs the owner.** With the Tapo patrol on, confirm the card says the camera moves on its own, and that a patrol move during a Hold ends it without a turn back.
-  - [ ] 6.5 **Needs the owner.** Confirm no motion detection is reported for the camera's own turns. Ask the camera's Mate in the Channel to look at a view, approve it, and confirm it runs and its Outcome_Line shows the still.
-  - [ ] 6.6 **Needs the owner.** Confirm no part of the camera's login appears in the Gateway's log, the Device_Card, a command, or any request to Animates.
-  - [ ] 6.7 **Needs the owner.** Record the results in `docs/devices/rtsp-onvif-pan-tilt.md`, and change the story's line in `docs/epics/devices-and-bodies.md` to done with what the live check showed, once it is true.
-  - _Requirements: 11.1 to 11.7_
+- [x] 7. The test ladder (Requirement 12, added after the first live try on 23 November 2026)
+  - [x] 7.1 Migration `1762100000077_camera_test_ladder.sql`: the `take-picture` feature, `rtsp.take-picture` on the C520WS and C200 with the backfill, and the copies of `app.try_device_action`, `app.resolve_device_settings` and `app.claim_device_action()` that let the owner's Try it skip the switch and the Owner_Range. `MIGRATIONS.md` in the same commit.
+    - _Requirements: 12.1, 12.6_
+  - [x] 7.2 The Gateway program 0.5.0: take-picture for any camera that maps it, the requester passed to the driver and the Owner_Range applied only to a Mate's action, and the first routine still as soon as the still check passes. `PAN_TILT_GATEWAY_VERSION` 0.5.0.
+    - _Requirements: 12.2, 12.4, 12.5, 12.6, 12.8_
+  - [x] 7.3 Mission Control's Try it: simplest first, switched-off actions listed, no range block, Free_Look starting a small step from where the camera points.
+    - _Requirements: 12.7_
+  - [x] 7.4 Tests for each, and the checks with the database tests on.
+
+- [ ] 6. Needs the owner: the live check, simplest test first
+  - [ ] 6.1 **Needs the owner.** Deploy, run the migrations on production by the usual command, and on the Gateway computer run `update`, then `status`, and confirm 0.5.0. Within a minute or two of the camera connecting, a first still appears on its page.
+  - [ ] 6.2 **Needs the owner.** Try it → Take a picture, on each camera. Confirm the picture appears and the outcome is successful.
+  - [ ] 6.3 **Needs the owner.** Try it → Free look with its starting values (a small step from where it points). Watch it turn a little, take a still, hold and turn back; the outcome is successful from the Position read back. Record which way each end of pan and tilt points, whether tilt moves, and the Position_Tolerance seen.
+  - [ ] 6.4 **Needs the owner.** Save a view from a picture, name it, and Try it → Look at it. Confirm it turns there, the still is from the view, and it turns back.
+  - [ ] 6.5 **Needs the owner.** Ask the camera's Mate in the Channel to look at the view. Confirm a Mate's Free_Look is still refused while its switch is Off or no range is set, and allowed inside a range once both are set.
+  - [ ] 6.6 **Needs the owner.** With the Tapo patrol on, confirm the card says the camera moves on its own, and that a patrol move during a Hold ends it without a turn back. Confirm no motion detection is reported for the camera's own turns.
+  - [ ] 6.7 **Needs the owner.** Confirm no part of the camera's login appears in the Gateway's log, the Device_Card, a command, or any request to Animates.
+  - [ ] 6.8 Record the results in `docs/devices/rtsp-onvif-pan-tilt.md`, and change the story's line in `docs/epics/devices-and-bodies.md` to done with what the live check showed, once it is true.
+  - _Requirements: 11.1 to 11.7, 12.1 to 12.8_

@@ -379,9 +379,9 @@ describeDatabase("PostgreSQL Gateways", () => {
       const camera = await pool.query("SELECT connections FROM catalog.device_model WHERE slug = 'tplink-tapo-c520ws'");
       expect(camera.rows[0]?.connections).toEqual([{
         via: "wifi", reachedBy: ["gateway"], protocol: "rtsp-onvif", summary: "Over Wi-Fi, through a gateway at home.",
-        // Steer gateway cameras (migration 72) maps the free look and the position reading.
+        // Steer gateway cameras maps the free look and the position reading (migration 72), and taking a picture (77).
         features: { still: "rtsp.frame-observation", motion: "onvif.event-observation", "pan-tilt": "onvif.ptz-control",
-          "free-pan-tilt": "onvif.ptz-free", position: "onvif.ptz-position" },
+          "free-pan-tilt": "onvif.ptz-free", position: "onvif.ptz-position", "take-picture": "rtsp.take-picture" },
         defaults: { eventPort: 2020, streamPath: "stream2" },
       }]);
     });
@@ -416,10 +416,11 @@ describeDatabase("PostgreSQL Gateways", () => {
       [newParts]);
     expect(Object.fromEntries(models.rows.map((row) => [row.slug, row.connections])))
       .toEqual(Object.fromEntries(Object.entries(otherWaysBeforeGateways).filter(([slug]) => !slug.startsWith("tuya-"))));
-    // The camera's capabilities are as they were, with the free look and the position reading Steer gateway cameras adds.
+    // The camera's capabilities are as they were, with the free look, the position reading and taking a picture that
+    // Steer gateway cameras adds.
     const camera = await pool.query("SELECT capability_definitions FROM catalog.device_model WHERE slug = 'tplink-tapo-c520ws'");
     expect((camera.rows[0]?.capability_definitions as { name: string }[]).map((capability) => capability.name))
-      .toEqual(["rtsp.frame-observation", "onvif.event-observation", "onvif.ptz-control", "onvif.ptz-free", "onvif.ptz-position"]);
+      .toEqual(["rtsp.frame-observation", "onvif.event-observation", "onvif.ptz-control", "onvif.ptz-free", "onvif.ptz-position", "rtsp.take-picture"]);
   });
 });
 

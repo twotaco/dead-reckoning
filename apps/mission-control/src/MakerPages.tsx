@@ -1147,16 +1147,35 @@ function actionName(capability: Readonly<{ summary: string; action?: TryCapabili
   });
 }
 
+/** Whether an action has a setting the owner limits by range (a camera's free look). */
+const limitsByRange = (capability: Readonly<{ action?: TryCapability["action"] }>) =>
+  Object.values(capability.action?.settings ?? {}).some((setting) => setting.type === "number" && setting.ownerRange === true);
+
+/**
+ * Simplest first (Steer gateway cameras, Requirement 12.7): an action with no settings (take a picture), then one whose
+ * settings are numbers or choices (free look), then one that needs a saved view (look). Ties keep the device's order.
+ */
+function trySimplestFirst<T extends Readonly<{ action?: TryCapability["action"] }>>(capabilities: readonly T[]): T[] {
+  const rank = (capability: T) => {
+    const settings = Object.values(capability.action?.settings ?? {});
+    return settings.length === 0 ? 0 : settings.some((setting) => setting.type === "view") ? 2 : 1;
+  };
+  return capabilities.map((capability, index) => ({ capability, index }))
+    .sort((a, b) => rank(a.capability) - rank(b.capability) || a.index - b.index)
+    .map((item) => item.capability);
+}
+
 /** Where an action marks itself as the one that sends a device home (its registry verb is `dock`). */
 const isSendHome = (capability: Readonly<{ action?: TryCapability["action"] }>) => capability.action?.do === "dock";
 
 /** Try it: one bounded action, run once by the device's board. Its fields are the ones its registry entry gives. */
-export function TryPanel({ device, capabilities, change, onDone }: Readonly<{
+export function TryPanel({ device, capabilities: given, change, onDone }: Readonly<{
   device: Device;
   capabilities: readonly Pick<TryCapability, "name" | "summary" | "action">[];
   change: Change;
   onDone: () => void;
 }>) {
+  const capabilities = trySimplestFirst(given);
   const [chosen, setChosen] = useState(capabilities[0]?.name ?? "");
   const [typed, setTyped] = useState<Readonly<Record<string, string>>>({});
   const capability = capabilities.find((item) => item.name === chosen) ?? capabilities[0];
@@ -1165,17 +1184,22 @@ export function TryPanel({ device, capabilities, change, onDone }: Readonly<{
   // Steer gateway cameras: a view is one of the device's own saved views, and a setting the owner limits takes its range.
   const viewNames = (device.steering?.views ?? []).map((view) => view.name);
   const rangeOf = (name: string) => device.steering?.ranges.find((range) => range.capability === capability.name && range.setting === name);
+  // The owner's own Try it is held to the registry's range, not the owner's (Requirement 12.6). A free look starts a small
+  // step from where the camera points now, toward the middle, so the first try turns it a little and back (12.7).
+  const position = device.steering?.position ?? null;
   const fallback = (name: string, setting: ActionSetting): string => {
     if (setting.type === "view") return viewNames[0] ?? "";
-    const range = setting.type === "number" && setting.ownerRange === true ? rangeOf(name) : undefined;
-    return range === undefined || setting.type !== "number" ? String(setting.default)
-      : String(Math.min(range.largest, Math.max(range.smallest, setting.default)));
+    if (setting.type !== "number") return String(setting.default);
+    if (setting.ownerRange === true && position !== null && (name === "pan" || name === "tilt")) {
+      const here = position[name];
+      const nudged = name === "pan" ? here + (here > 0 ? -0.1 : 0.1) : here;
+      return String(Math.round(Math.min(setting.max, Math.max(setting.min, nudged)) * 100) / 100);
+    }
+    return String(setting.default);
   };
   const valueOf = (name: string, setting: ActionSetting) => typed[`${capability.name}:${name}`] ?? fallback(name, setting);
   const blocked = settings.some(([, setting]) => setting.type === "view") && viewNames.length === 0
-    ? "No views are saved yet: save one from a still under Views first."
-    : settings.some(([name, setting]) => setting.type === "number" && setting.ownerRange === true && rangeOf(name) === undefined)
-      ? "Set where it may look first, under Where it may look." : null;
+    ? "No views are saved yet: take a picture first, then save it as a view under Views." : null;
   return (
     <form className="found-panel" onSubmit={(event) => {
       event.preventDefault();
@@ -1198,8 +1222,8 @@ export function TryPanel({ device, capabilities, change, onDone }: Readonly<{
       )}
       <p>{capability.action?.does ?? capability.summary}</p>
       {settings.map(([name, setting]) => {
+        const [low, high] = setting.type !== "number" ? [0, 0] : [setting.min, setting.max];
         const range = setting.type === "number" && setting.ownerRange === true ? rangeOf(name) : undefined;
-        const [low, high] = setting.type !== "number" ? [0, 0] : range === undefined ? [setting.min, setting.max] : [range.smallest, range.largest];
         return (
           <label key={name} className="inline-field">
             {setting.label ?? name}{" "}
@@ -1212,7 +1236,7 @@ export function TryPanel({ device, capabilities, change, onDone }: Readonly<{
                 {(setting.type === "view" ? viewNames : setting.choices).map((choice) => <option key={choice} value={choice}>{choice}</option>)}
               </select>
             )}
-            {setting.type === "number" && ` ${setting.unit ?? ""} (${low} to ${high}${range === undefined ? "" : ", the range you allow"})`}
+            {setting.type === "number" && ` ${setting.unit ?? ""} (${low} to ${high}${range === undefined ? "" : `; Mates only ${range.smallest} to ${range.largest}`})`}
           </label>
         );
       })}
@@ -1673,7 +1697,10 @@ export function tryState(device: Device, registry: readonly DeviceModel[]) {
   const actions = device.capabilities.filter((capability) =>
     capability.kind === "action" && useOf(capability) !== "not_on_device" && (tuya || capability.action !== undefined));
   // A line is said aloud only when its Mate says it, so the speaker is never tried here: its board plays a test tone when it starts.
-  const tryables = actions.filter((capability) => useOf(capability) === "in_use" && capability.action?.do !== "speak");
+  // An action the owner limits by range is tried even while switched off: its switch and range limit Mates, and the
+  // owner's own Try it is its own approval (Steer gateway cameras, Requirement 12.6).
+  const tryables = actions.filter((capability) => capability.action?.do !== "speak"
+    && (useOf(capability) === "in_use" || (useOf(capability) === "not_using" && limitsByRange(capability))));
   const busy = device.lastAction?.state === "waiting" || device.lastAction?.state === "running";
   const unreachable = device.paused ? "Paused: nothing acts through it."
     : behindGateway ? (device.gateway?.online === true ? null : "Its gateway is offline.")
