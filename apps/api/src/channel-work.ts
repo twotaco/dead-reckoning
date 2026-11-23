@@ -32,6 +32,7 @@ import {
   type MateThought,
   SILENT_SPEAKER_MARK,
   type MateTurn,
+  isSilent,
   type OwnReading,
   type ThoughtInput,
   type UrgeStep,
@@ -230,8 +231,11 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
   }
 
   /**
-   * Posts a Mate's line with what it was given, then makes the proposal it asked for, in its own transaction so a refused
-   * proposal never costs the Mate its words. `afterPost` runs in the posting transaction, after the line is saved.
+   * Posts a Mate's lines with what it was given, then makes the proposal it asked for, in its own transaction so a refused
+   * proposal never costs the Mate its words. A Mate knows its Body: a turn may hold words said aloud (posted first, as
+   * that Mate's line marked said aloud, and the only line queued to be spoken), a Channel line, both, or neither (a use
+   * of an action for itself, which posts nothing). `afterPost` runs in the posting transaction, after the lines are
+   * saved, with the last of them; it does not run when nothing is posted.
    */
   async function postTurn(
     job: ClaimedWork,
@@ -243,66 +247,95 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       moment?: Readonly<{ momentId: string; mateLines: number }>;
       /** The Observations the line cites; the sensed reading alone when not given. */
       observationIds?: readonly string[];
-      /** Recorded with the line, such as the Moment's cap. */
+      /** Recorded with the last line, such as the Moment's cap. */
       record?: Readonly<Record<string, unknown>>;
       afterPost: (repositories: TenantRepositories, message: ChannelMessageRecord) => Promise<void>;
     }>,
   ): Promise<void> {
     const { scene, mate, turn, wake, askedIn, sensed, recalled, spoke } = input;
-    let proposedIn: string | null = null;
-    await runner.run(as("character_write"), async (repositories) => {
-      const message = await repositories.channel.post({
-        environmentId: job.environmentId,
-        senderKind: "mate",
-        senderMateId: mate.id,
-        senderLabel: mate.name,
-        addresseeMateIds: turn.addressMateIds,
-        wakeReason: wake,
-        body: turn.say!,
-        observationIds: input.observationIds ?? (sensed === null ? [] : [sensed.id]),
-        mediaIds: turn.showImage && sensed !== null ? sensed.mediaIds.slice(0, 1) : [],
-        // What the Mate says the picture shows, for the other Mates and the Director; people see the picture itself.
-        // It is that Mate's interpretation, stored and passed on as one, never as a record of what the picture holds.
-        ...(turn.showImage && turn.picture !== null ? { request: { picture: turn.picture, pictureLabel: PICTURE_LABEL, ...input.record } } : input.record === undefined ? {} : { request: input.record }),
+    const aloud = turn.sayAloud ?? null;
+    const posted: ChannelMessageRecord[] = [];
+    if (aloud !== null || turn.say !== null) {
+      await runner.run(as("character_write"), async (repositories) => {
+        const cited = input.observationIds ?? (sensed === null ? [] : [sensed.id]);
+        if (aloud !== null) {
+          // Said aloud: its own line, so the Channel stays the whole record, marked so it is never spoken a second time.
+          posted.push(await repositories.channel.post({
+            environmentId: job.environmentId,
+            senderKind: "mate",
+            senderMateId: mate.id,
+            senderLabel: mate.name,
+            addresseeMateIds: [],
+            wakeReason: wake,
+            body: aloud,
+            observationIds: turn.say === null ? cited : [],
+            mediaIds: [],
+            request: { saidAloud: true, ...(turn.say === null ? input.record : {}) },
+          }));
+        }
+        if (turn.say !== null) {
+          posted.push(await repositories.channel.post({
+            environmentId: job.environmentId,
+            senderKind: "mate",
+            senderMateId: mate.id,
+            senderLabel: mate.name,
+            addresseeMateIds: turn.addressMateIds,
+            wakeReason: wake,
+            body: turn.say,
+            observationIds: cited,
+            mediaIds: turn.showImage && sensed !== null ? sensed.mediaIds.slice(0, 1) : [],
+            // What the Mate says the picture shows, for the other Mates and the Director; people see the picture itself.
+            // It is that Mate's interpretation, stored and passed on as one, never as a record of what the picture holds.
+            ...(turn.showImage && turn.picture !== null ? { request: { picture: turn.picture, pictureLabel: PICTURE_LABEL, ...input.record } } : input.record === undefined ? {} : { request: input.record }),
+          }));
+        }
+        // What this Mate was given for the turn, kept with each line it said.
+        for (const message of posted) {
+          await repositories.events.insertTurnInputRecord(job.environmentId, {
+            channelEntryId: message.id,
+            mateId: mate.id,
+            inputsJson: turnInputsJson(scene, mate, sensed, recalled),
+            timing: spoke === undefined ? null : {
+              model: spoke.modelId, inputTokens: spoke.inputTokens, outputTokens: spoke.outputTokens, elapsedMs: spoke.elapsedMs,
+            },
+          });
+        }
+        await input.afterPost(repositories, posted.at(-1)!);
       });
-      proposedIn = message.id;
-      // What this Mate was given for the turn, kept with what it said.
-      await repositories.events.insertTurnInputRecord(job.environmentId, {
-        channelEntryId: message.id,
-        mateId: mate.id,
-        inputsJson: turnInputsJson(scene, mate, sensed, recalled),
-        timing: spoke === undefined ? null : {
-          model: spoke.modelId, inputTokens: spoke.inputTokens, outputTokens: spoke.outputTokens, elapsedMs: spoke.elapsedMs,
-        },
-      });
-      await input.afterPost(repositories, message);
-    });
-    if (proposedIn !== null) await queueSpeaking(job, as, mate, proposedIn);
-    if (turn.propose !== null && proposedIn !== null) {
+    }
+    // Only the line said aloud is ever spoken (Requirement 4.1).
+    const saidAloud = aloud === null ? undefined : posted[0];
+    if (saidAloud !== undefined) await queueSpeaking(job, as, mate, saidAloud.id);
+    if (turn.sayAloudRefused !== undefined) await tellUnsaid(job, as, mate, turn.sayAloudRefused);
+    // The proposal goes with the Channel line, else with the line said aloud; a use for itself may have neither.
+    const proposedIn: string | null = posted.at(-1)?.id ?? null;
+    const reason = turn.say ?? aloud ?? "Used for itself, to find something out.";
+    if (turn.propose !== null) {
       // Its own transaction, after the message is saved: a refused proposal never costs the Mate its words.
       // The database checks it's this Mate's own body, within bounds, and nothing else is waiting or running;
       // it approves it when an owner or operator asked, or when it is a tested action in a live World inside its hours.
       const proposal = turn.propose;
-      const messageId: string = proposedIn;
+      const messageId = proposedIn;
       try {
-        if (proposal.action === BOUNDED_MOVEMENT_CAPABILITY && proposal.endLoop === true) {
-          await runner.run(as("character_write"), (repositories) => repositories.deviceActions.endLoop(job.environmentId, mate.id, turn.say!, messageId));
-        } else if (proposal.action === BOUNDED_MOVEMENT_CAPABILITY && proposal.sequence !== undefined) {
+        if (proposal.action === BOUNDED_MOVEMENT_CAPABILITY && proposal.endLoop === true && messageId !== null) {
+          await runner.run(as("character_write"), (repositories) => repositories.deviceActions.endLoop(job.environmentId, mate.id, reason, messageId));
+        } else if (proposal.action === BOUNDED_MOVEMENT_CAPABILITY && proposal.sequence !== undefined && messageId !== null) {
           const labels = groundLabels(scene.lines, sensed === null ? null : { id: sensed.id, summary: observationSummary(sensed) });
           // Readiness is read and the proposal stored in one transaction, so a disable cannot slip between them.
           const outcome = await runner.run(as("character_write"), (repositories) => proposeBoundedMovement({
             proposalInputs: (environmentId, mateId) => repositories.movementCapability.proposalInputs(environmentId, mateId),
             store: (record) => repositories.deviceActions.proposeBoundedMovement(record),
           }, movementPolicyFor, {
-            environmentId: job.environmentId, mateId: mate.id, reason: turn.say!, channelMessageId: messageId,
+            environmentId: job.environmentId, mateId: mate.id, reason, channelMessageId: messageId,
             askedIn, sequence: proposal.sequence, newId: randomUUID,
             grounds: (proposal.grounds ?? []).map((id) => ({ id, label: labels.get(id) ?? id })),
             ...(proposal.intendedResult === undefined ? {} : { intendedResult: proposal.intendedResult }),
           }));
           if ("eligibleForApproval" in outcome) throw new DeviceActionError("invalid_input", outcome.reasons.join(" "));
-        } else {
-          await runner.run(as("character_write"), (repositories) => repositories.deviceActions.propose(
-            job.environmentId, mate.id, proposal.action, proposal.settings ?? {}, turn.say!, messageId, askedIn));
+        } else if (proposal.action !== BOUNDED_MOVEMENT_CAPABILITY) {
+          await runner.run(as("character_write"), (repositories) => proposal.forItself === true
+            ? repositories.deviceActions.propose(job.environmentId, mate.id, proposal.action, proposal.settings ?? {}, reason, messageId, askedIn, { forItself: true })
+            : repositories.deviceActions.propose(job.environmentId, mate.id, proposal.action, proposal.settings ?? {}, reason, messageId, askedIn));
         }
       } catch (error) {
         if (!(error instanceof DeviceActionError) && !(error instanceof MovementCapabilityError)) throw error;
@@ -316,6 +349,16 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         const own = mate.body?.capabilities.find((capability) => capability.name === proposal.action);
         const what = actionLabel({ name: proposal.action, ...(own === undefined ? {} : { summary: own.summary, action: own.action }) },
           proposal.settings ?? {});
+        // A use for itself is told to the Mate alone, as the result of its own action, and never shown in the Channel.
+        if (proposal.forItself === true) {
+          await runner.run(as("character_write"), async (repositories) => {
+            const told = { id: randomUUID(), kind: "result" as const, source: "Director", at: new Date(now()).toISOString(), from: "director" as const,
+              summary: `${what} didn't go ahead. ${error.message}` };
+            if (input.moment === undefined) await deliver(repositories, job.environmentId, told, [mate.id]);
+            else if (input.moment.mateLines < MOMENT_CAP) await deliver(repositories, job.environmentId, told, [mate.id], input.moment);
+          });
+          return;
+        }
         // It is also a Perception for the Mate it names: the result of its own action.
         await runner.run(as("character_write"), async (repositories) => {
           const note = await repositories.channel.post({
@@ -333,6 +376,23 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         });
       }
     }
+  }
+
+  /**
+   * A Mate knows its Body: words its speaker did not say are told to the Mate in its next turn (as `myRefusal`), and
+   * shown in the Channel so the owner sees why, but they wake no one: nothing new happened in the room.
+   */
+  async function tellUnsaid(job: ClaimedWork, as: (operation: string) => VerifiedPrincipalContext, mate: Readonly<{ id: string; name: string }>, reason: string): Promise<void> {
+    const what = "Saying it aloud";
+    await runner.run(as("character_write"), (repositories) => repositories.channel.post({
+      environmentId: job.environmentId,
+      senderKind: "director",
+      senderLabel: "Director",
+      addresseeMateIds: [mate.id],
+      wakeReason: "none",
+      body: `${mate.name}: ${what.toLowerCase()} didn't go ahead. ${reason}`,
+      request: { refused: { what: what.toLowerCase(), reason } },
+    })).catch((error: unknown) => log(`${mate.name} wasn't told its words weren't said aloud: ${error instanceof Error ? error.name : "unknown"}`));
   }
 
   /**
@@ -382,19 +442,25 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const messageId = text(job.payload.messageId);
       if (speech === undefined || speechAudio === undefined || messageId === "") return;
       const line = await runner.run(as("character_write"), (repositories) => repositories.voice.spokenLine(job.environmentId, messageId));
-      // Only a Mate's own line, on its own Body, with a speaker that works and that the owner has In use.
-      if (line === null || line.senderKind !== "mate" || line.mateId === null || line.providerId === null
-        || !line.speakEnabled || !line.speakWorking) return;
+      // A Mate knows its Body: only words a Mate chose to say aloud are ever spoken, and only on its own Body.
+      if (line === null || line.senderKind !== "mate" || line.mateId === null || line.providerId === null || !line.saidAloud) return;
+      // Its limits changed since its turn: it is told in its next turn that its words were not said (Requirement 4.3).
+      const unsaid = (reason: string) => tellUnsaid(job, as, { id: line.mateId!, name: line.mateName ?? "" }, reason);
+      if (!line.speakEnabled) return unsaid("The owner has turned it off.");
+      if (!line.speakWorking) return unsaid("It is not working now.");
       const at = new Date(now());
-      if (at.getTime() - Date.parse(line.createdAt) > SPEAK_FRESH_MS) return;
-      if (inQuietHours(at, line.settings, line.timeZone)) return;
+      if (at.getTime() - Date.parse(line.createdAt) > SPEAK_FRESH_MS) return unsaid("It waited too long; the room has moved on.");
+      if (inQuietHours(at, line.settings, line.timeZone)) return unsaid("It is quiet hours, so nothing is said aloud now.");
       const words = spokenText(line.body);
       if (words === "") return;
+      const started = now();
       const audio = await speech.synthesize(words, speechVoiceFor(line.speechVoice, speech.voices()));
       if (audio === null) {
         log(`Line ${messageId} wasn't said aloud: the speech service made no audio.`);
-        return;
+        return unsaid("The speech service made no audio.");
       }
+      // How long the audio took to make, with no words (Requirement 7.1).
+      log(`voice audio: line ${messageId} made in ${now() - started}ms`);
       const audioId = randomUUID();
       const objectKey = speechObjectKey(job.organizationId, job.environmentId, audioId);
       await speechAudio.put(objectKey, audio);
@@ -415,6 +481,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         await speechAudio.delete(objectKey);
         if (!(error instanceof VoiceError)) throw error;
         log(`Line ${messageId} wasn't said aloud: ${error.message}`);
+        await unsaid(error.message);
       }
     },
     // One Perception: every Mate that receives it thinks, and the one that most wants to speak, if any, does.
@@ -565,19 +632,22 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
         return;
       }
-      if (turn.say === null) {
+      if (isSilent(turn)) {
         // What a board heard is never logged (Requirement 8.6): only which Perception it was.
         log(silentSpeaker(mate.name, turn, perception.kind === "told" && perception.from === "reading"
           ? `${perception.id} (something its board heard)` : `${perception.id}: ${perception.summary}`, thought));
+        if (turn.sayAloudRefused !== undefined) await tellUnsaid(job, as, mate, turn.sayAloudRefused);
         await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
         return;
       }
-      // A Moment holds at most MOMENT_CAP Mate lines. The last one is not delivered, and the cap is recorded with it.
-      const capped = mateLines + 1 >= MOMENT_CAP;
+      // A Moment holds at most MOMENT_CAP Mate lines, each line counted: words said aloud and a Channel line are two.
+      // The last one is not delivered, and the cap is recorded with it.
+      const lines = (turn.say === null ? 0 : 1) + ((turn.sayAloud ?? null) === null ? 0 : 1);
+      const capped = lines > 0 && mateLines + lines >= MOMENT_CAP;
       await postTurn(job, as, {
         scene, mate, turn, wake, askedIn: perception.from === "member" ? perception.id : null, sensed, recalled, spoke: speaking.at(-1),
         observationIds: citedObservations(sensed?.id ?? null, thought.cites, unreported.map((reading) => reading.id)),
-        moment: { momentId, mateLines: mateLines + 1 },
+        moment: { momentId, mateLines: mateLines + lines },
         ...(capped ? { record: { momentCapped: true } } : {}),
         afterPost: async (repositories, message) => {
           // The Thought is marked spoke in the posting transaction: a Thought is spoken exactly when its line exists.
@@ -585,14 +655,16 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             throw new Error(`${mate.name} already spoke about ${perception.id}`);
           }
           if (capped) {
-            log(`moment cap: ${mate.name}'s line ended a Moment in ${job.environmentId} after ${mateLines + 1} Mate lines`);
+            log(`moment cap: ${mate.name}'s line ended a Moment in ${job.environmentId} after ${mateLines + lines} Mate lines`);
             await wrapUpLater(repositories, job);
             return;
           }
-          // Its line is the next Perception, in the same Moment.
-          await deliverMessage(repositories, job.environmentId, message, { momentId, mateLines: mateLines + 1 });
+          // Its last line is the next Perception, in the same Moment; the others read the one before it in the Channel.
+          await deliverMessage(repositories, job.environmentId, message, { momentId, mateLines: mateLines + lines });
         },
       });
+      // A use of an action for itself posts nothing: the exchange winds down until what it gives back arrives.
+      if (lines === 0) await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
     },
 
     // Left over from before Mates chose to speak: a queued director_turn only makes sure the member's message it followed was
@@ -692,6 +764,19 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             outcome: stored.action.outcome ?? classification.outcome, reason: stored.action.reason ?? classification.reason,
             observationIds: stored.action.cited.map((cited) => cited.id),
           };
+        }
+        // A Mate knows its Body: a use for itself posts no Outcome_Line and wakes no one else (Requirement 3.4). A picture
+        // or reading it gave back already reached its Mate alone, with its own picture, when it was linked; otherwise
+        // the Mate alone is told how it went, as the result of its own action.
+        if (action.forItself === true) {
+          if (out.mateId === null) return;
+          const answered = commandStatus === "sent" && settled.outcome !== "failed" && out.resultObservationId !== null;
+          if (answered) return;
+          await deliver(repositories, job.environmentId, {
+            id: actionId, kind: "result", source: out.deviceAlias, summary: outcomeBody(action, settled.outcome, settled.reason),
+            at: new Date(now()).toISOString(), from: "card",
+          }, [out.mateId]);
+          return;
         }
         const pictures = [...new Set([...action.resultMediaIds,
           ...observed.filter((reading) => settled.observationIds.includes(reading.id)).flatMap((reading) => reading.mediaIds)])];
@@ -799,8 +884,9 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         ...(job.payload.request ? { request: text(job.payload.request) } : {}),
         ...(job.payload.addressedBy ? { addressedBy: text(job.payload.addressedBy) } : {}),
       })), speaking);
-      if (turn.say === null) {
+      if (isSilent(turn)) {
         log(silentSpeaker(mate.name, turn, text(job.payload.request) || `woken by ${wake}`));
+        if (turn.sayAloudRefused !== undefined) await tellUnsaid(job, as, mate, turn.sayAloudRefused);
         // Nothing to add: this exchange is winding down.
         await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
         return;
@@ -809,6 +895,8 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         scene, mate, turn, wake, askedIn, sensed, recalled, spoke: speaking.at(-1),
         afterPost: (repositories) => wrapUpLater(repositories, job),
       });
+      // A use of an action for itself posts nothing, so nothing above wound the exchange down.
+      if (turn.say === null && (turn.sayAloud ?? null) === null) await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
     },
 
     // An exchange wound down: fold it into the World's summary, then let each Mate who spoke reflect.

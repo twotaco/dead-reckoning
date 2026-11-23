@@ -63,13 +63,15 @@
         "kind": "physical_action",
         "summary": "Take a picture now.",
         "status": "available",
+        "purpose": "Look at where you are and what is around you; use it for yourself to check, and share a picture only when it matters.",
         "action": {
           "label": "taking a picture",
           "does": "Takes one still from the board's camera when asked and sends it.",
           "do": "take-picture",
           "settings": {},
           "returns": "picture",
-          "within": 30
+          "within": 30,
+          "useInterval": 60
         }
       }
     ],

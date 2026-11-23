@@ -119,6 +119,11 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
   const logs: string[] = [];
   let model: ChannelModel;
   let say = "Hello, cottage. I can hear the rain.";
+  /**
+   * A Mate knows its Body replaced Requirement 2.1 and 2.2: only words a Mate chooses to say aloud are spoken. The
+   * stand-in Mate says `say` aloud unless a test makes it say it only in the Channel.
+   */
+  let aloud = true;
 
   const handlers = () => channelWorkHandlers({
     runner, model, speech: voice.speech, speechAudio: storage.store, log: (message) => logs.push(message),
@@ -191,7 +196,8 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
     boards.loose = await pairBoard(devices.loose);
     model = {
       think: vi.fn(),
-      speak: vi.fn(async () => ({ say, addressMateIds: [], showImage: false, picture: null, propose: null })),
+      speak: vi.fn(async () => (aloud ? { say: null, sayAloud: say, addressMateIds: [], showImage: false, picture: null, propose: null }
+        : { say, addressMateIds: [], showImage: false, picture: null, propose: null })),
       summarize: vi.fn(async () => "Quiet."),
     } as unknown as ChannelModel;
     const users = new UserWorldsService(verifier, new PgWorldDirectory(pool), runner);
@@ -227,6 +233,13 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       const line = await mateSays(ids.hearer);
       expect(await pending("speak")).toEqual([expect.objectContaining({ payload: { messageId: line }, dedupe_key: `speak:${line}` })]);
       await clearWork();
+      // A Mate knows its Body: a line said only in the Channel is never spoken, even if a job were queued for it.
+      aloud = false;
+      const channelOnly = await mateSays(ids.hearer);
+      aloud = true;
+      expect(await pending("speak")).toEqual([]);
+      await speakLine(channelOnly);
+      expect(voice.calls.synthesize).toEqual([]);
       await mateSays(ids.plain);
       await mateSays(ids.loose);
       await runner.run(as("character_write"), async (repositories) => {

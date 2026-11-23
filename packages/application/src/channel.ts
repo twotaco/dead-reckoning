@@ -16,6 +16,8 @@ import {
   type ExchangeRecords, type Importance, type Origin, type PersonClaim, type SourceClaim,
 } from "./memory.js";
 import { shortConsolidation, shortEstablish, shortReflection } from "./short-ids.js";
+import { LIMITS } from "./capability-brief.js";
+import { MAX_SPOKEN_CHARACTERS } from "./speech.js";
 
 /**
  * The Channel: one shared conversation per World. A Mate senses only through
@@ -365,6 +367,13 @@ export function chooseSpeaker(
 export type MateTurn = Readonly<{
   /** What the Mate says, or null when it says nothing. */
   say: string | null;
+  /**
+   * A Mate knows its Body: its own words said aloud through its Body's speaker, for the people near it (Say_Aloud), or
+   * null. Kept only when it has a speaker that nothing limits now. Absent means null.
+   */
+  sayAloud?: string | null;
+  /** Set when it chose to say something aloud that its speaker's limits rule out: why it was not said, to tell it next turn. */
+  sayAloudRefused?: string;
   /** Mates it addresses by id; everyone hears regardless. */
   addressMateIds: readonly string[];
   /** Whether it shows the Channel the picture it just sensed. */
@@ -388,6 +397,8 @@ export type MateTurn = Readonly<{
     intendedResult?: string;
     /** Only for bounded movement: true to end the open Movement_Loop instead of moving. */
     endLoop?: boolean;
+    /** A Mate knows its Body: used only to find something out for itself; its result reaches only this Mate (For_Itself). */
+    forItself?: boolean;
   }> | null;
 }>;
 
@@ -558,13 +569,33 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput, rescued: Re
   const addressMateIds = [...new Set(named.filter((id): id is string => typeof id === "string" && crewIds.has(id) && id !== input.mate.id))];
   const strays = named.filter((id) => !(typeof id === "string" && crewIds.has(id) && id !== input.mate.id));
   if (strays.length > 0) rescued(`addressed ${strays.length} who ${strays.length === 1 ? "is" : "are"} not another crew member`);
-  // Only its own actions, and only with something said about it.
+  // A Mate knows its Body: words said aloud only through its own speaker, and only while nothing limits it.
+  const spoken = typeof value.sayAloud === "string" ? value.sayAloud.trim() : "";
+  const speaker = input.mate.actions.find((action) => action.sayAloud === true);
+  let sayAloud: string | null = null;
+  let sayAloudRefused: string | undefined;
+  if (spoken !== "" && speaker === undefined) rescued("said something aloud without a speaker");
+  else if (spoken !== "" && (speaker!.limits ?? []).length > 0) {
+    sayAloudRefused = (speaker!.limits ?? []).join(" ");
+    rescued("said something aloud that its speaker's limits rule out");
+  } else if (spoken !== "") {
+    if (spoken.length > MAX_SPOKEN_CHARACTERS) rescued(`sayAloud clamped to ${MAX_SPOKEN_CHARACTERS} characters`);
+    sayAloud = spoken.slice(0, MAX_SPOKEN_CHARACTERS);
+  }
+  // Only its own actions, and only with something said about it, unless it uses one for itself that needs nobody.
   const proposal = isRecord(value.propose) ? value.propose : {};
   const asked = typeof proposal.action === "string" && proposal.action !== "" ? proposal.action : null;
   const ownActions = new Set(input.mate.actions.map((action) => action.id).filter((id): id is string => typeof id === "string"));
-  const allowed = say !== null && asked !== null && ownActions.has(asked);
+  const askedAbility = asked === null ? undefined : input.mate.actions.find((action) => action.id === asked);
+  if (proposal.forItself === true && asked !== null && askedAbility !== undefined && askedAbility.forItself !== true) {
+    rescued(`used ${asked} for itself, which gives nothing back`);
+  }
+  const forItself = proposal.forItself === true && askedAbility?.forItself === true;
+  // A use for itself that a person must approve needs a line to be approved under, like any proposal.
+  const quietly = forItself && !(askedAbility?.limits ?? []).includes(LIMITS.approval);
+  const allowed = (say !== null || quietly) && asked !== null && ownActions.has(asked);
   if (asked !== null && !ownActions.has(asked)) rescued(`proposed ${asked}, which is not one of its own actions`);
-  else if (asked !== null && say === null) rescued("proposed an action without saying anything");
+  else if (asked !== null && say === null && !quietly) rescued("proposed an action without saying anything");
   const moving = allowed && asked === BOUNDED_MOVEMENT_CAPABILITY;
   const movement = moving ? movementProposal(proposal, input, rescued) : null;
   // Bounded movement keeps its own duration; every other action carries settings, which the database checks.
@@ -574,16 +605,23 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput, rescued: Re
     ? null
     : moving
       ? { action: asked, seconds: Math.round(Math.min(120, Math.max(10, seconds))), ...movement }
-      : { action: asked, settings: proposedSettings(proposal.settings, input.mate.actions.find((action) => action.id === asked)?.settings, rescued) };
+      : { action: asked, settings: proposedSettings(proposal.settings, askedAbility?.settings, rescued), ...(forItself ? { forItself: true } : {}) };
   if (value.showImage === true && say !== null && input.sensed?.image === undefined) rescued("showed a picture it had not sensed");
   const showImage = say !== null && value.showImage === true && input.sensed?.image !== undefined;
   return {
     say,
+    ...(sayAloud === null ? {} : { sayAloud }),
+    ...(sayAloudRefused === undefined ? {} : { sayAloudRefused }),
     addressMateIds: say === null ? [] : addressMateIds,
     showImage,
     picture: showImage && typeof value.picture === "string" && value.picture.trim() ? value.picture.trim().slice(0, 400) : null,
     propose,
   };
+}
+
+/** A turn that says nothing in the channel, nothing aloud, and asks for nothing. */
+export function isSilent(turn: MateTurn): boolean {
+  return turn.say === null && (turn.sayAloud ?? null) === null && turn.propose === null;
 }
 
 /** The most settings a proposal may carry. */
@@ -970,8 +1008,10 @@ const MATE_TURN_SCHEMA_BASE = {
         grounds: { type: "array", items: { type: "string" }, description: "Only for a move: ids of what you were given this turn (the sensed id or ids of recent lines) that make you move. Omit otherwise." },
         intendedResult: { type: "string", description: "Only for a move: what you hope or expect to see afterward, in a sentence. For a survey or search, the question you are answering and what you hope to see, without predicting. Omit otherwise." },
         endLoop: { type: "boolean", description: "Only while your movement loop is open: true to end it instead of moving. Omit otherwise." },
+        forItself: { type: "boolean", description: "Only for an action marked forItself: true to use it just to find something out for yourself. Its result reaches you alone. Omit otherwise." },
       },
     },
+    sayAloud: { type: "string", description: "Words said aloud through your device's speaker to the people near it, in your own voice, at most 400 characters (one or two short sentences). Empty string to say nothing aloud." },
   },
 };
 
@@ -994,15 +1034,23 @@ export function mateTurnSchema(input: MateTurnInput): object {
   const base = MATE_TURN_SCHEMA_BASE;
   const propose = base.properties.propose;
   const own = input.mate.actions.map((action) => action.id).filter((id): id is string => typeof id === "string");
+  // Saying aloud and using an action for itself are offered only to a Body that can.
+  const { sayAloud, ...always } = base.properties;
+  const speaks = input.mate.actions.some((action) => action.sayAloud === true);
+  const { forItself, ...proposeProperties } = propose.properties;
+  const looks = input.mate.actions.some((action) => action.forItself === true);
   return {
     ...base,
+    required: speaks ? [...base.required, "sayAloud"] : base.required,
     properties: {
-      ...base.properties,
+      ...always,
+      ...(speaks ? { sayAloud } : {}),
       addressMateIds: idsOnly(input.crew.map((member) => member.id).filter((id) => id !== input.mate.id), base.properties.addressMateIds.description),
       propose: {
         ...propose,
         properties: {
-          ...propose.properties,
+          ...proposeProperties,
+          ...(looks ? { forItself } : {}),
           action: { ...propose.properties.action, enum: ["", ...own] },
           grounds: idsOnly(givenIds(input), propose.properties.grounds.description),
         },
@@ -1414,7 +1462,7 @@ export class BedrockChannelModel implements ChannelModel {
     let ended: { stopReason: string | null; text: string } = { stopReason: null, text: "" };
     const raw = await this.#call(this.#config.mateModelId, mateSystem(input.mate), content, "mate_turn", mateTurnSchema(input), 1_000, (answer) => { ended = answer; });
     const turn = validateMateTurn(raw, input, noteRescue("mate_turn", this.#config.mateModelId));
-    return turn.say === null ? { ...turn, silence: { stopReason: ended.stopReason, answer: ended.text.slice(0, 400) } } : turn;
+    return isSilent(turn) ? { ...turn, silence: { stopReason: ended.stopReason, answer: ended.text.slice(0, 400) } } : turn;
   }
 
   async next(input: DirectorInput): Promise<DirectorChoice> {

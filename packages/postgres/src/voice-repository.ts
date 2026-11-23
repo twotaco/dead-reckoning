@@ -53,6 +53,10 @@ export type SpokenLineContext = Readonly<{
   body: string;
   senderKind: string;
   mateId: string | null;
+  /** The Mate's name, for a note that tells it its words were not said. */
+  mateName: string | null;
+  /** A Mate knows its Body: the line is words its Mate chose to say aloud (`request.saidAloud`); no other line is spoken. */
+  saidAloud: boolean;
   /** The voice the Mate's settings name (`profile.speechVoice`), or null. */
   speechVoice: string | null;
   /** The Mate's own Body, when it has one. */
@@ -151,6 +155,7 @@ export class PgVoiceRepository implements VoiceRepository {
     if (!UUID.test(messageId)) return null;
     const result = await this.client.query<Row>(`
       SELECT m.id, m.created_at, m.body, m.sender_kind, m.sender_mate_id, mate.profile->>'speechVoice' AS speech_voice,
+             mate.display_name AS mate_name, coalesce(m.request->'saidAloud' = 'true'::jsonb, false) AS said_aloud,
              e.time_zone, p.id AS provider_id, p.paused_at, d.voice_settings,
              c.owner_enabled AND NOT c.hidden_by_owner AND p.paused_at IS NULL AS speak_enabled,
              c.status = 'available' AS speak_working
@@ -182,6 +187,8 @@ export class PgVoiceRepository implements VoiceRepository {
       body: String(row.body ?? ""),
       senderKind: String(row.sender_kind),
       mateId: row.sender_mate_id === null || row.sender_mate_id === undefined ? null : String(row.sender_mate_id),
+      mateName: typeof row.mate_name === "string" ? row.mate_name : null,
+      saidAloud: row.said_aloud === true,
       speechVoice: typeof row.speech_voice === "string" && row.speech_voice !== "" ? row.speech_voice : null,
       providerId: row.provider_id === null || row.provider_id === undefined ? null : String(row.provider_id),
       speakEnabled: row.speak_enabled === true,
