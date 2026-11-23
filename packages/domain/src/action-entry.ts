@@ -110,7 +110,20 @@ export type ActionEntry = Readonly<{
    * reading for a run. Without one, only the device's own linked answer to the action counts as what it returned.
    */
   answeredBy?: string;
+  /**
+   * A board's voice and sense of motion: false when the action is not a Mate's to ask for, such as saying a line aloud
+   * (the system queues it) or showing a colour (the owner's Try it). Absent means a Mate is given it.
+   */
+  mate?: boolean;
 }>;
+
+/** Whether a Mate is given this action: every entry is, unless it says `mate: false`. */
+export function forMate(entry: ActionEntry | undefined): boolean {
+  return entry?.mate !== false;
+}
+
+/** The `do` verb of the action a board runs to say a Mate's line aloud; the system queues it, never a Mate. */
+export const SPEAK_VERB = "speak";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

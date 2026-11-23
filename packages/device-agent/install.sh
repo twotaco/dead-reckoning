@@ -26,8 +26,9 @@ DIR="$HOME/.animates"
 mkdir -p "$DIR"
 curl -fsSL "$ORIGIN/api/controller/agent.py" -o "$DIR/animates_agent.py.new"
 mv "$DIR/animates_agent.py.new" "$DIR/animates_agent.py"
-# Safe Return Home modules. The agent runs without them, so a failed download isn't fatal.
-for module in device_driver.py return_home.py roomba_960_driver.py bounded_movement.py movement_loop.py; do
+# Safe Return Home modules, and the voice and motion parts' module. The agent runs without them, so a failed
+# download isn't fatal.
+for module in device_driver.py return_home.py roomba_960_driver.py bounded_movement.py movement_loop.py voice_and_motion.py; do
   if curl -fsSL "$ORIGIN/api/controller/agent/$module" -o "$DIR/$module.new"; then
     mv "$DIR/$module.new" "$DIR/$module"
   else
@@ -41,6 +42,12 @@ if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet animates-
   echo "Pausing the agent that's already running, so pairing can check every part…"
   sudo systemctl stop animates-agent
   PAUSED=1
+fi
+
+# A board's voice: playing and recording use aplay and arecord (package alsa-utils). Only a note: the agent runs without them.
+if ! command -v aplay >/dev/null 2>&1 || ! command -v arecord >/dev/null 2>&1; then
+  echo "Note: aplay and arecord aren't installed, so a speaker or microphones on this board won't work."
+  echo "      Install them with: sudo apt install alsa-utils"
 fi
 
 if ! python3 "$DIR/animates_agent.py" pair --server "$ORIGIN" --code "$CODE"; then

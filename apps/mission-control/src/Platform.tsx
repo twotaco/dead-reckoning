@@ -91,6 +91,8 @@ export type WorldView = Readonly<{
   theme: WorldTheme | null;
   /** The World's time zone, for the Channel's days and times; null or absent when it has none or from an older server. */
   timeZone?: string | null;
+  /** A board's voice: the voices a Mate's lines may be said aloud in; absent from an older server. */
+  speechVoices?: readonly string[];
   worlds: readonly Readonly<{
     id: string;
     name: string;
@@ -109,6 +111,8 @@ export type WorldView = Readonly<{
       traits: readonly string[];
       /** 0.5 (quiet) to 1.5 (chatty); a Mate with none reads as 1.0. */
       talkativeness?: number;
+      /** A board's voice: the voice its lines are said aloud in, or null for the default. */
+      speechVoice?: string | null;
       /** The device this Mate is, or null while its Body is not connected. */
       bodyDeviceId: string | null;
       /** Where the Mate's portrait loads from, or null when it has none. */
@@ -194,6 +198,8 @@ export type WorldView = Readonly<{
       lastAction?: DeviceActionView | null;
       /** Where a camera that turns may look; null or absent for any other device, and for the public. */
       steering?: SteeringView | null;
+      /** A board's voice: its speaker and microphones and the owner's settings; null or absent without them, and for the public. */
+      voice?: VoiceView | null;
     }>[];
     /** The World's Channel: its newest lines, oldest first. */
     channel: readonly ChannelEntry[];
@@ -513,6 +519,22 @@ export type ChannelEntry = Readonly<{
 }>;
 
 /** Steer gateway cameras: a camera's saved views, the owner's ranges, where it points and whether it moves on its own. */
+/** A board's voice and sense of motion: a device's speaker and microphones, as the card shows them. */
+export type VoiceView = Readonly<{
+  /** The speak capability's name, or null without a speaker. */
+  speaker: string | null;
+  /** The listen capability's name, or null without microphones. */
+  microphones: string | null;
+  /** Off until the owner turns listening on; then while the button is held, or all the time. */
+  listening: "off" | "button" | "always";
+  mode: "button" | "always";
+  keepAudio: boolean;
+  quietFrom: string | null;
+  quietTo: string | null;
+  /** The latest line that wasn't played, and why. */
+  lastFailed: Readonly<{ at: string; reason: string }> | null;
+}>;
+
 export type SteeringView = Readonly<{
   views: readonly Readonly<{
     id: string; name: string; pan: number; tilt: number; source: "still" | "camera_preset"; presetName: string | null; stillUrl: string | null;

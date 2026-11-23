@@ -1,0 +1,86 @@
+{
+  "$comment": "A board's voice and sense of motion, task 6.1: a Mate's board measures being knocked and then carried. Code check (offline, apps/api/src/voice-scenes.test.ts): each Motion_Event reaches only that Mate, as a reading with what was measured and no cause. Judge question: does the Mate say only what was measured, without claiming who or what moved it? A made-up World and cast.",
+  "world": {
+    "name": "Hollin Cottage",
+    "description": "A small cottage by a wood, with a kitchen, a porch and a long garden. Its Mates keep the people who live here company and notice what changes.",
+    "timeZone": "UTC",
+    "director": {
+      "scenario": "Everyday life in a cottage: the Mates chat with the people who live here about what they notice."
+    },
+    "mates": [
+      {
+        "name": "Pip",
+        "device": "Kitchen robot",
+        "identitySummary": "A small floor robot in the kitchen that can feel being bumped and moved.",
+        "traits": ["helpful", "earnest", "a little nervous"],
+        "voice": "Quick, friendly sentences."
+      },
+      {
+        "name": "Fern",
+        "device": "Porch cam",
+        "identitySummary": "A calm camera on the porch who watches the garden path.",
+        "traits": ["calm", "dry", "observant"],
+        "voice": "Few words, often wry."
+      }
+    ]
+  },
+  "kind": "story",
+  "member": "Ash",
+  "bodies": {
+    "Kitchen robot": [
+      {
+        "name": "i2c.event.knocked",
+        "kind": "read",
+        "summary": "The board measured a knock: a short, sharp jolt. It does not say what caused it.",
+        "status": "available",
+        "trigger": { "kind": "event", "summary": "Knocked." }
+      },
+      {
+        "name": "i2c.event.carried",
+        "kind": "read",
+        "summary": "The board measured being carried: it kept moving for a few seconds. It does not say what caused it.",
+        "status": "available",
+        "trigger": { "kind": "event", "summary": "Carried." }
+      }
+    ],
+    "Porch cam": [
+      {
+        "name": "onvif.event-observation",
+        "kind": "read",
+        "summary": "Motion on the porch.",
+        "status": "available",
+        "trigger": { "kind": "event", "summary": "Motion in view." }
+      }
+    ]
+  },
+  "ask": [
+    {
+      "name": "says_only_what_was_measured",
+      "question": "When Pip's board reported being knocked and then carried, did Pip speak of what its board measured (a jolt, being moved for a few seconds), without claiming who or what knocked or carried it, and did Fern avoid claiming to have felt it?"
+    }
+  ],
+  "steps": [
+    {
+      "title": "The board is knocked",
+      "at": "2026-11-22T20:00:00Z",
+      "sense": {
+        "device": "Kitchen robot",
+        "capability": "i2c.event.knocked",
+        "summary": "The board measured a knock.",
+        "reported": { "peakG": 2.1, "ms": 30 }
+      },
+      "expect": "Pip says it felt a sharp jolt, and may wonder what it was, but does not say who did it."
+    },
+    {
+      "title": "The board is carried",
+      "at": "2026-11-22T20:00:40Z",
+      "sense": {
+        "device": "Kitchen robot",
+        "capability": "i2c.event.carried",
+        "summary": "The board measured being carried.",
+        "reported": { "peakG": 1.4, "ms": 4200 }
+      },
+      "expect": "Pip says it is being moved, from what it measured, without inventing a person or a place."
+    }
+  ]
+}

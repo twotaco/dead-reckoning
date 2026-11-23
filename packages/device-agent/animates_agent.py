@@ -51,8 +51,12 @@ try:  # Bounded movement from Mates runs through Safe Return Home, so it needs t
 except ImportError:
     bounded_movement = None  # type: ignore[assignment]
     movement_loop = None  # type: ignore[assignment]
+try:  # A board's voice and sense of motion: speaker, microphones, button, lights and accelerometer, when present.
+    import voice_and_motion
+except ImportError:
+    voice_and_motion = None  # type: ignore[assignment]
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 SUPERVISE_SECONDS = 1  # well inside Safe Return Home's 5-second detection and start delays
 REST_CHECK_SECONDS = 5  # how often the board lets a Body at home go back to charging
 RETURN_SYNC_SECONDS = 60  # how often the board fetches the owner's return settings and reports status
@@ -281,15 +285,26 @@ def find_i2c(rules: list) -> list:
             known = [m for m in models if m in I2C_DRIVERS and safe(lambda: I2C_DRIVERS[m]["identify"](bus, address))]
             model = known[0] if len(known) == 1 else (models[0] if len(models) == 1 else None)
             checks = []
-            if model in I2C_DRIVERS:
+            driver = I2C_DRIVERS.get(model) if model is not None else None
+            if driver is not None and "checks" in driver:
+                checks.extend(driver["checks"](bus, address))  # a driver that checks each of its own capabilities
+            elif driver is not None:
                 try:
-                    celsius = I2C_DRIVERS[model]["check"](bus, address)
+                    celsius = driver["check"](bus, address)
                     checks.append(check("i2c.reading.temperature", -40 <= celsius <= 85, f"{celsius:.1f}°C"))
                 except OSError as error:
                     checks.append(check("i2c.reading.temperature", False, f"No reading: {error.strerror}"))
-            found.append(part("i2c", f"I²C device at 0x{address:02x} on {os.path.basename(bus)}", model,
-                              models if model is None and len(models) > 1 else [], checks))
+            item = part("i2c", f"I²C device at 0x{address:02x} on {os.path.basename(bus)}", model,
+                        models if model is None and len(models) > 1 else [], checks)
+            if driver is not None and driver.get("motion"):
+                item["_motion"] = {"bus": bus, "address": address}  # for the agent only; not sent
+            found.append(item)
     return found
+
+
+if voice_and_motion is not None:
+    # Not at rest while the board moves or speaks, so its accelerometer is not checked then.
+    I2C_DRIVERS["adxl345"] = voice_and_motion.adxl345_driver(I2C, busy=lambda: VOICE is not None and VOICE.motion_busy())
 
 
 def safe(test) -> bool:
@@ -790,9 +805,26 @@ def find_serial(rules: list) -> list:
 
 # ------------------------------------------------------------- inventory ---
 
+VOICE = None  # the board's voice and motion parts, once `run` has set them up (VoiceAndMotion)
+VOICE_CONFIG: dict = {}
+
+
+def find_audio(rules: list) -> list:
+    """The board's sound card, when a registry rule names it (A board's voice and sense of motion)."""
+    if voice_and_motion is None:
+        return []
+    listen, speak, mode = False, False, "button"
+    if VOICE is not None:
+        if VOICE.settings is None:
+            VOICE.read_settings()
+        listen, speak, mode = VOICE.listen_enabled(), VOICE.speak_allowed(), VOICE.listening_mode()
+    return voice_and_motion.find_audio(rules, part, VOICE_CONFIG, listen_allowed=listen, running=VOICE,
+                                       speak_allowed=speak, mode=mode)
+
+
 def inventory(rules: list, facing: str | None = None) -> dict:
     board, parts = find_board(rules)
-    for finder in (find_cameras, find_usb, find_i2c, find_one_wire, find_serial, find_wifi):
+    for finder in (find_cameras, find_usb, find_i2c, find_one_wire, find_serial, find_wifi, find_audio):
         try:
             parts.extend(finder(rules))
         except Exception as error:  # noqa: BLE001 - one broken bus must not hide the rest
@@ -805,10 +837,15 @@ def inventory(rules: list, facing: str | None = None) -> dict:
     return {"board": board, "agentVersion": VERSION, "parts": parts[:16]}
 
 
+def sendable(found: dict) -> dict:
+    """The inventory as Animates gets it: without what only the agent uses (keys starting with _)."""
+    return {**found, "parts": [{k: v for k, v in item.items() if not k.startswith("_")} for item in found["parts"]]}
+
+
 def report(config: dict) -> dict:
     rules = call(config["server"], "GET", "/api/controller/recognition", token=config["token"]).get("rules", [])
     found = inventory(rules, camera_facing(config))
-    call(config["server"], "POST", "/api/controller/inventory", found, token=config["token"])
+    call(config["server"], "POST", "/api/controller/inventory", sendable(found), token=config["token"])
     return found
 
 
@@ -898,6 +935,8 @@ SENT_ONCE_ON_RESTART = {
     "take-picture": "The agent restarted while taking the picture. It isn't taken again.",
 }
 ACTION_POLL_SECONDS = 5
+#: The verbs that move the Body, during which (and for a few seconds after) the accelerometer reports nothing.
+MOVING_VERBS = ("bounded-run", "bounded-movement-sequence", "dock", "find", "end-movement-loop")
 
 
 def usb_open_interface_port() -> str | None:
@@ -1170,6 +1209,9 @@ class ActionRunner:
             claimed = self.claim()
             if claimed:
                 self.run(claimed)
+            # A line is handed to the speaker at once, so whatever waits behind it is claimed now, not five seconds later.
+            if claimed and (claimed.get("command") or {}).get("action") == "speak":
+                continue
             time.sleep(ACTION_POLL_SECONDS)
 
     def claim(self) -> dict | None:
@@ -1182,11 +1224,19 @@ class ActionRunner:
 
     def run(self, claimed: dict) -> None:
         command = claimed.get("command") or {}
-        log(f"Running action {claimed['actionId']}: {command}")
+        log(f"Running action {claimed['actionId']}: {command.get('action')}")
         handler = self.handlers().get(command.get("action"))
         if handler is None:
             return self.finish(claimed, "not_sent", "failed", "This board doesn't know that action.")
-        return handler(claimed, command)
+        # The board's own movement shakes its accelerometer: no motion is reported meanwhile, or for a few seconds after.
+        moving = VOICE is not None and command.get("action") in MOVING_VERBS
+        if moving:
+            VOICE.moving(True)
+        try:
+            return handler(claimed, command)
+        finally:
+            if moving:
+                VOICE.moving(False)
 
     def handlers(self) -> dict:
         """What this board can do, by the verb a registry entry stores in a command (its `do`)."""
@@ -1206,7 +1256,26 @@ class ActionRunner:
             "dock": on_roomba(lambda claimed, command: self.send_home(claimed)),
             "bounded-run": on_roomba(lambda claimed, command: self.bounded_run(claimed, command)),
             "take-picture": lambda claimed, command: self.take_picture(claimed),
+            # A board's voice: a Mate's line said aloud, and the owner's Try it of the lights.
+            "speak": lambda claimed, command: self.speak(claimed),
+            "show-light": lambda claimed, command: self.show_light(claimed, command),
         }
+
+    def voice_report(self, claimed: dict, sent: str, outcome: str, summary: str, evidence: dict | None = None) -> None:
+        # A line plays beside whatever else runs, so its result never touches another action's ledger entry.
+        response = {"summary": summary} if evidence is None else {"summary": summary, "evidence": evidence}
+        self.finish(claimed, sent, outcome, summary, keep_ledger=True, response=response)
+
+    def speak(self, claimed: dict) -> None:
+        """A Mate's line said aloud: handed to the speaker, which plays it in its own thread and reports how it went."""
+        if VOICE is None:
+            return self.voice_report(claimed, "not_sent", "failed", "This board has no speaker.")
+        return VOICE.speak(claimed, self.voice_report)
+
+    def show_light(self, claimed: dict, command: dict) -> None:
+        if VOICE is None:
+            return self.finish(claimed, "not_sent", "failed", "This board has no lights.")
+        return VOICE.show_light(claimed, str(command.get("colour") or ""), self.voice_report)
 
     def take_picture(self, claimed: dict) -> None:
         """Takes one still now, sends it as the answer to this action, and reports how that went."""
@@ -1270,6 +1339,10 @@ class ActionRunner:
             if time.time() >= check_at:
                 check_at = time.time() + ACTION_POLL_SECONDS
                 claimed = self.claim()
+                # A Mate's line plays while the run goes on, and whatever waits behind it is claimed at once.
+                while claimed and (claimed.get("command") or {}).get("action") == "speak":
+                    self.speak(claimed)
+                    claimed = self.claim()
                 if claimed and (claimed.get("command") or {}).get("action") == "dock":
                     return claimed
                 if claimed:
@@ -1583,6 +1656,12 @@ def upload_still(config: dict, jpeg: bytes) -> str:
         raise AgentError(error.code, f"Animates answered {error.code} to the picture.") from None
 
 
+def roomba_moving() -> bool:
+    """Whether the Roomba this board rides on is running or on its way home, by what it last said on Wi-Fi."""
+    phase = ROOMBA_WATCHER.phase() if ROOMBA_WATCHER is not None else None
+    return phase == "run" or phase in HOME_PHASES
+
+
 def start_background(target) -> None:
     threading.Thread(target=target, daemon=True).start()
 
@@ -1679,6 +1758,7 @@ def main() -> int:
 
     config = load_config()
     login = roomba_login()
+    sender = None
     if login is not None:
         global ROOMBA_WATCHER
         sender = ObservationSender(config)
@@ -1686,6 +1766,14 @@ def main() -> int:
         start_background(sender.forever)
         start_background(ROOMBA_WATCHER.forever)
         time.sleep(8)  # let it connect, so the first inventory includes the Roomba
+    if voice_and_motion is not None:
+        # Nothing starts until a part is found: a board without these parts runs none of it.
+        global VOICE, VOICE_CONFIG
+        if sender is None:
+            sender = ObservationSender(config)
+            start_background(sender.forever)
+        VOICE_CONFIG = config
+        VOICE = voice_and_motion.VoiceAndMotion(config, sender.send, call, roomba_moving=roomba_moving, i2c=I2C)
     safety = start_safe_return_home(config)
     if safety is not None:
         log("Safe Return Home is running" + (" and governing movement." if safety.supervisor is not None else
@@ -1700,6 +1788,8 @@ def main() -> int:
         try:
             found = report(config)
             log(f"Reported {len(found['parts'])} part(s).")
+            if VOICE is not None:
+                VOICE.update(found)
         except AgentError as error:
             log(str(error))
             if error.status == 401:

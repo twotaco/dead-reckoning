@@ -45,6 +45,11 @@ import {
   type ModelCallUsage,
   type Reflection,
   type TriggerSettings,
+  inQuietHours,
+  speechObjectKey,
+  speechVoiceFor,
+  spokenText,
+  type SpeechService,
 } from "@dead-reckoning/application";
 import { randomUUID } from "node:crypto";
 import type {
@@ -60,10 +65,10 @@ import type {
   VerifiedPrincipalContext,
 } from "@dead-reckoning/postgres";
 import {
-  actionLabel, BOUNDED_MOVEMENT_CAPABILITY, classifyOutcome, citedObservationIds, deviceReportOf, expectationOf, NO_APPROVAL_VERBS,
-  type ActionOutcome, type CommandStatus, type EvidenceItem,
+  actionLabel, BOUNDED_MOVEMENT_CAPABILITY, classifyOutcome, citedObservationIds, deviceReportOf, expectationOf, forMate, NO_APPROVAL_VERBS,
+  SPEAK_VERB, type ActionOutcome, type CommandStatus, type EvidenceItem,
 } from "@dead-reckoning/domain";
-import { DeviceActionError, MovementCapabilityError, readTalkativeness } from "@dead-reckoning/postgres";
+import { DeviceActionError, MovementCapabilityError, readTalkativeness, VoiceError } from "@dead-reckoning/postgres";
 
 import { movementPolicyFor } from "./movement-capability.js";
 import { LOOK_AGAIN, askPointer, asksToStop, groundLabels, movementFor } from "./movement-loop-view.js";
@@ -102,6 +107,20 @@ export interface StillReader {
   read(objectKey: string): Promise<Uint8Array | null>;
 }
 
+/** Where a spoken line's audio waits in the World's private storage until its Speak_Action ends (A board's voice). */
+export interface SpeechAudioStore {
+  put(objectKey: string, audio: Uint8Array): Promise<void>;
+  delete(objectKey: string): Promise<void>;
+}
+
+/** A line posted longer ago than this is not said aloud: the room has moved on. */
+export const SPEAK_FRESH_MS = 5 * 60_000;
+/** When the worker first looks to delete a line's audio: just after its Speak_Action would have expired. */
+const SPEECH_SWEEP_MS = 11 * 60_000;
+/** A line still playing when the sweep looks is looked at again this much later, a few times. */
+const SPEECH_SWEEP_AGAIN_MS = 5 * 60_000;
+const SPEECH_SWEEPS = 6;
+
 type Dependencies = Readonly<{
   runner: TenantTransactionRunner;
   model: ChannelModel;
@@ -110,6 +129,9 @@ type Dependencies = Readonly<{
   stills?: StillReader;
   /** What sending a post to a social account needs; when given, the worker also sends, checks and renews. */
   social?: Omit<SocialWorkDependencies, "runner" | "log">;
+  /** A board's voice: the World's speech service and where a line's audio waits. Without both, no line is said aloud. */
+  speech?: SpeechService;
+  speechAudio?: SpeechAudioStore;
   log?: (message: string) => void;
 }>;
 
@@ -251,6 +273,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       });
       await input.afterPost(repositories, message);
     });
+    if (proposedIn !== null) await queueSpeaking(job, as, mate, proposedIn);
     if (turn.propose !== null && proposedIn !== null) {
       // Its own transaction, after the message is saved: a refused proposal never costs the Mate its words.
       // The database checks it's this Mate's own body, within bounds, and nothing else is waiting or running;
@@ -308,8 +331,88 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
     }
   }
 
+  /**
+   * A board's voice: once a Mate's line is posted, one `speak` job decides whether it is said aloud. Only a Mate whose
+   * Body has a speaker gets one; a failure here is logged and never touches the line.
+   */
+  async function queueSpeaking(job: ClaimedWork, as: (operation: string) => VerifiedPrincipalContext, mate: ChannelMate, messageId: string): Promise<void> {
+    if (!(mate.body?.capabilities ?? []).some((capability) => capability.action?.do === SPEAK_VERB)) return;
+    try {
+      await runner.run(as("character_write"), (repositories) => repositories.pendingWork.enqueue({
+        environmentId: job.environmentId, kind: "speak", payload: { messageId }, dedupeKey: `speak:${messageId}`,
+      }));
+    } catch (error) {
+      log(`${mate.name}'s line ${messageId} wasn't queued to be said aloud: ${error instanceof Error ? error.name : "unknown"}`);
+    }
+  }
+
+  /** Deletes a spoken line's audio once its Speak_Action has finished, expired or been lost; otherwise looks again later. */
+  async function sweepSpeech(job: ClaimedWork, as: (operation: string) => VerifiedPrincipalContext, actionId: string, round: number): Promise<void> {
+    const store = dependencies.speechAudio;
+    if (store === undefined) return;
+    const state = await runner.run(as("character_write"), (repositories) => repositories.voice.speechState(job.environmentId, actionId));
+    if (state === null) return;
+    if (!state.done) {
+      if (round + 1 >= SPEECH_SWEEPS) return;
+      await runner.run(as("character_write"), (repositories) => repositories.pendingWork.enqueue({
+        environmentId: job.environmentId, kind: "speak", payload: { sweep: actionId, round: round + 1 },
+        dedupeKey: `speak-sweep:${actionId}:${round + 1}`, runAfter: new Date(now() + SPEECH_SWEEP_AGAIN_MS),
+      }));
+      return;
+    }
+    await store.delete(speechObjectKey(job.organizationId, job.environmentId, state.audioId));
+  }
+
   return {
     ...(dependencies.social === undefined ? {} : socialWorkHandlers({ ...dependencies.social, runner, log })),
+
+    // A board's voice: a Mate's posted line becomes a Speak_Action on its own Body, or nothing; and a line's audio is
+    // deleted once its action is over. The text and the audio are never logged.
+    speak: async (job, as) => {
+      const sweep = text(job.payload.sweep);
+      if (sweep !== "") {
+        await sweepSpeech(job, as, sweep, typeof job.payload.round === "number" ? job.payload.round : 0);
+        return;
+      }
+      const { speech, speechAudio } = dependencies;
+      const messageId = text(job.payload.messageId);
+      if (speech === undefined || speechAudio === undefined || messageId === "") return;
+      const line = await runner.run(as("character_write"), (repositories) => repositories.voice.spokenLine(job.environmentId, messageId));
+      // Only a Mate's own line, on its own Body, with a speaker that works and that the owner has In use.
+      if (line === null || line.senderKind !== "mate" || line.mateId === null || line.providerId === null
+        || !line.speakEnabled || !line.speakWorking) return;
+      const at = new Date(now());
+      if (at.getTime() - Date.parse(line.createdAt) > SPEAK_FRESH_MS) return;
+      if (inQuietHours(at, line.settings, line.timeZone)) return;
+      const words = spokenText(line.body);
+      if (words === "") return;
+      const audio = await speech.synthesize(words, speechVoiceFor(line.speechVoice, speech.voices()));
+      if (audio === null) {
+        log(`Line ${messageId} wasn't said aloud: the speech service made no audio.`);
+        return;
+      }
+      const audioId = randomUUID();
+      const objectKey = speechObjectKey(job.organizationId, job.environmentId, audioId);
+      await speechAudio.put(objectKey, audio);
+      try {
+        const actionId = await runner.run(as("character_write"), async (repositories) => {
+          const queued = await repositories.voice.queueSpeech({
+            environmentId: job.environmentId, mateId: line.mateId!, audioId, bytes: audio.byteLength, lineId: messageId,
+          });
+          // Its audio is deleted once the action is over, whether a board played it or not.
+          await repositories.pendingWork.enqueue({
+            environmentId: job.environmentId, kind: "speak", payload: { sweep: queued, round: 0 },
+            dedupeKey: `speak-sweep:${queued}:0`, runAfter: new Date(now() + SPEECH_SWEEP_MS),
+          });
+          return queued;
+        });
+        log(`Line ${messageId} is queued to be said aloud as ${actionId}.`);
+      } catch (error) {
+        await speechAudio.delete(objectKey);
+        if (!(error instanceof VoiceError)) throw error;
+        log(`Line ${messageId} wasn't said aloud: ${error.message}`);
+      }
+    },
     // One Perception: every Mate that receives it thinks, and the one that most wants to speak, if any, does.
     perceive: async (job, as) => {
       const { perception, receiverMateIds, momentId, mateLines, heartbeat } = job.payload as unknown as PerceivePayload;
@@ -457,7 +560,9 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         return;
       }
       if (turn.say === null) {
-        log(silentSpeaker(mate.name, turn, `${perception.id}: ${perception.summary}`, thought));
+        // What a board heard is never logged (Requirement 8.6): only which Perception it was.
+        log(silentSpeaker(mate.name, turn, perception.kind === "told" && perception.from === "reading"
+          ? `${perception.id} (something its board heard)` : `${perception.id}: ${perception.summary}`, thought));
         await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
         return;
       }
@@ -509,6 +614,25 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         // A movement sequence reports through its Look_Again; a line is posted once.
         if (out === null || out.movement || out.lineExists || out.action.finishedAt === null) return;
         const { action, entry } = out;
+        // A board's voice: a line said aloud is settled by the one classifier, from the board's own reading of its speaker
+        // (the player finished the line without an error: "played"), never as heard by anyone; then it posts nothing,
+        // wakes no Mate, and its audio is deleted.
+        if (action.command?.action === SPEAK_VERB) {
+          const finishedAt = action.finishedAt ?? new Date(now()).toISOString();
+          const report = deviceReportOf(action.response, finishedAt);
+          await repositories.deviceActions.settleOutcome(actionId, classifyOutcome({
+            commandStatus: action.commandStatus === "sent" || action.commandStatus === "uncertain" ? action.commandStatus : "not_sent",
+            claimedAt: out.claimedAt, finishedAt, now: new Date(now()).toISOString(), within: 0, returns: "nothing",
+            expect: { reading: action.capability, becomes: SPEAKER_PLAYED },
+            evidence: report === null ? [] : [report],
+            deviceSaid: typeof action.response?.outcome === "string" ? action.response.outcome : null,
+          }));
+          const audioId = typeof action.command.audio === "string" ? action.command.audio : "";
+          if (dependencies.speechAudio !== undefined && /^[0-9a-f-]{36}$/u.test(audioId)) {
+            await dependencies.speechAudio.delete(speechObjectKey(job.organizationId, job.environmentId, audioId));
+          }
+          return;
+        }
         const returns = entry?.returns ?? "nothing";
         const expectation = expectationOf(entry?.expect);
         const since = out.claimedAt ?? action.createdAt;
@@ -606,11 +730,17 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         // A result that names its own device's action always wakes its Mate too, with its own picture: the answer to a request.
         const answered = lookAgain ? false : await linkActionResult(repositories, job.environmentId, observation);
         if (!decision.fires && !lookAgain && !answered) return;
+        // What a board heard is for the Mate whose Body heard it, and no one else: with no Mate, it goes nowhere.
+        const heard = isHeard(observation) || routing.capabilities.some((capability) => capability.heard === true && capability.name === observation.observationType);
+        if (heard && routing.mateId === null) return;
         if (routing.mateId !== null) {
-          // Its own device sensed it: only that Mate perceives it, and it need not speak.
+          // Its own device sensed it: only that Mate perceives it, and it need not speak. What its Body heard said to it
+          // (a read marked "heard") is something told to it, by someone it heard, not a reading.
           const crew = await repositories.channel.crew(job.environmentId);
           await deliver(repositories, job.environmentId, {
-            id: observation.id, kind: "sensed", source: routing.providerAlias, summary: observationSummary(observation),
+            id: observation.id, kind: heard ? "told" : "sensed",
+            source: heard ? `someone ${routing.providerAlias} heard` : routing.providerAlias,
+            summary: observationSummary(observation),
             ...deviceOutput(observation), at: observation.at, from: "reading",
           }, receiversOf({ kind: "reading", mateId: routing.mateId }, crew.map((mate) => mate.id)));
           return;
@@ -1161,7 +1291,7 @@ export function crewMember(mate: ChannelMate, actions: readonly DeviceActionSumm
         ...(/frame-observation$/u.test(capability.name) ? { takesPictures: true } : {}),
         ...(isFacing(capability.facing) ? { facing: capability.facing } : {}),
       })),
-    actions: capabilities.filter((capability) => capability.kind === "physical_action")
+    actions: capabilities.filter((capability) => capability.kind === "physical_action" && forMate(capability.action))
       .map((capability) => ({
         what: capability.action?.does ?? capability.summary, working: capability.status === "available", id: capability.name,
         ...(capability.action !== undefined && NO_APPROVAL_VERBS.includes(capability.action.do) ? { noApproval: true } : {}),
@@ -1179,8 +1309,28 @@ function isFacing(value: unknown): value is NonNullable<CrewMember["senses"][num
   return typeof value === "string" && ["forward", "rear", "left", "right", "up", "down"].includes(value);
 }
 
-/** What a reading says; with `now`, a Tuya reading also says how long ago its device reported it, and when that is old. */
-function observationSummary(observation: ChannelObservation, now?: number): string {
+/** What a board heard, as its Mate is told it: the words, labelled as the speech service's and possibly wrong. */
+export function heardSummary(observation: Pick<ChannelObservation, "fact">): string {
+  const fact = typeof observation.fact === "object" && observation.fact !== null ? observation.fact as Record<string, unknown> : {};
+  const words = typeof fact.words === "string" ? fact.words.trim() : "";
+  return words === "" ? "Someone spoke to the board, but no words were made out."
+    : `Heard, as the speech service made it out (it may be wrong): "${words}"`;
+}
+
+/** What a board's speaker reads after it played a line through to the end without an error. */
+const SPEAKER_PLAYED = "played";
+
+/** An Observation of what a board heard, as the server's transcription marks it. */
+export function isHeard(observation: Pick<ChannelObservation, "fact">): boolean {
+  return typeof observation.fact === "object" && observation.fact !== null && (observation.fact as Record<string, unknown>).heard === true;
+}
+
+/**
+ * What a reading says, as the Mates are given it; with `now`, a Tuya reading also says how long ago its device reported
+ * it, and when that is old. What a board heard is the words, labelled as the speech service's and possibly wrong.
+ */
+export function observationSummary(observation: ChannelObservation, now?: number): string {
+  if (isHeard(observation)) return heardSummary(observation);
   const said = readingSays(observation);
   const age = now === undefined ? null : readingAge(observation, now);
   return age === null ? said : `${said} (${age.old ? "old reading, " : ""}reported ${age.text})`;
@@ -1204,7 +1354,7 @@ export function deviceOutput(observation: Pick<ChannelObservation, "fact">): { r
   if (typeof observation.fact !== "object" || observation.fact === null || Array.isArray(observation.fact)) return {};
   // The capability is our routing, not what the device sent.
   const rest = Object.fromEntries(Object.entries(observation.fact as Record<string, unknown>)
-    .filter(([key]) => key !== "summary" && key !== "capability"));
+    .filter(([key]) => key !== "summary" && key !== "capability" && key !== "keptAudioId"));
   if (Object.keys(rest).length === 0) return {};
   const text = JSON.stringify(rest);
   return { reported: text.length <= DEVICE_OUTPUT_MAX ? text : `${text.slice(0, DEVICE_OUTPUT_MAX - 1)}…` };

@@ -405,12 +405,15 @@ describeDatabase("PostgreSQL Gateways", () => {
   it("gives a board exactly the recognition rules it had before Gateways, and changes no other registry entry", async () => {
     const rules = await runner.run(asGateway("55e478d4-d028-454c-9507-15770978545d"), (repositories) =>
       repositories.controller.recognition());
-    expect(rules).toEqual(rulesBeforeGateways);
+    // The voice and motion parts are new (A board's voice and sense of motion, Requirement 1.1) and are tested in their own file.
+    const newParts = ["respeaker-2mics-hat-v2", "adxl345"];
+    expect(rules.filter((rule) => !newParts.includes(rule.model))).toEqual(rulesBeforeGateways);
 
     const models = await pool.query<{ slug: string; connections: unknown }>(
       // The Tuya models move to the tuya-cloud protocol (Requirements 2.7 and 8), so they are tested in their own file.
       // The two Tapo local models are new (Tapo plugs and lights, Requirement 2.6) and are tested in theirs.
-      "SELECT slug, connections FROM catalog.device_model WHERE slug IS NOT NULL AND slug <> 'tplink-tapo-c520ws' AND slug NOT LIKE 'tuya-%' AND slug NOT LIKE 'tapo-%' AND origin = 'curated' ORDER BY slug");
+      "SELECT slug, connections FROM catalog.device_model WHERE slug IS NOT NULL AND slug <> 'tplink-tapo-c520ws' AND slug NOT LIKE 'tuya-%' AND slug NOT LIKE 'tapo-%' AND slug <> ALL($1) AND origin = 'curated' ORDER BY slug",
+      [newParts]);
     expect(Object.fromEntries(models.rows.map((row) => [row.slug, row.connections])))
       .toEqual(Object.fromEntries(Object.entries(otherWaysBeforeGateways).filter(([slug]) => !slug.startsWith("tuya-"))));
     // The camera's capabilities are as they were, with the free look and the position reading Steer gateway cameras adds.

@@ -51,6 +51,8 @@ export type ChannelCapability = Readonly<{
   facing?: string;
   /** For a physical action: its registry entry (label, what it does, settings, what it returns). */
   action?: ActionEntry;
+  /** A board's voice: a read whose entry says `"heard": true` gives what the Body heard said to it. */
+  heard?: true;
 }>;
 
 export type ChannelMate = Readonly<{
@@ -753,6 +755,7 @@ export class PgChannelRepository implements ChannelRepository {
         ...(definition.trigger === undefined ? {} : { trigger: definition.trigger }),
         ...(entry === undefined ? {} : { action: steers ? entryForDevice(entry, viewNames, rangesOf(String(row.name))) : entry }),
         ...(facing !== undefined && String(row.name).startsWith("pi.camera.") ? { facing } : {}),
+        ...(definition.heard === true && String(row.kind) === "read" ? { heard: true as const } : {}),
       };
     });
   }

@@ -19,6 +19,7 @@ import { apiRequest, sendSignInLink, type SessionState } from "./session.js";
 import { BoundedPermission, useBoundedMovement } from "./BoundedMovement.js";
 import { ActivityAndChecks, AdvancedFold, Connection, Fold, WhatItCanDo, type SetUse } from "./DevicePage.js";
 import { MovesOnItsOwnNote, ViewsSection, WhereItMayLook } from "./CameraSteering.js";
+import { VoiceAndHearing } from "./VoiceAndHearing.js";
 import { DeviceAlerts, useReturnPolicy } from "./ReturnSafety.js";
 import { cardSummary, useOf } from "./device-summary.js";
 import { VERBS } from "./registry-find.js";
@@ -1441,12 +1442,14 @@ export function DevicePage({ view, deviceId, change, owner, goBack }: Readonly<{
   return (
     <DevicePageBody key={device.id} worldId={worldId} slug={view.worldSlug} device={device} mate={mate}
       waiting={view.smallWorld.mates.filter((item) => item.bodyDeviceId === null)} registry={view.registry}
-      gateways={gateways.gateways} change={change} owner={owner} goBack={goBack} />
+      gateways={gateways.gateways} change={change} owner={owner} goBack={goBack} voices={view.speechVoices ?? []} />
   );
 }
 
-function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gateways, change, owner, goBack }: Readonly<{
+function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gateways, change, owner, goBack, voices = [] }: Readonly<{
   worldId: string;
+  /** A board's voice: the voices a Mate's lines may be said aloud in. */
+  voices?: readonly string[];
   slug: string;
   gateways?: readonly GatewaySummary[] | undefined;
   device: Device;
@@ -1611,6 +1614,7 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
       <WhatItCanDo device={device} showAges={tuya} {...(owner ? { setUse } : {})} permission={permission} />
       <ViewsSection device={device} owner={owner} change={change} />
       <WhereItMayLook device={device} owner={owner} change={change} />
+      <VoiceAndHearing device={device} mate={mate} voices={voices} owner={owner} change={change} />
       {device.capabilities.some((capability) => capability.name === REMOTE_UNLOCK) && <RemoteUnlockNote />}
 
       <ActivityAndChecks device={device} alias={device.alias}
@@ -1667,7 +1671,8 @@ export function tryState(device: Device, registry: readonly DeviceModel[]) {
   // A Tuya Control is tried from the capability's own summary, not from a list here.
   const actions = device.capabilities.filter((capability) =>
     capability.kind === "action" && useOf(capability) !== "not_on_device" && (tuya || capability.action !== undefined));
-  const tryables = actions.filter((capability) => useOf(capability) === "in_use");
+  // A line is said aloud only when its Mate says it, so the speaker is never tried here: its board plays a test tone when it starts.
+  const tryables = actions.filter((capability) => useOf(capability) === "in_use" && capability.action?.do !== "speak");
   const busy = device.lastAction?.state === "waiting" || device.lastAction?.state === "running";
   const unreachable = device.paused ? "Paused: nothing acts through it."
     : behindGateway ? (device.gateway?.online === true ? null : "Its gateway is offline.")

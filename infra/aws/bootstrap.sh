@@ -66,12 +66,13 @@ ensure_role animates-ecs-infrastructure ecs.amazonaws.com
 aws iam attach-role-policy --role-name animates-ecs-infrastructure \
   --policy-arn arn:aws:iam::aws:policy/service-role/AmazonECSInfrastructureRoleforExpressGatewayServices
 
-say "IAM role animates-web-task (the app: Bedrock models, evidence objects only)"
+say "IAM role animates-web-task (the app: Bedrock models, a Mate's lines said aloud, evidence objects only)"
 ensure_role animates-web-task ecs-tasks.amazonaws.com
 aws iam put-role-policy --role-name animates-web-task --policy-name animates-web --policy-document "$(cat <<JSON
 {"Version":"2012-10-17","Statement":[
  {"Sid":"Models","Effect":"Allow","Action":["bedrock:InvokeModel","bedrock:InvokeModelWithResponseStream"],
   "Resource":["arn:aws:bedrock:*::foundation-model/*","arn:aws:bedrock:*:$ACCOUNT:inference-profile/*"]},
+ {"Sid":"Voices","Effect":"Allow","Action":"polly:SynthesizeSpeech","Resource":"*"},
  {"Sid":"EvidenceObjects","Effect":"Allow","Action":["s3:GetObject","s3:PutObject","s3:DeleteObject"],
   "Resource":["arn:aws:s3:::$BUCKET/org/*","arn:aws:s3:::$BUCKET/smoke/*","arn:aws:s3:::$BUCKET/skin-drafts/*"]},
  {"Sid":"MakeEpisodesOnDemand","Effect":"Allow","Action":"ecs:RunTask",

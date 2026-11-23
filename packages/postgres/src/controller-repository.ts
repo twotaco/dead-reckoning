@@ -36,7 +36,11 @@ export type DeviceInventory = Readonly<{
 }>;
 
 /** A registry model's public rules for recognizing it on a board. */
-export type RecognitionRule = Readonly<{ model: string; via: string; protocol: string | null; match: unknown }>;
+export type RecognitionRule = Readonly<{
+  model: string; via: string; protocol: string | null; match: unknown;
+  /** How the part is wired, when its way says (a board's voice: the button's GPIO, the lights' SPI device and count). */
+  wiring?: Readonly<Record<string, unknown>>;
+}>;
 
 export class ControllerReportError extends Error {
   constructor(message: string) {
@@ -56,6 +60,8 @@ export interface ControllerRepository {
   report(providerId: string, inventory: DeviceInventory): Promise<void>;
   /** Registers a still the board took and the server stored; its id goes on an Observation. */
   registerStill(input: Readonly<{ mediaId: string; objectKey: string; byteSize: number; sha256: string; capturedAt: Date }>): Promise<void>;
+  /** A board's voice: registers a recording the owner chose to keep, stored as raw PCM; its id goes in its Observation's fact. */
+  registerAudio(input: Readonly<{ mediaId: string; objectKey: string; byteSize: number; sha256: string; capturedAt: Date }>): Promise<void>;
 }
 
 type Row = QueryResultRow & Record<string, unknown>;
@@ -75,12 +81,14 @@ export class PgControllerRepository implements ControllerRepository {
       ORDER BY m.slug, c.position
     `);
     return result.rows.map((row) => {
-      const connection = row.connection as { via?: unknown; protocol?: unknown; match?: unknown };
+      const connection = row.connection as { via?: unknown; protocol?: unknown; match?: unknown; wiring?: unknown };
+      const wiring = connection.wiring;
       return {
         model: String(row.slug),
         via: typeof connection.via === "string" ? connection.via : "",
         protocol: typeof connection.protocol === "string" ? connection.protocol : null,
         match: connection.match ?? null,
+        ...(typeof wiring === "object" && wiring !== null && !Array.isArray(wiring) ? { wiring: wiring as Record<string, unknown> } : {}),
       };
     });
   }
@@ -117,6 +125,17 @@ export class PgControllerRepository implements ControllerRepository {
     await this.client.query(`
       INSERT INTO app.media_object (id, organization_id, environment_id, object_key, media_kind, mime_type, byte_size, sha256, captured_at, status)
       VALUES ($1, $2, $3, $4, 'still', 'image/jpeg', $5, $6, $7, 'available')
+    `, [input.mediaId, this.context.organizationId, environmentId, input.objectKey, input.byteSize, input.sha256, input.capturedAt]);
+  }
+
+  async registerAudio(input: Readonly<{ mediaId: string; objectKey: string; byteSize: number; sha256: string; capturedAt: Date }>): Promise<void> {
+    if (this.context.principalType !== "environment_gateway" || this.context.operation !== "media_upload") {
+      throw new ControllerReportError("Only a paired board can keep its recordings.");
+    }
+    const [environmentId] = this.context.environmentIds;
+    await this.client.query(`
+      INSERT INTO app.media_object (id, organization_id, environment_id, object_key, media_kind, mime_type, byte_size, sha256, captured_at, status)
+      VALUES ($1, $2, $3, $4, 'audio', 'audio/L16', $5, $6, $7, 'available')
     `, [input.mediaId, this.context.organizationId, environmentId, input.objectKey, input.byteSize, input.sha256, input.capturedAt]);
   }
 

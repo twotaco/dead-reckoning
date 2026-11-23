@@ -65,3 +65,30 @@ The Pi takes its own power through its "PWR IN" port; the Roomba does not power 
 ## What the board does with them
 
 Speech for the speaker and transcripts from the microphones are made by the World's speech service, not on the board: an armv6 Pi Zero cannot run either at a useful speed. The board plays audio it is sent, records audio while listening is on, and reads the accelerometer and button locally.
+
+## The agent's voice and motion setup
+
+Built on 22 November 2026 in the story's groups 1 to 6, and not yet run on the board. The agent's module `voice_and_motion.py` uses only Python's standard library and the tools `aplay` and `arecord` (package `alsa-utils`), and starts each part only when the board finds it, so the Roomba's control and Safe Return Home run as before with or without the parts.
+
+How the agent finds each part, and where each fact it depends on lives:
+
+| Part | How the agent finds it | Where the fact is kept | Status |
+|---|---|---|---|
+| Sound card | `aplay -l`, matched by name | Registry `match.soundCard` = `seeed2micvoicec`; the board's `voiceWiring.soundCard` overrides it | **To check** |
+| Speaker and microphones | Played and recorded as `plughw:<card>,0`, raw 16-bit mono at 16 kHz | `voiceWiring.device` overrides the device | **To check** (speaker socket; the 3.5 mm jack is the fallback) |
+| Button | GPIO line 17 on the SoC's GPIO chip (found by its label), read through the kernel's GPIO character device, or else `gpioget` and `gpiomon` (libgpiod, version 1 or 2), with the pull-up on, pressed when low | Registry `wiring.buttonGpio` = 17; `voiceWiring.buttonChip`, `buttonMethod` (`ioctl` or `gpiomon`), `buttonActiveLow` | **To check**: which way of reading works on kernel 6.18 |
+| Lights | APA102 frames written to the SPI device | Registry `wiring.ledSpi` = `/dev/spidev0.0`, `wiring.ledCount` = 3 | **To check** (SPI must be on) |
+| Accelerometer | Each I2C address its rule names (0x53, 0x1D) that identifies as an ADXL345 (register 0x00 reads 0xE5) | Registry `match.i2cAddresses` | **To check**: its address, and which Grove socket is I2C |
+| Codec driver | Not the agent's: the owner builds it (setup order, step 4) | | **To check** on kernel 6.18 |
+
+A board's own settings go in `~/.animates/config.json` under `voiceWiring`, for example `{"server": "...", "token": "...", "voiceWiring": {"buttonMethod": "gpiomon"}}`. Change them only if the live check shows the registry's values are wrong for this board; a value that is wrong for every board of this kind is corrected in the registry instead.
+
+The checks, and when they run:
+
+- **Speaker**: a one-second tone through `aplay`, on the first report after the agent starts while speaking is on and it is not quiet hours (not every five minutes); "Played", never "heard". Restarting the agent is how to check it again, until boards have a Check now.
+- **Microphones**: only once the owner has turned listening on. Listening by button, only that the capture device is listed (`arecord -l`); listening all the time, one second from `arecord` with the listening colour on, passing at 90% of the expected bytes.
+- **Button**: read on every report.
+- **Lights**: a colour sent once per agent start; "sent", never "seen".
+- **Accelerometer**: read at 50 Hz while the board is still; one reading on every report, passing at 0.8 to 1.2 g in total; skipped while the Roomba moves or a line plays.
+
+The motion thresholds (`MotionClassifier` in `voice_and_motion.py`) and the loudness test for listening all the time (`PhraseFinder`) are first values, each with its reason beside it, for tuning on the board with the Roomba running and still (task 7.4).

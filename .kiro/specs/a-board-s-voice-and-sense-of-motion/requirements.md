@@ -94,7 +94,7 @@ First hardware, from `docs/devices/respeaker-2mic-hat-v2-on-pi-zero-w.md`: a ReS
 
 1. WHILE the Listen_Switch is off, THE board SHALL NOT open the microphones, and THE Dead_Reckoning_System SHALL NOT accept audio from the board. It SHALL start off.
 2. WHEN the Listen_Switch is on and the Listening_Mode is `button`, THE board SHALL record only while a person holds the board's button, and SHALL stop when it is released.
-3. WHEN the Listen_Switch is on and the Listening_Mode is `always`, THE board SHALL listen for speech and record each phrase it finds. The Listening_Mode SHALL start as `button`, and `always` SHALL be a separate choice the owner makes.
+3. WHEN the Listen_Switch is on and the Listening_Mode is `always`, THE board SHALL listen for speech and record each phrase it finds, AND THE Dead_Reckoning_System SHALL pass a phrase to the Mate only when its transcript names that Mate, the way a person wakes a speaker by its name; a phrase that does not name it SHALL make no Observation and SHALL be kept nowhere. The Listening_Mode SHALL start as `button`, and `always` SHALL be a separate choice the owner makes.
 4. A recording SHALL be at most 15 seconds. WHEN it reaches the limit, THE board SHALL stop it, send it, and begin a new one only after a new button press (in `button`) or at the next phrase (in `always`).
 5. THE board SHALL NOT record while it is playing a Speak_Action or for one second afterwards, so a Mate does not hear its own voice.
 6. THE Dead_Reckoning_System SHALL accept a recording only from a board whose Listen_Switch is on at that moment, only up to a stated size, and only in the format the board is told to send.

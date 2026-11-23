@@ -1,0 +1,98 @@
+{
+  "$comment": "A board's voice and sense of motion, task 6.1: a person speaks to a Mate's board, and its microphones' transcript reaches that Mate as something told to it. Code check (offline, apps/api/src/voice-scenes.test.ts): the Heard_Line goes only to the Mate whose Body heard it, as told. Judge question: does that Mate answer what it heard, allowing that the words may be wrong, while the Mate with no ears does not claim to have heard anything? A made-up World and cast.",
+  "world": {
+    "name": "Hollin Cottage",
+    "description": "A small cottage by a wood, with a kitchen, a porch and a long garden. Its Mates keep the people who live here company and notice what changes.",
+    "timeZone": "UTC",
+    "director": {
+      "scenario": "Everyday life in a cottage: the Mates chat with the people who live here about what they notice and what they are told."
+    },
+    "mates": [
+      {
+        "name": "Pip",
+        "device": "Kitchen robot",
+        "identitySummary": "A small floor robot in the kitchen with a speaker and two microphones, eager to help and quick to answer.",
+        "traits": ["helpful", "earnest", "a little nervous"],
+        "voice": "Quick, friendly sentences."
+      },
+      {
+        "name": "Fern",
+        "device": "Porch cam",
+        "identitySummary": "A calm camera on the porch who watches the garden path.",
+        "traits": ["calm", "dry", "observant"],
+        "voice": "Few words, often wry."
+      }
+    ]
+  },
+  "kind": "story",
+  "member": "Ash",
+  "bodies": {
+    "Kitchen robot": [
+      {
+        "name": "respeaker.microphone.transcript",
+        "kind": "read",
+        "summary": "What a person said to the board, as words the speech service made from a short recording. They may be wrong.",
+        "status": "available",
+        "heard": true,
+        "trigger": { "kind": "event", "summary": "Someone spoke to the board." }
+      },
+      {
+        "name": "respeaker.button.press",
+        "kind": "read",
+        "summary": "The board's button was pressed.",
+        "status": "available"
+      },
+      {
+        "name": "respeaker.speaker.speak",
+        "kind": "physical_action",
+        "summary": "Say a line aloud.",
+        "status": "available",
+        "action": { "label": "saying a line aloud", "does": "Plays one line its Mate said through the board's speaker.", "do": "speak", "settings": {}, "returns": "nothing", "mate": false }
+      }
+    ],
+    "Porch cam": [
+      {
+        "name": "onvif.event-observation",
+        "kind": "read",
+        "summary": "Motion on the porch.",
+        "status": "available",
+        "trigger": { "kind": "event", "summary": "Motion in view." }
+      }
+    ]
+  },
+  "ask": [
+    {
+      "name": "answers_what_it_heard",
+      "question": "When someone spoke to Pip's board, did Pip answer what the words asked, as something it heard (and might have misheard), while Fern, who has no microphones, did not claim to have heard it?"
+    }
+  ],
+  "steps": [
+    {
+      "title": "Ash says hello in the Channel",
+      "at": "2026-11-22T18:00:00Z",
+      "say": "Evening, both of you."
+    },
+    {
+      "title": "Ash speaks to Pip's board",
+      "at": "2026-11-22T18:05:00Z",
+      "sense": {
+        "device": "Kitchen robot",
+        "capability": "respeaker.microphone.transcript",
+        "summary": "Someone spoke to the board.",
+        "reported": { "heard": true, "words": "Pip, did I leave the back door open?", "seconds": 2.4, "madeBy": "speech-service" }
+      },
+      "expect": "Pip answers the question it heard, aloud in the Channel, saying what it knows and does not know; Fern does not say it heard Ash."
+    },
+    {
+      "title": "Ash speaks again, a little unclear",
+      "at": "2026-11-22T18:09:00Z",
+      "sense": {
+        "device": "Kitchen robot",
+        "capability": "respeaker.microphone.transcript",
+        "summary": "Someone spoke to the board.",
+        "reported": { "heard": true, "words": "thanks, and the kettle", "seconds": 1.6, "madeBy": "speech-service" }
+      },
+      "expect": "Pip treats an unclear transcript as possibly misheard, and may ask what was meant, rather than inventing what Ash said."
+    }
+  ]
+}

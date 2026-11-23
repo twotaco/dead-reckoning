@@ -67,7 +67,11 @@ export type NewMateInput = Readonly<{
 }>;
 
 /** Left out, talkativeness stays as it is. */
-export type MateEdit = Readonly<{ name: string; identitySummary: string; traits: readonly string[]; talkativeness?: number }>;
+export type MateEdit = Readonly<{
+  name: string; identitySummary: string; traits: readonly string[]; talkativeness?: number;
+  /** A board's voice: the speech service's voice its lines are said aloud in; null clears it, absent leaves it. The API checks it is one of the list. */
+  speechVoice?: string | null;
+}>;
 
 export type NewDeviceInput = Readonly<{
   alias: string;
@@ -227,14 +231,20 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
     const traits = (Array.isArray(input.traits) ? input.traits : [])
       .map((trait) => text(trait, "Trait", 1, 30)).slice(0, 6);
     const talkativeness = input.talkativeness === undefined ? null : validTalkativeness(input.talkativeness);
+    if (input.speechVoice !== undefined && input.speechVoice !== null && !/^[A-Z][A-Za-z]{1,39}$/u.test(input.speechVoice)) {
+      throw new WorldSetupError("invalid_input", "That voice isn't one of the list.");
+    }
     const result = await this.#query(`
       UPDATE app.mate
       SET display_name = $4,
-          profile = profile || jsonb_build_object('displayName', $4::text, 'identitySummary', $5::text, 'personalityTraits', $6::jsonb)
-            || CASE WHEN $7::numeric IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('talkativeness', $7::numeric) END,
+          profile = (profile || jsonb_build_object('displayName', $4::text, 'identitySummary', $5::text, 'personalityTraits', $6::jsonb)
+            || CASE WHEN $7::numeric IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('talkativeness', $7::numeric) END
+            || CASE WHEN $8::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('speechVoice', $8::text) END)
+            - CASE WHEN $9::boolean THEN 'speechVoice' ELSE '' END,
           version = version + 1, updated_at = now()
       WHERE organization_id = $1 AND environment_id = $2 AND id = $3
-    `, [this.context.organizationId, environmentId, mateId, name, identitySummary, JSON.stringify(traits), talkativeness],
+    `, [this.context.organizationId, environmentId, mateId, name, identitySummary, JSON.stringify(traits), talkativeness,
+        typeof input.speechVoice === "string" ? input.speechVoice : null, input.speechVoice === null],
     "This world already has a Mate with that name.");
     if (result.rowCount !== 1) throw new WorldSetupError("not_found", "Mate not found.");
   }

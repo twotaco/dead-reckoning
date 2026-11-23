@@ -579,6 +579,8 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
       JOIN app.provider_capability AS c ON c.id = a.capability_id
       ${DEFINITION_JOIN}
       WHERE a.organization_id = $1 AND a.environment_id = $2
+        -- A line said aloud is not what a Body is doing: it never shows as its latest action (A board's voice).
+        AND coalesce(a.command->>'action', '') <> 'speak'
       ORDER BY a.provider_id, a.created_at DESC
     `, [this.context.organizationId, environmentId]);
     return result.rows.map(summary);

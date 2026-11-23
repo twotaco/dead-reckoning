@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import fastifyStatic from "@fastify/static";
 import pg from "pg";
 
-import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import {
   BedrockChannelModel,
@@ -41,7 +41,8 @@ import { isGeminiModel, VertexChannelClient } from "./vertex-channel.js";
 import { PendingWorkWorker } from "./worker.js";
 import { channelWorkHandlers } from "./channel-work.js";
 import { socialServicesFromEnvironment } from "./social-services.js";
-import { ControllerService } from "./controllers.js";
+import { ControllerService, type BoardVoice } from "./controllers.js";
+import { WorldSpeechService } from "./speech-service.js";
 import { GatewayService } from "./gateways.js";
 import { AgentAccessManagement } from "./agent-access.js";
 import { AgentReviewManagement } from "./agent-review.js";
@@ -157,8 +158,9 @@ const boardStills = new S3Client({ region: awsRegion });
 
 // The device agent a board downloads when its owner pastes the line from the device card.
 const deviceAgentDir = new URL("../../../packages/device-agent/", import.meta.url);
-// The agent's Safe Return Home and bounded movement modules, served by name from this fixed list only.
-const DEVICE_AGENT_MODULES = ["device_driver.py", "return_home.py", "roomba_960_driver.py", "bounded_movement.py", "movement_loop.py"] as const;
+// The agent's Safe Return Home, bounded movement, and voice and motion modules, served by name from this fixed list only.
+const DEVICE_AGENT_MODULES = ["device_driver.py", "return_home.py", "roomba_960_driver.py", "bounded_movement.py", "movement_loop.py",
+  "voice_and_motion.py"] as const;
 const deviceAgent = existsSync(new URL("animates_agent.py", deviceAgentDir))
   ? {
       installer: await readFile(new URL("install.sh", deviceAgentDir), "utf8"),
@@ -211,6 +213,37 @@ const agentReview = agentServices && users && runner
   ? new AgentReviewManagement((token, environmentId) => users.membershipOf(token, environmentId), runner)
   : undefined;
 
+// A board's voice and sense of motion: the World's speech service (Polly makes a line's audio; Gemini on Vertex, in
+// GEMINI_GCP_PROJECT with TRANSCRIPTION_MODEL_ID, transcribes what a board heard), and the evidence bucket, where a
+// line's audio waits until its action ends and a recording the owner chose to keep is stored. Never logs text or audio.
+const speech = new WorldSpeechService({
+  region: awsRegion,
+  ...(process.env.GEMINI_GCP_PROJECT ? { project: process.env.GEMINI_GCP_PROJECT } : {}),
+  ...(process.env.TRANSCRIPTION_MODEL_ID ? { transcriptionModel: process.env.TRANSCRIPTION_MODEL_ID } : {}),
+  log: (message) => console.log(`[speech] ${message}`),
+});
+const speechBucket = process.env.EVIDENCE_BUCKET;
+const speechAudio = speechBucket ? {
+  put: async (objectKey: string, audio: Uint8Array) => {
+    await boardStills.send(new PutObjectCommand({ Bucket: speechBucket, Key: objectKey, Body: audio, ContentType: "audio/L16" }));
+  },
+  read: async (objectKey: string) => {
+    try {
+      const object = await boardStills.send(new GetObjectCommand({ Bucket: speechBucket, Key: objectKey }));
+      return object.Body ? new Uint8Array(await object.Body.transformToByteArray()) : null;
+    } catch (error) {
+      if ((error as { name?: string }).name === "NoSuchKey") return null;
+      throw error;
+    }
+  },
+  delete: async (objectKey: string) => {
+    await boardStills.send(new DeleteObjectCommand({ Bucket: speechBucket, Key: objectKey }));
+  },
+} : undefined;
+const boardVoice: BoardVoice | undefined = speechAudio
+  ? { audio: speechAudio, speech, log: (message) => console.log(`[speech] ${message}`) }
+  : undefined;
+
 // One service for boards and Gateways, so a picture or an Observation is handled the same either way.
 const boardService = pool && runner
   ? new ControllerService(pool, runner, process.env.EVIDENCE_BUCKET ? {
@@ -219,7 +252,7 @@ const boardService = pool && runner
           Bucket: process.env.EVIDENCE_BUCKET, Key: objectKey, Body: jpeg, ContentType: "image/jpeg",
         }));
       },
-    } : undefined)
+    } : undefined, boardVoice)
   : undefined;
 
 const alsoAcceptedOrigins = (process.env.ANIMATES_ALSO_ACCEPTED_ORIGINS ?? "")
@@ -318,6 +351,7 @@ const worker = queue && runner && process.env.ANIMATES_WORKER !== "off"
         services: socialServices,
         media: episodeServices?.media instanceof S3EpisodeMedia ? episodeServices.media : undefined,
       },
+      ...(speechAudio ? { speech, speechAudio } : {}),
       ...(evidenceBucket ? {
         stills: {
           read: async (objectKey: string) => {
