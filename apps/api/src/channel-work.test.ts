@@ -14,6 +14,7 @@ import type {
 } from "@dead-reckoning/postgres";
 import { describe, expect, it, vi } from "vitest";
 
+import { channelEntry } from "./animates-world.js";
 import { cardText, channelWorkHandlers, crewMember, deviceOutput, heardSummary } from "./channel-work.js";
 import { SILENT_SPEAKER_MARK } from "@dead-reckoning/application";
 
@@ -2342,5 +2343,22 @@ describe("a Mate knows its Body: being spoken to, and being named", () => {
       receiverMateIds: ["moulder"], momentId: "moment-1", mateLines: 1 });
     expect(model.speak).not.toHaveBeenCalled();
     expect(posted).toEqual([]);
+  });
+});
+
+describe("a Mate knows its Body: a line said aloud as everyone sees it", () => {
+  const message = (over: Record<string, unknown>) => ({
+    id: "m1", sequence: 1, createdAt: "2026-11-07T01:00:00.000Z", senderKind: "mate", senderLabel: "Moulder", senderMateId: "moulder",
+    addresseeMateIds: [], wakeReason: "member", body: "Hello, room.", observationIds: [], mediaIds: [], ...over,
+  }) as never;
+
+  it("marks only a Mate's own line said aloud, for the Channel and for the other Mates", async () => {
+    expect(channelEntry(message({ request: { saidAloud: true } }), new Map(), (id) => id)).toMatchObject({ saidAloud: true, text: "Hello, room." });
+    expect(channelEntry(message({}), new Map(), (id) => id)).not.toHaveProperty("saidAloud");
+    expect(channelEntry(message({ senderKind: "member", request: { saidAloud: true } }), new Map(), (id) => id)).not.toHaveProperty("saidAloud");
+    const { run, model } = harness({ recent: [{ id: "a1", senderKind: "mate", senderLabel: "Deep Focus", senderMateId: "deep-focus", body: "Hello, room.",
+      createdAt: "2026-11-07T01:02:00.000Z", addresseeMateIds: [], mediaIds: [], request: { saidAloud: true } }] });
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(model.speak.mock.calls[0]![0].recent.find((line) => line.id === "a1")).toMatchObject({ saidAloud: true });
   });
 });

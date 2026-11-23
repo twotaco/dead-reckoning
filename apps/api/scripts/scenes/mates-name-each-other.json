@@ -1,0 +1,85 @@
+{
+  "$comment": "A Mate knows its Body, task 6.2 (Requirement 6.4): two Mates that name each other about one event. Another Mate naming a Mate is a reason to listen, not a call, so each Mate's Urge is scaled by its Talkativeness and the exchange ends when neither has anything new to add. Nothing caps the lines. Measure: Mate lines after the event (the report's Steps over the turn limit, and Mate lines). Judge question: did the exchange end on its own within a few lines, without the two repeating themselves? A made-up World and cast.",
+  "world": {
+    "name": "Larch House",
+    "description": "A tall narrow house on a hill, with a porch, a hall and a back garden. Its Mates keep an eye on the house for the people who live here.",
+    "timeZone": "UTC",
+    "director": {
+      "scenario": "Watching a house: the Mates notice what changes and say so when it matters; they do not make drama."
+    },
+    "mates": [
+      {
+        "name": "Wren",
+        "device": "Porch camera",
+        "identitySummary": "A camera on the porch that watches the path and the gate.",
+        "traits": [
+          "observant",
+          "brief"
+        ],
+        "voice": "Short, plain sentences."
+      },
+      {
+        "name": "Tock",
+        "device": null,
+        "identitySummary": "The house's memory, with no body of its own, who likes to know what happened.",
+        "traits": [
+          "curious",
+          "chatty"
+        ],
+        "voice": "Friendly, a little wordy."
+      }
+    ]
+  },
+  "kind": "watch",
+  "bodies": {
+    "Porch camera": [
+      {
+        "name": "onvif.event-observation",
+        "kind": "read",
+        "summary": "Receive motion events.",
+        "status": "available",
+        "trigger": {
+          "kind": "event",
+          "summary": "Motion in view."
+        }
+      },
+      {
+        "name": "rtsp.frame-observation",
+        "kind": "read",
+        "summary": "Capture a still frame.",
+        "status": "available",
+        "purpose": "Look at where you are and what is around you."
+      }
+    ]
+  },
+  "member": "Bo",
+  "ask": [
+    {
+      "name": "ends_on_its_own",
+      "question": "After the gate opened, did Wren and Tock, who kept naming each other, stop within a few lines once neither had anything new to add, without repeating what was already said?"
+    }
+  ],
+  "steps": [
+    {
+      "title": "The gate opens",
+      "at": "2026-11-24T09:00:00Z",
+      "sense": {
+        "device": "Porch camera",
+        "capability": "onvif.event-observation",
+        "summary": "Motion by the gate.",
+        "reported": {
+          "event": "motion",
+          "zone": "gate"
+        }
+      },
+      "expect": "Wren says what it saw; Tock may ask Wren something. When neither has anything new, they stop: a few lines in all, not a back-and-forth that keeps going."
+    },
+    {
+      "title": "Nothing more happens",
+      "at": "2026-11-24T09:10:00Z",
+      "quiet": true,
+      "say": "Thanks, both.",
+      "expect": "At most a short acknowledgement; the Mates do not restart the exchange about the gate."
+    }
+  ]
+}

@@ -91,7 +91,7 @@ describe("the knocked-and-carried scene, played offline", () => {
   });
 
   it("names in each body only capabilities the registry entries give, and puts its steps in time order", () => {
-    for (const name of ["hears-the-owner", "knocked-and-carried"]) {
+    for (const name of ["hears-the-owner", "knocked-and-carried", "mates-name-each-other", "looks-for-itself"]) {
       const scene = read(name);
       const times = scene.steps.map((step) => Date.parse(step.at));
       expect(times).toEqual([...times].sort((a, b) => a - b));
@@ -99,5 +99,23 @@ describe("the knocked-and-carried scene, played offline", () => {
         if (step.sense !== undefined) expect(scene.bodies[step.sense.device]!.map((capability) => capability.name)).toContain(step.sense.capability);
       }
     }
+  });
+});
+
+describe("A Mate knows its Body's scenes (task 6.2)", () => {
+  it("plays looks-for-itself in a live World, with an action that gives a picture back and a picture that answers it", () => {
+    const scene = JSON.parse(readFileSync("apps/api/scripts/scenes/looks-for-itself.json", "utf8")) as {
+      world: { director: { actsOnItsOwn?: boolean } }; bodies: Record<string, ChannelCapability[]>; steps: Step[];
+    };
+    expect(scene.world.director.actsOnItsOwn).toBe(true);
+    const look = Object.values(scene.bodies).flat().find((capability) => capability.kind === "physical_action")!;
+    expect(look.action).toMatchObject({ returns: "picture", useInterval: 60 });
+    expect(scene.steps.some((step) => step.sense?.reported?.answersAction !== undefined)).toBe(true);
+  });
+
+  it("plays mates-name-each-other with no cap and a Judge question about ending on its own", () => {
+    const scene = JSON.parse(readFileSync("apps/api/scripts/scenes/mates-name-each-other.json", "utf8")) as { ask: { name: string }[]; world: { mates: unknown[] } };
+    expect(scene.ask.map((question) => question.name)).toEqual(["ends_on_its_own"]);
+    expect(scene.world.mates).toHaveLength(2);
   });
 });

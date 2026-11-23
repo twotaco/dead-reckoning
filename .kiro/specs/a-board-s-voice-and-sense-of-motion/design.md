@@ -244,6 +244,10 @@ The new fields call one route, `PUT /api/worlds/:environmentId/devices/:provider
 - **Scene eval:** one new scene, `hears-the-owner`, in `apps/api/scripts/scenes/`, in which a Heard_Line addressed to a Mate is answered by that Mate and not by a Mate with no ears, and one, `knocked-and-carried`, in which a Mate with a Motion_Event says only what was measured. These call models and are run only by the owner (task 7). The offline scene runner plays the same events through the same path without a model in the unit tests.
 - **Not tested here:** that the HAT's driver builds on kernel 6.18, that the speaker plug fits, how loud anything is, how well the loudness phrase finder works in the cottage, and how good the transcripts are. These are the owner's live check.
 
+## Replaced by A Mate knows its Body
+
+A Mate knows its Body (`.kiro/specs/a-mate-knows-its-body/`) replaces Requirement 2.1 and 2.2 of this story: a Mate's Channel lines are no longer spoken. The speaker is an action the Mate chooses (Say_Aloud, its own words for the people near its Body), posted as its own line marked said aloud, and only such a line reaches the `speak` job, which otherwise works as built here. It also replaces the Heard_Line's wording in Requirement 5: what a Body heard reaches its Mate as a person near it speaking to it, from the sense entry's `reachesAs`, and counts as addressed. Everything else in this story stays as built.
+
 ## Build record (groups 1 to 6)
 
 Built on 22 November 2026, on the branch `story/a-board-s-voice-and-sense-of-motion-build`. Group 7 is the owner's.

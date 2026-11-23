@@ -391,6 +391,8 @@ export type ChannelEntry = Readonly<{
    * the member view, and only on the reader's own lines: never in the public view or on anyone else's line.
    */
   clientId?: string | null;
+  /** A Mate knows its Body: true on a Mate's words said aloud through its Body's speaker; absent on any other line. */
+  saidAloud?: true;
 }>;
 
 /** A Mate's proposed action in the Channel. */
@@ -808,6 +810,7 @@ export function channelEntry(
     wake: message.wakeReason,
     showedPicture: message.mediaIds.length > 0,
     pictureUrl: message.mediaIds[0] === undefined ? null : stillPath(message.mediaIds[0]),
+    ...(message.senderKind === "mate" && message.request?.saidAloud === true ? { saidAloud: true as const } : {}),
   };
 }
 

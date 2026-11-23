@@ -603,6 +603,9 @@
 .world-skin .channel-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s2); color: var(--text-soft); font-size: 0.8125rem; }
 .world-skin .channel-meta strong { color: var(--text); font-size: 0.9375rem; }
 .world-skin .channel-meta .wt-when { margin-left: auto; padding-left: var(--s3); color: var(--muted); font-size: 0.75rem; }
+/* A Mate knows its Body: words a Mate said aloud to the people near it, marked so the Channel shows what the room heard. */
+.world-skin .channel-meta .wt-aloud { color: var(--muted); font-size: 0.75rem; }
+.world-skin .channel-text.wt-said-aloud { font-style: italic; }
 .world-skin .channel-text { max-width: 68ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* The reader's own lines: on the right, in the World's accent colour. */

@@ -1457,6 +1457,8 @@ function toLine(message: ChannelMessageRecord): ChannelLine {
     id: message.id, speaker: message.senderLabel, kind: message.senderKind, text: lineText(message), at: message.createdAt,
     // A description of a picture is always its speaker's interpretation, whatever the line was stored with.
     ...(typeof picture === "string" ? { picture, pictureLabel: PICTURE_LABEL } : {}),
+    // Words a Mate said aloud, so the others know the room heard them.
+    ...(message.senderKind === "mate" && message.request?.saidAloud === true ? { saidAloud: true as const } : {}),
   };
 }
 

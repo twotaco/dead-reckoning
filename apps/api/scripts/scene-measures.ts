@@ -16,6 +16,7 @@ export type MeasuredLine = Readonly<{
   body: string;
   createdAt: string;
   observationIds: readonly string[];
+  request?: Readonly<Record<string, unknown>> | null;
 }>;
 export type MeasuredReading = Readonly<{ id: string; providerId: string; at: string }>;
 export type MeasuredThought = Readonly<{ mateId: string; perceptionId: string; spoke: boolean }>;
@@ -25,6 +26,9 @@ export type MeasuredMate = Readonly<{ id: string; name: string; providerId: stri
 export type SceneMeasures = Readonly<{
   /** Lines Mates posted. */
   mateLines: number;
+  /** A Mate knows its Body: Mate lines said aloud, and the Outcome_Lines posted for actions. */
+  saidAloud: number;
+  outcomeLines: number;
   /** Readings fed in, and how many a Mate spoke about (a Mate line cites it, or a Thought about it led to a line). */
   readings: number;
   readingsSpokenAbout: number;
@@ -55,6 +59,8 @@ export function measureScene(input: Readonly<{
   const { answerable, answered } = questionsAnswered(input);
   return {
     mateLines: said.length,
+    saidAloud: said.filter((line) => line.request?.saidAloud === true).length,
+    outcomeLines: input.lines.filter((line) => line.senderKind === "card" && typeof line.request?.outcomeOf === "string").length,
     readings: input.readings.length,
     readingsSpokenAbout: input.readings.filter((reading) => cited.has(reading.id)).length,
     thoughts: input.thoughts.length,
