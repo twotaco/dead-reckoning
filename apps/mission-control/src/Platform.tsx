@@ -718,9 +718,11 @@ function SpeakerLine({ entry, continued, face, timeZone, decide }: Readonly<{
   );
 }
 
-/** The reader's own line: on the right, in the World's accent colour, with no portrait or name. */
-function OwnLine({ entry, pending, timeZone, onRetry, onDiscard }: Readonly<{
+/** The reader's own line: on the right, in the World's accent colour, with their portrait beside it and no name. */
+function OwnLine({ entry, continued, face, pending, timeZone, onRetry, onDiscard }: Readonly<{
   entry: ChannelEntry;
+  continued: boolean;
+  face: string | null | undefined;
   pending?: PendingLine | undefined;
   timeZone?: string | undefined;
   onRetry?: ((id: string) => void) | undefined;
@@ -728,6 +730,7 @@ function OwnLine({ entry, pending, timeZone, onRetry, onDiscard }: Readonly<{
 }>) {
   return (
     <div className="wt-msg wt-own">
+      <div className="wt-own-body">
       <div className="wt-bubble">
         <p className="channel-meta visually-hidden">You{addressed(entry)}</p>
         {entry.text !== "" && <p className="channel-text">{entry.text}</p>}
@@ -745,6 +748,8 @@ function OwnLine({ entry, pending, timeZone, onRetry, onDiscard }: Readonly<{
           </span>
         )}
       </p>
+      </div>
+      {continued ? <span className="wt-avatar-gap" aria-hidden="true" /> : <Avatar name={entry.speaker} portraitUrl={face} />}
     </div>
   );
 }
@@ -946,7 +951,7 @@ export function Channel({ entries, header, composer, decide, portraits, people, 
                       ) : entry.kind === "director" ? (
                         <p><span className="channel-meta">Director · <LineTime at={entry.at} timeZone={timeZone} /></span> {entry.text}</p>
                       ) : own ? (
-                        <OwnLine entry={entry} pending={pendingById.get(entry.id)} timeZone={timeZone} onRetry={onRetry} onDiscard={onDiscard} />
+                        <OwnLine entry={entry} continued={continued} face={entry.senderUserId == null ? null : faces.get(entry.senderUserId)} pending={pendingById.get(entry.id)} timeZone={timeZone} onRetry={onRetry} onDiscard={onDiscard} />
                       ) : (
                         <SpeakerLine entry={entry} continued={continued} timeZone={timeZone} decide={decide}
                           face={entry.kind === "mate" ? (entry.mateId === null ? null : portraits?.get(entry.mateId))

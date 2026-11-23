@@ -482,7 +482,7 @@
 /* The Channel: a chat panel filling the screen below the World's head and tabs, the crew beside it.
    --channel-top is how far down the page the panel starts, measured by the page. */
 .world-skin:has(.wt-channel-layout) { min-height: 0; }
-.world-skin .platform:has(> .wt-channel-layout) { padding-top: var(--s4); padding-bottom: var(--s4); }
+.world-skin .platform:has(> .wt-channel-layout) { padding-top: var(--s2); padding-bottom: var(--s3); }
 /* On the Channel tab the World's head is one short band (name, status, and the description cut to one line), so the
    conversation and the Composer get the screen. The full description is on the World's other tabs. */
 .world-skin .platform:has(> .wt-channel-layout) .breadcrumb { margin-bottom: var(--s1); }
@@ -505,17 +505,17 @@
   text-overflow: ellipsis;
 }
 .world-skin .platform:has(> .wt-channel-layout) .mode-badge { min-height: 1.875rem; padding-block: 0.125rem; font-size: 0.8125rem; }
-.world-skin .platform:has(> .wt-channel-layout) .world-tabs { margin: var(--s3) 0 var(--s4); }
+.world-skin .platform:has(> .wt-channel-layout) .world-tabs { margin: var(--s2) 0 var(--s3); }
 .world-skin .wt-channel-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(16rem, 19rem);
   align-items: start;
   gap: var(--s5);
 }
-.world-skin .wt-channel-main { min-width: 0; height: max(18rem, calc(100dvh - var(--channel-top, 0px) - var(--s4))); display: flex; flex-direction: column; }
+.world-skin .wt-channel-main { min-width: 0; height: max(18rem, calc(100dvh - var(--channel-top, 0px) - var(--s3))); display: flex; flex-direction: column; }
 .world-skin .wt-crew {
   min-width: 0;
-  max-height: max(18rem, calc(100dvh - var(--channel-top, 0px) - var(--s4)));
+  max-height: max(18rem, calc(100dvh - var(--channel-top, 0px) - var(--s3)));
   display: flex;
   flex-direction: column;
   gap: var(--s4);
@@ -533,24 +533,13 @@
   border-radius: var(--r-outer);
   backdrop-filter: blur(12px);
 }
-.world-skin .wt-channel-head {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s3);
-  padding: var(--s3) var(--s5);
-  border-bottom: 1px solid var(--rule);
-}
-.world-skin .wt-channel-head h2 { font-size: 1.125rem; }
-.world-skin .wt-channel-head .btn-quiet { font-size: 0.875rem; }
 .world-skin .wt-channel-view { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .world-skin .wt-channel-pane {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: var(--s4) var(--s5) var(--s5);
+  padding: var(--s3) var(--s5) var(--s4);
 }
 .world-skin .wt-channel-pane:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
 /* Few lines sit at the bottom, by the Composer, as in any chat. */
@@ -570,9 +559,9 @@
 }
 
 /* The lines */
-.world-skin .channel { display: flex; flex-direction: column; gap: var(--s4); margin: 0; padding: 0; list-style: none; background: none; border: 0; }
+.world-skin .channel { display: flex; flex-direction: column; gap: var(--s3); margin: 0; padding: 0; list-style: none; background: none; border: 0; }
 .world-skin .channel > li { margin: 0; padding: 0; background: none; border: 0; }
-.world-skin .channel > li.is-continued { margin-top: calc(0.25rem - var(--s4)); }
+.world-skin .channel > li.is-continued { margin-top: calc(0.25rem - var(--s3)); }
 .world-skin .channel-day {
   display: flex;
   align-items: center;
@@ -593,8 +582,8 @@
   max-width: min(40rem, 100%);
   display: flex;
   flex-direction: column;
-  gap: var(--s2);
-  padding: var(--s2) var(--s4) 0.625rem;
+  gap: 0.25rem;
+  padding: 0.4375rem var(--s4) 0.5rem;
   background: var(--field);
   border: 1px solid var(--rule);
   border-radius: 0.25rem var(--r) var(--r) var(--r);
@@ -610,7 +599,8 @@
 
 /* The reader's own lines: on the right, in the World's accent colour. */
 .world-skin .channel > li.is-own { display: flex; justify-content: flex-end; }
-.world-skin .wt-own { max-width: min(36rem, 85%); flex-direction: column; align-items: flex-end; gap: 0.25rem; }
+.world-skin .wt-own { max-width: min(38rem, 88%); justify-content: flex-end; }
+.world-skin .wt-own-body { min-width: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 0.25rem; }
 .world-skin .wt-own .wt-bubble {
   color: var(--accent-text);
   background: var(--accent);
@@ -776,6 +766,7 @@
 .world-skin .wt-crew-heading { margin: 0 0 calc(var(--s2) - var(--s4)); color: var(--muted); font-family: var(--font-body); font-size: 0.8125rem; font-weight: 700; text-transform: none; }
 .world-skin .wt-crew-list { display: flex; flex-direction: column; gap: var(--s3); margin: 0; padding: 0; list-style: none; }
 .world-skin .wt-crew-list li { display: flex; align-items: center; gap: var(--s3); }
+.world-skin .wt-earlier { margin: 0; font-size: 0.875rem; }
 .world-skin .wt-crew-list li > span:nth-child(2) { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .world-skin .wt-crew-list small { color: var(--text-soft); font-size: 0.875rem; }
 .world-skin .wt-crew-list small .btn-quiet { font-size: 0.875rem; }
@@ -798,11 +789,10 @@
   .world-skin .platform:has(> .wt-channel-layout) .world-tabs { margin: var(--s2) 0 var(--s3); padding: 0.25rem; }
   .world-skin .platform:has(> .wt-channel-layout) .world-tabs a { padding: 0.4375rem var(--s3); font-size: 0.9375rem; }
   .world-skin .wt-channel-pane { padding: var(--s3) var(--s3) var(--s4); }
-  .world-skin .wt-channel-head { padding: var(--s2) var(--s4); }
   .world-skin .wt-composer { padding-inline: var(--s2) var(--s3); }
   .world-skin .wt-send-label { display: none; }
   .world-skin .wt-composer button.wt-send { width: 2.75rem; padding: 0; border-radius: 50%; }
-  .world-skin .wt-own { max-width: 88%; }
+  .world-skin .wt-own { max-width: 92%; }
 }
 
 /* Mates and devices, read-only */

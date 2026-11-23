@@ -235,12 +235,6 @@ export function ChannelTab({ view, member, environmentId, change, setView, portr
       <div className="wt-channel-main">
         <Channel
           entries={view.smallWorld.channel}
-          header={(
-            <div className="wt-channel-head">
-              <h2>Channel</h2>
-              <button type="button" className="btn-quiet" onClick={() => setEarlierOpen(true)}>Earlier turns</button>
-            </div>
-          )}
           composer={composer}
           portraits={portraits}
           people={view.smallWorld.people}
@@ -257,6 +251,7 @@ export function ChannelTab({ view, member, environmentId, change, setView, portr
       <aside className="wt-crew" aria-label="About this World">
         <CrewList world={view} portraits={portraits} ownUserId={me?.userId}
           ownEntry={me === undefined ? undefined : <OwnEntry me={me} onPortrait={() => setPortraitOpen(true)} onRename={rename} />} />
+        <p className="wt-earlier"><button type="button" className="btn-quiet" onClick={() => setEarlierOpen(true)}>Earlier turns</button></p>
       </aside>
       <Dialog title="Earlier turns" open={earlierOpen} onClose={() => setEarlierOpen(false)} keepContent>
         <EarlierTurns world={view} />
