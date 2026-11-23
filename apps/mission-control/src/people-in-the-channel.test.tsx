@@ -133,11 +133,12 @@ describe("the Channel as a chat (Requirements 2, 3.7, 5)", () => {
     expect(html).toContain('class="wt-channel-pane" tabindex="0" role="region" aria-label="Channel lines"');
   });
 
-  it("draws another member's line with their portrait, name and bubble, and the reader's own on the right without them", () => {
+  it("draws another member's line with their portrait, name and bubble, and the reader's own on the right with their portrait and no name", () => {
     const html = renderToStaticMarkup(<Channel entries={entries} people={people} ownUserId={ME} timeZone="UTC" now={NOW} />);
     expect(html).toMatch(new RegExp(`<li class="channel-member" data-line="[^"]+"><div class="wt-msg"><span class="wt-avatar"[^>]*><img src="${FACE}" alt="Robin"[^>]*></span><div class="wt-bubble"><p class="channel-meta"><strong>Robin</strong>`, "u"));
-    expect(html).toMatch(/<li class="channel-member is-own" data-line="[^"]+"><div class="wt-msg wt-own"><div class="wt-bubble">/u);
-    expect(html).not.toMatch(/aria-label="Sam">S<\/span>/u);
+    expect(html).toMatch(/<li class="channel-member is-own" data-line="[^"]+"><div class="wt-msg wt-own"><div class="wt-own-body"><div class="wt-bubble">/u);
+    expect(html).toMatch(/<\/div><span class="wt-avatar"[^>]*role="img" aria-label="Sam">S<\/span><\/div><\/li>/u);
+    expect(html).not.toContain("<strong>Sam</strong>");
   });
 
   it("captions a member's picture Shown by, and a Mate's What it saw", () => {
