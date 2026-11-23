@@ -229,10 +229,26 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
   });
 
   describe("saying a Mate's line aloud (task 2.7)", () => {
-    it("queues one speak job for a Mate's line, and none for a Mate with no speaker, a member, the Director or a card", async () => {
+    it("says a Mate's line aloud within its turn, once, and nothing for a Mate with no speaker, a member, the Director or a card", async () => {
+      const notes = async () => (await pool.query(
+        "SELECT count(*)::int AS n FROM app.channel_message WHERE environment_id = $1 AND request ? 'refused'", [ids.world])).rows[0].n as number;
+      const notesBefore = await notes();
       const line = await mateSays(ids.hearer);
-      expect(await pending("speak")).toEqual([expect.objectContaining({ payload: { messageId: line }, dedupe_key: `speak:${line}` })]);
+      // Queued before the turn's handler returned: no speak job waits for it, only the sweep that deletes its audio.
+      const [spoken] = await actions();
+      expect(spoken).toMatchObject({ approval_status: "approved", command: { action: "speak" } });
+      expect(await pending("speak")).toEqual([expect.objectContaining({ payload: { sweep: spoken.id, round: 0 } })]);
+      expect(voice.calls.synthesize).toHaveLength(1);
+      // A late or retried speak job for the same line makes no audio, queues nothing and tells the Mate nothing.
+      await speakLine(line);
+      expect(voice.calls.synthesize).toHaveLength(1);
+      expect(storage.log.put).toHaveLength(1);
+      expect(await actions()).toHaveLength(1);
+      expect(await notes()).toBe(notesBefore);
+      expect(logs.join("\n")).not.toContain("rain");
       await clearWork();
+      await clearActions();
+      voice.calls.synthesize.length = 0;
       // A Mate knows its Body: a line said only in the Channel is never spoken, even if a job were queued for it.
       aloud = false;
       const channelOnly = await mateSays(ids.hearer);
@@ -283,8 +299,9 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
     });
 
     it("asks the speech service for nothing with speaking switched off, in quiet hours, or for a line with no words; and queues nothing when no audio comes", async () => {
-      const line = await mateSays(ids.hearer);
+      // Each refusal holds both in the turn and in a speak job for the same line.
       await setUse(devices.robot, SPEAK, "not_using");
+      const line = await mateSays(ids.hearer);
       await speakLine(line);
       await setUse(devices.robot, SPEAK, "in_use");
       // Quiet hours around now, in the World's time zone (UTC here), crossing midnight when they must.
@@ -292,17 +309,36 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       const at = (offset: number) => { const m = (minutes + offset + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
       await setVoice({ quietFrom: at(-30), quietTo: at(30) });
       await speakLine(line);
+      await speakLine(await mateSays(ids.hearer));
       await setVoice({});
       say = "https://example.com/only-a-link";
       await speakLine(await mateSays(ids.hearer));
       expect(voice.calls.synthesize).toEqual([]);
-      // A failed synthesis: no audio stored, no action, and a log line without the text.
+      expect(await pending("speak")).toEqual([]);
+      // A failed synthesis: no audio stored, no action, no job to try again, and a log line without the text.
       say = "Hello, cottage. I can hear the rain.";
       voice.makes(null);
-      await speakLine(await mateSays(ids.hearer));
+      await mateSays(ids.hearer);
       expect(voice.calls.synthesize).toHaveLength(1);
+      expect(await pending("speak")).toEqual([]);
       expect(storage.log.put).toEqual([]);
       expect(await actions()).toEqual([]);
+      expect(logs.join("\n")).not.toContain("rain");
+    });
+
+    it("leaves one speak job when its turn could not say a line aloud, and that job says it once", async () => {
+      const put = storage.store.put;
+      storage.store.put = async () => { storage.store.put = put; throw new Error("storage unavailable"); };
+      const line = await mateSays(ids.hearer);
+      expect(await actions()).toEqual([]);
+      expect(await pending("speak")).toEqual([expect.objectContaining({ payload: { messageId: line }, dedupe_key: `speak:${line}` })]);
+      await clearWork();
+      await speakLine(line);
+      const [queued] = await actions();
+      expect(queued).toMatchObject({ approval_status: "approved", command: { action: "speak" } });
+      await speakLine(line);
+      expect(await actions()).toHaveLength(1);
+      expect(voice.calls.synthesize).toHaveLength(2);
       expect(logs.join("\n")).not.toContain("rain");
     });
 

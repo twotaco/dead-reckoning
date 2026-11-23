@@ -14,6 +14,8 @@ from __future__ import annotations
 import array
 import collections
 import fcntl
+import http.client
+import io
 import json
 import math
 import os
@@ -32,6 +34,15 @@ SAMPLE_RATE = 16000  # raw 16-bit little-endian mono PCM, as the speech service 
 BYTES_PER_SECOND = SAMPLE_RATE * 2
 RAW_FORMAT = ["-t", "raw", "-f", "S16_LE", "-r", str(SAMPLE_RATE), "-c", "1"]
 RECORDING_TYPE = "audio/L16;rate=16000"
+# A line is played while it downloads: the board starts the player once it holds this much of the line (or all of it,
+# if shorter), then hands each piece on as it arrives. A quarter second costs little to wait for and means a player
+# never opens the sound card for a reply that fails before any audio comes.
+PREBUFFER_BYTES = BYTES_PER_SECOND // 4
+STREAM_CHUNK_BYTES = 4096  # about an eighth of a second of speech per read
+# A line may take as long as the audio received so far lasts, plus this, from the moment it starts to arrive. A download
+# that stalls, or a player that hangs, ends there and the player is stopped.
+STREAM_SLACK_SECONDS = 15
+STREAM_WATCH_SECONDS = 0.25  # how often the watch on a playing line looks at that deadline
 
 # ── Rules from the requirements, in one place ───────────────────────────────
 MAX_RECORDING_SECONDS = 15  # Requirement 4.4
@@ -140,6 +151,17 @@ def tone(seconds: float = 1.0, hertz: int = 440, level: float = 0.2) -> bytes:
     return samples.tobytes()
 
 
+def content_length(response) -> int | None:
+    """The length the server said a reply has, or None. A download that ends short of it was cut off: http.client may
+    hand back an empty read then rather than raise."""
+    headers = getattr(response, "headers", None)
+    try:
+        value = headers.get("content-length") if headers is not None else None
+        return int(value) if value is not None else None
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
 class Speaker:
     """Plays raw PCM through `aplay`, one line at a time, and can be stopped. Remembers when it last played."""
 
@@ -180,10 +202,108 @@ class Speaker:
                 self.playing = False
                 self.last_end = self.clock()
 
-    def stop(self) -> None:
+    def play_stream(self, first: bytes, source, expected: int | None = None, on_start=None) -> tuple[bool, str, bool]:
+        """
+        Plays a line while it downloads: `first` is what has arrived already, `source` (a file-like `read`) the rest,
+        `expected` its length when the server said it. `on_start` runs once, just before the first audio is handed to
+        the player. Returns (played, what happened, sent): played is True only when the whole line arrived and the
+        player exited without error; sent is True when the player was handed some of it and the line was then cut
+        short or stopped, since a line partly heard went ahead.
+        """
+        with self.lock:
+            self.playing, self.stopped = True, False
+            received, began, cut = len(first), False, None
+            start = self.clock()
+            deadline = [start + received / BYTES_PER_SECOND + STREAM_SLACK_SECONDS]
+            timed_out, done = threading.Event(), threading.Event()
+
+            def watch() -> None:
+                # A read or write that blocks is ended here: the player is killed and the download closed.
+                while not done.wait(STREAM_WATCH_SECONDS):
+                    if self.clock() > deadline[0]:
+                        timed_out.set()
+                        self.kill()
+                        try:
+                            source.close()
+                        except Exception:  # noqa: BLE001 - a courtesy; a blocked read also ends at its socket timeout
+                            pass
+                        return
+            try:
+                try:
+                    self.process = self.popen(self.command(), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                except OSError as error:
+                    return False, f"The player couldn't start: {error.strerror or error}.", False
+                threading.Thread(target=watch, daemon=True).start()
+                chunk, ended, refused = first, False, False
+                while not self.stopped and not timed_out.is_set():
+                    if not began:
+                        began = True
+                        if on_start is not None:
+                            on_start()
+                    try:
+                        self.process.stdin.write(chunk)
+                        self.process.stdin.flush()
+                    except (OSError, ValueError):
+                        refused = True  # the player went away: stopped, timed out, or it failed (sorted out below)
+                        break
+                    try:
+                        chunk = source.read(STREAM_CHUNK_BYTES)
+                    except (OSError, ValueError, http.client.HTTPException) as error:
+                        cut = error
+                        break
+                    if not chunk:
+                        ended = True
+                        break
+                    received += len(chunk)
+                    deadline[0] = start + received / BYTES_PER_SECOND + STREAM_SLACK_SECONDS
+                    if self.clock() > deadline[0]:
+                        timed_out.set()
+                # The whole line arrived: the download ended without an error, at the length the server said.
+                whole = ended and (expected is None or received >= expected)
+                if self.stopped or timed_out.is_set() or not whole:
+                    self.kill()
+                try:
+                    _, error = self.process.communicate(timeout=max(0.5, deadline[0] - self.clock()))
+                except subprocess.TimeoutExpired:
+                    timed_out.set()
+                    self.kill()
+                    error = b""
+                except (OSError, ValueError):
+                    error = b""
+                if self.stopped:
+                    return False, "It was stopped: the owner turned speaking off.", began
+                if timed_out.is_set():
+                    if whole or refused:  # it was the player, not the download, that stopped moving
+                        return False, "The player didn't finish in time.", began
+                    return False, "The audio stopped arriving before the end of the line.", began
+                if refused and self.process.returncode == 0:
+                    return False, "The player stopped taking the line before its end.", False
+                if not whole and not refused:
+                    log(f"A line's audio stopped arriving: {cut or f'{received} of {expected} bytes'}")
+                    return False, "The audio stopped arriving before the end of the line.", began
+                if self.process.returncode != 0:
+                    said = (error or b"").decode("utf-8", "replace").strip().splitlines()
+                    return False, f"The player exited with status {self.process.returncode}" + (f": {said[-1][:120]}" if said else "."), False
+                return True, "Played the line through the speaker.", True
+            finally:
+                done.set()
+                self.process = None
+                self.playing = False
+                self.last_end = self.clock()
+
+    def kill(self) -> None:
         process = self.process
         if process is not None:
+            try:
+                process.kill()
+            except OSError:
+                pass
+
+    def stop(self) -> None:
+        process = self.process
+        if process is not None or self.playing:
             self.stopped = True
+        if process is not None:
             try:
                 process.terminate()
             except OSError:
@@ -908,45 +1028,73 @@ class VoiceAndMotion:
             claimed, report = self.lines.get()
             self.play_line(claimed, report)
 
-    def fetch_audio(self, claimed: dict) -> bytes:
+    def open_audio(self, claimed: dict):
+        """Opens the line's audio, to be read as it arrives; the caller closes it."""
         request = urllib.request.Request(f"{self.config['server'].rstrip('/')}/api/controller/speech/{claimed['actionId']}")
         request.add_header("authorization", f"Bearer {self.config['token']}")
-        with urllib.request.urlopen(request, timeout=30) as response:
-            return response.read()
+        return urllib.request.urlopen(request, timeout=30)
 
     def play_line(self, claimed: dict, report, fetch=None) -> None:
-        """Requirement 2.11 and 8.3: `sent`/`successful`, with the speaker's reading as evidence, only when the player
-        exited without error; never "heard"."""
+        """Requirement 2.11 and 8.3: `sent`/`successful`, with the speaker's reading as evidence, only when the whole line
+        arrived and the player exited without error; never "heard". The line plays while it downloads. `fetch` (tests)
+        returns the audio, as bytes or as something to read."""
         self.read_settings()
         if not self.speak_enabled():
             return report(claimed, "not_sent", "failed", "Speaking is turned off by the owner, so the line wasn't played.")
         if self.quiet_now():
             return report(claimed, "not_sent", "failed", "It is quiet hours, so the line wasn't played.")
+        source, began = None, {}
         try:
-            audio = (fetch or self.fetch_audio)(claimed)
-        except (urllib.error.URLError, OSError, ValueError) as error:
-            log(f"Couldn't fetch a line's audio: {error}")
-            return report(claimed, "not_sent", "failed", "Couldn't fetch the audio.")
-        if not audio:
-            return report(claimed, "not_sent", "failed", "Couldn't fetch the audio.")
-        self.gate.hold("speaking")
-        if self.lights is not None:
-            self.lights.show("speaking")
-        # A Mate knows its Body: the moment the player is handed the line, to the millisecond, reported with the result.
-        started = iso_millis(time.time())
-        try:
-            played, said = self.speaker.play(audio)
+            try:
+                opened = (fetch or self.open_audio)(claimed)
+                if isinstance(opened, (bytes, bytearray)):
+                    source, expected = io.BytesIO(bytes(opened)), len(opened)
+                else:
+                    source, expected = opened, content_length(opened)
+                # The first quarter second, before the player starts: a reply that fails now plays nothing.
+                first, opened_at = b"", self.clock()
+                while len(first) < PREBUFFER_BYTES:
+                    piece = source.read(STREAM_CHUNK_BYTES)
+                    if not piece:
+                        break
+                    first += piece
+                    if self.clock() - opened_at > len(first) / BYTES_PER_SECOND + STREAM_SLACK_SECONDS:
+                        raise OSError("the audio arrived too slowly to play")
+            except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as error:
+                log(f"Couldn't fetch a line's audio: {error}")
+                return report(claimed, "not_sent", "failed", "Couldn't fetch the audio.")
+            if not first:
+                return report(claimed, "not_sent", "failed", "Couldn't fetch the audio.")
+
+            def on_start() -> None:
+                self.gate.hold("speaking")
+                began["held"] = True
+                if self.lights is not None:
+                    self.lights.show("speaking")
+                # A Mate knows its Body: the moment the player is handed the line, to the millisecond, reported with
+                # the result.
+                began["started"] = iso_millis(time.time())
+            try:
+                played, said, sent = self.speaker.play_stream(first, source, expected, on_start)
+            finally:
+                if began.get("held"):
+                    self.gate.release("speaking")
+                    if self.lights is not None:
+                        self.lights.show("listening" if self.recorder is not None and self.recorder.open else None)
         finally:
-            self.gate.release("speaking")
-            if self.lights is not None:
-                self.lights.show("listening" if self.recorder is not None and self.recorder.open else None)
+            if source is not None:
+                try:
+                    source.close()  # a line cut short stops downloading: the board's link may be metered
+                except Exception:  # noqa: BLE001
+                    pass
+        started = began.get("started")
         if played:
-            # The board saw the player finish the line without an error: that is its own reading of its speaker, before
-            # (not played) and after (played), and the classifier counts it as the outcome's evidence.
+            # The board saw the whole line arrive and the player finish it without an error: that is its own reading of
+            # its speaker, before (not played) and after (played), and the classifier counts it as the outcome's evidence.
             return report(claimed, "sent", "successful", said, evidence={
                 "capability": claimed.get("capability") or SPEAK, "before": "not played", "value": "played", "wanted": "played",
                 "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, started=started)
-        return report(claimed, "sent" if "stopped" in said else "not_sent", "failed", said, started=started)
+        return report(claimed, "sent" if sent else "not_sent", "failed", said, started=started)
 
     # ── the lights, for the owner's Try it ──
     def show_light(self, claimed: dict, colour: str, report) -> None:

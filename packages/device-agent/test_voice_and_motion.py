@@ -4,6 +4,7 @@ an accelerometer, the network or a real service: every part is a stand-in.
 """
 from __future__ import annotations
 
+import http.client
 import io
 import math
 import struct
@@ -51,9 +52,11 @@ class Process:
         self.error = error
         self.given = None
         self.terminated = False
+        self.killed = False
+        self.stdin = Pipe(self)
 
     def communicate(self, data=None, timeout=None):
-        self.given = data
+        self.given = data if data is not None else bytes(self.stdin.written)
         return b"", self.error
 
     def terminate(self):
@@ -64,6 +67,55 @@ class Process:
 
     def kill(self):
         self.terminated = True
+        self.killed = True
+
+
+class Pipe:
+    """The player's stdin: records what it is handed, and refuses it once the player is gone."""
+
+    def __init__(self, process, broken=False):
+        self.process = process
+        self.written = bytearray()
+        self.writes: list = []
+        self.broken = broken
+
+    def write(self, data):
+        if self.broken or self.process.terminated:
+            raise BrokenPipeError(32, "Broken pipe")
+        self.written += data
+        self.writes.append(bytes(data))
+        return len(data)
+
+    def flush(self):
+        pass
+
+    def close(self):
+        pass
+
+
+class Stream:
+    """A line's audio arriving in pieces. Each read hands out the next item: bytes, an error to raise, or a callable run
+    first (to look at what the player holds by then, or move a clock on)."""
+
+    def __init__(self, *items, length=None):
+        self.items = list(items)
+        self.headers = {"content-length": str(length)} if length is not None else {}
+        self.closed = False
+        self.reads = 0
+
+    def read(self, _count=-1):
+        self.reads += 1
+        while self.items and callable(self.items[0]) and not isinstance(self.items[0], BaseException):
+            self.items.pop(0)()
+        if not self.items:
+            return b""
+        item = self.items.pop(0)
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+    def close(self):
+        self.closed = True
 
 
 class Popen:
@@ -358,6 +410,144 @@ class SpeakingTest(unittest.TestCase):
         part = vm.VoiceAndMotion({"server": "x", "token": "t"}, lambda *a: None, lambda *a, **k: {}, start_thread=lambda t: None)
         part.speak({"actionId": "a1"}, lambda claimed, sent, outcome, summary: reports.append((sent, outcome, summary)))
         self.assertEqual(reports, [("not_sent", "failed", "This board has no speaker.")])
+
+
+class StreamingTest(unittest.TestCase):
+    """Board 0.6.1: a line plays while it downloads, and is successful only when all of it arrived and the player
+    finished it."""
+
+    def test_a_line_starts_playing_before_the_rest_of_it_has_arrived(self):
+        process = Process(0)
+        part, _s, _u, reports, report, *_ = voice(popen=Popen(process))
+        head, middle, tail = pcm(0.25, 5), pcm(0.5, 6), pcm(0.5, 7)
+        seen = {}
+
+        def look():
+            # Read after the first quarter second: the player already holds it, the gate is held and the lights show it.
+            seen["handed"] = bytes(process.stdin.written)
+            seen["held"] = "speaking" in part.gate.reasons
+            seen["lights"] = part.lights.colour
+            seen["locked"] = part.speaker.lock.locked()
+            seen["started"] = report.started[:]
+        stream = Stream(head, look, middle, tail, length=len(head + middle + tail))
+        part.play_line({"actionId": "a1"}, report, fetch=lambda claimed: stream)
+        self.assertEqual(seen["handed"], head)
+        self.assertTrue(seen["held"])
+        self.assertEqual(seen["lights"], "speaking")
+        self.assertTrue(seen["locked"])
+        self.assertEqual(reports, [("sent", "successful", "Played the line through the speaker.")])
+        self.assertEqual(process.given, head + middle + tail)
+        self.assertGreater(len(process.stdin.writes), 1)
+        self.assertFalse(process.killed)
+        self.assertEqual(report.evidence[0]["value"], "played")
+        self.assertRegex(report.started[0], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$")
+        self.assertEqual(part.gate.reasons, set())
+        self.assertEqual(part.lights.shown, ["speaking", None])
+        self.assertTrue(stream.closed)
+        self.assertFalse(part.speaker.playing)
+
+    def test_a_download_that_fails_part_way_is_cut_short_failed_and_the_player_is_stopped(self):
+        for broken in (OSError(104, "Connection reset by peer"), http.client.IncompleteRead(b"", 100)):
+            process = Process(0)
+            part, _s, _u, reports, report, *_ = voice(popen=Popen(process))
+            stream = Stream(pcm(0.25), broken, pcm(0.5), length=vm.BYTES_PER_SECOND)
+            part.play_line({"actionId": "a1"}, report, fetch=lambda claimed: stream)
+            self.assertEqual(reports, [("sent", "failed", "The audio stopped arriving before the end of the line.")])
+            self.assertTrue(process.killed)
+            self.assertEqual(report.evidence, [None])
+            self.assertIsNotNone(report.started[0])
+            self.assertTrue(stream.closed)
+            self.assertEqual(part.gate.reasons, set())
+
+    def test_a_download_that_ends_short_of_its_length_is_not_a_played_line(self):
+        process = Process(0)
+        part, _s, _u, reports, report, *_ = voice(popen=Popen(process))
+        part.play_line({"actionId": "a1"}, report, fetch=lambda claimed: Stream(pcm(0.25), pcm(0.25), length=vm.BYTES_PER_SECOND))
+        self.assertEqual(reports, [("sent", "failed", "The audio stopped arriving before the end of the line.")])
+        self.assertTrue(process.killed)
+        self.assertEqual(report.evidence, [None])
+
+    def test_a_download_that_trickles_far_slower_than_the_line_ends_at_its_deadline(self):
+        process = Process(0)
+        clock = Clock()
+        part, _s, _u, reports, report, *_ = voice(popen=Popen(process), clock=clock)
+        stream = Stream(pcm(0.25), lambda: clock.sleep(vm.STREAM_SLACK_SECONDS + 5), pcm(0.1), pcm(0.5), length=vm.BYTES_PER_SECOND)
+        part.play_line({"actionId": "a1"}, report, fetch=lambda claimed: stream)
+        self.assertEqual(reports, [("sent", "failed", "The audio stopped arriving before the end of the line.")])
+        self.assertTrue(process.killed)
+        self.assertEqual(report.evidence, [None])
+
+    def test_a_download_that_stalls_is_ended_by_the_watch_which_stops_the_player(self):
+        process = Process(0)
+        clock = Clock()
+        part, _s, _u, reports, report, *_ = voice(popen=Popen(process), clock=clock)
+        stream = Stream(pcm(0.25), length=vm.BYTES_PER_SECOND)
+
+        def stall(_count=-1):
+            # Nothing arrives: the clock passes the deadline, and the read stays blocked until the watch closes it.
+            clock.sleep(vm.STREAM_SLACK_SECONDS + 5)
+            for _ in range(200):
+                if stream.closed:
+                    raise OSError(9, "Bad file descriptor")
+                time.sleep(0.025)
+            raise AssertionError("the watch never ended the stalled download")
+        first = stream.read
+        stream.read = lambda count=-1: first(count) if stream.reads == 0 else stall(count)
+        with mock.patch.object(vm, "STREAM_WATCH_SECONDS", 0.01):
+            part.play_line({"actionId": "a1"}, report, fetch=lambda claimed: stream)
+        self.assertEqual(reports, [("sent", "failed", "The audio stopped arriving before the end of the line.")])
+        self.assertTrue(process.killed)
+        self.assertEqual(report.evidence, [None])
+        self.assertFalse(part.speaker.playing)
+
+    def test_turning_speaking_off_stops_a_line_while_it_downloads(self):
+        process = Process(0)
+        part, _s, _u, reports, report, *_ = voice(popen=Popen(process))
+        stream = Stream(pcm(0.25), lambda: part.speaker.stop(), pcm(0.5), pcm(0.5), length=vm.BYTES_PER_SECOND + vm.BYTES_PER_SECOND // 4)
+        part.play_line({"actionId": "a1"}, report, fetch=lambda claimed: stream)
+        self.assertEqual(reports, [("sent", "failed", "It was stopped: the owner turned speaking off.")])
+        self.assertTrue(process.terminated)
+        self.assertEqual(bytes(process.stdin.written), pcm(0.25))
+        self.assertEqual(report.evidence, [None])
+        self.assertTrue(stream.closed)
+
+    def test_a_download_that_fails_before_any_audio_plays_nothing(self):
+        for stream in (Stream(OSError("no route")), Stream(), Stream(pcm(0.1), OSError(104, "reset"))):
+            popen = Popen(Process(0))
+            part, _s, _u, reports, report, *_ = voice(popen=popen)
+            part.play_line({"actionId": "a1"}, report, fetch=lambda claimed: stream)
+            self.assertEqual(reports, [("not_sent", "failed", "Couldn't fetch the audio.")])
+            self.assertEqual(popen.commands, [])
+            self.assertEqual(part.lights.shown, [])
+            self.assertEqual(part.gate.reasons, set())
+            self.assertEqual(report.started, [None])
+            self.assertTrue(stream.closed)
+
+    def test_a_player_that_dies_while_it_is_handed_the_line_says_why_and_was_not_sent(self):
+        process = Process(1, error=b"aplay: main:850: audio open error: No such device")
+        process.stdin.broken = True
+        part, _s, _u, reports, report, *_ = voice(popen=Popen(process))
+        part.play_line({"actionId": "a1"}, report, fetch=lambda claimed: Stream(pcm(0.25), pcm(0.5), length=vm.BYTES_PER_SECOND * 3 // 4))
+        self.assertEqual(reports[0][:2], ("not_sent", "failed"))
+        self.assertIn("status 1: aplay: main:850: audio open error: No such device", reports[0][2])
+        self.assertEqual(report.evidence, [None])
+
+    def test_the_test_tone_still_plays_whole(self):
+        process = Process(0)
+        speaker = vm.Speaker("plughw:1,0", Popen(process))
+        self.assertEqual(speaker.play(vm.tone(0.1)), (True, "Played the line through the speaker."))
+        self.assertEqual(process.given, vm.tone(0.1))
+
+    def test_the_audio_is_fetched_with_the_boards_token(self):
+        part, *_ = voice()
+        response = mock.MagicMock()
+        with mock.patch("urllib.request.urlopen", return_value=response) as urlopen:
+            self.assertIs(part.open_audio({"actionId": "a1"}), response)
+        request = urlopen.call_args[0][0]
+        self.assertEqual(request.full_url, "https://example.invalid/api/controller/speech/a1")
+        self.assertEqual(request.get_header("Authorization"), "Bearer t")
+        self.assertEqual(vm.content_length(Stream(length=12)), 12)
+        self.assertIsNone(vm.content_length(Stream()))
 
 
 class LightsTest(unittest.TestCase):
@@ -867,7 +1057,7 @@ if __name__ == "__main__":
 
 
 class KnowsItsBodyTest(unittest.TestCase):
-    """A Mate knows its Body, board 0.6.0: the idle claim is a long poll, and a played line says when it started."""
+    """A Mate knows its Body, board 0.6.0 and later: the idle claim is a long poll, and a played line says when it started."""
 
     class Runner(ActionRunner):
         def __init__(self):
@@ -880,8 +1070,8 @@ class KnowsItsBodyTest(unittest.TestCase):
     class Stop(Exception):
         pass
 
-    def test_the_agent_is_version_0_6_0(self):
-        self.assertEqual(animates_agent.VERSION, "0.6.0")
+    def test_the_agent_is_version_0_6_1(self):
+        self.assertEqual(animates_agent.VERSION, "0.6.1")
 
     def test_an_idle_claim_asks_the_server_to_wait_and_a_claim_during_a_run_does_not(self):
         bodies = []

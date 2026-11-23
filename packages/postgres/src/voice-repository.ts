@@ -45,7 +45,7 @@ export const NOT_HEARD_SQL = `coalesce(o.fact->'heard', 'false'::jsonb) <> 'true
           CROSS JOIN LATERAL jsonb_array_elements(heard_model.capability_definitions) AS heard_item
           WHERE heard_on.provider_id = o.provider_id AND heard_item->>'name' = o.observation_type AND heard_item->'heard' = 'true'::jsonb)`;
 
-/** Everything the `speak` work needs to decide whether a posted line is said aloud, and how. */
+/** Everything saying a posted line aloud needs, in its turn or from a `speak` job: whether it is said, and how. */
 export type SpokenLineContext = Readonly<{
   messageId: string;
   /** When the line was posted, ISO. */
@@ -57,6 +57,8 @@ export type SpokenLineContext = Readonly<{
   mateName: string | null;
   /** A Mate knows its Body: the line is words its Mate chose to say aloud (`request.saidAloud`); no other line is spoken. */
   saidAloud: boolean;
+  /** A Speak_Action for this line already exists: it is said aloud once, so nothing more is done for it. */
+  queued: boolean;
   /** The voice the Mate's settings name (`profile.speechVoice`), or null. */
   speechVoice: string | null;
   /** The Mate's own Body, when it has one. */
@@ -158,7 +160,10 @@ export class PgVoiceRepository implements VoiceRepository {
              mate.display_name AS mate_name, coalesce(m.request->'saidAloud' = 'true'::jsonb, false) AS said_aloud,
              e.time_zone, p.id AS provider_id, p.paused_at, d.voice_settings,
              c.owner_enabled AND NOT c.hidden_by_owner AND p.paused_at IS NULL AS speak_enabled,
-             c.status = 'available' AS speak_working
+             c.status = 'available' AS speak_working,
+             EXISTS (SELECT 1 FROM app.action_record AS a
+                     WHERE a.organization_id = m.organization_id AND a.environment_id = m.environment_id
+                       AND a.command->>'action' = 'speak' AND a.parameters->>'line' = m.id::text) AS queued
       FROM app.channel_message AS m
       JOIN app.environment AS e ON e.organization_id = m.organization_id AND e.id = m.environment_id
       LEFT JOIN app.mate AS mate ON mate.organization_id = m.organization_id AND mate.id = m.sender_mate_id
@@ -189,6 +194,7 @@ export class PgVoiceRepository implements VoiceRepository {
       mateId: row.sender_mate_id === null || row.sender_mate_id === undefined ? null : String(row.sender_mate_id),
       mateName: typeof row.mate_name === "string" ? row.mate_name : null,
       saidAloud: row.said_aloud === true,
+      queued: row.queued === true,
       speechVoice: typeof row.speech_voice === "string" && row.speech_voice !== "" ? row.speech_voice : null,
       providerId: row.provider_id === null || row.provider_id === undefined ? null : String(row.provider_id),
       speakEnabled: row.speak_enabled === true,

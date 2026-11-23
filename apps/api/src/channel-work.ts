@@ -399,17 +399,81 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
   }
 
   /**
-   * A board's voice: once a Mate's line is posted, one `speak` job decides whether it is said aloud. Only a Mate whose
-   * Body has a speaker gets one; a failure here is logged and never touches the line.
+   * A board's voice: once a Mate's line is posted, it is said aloud at once, in the same turn, so the board does not wait
+   * behind the next Mate's turn in the queue. Only a Mate whose Body has a speaker is spoken for. An unexpected failure
+   * leaves one `speak` job to try again (keyed by the line, and a line already queued is never queued twice); nothing here
+   * ever touches the line or fails the turn.
    */
   async function queueSpeaking(job: ClaimedWork, as: (operation: string) => VerifiedPrincipalContext, mate: ChannelMate, messageId: string): Promise<void> {
     if (!(mate.body?.capabilities ?? []).some((capability) => capability.action?.do === SPEAK_VERB)) return;
+    // Without the speech service and the audio store no line is said aloud, so there is nothing to do or try again.
+    if (dependencies.speech === undefined || dependencies.speechAudio === undefined) return;
+    try {
+      await sayLineAloud(job, as, messageId);
+      return;
+    } catch (error) {
+      // Only the error's name: its message could carry the words.
+      log(`${mate.name}'s line ${messageId} wasn't said aloud at once (${error instanceof Error ? error.name : "unknown"}); it will be tried again.`);
+    }
     try {
       await runner.run(as("character_write"), (repositories) => repositories.pendingWork.enqueue({
         environmentId: job.environmentId, kind: "speak", payload: { messageId }, dedupeKey: `speak:${messageId}`,
       }));
     } catch (error) {
       log(`${mate.name}'s line ${messageId} wasn't queued to be said aloud: ${error instanceof Error ? error.name : "unknown"}`);
+    }
+  }
+
+  /**
+   * A Mate's posted line becomes a Speak_Action on its own Body, or nothing. A refusal its limits explain is told to the
+   * Mate; any other failure is thrown, for the caller to try again. The text and the audio are never logged.
+   */
+  async function sayLineAloud(job: ClaimedWork, as: (operation: string) => VerifiedPrincipalContext, messageId: string): Promise<void> {
+    const { speech, speechAudio } = dependencies;
+    if (speech === undefined || speechAudio === undefined || messageId === "") return;
+    const line = await runner.run(as("character_write"), (repositories) => repositories.voice.spokenLine(job.environmentId, messageId));
+    // A Mate knows its Body: only words a Mate chose to say aloud are ever spoken, and only on its own Body.
+    if (line === null || line.senderKind !== "mate" || line.mateId === null || line.providerId === null || !line.saidAloud) return;
+    // A line is said aloud once: already queued (in its turn, or by an earlier try), there is nothing more to do or tell.
+    if (line.queued) return;
+    // Its limits changed since its turn: it is told in its next turn that its words were not said (Requirement 4.3).
+    const unsaid = (reason: string) => tellUnsaid(job, as, { id: line.mateId!, name: line.mateName ?? "" }, reason);
+    if (!line.speakEnabled) return unsaid("The owner has turned it off.");
+    if (!line.speakWorking) return unsaid("It is not working now.");
+    const at = new Date(now());
+    if (at.getTime() - Date.parse(line.createdAt) > SPEAK_FRESH_MS) return unsaid("It waited too long; the room has moved on.");
+    if (inQuietHours(at, line.settings, line.timeZone)) return unsaid("It is quiet hours, so nothing is said aloud now.");
+    const words = spokenText(line.body);
+    if (words === "") return;
+    const started = now();
+    const audio = await speech.synthesize(words, speechVoiceFor(line.speechVoice, speech.voices()));
+    if (audio === null) {
+      log(`Line ${messageId} wasn't said aloud: the speech service made no audio.`);
+      return unsaid("The speech service made no audio.");
+    }
+    // How long the audio took to make, with no words (Requirement 7.1).
+    log(`voice audio: line ${messageId} made in ${now() - started}ms`);
+    const audioId = randomUUID();
+    const objectKey = speechObjectKey(job.organizationId, job.environmentId, audioId);
+    await speechAudio.put(objectKey, audio);
+    try {
+      const actionId = await runner.run(as("character_write"), async (repositories) => {
+        const queued = await repositories.voice.queueSpeech({
+          environmentId: job.environmentId, mateId: line.mateId!, audioId, bytes: audio.byteLength, lineId: messageId,
+        });
+        // Its audio is deleted once the action is over, whether a board played it or not.
+        await repositories.pendingWork.enqueue({
+          environmentId: job.environmentId, kind: "speak", payload: { sweep: queued, round: 0 },
+          dedupeKey: `speak-sweep:${queued}:0`, runAfter: new Date(now() + SPEECH_SWEEP_MS),
+        });
+        return queued;
+      });
+      log(`Line ${messageId} is queued to be said aloud as ${actionId}.`);
+    } catch (error) {
+      await speechAudio.delete(objectKey);
+      if (!(error instanceof VoiceError)) throw error;
+      log(`Line ${messageId} wasn't said aloud: ${error.message}`);
+      await unsaid(error.message);
     }
   }
 
@@ -433,59 +497,15 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
   return {
     ...(dependencies.social === undefined ? {} : socialWorkHandlers({ ...dependencies.social, runner, log })),
 
-    // A board's voice: a Mate's posted line becomes a Speak_Action on its own Body, or nothing; and a line's audio is
-    // deleted once its action is over. The text and the audio are never logged.
+    // A board's voice: a line its turn could not say aloud at once is tried again here; and a line's audio is deleted
+    // once its action is over. The text and the audio are never logged.
     speak: async (job, as) => {
       const sweep = text(job.payload.sweep);
       if (sweep !== "") {
         await sweepSpeech(job, as, sweep, typeof job.payload.round === "number" ? job.payload.round : 0);
         return;
       }
-      const { speech, speechAudio } = dependencies;
-      const messageId = text(job.payload.messageId);
-      if (speech === undefined || speechAudio === undefined || messageId === "") return;
-      const line = await runner.run(as("character_write"), (repositories) => repositories.voice.spokenLine(job.environmentId, messageId));
-      // A Mate knows its Body: only words a Mate chose to say aloud are ever spoken, and only on its own Body.
-      if (line === null || line.senderKind !== "mate" || line.mateId === null || line.providerId === null || !line.saidAloud) return;
-      // Its limits changed since its turn: it is told in its next turn that its words were not said (Requirement 4.3).
-      const unsaid = (reason: string) => tellUnsaid(job, as, { id: line.mateId!, name: line.mateName ?? "" }, reason);
-      if (!line.speakEnabled) return unsaid("The owner has turned it off.");
-      if (!line.speakWorking) return unsaid("It is not working now.");
-      const at = new Date(now());
-      if (at.getTime() - Date.parse(line.createdAt) > SPEAK_FRESH_MS) return unsaid("It waited too long; the room has moved on.");
-      if (inQuietHours(at, line.settings, line.timeZone)) return unsaid("It is quiet hours, so nothing is said aloud now.");
-      const words = spokenText(line.body);
-      if (words === "") return;
-      const started = now();
-      const audio = await speech.synthesize(words, speechVoiceFor(line.speechVoice, speech.voices()));
-      if (audio === null) {
-        log(`Line ${messageId} wasn't said aloud: the speech service made no audio.`);
-        return unsaid("The speech service made no audio.");
-      }
-      // How long the audio took to make, with no words (Requirement 7.1).
-      log(`voice audio: line ${messageId} made in ${now() - started}ms`);
-      const audioId = randomUUID();
-      const objectKey = speechObjectKey(job.organizationId, job.environmentId, audioId);
-      await speechAudio.put(objectKey, audio);
-      try {
-        const actionId = await runner.run(as("character_write"), async (repositories) => {
-          const queued = await repositories.voice.queueSpeech({
-            environmentId: job.environmentId, mateId: line.mateId!, audioId, bytes: audio.byteLength, lineId: messageId,
-          });
-          // Its audio is deleted once the action is over, whether a board played it or not.
-          await repositories.pendingWork.enqueue({
-            environmentId: job.environmentId, kind: "speak", payload: { sweep: queued, round: 0 },
-            dedupeKey: `speak-sweep:${queued}:0`, runAfter: new Date(now() + SPEECH_SWEEP_MS),
-          });
-          return queued;
-        });
-        log(`Line ${messageId} is queued to be said aloud as ${actionId}.`);
-      } catch (error) {
-        await speechAudio.delete(objectKey);
-        if (!(error instanceof VoiceError)) throw error;
-        log(`Line ${messageId} wasn't said aloud: ${error.message}`);
-        await unsaid(error.message);
-      }
+      await sayLineAloud(job, as, text(job.payload.messageId));
     },
     // One Perception: every Mate that receives it thinks, and the one that most wants to speak, if any, does.
     perceive: async (job, as) => {

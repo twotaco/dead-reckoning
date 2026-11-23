@@ -1,10 +1,10 @@
 import { ACTIVE_MEMORIES_MAX, FACT_HISTORY_GIVEN as MEMORY_FACT_HISTORY_GIVEN, mateSystem, MOMENT_CAP, noteModelUsage, THINK_SYSTEM } from "@dead-reckoning/application";
 import fc from "fast-check";
 import type {
-  ChannelModel, Consolidation, ConsolidationInput, DirectorChoice, EstablishInput, Established, DirectorInput, MateThought, MateTurn, MateTurnInput, Reflection, ReflectionInput, SummaryInput, ThoughtInput,
+  ChannelModel, Consolidation, ConsolidationInput, DirectorChoice, EstablishInput, Established, DirectorInput, MateThought, MateTurn, MateTurnInput, Reflection, ReflectionInput, SpeechService, SummaryInput, ThoughtInput,
 } from "@dead-reckoning/application";
 import { ROOMBA_960_BOUNDED_MOVEMENT_POLICY, resolveMovementSettings } from "@dead-reckoning/domain";
-import { DeviceActionError, FACT_HISTORY_GIVEN } from "@dead-reckoning/postgres";
+import { DeviceActionError, FACT_HISTORY_GIVEN, VoiceError } from "@dead-reckoning/postgres";
 import type {
   ChannelMate,
   ChannelObservation,
@@ -98,6 +98,8 @@ function harness(options: Readonly<{
   memberContext?: { addresseeMateIds: string[]; previous: { sequence: number; at: string } | null };
   /** More of a repository than the defaults give, by name, for movement. */
   extra?: Record<string, Record<string, unknown>>;
+  /** A board's voice: a stand-in speech service and audio store, so a line said aloud is made and queued. */
+  voice?: boolean;
 }> = {}) {
   const addedFacts: Record<string, unknown>[] = [];
   const retiredFacts: unknown[][] = [];
@@ -112,6 +114,9 @@ function harness(options: Readonly<{
   const thoughts: Record<string, unknown>[] = [...(options.thoughts ?? [])];
   let reflectedThoughts = 0;
   const observations = new Map((options.observations ?? [motion, damp]).map((item) => [item.id, item]));
+  const clock = options.now ?? Date.now;
+  /** What the stand-in speech service, audio store and voice repository were asked. */
+  const voiced = { synthesized: [] as string[], put: [] as string[], deleted: [] as string[], speech: [] as Record<string, unknown>[] };
   const repositories = {
     channel: {
       observation: async (_env: string, id: string) => observations.get(id) ?? null,
@@ -197,7 +202,25 @@ function harness(options: Readonly<{
         return `job-${queued.length}`;
       },
     },
-    voice: { mateSpeechState: async () => ({ present: true, speakEnabled: true, speakWorking: true, quietNow: false, listening: "button" }) },
+    voice: {
+      mateSpeechState: async () => ({ present: true, speakEnabled: true, speakWorking: true, quietNow: false, listening: "button" }),
+      // A posted line as the database gives it back, posted just now, on Moulder's Body with its speaker on.
+      spokenLine: async (_env: string, messageId: string) => {
+        const message = posted[Number(messageId.replace("msg-", "")) - 1] as { body?: string; senderKind?: string; senderMateId?: string; senderLabel?: string; request?: { saidAloud?: boolean } } | undefined;
+        if (message === undefined) return null;
+        return {
+          messageId, createdAt: new Date(clock()).toISOString(), body: message.body ?? "", senderKind: message.senderKind ?? "", mateId: message.senderMateId ?? null,
+          mateName: message.senderLabel ?? null, saidAloud: message.request?.saidAloud === true, queued: voiced.speech.some((held) => held.lineId === messageId),
+          speechVoice: null, providerId: "p-roomba", speakEnabled: true, speakWorking: true, settings: {}, timeZone: "UTC",
+        };
+      },
+      // The database queues a line once (its unique index).
+      queueSpeech: async (input: Record<string, unknown>) => {
+        if (voiced.speech.some((held) => held.lineId === input.lineId)) throw new VoiceError("invalid_input", "That line is already queued to be said aloud.");
+        voiced.speech.push(input);
+        return `speech-${voiced.speech.length}`;
+      },
+    },
     events: {
       insertTurnInputRecord: async (_env: string, input: Record<string, unknown>) => { turnInputs.push(input); },
       insertModelUsageRecord: async (_env: string, input: Record<string, unknown>) => { usage.push(input); },
@@ -233,11 +256,23 @@ function harness(options: Readonly<{
   } satisfies ChannelModel;
   const stills = { read: vi.fn(async () => new Uint8Array([0xff, 0xd8])) };
   const logged: string[] = [];
-  const handlers = channelWorkHandlers({ runner, model, stills, log: (line) => logged.push(line), ...(options.now === undefined ? {} : { now: options.now }) });
+  const speech: SpeechService = {
+    voices: () => ["Matthew"],
+    synthesize: async (words) => { voiced.synthesized.push(words); return new Uint8Array(32_000).fill(1); },
+    transcribe: async () => null,
+  };
+  const speechAudio = {
+    put: async (key: string) => { voiced.put.push(key); },
+    delete: async (key: string) => { voiced.deleted.push(key); },
+  };
+  const handlers = channelWorkHandlers({
+    runner, model, stills, log: (line) => logged.push(line), ...(options.now === undefined ? {} : { now: options.now }),
+    ...(options.voice === true ? { speech, speechAudio } : {}),
+  });
   const run = (kind: ClaimedWork["kind"], payload: Record<string, unknown>, attempts = 1) => handlers[kind]!({
     id: "job", organizationId: "org", environmentId: ENV, kind, payload, attempts, agentPrincipalId: "agent",
   }, as);
-  return { run, logged, thoughts, posted, queued, proposed, model, stills, summaries, continuities, turnInputs, usage, addedFacts, retiredFacts, replacedFacts };
+  return { run, logged, thoughts, posted, queued, proposed, model, stills, summaries, continuities, turnInputs, usage, addedFacts, retiredFacts, replacedFacts, voiced, speechAudio };
 }
 
 /** The step whose number an Urge reaches, for stubs that think in numbers. */
@@ -2129,10 +2164,14 @@ describe("a Mate knows its Body: saying aloud and using an action for itself", (
   const speaks = (name: string) => async (input: ThoughtInput): Promise<MateThought> => ({
     urgeStep: input.mate.name === name ? "new_and_matters_now" : "nothing", urge: input.mate.name === name ? 0.9 : 0, importance: 3, reason: "r", text: "t", cites: [],
   });
-  const speakJobs = (queued: Record<string, unknown>[]) => queued.filter((work) => work.kind === "speak").map((work) => work.payload);
+  /** The `speak` jobs that would say a line aloud later, apart from the sweeps that delete a line's audio. */
+  const speakJobs = (queued: Record<string, unknown>[]) => queued
+    .filter((work) => work.kind === "speak" && (work.payload as Record<string, unknown>).sweep === undefined).map((work) => work.payload);
+  const sweeps = (queued: Record<string, unknown>[]) => queued
+    .filter((work) => work.kind === "speak" && (work.payload as Record<string, unknown>).sweep !== undefined).map((work) => work.payload);
 
-  it("posts words said aloud first, as the Mate's own line marked said aloud, and queues only that line to be spoken", async () => {
-    const { run, model, posted, queued, turnInputs } = harness({ crew: cast });
+  it("posts words said aloud first, as the Mate's own line marked said aloud, and says only that line aloud", async () => {
+    const { run, model, posted, queued, turnInputs, voiced } = harness({ crew: cast, voice: true });
     model.speak.mockResolvedValueOnce(turn({ say: "In the channel.", sayAloud: "Hello, room." }));
     await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
     expect(posted).toEqual([
@@ -2140,15 +2179,100 @@ describe("a Mate knows its Body: saying aloud and using an action for itself", (
       expect.objectContaining({ senderKind: "mate", senderMateId: "moulder", body: "In the channel." }),
     ]);
     expect(posted[1]).not.toHaveProperty("request.saidAloud");
-    expect(speakJobs(queued)).toEqual([{ messageId: "msg-1" }]);
+    expect(voiced.synthesized).toEqual(["Hello, room."]);
+    expect(voiced.speech).toEqual([expect.objectContaining({ mateId: "moulder", lineId: "msg-1", bytes: 32_000 })]);
+    expect(speakJobs(queued)).toEqual([]);
     expect(turnInputs.map((input) => input.channelEntryId)).toEqual(["msg-1", "msg-2"]);
   });
 
-  it("never queues a plain Channel line to be spoken (Requirement 4.1)", async () => {
-    const { run, model, queued } = harness({ crew: cast });
+  it("never says a plain Channel line aloud (Requirement 4.1)", async () => {
+    const { run, model, queued, voiced } = harness({ crew: cast, voice: true });
     model.speak.mockResolvedValueOnce(turn({ say: "Only in the channel." }));
     await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
     expect(speakJobs(queued)).toEqual([]);
+    expect(voiced.synthesized).toEqual([]);
+    expect(voiced.speech).toEqual([]);
+  });
+
+  it("queues the Speak_Action within the turn that said it, with its sweep, and leaves no speak job behind", async () => {
+    for (const how of ["mate_turn", "perceive"] as const) {
+      const { run, model, queued, voiced, logged } = harness({ crew: cast, voice: true });
+      model.think.mockImplementation(speaks("Moulder"));
+      model.speak.mockResolvedValueOnce(turn({ sayAloud: "Hello, room." }));
+      if (how === "mate_turn") await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+      else await run("perceive", { perception: owner, receiverMateIds: ["moulder", "deep-focus", "scullery"], momentId: "moment-1", mateLines: 0 });
+      // Already there when the turn's handler returns: the board does not wait behind the next turn in the queue.
+      expect(voiced.speech).toEqual([expect.objectContaining({ lineId: "msg-1" })]);
+      expect(voiced.put).toHaveLength(1);
+      expect(speakJobs(queued)).toEqual([]);
+      expect(sweeps(queued)).toEqual([{ sweep: "speech-1", round: 0 }]);
+      expect(logged.join("\n")).not.toContain("Hello, room.");
+    }
+  });
+
+  it("leaves one speak job, keyed by the line, when saying it at once fails unexpectedly, and never logs the words", async () => {
+    const { run, model, queued, voiced, logged, posted } = harness({ crew: cast, voice: true, extra: {
+      voice: { queueSpeech: async () => { throw new Error("connection lost while saying Hello, room."); } },
+    } });
+    model.speak.mockResolvedValueOnce(turn({ sayAloud: "Hello, room." }));
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(queued.filter((work) => work.kind === "speak")).toEqual([
+      expect.objectContaining({ payload: { messageId: "msg-1" }, dedupeKey: "speak:msg-1" }),
+    ]);
+    // Its audio is not kept, the Mate is not told it was refused, and the words are in no log line.
+    expect(voiced.deleted).toEqual(voiced.put);
+    expect(posted.filter((message) => message.senderKind === "director")).toEqual([]);
+    expect(logged.join("\n")).not.toContain("Hello, room.");
+    expect(logged).toContainEqual(expect.stringContaining("wasn't said aloud at once (Error)"));
+  });
+
+  it("says a line aloud from its speak job when its turn could not, and only once", async () => {
+    const { run, model, queued, voiced, posted, speechAudio } = harness({ crew: cast, voice: true });
+    const put = speechAudio.put;
+    // The audio store fails once, in the turn.
+    speechAudio.put = async () => { speechAudio.put = put; throw new Error("storage unavailable"); };
+    model.speak.mockResolvedValueOnce(turn({ sayAloud: "Hello, room." }));
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(voiced.speech).toEqual([]);
+    expect(speakJobs(queued)).toEqual([{ messageId: "msg-1" }]);
+    await run("speak", { messageId: "msg-1" });
+    expect(voiced.speech).toEqual([expect.objectContaining({ lineId: "msg-1" })]);
+    expect(sweeps(queued)).toEqual([{ sweep: "speech-1", round: 0 }]);
+    expect(posted.filter((message) => message.senderKind === "director")).toEqual([]);
+  });
+
+  it("does nothing more for a line already queued, from a retried or late speak job (no double queue)", async () => {
+    const { run, model, queued, voiced, posted } = harness({ crew: cast, voice: true });
+    model.speak.mockResolvedValueOnce(turn({ sayAloud: "Hello, room." }));
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(voiced.speech).toHaveLength(1);
+    await run("speak", { messageId: "msg-1" });
+    await run("speak", { messageId: "msg-1" }, 2);
+    expect(voiced.synthesized).toEqual(["Hello, room."]);
+    expect(voiced.speech).toHaveLength(1);
+    expect(voiced.put).toHaveLength(1);
+    expect(sweeps(queued)).toHaveLength(1);
+    // Nothing tells the Mate its words were not said: they were.
+    expect(posted.filter((message) => message.senderKind === "director")).toEqual([]);
+  });
+
+  it("tells the Mate its words were not said when the database refuses them, with no speak job to try again", async () => {
+    const { run, model, queued, voiced, posted } = harness({ crew: cast, voice: true, extra: {
+      voice: { queueSpeech: async () => { throw new VoiceError("invalid_input", "Its speaker is not working."); } },
+    } });
+    model.speak.mockResolvedValueOnce(turn({ sayAloud: "Hello, room." }));
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(queued.filter((work) => work.kind === "speak")).toEqual([]);
+    expect(voiced.deleted).toEqual(voiced.put);
+    expect(posted.at(-1)).toMatchObject({ senderKind: "director", addresseeMateIds: ["moulder"], wakeReason: "none",
+      body: "Moulder: saying it aloud didn't go ahead. Its speaker is not working." });
+  });
+
+  it("queues nothing to say aloud without a speech service, as before", async () => {
+    const { run, model, queued } = harness({ crew: cast });
+    model.speak.mockResolvedValueOnce(turn({ sayAloud: "Hello, room." }));
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(queued.filter((work) => work.kind === "speak")).toEqual([]);
   });
 
   it("counts each line in the Moment, hands on the last, and lets a turn say aloud with no Channel line", async () => {
@@ -2169,12 +2293,12 @@ describe("a Mate knows its Body: saying aloud and using an action for itself", (
     expect(capped.posted[1]).toMatchObject({ request: { momentCapped: true } });
     expect(capped.queued.filter((work) => work.kind === "perceive")).toEqual([]);
 
-    const aloudOnly = harness({ crew: cast });
+    const aloudOnly = harness({ crew: cast, voice: true });
     aloudOnly.model.think.mockImplementation(speaks("Moulder"));
     aloudOnly.model.speak.mockResolvedValueOnce(turn({ sayAloud: "Hello, room." }));
     await aloudOnly.run("perceive", { perception: owner, receiverMateIds: ["moulder", "deep-focus", "scullery"], momentId: "moment-1", mateLines: 0 });
     expect(aloudOnly.posted).toEqual([expect.objectContaining({ body: "Hello, room.", request: { saidAloud: true } })]);
-    expect(speakJobs(aloudOnly.queued)).toEqual([{ messageId: "msg-1" }]);
+    expect(aloudOnly.voiced.speech).toEqual([expect.objectContaining({ lineId: "msg-1" })]);
     expect(aloudOnly.queued.filter((work) => work.kind === "perceive")).toEqual([expect.objectContaining({ payload: expect.objectContaining({ mateLines: 1 }) })]);
   });
 
