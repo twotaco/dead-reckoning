@@ -56,7 +56,7 @@ try:  # A board's voice and sense of motion: speaker, microphones, button, light
 except ImportError:
     voice_and_motion = None  # type: ignore[assignment]
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 SUPERVISE_SECONDS = 1  # well inside Safe Return Home's 5-second detection and start delays
 REST_CHECK_SECONDS = 5  # how often the board lets a Body at home go back to charging
 RETURN_SYNC_SECONDS = 60  # how often the board fetches the owner's return settings and reports status
@@ -935,6 +935,10 @@ SENT_ONCE_ON_RESTART = {
     "take-picture": "The agent restarted while taking the picture. It isn't taken again.",
 }
 ACTION_POLL_SECONDS = 5
+#: A Mate knows its Body: while idle, a claim waits on the server this long for an action (a long poll), so a line said
+#: aloud is claimed within about half a second of being queued. A server that ignores it answers at once, and the board
+#: then waits ACTION_POLL_SECONDS as before.
+CLAIM_WAIT_SECONDS = 20
 #: The verbs that move the Body, during which (and for a few seconds after) the accelerometer reports nothing.
 MOVING_VERBS = ("bounded-run", "bounded-movement-sequence", "dock", "find", "end-movement-loop")
 
@@ -1206,17 +1210,24 @@ class ActionRunner:
     def forever(self) -> None:
         self.recover()
         while True:
-            claimed = self.claim()
+            asked = time.monotonic()
+            claimed = self.claim(CLAIM_WAIT_SECONDS)
             if claimed:
                 self.run(claimed)
             # A line is handed to the speaker at once, so whatever waits behind it is claimed now, not five seconds later.
             if claimed and (claimed.get("command") or {}).get("action") == "speak":
                 continue
+            # The server waited with nothing to claim: ask again at once. One that answered at once (an older server, or
+            # an error) is asked again after the usual pause, as before.
+            if not claimed and time.monotonic() - asked >= ACTION_POLL_SECONDS:
+                continue
             time.sleep(ACTION_POLL_SECONDS)
 
-    def claim(self) -> dict | None:
+    def claim(self, wait: int = 0) -> dict | None:
+        """The next action, if any; with `wait`, the server may hold the request up to that many seconds for one."""
         try:
-            return call(self.config["server"], "POST", "/api/controller/actions/claim", {}, token=self.config["token"]).get("action")
+            body = {"wait": wait} if wait > 0 else {}
+            return call(self.config["server"], "POST", "/api/controller/actions/claim", body, token=self.config["token"]).get("action")
         except (AgentError, urllib.error.URLError, OSError) as error:
             if not isinstance(error, AgentError) or error.status != 401:
                 log(f"Couldn't check for actions: {error}")
@@ -1261,9 +1272,13 @@ class ActionRunner:
             "show-light": lambda claimed, command: self.show_light(claimed, command),
         }
 
-    def voice_report(self, claimed: dict, sent: str, outcome: str, summary: str, evidence: dict | None = None) -> None:
+    def voice_report(self, claimed: dict, sent: str, outcome: str, summary: str, evidence: dict | None = None,
+                     started: str | None = None) -> None:
         # A line plays beside whatever else runs, so its result never touches another action's ledger entry.
         response = {"summary": summary} if evidence is None else {"summary": summary, "evidence": evidence}
+        # A Mate knows its Body: when the speaker started to play it, for the server's latency line.
+        if started is not None:
+            response["startedAt"] = started
         self.finish(claimed, sent, outcome, summary, keep_ledger=True, response=response)
 
     def speak(self, claimed: dict) -> None:

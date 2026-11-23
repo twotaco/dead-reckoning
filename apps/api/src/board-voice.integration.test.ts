@@ -328,7 +328,7 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       const key = speechObjectKey(ids.organization, ids.world, queued.command.audio);
       const claimed = await controllers.claimAction(boards.robot);
       await controllers.finishAction(boards.robot, queued.id, { claimId: claimed!.claimId, sent: "sent", outcome: "successful", response: {
-        summary: "Played the line through the speaker.",
+        summary: "Played the line through the speaker.", startedAt: new Date().toISOString(),
         evidence: { capability: "respeaker.speaker.speak", before: "not played", value: "played", wanted: "played", at: new Date().toISOString() },
       } });
       const perceptionsBefore = (await pending("perceive")).length;
@@ -341,6 +341,10 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       expect((await pool.query("SELECT count(*)::int AS n FROM app.channel_message WHERE request->>'outcomeOf' = $1", [queued.id])).rows[0].n).toBe(0);
       expect((await pending("perceive")).length).toBe(perceptionsBefore);
       expect(storage.log.deleted).toEqual([key]);
+      // A Mate knows its Body (Requirement 7.1): each step's time, from the Mate's choice to the board starting to play.
+      expect(logs).toContainEqual(expect.stringMatching(
+        new RegExp(`^voice latency: choice→audio \\d+ms, audio→claim \\d+ms, claim→play \\d+ms, total \\d+ms \\(action ${queued.id}\\)$`, "u")));
+      expect(logs.some((line) => /^voice audio: line .+ made in \d+ms$/u.test(line))).toBe(true);
 
       // The owner's lights Try it still gets its Outcome_Line.
       const tried = await runner.run(owner("action_approval"), (repositories) =>
@@ -349,6 +353,24 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       await controllers.finishAction(boards.robot, tried, { claimId: lights!.claimId, sent: "sent", outcome: "successful", response: { summary: "Sent the colour to the lights." } });
       await handlers().action_outcome!(job("action_outcome", { actionId: tried }), as);
       expect((await pool.query("SELECT count(*)::int AS n FROM app.channel_message WHERE request->>'outcomeOf' = $1", [tried])).rows[0].n).toBe(1);
+    });
+
+    it("claims a line queued while the board waits, within about half a second, through the route (A Mate knows its Body, 7.3)", async () => {
+      await clearActions();
+      const asked = Date.now();
+      const waiting = api.inject({ method: "POST", url: "/api/controller/actions/claim", headers: asBoard(boards.robot), payload: { wait: 10 } });
+      await new Promise((resolve) => { setTimeout(resolve, 800); });
+      const queuedAt = Date.now();
+      await speakLine(await mateSays(ids.hearer));
+      const answered = await waiting;
+      expect(answered.statusCode).toBe(200);
+      expect(answered.json().action).toMatchObject({ command: { action: "speak" } });
+      expect(Date.now() - queuedAt).toBeLessThan(3_000);
+      expect(Date.now() - asked).toBeLessThan(8_000);
+      // Nothing waiting: it answers nothing once the wait is over, and at once without one.
+      const before = Date.now();
+      expect((await api.inject({ method: "POST", url: "/api/controller/actions/claim", headers: asBoard(boards.robot), payload: {} })).json().action).toBeNull();
+      expect(Date.now() - before).toBeLessThan(1_000);
     });
 
     it("settles a played line from a board without the speaker's reading as inconclusive", async () => {

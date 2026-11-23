@@ -51,6 +51,7 @@ import {
   type BodyBriefs,
   speechObjectKey,
   speechVoiceFor,
+  voiceLatencyLine,
   spokenText,
   type SpeechService,
 } from "@dead-reckoning/application";
@@ -710,6 +711,12 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             evidence: report === null ? [] : [report],
             deviceSaid: typeof action.response?.outcome === "string" ? action.response.outcome : null,
           }));
+          // How long each step took, with no words (A Mate knows its Body, Requirement 7.1): the Mate's choice is its line,
+          // the audio was made just before the action was queued, then the board's claim and its own start of play.
+          log(`${voiceLatencyLine({
+            choice: out.lineAt ?? null, audio: action.createdAt, claim: out.claimedAt,
+            play: typeof action.response?.startedAt === "string" ? action.response.startedAt : null,
+          })} (action ${actionId})`);
           const audioId = typeof action.command.audio === "string" ? action.command.audio : "";
           if (dependencies.speechAudio !== undefined && /^[0-9a-f-]{36}$/u.test(audioId)) {
             await dependencies.speechAudio.delete(speechObjectKey(job.organizationId, job.environmentId, audioId));

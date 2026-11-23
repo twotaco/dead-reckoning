@@ -1,14 +1,15 @@
+import { DEFAULT_SPEECH_VOICE, SPEECH_VOICES, speechEngineOf, speechVoicesFor } from "@dead-reckoning/application";
 import { describe, expect, it } from "vitest";
 
 import { TRANSCRIBE_INSTRUCTION, transcribeInstruction, wavOf, WorldSpeechService } from "./speech-service.js";
 
 /** No real Polly or Vertex call: both are stand-ins that record what they were asked. */
-function service(answer: () => Response | Promise<Response>, polly?: (input: Record<string, unknown>) => unknown) {
+function service(answer: () => Response | Promise<Response>, polly?: (input: Record<string, unknown>) => unknown, engine?: "generative" | "neural") {
   const logs: string[] = [];
   const requests: { url: string; body: Record<string, unknown> }[] = [];
   const pollyInputs: Record<string, unknown>[] = [];
   const speech = new WorldSpeechService({
-    region: "us-east-1", project: "test-project", transcriptionModel: "gemini-test",
+    region: "us-east-1", project: "test-project", transcriptionModel: "gemini-test", ...(engine === undefined ? {} : { engine }),
     tokens: async () => "token",
     fetcher: (async (url: string, init: RequestInit) => {
       requests.push({ url, body: JSON.parse(String(init.body)) as Record<string, unknown> });
@@ -37,9 +38,25 @@ describe("the World's speech service", () => {
   });
 
   it("asks Polly's generative engine for 16 kHz PCM in the voice given", async () => {
-    const { speech, pollyInputs } = service(() => gemini(""));
+    // A Mate knows its Body made the engine a setting (SPEECH_ENGINE): generative when it says so.
+    const { speech, pollyInputs } = service(() => gemini(""), undefined, "generative");
     expect(await speech.synthesize("Hello there.", "Amy")).toEqual(new Uint8Array([1, 2, 3, 4]));
     expect(pollyInputs).toEqual([expect.objectContaining({ Engine: "generative", OutputFormat: "pcm", SampleRate: "16000", VoiceId: "Amy", Text: "Hello there." })]);
+  });
+
+  it("makes lines with the neural engine unless told otherwise, and offers only voices that have the engine (A Mate knows its Body)", async () => {
+    const { speech, pollyInputs } = service(() => gemini(""));
+    await speech.synthesize("Hello there.", "Amy");
+    expect(pollyInputs[0]).toMatchObject({ Engine: "neural", VoiceId: "Amy" });
+    expect(speech.voices()).toEqual(speechVoicesFor("neural"));
+    expect(speech.voices()).toContain(DEFAULT_SPEECH_VOICE);
+    expect(speechEngineOf(undefined)).toBe("neural");
+    expect(speechEngineOf("generative")).toBe("generative");
+    expect(speechEngineOf("standard")).toBe("neural");
+    for (const engine of ["generative", "neural"] as const) {
+      expect(speechVoicesFor(engine)).toContain(DEFAULT_SPEECH_VOICE);
+      expect(speechVoicesFor(engine).every((voice) => SPEECH_VOICES.includes(voice))).toBe(true);
+    }
   });
 
   it("makes no audio, and logs no text, when Polly fails", async () => {

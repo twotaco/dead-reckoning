@@ -941,8 +941,10 @@ function registerControllerRoutes(api: FastifyInstance, options: CreateApiOption
       }));
   });
   // The board takes the next approved action for its device, and says how it went.
+  // A Mate knows its Body: `wait` (seconds, up to 20) makes the claim a long poll, so a queued line is claimed at once.
   api.post("/api/controller/actions/claim", (request, reply) =>
-    send(reply, async () => ({ action: await controllers.claimAction(bearerToken(request)) })));
+    send(reply, async () => ({ action: await controllers.claimAction(bearerToken(request),
+      typeof request.body === "object" && request.body !== null ? (request.body as { wait?: unknown }).wait : undefined) })));
   api.post<{ Params: { actionId: string } }>("/api/controller/actions/:actionId/result", (request, reply) =>
     send(reply, async () => {
       await controllers.finishAction(bearerToken(request), request.params.actionId, request.body);

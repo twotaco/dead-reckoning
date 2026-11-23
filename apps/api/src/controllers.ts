@@ -56,6 +56,10 @@ type QueryExecutor = {
 
 export type PairingCode = Readonly<{ code: string; codeHash: Uint8Array; expiresAt: Date }>;
 
+/** The longest a board's claim may wait for an action, and how often it looks meanwhile (A Mate knows its Body). */
+export const CLAIM_WAIT_MAX_SECONDS = 20;
+export const CLAIM_LOOK_MS = 500;
+
 /** A fresh one-time code. Only its hash is stored; the owner sees the code once. */
 export function newPairingCode(now: Date = new Date()): PairingCode {
   const code = randomBytes(18).toString("base64url");
@@ -119,6 +123,9 @@ export class ControllerService {
     private readonly runner: TenantTransactionRunner,
     private readonly stills?: StillStore,
     private readonly voice?: BoardVoice,
+    /** The clock and the wait between a long poll's looks; real time unless a test plays it. */
+    private readonly clock: () => number = Date.now,
+    private readonly pause: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
   ) {}
 
   /** A board's voice: the speak and listen switches and the owner's settings for the board's own device. */
@@ -346,8 +353,30 @@ export class ControllerService {
   }
 
   /** The next approved action for the board's own device, claimed once; null when there is none. */
-  async claimAction(token: string | undefined): Promise<ClaimedDeviceAction | null> {
-    return this.claimActionFor(await this.#authenticate(token, "action_claim"));
+  /**
+   * The board claims its next action. With `wait` (0 to 20 seconds; anything else is no wait), it is a long poll (A Mate
+   * knows its Body, Requirement 7.3): the server looks again every half second, each look its own transaction with no
+   * lock held between, until one is found or the time is up, so a line queued while the board waits is claimed at once.
+   * A look that fails mid-wait answers as nothing found, and the board waits as it always has. Older boards send no
+   * `wait` and are answered at once, as before.
+   */
+  async claimAction(token: string | undefined, wait?: unknown): Promise<ClaimedDeviceAction | null> {
+    const scope = await this.#authenticate(token, "action_claim");
+    const seconds = typeof wait === "number" && Number.isFinite(wait) ? Math.min(CLAIM_WAIT_MAX_SECONDS, Math.max(0, wait)) : 0;
+    const deadline = this.clock() + seconds * 1_000;
+    let first = true;
+    for (;;) {
+      let found: ClaimedDeviceAction | null;
+      try {
+        found = await this.claimActionFor(scope);
+      } catch (error) {
+        if (first) throw error;
+        return null;
+      }
+      first = false;
+      if (found !== null || this.clock() + CLAIM_LOOK_MS > deadline) return found;
+      await this.pause(CLAIM_LOOK_MS);
+    }
   }
 
   /** The same, for a device already authenticated; the scope's operation must be action_claim. */

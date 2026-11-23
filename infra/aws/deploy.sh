@@ -28,6 +28,8 @@ GEMINI_THINKING_LEVEL="${GEMINI_THINKING_LEVEL:-low}"
 # A board's voice: what a board's microphones heard is transcribed by Gemini on Vertex AI in the same project, signed in
 # the same way. Set TRANSCRIPTION_MODEL_ID="" to turn transcription off (recordings are then dropped).
 TRANSCRIPTION_MODEL_ID="${TRANSCRIPTION_MODEL_ID-$MATE_MODEL_ID}"
+# A Mate knows its Body: the speech engine a line said aloud is made with, neural (sooner) or generative (most natural).
+SPEECH_ENGINE="${SPEECH_ENGINE:-neural}"
 # Mate portraits: Nano Banana on Vertex AI in Google Cloud, reached with Workload Identity Federation
 # from the animates-web-task role (no key stored). Set PORTRAIT_GCP_PROJECT="" to turn portraits off.
 PORTRAIT_GCP_PROJECT="${PORTRAIT_GCP_PROJECT-animates-world-1119}"
@@ -118,6 +120,7 @@ CONTAINER=$(cat <<JSON
   {"name":"GEMINI_GCP_PROJECT","value":"$GEMINI_GCP_PROJECT"},
   {"name":"GEMINI_THINKING_LEVEL","value":"$GEMINI_THINKING_LEVEL"},
   {"name":"TRANSCRIPTION_MODEL_ID","value":"$TRANSCRIPTION_MODEL_ID"},
+  {"name":"SPEECH_ENGINE","value":"$SPEECH_ENGINE"},
   {"name":"PORTRAIT_GCP_PROJECT","value":"$PORTRAIT_GCP_PROJECT"},
   {"name":"PORTRAIT_GCP_AUDIENCE","value":"$PORTRAIT_GCP_AUDIENCE"},
   {"name":"PORTRAIT_GCP_SERVICE_ACCOUNT","value":"$PORTRAIT_GCP_SERVICE_ACCOUNT"},

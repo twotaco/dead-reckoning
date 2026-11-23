@@ -13,6 +13,7 @@ import {
   generateBackdropImage,
   generateWorldTheme,
   matchPaletteToImage,
+  speechEngineOf,
 } from "@dead-reckoning/application";
 import { createSelectedObservationAdapter } from "@dead-reckoning/environment-gateway";
 import { environmentId, organizationId } from "@dead-reckoning/domain";
@@ -218,6 +219,8 @@ const agentReview = agentServices && users && runner
 // line's audio waits until its action ends and a recording the owner chose to keep is stored. Never logs text or audio.
 const speech = new WorldSpeechService({
   region: awsRegion,
+  // A Mate knows its Body: the engine a line is made with; neural unless SPEECH_ENGINE says generative.
+  engine: speechEngineOf(process.env.SPEECH_ENGINE),
   ...(process.env.GEMINI_GCP_PROJECT ? { project: process.env.GEMINI_GCP_PROJECT } : {}),
   ...(process.env.TRANSCRIPTION_MODEL_ID ? { transcriptionModel: process.env.TRANSCRIPTION_MODEL_ID } : {}),
   log: (message) => console.log(`[speech] ${message}`),

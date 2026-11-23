@@ -73,6 +73,43 @@ export function namesTheMate(words: string, mateName: string): boolean {
 export const SPEECH_VOICES: readonly string[] = Object.freeze(["Matthew", "Amy", "Stephen", "Ruth", "Danielle", "Olivia"]);
 export const DEFAULT_SPEECH_VOICE = "Matthew";
 
+/** The speech service's engines: generative sounds most natural, neural starts sooner (A Mate knows its Body, Requirement 7.2). */
+export type SpeechEngine = "generative" | "neural";
+export const DEFAULT_SPEECH_ENGINE: SpeechEngine = "neural";
+
+/**
+ * The engines each listed voice has, as the speech service lists them (Amazon Polly's voice list: to check again at the
+ * live check). The default voice has both, so a line always has a voice whichever engine is chosen.
+ */
+export const SPEECH_VOICE_ENGINES: Readonly<Record<string, readonly SpeechEngine[]>> = Object.freeze({
+  Matthew: ["generative", "neural"], Amy: ["generative", "neural"], Stephen: ["generative", "neural"],
+  Ruth: ["generative", "neural"], Danielle: ["generative", "neural"], Olivia: ["generative", "neural"],
+});
+
+/** The engine named by a setting such as SPEECH_ENGINE, or the default when it names none. */
+export function speechEngineOf(value: string | undefined): SpeechEngine {
+  return value === "generative" || value === "neural" ? value : DEFAULT_SPEECH_ENGINE;
+}
+
+/** The listed voices that have this engine; a Mate whose voice lacks it is said in the default voice (`speechVoiceFor`). */
+export function speechVoicesFor(engine: SpeechEngine): readonly string[] {
+  return SPEECH_VOICES.filter((voice) => (SPEECH_VOICE_ENGINES[voice] ?? []).includes(engine));
+}
+
+/**
+ * The voice latency log line for one Say_Aloud (Requirement 7.1): from the Mate's choice (its line posted) to the audio
+ * made and queued, to the board's claim, to the board starting to play. A step not known is "?". Never any words.
+ */
+export function voiceLatencyLine(times: Readonly<{ choice: string | null; audio: string | null; claim: string | null; play: string | null }>): string {
+  const at = (iso: string | null) => (iso === null ? Number.NaN : Date.parse(iso));
+  const span = (from: string | null, to: string | null) => {
+    const ms = at(to) - at(from);
+    return Number.isFinite(ms) ? `${Math.round(ms)}ms` : "?";
+  };
+  return `voice latency: choice→audio ${span(times.choice, times.audio)}, audio→claim ${span(times.audio, times.claim)}, `
+    + `claim→play ${span(times.claim, times.play)}, total ${span(times.choice, times.play)}`;
+}
+
 /** The voice a Mate's line is said in: its own when that is one of the list, otherwise the default. */
 export function speechVoiceFor(chosen: unknown, voices: readonly string[] = SPEECH_VOICES): string {
   return typeof chosen === "string" && voices.includes(chosen) ? chosen : DEFAULT_SPEECH_VOICE;

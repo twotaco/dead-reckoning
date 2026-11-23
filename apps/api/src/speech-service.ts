@@ -3,7 +3,7 @@
  * for raw 16 kHz PCM so a small board plays it as it is; transcription is Gemini on Vertex AI, signed in as the Channel
  * is (Decision 2 in the design). Neither ever logs the text or the audio: a failure logs only what failed.
  */
-import { SPEECH_SAMPLE_RATE, SPEECH_VOICES, type SpeechService } from "@dead-reckoning/application";
+import { DEFAULT_SPEECH_ENGINE, SPEECH_SAMPLE_RATE, speechVoicesFor, type SpeechEngine, type SpeechService } from "@dead-reckoning/application";
 import { synthesizePcm, type VoiceClient } from "@dead-reckoning/episodes";
 
 import { googleTokens, type GoogleTokenSource } from "./vertex-portraits.js";
@@ -22,6 +22,8 @@ export function transcribeInstruction(names: readonly string[]): string {
 export type SpeechServiceConfig = Readonly<{
   /** AWS region for Polly. */
   region: string;
+  /** The engine lines are made with (SPEECH_ENGINE); neural unless set. */
+  engine?: SpeechEngine;
   /** Google Cloud project billed for transcription, and the Gemini model; without both, nothing is transcribed. */
   project?: string;
   transcriptionModel?: string;
@@ -62,13 +64,17 @@ export class WorldSpeechService implements SpeechService {
     this.#tokens = config.tokens;
   }
 
+  /** Only the voices that have this service's engine: a Mate whose voice lacks it is said in the default voice. */
   voices(): readonly string[] {
-    return SPEECH_VOICES;
+    return speechVoicesFor(this.#config.engine ?? DEFAULT_SPEECH_ENGINE);
   }
 
   async synthesize(text: string, voice: string): Promise<Uint8Array | null> {
     try {
-      const audio = await synthesizePcm(text, voice, { region: this.#config.region, ...(this.#config.polly ? { client: this.#config.polly } : {}) });
+      const audio = await synthesizePcm(text, voice, {
+        region: this.#config.region, engine: this.#config.engine ?? DEFAULT_SPEECH_ENGINE,
+        ...(this.#config.polly ? { client: this.#config.polly } : {}),
+      });
       return audio.byteLength >= 2 ? audio : null;
     } catch (error) {
       this.#config.log?.(`Speech: no audio was made (${errorName(error)}).`);
