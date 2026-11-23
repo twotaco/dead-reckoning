@@ -535,6 +535,23 @@ class TestThroughTheSupervisor(unittest.TestCase):
         for raw in ("ticks", "left", "right", "voltage", "mode"):
             self.assertNotIn('"%s"' % raw, text)
 
+    def test_waking_the_link_is_not_counted_against_the_battery_reading(self):
+        # Seen 2026-11-23: after a Pi reboot the first admission opened the link,
+        # Start took a moment to answer, and the move was refused as "late".
+        rig = Rig()
+        roomba = SimulatedRoomba(rig.clock)
+        roomba.asleep = 4  # four wake checks go unanswered: about 0.8 s
+        rig.driver = Roomba960Driver(lambda: roomba, monotonic=rig.clock.monotonic, sleep=clock_sleep(rig.clock))
+        rig.sup._driver = rig.driver  # noqa: SLF001
+        self.assertIsNotNone(rig.sup.admit({"actionId": "a"}, *ROUTE))
+
+    def test_a_failed_wake_is_judged_by_the_reading(self):
+        rig = self.rig()
+
+        def broken():
+            raise OSError("gone")
+        rig.driver.wake = broken
+        self.assertIsNotNone(rig.sup.admit({"actionId": "a"}, *ROUTE))
     def test_a_light_bumper_lit_by_the_dock_does_not_block_the_way_home(self):
         # Moulder's failed movement check, replayed: ended 6 cm from the dock, turned,
         # beacon 161 in view and the right light bumper (bit 5) seeing the dock.

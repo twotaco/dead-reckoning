@@ -125,6 +125,11 @@ class DeviceDriver(object):
     play_local_alert(pattern, outputs):
         {"played": bool, ...}
 
+    wake():
+        {"awake": bool}. Opens and wakes the device's link if it isn't already,
+        so a timed reading measures the reading, not the wake-up. The supervisor
+        calls it just before a timed battery reading. Moves nothing.
+
     rest_at_home():
         {"rested": bool, ...}. Called often while the agent runs. When the
         Body is at home and nothing is moving, the Driver puts the device back
@@ -172,6 +177,9 @@ class DeviceDriver(object):
 
     def play_local_alert(self, pattern: Dict[str, Any], outputs: List[str]) -> Dict[str, Any]:
         raise NotImplementedError
+
+    def wake(self) -> Dict[str, Any]:
+        return {"awake": True}
 
     def rest_at_home(self) -> Dict[str, Any]:
         return {"rested": False}

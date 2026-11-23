@@ -1724,6 +1724,14 @@ class ReturnSupervisor(object):
     def _read_battery(self) -> Tuple[Dict[str, Any], float]:
         policy = self._snapshot.parsed_policy
         limit = _value_seconds(policy, policy.battery["responseTimeValue"])
+        # Waking the link (after a reboot or a replug, up to a few seconds) is not
+        # the reading: wake first, then time the reading alone. Requirement 3.1.
+        try:
+            wake = getattr(self._driver, "wake", None)
+            if wake is not None:
+                wake()
+        except Exception:  # noqa: BLE001 - a failed wake shows up as a late or unavailable reading
+            pass
         started = self._monotonic()
         try:
             reading = self._driver.read_battery(dict(policy.battery), limit)

@@ -414,7 +414,15 @@ class DeviceDriver(object):
         outputs: list,
     ) -> Dict[str, Any]:
         """Attempt one model-declared signal repetition."""
+
+    def wake(self) -> Dict[str, Any]:
+        """Open and wake the device's link if needed, before a timed reading. Moves nothing."""
+
+    def rest_at_home(self) -> Dict[str, Any]:
+        """At Home with nothing moving, return the device to the state in which it charges."""
 ```
+
+`wake` and `rest_at_home` have do-nothing defaults, so a Driver whose device needs neither leaves them alone. The supervisor calls `wake` just before the admission Battery Reading, so the registry response time measures the reading and not a link that had to be opened after a reboot or replug (Requirement 3.1). The agent calls `rest_at_home` every few seconds. A Driver whose device stops charging in the mode it uses for movement returns it to its charging mode only when Home Contact holds, nothing is driving, and the movement mode has been unused for a short settle time. Away from Home it keeps the movement mode, because an idle device there could fall asleep beyond the Driver's reach. The Roomba 960 is such a device: Safe mode stops charging and Passive resumes it (verified 2026-11-21).
 
 The Driver does not persist sessions, choose owner values, decide that Home is confirmed, or expose raw movement to another module. The supervisor owns the Driver instance, so `authorize_effect` can execute the optional guard and effect consecutively under one lock.
 

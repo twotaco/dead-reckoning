@@ -553,6 +553,16 @@ class Roomba960Driver(DeviceDriver):
         return None if values is None else {"ir17": values[17], "ir53": values[53]}
 
     @_serialized
+    def wake(self) -> Dict[str, Any]:
+        """Opens the link (Start, then up to WAKE_SECONDS for an answer) if it isn't open yet."""
+        try:
+            self._connection()
+        except OSError:
+            self._drop_link()
+            return {"awake": False}
+        return {"awake": not self._resync}
+
+    @_serialized
     def rest_at_home(self) -> Dict[str, Any]:
         """
         On the home base, with nothing driving and Safe mode unused for

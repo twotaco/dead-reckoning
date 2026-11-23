@@ -90,7 +90,7 @@ This story builds on the existing command-ledger, Safe Stop, hard-time-limit, au
 
 #### Acceptance Criteria
 
-1. WHEN the Safe_Return_Home_System evaluates Agent_Initiated_Movement for admission, THE Local_Device_Agent SHALL obtain a Battery_Reading within the registry-defined response time.
+1. WHEN the Safe_Return_Home_System evaluates Agent_Initiated_Movement for admission, THE Local_Device_Agent SHALL obtain a Battery_Reading within the registry-defined response time, measured from the request for the reading after the Driver has woken the device's link; time spent waking the link is not part of the response time.
 2. IF the admission Battery_Reading is unavailable, invalid, or below the active battery-floor setting, THEN THE Local_Device_Agent SHALL refuse Agent_Initiated_Movement and durably save the Battery_Reading that caused the refusal before reporting the refusal.
 3. WHEN Agent_Initiated_Movement passes admission, THE Safe_Return_Home_System SHALL durably create and own exactly one Movement_Session for that movement before requesting the first Propulsive_Movement_Effect and designate that Movement_Session as the sole session referenced by every sibling capability.
 4. WHEN Route_Based_Movement passes admission, THE Local_Device_Agent SHALL establish and durably save the Departure_Point as zero before requesting the first Propulsive_Movement_Effect, using no device counter, raw encoder count, or other model-specific value that can wrap or reset across sleep or reboot.
