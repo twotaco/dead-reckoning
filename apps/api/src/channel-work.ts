@@ -46,6 +46,8 @@ import {
   type Reflection,
   type TriggerSettings,
   inQuietHours,
+  capabilityBriefs,
+  type BodyBriefs,
   speechObjectKey,
   speechVoiceFor,
   spokenText,
@@ -58,6 +60,8 @@ import type {
   ChannelObservation,
   ClaimedWork,
   DeviceActionSummary,
+  ForItselfUse,
+  MateSpeechState,
   PendingWorkKind,
   PerceivePayload,
   TenantRepositories,
@@ -418,12 +422,14 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const { perception, receiverMateIds, momentId, mateLines, heartbeat } = job.payload as unknown as PerceivePayload;
       const lastAttempt = job.attempts >= MAX_ATTEMPTS;
       const scene = await runner.run(as("character_write"), async (repositories) => {
+        const base = await loadScene(repositories, job.environmentId, perception.from === "reading" ? perception.id : null, now());
+        const receivers = base.crew.filter((member) => receiverMateIds.includes(member.id));
         const loaded = {
-          ...await loadScene(repositories, job.environmentId, perception.from === "reading" ? perception.id : null, now()),
+          ...base,
           actions: await repositories.deviceActions.latest(job.environmentId),
+          bodies: await bodyStates(repositories, job.environmentId, receivers),
           thoughts: await repositories.channel.thoughtsAbout(job.environmentId, perception.id),
         };
-        const receivers = loaded.crew.filter((member) => receiverMateIds.includes(member.id));
         const movements = new Map<string, Awaited<ReturnType<typeof movementFor>>>();
         const lastSaid = new Map<string, string | null>();
         for (const mate of receivers) {
@@ -763,10 +769,14 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const wake = text(job.payload.wake) as MateTurnInput["wake"];
       // The member's message this turn answers, if any: their asking counts as approving.
       const askedIn = text(job.payload.askedIn) || null;
-      const scene = await runner.run(as("character_write"), async (repositories) => ({
-        ...await loadScene(repositories, job.environmentId, text(job.payload.observationId) || null, now()),
-        actions: await repositories.deviceActions.latest(job.environmentId),
-      }));
+      const scene = await runner.run(as("character_write"), async (repositories) => {
+        const base = await loadScene(repositories, job.environmentId, text(job.payload.observationId) || null, now());
+        return {
+          ...base,
+          actions: await repositories.deviceActions.latest(job.environmentId),
+          bodies: await bodyStates(repositories, job.environmentId, base.crew.filter((member) => member.id === mateId)),
+        };
+      });
       const mate = scene.crew.find((member) => member.id === mateId);
       if (mate === undefined) return;
 
@@ -1147,7 +1157,48 @@ async function loadScene(repositories: TenantRepositories, environmentId: string
   };
 }
 
-type Scene = Awaited<ReturnType<typeof loadScene>> & { actions: readonly DeviceActionSummary[] };
+type Scene = Awaited<ReturnType<typeof loadScene>> & {
+  actions: readonly DeviceActionSummary[];
+  /** A Mate knows its Body: what else limits each speaking Mate's Body now. */
+  bodies?: ReadonlyMap<string, BodyState>;
+};
+
+/** What limits a Mate's Body now beyond its capabilities' own state: its speaker, and its For_Itself uses. */
+type BodyState = Readonly<{ speech: MateSpeechState | null; uses: readonly ForItselfUse[] }>;
+
+/**
+ * Each Mate's speaker state and For_Itself uses, read only for a Body that has a speaker, or an action that gives
+ * something back: a Body with neither needs nothing more than its capabilities.
+ */
+async function bodyStates(repositories: TenantRepositories, environmentId: string, mates: readonly ChannelMate[]): Promise<Map<string, BodyState>> {
+  const states = new Map<string, BodyState>();
+  const gives = (mate: ChannelMate) => (mate.body?.capabilities ?? []).some((capability) =>
+    capability.kind === "physical_action" && forMate(capability.action) && capability.action !== undefined && capability.action.returns !== "nothing");
+  const speaks = (mate: ChannelMate) => (mate.body?.capabilities ?? []).some((capability) => capability.action?.do === SPEAK_VERB);
+  const uses = mates.some(gives) ? await repositories.deviceActions.forItselfUses(environmentId) : [];
+  for (const mate of mates) {
+    if (mate.body === null) continue;
+    states.set(mate.id, {
+      speech: speaks(mate) ? await repositories.voice.mateSpeechState(environmentId, mate.id) : null,
+      uses: uses.filter((use) => use.mateId === mate.id && use.providerId === mate.body!.providerId),
+    });
+  }
+  return states;
+}
+
+/** A Mate's own Body as Capability_Briefs (Requirement 1): every capability, what it is for, and what limits it now. */
+export function ownBody(
+  mate: ChannelMate,
+  context: Readonly<{ actions: readonly DeviceActionSummary[]; actsOnItsOwn: boolean; now: number; state?: BodyState }>,
+): BodyBriefs {
+  return capabilityBriefs(mate.body?.capabilities ?? [], {
+    actsOnItsOwn: context.actsOnItsOwn,
+    busy: openAction(context.actions, mate).myAction !== undefined,
+    speech: context.state?.speech ?? null,
+    uses: (context.state?.uses ?? []).map((use) => ({ capability: use.capability, at: use.createdAt })),
+    now: context.now,
+  });
+}
 
 /** A Thought as the speaker needs it: what it thought and how much it wanted to speak. */
 type HeldThought = Readonly<{
@@ -1175,6 +1226,8 @@ function mateSide(scene: Scene, mate: ChannelMate, recalled: RecallSet, movement
   const profile = mate.profile;
   return {
     ...crewMember(mate),
+    // Its own Body, brief by brief; another Mate's Body is never given this way (Requirement 1.5).
+    ...ownBody(mate, { actions: scene.actions, actsOnItsOwn: scene.actsOnItsOwn, now: scene.now, ...withState(scene.bodies?.get(mate.id)) }),
     ...turnInnerLife(mate.continuity, scene.crew, recalled),
     traits: strings(profile.personalityTraits),
     recurringConcerns: strings(profile.recurringConcerns),
@@ -1185,6 +1238,10 @@ function mateSide(scene: Scene, mate: ChannelMate, recalled: RecallSet, movement
     latestReports: (mate.body?.latest ?? []).map((report) => ({ at: scene.clock(report.at), summary: observationSummary(report, scene.now), ...deviceOutput(report) })),
     ...(movement === undefined ? {} : { movement }),
   };
+}
+
+function withState(state: BodyState | undefined): { state?: BodyState } {
+  return state === undefined ? {} : { state };
 }
 
 /** What a Mate is given to take its turn. */

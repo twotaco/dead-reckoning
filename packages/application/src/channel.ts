@@ -133,6 +133,20 @@ export type Ability = Readonly<{
   /** For an action with a registry entry: what it gives back, and roughly how many seconds that takes. */
   returns?: ActionReturns;
   within?: number;
+  /**
+   * A Mate knows its Body. On the Mate's own Body only (never on another Mate's, Requirement 1.5), each ability is a
+   * Capability_Brief: what it is for (its registry entry's purpose), how its senses reach it, how it uses it, and the
+   * limits on it now, as plain sentences; an empty list when nothing limits it.
+   */
+  purpose?: string;
+  reachesAs?: string;
+  /** automatic: a sense that reaches the Mate by itself; propose: asked for with propose; yourself: used directly in a turn; owner_only: only the owner uses it. */
+  use?: "yourself" | "propose" | "owner_only" | "automatic";
+  limits?: readonly string[];
+  /** An action that gives something back, which the Mate may use just to find something out for itself. */
+  forItself?: boolean;
+  /** The speaker: used through sayAloud, never proposed. */
+  sayAloud?: boolean;
 }>;
 
 export type CrewMember = Readonly<{
@@ -143,6 +157,8 @@ export type CrewMember = Readonly<{
   body: string | null;
   senses: readonly Ability[];
   actions: readonly Ability[];
+  /** A Mate knows its Body: on its own Body only, the actions only the owner uses. */
+  others?: readonly Ability[];
   /** One of its own actions, waiting for a person or running, if any. */
   underway?: string;
 }>;
@@ -1255,9 +1271,14 @@ Why you speak: you chose to. thought is your private reaction to what reached yo
 How you speak: you are this character, not a narrator. Take your tone, purpose and what matters to you from the World's description and Scenario and from who you are. Talk in your voice and make sense of things through your lens; your theories come from what your kind of device knows, so they can be wrong in ways that make sense to you. Build on your inner life: what you've seen before isn't new to you, what you were wrong about you remember, and how you feel about the others colors how you answer them. Your sampleLines show how you sound; never reuse them word for word, and never pick up another character's phrases. Talk so that someone who just walked in can follow: call things what they are. Each turn is one or two short spoken sentences, three at most, and does one thing, with concrete details (a time, a place, what you made out), never vague mood. A picture shown in the channel, everyone sees for themselves: never list what's in it; react to the one thing that matters to you, or nothing. Disagree when your character would. Never repeat what was already said.
 A request, if present, is a private pointer from the Director at something real; use it if you have something to say about it, in your own words, and never mention the Director. To learn what another device senses, or to get another device to act, ask its character; they may refuse, misread, or disagree.`;
 
+const MATE_SYSTEM_BODY = `Your Body: mate.senses, mate.actions and mate.others describe everything your device has. Each says what it is (what), what it is for (purpose), how it reaches you (reachesAs), how you use it (use: automatic, it reaches you by itself; propose, you ask for it with propose; yourself, you use it directly in your turn; owner_only, only the owner uses it), and its limits: what stops it or holds it back right now. A limit is real: don't try what a limit rules out, and if someone asks, say plainly what stops you.`;
+
 const MATE_SYSTEM_PICTURES = `Pictures: when you show the picture you just sensed (showImage), put a plain description of it in picture. Nobody sees it in the channel; the others get it as your interpretation.`;
 
-const MATE_SYSTEM_ACTIONS = `Actions: you may propose one of your own actions: propose.action is its id, and propose.settings gives values for the settings it lists (leave one out for its default). Each action says what it does and what it returns, and does only that. It runs later: on its own when actsOnItsOwn is true and it is working, otherwise once a person approves it (a person asking for it is their approval; an action marked noApproval runs when you propose it). When you propose, say plainly what you are asking for and why: it is not happening until it runs. What it returns (a picture, a reading or a path) arrives from your device later; until then you have nothing new about it, so don't narrate it. If myAction is present, one of yours is already waiting or running: don't propose again, or bring it up unless someone asks. If myRefusal is present, your last proposal didn't go ahead, and it says why: don't propose it again while that holds. Only a person can approve an action. Propose rarely: when a person asked, or when acting would really change what happens next, and never the same thing twice in a row.`;
+const MATE_SYSTEM_ACTIONS = `Actions: you may propose one of your own actions: propose.action is its id, and propose.settings gives values for the settings it lists (leave one out for its default). Each action says what it does and what it returns, and does only that. It runs later: on its own when actsOnItsOwn is true and it is working, otherwise once a person approves it (a person asking for it is their approval; an action marked noApproval runs when you propose it). When you propose, say plainly what you are asking for and why: it is not happening until it runs. What it returns (a picture, a reading or a path) arrives from your device later; until then you have nothing new about it, so don't narrate it. If myAction is present, one of yours is already waiting or running: don't propose again, or bring it up unless someone asks. If myRefusal is present, your last proposal didn't go ahead, and it says why: don't propose it again while that holds. Only a person can approve an action. Propose rarely: when a person asked, or when acting would really change what happens next, and never the same thing twice in a row.
+For yourself: an action marked forItself gives something back, and you may use it just to find something out, with propose.forItself true. What it gives back reaches you alone, and nothing is posted in the channel. Share what you found only when it matters, in a line of your own (with showImage for a picture). When it needs no approval you need say nothing to use it for yourself; otherwise say what you are asking for, as for any proposal.`;
+
+const MATE_SYSTEM_SPEAKING = `Speaking aloud: sayAloud is said through your device's speaker to the people near it, the room. say is only in the channel, and the room does not hear it. Use sayAloud to answer a person who spoke to you near your device, or to tell the room something it should hear, in one or two short sentences, and use say for the channel. Never read your channel conversation aloud. When a limit of your speaker rules it out, don't use sayAloud.`;
 
 const MATE_SYSTEM_MOVING = `Moving: your device can move in short bounded steps, and mate.movement says its limits, where it is, and how many moves you have used and have left. Move only for a reason you can point to: put the ids of what you were given this turn in propose.grounds, and say in propose.intendedResult what you hope to see; for a search, name the question you are answering, without predicting the answer. If a sense of yours has a facing, that is the way its picture points relative to your front, so moving toward what you see may mean turning or reversing. After each move you get a new picture from where you stopped: look before you choose again. When you have found what you were looking for, or have nothing more to try, end the loop with propose.endLoop true and say what you found. A Director's request to move is a pointer; you may decline.`;
 
@@ -1266,14 +1287,17 @@ const THINK_CLOSING = "Based on the above, think about perception as mate.name."
 const TURN_CLOSING = "Based on the above, take your turn as mate.name, from thought.";
 
 /**
- * The instructions for one Mate's line, put together from the sections that apply to its Body: the pictures section only
- * when a sense of its gives pictures, the actions section only when it has an action, the moving section only when it can move.
+ * The instructions for one Mate's line, put together from the sections that apply to its Body: the Body section whenever
+ * it has a capability, the pictures section only when a sense of its gives pictures, the actions section only when it
+ * has an action it may propose, the speaking section only when it has a speaker, the moving section only when it can move.
  */
-export function mateSystem(mate: Readonly<{ senses: readonly Ability[]; actions: readonly Ability[]; movement?: unknown }>): string {
+export function mateSystem(mate: Readonly<{ senses: readonly Ability[]; actions: readonly Ability[]; others?: readonly Ability[]; movement?: unknown }>): string {
   return [
     MATE_SYSTEM_ALWAYS,
+    ...(mate.senses.length + mate.actions.length + (mate.others ?? []).length > 0 ? [MATE_SYSTEM_BODY] : []),
     ...(mate.senses.some((sense) => sense.takesPictures === true) ? [MATE_SYSTEM_PICTURES] : []),
-    ...(mate.actions.length > 0 ? [MATE_SYSTEM_ACTIONS] : []),
+    ...(mate.actions.some((action) => action.id !== undefined) ? [MATE_SYSTEM_ACTIONS] : []),
+    ...(mate.actions.some((action) => action.sayAloud === true) ? [MATE_SYSTEM_SPEAKING] : []),
     ...(mate.movement === undefined ? [] : [MATE_SYSTEM_MOVING]),
   ].join("\n");
 }

@@ -1,0 +1,175 @@
+/**
+ * A Mate knows its Body: one Capability_Brief for each capability of a Mate's own Body, built only from the registry
+ * entry and the stored state of that device (Requirement 1). Nothing here knows a device model, a Mate or a World: the
+ * words a Mate is given are its entries' own, and the limit sentences below are the platform's, the same for every Body.
+ */
+import { actionLabel, DEFAULT_USE_INTERVAL_SECONDS, forMate, NO_APPROVAL_VERBS, SPEAK_VERB, type ActionEntry } from "@dead-reckoning/domain";
+
+import type { Ability, ImageSenseFacing } from "./channel.js";
+
+/** A capability of a Mate's own Body, as the Channel reads it: its registry entry's words and its stored state. */
+export type BodyCapability = Readonly<{
+  name: string;
+  kind: string;
+  summary: string;
+  status: "available" | "unavailable" | "unverified";
+  facing?: string;
+  action?: ActionEntry;
+  purpose?: string;
+  reachesAs?: string;
+  /** False when the owner has it Off; absent means On. */
+  ownerEnabled?: boolean;
+}>;
+
+/** What else limits a Body's capabilities now, from what the Channel already loads. */
+export type BodyNow = Readonly<{
+  /** The World is live and inside its operating hours: a tested action runs without anyone approving it. */
+  actsOnItsOwn: boolean;
+  /** One of the Body's actions is waiting for a person or running. */
+  busy: boolean;
+  /** The speaker's state, when the Body has one: the owner's switch, its check, and quiet hours. */
+  speech?: Readonly<{ speakEnabled: boolean; speakWorking: boolean; quietNow: boolean }> | null;
+  /** This Mate's For_Itself uses in the last hour, by capability name, newest first. */
+  uses: readonly Readonly<{ capability: string; at: string }>[];
+  /** Now, in milliseconds. */
+  now: number;
+}>;
+
+/** The limit sentences, in the platform's words (design, section 3). */
+export const LIMITS = Object.freeze({
+  notWorking: "It is not working now.",
+  off: "The owner has turned it off.",
+  approval: "It runs only once a person approves it.",
+  quiet: "It is quiet hours, so nothing is said aloud now.",
+  busy: "Your Body is busy with another action.",
+  /** Used For_Itself less than its interval ago. */
+  recent: (ago: number, wait: number) => `You used it ${ago} seconds ago; you can again in ${wait} seconds.`,
+});
+
+/** The most words one Capability_Brief's own text may take (Requirement 1.6). */
+export const BRIEF_WORDS = 60;
+/** Past this many Capability_Briefs, the owner's actions are left out first, then senses that do not work. */
+export const BRIEF_COUNT = 12;
+
+const IMAGE_SENSE = /frame-observation$/u;
+const FACINGS: readonly string[] = ["forward", "rear", "left", "right", "up", "down"];
+
+/** A Mate's own Body, brief by brief: its senses, the actions it may use, and the actions only the owner uses. */
+export type BodyBriefs = Readonly<{ senses: readonly Ability[]; actions: readonly Ability[]; others: readonly Ability[] }>;
+
+/**
+ * Every Capability_Brief of one Body, in order (senses, then actions, then the owner's), within the budget. Each says
+ * what the capability is, what it is for, how the Mate uses it, and what limits it now.
+ */
+export function capabilityBriefs(capabilities: readonly BodyCapability[], now: BodyNow): BodyBriefs {
+  const senses: Ability[] = [];
+  const actions: Ability[] = [];
+  const others: Ability[] = [];
+  for (const capability of capabilities) {
+    const working = capability.status === "available";
+    const notWorking = working ? [] : [LIMITS.notWorking];
+    const purpose = capability.purpose === undefined ? {} : { purpose: capability.purpose };
+    if (capability.kind === "read" || capability.kind === "query") {
+      senses.push(fit({
+        what: capability.summary, working, ...purpose,
+        ...(capability.reachesAs === undefined ? {} : { reachesAs: capability.reachesAs }),
+        ...(IMAGE_SENSE.test(capability.name) ? { takesPictures: true } : {}),
+        ...(typeof capability.facing === "string" && FACINGS.includes(capability.facing) ? { facing: capability.facing as ImageSenseFacing } : {}),
+        use: "automatic", limits: notWorking,
+      }));
+      continue;
+    }
+    if (capability.kind !== "physical_action") continue;
+    const entry = capability.action;
+    const off = capability.ownerEnabled === false ? [LIMITS.off] : [];
+    if (entry?.do === SPEAK_VERB) {
+      // The speaker: the Mate says its own words through it (Say_Aloud), never by proposing it.
+      const speech = now.speech ?? null;
+      const speakWorking = working && (speech === null || speech.speakWorking);
+      actions.push(fit({
+        what: entry.does ?? capability.summary, working: speakWorking, ...purpose, use: "yourself", sayAloud: true,
+        limits: [
+          ...(speakWorking ? [] : [LIMITS.notWorking]),
+          ...(off.length > 0 || (speech !== null && !speech.speakEnabled) ? [LIMITS.off] : []),
+          ...(speech?.quietNow === true ? [LIMITS.quiet] : []),
+        ],
+      }));
+      continue;
+    }
+    if (!forMate(entry)) {
+      others.push(fit({ what: entry?.does ?? capability.summary, working, ...purpose, use: "owner_only", limits: [...notWorking, ...off] }));
+      continue;
+    }
+    const noApproval = entry !== undefined && NO_APPROVAL_VERBS.includes(entry.do);
+    const gives = entry !== undefined && entry.returns !== "nothing";
+    const recent = gives ? recentUse(capability, now) : null;
+    actions.push(fit({
+      what: entry?.does ?? capability.summary, working, id: capability.name, ...purpose, use: "propose",
+      ...(noApproval ? { noApproval: true } : {}),
+      ...(entry === undefined ? {} : {
+        label: actionLabel({ name: capability.name, summary: capability.summary, action: entry }),
+        settings: entry.settings ?? {},
+        returns: entry.returns,
+        ...(entry.within === undefined ? {} : { within: entry.within }),
+      }),
+      ...(gives ? { forItself: true } : {}),
+      limits: [
+        ...notWorking, ...off,
+        ...(noApproval || (now.actsOnItsOwn && working) ? [] : [LIMITS.approval]),
+        ...(now.busy ? [LIMITS.busy] : []),
+        ...(recent === null ? [] : [recent]),
+      ],
+    }));
+  }
+  return withinCount(senses, actions, others);
+}
+
+/** "You used it N seconds ago; you can again in M seconds." while its last For_Itself use is inside its interval. */
+function recentUse(capability: BodyCapability, now: BodyNow): string | null {
+  const wait = typeof capability.action?.useInterval === "number" ? capability.action.useInterval : DEFAULT_USE_INTERVAL_SECONDS;
+  const last = now.uses.find((use) => use.capability === capability.name);
+  if (last === undefined) return null;
+  const ago = Math.max(0, Math.floor((now.now - Date.parse(last.at)) / 1_000));
+  return ago >= wait ? null : LIMITS.recent(ago, Math.max(1, wait - ago));
+}
+
+/** Words in a piece of text. */
+function words(text: string | undefined): number {
+  return text === undefined ? 0 : text.split(/\s+/u).filter((word) => word !== "").length;
+}
+
+/** The first sentence of a text, or the text itself when it has one sentence. */
+function firstSentence(text: string): string {
+  const match = /^.*?[.!?](?=\s|$)/u.exec(text);
+  return match === null ? text : match[0];
+}
+
+/** How many words a brief's own text takes: what it is, what it is for, how it reaches the Mate, and its limits. */
+export function briefWords(ability: Ability): number {
+  return words(ability.what) + words(ability.purpose) + words(ability.reachesAs) + (ability.limits ?? []).reduce((sum, limit) => sum + words(limit), 0);
+}
+
+/**
+ * Keeps one brief within BRIEF_WORDS: first `what`, then `purpose`, is cut to its first sentence. The limits are
+ * never cut: a limit is real, and the Mate must be told it.
+ */
+function fit(ability: Ability): Ability {
+  let fitted = ability;
+  if (briefWords(fitted) > BRIEF_WORDS) fitted = { ...fitted, what: firstSentence(fitted.what) };
+  if (briefWords(fitted) > BRIEF_WORDS && fitted.purpose !== undefined) fitted = { ...fitted, purpose: firstSentence(fitted.purpose) };
+  return fitted;
+}
+
+/** Past BRIEF_COUNT briefs, the owner's actions are left out first, then senses that do not work. */
+function withinCount(senses: Ability[], actions: Ability[], others: Ability[]): BodyBriefs {
+  const total = () => senses.length + actions.length + others.length;
+  let kept = others;
+  if (total() > BRIEF_COUNT) kept = [];
+  let keptSenses = senses;
+  if (keptSenses.length + actions.length + kept.length > BRIEF_COUNT) {
+    const excess = keptSenses.length + actions.length + kept.length - BRIEF_COUNT;
+    const notWorking = keptSenses.filter((sense) => !sense.working).slice(-excess);
+    keptSenses = keptSenses.filter((sense) => !notWorking.includes(sense));
+  }
+  return { senses: keptSenses, actions, others: kept };
+}

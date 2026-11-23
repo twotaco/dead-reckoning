@@ -182,6 +182,7 @@ function harness(options: Readonly<{
     },
     deviceActions: {
       latest: async () => options.actions ?? [],
+      forItselfUses: async () => [],
       propose: async (...args: unknown[]) => {
         proposed.push(args);
         if (typeof options.refuseProposal === "string") throw new DeviceActionError("invalid_input", options.refuseProposal);
@@ -948,7 +949,7 @@ describe("the Channel's work", () => {
         { name: "pi.camera.frame-observation", kind: "read", summary: "A still from its camera.", status: "available" as const, facing: "rear" }] } };
       const { run, model } = harness({ crew: [withCamera, crew[1]!, crew[2]!], extra: { ...body, deviceActions: { openLoop: async () => null } } });
       await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
-      expect(model.speak.mock.calls[0]![0].mate.senses).toContainEqual({ what: "A still from its camera.", working: true, takesPictures: true, facing: "rear" });
+      expect(model.speak.mock.calls[0]![0].mate.senses).toContainEqual(expect.objectContaining({ what: "A still from its camera.", working: true, takesPictures: true, facing: "rear" }));
     });
 
     it("tells a Mate whether its Body is home or returning, and that it has no open loop", async () => {
@@ -2044,5 +2045,68 @@ describe("what a Mate is given, in fields (group 11)", () => {
     });
     expect(crewMember(body({ do: "dock" }, "any.capability.name") as never).actions[0]).toMatchObject({ id: "any.capability.name", noApproval: true });
     expect(crewMember(body({ do: "bounded-run" }, "local.action.dock") as never).actions[0]).not.toHaveProperty("noApproval");
+  });
+});
+
+describe("a Mate knows its Body: Capability_Briefs in a turn", () => {
+  const SPEAKER = {
+    name: "any.speaker.speak", kind: "physical_action", summary: "Say a line aloud.", status: "available" as const,
+    purpose: "Say something aloud to the people near your Body.",
+    action: { label: "saying a line aloud", does: "Plays a line through the speaker.", do: "speak", settings: {}, returns: "nothing" as const, mate: false },
+  };
+  const LIGHTS = {
+    name: "any.lights.show", kind: "physical_action", summary: "Show a colour.", status: "available" as const,
+    action: { label: "showing a colour", does: "Lights the LEDs.", do: "show-light", settings: {}, returns: "nothing" as const, mate: false },
+  };
+  const LOOK = {
+    name: "any.camera.take-picture", kind: "physical_action", summary: "Take a picture now.", status: "available" as const,
+    purpose: "Look at where you are.",
+    action: { label: "taking a picture", does: "Takes one picture.", do: "take-picture", settings: {}, returns: "picture" as const, within: 30 },
+  };
+  const voiced: ChannelMate = { ...crew[0]!, body: { ...roomba, capabilities: [...roomba.capabilities, SPEAKER, LIGHTS, LOOK] } };
+  const cast = [voiced, crew[1]!, crew[2]!];
+
+  it("gives the Mate its own Body as briefs, with the speaker's and its uses' limits, and another Mate's Body never", async () => {
+    const asked: string[] = [];
+    const { run, model } = harness({ crew: cast, extra: {
+      voice: { mateSpeechState: async (_env: string, mateId: string) => { asked.push(mateId); return { present: true, speakEnabled: true, speakWorking: true, quietNow: true, listening: "button" }; } },
+      deviceActions: { forItselfUses: async () => [
+        { providerId: "p-roomba", mateId: "moulder", capability: LOOK.name, createdAt: new Date(Date.now() - 10_000).toISOString() },
+        // Another Body's use is never this Mate's.
+        { providerId: "p-cam", mateId: "deep-focus", capability: LOOK.name, createdAt: new Date().toISOString() },
+      ] },
+    } });
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    const input = model.speak.mock.calls[0]![0];
+    expect(asked).toEqual(["moulder"]);
+    const speak = input.mate.actions.find((action) => action.sayAloud === true)!;
+    expect(speak).toMatchObject({ use: "yourself", purpose: SPEAKER.purpose, limits: ["It is quiet hours, so nothing is said aloud now."] });
+    expect(speak).not.toHaveProperty("id");
+    const look = input.mate.actions.find((action) => action.id === LOOK.name)!;
+    expect(look).toMatchObject({ use: "propose", forItself: true, purpose: "Look at where you are." });
+    expect(look.limits).toEqual(expect.arrayContaining([expect.stringMatching(/^You used it \d+ seconds ago; you can again in \d+ seconds\.$/u)]));
+    expect(input.mate.others).toEqual([{ what: "Lights the LEDs.", working: true, use: "owner_only", limits: [] }]);
+    expect(input.mate.senses.every((sense) => sense.use === "automatic" && Array.isArray(sense.limits))).toBe(true);
+    // The others in the crew carry no brief of their Body: no purpose, use or limits.
+    for (const other of input.crew) {
+      for (const ability of [...other.senses, ...other.actions]) {
+        expect(ability).not.toHaveProperty("limits");
+        expect(ability).not.toHaveProperty("use");
+        expect(ability).not.toHaveProperty("purpose");
+      }
+      expect(other).not.toHaveProperty("others");
+    }
+    // The system it is sent has the Body and speaking sections.
+    expect(mateSystem(input.mate)).toContain("Speaking aloud:");
+  });
+
+  it("reads no speaker state for a Body without a speaker, and no uses for a Body with nothing that gives back", async () => {
+    const touched: string[] = [];
+    const { run } = harness({ extra: {
+      voice: { mateSpeechState: async () => { touched.push("speech"); return null; } },
+      deviceActions: { forItselfUses: async () => { touched.push("uses"); return []; } },
+    } });
+    await run("mate_turn", { mateId: "deep-focus", wake: "member", chain: 0 });
+    expect(touched).toEqual([]);
   });
 });
