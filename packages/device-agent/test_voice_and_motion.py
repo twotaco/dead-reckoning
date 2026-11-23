@@ -248,6 +248,21 @@ class ChecksTest(unittest.TestCase):
         self.assertIn(vm.SPEAK, [item["capability"] for item in later])
         self.assertEqual(len(popen.commands), 1)
 
+    def test_the_tone_shares_the_running_speaker_and_waits_while_a_line_plays_or_just_played(self):
+        popen = Popen(Process(0))
+        speaker = vm.Speaker("plughw:1,0", popen)
+        running = mock.Mock(recorder=None, button=None, lights=Lights(), speaker=speaker)
+        speaker.playing = True
+        checks = vm.audio_checks(self.matched(), False, popen=Popen(), running=running)
+        self.assertNotIn(vm.SPEAK, [item["capability"] for item in checks])
+        speaker.playing, speaker.last_end = False, speaker.clock()
+        vm.audio_checks(self.matched(), False, popen=Popen(), running=running)
+        self.assertEqual(popen.commands, [])
+        speaker.last_end = -1e9
+        checks = vm.audio_checks(self.matched(), False, popen=Popen(), running=running)
+        self.assertIn(vm.SPEAK, [item["capability"] for item in checks])
+        self.assertEqual(len(popen.commands), 1)
+
     def test_the_tone_and_the_lights_run_once_per_agent_start(self):
         popen = Popen(Process(0), Process(0))
         for _ in range(3):

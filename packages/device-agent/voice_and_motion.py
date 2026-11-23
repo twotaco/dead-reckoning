@@ -1149,8 +1149,11 @@ def audio_checks(audio: dict, listen_allowed: bool, popen=subprocess.Popen, run=
         CHECK_CACHE[key] = cached
     # The test tone honours the owner's switch and quiet hours: while either keeps the board silent there is no check,
     # and nothing changes; it plays at the first report when the board may make a sound.
-    if SPEAK not in cached and speak_allowed:
-        played, said = Speaker(device, popen).play(tone())
+    # Once the parts run, the tone goes through their speaker, so a line and the tone take turns (its lock) instead of
+    # one finding the sound card busy; and while a line plays or has just played, the tone waits for a later report.
+    speaker = running.speaker if running is not None and running.speaker is not None else Speaker(device, popen)
+    if SPEAK not in cached and speak_allowed and not speaker.busy():
+        played, said = speaker.play(tone())
         cached[SPEAK] = {"capability": SPEAK, "ok": played, "result": "Played a one-second test tone." if played else said}
     checks.extend(cached[name] for name in (SPEAK, LIGHTS) if name in cached)
     # The microphones are checked only while the owner allows listening; otherwise there is no check, and nothing changes.
