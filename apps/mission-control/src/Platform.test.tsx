@@ -212,7 +212,7 @@ describe("Platform", () => {
 
   // Replaced by People in the Channel, Requirement 5.8: Enter sends with a mouse or trackpad; on a phone only Send sends.
   it("sends what is typed with Send or Enter, keeping Shift+Enter and input-method Enter for writing", () => {
-    expect(renderToStaticMarkup(<Composer onSend={() => undefined} />)).toMatch(/<button type="submit" class="wt-send" disabled="" aria-label="Send">/u);
+    expect(renderToStaticMarkup(<Composer onSend={() => undefined} />)).toMatch(/<button type="submit" class="wt-send" disabled="" aria-label="Send" data-own-feedback="">/u);
     expect(enterSends({ key: "Enter", shiftKey: false, isComposing: false })).toBe(true);
     expect(enterSends({ key: "Enter", shiftKey: true, isComposing: false })).toBe(false);
     expect(enterSends({ key: "Enter", shiftKey: false, isComposing: true })).toBe(false);

@@ -1,6 +1,8 @@
 import { createClient, type Session, type SupabaseClient } from "@supabase/supabase-js";
 import { useEffect, useState } from "react";
 
+import { beginRequest } from "./press-feedback.js";
+
 /**
  * Supabase Auth in the browser. The public URL and publishable key come from
  * the API at runtime, so one build works for every deployment.
@@ -102,6 +104,19 @@ export async function apiUpload<T>(path: string, picture: Blob, method = "POST")
 }
 
 async function send<T>(path: string, method: string, content?: Readonly<{ type: string; body: BodyInit }>): Promise<T> {
+  // A button pressed just before a save shows it is working until the save ends (press-feedback.ts).
+  const ended = beginRequest(method);
+  try {
+    const result = await sendNow<T>(path, method, content);
+    ended?.(true);
+    return result;
+  } catch (failure) {
+    ended?.(false);
+    throw failure;
+  }
+}
+
+async function sendNow<T>(path: string, method: string, content?: Readonly<{ type: string; body: BodyInit }>): Promise<T> {
   await supabaseClient();
   const token = currentAccessToken();
   const response = await fetch(path, {

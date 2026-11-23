@@ -52,7 +52,7 @@ export function OwnEntry({ me, onPortrait, onRename, initialEditing = false }: R
           <input id="own-name" maxLength={NAME_LIMIT} value={name} placeholder="What should the Mates call you?"
             aria-invalid={error === undefined ? undefined : true} onChange={(event) => setName(event.target.value)} />
           <span className="wt-rename-buttons">
-            <button type="submit" className="small-button" disabled={saving} aria-busy={saving}>{saving ? "Saving…" : "Save"}</button>
+            <button type="submit" className="small-button" disabled={saving} aria-busy={saving} data-own-feedback="">{saving ? "Saving…" : "Save"}</button>
             <button type="button" className="btn-quiet" onClick={() => { setEditing(false); setName(me.displayName ?? ""); setError(undefined); }}>Cancel</button>
           </span>
           {error !== undefined && <p className="form-error" role="alert">{error}</p>}

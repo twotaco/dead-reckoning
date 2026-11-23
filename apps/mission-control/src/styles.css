@@ -552,3 +552,35 @@ textarea, select { font: inherit; }
 .return-settings input { width: 5.5rem; }
 .bounded-switch { display: block; margin: 0.25rem 0 0.5rem; font-size: 0.85rem; }
 .bounded-switch input { width: auto; }
+
+/* A button that saves: a spinner while the save runs, then a tick for a moment once it worked (press-feedback.ts).
+   Drawn in the button's own text colour, so it suits every skin and page. */
+button[data-pending] { cursor: progress; }
+button[data-pending]::after,
+button[data-done]::after {
+  content: "";
+  display: inline-block;
+  flex: none;
+  width: 0.875em;
+  height: 0.875em;
+  margin-left: 0.5em;
+  vertical-align: -0.125em;
+  box-sizing: border-box;
+}
+button[data-pending]::after {
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: press-spin 0.7s linear infinite;
+}
+button[data-done]::after {
+  width: auto;
+  height: auto;
+  content: "✓";
+  font-weight: 700;
+  vertical-align: baseline;
+}
+@keyframes press-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  button[data-pending]::after { animation: none; border-right-color: currentColor; opacity: 0.55; }
+}

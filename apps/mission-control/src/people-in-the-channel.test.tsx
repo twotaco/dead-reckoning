@@ -199,7 +199,7 @@ describe("the Composer (Requirements 1.2, 3, 5.8)", () => {
     expect(html).toContain('<img src="blob:picture" alt="The picture you are about to show" width="64" height="64"/>');
     expect(html).toContain('aria-label="Remove the picture"');
     // A picture with no words can be sent.
-    expect(html).toMatch(/<button type="submit" class="wt-send" aria-label="Send">/u);
+    expect(html).toMatch(/<button type="submit" class="wt-send" aria-label="Send" data-own-feedback="">/u);
   });
 
   it("sends words, a picture, or both, but not neither, and Enter sends only with a fine pointer", () => {

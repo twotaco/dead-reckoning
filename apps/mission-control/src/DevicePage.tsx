@@ -52,15 +52,29 @@ function UseMenu({ label, onChoose }: Readonly<{ label: string; onChoose: () => 
 
 /** The one switch on a row: On is In use, off is Not using. On an action it is the Control_Switch. */
 function UseSwitch({ capabilities, setUse }: Readonly<{ capabilities: readonly CardCapability[]; setUse: SetUse }>) {
-  const on = capabilities.every((capability) => useOf(capability) === "in_use");
+  const saved = capabilities.every((capability) => useOf(capability) === "in_use");
+  // The position the owner chose, shown at once while it saves; null once the saved state is back from the World.
+  const [wanted, setWanted] = useState<boolean | null>(null);
+  const on = wanted ?? saved;
+  const saving = wanted !== null;
   const action = capabilities.some((capability) => capability.kind === "action");
   const wording = action ? "Its Mate may do this" : "Its Mates notice this";
+  const flip = async () => {
+    if (saving) return;
+    setWanted(!on);
+    try {
+      await setUse(capabilities, on ? "not_using" : "in_use");
+    } finally {
+      // The World's answer decides: if the save failed, the switch goes back to what is saved.
+      setWanted(null);
+    }
+  };
   return (
     <span className="use-switch-row">
-      <span className="muted">{wording}</span>{" "}
+      <span className="muted">{saving ? "Saving…" : wording}</span>{" "}
       <button type="button" className="small-button control-switch" aria-pressed={on} aria-label={wording}
-        title={on ? "Not using it: no Mate is given it" : "Use it"}
-        onClick={() => { void setUse(capabilities, on ? "not_using" : "in_use"); }}>
+        aria-busy={saving} data-own-feedback="" title={on ? "Not using it: no Mate is given it" : "Use it"}
+        onClick={() => { void flip(); }}>
         {on ? "On" : "Off"}
       </button>
     </span>

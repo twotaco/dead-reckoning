@@ -113,7 +113,7 @@ export function NameFirst({ onSave, onPortrait, initialName = "" }: Readonly<{
         <input id="speak-text" maxLength={NAME_LIMIT} value={name} autoComplete="nickname" placeholder="Your name in this World"
           aria-invalid={error === undefined ? undefined : true} aria-describedby="speak-name-help"
           onChange={(event) => setName(event.target.value)} />
-        <button type="submit" disabled={saving} aria-busy={saving}>{saving ? "Saving…" : "Save"}</button>
+        <button type="submit" disabled={saving} aria-busy={saving} data-own-feedback="">{saving ? "Saving…" : "Save"}</button>
       </div>
       <p className="muted" id="speak-name-help">
         The Mates hear your lines under this name, and everyone reading the Channel sees it.
@@ -188,7 +188,7 @@ export function Composer({ onSend, thinking = false, initialText = "", initialPi
         </div>
       )}
       <div className="wt-composer-row">
-        <button type="button" className="wt-attach" aria-label="Show a picture" title="Show a picture" disabled={preparing} aria-busy={preparing}
+        <button type="button" className="wt-attach" aria-label="Show a picture" title="Show a picture" disabled={preparing} aria-busy={preparing} data-own-feedback=""
           onClick={() => fileRef.current?.click()}>
           <PaperclipIcon />
         </button>
@@ -212,7 +212,7 @@ export function Composer({ onSend, thinking = false, initialText = "", initialPi
             event.preventDefault();
             send();
           }} />
-        <button type="submit" className="wt-send" disabled={!ready} aria-label="Send">
+        <button type="submit" className="wt-send" disabled={!ready} aria-label="Send" data-own-feedback="">
           <SendIcon /><span className="wt-send-label">Send</span>
         </button>
       </div>

@@ -135,7 +135,7 @@ export function SignIn({ session, navigate, initialSentTo }: Readonly<{
           <div>
             <input id="sign-in-email" type="email" required autoComplete="email" value={email}
               onChange={(event) => setEmail(event.target.value)} />
-            <button type="submit" disabled={status === "sending"}>{status === "sending" ? "Sending…" : "Email me a link"}</button>
+            <button type="submit" disabled={status === "sending"} data-own-feedback="">{status === "sending" ? "Sending…" : "Email me a link"}</button>
           </div>
           {error !== undefined && <p className="form-error" role="alert">{error}</p>}
         </form>
@@ -605,7 +605,7 @@ function useSave(change: Change) {
 function SaveButton({ state, dirty, children }: Readonly<{ state: SaveState; dirty: boolean; children: ReactNode }>) {
   return (
     <div className="save-row">
-      <button type="submit" disabled={!dirty || state === "saving"} aria-busy={state === "saving"}>
+      <button type="submit" disabled={!dirty || state === "saving"} aria-busy={state === "saving"} data-own-feedback="">
         {state === "saving" && <span className="spinner" aria-hidden="true" />}
         {state === "saving" ? "Saving…" : children}
       </button>

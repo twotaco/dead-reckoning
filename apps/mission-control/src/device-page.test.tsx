@@ -8,6 +8,14 @@ import { DeviceNotFound, DevicePage, type MemberWorldView } from "./MakerPages.j
 import type { DeviceModel } from "./Platform.js";
 import type { ReturnPolicyView } from "./ReturnSafety.js";
 
+// The tree walker below calls components directly, outside React. The use switch keeps the position the owner chose
+// while it saves, so its state hook needs a stand-in there: the first value, never updated. Rendering to markup only
+// ever reads the first value too, so it is unchanged.
+vi.mock("react", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return { ...actual, useState: <T,>(initial: T | (() => T)) => [typeof initial === "function" ? (initial as () => T)() : initial, () => undefined] };
+});
+
 const NOW = new Date("2026-11-20T12:00:00.000Z");
 const ago = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000).toISOString();
 

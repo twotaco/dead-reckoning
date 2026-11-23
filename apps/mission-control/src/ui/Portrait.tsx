@@ -99,11 +99,11 @@ function PortraitControls({ subject, initialDraft }: Readonly<{ subject: Subject
       <div className="form-buttons">
         {draft ? (
           <>
-            <button type="button" className="btn-filled" disabled={busy !== null} aria-busy={busy === "saving"}
+            <button type="button" className="btn-filled" disabled={busy !== null} aria-busy={busy === "saving"} data-own-feedback=""
               onClick={() => { void save(draft.imageId); }}>
               {busy === "saving" ? "Saving…" : "Save portrait"}
             </button>
-            <button type="button" className="btn-outlined" disabled={paintDisabled} aria-busy={busy === "painting"}
+            <button type="button" className="btn-outlined" disabled={paintDisabled} aria-busy={busy === "painting"} data-own-feedback=""
               onClick={() => { void paint(); }}>
               {busy === "painting" ? "Painting…" : "Make another"}
             </button>
@@ -111,13 +111,13 @@ function PortraitControls({ subject, initialDraft }: Readonly<{ subject: Subject
           </>
         ) : (
           <>
-            <button type="button" className="btn-filled" disabled={paintDisabled} aria-busy={busy === "painting"}
+            <button type="button" className="btn-filled" disabled={paintDisabled} aria-busy={busy === "painting"} data-own-feedback=""
               onClick={() => { void paint(); }}>
               {busy === "painting" ? "Painting…" : subject.portraitUrl ? "Make a new portrait" : "Make a portrait"}
             </button>
             {subject.photo && (
               <>
-                <button type="button" className="btn-outlined" disabled={busy !== null} aria-busy={busy === "saving"}
+                <button type="button" className="btn-outlined" disabled={busy !== null} aria-busy={busy === "saving"} data-own-feedback=""
                   onClick={() => photoRef.current?.click()}>
                   Use a photo
                 </button>
@@ -231,7 +231,7 @@ export function PortraitNameFirst({ onRename }: Readonly<{ onRename: (name: stri
       </div>
       {error !== undefined && <p className="wt-message-error" role="alert">{error}</p>}
       <div className="form-buttons">
-        <button type="submit" className="btn-filled" disabled={saving} aria-busy={saving}>{saving ? "Saving…" : "Save and go on"}</button>
+        <button type="submit" className="btn-filled" disabled={saving} aria-busy={saving} data-own-feedback="">{saving ? "Saving…" : "Save and go on"}</button>
       </div>
     </form>
   );
