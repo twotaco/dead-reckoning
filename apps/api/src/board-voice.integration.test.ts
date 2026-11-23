@@ -500,10 +500,11 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       const [perceive] = await pending("perceive");
       expect(perceive!.payload).toMatchObject({
         receiverMateIds: [ids.hearer],
-        perception: { id: observation.id, kind: "told", from: "reading", source: "someone Voice API robot heard" },
+        // A Mate knows its Body replaced the Heard_Line's words (Requirement 5.1): a person near it spoke to it.
+        perception: { id: observation.id, kind: "told", from: "reading", source: "a person near you" },
       });
       expect(String((perceive!.payload.perception as { summary: string }).summary))
-        .toBe('Heard, as the speech service made it out (it may be wrong): "Is anyone home?"');
+        .toBe('A person near your Body spoke to you. As the speech service made it out, they said (it may be wrong): "Is anyone home?" You can answer aloud.');
       expect(String((perceive!.payload.perception as { reported?: string }).reported)).toContain("speech-service");
     });
 
@@ -659,7 +660,7 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       expect(given.length).toBeGreaterThanOrEqual(2);
       for (const input of given) {
         const text = JSON.stringify(input);
-        expect(text).toContain('Heard, as the speech service made it out (it may be wrong): \\"The spare key is under the blue pot\\"');
+        expect(text).toContain('A person near your Body spoke to you. As the speech service made it out, they said (it may be wrong): \\"The spare key is under the blue pot\\"');
         expect(text).not.toContain("Someone spoke to the board.");
       }
       // The Mate kept its line to itself: the log of its silent turn names the Perception, never the words.

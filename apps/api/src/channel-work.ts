@@ -56,6 +56,7 @@ import {
 } from "@dead-reckoning/application";
 import { randomUUID } from "node:crypto";
 import type {
+  ChannelCapability,
   ChannelMate,
   ChannelMessageRecord,
   ChannelObservation,
@@ -582,8 +583,12 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       await runner.run(as("character_write"), async (repositories) => {
         for (const { mate, thought } of thinking) {
           if (thought === null) continue;
-          // Only the platform scales an Urge; the Mate is never told its own Talkativeness. A request addressed to the Mate (a member's message, the Director's request, a line naming it) is not scaled.
-          const saved = { ...thought, mateId: mate.id, scaledUrge: scaleUrge(thought.urge, readTalkativeness(mate.profile), perception.from === "member" || perception.from === "director" || spokenToIds.includes(mate.id)) };
+          // Only the platform scales an Urge; the Mate is never told its own Talkativeness. A Perception addressed to the
+          // Mate is not scaled: a member's message, the Director's request, or what a person near its Body said to it (a
+          // Heard_Line). Another Mate naming it is a reason to listen, not a call, so it is scaled (A Mate knows its Body,
+          // Requirement 6.1); it is still told it was named.
+          const addressed = perception.from === "member" || perception.from === "director" || (perception.from === "reading" && perception.kind === "told");
+          const saved = { ...thought, mateId: mate.id, scaledUrge: scaleUrge(thought.urge, readTalkativeness(mate.profile), addressed) };
           await repositories.channel.recordThought({
             environmentId: job.environmentId, mateId: mate.id, perceptionId: perception.id, perceptionKind: perception.kind, momentId,
             urgeStep: saved.urgeStep, urge: saved.urge, scaledUrge: saved.scaledUrge, importance: saved.importance, reason: saved.reason, text: saved.text,
@@ -826,12 +831,14 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         if (heard && routing.mateId === null) return;
         if (routing.mateId !== null) {
           // Its own device sensed it: only that Mate perceives it, and it need not speak. What its Body heard said to it
-          // (a read marked "heard") is something told to it, by someone it heard, not a reading.
+          // (a read marked "heard") is a person near it speaking to it, not a reading and not something overheard.
           const crew = await repositories.channel.crew(job.environmentId);
+          const sense = routing.capabilities.find((capability) => capability.name === observation.observationType);
+          const aloud = heard && await canSayAloud(repositories, job.environmentId, routing.mateId, routing.capabilities);
           await deliver(repositories, job.environmentId, {
             id: observation.id, kind: heard ? "told" : "sensed",
-            source: heard ? `someone ${routing.providerAlias} heard` : routing.providerAlias,
-            summary: observationSummary(observation),
+            source: heard ? HEARD_SOURCE : routing.providerAlias,
+            summary: heard ? heardSummary(observation, { ...(sense?.reachesAs === undefined ? {} : { reachesAs: sense.reachesAs }), aloud }) : observationSummary(observation),
             ...deviceOutput(observation), at: observation.at, from: "reading",
           }, receiversOf({ kind: "reading", mateId: routing.mateId }, crew.map((mate) => mate.id)));
           return;
@@ -1328,6 +1335,29 @@ function mateSide(scene: Scene, mate: ChannelMate, recalled: RecallSet, movement
   };
 }
 
+/** The sense of a Mate's own Body that heard this Observation, or null when it is not what a person said to it. */
+function heardBy(mate: ChannelMate, observation: ChannelObservation): Pick<ChannelCapability, "reachesAs"> | null {
+  const sense = (mate.body?.capabilities ?? []).find((capability) => capability.name === observation.observationType && capability.kind === "read");
+  return isHeard(observation) || sense?.heard === true ? sense ?? {} : null;
+}
+
+/** A Heard_Line as the Mate is given it in its turn: in its sense's words, and reminded it can answer aloud when it can. */
+function heardSaid(scene: Scene, mate: ChannelMate, observation: ChannelObservation): string | null {
+  const sense = heardBy(mate, observation);
+  if (sense === null) return null;
+  const briefs = ownBody(mate, { actions: scene.actions, actsOnItsOwn: scene.actsOnItsOwn, now: scene.now, ...withState(scene.bodies?.get(mate.id)) });
+  const aloud = briefs.actions.some((action) => action.sayAloud === true && (action.limits ?? []).length === 0);
+  return heardSummary(observation, { ...(sense.reachesAs === undefined ? {} : { reachesAs: sense.reachesAs }), aloud });
+}
+
+/** Whether a Mate can say something aloud now: its Body has a speaker that works, that the owner has on, outside quiet hours. */
+async function canSayAloud(repositories: TenantRepositories, environmentId: string, mateId: string, capabilities: readonly ChannelCapability[]): Promise<boolean> {
+  const speaker = capabilities.find((capability) => capability.kind === "physical_action" && capability.action?.do === SPEAK_VERB);
+  if (speaker === undefined || speaker.status !== "available" || speaker.ownerEnabled === false) return false;
+  const state = await repositories.voice.mateSpeechState(environmentId, mateId);
+  return state !== null && state.speakEnabled && state.speakWorking && !state.quietNow;
+}
+
 function withState(state: BodyState | undefined): { state?: BodyState } {
   return state === undefined ? {} : { state };
 }
@@ -1361,7 +1391,8 @@ function speakInput(
     ...(more.shown === undefined ? {} : { shown: more.shown }),
     ...(sensed === null ? {} : {
       sensed: {
-        id: sensed.id, source: sensed.providerAlias, at: scene.clock(sensed.at), summary: observationSummary(sensed, scene.now), ...deviceOutput(sensed),
+        id: sensed.id, source: heardBy(mate, sensed) === null ? sensed.providerAlias : HEARD_SOURCE, at: scene.clock(sensed.at),
+        summary: heardSaid(scene, mate, sensed) ?? observationSummary(sensed, scene.now), ...deviceOutput(sensed),
         ...(image === null ? {} : { image }),
       },
     }),
@@ -1395,8 +1426,9 @@ function thoughtInput(
     recent: scene.told.filter((line) => line.kind !== "director"),
     perception: {
       id: perception.id, kind: perception.kind, at: scene.clock(perception.at), source: perception.source,
-      // A reading's age is worked out now, when the Mate reads it, not when it was delivered.
-      summary: perception.from === "reading" && scene.observation?.id === perception.id
+      // A reading's age is worked out now, when the Mate reads it, not when it was delivered. A Heard_Line keeps the words
+      // it was delivered with: a person near its Body speaking to it.
+      summary: perception.from === "reading" && perception.kind !== "told" && scene.observation?.id === perception.id
         ? observationSummary(scene.observation, scene.now) : perception.summary,
       ...(perception.reported === undefined ? {} : { reported: perception.reported }),
       ...(image === null ? {} : { image }),
@@ -1454,13 +1486,25 @@ function isFacing(value: unknown): value is NonNullable<CrewMember["senses"][num
   return typeof value === "string" && ["forward", "rear", "left", "right", "up", "down"].includes(value);
 }
 
-/** What a board heard, as its Mate is told it: the words, labelled as the speech service's and possibly wrong. */
-export function heardSummary(observation: Pick<ChannelObservation, "fact">): string {
+/** How what a Body heard reaches its Mate when its sense entry gives no words of its own (`reachesAs`). */
+export const HEARD_REACHES_AS = "A person near your Body spoke to you";
+
+/**
+ * What a Body heard, as its Mate is told it (A Mate knows its Body, Requirement 5.1): a person near it speaking to it,
+ * in its sense entry's own words, with the words as the speech service made them out, which may be wrong. Never a log,
+ * a record or something overheard, and never who the person is. With `aloud`, it is reminded it can answer aloud.
+ */
+export function heardSummary(observation: Pick<ChannelObservation, "fact">, how: Readonly<{ reachesAs?: string; aloud?: boolean }> = {}): string {
   const fact = typeof observation.fact === "object" && observation.fact !== null ? observation.fact as Record<string, unknown> : {};
   const words = typeof fact.words === "string" ? fact.words.trim() : "";
-  return words === "" ? "Someone spoke to the board, but no words were made out."
-    : `Heard, as the speech service made it out (it may be wrong): "${words}"`;
+  const opening = (how.reachesAs?.trim() || HEARD_REACHES_AS).replace(/[.\s]+$/u, "");
+  const said = words === "" ? `${opening}, but the speech service made out no words.`
+    : `${opening}. As the speech service made it out, they said (it may be wrong): "${words}"`;
+  return how.aloud === true ? `${said} You can answer aloud.` : said;
 }
+
+/** Where a Heard_Line comes from, as its Mate is told it: someone near it, never a device or a name. */
+export const HEARD_SOURCE = "a person near you";
 
 /** What a board's speaker reads after it played a line through to the end without an error. */
 const SPEAKER_PLAYED = "played";

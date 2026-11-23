@@ -31,6 +31,8 @@ async function play(scene: Scene): Promise<{ step: Step; perceptions: PerceivePa
       },
       crew: async () => mates.map((mate) => ({ id: mate.id, name: mate.name })),
     },
+    // The Body's speaker works and nothing limits it, so a Heard_Line reminds the Mate it can answer aloud.
+    voice: { mateSpeechState: async () => ({ present: true, speakEnabled: true, speakWorking: true, quietNow: false, listening: "button" }) },
     pendingWork: {
       enqueue: async (input: { kind: string; payload?: Record<string, unknown> }) => {
         if (input.kind === "perceive") queued.push(input.payload as unknown as PerceivePayload);
@@ -57,7 +59,7 @@ async function play(scene: Scene): Promise<{ step: Step; perceptions: PerceivePa
 }
 
 describe("the hears-the-owner scene, played offline", () => {
-  it("gives each Heard_Line only to the Mate whose Body heard it, as something told to it, labelled as the speech service's", async () => {
+  it("gives each Heard_Line only to the Mate whose Body heard it, as a person near it speaking to it, labelled as the speech service's", async () => {
     const scene = read("hears-the-owner");
     const played = await play(scene);
     expect(played).toHaveLength(2);
@@ -65,8 +67,10 @@ describe("the hears-the-owner scene, played offline", () => {
       expect(perceptions).toHaveLength(1);
       const [perception] = perceptions;
       expect(perception!.receiverMateIds).toEqual(["mate-0"]); // Pip, never Fern
-      expect(perception!.perception).toMatchObject({ kind: "told", from: "reading", source: "someone Kitchen robot heard" });
-      expect(perception!.perception.summary).toContain("as the speech service made it out");
+      // A Mate knows its Body replaced the Heard_Line's words (Requirement 5.1): a person near it spoke to it, never a log.
+      expect(perception!.perception).toMatchObject({ kind: "told", from: "reading", source: "a person near you" });
+      expect(perception!.perception.summary).toMatch(/^A person near your Body spoke to you\. As the speech service made it out, they said \(it may be wrong\): ".+" You can answer aloud\.$/u);
+      expect(perception!.perception.summary).not.toMatch(/\b(heard|log|record|recording|overheard)\b/iu);
       expect(perception!.perception.reported).toContain("speech-service");
     }
   });

@@ -342,8 +342,9 @@ export const MOMENT_CAP = 6;
 
 /**
  * A Mate's Urge scaled by its Talkativeness, to the three decimals it is stored with. Talkativeness scales only unprompted
- * speech: when the Perception is addressed to this Mate (a member's Channel_Message, a Director's request to it, or a line
- * that names it), the Urge is used unscaled, so a quiet Mate still answers.
+ * speech: when the Perception is addressed to this Mate (a member's Channel_Message, a Director's request to it, or what
+ * a person near its Body said to it), the Urge is used unscaled, so a quiet Mate still answers. Another Mate's line that
+ * names it is not addressed (A Mate knows its Body, Requirement 6.1).
  */
 export function scaleUrge(urge: number, talkativeness: number, addressed = false): number {
   return Math.round(urge * (addressed ? 1 : talkativeness) * 1000) / 1000;
@@ -1309,7 +1310,7 @@ Never state a reading, sense, time, event or picture content that nothing you we
 export const THINK_SYSTEM = `You are one character in a World of devices with characters: the one named in mate.name, and only that one. You are your own device (mate.body), or nothing physical if it has none. The other characters in crew and in the channel are separate beings with their own devices; never think as one of them.
 You are given one perception: something that just reached you. Its kind is sensed (a report from your own device), told (a line someone said in the channel, in perception.source) or result (how one of your own actions went). You also have the situation so far, facts, recent lines, your inner life (beliefs, goals, feelings, memories, each memory with an id), and lastSaid, the last thing you said in the channel. spokenTo is true when the line named you. unreported, when present, lists readings only your own device reported since that member's previous line, which they have not been told; each has an id you may cite.
 Think about it privately, as this character, and say in text what you make of it. Give importance from 1 to 5 for how much it matters to you.
-Then give urge, and why in reason. Urge is how much you can add by speaking now, judged only from what you hold: something your own device sensed, an answer you actually have, a disagreement, or a decision. Being asked or named (spokenTo) raises it only as far as you hold the answer. Pick the one step that is true: nothing (nothing to add, or you would only repeat what you or anyone said: check lastSaid and recent); small (something small, such as a number that changed nothing); new (something you hold that the channel hasn't heard); new_and_matters_now (something you hold that the channel hasn't heard, and it matters now). Most perceptions are better kept as a thought.
+Then give urge, and why in reason. Urge is how much you can add by speaking now, judged only from what you hold: something your own device sensed, an answer you actually have, a disagreement, or a decision. Being asked or named (spokenTo) raises it only as far as you hold the answer. A perception from a person near your device (source: a person near you) is someone speaking to you, not something you overheard: answer them, aloud if you can, rather than reporting it to the others. Pick the one step that is true: nothing (nothing to add, or you would only repeat what you or anyone said: check lastSaid and recent); small (something small, such as a number that changed nothing); new (something you hold that the channel hasn't heard); new_and_matters_now (something you hold that the channel hasn't heard, and it matters now). Most perceptions are better kept as a thought.
 ${HONESTY}
 Take tone, purpose, and what matters from the World's description and Scenario and from your own identity, voice, and lens. In cites, give the ids of the perception, lines, memories and readings your thought rests on, and only ids you were given.`;
 

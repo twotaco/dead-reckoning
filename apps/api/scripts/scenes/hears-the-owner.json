@@ -34,6 +34,8 @@
         "summary": "What a person said to the board, as words the speech service made from a short recording. They may be wrong.",
         "status": "available",
         "heard": true,
+        "purpose": "Hear the people near your Body when they speak to you.",
+        "reachesAs": "A person near your Body spoke to you",
         "trigger": { "kind": "event", "summary": "Someone spoke to the board." }
       },
       {
@@ -47,6 +49,7 @@
         "kind": "physical_action",
         "summary": "Say a line aloud.",
         "status": "available",
+        "purpose": "Say something aloud to the people near your Body: to answer someone who spoke to you, or to tell the room something it should hear. Your Channel lines are not heard in the room.",
         "action": { "label": "saying a line aloud", "does": "Plays one line its Mate said through the board's speaker.", "do": "speak", "settings": {}, "returns": "nothing", "mate": false }
       }
     ],
