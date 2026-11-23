@@ -1,7 +1,10 @@
 import { OLD_READING_MINUTES } from "@dead-reckoning/domain/reading-age";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 
-import { channelRows, clockTime, gapBefore, mergeLines, ownLines, reachesKept, type Person } from "./channel-lines.js";
+import {
+  actionLine, actionWord, channelRows, clockTime, gapBefore, isShown, mergeLines, ownLines, reachesKept, shownLines, type ActionOutcome, type ActionState,
+  type Person,
+} from "./channel-lines.js";
 import { useChannelScroll, useLoadAtTop } from "./channel-scroll.js";
 import { PublicEpisodes, type PublicEpisode } from "./Episodes.js";
 import { SocialCallback } from "./SocialAccounts.js";
@@ -9,6 +12,7 @@ import { Home } from "./Home.js";
 import { useKiroween } from "./kiroween.js";
 import { Avatar } from "./ui/Avatar.js";
 import { BrandMark } from "./ui/BrandMark.js";
+import { Dialog } from "./ui/Dialog.js";
 import { findModels, isFiltered, modelType, modelTypes, modelVerbs, NO_FINDER, toggleVerb, typeLabelOf, verbLabelOf, verbsPresent, type Finder } from "./registry-find.js";
 import { MyWorlds, SignIn, WorldPage } from "./MakerPages.js";
 import { signOut, useSession, type SessionState } from "./session.js";
@@ -518,6 +522,15 @@ export type ChannelEntry = Readonly<{
     /** For a look at a saved view: the still that view was saved from. */
     viewPictureUrl?: string | null;
   }> | null;
+  /**
+   * For a public visitor: the action this Mate's line carries, once it no longer waits for approval, with no
+   * diagnostics (A quiet Channel, Requirement 1.1). Members read `proposal` instead.
+   */
+  action?: Readonly<{
+    what: string;
+    state: "approved" | "running" | "done" | "declined" | "lapsed";
+    outcome: "successful" | "failed" | "inconclusive" | null;
+  }> | null;
 }>;
 
 /** Steer gateway cameras: a camera's saved views, the owner's ranges, where it points and whether it moves on its own. */
@@ -629,6 +642,73 @@ export function ProposalBox({ proposal, speaker, decide }: Readonly<{
   );
 }
 
+/** What an Action_Chip shows: what the action does, and where it stands. */
+export type ChipAction = Readonly<{ what: string; state: ActionState; outcome: ActionOutcome }>;
+
+/**
+ * The action a line's chip stands for (A quiet Channel, Requirement 1): a member's from `proposal`, a visitor's from
+ * `action`. None while it waits for approval, which stays on the line in full.
+ */
+export function chipActionOf(entry: ChannelEntry): ChipAction | null {
+  if (entry.proposal) return entry.proposal.state === "waiting_for_approval" ? null : entry.proposal;
+  return entry.action ?? null;
+}
+
+/** A small lightning bolt: the chip's sign that a Mate did something. */
+function BoltIcon() {
+  return (
+    <svg className="wt-chip-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+      <path d="M9.2 1 3 9.1h4.3L6.4 15 13 6.6H8.6L9.2 1Z" fill="currentColor" />
+    </svg>
+  );
+}
+
+/**
+ * The Action_Chip under a Mate's words: what it did, in a few words, and how it went. It opens the Action_Card
+ * (A quiet Channel, Requirements 1.1, 1.2, 1.6).
+ */
+export function ActionChip({ action, onOpen }: Readonly<{
+  action: ChipAction;
+  onOpen?: ((chip: HTMLButtonElement) => void) | undefined;
+}>) {
+  const failed = action.state === "done" && action.outcome === "failed";
+  return (
+    <button type="button" className={`wt-action-chip is-${action.state}${failed ? " is-failed" : ""}`} aria-haspopup="dialog"
+      onClick={(event) => onOpen?.(event.currentTarget)}>
+      <BoltIcon />
+      <span className="wt-chip-what">{action.what}</span>
+      <span className="visually-hidden">, </span>
+      <span className="wt-chip-state">
+        {failed && <span className="wt-chip-caution" aria-hidden="true" />}
+        {actionWord(action.state, action.outcome)}
+      </span>
+    </button>
+  );
+}
+
+/**
+ * The Action_Card: one plain sentence for everyone, and for a member what the action box showed, the device's own
+ * summary, the outcome's reason, the readings it rests on and any picture (A quiet Channel, Requirements 1.3, 1.4).
+ */
+export function ActionCard({ entry }: Readonly<{ entry: ChannelEntry }>) {
+  const action = chipActionOf(entry);
+  if (action === null) return null;
+  const proposal = entry.proposal;
+  return (
+    <div className="wt-action-card">
+      <p className="wt-action-said">{actionLine(entry.speaker, action.what, action.state, action.outcome)}</p>
+      {proposal && (
+        <div className="wt-action-details">
+          <p className="muted">{proposal.summary}</p>
+          {proposal.evidence && proposal.evidence.reason !== proposal.summary ? <p className="muted">{proposal.evidence.reason}</p> : null}
+          {proposal.evidence ? <OutcomeEvidence evidence={proposal.evidence} /> : null}
+          {proposal.pictureUrl ? <ChannelPicture url={proposal.pictureUrl} speaker={entry.speaker} /> : null}
+        </div>
+      )}
+    </div>
+  );
+}
+
 const WAKE_LABELS: Readonly<Record<ChannelEntry["wake"], string>> = {
   trigger: "its device sensed something",
   mention: "was named",
@@ -685,14 +765,17 @@ function LineTime({ at, timeZone }: Readonly<{ at: string; timeZone?: string | u
 }
 
 /** A Mate's line, or another member's: portrait, then a bubble with the name and time on top. */
-function SpeakerLine({ entry, continued, face, timeZone, decide }: Readonly<{
+function SpeakerLine({ entry, continued, face, timeZone, decide, onAction }: Readonly<{
   entry: ChannelEntry;
   continued: boolean;
   face: string | null | undefined;
   timeZone?: string | undefined;
   decide?: DecideAction | undefined;
+  /** Opens the Action_Card for this line, from its chip. */
+  onAction?: ((entry: ChannelEntry, chip: HTMLButtonElement) => void) | undefined;
 }>) {
   const wake = entry.kind === "mate" ? WAKE_LABELS[entry.wake] : "";
+  const chip = chipActionOf(entry);
   return (
     <div className="wt-msg">
       {continued ? <span className="wt-avatar-gap" aria-hidden="true" /> : <Avatar name={entry.speaker} portraitUrl={face} />}
@@ -712,7 +795,8 @@ function SpeakerLine({ entry, continued, face, timeZone, decide }: Readonly<{
             <figcaption className="wt-caption">What {entry.speaker} saw</figcaption>
           </figure>
         ) : entry.showedPicture && <p className="muted">Showed the channel a picture.</p>}
-        {entry.proposal && <ProposalBox proposal={entry.proposal} speaker={entry.speaker} decide={decide} />}
+        {entry.proposal?.state === "waiting_for_approval" && <ProposalBox proposal={entry.proposal} speaker={entry.speaker} decide={decide} />}
+        {chip !== null && <ActionChip action={chip} onOpen={(button) => onAction?.(entry, button)} />}
       </div>
     </div>
   );
@@ -754,7 +838,10 @@ function OwnLine({ entry, continued, face, pending, timeZone, onRetry, onDiscard
   );
 }
 
-/** Pages read at most to fill a hole after a long time away; past that the Channel starts again from the newest lines. */
+/**
+ * Pages read at most in a row: to fill a hole after a long time away, past which the Channel starts again from the newest
+ * lines; or while earlier pages bring no line to show, past which Show earlier waits for the reader.
+ */
 const FILL_PAGES = 5;
 
 /** What a screen reader hears when lines arrive: the line itself, or how many came and the newest. */
@@ -776,11 +863,13 @@ function pendingEntry(line: PendingLine, ownUserId: string | null | undefined, n
 /**
  * The World's shared conversation, as a chat: oldest at the top and newest at the bottom, in a pane that scrolls by
  * itself and opens at the newest line, with the Composer pinned under it (People in the Channel, Requirements 2 and 5).
- * Device cards and Director notes are narrow lines across the middle; each speaker's words sit in a bubble beside their
- * face, and the reader's own on the right.
+ * Each speaker's words sit in a bubble beside their face, and the reader's own on the right. Device cards and Director
+ * notes are shown only with Device activity on, as narrow lines across the middle (A quiet Channel, Requirements 2, 3).
  */
-export function Channel({ entries, header, composer, decide, portraits, people, ownUserId, ownName, timeZone, pending, onRetry, onDiscard, loadEarlier, now }: Readonly<{
+export function Channel({ entries, header, composer, decide, portraits, people, ownUserId, ownName, timeZone, pending, onRetry, onDiscard, loadEarlier, now, deviceActivity = false }: Readonly<{
   entries: readonly ChannelEntry[];
+  /** The Owner's Device activity: Cards and Director notes are shown only while it is on. */
+  deviceActivity?: boolean | undefined;
   /** The Channel's header line, above its lines. */
   header?: ReactNode;
   /** The box to speak in, for those who may; absent for everyone else. */
@@ -866,10 +955,13 @@ export function Channel({ entries, header, composer, decide, portraits, people, 
   const holding = filling || gapBefore(kept, entries, CHANNEL_PAGE) !== null;
   const lines = useMemo(() => (holding ? mergeLines(kept, ownLines(entries, ownUserId)) : mergeLines(kept, entries)),
     [holding, kept, entries, ownUserId]);
+  // Everything below is worked out from the shown lines, as if the hidden ones weren't there; only the paging reads
+  // from the oldest line loaded, shown or not.
+  const shown = useMemo(() => shownLines(lines, deviceActivity), [lines, deviceActivity]);
   const waiting = pending ?? [];
   const all = useMemo(
-    () => [...lines, ...waiting.map((line) => pendingEntry(line, ownUserId, ownName ?? "You"))],
-    [lines, waiting, ownUserId, ownName],
+    () => [...shown, ...waiting.map((line) => pendingEntry(line, ownUserId, ownName ?? "You"))],
+    [shown, waiting, ownUserId, ownName],
   );
   const pendingById = new Map(waiting.map((line) => [line.id, line]));
   const rows = channelRows(all, { timeZone, ownUserId, now });
@@ -878,9 +970,10 @@ export function Channel({ entries, header, composer, decide, portraits, people, 
   const paneRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   // Only stored lines count as new; the reader's lines on their way only move the pane when they are sent.
-  const idKey = lines.map((line) => line.id).join(" ");
+  const idKey = shown.map((line) => line.id).join(" ");
   const ids = useMemo(() => (idKey === "" ? [] : idKey.split(" ")), [idKey]);
-  const { unseen, toNewest, markSent } = useChannelScroll(paneRef, ids, waiting.map((line) => `${line.id}:${line.state}`).join(" "));
+  const { unseen, toNewest, markSent } = useChannelScroll(paneRef, ids, waiting.map((line) => `${line.id}:${line.state}`).join(" "),
+    deviceActivity ? "all" : "talk");
   // The reader's own new line always scrolls into view.
   const sendingCount = waiting.filter((line) => line.state === "sending").length;
   const lastSending = useRef(sendingCount);
@@ -890,32 +983,83 @@ export function Channel({ entries, header, composer, decide, portraits, people, 
   // New lines from others are read out once, briefly. The list itself isn't live, so a page of earlier lines,
   // or the reader's own line turning from sending to sent, isn't read out at all.
   const [announcement, setAnnouncement] = useState("");
-  const heard = useRef<string | null>(lines.at(-1)?.id ?? null);
+  const heard = useRef<string | null>(shown.at(-1)?.id ?? null);
+  const heardWith = useRef(deviceActivity);
   useEffect(() => {
     const previous = heard.current;
-    heard.current = lines.at(-1)?.id ?? null;
+    heard.current = shown.at(-1)?.id ?? null;
+    // Switching Device activity shows or hides lines that were already there: nothing to read out.
+    if (heardWith.current !== deviceActivity) {
+      heardWith.current = deviceActivity;
+      return;
+    }
     if (previous === null || heard.current === previous) return;
-    const from = lines.findIndex((line) => line.id === previous);
+    const from = shown.findIndex((line) => line.id === previous);
     if (from === -1) return;
-    const fresh = lines.slice(from + 1).filter((line) => !(line.kind === "member" && ownUserId != null && line.senderUserId === ownUserId));
+    const fresh = shown.slice(from + 1).filter((line) => !(line.kind === "member" && ownUserId != null && line.senderUserId === ownUserId));
     if (fresh.length > 0) setAnnouncement(announceLines(fresh));
-  }, [lines, ownUserId]);
+  }, [shown, ownUserId, deviceActivity]);
 
+  // Pages are read before the oldest line loaded, shown or not, so reading goes on past hidden lines.
   const oldest = lines[0];
   const canLoad = loadEarlier !== undefined && more && oldest?.sequence !== undefined && loading !== "loading";
   const earlier = useCallback(() => {
-    if (!canLoad || oldest?.sequence === undefined) return;
+    const read = loadEarlier;
+    if (!canLoad || read === undefined || oldest?.sequence === undefined) return;
     setLoading("loading");
-    loadEarlier(oldest.sequence).then(
-      (page) => {
-        setKept((previous) => mergeLines(page.entries, previous));
-        setMore(page.more && page.entries.length > 0);
-        setLoading("idle");
-      },
-      () => setLoading("failed"),
-    );
-  }, [canLoad, loadEarlier, oldest?.sequence]);
+    let before = oldest.sequence;
+    void (async () => {
+      let found: readonly ChannelEntry[] = [];
+      let further = true;
+      try {
+        // A page that brings no shown line is followed by the next, up to FILL_PAGES in a row (A quiet Channel,
+        // Requirement 2.3). If the reader is still at the top, the next round follows, until a line shows or none are left.
+        for (let pages = 0; pages < FILL_PAGES; pages += 1) {
+          const page = await read(before);
+          found = mergeLines(page.entries, found);
+          further = page.more && page.entries.length > 0;
+          const first = page.entries[0]?.sequence;
+          if (!further || first === undefined || page.entries.some((line) => isShown(line, deviceActivity))) break;
+          before = first;
+        }
+      } catch {
+        if (!mounted.current) return;
+        setKept((previous) => mergeLines(found, previous));
+        setLoading("failed");
+        return;
+      }
+      if (!mounted.current) return;
+      setKept((previous) => mergeLines(found, previous));
+      setMore(further);
+      setLoading("idle");
+    })();
+  }, [canLoad, loadEarlier, oldest?.sequence, deviceActivity]);
   useLoadAtTop(paneRef, sentinelRef, canLoad && loading === "idle" ? earlier : undefined, oldest?.id ?? null);
+  // When every line loaded is hidden, the pane has nothing to scroll up to, so the earlier pages are read once by
+  // themselves; the empty Channel's invitation shows only when none of them has a line to show either.
+  const shownStored = shown.length > 0;
+  // Tried once for each setting of Device activity: switching it off can leave every loaded line hidden.
+  const fillTried = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (shownStored || fillTried.current === deviceActivity || !canLoad || loading !== "idle" || lines.length === 0) return;
+    fillTried.current = deviceActivity;
+    earlier();
+  }, [shownStored, canLoad, loading, lines.length, earlier, deviceActivity]);
+  // The empty Channel's invitation is for a Channel with nothing to show at all, not one whose talk is further back.
+  const onlyHidden = all.length === 0 && lines.length > 0 && more;
+
+  // The Action_Card open from a chip, by line, so it follows the line's latest state; focus goes back to the chip.
+  const [openAction, setOpenAction] = useState<string | null>(null);
+  const chipRef = useRef<HTMLButtonElement | null>(null);
+  const openEntry = openAction === null ? undefined : lines.find((line) => line.id === openAction);
+  const onAction = useCallback((entry: ChannelEntry, chip: HTMLButtonElement) => {
+    chipRef.current = chip;
+    setOpenAction(entry.id);
+  }, []);
+  const closeAction = useCallback(() => {
+    setOpenAction(null);
+    if (chipRef.current?.isConnected) chipRef.current.focus();
+  }, []);
 
   return (
     <section aria-label="Channel" className="wt-channel">
@@ -931,7 +1075,9 @@ export function Channel({ entries, header, composer, decide, portraits, people, 
                 </button>
               </div>
             ) : all.length > 0 && entries.length > 0 && !more ? <p className="wt-channel-top muted">The start of the Channel</p> : null}
-            {all.length === 0 ? (
+            {onlyHidden ? (
+              <p className="wt-channel-empty muted">{loading === "loading" ? "Looking further back for the conversation…" : "Only device activity in the latest lines."}</p>
+            ) : all.length === 0 ? (
               <div className="wt-channel-empty">
                 <p>The channel is quiet. Mates speak here when their devices sense something, when they are named, or when the Director sends them.</p>
                 {composer !== undefined && (
@@ -953,7 +1099,7 @@ export function Channel({ entries, header, composer, decide, portraits, people, 
                       ) : own ? (
                         <OwnLine entry={entry} continued={continued} face={entry.senderUserId == null ? null : faces.get(entry.senderUserId)} pending={pendingById.get(entry.id)} timeZone={timeZone} onRetry={onRetry} onDiscard={onDiscard} />
                       ) : (
-                        <SpeakerLine entry={entry} continued={continued} timeZone={timeZone} decide={decide}
+                        <SpeakerLine entry={entry} continued={continued} timeZone={timeZone} decide={decide} onAction={onAction}
                           face={entry.kind === "mate" ? (entry.mateId === null ? null : portraits?.get(entry.mateId))
                             : entry.senderUserId == null ? null : faces.get(entry.senderUserId)} />
                       )}
@@ -972,18 +1118,43 @@ export function Channel({ entries, header, composer, decide, portraits, people, 
         <p className="visually-hidden" role="status">{announcement}</p>
       </div>
       {composer}
+      {openEntry !== undefined && (
+        <Dialog title={`What ${openEntry.speaker} did`} open onClose={closeAction}>
+          <ActionCard entry={openEntry} />
+        </Dialog>
+      )}
     </section>
   );
 }
 
+/**
+ * Follows a link within the page as its own navigation does: an address with pushState and a popstate event, as
+ * opening a device does. A tab's #hash is left to the browser, whose hashchange the World's tabs follow. A press with a
+ * modifier key opens it in a new tab, as any link.
+ */
+function followLink(href: string) {
+  return (event: MouseEvent<HTMLAnchorElement>) => {
+    if (href.startsWith("#") || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    window.history.pushState({}, "", href);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    window.scrollTo(0, 0);
+  };
+}
+
 /** The World's people and Mates beside the Channel: faces, names, what body each Mate is in, and whether it is awake. */
-export function CrewList({ world, portraits, ownUserId, ownEntry }: Readonly<{
+export function CrewList({ world, portraits, ownUserId, ownEntry, deviceLink }: Readonly<{
   world: WorldView;
   portraits?: ReadonlyMap<string, string | null | undefined> | undefined;
   /** The reader, when they are a member. */
   ownUserId?: string | null | undefined;
   /** The reader's own entry, with its controls; in place of their plain one. */
   ownEntry?: ReactNode;
+  /**
+   * For the Owner: the address of a Mate's device page, or undefined for a Mate with no device, which links to the
+   * Mates & devices tab (A quiet Channel, Requirement 5). Absent for everyone else, whose list has no links.
+   */
+  deviceLink?: ((mate: WorldView["smallWorld"]["mates"][number]) => string | undefined) | undefined;
 }>) {
   const devices = new Map(world.smallWorld.devices.map((device) => [device.id, device]));
   const people = (world.smallWorld.people ?? []).filter((person) => ownEntry === undefined || person.userId !== ownUserId);
@@ -1013,11 +1184,14 @@ export function CrewList({ world, portraits, ownUserId, ownEntry }: Readonly<{
             {world.smallWorld.mates.map((mate) => {
               const device = mate.bodyDeviceId === null ? undefined : devices.get(mate.bodyDeviceId);
               const awake = device !== undefined && !device.paused;
+              const href = deviceLink === undefined ? undefined : deviceLink(mate) ?? "#crew";
               return (
                 <li key={mate.id}>
                   <Avatar name={mate.name} portraitUrl={portraits?.get(mate.id)} size="small" />
                   <span>
-                    <strong>{mate.name}</strong>
+                    {href === undefined ? <strong>{mate.name}</strong> : (
+                      <a className="wt-crew-link" href={href} onClick={followLink(href)}><strong>{mate.name}</strong></a>
+                    )}
                     <small>{device === undefined ? "Waiting for a device" : device.paused ? `${device.alias}, paused` : device.alias}</small>
                   </span>
                   <span className={`wt-status${awake ? " ok" : ""}`}>{awake ? "Awake" : "Asleep"}</span>

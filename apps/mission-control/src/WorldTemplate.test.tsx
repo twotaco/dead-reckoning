@@ -62,8 +62,9 @@ describe("the World template's pages", () => {
     expect(html).toMatch(/<button type="submit" disabled=""[^>]*>Save director<\/button>/u);
   });
 
+  // Replaced by A quiet Channel, Requirements 2.1 and 3.3: Director notes and Cards are drawn only with Device activity on.
   it("shows every kind of Channel entry in its own form", () => {
-    const html = renderToStaticMarkup(<Channel entries={[
+    const html = renderToStaticMarkup(<Channel deviceActivity entries={[
       entry({ id: "1" }),
       entry({ id: "2", kind: "member", speaker: "Rob", mateId: null, addressedTo: ["Deep Focus"], text: "Look again?" }),
       entry({ id: "3", kind: "director", speaker: "Director", mateId: null, text: "Asked Deep Focus to look." }),

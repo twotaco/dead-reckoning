@@ -177,3 +177,44 @@ export function storedCopy<T extends LineLike & Readonly<{ text: string; showedP
     && line.showedPicture === sent.hasPicture && line.sequence !== undefined
     && (sent.afterSequence === null || line.sequence > sent.afterSequence));
 }
+
+/**
+ * Whether the Channel shows a line (A quiet Channel, Requirement 2): Cards and Director notes only while the Owner has
+ * Device activity on; what people and Mates say, always. Rows, runs, days, New lines and announcements are all worked
+ * out from the shown lines.
+ */
+export function isShown(line: Pick<LineLike, "kind">, deviceActivity: boolean): boolean {
+  return deviceActivity || (line.kind !== "card" && line.kind !== "director");
+}
+
+/** The lines the Channel shows, in their order. */
+export function shownLines<T extends Pick<LineLike, "kind">>(lines: readonly T[], deviceActivity: boolean): T[] {
+  return lines.filter((line) => isShown(line, deviceActivity));
+}
+
+/** Where a Mate's action stands, and how it went once done. */
+export type ActionState = "waiting_for_approval" | "approved" | "running" | "done" | "declined" | "lapsed";
+export type ActionOutcome = "successful" | "failed" | "inconclusive" | null;
+
+/** The Action_Chip's state word (A quiet Channel, Requirement 1.2): told in words, never by colour alone. */
+export function actionWord(state: ActionState, outcome: ActionOutcome): string {
+  if (state === "done") return outcome === "successful" ? "worked" : outcome === "failed" ? "didn't work" : "not sure";
+  if (state === "approved" || state === "running") return "doing it";
+  if (state === "declined") return "declined";
+  if (state === "lapsed") return "didn't do";
+  return "asks to do";
+}
+
+/** How it went, as a sentence: the end of the Action_Card's plain line. */
+function actionSentence(state: ActionState, outcome: ActionOutcome): string {
+  if (state === "done") return outcome === "successful" ? "It worked." : outcome === "failed" ? "It didn't work." : "It isn't clear whether it worked.";
+  if (state === "approved" || state === "running") return "It's doing it now.";
+  if (state === "declined") return "It was declined.";
+  if (state === "lapsed") return "It didn't do it.";
+  return "It's waiting for someone to approve it.";
+}
+
+/** The Action_Card's plain line, for everyone: who did what, and how it went ("Pebble: taking a picture. It worked."). */
+export function actionLine(speaker: string, what: string, state: ActionState, outcome: ActionOutcome): string {
+  return `${speaker}: ${what.trim().replace(/[.\s]+$/u, "")}. ${actionSentence(state, outcome)}`;
+}

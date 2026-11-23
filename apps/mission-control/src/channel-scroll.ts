@@ -125,7 +125,11 @@ function restoreAnchor(pane: HTMLElement, anchor: Anchor | null): boolean {
  * While the reader is scrolled up, the first line they can see is held in place by hand whenever lines load above or
  * a picture above arrives, so the view holds still in a browser without scroll anchoring too.
  */
-export function useChannelScroll(paneRef: RefObject<HTMLElement | null>, ids: readonly string[], pendingKey = ""): Readonly<{
+/**
+ * `view` names which kind of lines are shown. When it changes (Device activity switched on or off), lines appear or go
+ * without arriving: the pane stays where the reader was, and nothing counts as new.
+ */
+export function useChannelScroll(paneRef: RefObject<HTMLElement | null>, ids: readonly string[], pendingKey = "", view = ""): Readonly<{
   unseen: number;
   toNewest: () => void;
   markSent: () => void;
@@ -135,6 +139,7 @@ export function useChannelScroll(paneRef: RefObject<HTMLElement | null>, ids: re
   const sent = useRef(false);
   const [unseen, setUnseen] = useState(0);
   const unseenRef = useRef(0);
+  const viewRef = useRef(view);
 
   const record = useCallback((scrolled = false) => {
     const pane = paneRef.current;
@@ -159,13 +164,20 @@ export function useChannelScroll(paneRef: RefObject<HTMLElement | null>, ids: re
   useLayoutEffect(() => {
     const pane = paneRef.current;
     if (pane === null) return;
+    if (viewRef.current !== view) {
+      viewRef.current = view;
+      if (before.current?.atNewest !== false) pane.scrollTop = bottomOf(pane);
+      else restoreAnchor(pane, anchor.current);
+      record();
+      return;
+    }
     const move = afterChange(before.current, ids, pane, { sent: sent.current, unseen: unseenRef.current });
     sent.current = false;
     if (move.kind === "bottom") pane.scrollTop = bottomOf(pane);
     else if (!restoreAnchor(pane, anchor.current) && move.kind === "to") pane.scrollTop = move.scrollTop;
     if (move.unseen !== unseenRef.current) setCount(move.unseen);
     record();
-  }, [ids, pendingKey, paneRef, record]);
+  }, [ids, pendingKey, view, paneRef, record]);
 
   // Pictures load after their line is drawn: keep the newest line in view while the reader is there, and the line
   // they are reading in place while they are not.

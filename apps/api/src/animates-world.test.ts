@@ -204,6 +204,7 @@ describe("PgWorldService and /api/world", () => {
         contexts.push(context);
         return operation({
           world: { loadWorkspace: async () => snapshot },
+          deviceActions: { proposals: async () => [] },
           episodes: {
             list: async (_env: string, options?: { approvedOnly?: boolean }) => (options?.approvedOnly ? [{
               id: "e1", localDate: "2026-11-06", dayNumber: 1, status: "approved", title: "Day one", summary: "It began.",
@@ -244,6 +245,7 @@ describe("PgWorldService and /api/world", () => {
     const runner: TenantTransactionRunner = {
       run: async (_context, operation) => operation({
         world: { loadWorkspace: async () => skinned },
+        deviceActions: { proposals: async () => [] },
         episodes: { list: async () => [] },
       } as unknown as TenantRepositories),
     };
@@ -274,6 +276,7 @@ describe("PgWorldService and /api/world", () => {
     const runner: TenantTransactionRunner = {
       run: async (_context, operation) => operation({
         world: { loadWorkspace: async () => withPortrait },
+        deviceActions: { proposals: async () => [] },
         episodes: { list: async () => [] },
       } as unknown as TenantRepositories),
     };

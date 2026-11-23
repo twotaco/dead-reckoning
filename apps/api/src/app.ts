@@ -677,6 +677,10 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
       setup.setMateBody(request.params.environmentId, request.params.mateId, stringField(request.body?.deviceId) || null))),
   );
 
+  // A device's Cards from the Channel, newest first, the latest 20.
+  api.get<{ Params: WorldParams & { deviceId: string } }>("/api/worlds/:environmentId/devices/:deviceId/activity", (request, reply) =>
+    send(reply, () => users.deviceActivity(bearerToken(request), request.params.environmentId, request.params.deviceId)));
+
   api.post<{ Params: WorldParams; Body: Record<string, unknown> }>(
     "/api/worlds/:environmentId/devices",
     (request, reply) => send(reply, () => users.setup(bearerToken(request), request.params.environmentId, (setup) =>

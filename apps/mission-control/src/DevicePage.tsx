@@ -1,10 +1,11 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { BoundedLimits, BoundedStatusBody, movementLimits, type MovementCapabilityView } from "./BoundedMovement.js";
 import { cardRows, type CardCapability } from "./card-rows.js";
 import { isDefaultLimits, useOf, type Use } from "./device-summary.js";
 import { returnLimits, ReturnLimits, ReturnStatusBody, type ReturnPolicyView } from "./ReturnSafety.js";
 import { formatWhen, readingAge, STATUS_LABELS, type WorldView } from "./Platform.js";
+import { apiRequest } from "./session.js";
 
 type Device = WorldView["smallWorld"]["devices"][number];
 
@@ -130,7 +131,59 @@ export function WhatItCanDo({ device, setUse, showAges, permission }: Readonly<{
  * Activity and checks: the last action and how it went, the recent readings, each check of the last round, the safety
  * status lines, and Try it.
  */
-export function ActivityAndChecks({ device, lastAction, returnView, movementView, controls, alias }: Readonly<{
+/** One of a device's Cards in the Channel, as the device's activity route gives it. */
+export type DeviceFeedEntry = Readonly<{ id: string; at: string; text: string }>;
+
+/** Where the device's feed stands: being read, read, or not read. */
+export type DeviceFeedState =
+  | Readonly<{ kind: "loading" }>
+  | Readonly<{ kind: "loaded"; entries: readonly DeviceFeedEntry[] }>
+  | Readonly<{ kind: "failed" }>;
+
+/**
+ * "In the Channel": the device's Cards from the Channel, newest first, each with its words and time (A quiet Channel,
+ * Requirement 4). A failed read says so here, with Try again; the rest of the page is unaffected.
+ */
+export function DeviceFeed({ state, onRetry }: Readonly<{ state: DeviceFeedState; onRetry: () => void }>) {
+  return (
+    <section className="device-feed" aria-labelledby="device-feed-title">
+      <h3 id="device-feed-title">In the Channel</h3>
+      {state.kind === "loading" ? <p className="muted">Loading…</p>
+        : state.kind === "failed" ? (
+          <p className="muted" role="alert">
+            Couldn&apos;t load this device&apos;s Channel lines.{" "}
+            <button type="button" className="link-button" onClick={onRetry}>Try again</button>
+          </p>
+        ) : state.entries.length === 0 ? <p className="muted">Nothing from this device in the Channel yet.</p> : (
+          <ul className="device-feed-list">
+            {state.entries.map((entry) => (
+              <li key={entry.id}>
+                <span>{entry.text}</span> <time className="muted" dateTime={entry.at}>{formatWhen(entry.at)}</time>
+              </li>
+            ))}
+          </ul>
+        )}
+    </section>
+  );
+}
+
+/** Reads the device's Cards when its page opens, and again on Try again. */
+export function DeviceChannelFeed({ worldId, deviceId }: Readonly<{ worldId: string; deviceId: string }>) {
+  const [state, setState] = useState<DeviceFeedState>({ kind: "loading" });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setState({ kind: "loading" });
+    apiRequest<{ entries: readonly DeviceFeedEntry[] }>(`/api/worlds/${worldId}/devices/${deviceId}/activity`).then(
+      (result) => { if (active) setState({ kind: "loaded", entries: result.entries }); },
+      () => { if (active) setState({ kind: "failed" }); },
+    );
+    return () => { active = false; };
+  }, [worldId, deviceId, attempt]);
+  return <DeviceFeed state={state} onRetry={() => setAttempt((count) => count + 1)} />;
+}
+
+export function ActivityAndChecks({ device, lastAction, returnView, movementView, controls, alias, feed }: Readonly<{
   device: Device;
   alias: string;
   lastAction: ReactNode;
@@ -138,6 +191,8 @@ export function ActivityAndChecks({ device, lastAction, returnView, movementView
   movementView: MovementCapabilityView | null;
   /** Try it and Send home, with their panel. */
   controls: ReactNode;
+  /** The device's Cards in the Channel. */
+  feed?: ReactNode;
 }>) {
   const readings = device.capabilities
     .filter((capability) => capability.kind === "sense" && capability.readingAt != null && useOf(capability) !== "not_on_device")
@@ -161,6 +216,7 @@ export function ActivityAndChecks({ device, lastAction, returnView, movementView
           ))}
         </ul>
       )}
+      {feed}
       {checks.length > 0 && (
         <ul className="device-checks" aria-label="Checks">
           {checks.map((check, index) => (

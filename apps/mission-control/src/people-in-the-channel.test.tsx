@@ -121,8 +121,9 @@ describe("the Channel as a chat (Requirements 2, 3.7, 5)", () => {
     line({ at: at(3), kind: "director", speaker: "Director", mateId: null, text: "Asked Pebble to look." }),
   ];
 
+  // Replaced by A quiet Channel, Requirements 2.1 and 3.3: the Director note is drawn only with Device activity on.
   it("lists the lines oldest first, with a day divider, over the Composer", () => {
-    const html = renderToStaticMarkup(<Channel entries={entries} people={people} ownUserId={ME} timeZone="UTC" now={NOW} composer={<form id="composer" />} />);
+    const html = renderToStaticMarkup(<Channel deviceActivity entries={entries} people={people} ownUserId={ME} timeZone="UTC" now={NOW} composer={<form id="composer" />} />);
     expect(html.indexOf("Today")).toBeLessThan(html.indexOf("First, a Mate."));
     expect(html.indexOf("First, a Mate.")).toBeLessThan(html.indexOf("Robin&#x27;s line."));
     expect(html.indexOf("Robin&#x27;s line.")).toBeLessThan(html.indexOf("Asked Pebble to look."));
