@@ -2652,8 +2652,10 @@ def _ptz_device(features=None, views=None, ranges=None):
 class FakeOnvifCamera:
     """A camera's ONVIF device, media and PTZ services, as the gateway calls them. Records every operation."""
 
-    def __init__(self, position=(0.0, -1.0), presets=None, ptz=True, generic=True, moves=True, reports=True):
+    def __init__(self, position=(0.0, -1.0), presets=None, ptz=True, generic=True, moves=True, reports=True, step=None):
         self.position = {"pan": position[0], "tilt": position[1]}
+        # A Tapo-like camera: with a step, it turns that far per GetStatus toward where it was sent, saying IDLE throughout.
+        self.step, self.heading = step, None
         self.presets = presets if presets is not None else {"p1": ("Drive", -0.5, 0.0), "p2": ("No spot", None, None)}
         self.ptz, self.generic, self.moves, self.reports = ptz, generic, moves, reports
         self.calls: list[str] = []
@@ -2684,6 +2686,12 @@ class FakeOnvifCamera:
         if op == "GetStatus":
             if self.on_status is not None:
                 self.on_status(self)
+            if self.heading is not None:
+                for axis in ("pan", "tilt"):
+                    gap = self.heading[axis] - self.position[axis]
+                    self.position[axis] = round(self.position[axis] + max(-self.step, min(self.step, gap)), 6)
+                if self.position == self.heading:
+                    self.heading = None
             spot = (f'<tt:Position><tt:PanTilt x="{self.position["pan"]}" y="{self.position["tilt"]}"/></tt:Position>'
                     if self.reports else "")
             return ET.fromstring(f"<r {ns}><tptz:PTZStatus>{spot}<tt:MoveStatus><tt:PanTilt>IDLE</tt:PanTilt></tt:MoveStatus>"
@@ -2710,7 +2718,9 @@ class FakeOnvifCamera:
             self.moves_sent.append((op, target))
             if self.lose_move_answer:
                 raise urllib.error.URLError("connection reset")
-            if self.moves:
+            if self.moves and self.step is not None:
+                self.heading = dict(target)
+            elif self.moves:
                 self.position = dict(target)
             return ET.fromstring("<r/>")
         return ET.fromstring("<r/>")
@@ -2843,6 +2853,28 @@ class TestPtzLook(PtzCase):
         self.assertIn("Turned for looking at the gate for 30 seconds, then back.", result["response"]["summary"])
         self.assertEqual(driver._hold["returnTo"], {"pan": 0.0, "tilt": -1.0})
 
+    def test_a_camera_that_says_idle_while_turning_is_waited_for_until_it_gets_there(self):
+        # The Tapo C200 on 24 November 2026: IDLE all the way, so the still was taken before it turned (pan 0.01 of 0.5),
+        # and its next reads on the way looked like an own move, so it was never turned back.
+        camera = FakeOnvifCamera(position=(0.0, 0.0), step=0.05)
+        driver = self.driver(camera=camera)
+        result = driver.run_action({"action": "camera-free-look", "pan": 0.5, "tilt": 0, "seconds": 30}, "a1", requested_by="owner")
+        self.assertEqual(result["sent"], "sent", result)
+        self.assertEqual(result["response"]["evidence"]["value"], {"pan": 0.5, "tilt": 0.0})
+        self.assertEqual(self.of("still")[0]["details"], {"position": {"pan": 0.5, "tilt": 0.0}})
+        self.clock.sleep(31)
+        driver.position_step()
+        self.assertEqual(camera.moves_sent[-1], ("AbsoluteMove", {"pan": 0.0, "tilt": 0.0}))
+        self.assertIn("Turned back after", self.of("position")[-1]["summary"])
+        self.assertNotIn("Moved on its own", " ".join(r["summary"] for r in self.of("position")))
+
+    def test_a_camera_that_never_starts_turning_is_waited_for_only_a_few_seconds(self):
+        camera = FakeOnvifCamera(position=(0.0, 0.0), moves=False)
+        driver = self.driver(camera=camera)
+        start = self.clock.now
+        driver.run_action({"action": "camera-free-look", "pan": 0.5, "tilt": 0, "seconds": 30}, "a1", requested_by="owner")
+        self.assertLess(self.clock.now - start, gw.MOVE_START_SECONDS + 2)
+
     def test_a_look_by_preset_goes_to_the_preset_and_a_preset_gone_is_refused(self):
         driver = self.driver()
         result = driver.run_action({**self.LOOK, "view": "Drive", "pan": -0.5, "tilt": 0, "preset": "p1"}, "a1")
@@ -2900,9 +2932,10 @@ class TestPtzLook(PtzCase):
             self.assertEqual(result["sent"], "not_sent", command)
             self.assertIn(words, result["response"]["summary"], command)
         self.assertEqual(self.moves(), [])
-        no_range = self.driver(_ptz_device(ranges=[])).run_action(free, "a2")
-        self.assertIn("the owner has not set where it may look yet", no_range["response"]["summary"])
-        self.assertEqual(self.moves(), [])
+        # No range saved: the registry's whole range is the limit (Requirement 4.5).
+        whole = self.driver(_ptz_device(ranges=[])).run_action({**free, "pan": 0.9, "tilt": 0.9}, "a2")
+        self.assertEqual(whole["sent"], "sent", whole)
+        self.assertIn("pan is outside", self.driver(_ptz_device(ranges=[])).run_action({**free, "pan": 1.5}, "a4")["response"]["summary"])
         self.assertEqual(self.driver().run_action(free, "a3")["sent"], "sent")
 
     def test_a_narrowed_range_from_a_new_device_list_is_used_at_the_next_claim(self):

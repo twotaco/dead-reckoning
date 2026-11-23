@@ -112,7 +112,8 @@ describeDatabase("PostgreSQL: Steer gateway cameras, Property 2 (database half)"
           expect(command.preset).toBe(view.preset ?? undefined);
         }
       } else {
-        const inside = (value: number, bounds: readonly [number, number] | null) => bounds !== null && value >= bounds[0] && value <= bounds[1];
+        // No range saved is the entry's whole range (4.5), which all of HUNDREDTH lies inside.
+        const inside = (value: number, bounds: readonly [number, number] | null) => bounds === null || (value >= bounds[0] && value <= bounds[1]);
         const allowed = asked.who === "owner" || (inside(asked.pan, panRange) && inside(asked.tilt, tiltRange));
         expect(stored !== null).toBe(allowed);
         expect(count.rows[0]!.n).toBe(allowed ? 1 : 0);

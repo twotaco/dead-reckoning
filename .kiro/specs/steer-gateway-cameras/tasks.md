@@ -133,12 +133,19 @@ Rules that hold for every group:
     - _Requirements: 12.7_
   - [x] 7.4 Tests for each, and the checks with the database tests on.
 
+- [x] 8. No saved range is the whole range (Requirement 4.5, changed 24 November 2026)
+  - [x] 8.1 Migration `1762100000079_free_look_full_range.sql`: copies of `app.owner_range_refusal` (072's) and `app.resolve_device_settings` (077's) in which no saved range means the entry's own. `MIGRATIONS.md` in the same commit.
+    - _Requirements: 4.3, 4.5_
+  - [x] 8.2 `entryForDevice` with no note for a setting with no range; the Gateway 0.5.1 with no refusal for it; `PAN_TILT_GATEWAY_VERSION` 0.5.1; "Where it may look" says the whole range is allowed until narrowed. The Gateway waits after a move until the camera gets there or stops, not for its IDLE.
+    - _Requirements: 4.4, 4.5_
+  - [x] 8.3 Tests for each, and the checks with the database tests on.
+
 - [ ] 6. Needs the owner: the live check, simplest test first
-  - [ ] 6.1 **Needs the owner.** Deploy, run the migrations on production by the usual command, and on the Gateway computer run `update`, then `status`, and confirm 0.5.0. Within a minute or two of the camera connecting, a first still appears on its page.
+  - [ ] 6.1 **Needs the owner.** Deploy, run the migrations on production by the usual command, and on the Gateway computer run `update`, then `status`, and confirm 0.5.1. Within a minute or two of the camera connecting, a first still appears on its page.
   - [ ] 6.2 **Needs the owner.** Try it → Take a picture, on each camera. Confirm the picture appears and the outcome is successful.
   - [ ] 6.3 **Needs the owner.** Try it → Free look with its starting values (a small step from where it points). Watch it turn a little, take a still, hold and turn back; the outcome is successful from the Position read back. Record which way each end of pan and tilt points, whether tilt moves, and the Position_Tolerance seen.
   - [ ] 6.4 **Needs the owner.** Save a view from a picture, name it, and Try it → Look at it. Confirm it turns there, the still is from the view, and it turns back.
-  - [ ] 6.5 **Needs the owner.** Ask the camera's Mate in the Channel to look at the view. Confirm a Mate's Free_Look is still refused while its switch is Off or no range is set, and allowed inside a range once both are set.
+  - [ ] 6.5 **Needs the owner.** Ask the camera's Mate in the Channel to look at the view. Confirm a Mate's Free_Look is still refused while its switch is Off, may point anywhere once it is On with no range saved, and stays inside a range once one is saved.
   - [ ] 6.6 **Needs the owner.** With the Tapo patrol on, confirm the card says the camera moves on its own, and that a patrol move during a Hold ends it without a turn back. Confirm no motion detection is reported for the camera's own turns.
   - [ ] 6.7 **Needs the owner.** Confirm no part of the camera's login appears in the Gateway's log, the Device_Card, a command, or any request to Animates.
   - [ ] 6.8 Record the results in `docs/devices/rtsp-onvif-pan-tilt.md`, and change the story's line in `docs/epics/devices-and-bodies.md` to done with what the live check showed, once it is true.

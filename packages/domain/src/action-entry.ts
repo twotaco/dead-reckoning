@@ -26,13 +26,12 @@ export type ActionSettingEntry =
 
 /** What a Mate is told when its device has no views yet. */
 export const NO_VIEWS_NOTE = "no views saved yet; the owner saves them on the device's page";
-/** What a Mate is told about a setting the owner limits before a range is set. */
-export const NO_RANGE_NOTE = "the owner has not set where it may look yet";
 
 /**
  * An entry as one device's Mate is given it (Steer gateway cameras, Requirement 4.3): a view setting gets that
  * device's view names as its choices, and a setting the owner limits gets that device's range as its smallest and
- * largest; each says plainly when there is none. Any other setting, and an entry with neither, is unchanged.
+ * largest, or keeps the entry's own range when none is saved (Requirement 4.5); a view setting says plainly when there
+ * are no views. Any other setting, and an entry with neither, is unchanged.
  */
 export function entryForDevice(
   entry: ActionEntry,
@@ -47,7 +46,7 @@ export function entryForDevice(
     }
     if (setting.type === "number" && setting.ownerRange === true) {
       const range = ranges[name];
-      if (range === undefined) return [name, { ...setting, note: NO_RANGE_NOTE }];
+      if (range === undefined) return [name, setting];
       const fallback = ownerRangeDefault(setting, range.smallest, range.largest);
       return [name, fallback === null
         ? { ...setting, min: range.smallest, max: range.largest, note: NO_STEP_IN_RANGE_NOTE }

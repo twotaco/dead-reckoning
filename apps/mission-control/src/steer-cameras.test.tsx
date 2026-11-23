@@ -94,7 +94,7 @@ describe("Where it may look (5.4, 5.8)", () => {
   it("gives the owner from and to for each limited setting, the current position, and the plain words", () => {
     const shown = html(<WhereItMayLook device={camera() as unknown as Device} owner change={change} />);
     for (const text of ["Where it may look", "Now pointing at pan 0.25, tilt -0.50.", "-1 is one end of its turn and 1 the other",
-      'aria-label="Pan from"', 'aria-label="Tilt to"', "Clear", "Free looking does nothing until a range is set for each"]) {
+      'aria-label="Pan from"', 'aria-label="Tilt to"', "Clear", "a free look may point anywhere the camera can turn"]) {
       expect(shown, text).toContain(text);
     }
     expect(shown).toContain('value="-0.5"');
@@ -103,7 +103,7 @@ describe("Where it may look (5.4, 5.8)", () => {
   it("shows another member the ranges with no field, and is not drawn without a limited setting", () => {
     const shown = html(<WhereItMayLook device={camera() as unknown as Device} owner={false} change={change} />);
     expect(shown).toContain("Pan: from -0.5 to 0.5");
-    expect(shown).toContain("Tilt: not set");
+    expect(shown).toContain("Tilt: anywhere it can turn (-1 to 1)");
     expect(shown).not.toContain("<input");
     expect(html(<WhereItMayLook device={camera({ capabilities: [LOOK] }) as unknown as Device} owner change={change} />)).toBe("");
   });
