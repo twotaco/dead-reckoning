@@ -70,7 +70,7 @@ This story excludes:
 #### Acceptance Criteria
 
 1. THE Channel SHALL draw a Member's line with their Member_Portrait or initial avatar, their Display_Name and a bubble, the same as a Mate's line.
-2. THE Channel SHALL draw each Own_Line on the right, in a bubble of the World's accent colour, and every other line on the left. A public visitor has no Own_Lines.
+2. THE Channel SHALL draw each Own_Line on the right, in a bubble of the World's accent colour, with the reader's Member_Portrait or initial avatar beside it and no name, and every other line on the left. A public visitor has no Own_Lines. (The portrait was added at the owner's request, 23 November 2026.)
 3. A line SHALL show the name it was sent under. Changing a Display_Name SHALL change the name on later lines only.
 4. Mates SHALL hear a Member's line under the Display_Name it was sent under, in place of "Owner" or "Member".
 5. Director notes and device Cards SHALL stay as narrow lines across the middle, set apart from the speakers' bubbles.

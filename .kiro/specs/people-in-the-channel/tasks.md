@@ -94,13 +94,20 @@ Rules that hold for every group:
     - _Requirements: 1.5, 1.6, 1.7_
   - [x] 5.3 Tests for `shrinkPicture` (longer side, JPEG, a file that can't be decoded) with a stubbed canvas, and component tests for the Composer and the People section.
 
-- [ ] 6. Look at it
-  - [ ] 6.1 Screenshots of the Channel tab at 1440 and 390 pixels wide, in the light and dark skins, with a long Channel, a member's picture, a run of grouped lines and a day divider. Also screenshot a public World signed out. Put them in the pull request.
-  - [ ] 6.2 Update the epic's story line for People in the Channel to "built in PR #<n>".
+- [x] 6. Look at it
+  - [x] 6.1 Screenshots of the Channel tab at 1440 and 390 pixels wide, in the light and dark skins, with a long Channel, a member's picture, a run of grouped lines and a day divider. Also screenshot a public World signed out. Put them in the pull request.
+  - [x] 6.2 Update the epic's story line for People in the Channel to "built in PR #<n>".
 
-- [ ] 7. Owner: try it on the live World (needs the owner)
-  - [ ] 7.1 Needs the owner. Deploy, and apply the migration to production.
-  - [ ] 7.2 Needs the owner. Set a name and a portrait (painted, then a photo) and send a line. It shows on the right with no portrait, and on a public view on the left with the portrait and name.
-  - [ ] 7.3 Needs the owner. On a phone, show a photo from the camera. The Mates react to what it shows and say it was shown to them, not that they saw it.
-  - [ ] 7.4 Needs the owner. On a long Channel, the tab opens at the newest line, scrolling up loads earlier lines without jumping, and a line arriving while scrolled up shows "New lines".
-  - [ ] 7.5 Needs the owner. On a phone, the Composer stays above the keyboard while typing.
+- [x] 7. Owner: try it on the live World (needs the owner)
+  - [x] 7.1 Needs the owner. Deploy, and apply the migration to production.
+  - [x] 7.2 Needs the owner. Set a name and a portrait (painted, then a photo) and send a line. It shows on the right with no portrait, and on a public view on the left with the portrait and name.
+  - [x] 7.3 Needs the owner. On a phone, show a photo from the camera. The Mates react to what it shows and say it was shown to them, not that they saw it.
+  - [x] 7.4 Needs the owner. On a long Channel, the tab opens at the newest line, scrolling up loads earlier lines without jumping, and a line arriving while scrolled up shows "New lines".
+  - [x] 7.5 Needs the owner. On a phone, the Composer stays above the keyboard while typing.
+  - **Owner's results, 23 November 2026, on the live World.** Every check passed.
+    - 7.1: migration `1762100000073` applied to production and deployed.
+    - 7.2: the name, portrait and lines work. The owner asked for their portrait beside their own lines, like the Mates' on the left; done on main, with Requirement 2.2 and the design updated.
+    - 7.3: the Mates reacted to the photo and said it was shown to them.
+    - 7.4: the tab opens at the newest line, scrolling up loads earlier lines, and "New lines" shows.
+    - 7.5: the Composer stays above the phone's keyboard.
+    - The owner found the Channel too small under the site bar, the World's head and the tabs. Done on main: the panel's own "Channel" title bar is gone, Earlier turns moved under the crew, and the spacing above the panel and between lines is tighter. At 1440 by 900 the lines start about 60 pixels higher and each line is about 10 pixels shorter.

@@ -91,7 +91,7 @@ Run on 21 November 2026 on Python 3.12.x (Linux, aarch64), because the build mac
 
 ## Live check results
 
-Task 6 fills this in. Nothing here yet.
+From task 6, on the owner's own devices and network.
 
 ### P105 "Sparky", 21 November 2026 (Study Mac, gateway 0.3.1, python-kasa 0.12.0 on Python 3.14)
 
@@ -101,4 +101,18 @@ Task 6 fills this in. Nothing here yet.
 - **The Gateway's message for this was wrong.** It reported "The device did not answer. A firmware update or a changed address are the usual causes." The device did answer. An `UnsupportedDeviceError` naming TPAP should say to turn on Third-Party Compatibility.
 - **State fields in its reply:** `device_on` (the one the registry maps), plus `auto_off_remain_time`, `auto_off_status`, `default_states`, `on_time`, `signal_level`, `rssi`, and identifying fields: `device_id`, `mac`, `ip`, `ssid`, `latitude`, `longitude`, `nickname`. The identifying fields must never leave the Gateway; the driver sends only mapped fields.
 - **First reading:** "Power is on", sent at 13:27.
+
+### L530E "Lumi", 23 November 2026 (Yamanakako iMac, python-kasa 0.12.0 on Python 3.12.10)
+
+- **Setup on the iMac:** `tools --offer`, `update` and `login Lumi`, run by the owner. The iMac had no Tapo device before, so the account was entered, not reused. Python 3.12.10 from python.org was already there, so the Python steps above were not needed.
+- **Model:** L530, hardware 2.0, firmware 1.4.4 Build 260716 Rel.091150, type `SMART.TAPOBULB`. `color_temp_range` reported as `[2500, 6500]`, matching the registry.
+- **TPAP again, and the new message was right.** The first read at 16:10 failed with "This device uses an encryption the gateway can't speak yet. In the Tapo app, turn on … Third-Party Compatibility" (the follow-up fix, task 7.2). Third-Party Compatibility was already on; the owner turned it off and on, and at the Gateway's next try (16:16, after its back-off) the bulb connected.
+- **State fields in its reply:** the five the registry maps, `device_on`, `brightness`, `color_temp`, `hue`, `saturation`, all present. Also `auto_biorhythm_light_enable`, `auto_biorhythm_light_id`, `default_states` (what it does after a power cut: `always_on` with its last state), `dynamic_light_effect_enable`, `dynamic_light_effect_id`, `overheated`, `color_temp_range`, `signal_level`, `rssi`, `time_diff`, `lang`, `region`, `avatar`, `specs`, `has_set_location_info`, and identifying fields: `device_id`, `fw_id`, `hw_id`, `oem_id`, `mac`, `ip`, `ssid`, `latitude`, `longitude`, `nickname`. The identifying fields never leave the Gateway; the driver sends only mapped fields.
+- **`color_temp` 0 means colour mode.** In colour mode the bulb reports `color_temp: 0`, and the Gateway sends it as "White temperature 0 K". True, but it reads like a fault; "colour mode" would say it better.
+- **First reading (16:16):** power on, brightness 100 %, hue 300°, saturation 100 %, white temperature 0 K. The bulb was pink, as the owner saw.
+- **Try it, each "The device's fresh reading shows the change":** brightness 50 % (16:18), colour hue 120° (16:18), white 2700 K (16:19), off (16:19), on (16:20), off and on again (16:20).
+- **One "on" that sent "off".** At 16:19:47 the owner meant to turn the bulb on, but the command sent was off; the bulb stayed off and the result said "Worked", truthfully, because off was what was sent. The Try it form opens with Power at its default, on, so off was most likely still selected or picked by mistake. The result names no value, so the mix-up was not visible; "Worked: Power off" would have shown it.
+- **A change in the Tapo app** (colour to hue 240°, about 16:24) was read and sent at 16:24:36. Only power is a trigger, so a colour change is a Reading and reaches no Mate, as designed. Turning the bulb off and on in the app reached the World and the Channel (16:36:40 off, 16:37:40 on), once each state was left for longer than the read interval.
+- **The read interval hides a quick switch.** The Gateway reads every `readSeconds` (60) and sends only what changed. An off and on in the app within one interval was never seen, because both reads found it on.
+- **The log is clean:** no email address and no address on the cottage network anywhere in the iMac's `gateway.log` after the bulb's tests, so the log fix (task 7.1) holds.
 

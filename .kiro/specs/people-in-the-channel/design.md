@@ -128,7 +128,7 @@ This story does all of these. Nothing new for anyone to learn.
 
 ### Lines
 
-- A speaker's line: portrait (32px, or the initial avatar), then a bubble with the name and time on top. An Own_Line has no portrait or name, sits on the right, and uses the World's accent colour with the matching text colour from the skin.
+- A speaker's line: portrait (32px, or the initial avatar), then a bubble with the name and time on top. An Own_Line has the reader's portrait on its right and no name (owner's change, 23 November 2026), sits on the right, and uses the World's accent colour with the matching text colour from the skin.
 - Grouping: a line from the same speaker as the line above it, within 5 minutes, and with no day divider between them, drops its portrait and name and sits closer (`.is-continued`).
 - Director notes and Cards stay narrow, centred, quieter lines between bubbles, as now, and are never grouped.
 - Day dividers use the World's time zone (Mates choose when to speak: "the World's own local day").
