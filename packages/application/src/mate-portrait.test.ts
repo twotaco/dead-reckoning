@@ -27,16 +27,38 @@ describe("matePortraitPrompt", () => {
     }));
   });
 
-  it("describes the Mate from its own words and its device", () => {
+  it("describes the Mate from its own words and its device when the owner adds no note", () => {
     const prompt = matePortraitPrompt({
-      name: "Moulder", identitySummary: "A retired Roomba woken by lightning.", traits: ["paranoid", "excitable"],
-      deviceModel: "iRobot Roomba 960", note: "Looking up suspiciously", accent: "#ffffff", background: "#0d1b2a",
+      name: "Pebble", identitySummary: "A retired vacuum woken by lightning.", traits: ["paranoid", "excitable"],
+      deviceModel: "Maker Vac 900", note: null, accent: "#ffffff", background: "#0d1b2a",
     });
-    expect(prompt).toContain('named "Moulder"');
-    expect(prompt).toContain('"iRobot Roomba 960" household device');
+    expect(prompt).toContain('named "Pebble"');
+    expect(prompt).toContain('"Maker Vac 900" household device, recognisably that device');
+    expect(prompt).toContain('"A retired vacuum woken by lightning."');
     expect(prompt).toContain('"paranoid", "excitable"');
-    expect(prompt).toContain('The owner adds: "Looking up suspiciously"');
     expect(prompt).toContain("#0d1b2a");
+  });
+
+  it("lets the owner's note lead, with the device only a fallback", () => {
+    const prompt = matePortraitPrompt({
+      name: "Pebble", identitySummary: "A retired vacuum woken by lightning.", traits: ["paranoid"],
+      deviceModel: "Maker Vac 900", note: "A grumpy old sea captain in a yellow raincoat on a stormy deck", accent: "#ffffff", background: "#0d1b2a",
+    });
+    const note = prompt.indexOf('"A grumpy old sea captain in a yellow raincoat on a stormy deck"');
+    expect(note).toBeGreaterThan(prompt.indexOf("No text"));
+    expect(note).toBeLessThan(prompt.indexOf("Maker Vac 900"));
+    expect(prompt).toContain("does not have to look like a household device");
+    expect(prompt).not.toContain("recognisably");
+    expect(prompt).not.toContain("no added arms");
+    // The long description would water the note down; the name and traits stay.
+    expect(prompt).not.toContain("woken by lightning");
+    expect(prompt).toContain('"paranoid"');
+    expect(prompt).toContain("If the owner names no setting");
+  });
+
+  it("treats a blank note as no note", () => {
+    const base = { name: "Pebble", identitySummary: "Waiting.", traits: [], deviceModel: "Maker Vac 900", accent: null, background: null };
+    expect(matePortraitPrompt({ ...base, note: "   " })).toBe(matePortraitPrompt({ ...base, note: null }));
   });
 
   it("gives a Mate with no device a small friendly robot", () => {

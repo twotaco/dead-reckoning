@@ -56,8 +56,16 @@ function quoted(text: string, max: number): string {
 
 const HEX = /^#[0-9a-f]{6}$/iu;
 
-/** The prompt for a Mate's portrait. Always starts with the fixed style and stays under MAX_PORTRAIT_PROMPT. */
+/**
+ * The prompt for a Mate's portrait. Always starts with the fixed style and stays under MAX_PORTRAIT_PROMPT.
+ *
+ * Without a note it paints the Mate from its own description and the device it is. With a note, the owner's words
+ * lead: they come straight after the style, and the device and description are only a fallback for whatever the note
+ * leaves open, so the picture follows what the owner asked for and not mostly the device.
+ */
 export function matePortraitPrompt(subject: PortraitSubject): string {
+  const note = subject.note === null ? "" : subject.note.trim();
+  if (note !== "") return ownersPortraitPrompt(subject, note);
   const body = subject.deviceModel === null
     ? "a small friendly household robot with no particular model"
     : `a ${quoted(subject.deviceModel, 80)} household device, recognisably that device, given a face and expressive eyes but no added arms or legs`;
@@ -75,6 +83,28 @@ export function matePortraitPrompt(subject: PortraitSubject): string {
     mood,
   ].filter((part) => part !== "");
   const prompt = parts.join(" ");
+  return Array.from(prompt).slice(0, MAX_PORTRAIT_PROMPT).join("");
+}
+
+/** A portrait led by the owner's note: the device and the Mate's description fill in only what the note leaves open. */
+function ownersPortraitPrompt(subject: PortraitSubject, note: string): string {
+  const traits = subject.traits.slice(0, 6).map((trait) => quoted(trait, 30)).join(", ");
+  const fallback = subject.deviceModel === null
+    ? "a small friendly household robot"
+    : `a character based on a ${quoted(subject.deviceModel, 80)}`;
+  const mood = subject.accent !== null && HEX.test(subject.accent) && subject.background !== null && HEX.test(subject.background)
+    ? `a soft studio background in the colour ${subject.background} with an accent of ${subject.accent}`
+    : "a soft warm-grey studio background";
+  const prompt = [
+    PORTRAIT_STYLE,
+    REFERENCE_NOTE,
+    `Paint exactly what the owner asks for: ${quoted(note, 200)}.`,
+    "Follow it fully: the character's form, costume, setting, pose and mood are the owner's choice, and it does not have to look like a household device.",
+    `The character is named ${quoted(subject.name, 40)}.`,
+    `Only where the owner's words leave something open: the character may be ${fallback}, given big expressive eyes.`,
+    traits === "" ? "" : `Its personality, for its expression: ${traits}.`,
+    `If the owner names no setting, use ${mood}.`,
+  ].filter((part) => part !== "").join(" ");
   return Array.from(prompt).slice(0, MAX_PORTRAIT_PROMPT).join("");
 }
 

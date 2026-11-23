@@ -154,10 +154,10 @@ export function PortraitBlock({ worldId, mate, change, initialDraft }: Readonly<
       designPath: `/api/worlds/${worldId}/mates/${mate.id}/portrait/design`,
       designBody: (note) => ({ note }),
       save: (imageId) => change(`/mates/${mate.id}/portrait`, "PUT", { imageId }),
-      noteLabel: "A note for the painter (optional)",
-      notePlaceholder: "Looking up suspiciously, a little dusty",
+      noteLabel: "What to paint (optional)",
+      notePlaceholder: "A grumpy sea captain in a yellow raincoat, on a stormy deck",
       noteNeeded: false,
-      hint: `The portrait is drawn from ${mate.name}'s description and the device it is.`,
+      hint: `What you write leads the picture. Leave it empty to paint ${mate.name} from its description and the device it is.`,
     }} />
   );
 }
