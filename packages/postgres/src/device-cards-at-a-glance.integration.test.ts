@@ -87,7 +87,13 @@ describeDatabase("PostgreSQL: device cards at a glance (the database)", () => {
   const mateView = async () => {
     const crew = await runner.run(asAgent, (repositories) => repositories.channel.crew(seed.environment));
     const body = crew.find((mate) => mate.id === ids.mate)!.body!;
-    return { abilities: body.capabilities.map((c) => c.name), latest: body.latest.map((o) => o.observationType) };
+    return {
+      abilities: body.capabilities.filter((c) => c.ownerEnabled !== false).map((c) => c.name),
+      // A Mate knows its Body replaced "not as an ability" in Requirement 7.3: a Not using sense is listed, marked off.
+      off: body.capabilities.filter((c) => c.ownerEnabled === false).map((c) => c.name),
+      latest: body.latest.map((o) => o.observationType),
+      readings: (body.senseReadings ?? []).map((o) => o.observationType),
+    };
   };
 
   beforeAll(async () => {
@@ -178,8 +184,12 @@ describeDatabase("PostgreSQL: device cards at a glance (the database)", () => {
       await setUse(ids.tool, DOORBELL, use);
       const view = await mateView();
       expect(view.abilities).not.toContain(DOORBELL);
+      // Not using: its own Mate is told it is off, never its readings; Not on this device: not at all.
+      expect(view.off).toEqual(use === "not_using" ? [DOORBELL] : []);
       expect(view.latest).not.toContain(DOORBELL);
+      expect(view.readings).not.toContain(DOORBELL);
       expect(view.abilities).toContain(BATTERY);
+      expect(view.readings).toContain(BATTERY);
       expect(await between()).not.toContain(DOORBELL);
       expect(await shared()).toEqual([]);
       const stored = await pool.query("SELECT 1 FROM app.observation WHERE provider_id = $1 AND observation_type = $2", [ids.lock, DOORBELL]);

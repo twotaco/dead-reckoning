@@ -27,3 +27,4 @@ export * from "./memory.js";
 export * from "./mate-portrait.js";
 export * from "./social-credentials.js";
 export * from "./speech.js";
+export * from "./capability-brief.js";

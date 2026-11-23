@@ -502,6 +502,8 @@ export type ChannelEntry = Readonly<{
   senderUserId?: string | null;
   /** The id the reader's browser gave the line: only on the reader's own lines, in their member view. */
   clientId?: string | null;
+  /** A Mate's words said aloud through its Body's speaker, for the people near it; absent from an older server. */
+  saidAloud?: boolean;
   /** An action this message proposed, and where it stands; members only. */
   proposal?: Readonly<{
     actionId: string;
@@ -698,9 +700,10 @@ function SpeakerLine({ entry, continued, face, timeZone, decide }: Readonly<{
         <p className={continued ? "channel-meta visually-hidden" : "channel-meta"}>
           <strong>{entry.speaker}</strong>
           {addressed(entry)}
+          {entry.saidAloud === true && <span className="wt-aloud"> · said aloud</span>}
           <span className="wt-when">{wake ? `${wake} · ` : ""}<LineTime at={entry.at} timeZone={timeZone} /></span>
         </p>
-        {entry.text !== "" && <p className="channel-text">{entry.text}</p>}
+        {entry.text !== "" && <p className={entry.saidAloud === true ? "channel-text wt-said-aloud" : "channel-text"}>{entry.text}</p>}
         {entry.kind === "member" ? (
           entry.pictureUrl ? <MemberPicture url={entry.pictureUrl} speaker={entry.speaker} /> : null
         ) : entry.pictureUrl ? (
@@ -758,7 +761,7 @@ const FILL_PAGES = 5;
 export function announceLines(fresh: readonly ChannelEntry[]): string {
   const newest = fresh[fresh.length - 1];
   if (newest === undefined) return "";
-  const said = `${newest.speaker}: ${newest.text !== "" ? newest.text : "showed a picture."}`;
+  const said = `${newest.speaker}${newest.saidAloud === true ? ", aloud" : ""}: ${newest.text !== "" ? newest.text : "showed a picture."}`;
   return fresh.length === 1 ? said : `${fresh.length} new lines. The newest, ${said}`;
 }
 

@@ -117,3 +117,83 @@ describe("a board's result (Classify outcomes from post-action evidence)", () =>
     await expect(service([]).finishActionFor(scope, ACTION, { claimId: CLAIM, sent: "perhaps", response: {} })).rejects.toThrow(ControllerError);
   });
 });
+
+describe("a board's long-poll claim (A Mate knows its Body, Requirement 7.3)", () => {
+  const TOKEN = "t".repeat(40);
+  const board = { query: async () => ({ rows: [{ principal_id: "p", organization_id: "o", environment_id: "w", provider_id: "d" }] as never[] }) };
+  /** A claim that finds an action on the `at`th look (or never), on a clock that moves only when the service pauses. */
+  const service = (foundOn: number | null, failOn: number | null = null) => {
+    let now = 0;
+    let looks = 0;
+    const paused: number[] = [];
+    const runner = {
+      run: async (_context: unknown, work: (repositories: TenantRepositories) => Promise<unknown>) => work({ deviceActions: { claimNext: async () => {
+        looks += 1;
+        if (looks === failOn) throw new Error("the database went away");
+        return looks === foundOn ? { actionId: "a1", claimId: "c1", command: { action: "speak" }, requestedBy: "mate", mateName: null } : null;
+      } } } as unknown as TenantRepositories),
+    } as unknown as TenantTransactionRunner;
+    const controllers = new ControllerService(board, runner, undefined, undefined, () => now, async (ms) => { paused.push(ms); now += ms; });
+    return { controllers, paused, looks: () => looks };
+  };
+
+  it("answers at once without wait, as for an older board", async () => {
+    const { controllers, paused, looks } = service(null);
+    expect(await controllers.claimAction(TOKEN)).toBeNull();
+    expect(await controllers.claimAction(TOKEN, "20")).toBeNull();
+    expect(looks()).toBe(2);
+    expect(paused).toEqual([]);
+  });
+
+  it("looks every half second until an action is queued, and answers with it at once", async () => {
+    const { controllers, paused } = service(3);
+    expect(await controllers.claimAction(TOKEN, 20)).toMatchObject({ actionId: "a1" });
+    expect(paused).toEqual([500, 500]);
+  });
+
+  it("waits at most 20 seconds, however long it is asked to, and then answers nothing", async () => {
+    const { controllers, paused, looks } = service(null);
+    expect(await controllers.claimAction(TOKEN, 600)).toBeNull();
+    expect(paused.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(20_000);
+    expect(looks()).toBe(41);
+  });
+
+  it("stops looking once the board has hung up, so nothing is claimed for it (fixes after review)", async () => {
+    const { controllers, looks } = service(4);
+    const gone = new AbortController();
+    const waiting = controllers.claimAction(TOKEN, 20, gone.signal);
+    gone.abort();
+    expect(await waiting).toBeNull();
+    // The first look had started; none after the board left, so the action queued for the fourth look stays unclaimed.
+    expect(looks()).toBeLessThanOrEqual(1);
+    const before = service(1);
+    const left = new AbortController();
+    left.abort();
+    expect(await before.controllers.claimAction(TOKEN, 20, left.signal)).toBeNull();
+    expect(before.looks()).toBe(0);
+  });
+
+  it("answers nothing when a look fails mid-wait, and refuses as before when the first one does", async () => {
+    const midway = service(null, 2);
+    expect(await midway.controllers.claimAction(TOKEN, 5)).toBeNull();
+    await expect(service(null, 1).controllers.claimAction(TOKEN, 5)).rejects.toThrow("the database went away");
+  });
+});
+
+describe("a board's speech loop (A Mate knows its Body, the owner's decision Q2)", () => {
+  const TOKEN = "t".repeat(40);
+  const board = { query: async () => ({ rows: [{ principal_id: "p", organization_id: "o", environment_id: "w", provider_id: "d" }] as never[] }) };
+  it("claims only lines said aloud, or only everything else, as the board asks; anything else claims as before", async () => {
+    const asked: unknown[][] = [];
+    const runner = {
+      run: async (_context: unknown, work: (repositories: TenantRepositories) => Promise<unknown>) =>
+        work({ deviceActions: { claimNext: async (...args: unknown[]) => { asked.push(args); return null; } } } as unknown as TenantRepositories),
+    } as unknown as TenantTransactionRunner;
+    const controllers = new ControllerService(board, runner);
+    await controllers.claimAction(TOKEN, 0, undefined, "speak");
+    await controllers.claimAction(TOKEN, 0, undefined, "other");
+    await controllers.claimAction(TOKEN, 0, undefined, "everything");
+    await controllers.claimAction(TOKEN);
+    expect(asked).toEqual([["speak"], ["other"], [], []]);
+  });
+});

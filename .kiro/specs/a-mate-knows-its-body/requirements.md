@@ -16,7 +16,7 @@ None of this is particular to one Mate, one board or one kind of part. The same 
 
 After this story each Mate is told, for every capability of its Body, what it is, what it gives or does, what the Mate may use it for, whether the Mate can use it itself, and what limits it now: the owner's switches and settings, approval, quiet hours, ranges, how often, and whether it works. All of that comes from the capability's registry entry and the stored settings, never from code written for one device. A Mate can use an action for itself, to find something out, without posting its result. A speaker becomes an action a Mate chooses, with its own words for the people near it. Something a person says to a Mate's Body reaches the Mate as being spoken to. Another Mate naming it is a reason to listen, not an order to reply. And a spoken answer starts soon enough to be a conversation.
 
-Replaces, from A board's voice and sense of motion: Requirement 2.1 and 2.2 (every Channel line spoken), and the wording of the Heard_Line in Requirement 5. Replaces, from Mates choose when to speak: "a line that names it" in the definition of an addressed Perception (Talkativeness and Requirement 2.1), for lines from another Mate only.
+Replaces, from A board's voice and sense of motion: Requirement 2.1 and 2.2 (every Channel line spoken), and the wording of the Heard_Line in Requirement 5. Replaces, from Mates choose when to speak: "a line that names it" in the definition of an addressed Perception (Talkativeness and Requirement 2.1), for lines from another Mate only. Replaces, from Device cards at a glance: in Requirement 7.3, "not as an ability" for a sense that is Not_Using, which is now given to its own Mate as off (Requirement 1.4); the rest of 7.3 stays, so it is still given no reading, trigger or unreported reading of that sense, and a capability that is Not_On_Device (Requirement 7.6) stays hidden.
 
 This story builds on, and does not redefine:
 
@@ -50,9 +50,10 @@ This story builds on, and does not redefine:
 1. IN every turn, THE Dead_Reckoning_System SHALL give a Mate one Capability_Brief for each Capability of its own Body: its senses, the actions it may propose, and the actions that run on its behalf or only for the owner.
 2. A Capability_Brief SHALL say, in plain words: what the Capability is; what it senses or does and what it gives back; its Purpose; whether the Mate can use it itself, only through the owner, or not at all; and its Current_Limits.
 3. THE Dead_Reckoning_System SHALL build every Capability_Brief from the Capability's registry entry and the stored state and settings of that Device and Mate. It SHALL NOT hold wording or rules written for one device model, one Mate or one World.
-4. WHEN a Capability cannot be used now, its Capability_Brief SHALL say so and why, in plain words: it does not work, the owner has turned it off, it is Quiet_Hours, it was used too recently, the Body is busy, or approval is needed and has not been given.
+4. WHEN a Capability cannot be used now, its Capability_Brief SHALL say so and why, in plain words: it does not work, it is off (never saying who turned it off), it is Quiet_Hours, it was used too recently, the Body is busy, or approval is needed and has not been given.
 5. A Mate SHALL NOT be given a Capability_Brief for a Capability of another Mate's Body.
 6. THE Capability_Briefs SHALL stay short enough that a Body with many Capabilities does not crowd out what the Mate is perceiving. The design SHALL set the budget and the order.
+7. IN every turn, a Mate's Capability_Brief for each of its own Body's senses SHALL carry that sense's latest reading and how old it is, whether or not that reading woke it, and giving it SHALL NOT wake the Mate.
 
 ### Requirement 2: Each Registry Entry Says What a Capability Is For
 

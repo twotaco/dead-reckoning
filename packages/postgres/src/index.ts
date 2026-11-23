@@ -212,6 +212,9 @@ export {
   type MovementLoopSummary,
   type OpenMovementLoop,
   type DeviceCommand,
+  type ClaimKind,
+  type ForItselfUse,
+  type ProposeOptions,
   type SavedViewStill,
 } from "./device-action-repository.js";
 export {
@@ -219,6 +222,8 @@ export {
   VoiceError,
   settingsOf,
   type BoardVoiceSettings,
+  type MateSpeechState,
+  quietAt,
   type SpeechState,
   type SpokenLineContext,
   type VoiceRepository,

@@ -56,7 +56,7 @@ try:  # A board's voice and sense of motion: speaker, microphones, button, light
 except ImportError:
     voice_and_motion = None  # type: ignore[assignment]
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 SUPERVISE_SECONDS = 1  # well inside Safe Return Home's 5-second detection and start delays
 REST_CHECK_SECONDS = 5  # how often the board lets a Body at home go back to charging
 RETURN_SYNC_SECONDS = 60  # how often the board fetches the owner's return settings and reports status
@@ -935,6 +935,10 @@ SENT_ONCE_ON_RESTART = {
     "take-picture": "The agent restarted while taking the picture. It isn't taken again.",
 }
 ACTION_POLL_SECONDS = 5
+#: A Mate knows its Body: while idle, a claim waits on the server this long for an action (a long poll), so a line said
+#: aloud is claimed within about half a second of being queued. A server that ignores it answers at once, and the board
+#: then waits ACTION_POLL_SECONDS as before.
+CLAIM_WAIT_SECONDS = 20
 #: The verbs that move the Body, during which (and for a few seconds after) the accelerometer reports nothing.
 MOVING_VERBS = ("bounded-run", "bounded-movement-sequence", "dock", "find", "end-movement-loop")
 
@@ -1198,6 +1202,8 @@ class ActionRunner:
         # settings rebuild it.
         self._supervisor = supervisor
         self._safety = safety
+        # A Mate knows its Body: true once the speech loop claims lines said aloud on its own, so the main loop leaves them.
+        self.speech_loop = False
 
     @property
     def supervisor(self):
@@ -1206,17 +1212,61 @@ class ActionRunner:
     def forever(self) -> None:
         self.recover()
         while True:
-            claimed = self.claim()
+            asked = time.monotonic()
+            claimed = self.claim_main(CLAIM_WAIT_SECONDS)
             if claimed:
                 self.run(claimed)
             # A line is handed to the speaker at once, so whatever waits behind it is claimed now, not five seconds later.
             if claimed and (claimed.get("command") or {}).get("action") == "speak":
                 continue
+            # The server waited with nothing to claim: ask again at once. One that answered at once (an older server, or
+            # an error) is asked again after the usual pause, as before.
+            if not claimed and time.monotonic() - asked >= ACTION_POLL_SECONDS:
+                continue
             time.sleep(ACTION_POLL_SECONDS)
 
-    def claim(self) -> dict | None:
+    def claim_main(self, wait: int = 0) -> dict | None:
+        """What the main loop claims: everything, or everything but lines said aloud while the speech loop takes those."""
+        return self.claim(wait, only="other") if self.speech_loop else self.claim(wait) if wait > 0 else self.claim()
+
+    def speech_claim_supported(self) -> bool:
+        """The server claims lines said aloud on their own: its voice settings say so (servers before 0.6.0 do not)."""
+        settings = getattr(VOICE, "settings", None) if VOICE is not None else None
+        return isinstance(settings, dict) and settings.get("speechClaim") is True
+
+    def speech_forever(self) -> None:
+        """A Mate knows its Body: a second loop, in its own thread, that claims only lines said aloud and hands them to the
+        speaker, so a line is said while the main loop runs a long action. It never touches the Roomba or the ledger, and
+        runs only against a server that claims lines on their own."""
+        while True:
+            try:
+                if not self.speech_claim_supported():
+                    self.speech_loop = False
+                    time.sleep(ACTION_POLL_SECONDS)
+                    continue
+                self.speech_loop = True
+                asked = time.monotonic()
+                claimed = self.claim(CLAIM_WAIT_SECONDS, only="speak")
+                if claimed:
+                    if (claimed.get("command") or {}).get("action") == "speak":
+                        self.speak(claimed)
+                    else:
+                        self.finish(claimed, "not_sent", "failed", "This board's speech loop takes only lines said aloud.", keep_ledger=True)
+                    continue
+                if time.monotonic() - asked < ACTION_POLL_SECONDS:
+                    time.sleep(ACTION_POLL_SECONDS)
+            except Exception as error:  # noqa: BLE001 - the speech loop never stops the board
+                log(f"The speech loop stopped for a moment: {error}")
+                time.sleep(ACTION_POLL_SECONDS)
+
+    def claim(self, wait: int = 0, only: str | None = None) -> dict | None:
+        """The next action, if any; with `wait`, the server may hold the request up to that many seconds for one; with
+        `only` ("speak" or "other"), only lines said aloud or everything else."""
         try:
-            return call(self.config["server"], "POST", "/api/controller/actions/claim", {}, token=self.config["token"]).get("action")
+            body = {"wait": wait} if wait > 0 else {}
+            if only is not None:
+                body["only"] = only
+            return call(self.config["server"], "POST", "/api/controller/actions/claim", body, token=self.config["token"]).get("action")
         except (AgentError, urllib.error.URLError, OSError) as error:
             if not isinstance(error, AgentError) or error.status != 401:
                 log(f"Couldn't check for actions: {error}")
@@ -1261,9 +1311,13 @@ class ActionRunner:
             "show-light": lambda claimed, command: self.show_light(claimed, command),
         }
 
-    def voice_report(self, claimed: dict, sent: str, outcome: str, summary: str, evidence: dict | None = None) -> None:
+    def voice_report(self, claimed: dict, sent: str, outcome: str, summary: str, evidence: dict | None = None,
+                     started: str | None = None) -> None:
         # A line plays beside whatever else runs, so its result never touches another action's ledger entry.
         response = {"summary": summary} if evidence is None else {"summary": summary, "evidence": evidence}
+        # A Mate knows its Body: when the speaker started to play it, for the server's latency line.
+        if started is not None:
+            response["startedAt"] = started
         self.finish(claimed, sent, outcome, summary, keep_ledger=True, response=response)
 
     def speak(self, claimed: dict) -> None:
@@ -1338,11 +1392,11 @@ class ActionRunner:
                     self.watcher.event(f"{int(time.time() - began)} seconds into the run.", state, still=True)
             if time.time() >= check_at:
                 check_at = time.time() + ACTION_POLL_SECONDS
-                claimed = self.claim()
+                claimed = self.claim_main()
                 # A Mate's line plays while the run goes on, and whatever waits behind it is claimed at once.
                 while claimed and (claimed.get("command") or {}).get("action") == "speak":
                     self.speak(claimed)
-                    claimed = self.claim()
+                    claimed = self.claim_main()
                 if claimed and (claimed.get("command") or {}).get("action") == "dock":
                     return claimed
                 if claimed:
@@ -1783,7 +1837,11 @@ def main() -> int:
     if safety is not None and bounded_movement is not None:
         movement = BoundedMovement(config, safety)
         start_background(movement.forever)
-    start_background(ActionRunner(config, ROOMBA_WATCHER, safety=safety, movement=movement).forever)
+    runner = ActionRunner(config, ROOMBA_WATCHER, safety=safety, movement=movement)
+    start_background(runner.forever)
+    if VOICE is not None:
+        # Lines said aloud are claimed on their own, so they play while a long action runs.
+        start_background(runner.speech_forever)
     while True:
         try:
             found = report(config)

@@ -5,6 +5,7 @@
 #
 #   infra/aws/cloud-deploy.sh            # deploys main
 #   infra/aws/cloud-deploy.sh BRANCH     # deploys another pushed branch
+#   SPEECH_ENGINE=generative infra/aws/cloud-deploy.sh   # makes lines said aloud with that engine (default neural)
 #
 # Waits for the build, then for the service to run the new image.
 set -euo pipefail
@@ -26,8 +27,11 @@ echo "Uploading $BRANCH at $TAG ($(( $(wc -c <"$ZIP") / 1024 )) KB)"
 aws s3 cp --quiet "$ZIP" "s3://$BUCKET/source.zip"
 rm -f "$ZIP"
 
+# A Mate knows its Body: SPEECH_ENGINE, when set here, reaches deploy.sh, so the owner can measure each engine.
+OVERRIDES=("name=IMAGE_TAG,value=$TAG,type=PLAINTEXT")
+if [ -n "${SPEECH_ENGINE:-}" ]; then OVERRIDES+=("name=SPEECH_ENGINE,value=$SPEECH_ENGINE,type=PLAINTEXT"); fi
 BUILD="$(aws codebuild start-build --project-name animates-deploy \
-  --environment-variables-override "name=IMAGE_TAG,value=$TAG,type=PLAINTEXT" --query build.id --output text)"
+  --environment-variables-override "${OVERRIDES[@]}" --query build.id --output text)"
 echo "Building in AWS: $BUILD"
 
 last=""

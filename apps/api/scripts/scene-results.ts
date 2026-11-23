@@ -17,6 +17,8 @@ export type SceneActionRecord = {
   finishedAt: string | null;
   resultObservationId: string | null;
   resultMediaIds: readonly string[];
+  /** A Mate knows its Body: a use for itself, whose result reaches only its Mate. */
+  forItself?: boolean;
 };
 
 /** What a result looks like: a picture (it carries an image, or comes from a camera's frame), or another reading. */
@@ -39,6 +41,7 @@ export function sceneActionSummary(action: SceneActionRecord): DeviceActionSumma
     approvalStatus: finished ? "approved" : "pending", commandStatus: finished ? "sent" : "not_claimed", outcome: finished ? "inconclusive" : null,
     reason: null, cited: [], command: action.command as DeviceActionSummary["command"], response: null, blockedReason: null, createdAt: action.createdAt,
     finishedAt: action.finishedAt, channelMessageId: action.askedIn, purpose: action.purpose, label: action.label, resultMediaIds: action.resultMediaIds,
+    ...(action.forItself === true ? { forItself: true } : {}),
   };
 }
 

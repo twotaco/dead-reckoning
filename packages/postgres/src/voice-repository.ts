@@ -53,6 +53,10 @@ export type SpokenLineContext = Readonly<{
   body: string;
   senderKind: string;
   mateId: string | null;
+  /** The Mate's name, for a note that tells it its words were not said. */
+  mateName: string | null;
+  /** A Mate knows its Body: the line is words its Mate chose to say aloud (`request.saidAloud`); no other line is spoken. */
+  saidAloud: boolean;
   /** The voice the Mate's settings name (`profile.speechVoice`), or null. */
   speechVoice: string | null;
   /** The Mate's own Body, when it has one. */
@@ -63,6 +67,23 @@ export type SpokenLineContext = Readonly<{
   speakWorking: boolean;
   settings: VoiceSettings;
   timeZone: string;
+}>;
+
+/**
+ * A Mate knows its Body: what limits a Mate's Body's speaker now, for its Capability_Briefs. Read under the caller's
+ * row-level security; the database still decides when a line is queued.
+ */
+export type MateSpeechState = Readonly<{
+  /** The Body has a speak capability. */
+  present: boolean;
+  /** The owner has it In use and the Body is not paused. */
+  speakEnabled: boolean;
+  /** Its last check passed. */
+  speakWorking: boolean;
+  /** It is the owner's quiet hours now, in the World's time zone. */
+  quietNow: boolean;
+  /** The owner's Listening_Mode for the microphones. */
+  listening: "button" | "always";
 }>;
 
 /** A Speak_Action's audio and whether it may be deleted: finished, expired before a board took it, or lost by its board. */
@@ -86,6 +107,8 @@ export interface VoiceRepository {
   queueSpeech(input: Readonly<{ environmentId: string; mateId: string; audioId: string; bytes: number; lineId: string }>): Promise<string>;
   /** A posted Channel line and what saying it aloud depends on, or null when it is not in this World. */
   spokenLine(environmentId: string, messageId: string): Promise<SpokenLineContext | null>;
+  /** What limits a Mate's speaker now, or null when the Mate has no Body in this World. */
+  mateSpeechState(environmentId: string, mateId: string): Promise<MateSpeechState | null>;
   /** A Speak_Action's audio and whether it may be deleted, or null when the action is not one. */
   speechState(environmentId: string, actionId: string): Promise<SpeechState | null>;
   /** The names of a device's reads whose registry entries say `"heard": true`: only the server's transcription reports them. */
@@ -132,6 +155,7 @@ export class PgVoiceRepository implements VoiceRepository {
     if (!UUID.test(messageId)) return null;
     const result = await this.client.query<Row>(`
       SELECT m.id, m.created_at, m.body, m.sender_kind, m.sender_mate_id, mate.profile->>'speechVoice' AS speech_voice,
+             mate.display_name AS mate_name, coalesce(m.request->'saidAloud' = 'true'::jsonb, false) AS said_aloud,
              e.time_zone, p.id AS provider_id, p.paused_at, d.voice_settings,
              c.owner_enabled AND NOT c.hidden_by_owner AND p.paused_at IS NULL AS speak_enabled,
              c.status = 'available' AS speak_working
@@ -163,12 +187,52 @@ export class PgVoiceRepository implements VoiceRepository {
       body: String(row.body ?? ""),
       senderKind: String(row.sender_kind),
       mateId: row.sender_mate_id === null || row.sender_mate_id === undefined ? null : String(row.sender_mate_id),
+      mateName: typeof row.mate_name === "string" ? row.mate_name : null,
+      saidAloud: row.said_aloud === true,
       speechVoice: typeof row.speech_voice === "string" && row.speech_voice !== "" ? row.speech_voice : null,
       providerId: row.provider_id === null || row.provider_id === undefined ? null : String(row.provider_id),
       speakEnabled: row.speak_enabled === true,
       speakWorking: row.speak_working === true,
       settings: settingsOf(row.voice_settings),
       timeZone: typeof row.time_zone === "string" && row.time_zone !== "" ? row.time_zone : "UTC",
+    };
+  }
+
+  async mateSpeechState(environmentId: string, mateId: string): Promise<MateSpeechState | null> {
+    this.#assertScope(environmentId);
+    if (!UUID.test(mateId)) return null;
+    const result = await this.client.query<Row>(`
+      SELECT c.id IS NOT NULL AS present,
+             coalesce(c.owner_enabled AND NOT c.hidden_by_owner, false) AND p.paused_at IS NULL AS speak_enabled,
+             coalesce(c.status = 'available', false) AS speak_working,
+             d.voice_settings,
+             to_char(now() AT TIME ZONE coalesce(nullif(e.time_zone, ''), 'UTC'), 'HH24:MI') AS local_now
+      FROM app.embodiment AS b
+      JOIN app.provider AS p ON p.organization_id = b.organization_id AND p.id = b.provider_id AND p.removed_at IS NULL
+      JOIN app.environment AS e ON e.organization_id = p.organization_id AND e.id = p.environment_id
+      LEFT JOIN app.installed_device AS d ON d.provider_id = p.id
+      LEFT JOIN LATERAL (
+        SELECT c.* FROM app.provider_capability AS c
+        WHERE c.provider_id = p.id AND c.removed_at IS NULL AND c.kind = 'physical_action'
+          AND EXISTS (
+            SELECT 1 FROM catalog.device_model AS model
+            CROSS JOIN LATERAL jsonb_array_elements(model.capability_definitions) AS item(value)
+            WHERE (model.id = d.device_model_id
+                   OR model.id IN (SELECT part.device_model_id FROM app.installed_device_part AS part WHERE part.provider_id = p.id))
+              AND item.value->>'name' = c.name AND item.value->'action'->>'do' = 'speak')
+        ORDER BY c.name LIMIT 1
+      ) AS c ON true
+      WHERE b.organization_id = $1 AND p.environment_id = $2 AND b.mate_id = $3
+    `, [this.context.organizationId, environmentId, mateId]);
+    const row = result.rows[0];
+    if (row === undefined) return null;
+    const settings = settingsOf(row.voice_settings);
+    return {
+      present: row.present === true,
+      speakEnabled: row.speak_enabled === true,
+      speakWorking: row.speak_working === true,
+      quietNow: typeof row.local_now === "string" && quietAt(row.local_now, settings),
+      listening: settings.listening ?? "button",
     };
   }
 
@@ -221,6 +285,19 @@ export class PgVoiceRepository implements VoiceRepository {
       throw new VoiceError("not_allowed", "That world is outside this request's scope.");
     }
   }
+}
+
+/**
+ * Whether a time of day (HH:MM) falls inside the owner's quiet hours: from quietFrom up to just before quietTo, across
+ * midnight when quietTo is earlier, as the board and the speak work read them. No span, or a span of nothing, is never quiet.
+ */
+export function quietAt(time: string, settings: VoiceSettings): boolean {
+  const minutes = (text: string) => Number(text.slice(0, 2)) * 60 + Number(text.slice(3, 5));
+  if (settings.quietFrom === undefined || settings.quietTo === undefined || !/^\d{2}:\d{2}$/u.test(time)) return false;
+  const now = minutes(time);
+  const from = minutes(settings.quietFrom);
+  const to = minutes(settings.quietTo);
+  return from === to ? false : from < to ? now >= from && now < to : now >= from || now < to;
 }
 
 /** Stored settings, keeping only the keys and values the database allows. */

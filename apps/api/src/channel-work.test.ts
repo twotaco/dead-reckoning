@@ -14,7 +14,8 @@ import type {
 } from "@dead-reckoning/postgres";
 import { describe, expect, it, vi } from "vitest";
 
-import { cardText, channelWorkHandlers, crewMember, deviceOutput } from "./channel-work.js";
+import { channelEntry } from "./animates-world.js";
+import { agoText, cardText, channelWorkHandlers, crewMember, deviceOutput, heardSummary, LATEST_EVENT_MINUTES, latestOf } from "./channel-work.js";
 import { SILENT_SPEAKER_MARK } from "@dead-reckoning/application";
 
 import { measureScene } from "../scripts/scene-measures.js";
@@ -182,6 +183,7 @@ function harness(options: Readonly<{
     },
     deviceActions: {
       latest: async () => options.actions ?? [],
+      forItselfUses: async () => [],
       propose: async (...args: unknown[]) => {
         proposed.push(args);
         if (typeof options.refuseProposal === "string") throw new DeviceActionError("invalid_input", options.refuseProposal);
@@ -195,6 +197,7 @@ function harness(options: Readonly<{
         return `job-${queued.length}`;
       },
     },
+    voice: { mateSpeechState: async () => ({ present: true, speakEnabled: true, speakWorking: true, quietNow: false, listening: "button" }) },
     events: {
       insertTurnInputRecord: async (_env: string, input: Record<string, unknown>) => { turnInputs.push(input); },
       insertModelUsageRecord: async (_env: string, input: Record<string, unknown>) => { usage.push(input); },
@@ -948,7 +951,7 @@ describe("the Channel's work", () => {
         { name: "pi.camera.frame-observation", kind: "read", summary: "A still from its camera.", status: "available" as const, facing: "rear" }] } };
       const { run, model } = harness({ crew: [withCamera, crew[1]!, crew[2]!], extra: { ...body, deviceActions: { openLoop: async () => null } } });
       await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
-      expect(model.speak.mock.calls[0]![0].mate.senses).toContainEqual({ what: "A still from its camera.", working: true, takesPictures: true, facing: "rear" });
+      expect(model.speak.mock.calls[0]![0].mate.senses).toContainEqual(expect.objectContaining({ what: "A still from its camera.", working: true, takesPictures: true, facing: "rear" }));
     });
 
     it("tells a Mate whether its Body is home or returning, and that it has no open loop", async () => {
@@ -2044,5 +2047,438 @@ describe("what a Mate is given, in fields (group 11)", () => {
     });
     expect(crewMember(body({ do: "dock" }, "any.capability.name") as never).actions[0]).toMatchObject({ id: "any.capability.name", noApproval: true });
     expect(crewMember(body({ do: "bounded-run" }, "local.action.dock") as never).actions[0]).not.toHaveProperty("noApproval");
+  });
+});
+
+describe("a Mate knows its Body: Capability_Briefs in a turn", () => {
+  const SPEAKER = {
+    name: "any.speaker.speak", kind: "physical_action", summary: "Say a line aloud.", status: "available" as const,
+    purpose: "Say something aloud to the people near your Body.",
+    action: { label: "saying a line aloud", does: "Plays a line through the speaker.", do: "speak", settings: {}, returns: "nothing" as const, mate: false },
+  };
+  const LIGHTS = {
+    name: "any.lights.show", kind: "physical_action", summary: "Show a colour.", status: "available" as const,
+    action: { label: "showing a colour", does: "Lights the LEDs.", do: "show-light", settings: {}, returns: "nothing" as const, mate: false },
+  };
+  const LOOK = {
+    name: "any.camera.take-picture", kind: "physical_action", summary: "Take a picture now.", status: "available" as const,
+    purpose: "Look at where you are.",
+    action: { label: "taking a picture", does: "Takes one picture.", do: "take-picture", settings: {}, returns: "picture" as const, within: 30 },
+  };
+  const voiced: ChannelMate = { ...crew[0]!, body: { ...roomba, capabilities: [...roomba.capabilities, SPEAKER, LIGHTS, LOOK] } };
+  const cast = [voiced, crew[1]!, crew[2]!];
+
+  it("gives the Mate its own Body as briefs, with the speaker's and its uses' limits, and another Mate's Body never", async () => {
+    const asked: string[] = [];
+    const { run, model } = harness({ crew: cast, extra: {
+      voice: { mateSpeechState: async (_env: string, mateId: string) => { asked.push(mateId); return { present: true, speakEnabled: true, speakWorking: true, quietNow: true, listening: "button" }; } },
+      deviceActions: { forItselfUses: async () => [
+        { providerId: "p-roomba", mateId: "moulder", capability: LOOK.name, createdAt: new Date(Date.now() - 10_000).toISOString() },
+        // Another Body's use is never this Mate's.
+        { providerId: "p-cam", mateId: "deep-focus", capability: LOOK.name, createdAt: new Date().toISOString() },
+      ] },
+    } });
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    const input = model.speak.mock.calls[0]![0];
+    expect(asked).toEqual(["moulder"]);
+    const speak = input.mate.actions.find((action) => action.sayAloud === true)!;
+    expect(speak).toMatchObject({ use: "yourself", purpose: SPEAKER.purpose, limits: ["It is quiet hours, so nothing is said aloud now."] });
+    expect(speak).not.toHaveProperty("id");
+    const look = input.mate.actions.find((action) => action.id === LOOK.name)!;
+    expect(look).toMatchObject({ use: "propose", forItself: true, purpose: "Look at where you are." });
+    expect(look.limits).toEqual(expect.arrayContaining([expect.stringMatching(/^You used it \d+ seconds ago; you can again in \d+ seconds\.$/u)]));
+    expect(input.mate.others).toEqual([{ what: "Lights the LEDs.", working: true, use: "owner_only", limits: [] }]);
+    expect(input.mate.senses.every((sense) => sense.use === "automatic" && Array.isArray(sense.limits))).toBe(true);
+    // The others in the crew carry no brief of their Body: no purpose, use or limits.
+    for (const other of input.crew) {
+      for (const ability of [...other.senses, ...other.actions]) {
+        expect(ability).not.toHaveProperty("limits");
+        expect(ability).not.toHaveProperty("use");
+        expect(ability).not.toHaveProperty("purpose");
+      }
+      expect(other).not.toHaveProperty("others");
+    }
+    // The system it is sent has the Body and speaking sections.
+    expect(mateSystem(input.mate)).toContain("Speaking aloud:");
+  });
+
+  it("reads no speaker state for a Body without a speaker, and no uses for a Body with nothing that gives back", async () => {
+    const touched: string[] = [];
+    const { run } = harness({ extra: {
+      voice: { mateSpeechState: async () => { touched.push("speech"); return null; } },
+      deviceActions: { forItselfUses: async () => { touched.push("uses"); return []; } },
+    } });
+    await run("mate_turn", { mateId: "deep-focus", wake: "member", chain: 0 });
+    expect(touched).toEqual([]);
+  });
+});
+
+describe("a Mate knows its Body: saying aloud and using an action for itself", () => {
+  const SPEAKER = {
+    name: "any.speaker.speak", kind: "physical_action", summary: "Say a line aloud.", status: "available" as const,
+    action: { label: "saying a line aloud", does: "Plays a line through the speaker.", do: "speak", settings: {}, returns: "nothing" as const, mate: false },
+  };
+  const LOOK = {
+    name: "any.camera.take-picture", kind: "physical_action", summary: "Take a picture now.", status: "available" as const,
+    action: { label: "taking a picture", does: "Takes one picture.", do: "take-picture", settings: {}, returns: "picture" as const, within: 30 },
+  };
+  const voiced: ChannelMate = { ...crew[0]!, body: { ...roomba, capabilities: [...roomba.capabilities, SPEAKER, LOOK] } };
+  const cast = [voiced, crew[1]!, crew[2]!];
+  const turn = (over: Partial<MateTurn>): MateTurn => ({ say: null, addressMateIds: [], showImage: false, picture: null, propose: null, ...over });
+  const owner = { id: "l2", kind: "told" as const, source: "Owner", summary: "Anyone awake?", at: "2026-11-07T01:01:00.000Z", from: "member" as const };
+  const speaks = (name: string) => async (input: ThoughtInput): Promise<MateThought> => ({
+    urgeStep: input.mate.name === name ? "new_and_matters_now" : "nothing", urge: input.mate.name === name ? 0.9 : 0, importance: 3, reason: "r", text: "t", cites: [],
+  });
+  const speakJobs = (queued: Record<string, unknown>[]) => queued.filter((work) => work.kind === "speak").map((work) => work.payload);
+
+  it("posts words said aloud first, as the Mate's own line marked said aloud, and queues only that line to be spoken", async () => {
+    const { run, model, posted, queued, turnInputs } = harness({ crew: cast });
+    model.speak.mockResolvedValueOnce(turn({ say: "In the channel.", sayAloud: "Hello, room." }));
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(posted).toEqual([
+      expect.objectContaining({ senderKind: "mate", senderMateId: "moulder", body: "Hello, room.", request: { saidAloud: true }, addresseeMateIds: [] }),
+      expect.objectContaining({ senderKind: "mate", senderMateId: "moulder", body: "In the channel." }),
+    ]);
+    expect(posted[1]).not.toHaveProperty("request.saidAloud");
+    expect(speakJobs(queued)).toEqual([{ messageId: "msg-1" }]);
+    expect(turnInputs.map((input) => input.channelEntryId)).toEqual(["msg-1", "msg-2"]);
+  });
+
+  it("never queues a plain Channel line to be spoken (Requirement 4.1)", async () => {
+    const { run, model, queued } = harness({ crew: cast });
+    model.speak.mockResolvedValueOnce(turn({ say: "Only in the channel." }));
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(speakJobs(queued)).toEqual([]);
+  });
+
+  it("counts each line in the Moment, hands on the last, and lets a turn say aloud with no Channel line", async () => {
+    const both = harness({ crew: cast });
+    both.model.think.mockImplementation(speaks("Moulder"));
+    both.model.speak.mockResolvedValueOnce(turn({ say: "In the channel.", sayAloud: "Hello, room." }));
+    await both.run("perceive", { perception: owner, receiverMateIds: ["moulder", "deep-focus", "scullery"], momentId: "moment-1", mateLines: 2 });
+    expect(both.queued.filter((work) => work.kind === "perceive")).toEqual([expect.objectContaining({
+      payload: expect.objectContaining({ mateLines: 4, perception: expect.objectContaining({ id: "msg-2" }) }),
+    })]);
+    expect(both.thoughts.find((thought) => thought.mateId === "moulder")).toMatchObject({ spoke: true, channelMessageId: "msg-2" });
+
+    // Two lines at four already reach the cap of six: the last is recorded with it and handed on to no one.
+    const capped = harness({ crew: cast });
+    capped.model.think.mockImplementation(speaks("Moulder"));
+    capped.model.speak.mockResolvedValueOnce(turn({ say: "In the channel.", sayAloud: "Hello, room." }));
+    await capped.run("perceive", { perception: owner, receiverMateIds: ["moulder", "deep-focus", "scullery"], momentId: "moment-1", mateLines: MOMENT_CAP - 2 });
+    expect(capped.posted[1]).toMatchObject({ request: { momentCapped: true } });
+    expect(capped.queued.filter((work) => work.kind === "perceive")).toEqual([]);
+
+    const aloudOnly = harness({ crew: cast });
+    aloudOnly.model.think.mockImplementation(speaks("Moulder"));
+    aloudOnly.model.speak.mockResolvedValueOnce(turn({ sayAloud: "Hello, room." }));
+    await aloudOnly.run("perceive", { perception: owner, receiverMateIds: ["moulder", "deep-focus", "scullery"], momentId: "moment-1", mateLines: 0 });
+    expect(aloudOnly.posted).toEqual([expect.objectContaining({ body: "Hello, room.", request: { saidAloud: true } })]);
+    expect(speakJobs(aloudOnly.queued)).toEqual([{ messageId: "msg-1" }]);
+    expect(aloudOnly.queued.filter((work) => work.kind === "perceive")).toEqual([expect.objectContaining({ payload: expect.objectContaining({ mateLines: 1 }) })]);
+  });
+
+  it("tells the Mate, in the Channel and its next turn, that words its limits ruled out were not said, and wakes no one", async () => {
+    const { run, model, posted, queued } = harness({ crew: cast });
+    model.speak.mockResolvedValueOnce(turn({ sayAloudRefused: "It is quiet hours, so nothing is said aloud now." }));
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(posted).toEqual([expect.objectContaining({
+      senderKind: "director", addresseeMateIds: ["moulder"], wakeReason: "none",
+      body: "Moulder: saying it aloud didn't go ahead. It is quiet hours, so nothing is said aloud now.",
+      request: { refused: { what: "saying it aloud", reason: "It is quiet hours, so nothing is said aloud now." } },
+    })]);
+    expect(queued.filter((work) => work.kind === "perceive" || work.kind === "speak")).toEqual([]);
+  });
+
+  it("makes a use for itself with no line, marked For_Itself, and winds the exchange down", async () => {
+    const { run, model, posted, proposed, queued } = harness({ crew: cast });
+    model.speak.mockResolvedValueOnce(turn({ propose: { action: LOOK.name, settings: {}, forItself: true } }));
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(posted).toEqual([]);
+    expect(proposed).toEqual([[ENV, "moulder", LOOK.name, {}, "Used for itself, to find something out.", null, null, { forItself: true }]]);
+    expect(queued).toEqual([expect.objectContaining({ kind: "wrap_up" })]);
+  });
+
+  it("tells a refused use for itself to the Mate alone, never in the Channel", async () => {
+    const { run, model, posted, queued } = harness({ crew: cast, refuseProposal: "You used it for yourself less than 60 seconds ago; you can again in 40 seconds." });
+    model.speak.mockResolvedValueOnce(turn({ propose: { action: LOOK.name, settings: {}, forItself: true } }));
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(posted).toEqual([]);
+    expect(queued.filter((work) => work.kind === "perceive")).toEqual([expect.objectContaining({ payload: expect.objectContaining({
+      receiverMateIds: ["moulder"],
+      // From its own device, not the Director: not addressed, so its Talkativeness holds it back (fixes after review).
+      perception: expect.objectContaining({ kind: "result", from: "card", source: "Moulder's chassis",
+        summary: "taking a picture didn't go ahead. You used it for yourself less than 60 seconds ago; you can again in 40 seconds." }),
+    }) })]);
+  });
+
+  it("counts a use for itself with no line toward the Moment's cap, so refusals cannot loop (fixes after review)", async () => {
+    const refuse = "You used it for yourself less than 60 seconds ago; you can again in 40 seconds.";
+    // With room left, the refusal is delivered in the Moment, one line further on.
+    const room = harness({ crew: cast, refuseProposal: refuse });
+    room.model.think.mockImplementation(speaks("Moulder"));
+    room.model.speak.mockResolvedValueOnce(turn({ propose: { action: LOOK.name, settings: {}, forItself: true } }));
+    await room.run("perceive", { perception: owner, receiverMateIds: ["moulder"], momentId: "moment-1", mateLines: 2 });
+    expect(room.queued.filter((work) => work.kind === "perceive")).toEqual([expect.objectContaining({ payload: expect.objectContaining({ mateLines: 3 }) })]);
+    // At the cap, it is not delivered: a Mate that keeps being refused stops.
+    const full = harness({ crew: cast, refuseProposal: refuse });
+    full.model.think.mockImplementation(speaks("Moulder"));
+    full.model.speak.mockResolvedValueOnce(turn({ propose: { action: LOOK.name, settings: {}, forItself: true } }));
+    await full.run("perceive", { perception: owner, receiverMateIds: ["moulder"], momentId: "moment-1", mateLines: MOMENT_CAP - 1 });
+    expect(full.queued.filter((work) => work.kind === "perceive")).toEqual([]);
+  });
+
+  it("scales a refused use for itself by Talkativeness, as an unaddressed result (fixes after review)", async () => {
+    const quiet = { ...voiced, profile: { ...voiced.profile, talkativeness: 0.5 } };
+    const cast2 = [quiet, crew[1]!, crew[2]!];
+    // The refusal as the worker delivers it, then that Perception thought about.
+    const refusing = harness({ crew: cast2, refuseProposal: "You used it for yourself less than 60 seconds ago; you can again in 40 seconds." });
+    refusing.model.speak.mockResolvedValueOnce(turn({ propose: { action: LOOK.name, settings: {}, forItself: true } }));
+    await refusing.run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    const delivered = refusing.queued.find((work) => work.kind === "perceive")!.payload;
+    const { run, model, thoughts } = harness({ crew: cast2 });
+    model.think.mockImplementation(speaks("Moulder"));
+    await run("perceive", delivered);
+    expect(thoughts.find((thought) => thought.mateId === "moulder")).toMatchObject({ urge: 0.9, scaledUrge: 0.45 });
+  });
+
+  it("keeps only the words said aloud when the Moment has room for one more line, and marks it capped (fixes after review)", async () => {
+    const { run, model, posted, queued, logged } = harness({ crew: cast });
+    model.think.mockImplementation(speaks("Moulder"));
+    model.speak.mockResolvedValueOnce(turn({ say: "In the channel.", sayAloud: "Hello, room." }));
+    await run("perceive", { perception: owner, receiverMateIds: ["moulder", "deep-focus", "scullery"], momentId: "moment-1", mateLines: MOMENT_CAP - 1 });
+    expect(posted).toEqual([expect.objectContaining({ body: "Hello, room.", request: { saidAloud: true, momentCapped: true } })]);
+    expect(queued.filter((work) => work.kind === "perceive")).toEqual([]);
+    expect(logged.join("\n")).not.toContain("Hello, room.");
+  });
+
+  it("attaches a proposal to the words said aloud when there is no Channel line (fixes after review)", async () => {
+    const { run, model, posted, proposed } = harness({ crew: cast });
+    model.speak.mockResolvedValueOnce(turn({ sayAloud: "Let me have a look.", propose: { action: LOOK.name, settings: {} } }));
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(posted).toEqual([expect.objectContaining({ body: "Let me have a look.", request: { saidAloud: true } })]);
+    expect(proposed).toEqual([[ENV, "moulder", LOOK.name, {}, "Let me have a look.", "msg-1", null]]);
+  });
+
+  it("tells the Mate its words were not said until it says something aloud again, whatever else its Body does (fixes after review)", async () => {
+    const note = { id: "n1", senderKind: "director", senderLabel: "Director", body: "Moulder: saying it aloud didn't go ahead. It is quiet hours, so nothing is said aloud now.",
+      createdAt: "2026-11-07T01:02:00.000Z", addresseeMateIds: ["moulder"], mediaIds: [],
+      request: { refused: { what: "saying it aloud", reason: "It is quiet hours, so nothing is said aloud now." } } };
+    // Another of its actions open since does not hide it.
+    const running = [{ id: "a9", providerId: "p-roomba", capability: "local.action.bounded-start-stop", requestedBy: "mate", approvalStatus: "approved",
+      commandStatus: "claimed", outcome: null, reason: null, cited: [], command: null, response: null, blockedReason: null,
+      createdAt: "2026-11-07T01:03:00.000Z", finishedAt: null, channelMessageId: null, purpose: "", label: "a run", resultMediaIds: [] }];
+    const still = harness({ crew: cast, recent: [note], actions: running });
+    await still.run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(still.model.speak.mock.calls[0]![0].myRefusal).toBe("saying it aloud: It is quiet hours, so nothing is said aloud now.");
+    // A later line said aloud clears it.
+    const said = { id: "s1", senderKind: "mate", senderLabel: "Moulder", senderMateId: "moulder", body: "Hello.", createdAt: "2026-11-07T01:04:00.000Z",
+      addresseeMateIds: [], mediaIds: [], request: { saidAloud: true } };
+    const cleared = harness({ crew: cast, recent: [note, said] });
+    await cleared.run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(cleared.model.speak.mock.calls[0]![0]).not.toHaveProperty("myRefusal");
+  });
+});
+
+describe("a Mate knows its Body: what a use for itself gives back", () => {
+  const PICTURE_ENTRY = { label: "taking a picture", does: "Takes one still and sends it.", do: "take-picture", settings: {}, returns: "picture" as const, within: 30 };
+  const outcome = (over: Record<string, unknown> = {}, action: Record<string, unknown> = {}) => ({
+    action: { id: "a1", providerId: "p-roomba", capability: "pi.camera.take-picture", requestedBy: "mate", approvalStatus: "approved", commandStatus: "sent",
+      outcome: null, reason: null, cited: [], command: { action: "take-picture" }, response: { summary: "Took a picture and sent it." }, blockedReason: null,
+      createdAt: "2026-11-07T03:00:00.000Z", finishedAt: "2026-11-07T03:00:20.000Z", channelMessageId: null, purpose: "Used for itself.", label: "taking a picture",
+      resultMediaIds: ["media-9"], forItself: true, ...action },
+    deviceAlias: "Moulder's chassis", mateId: "moulder", askedIn: null, claimedAt: "2026-11-07T03:00:05.000Z", resultObservationId: null,
+    movement: false, lineExists: false, entry: PICTURE_ENTRY, ...over,
+  });
+  const world = (found: ReturnType<typeof outcome>) => harness({ now: () => Date.parse("2026-11-07T03:10:00.000Z"), extra: { deviceActions: {
+    outcomeOf: async () => found,
+    settleOutcome: async () => true,
+  } } } as never);
+
+  it("posts no Outcome_Line for a picture it gave back, and leaves waking the Mate to the picture itself", async () => {
+    const picture = { id: "obs-look", providerId: "p-roomba", providerAlias: "Moulder's chassis", observationType: "pi.camera.frame-observation",
+      fact: { summary: "A picture taken when asked.", answersAction: "a1" }, at: "2026-11-07T03:00:15.000Z", mediaIds: ["media-9"] };
+    const { run, posted, queued } = world(outcome({ resultObservationId: "obs-look" }));
+    await run("action_outcome", { actionId: "a1" });
+    expect(posted).toEqual([]);
+    expect(queued.filter((work) => work.kind === "perceive")).toEqual([]);
+    // The picture reaches its own Mate alone, with its own picture, as something its Body sensed.
+    const seen = harness({ observations: [picture as ChannelObservation], extra: { deviceActions: { recordActionResult: async () => undefined } } });
+    await seen.run("observation", { observationId: "obs-look" });
+    expect(seen.posted).toEqual([]);
+    expect(seen.queued.filter((work) => work.kind === "perceive")).toEqual([expect.objectContaining({
+      payload: expect.objectContaining({ receiverMateIds: ["moulder"], perception: expect.objectContaining({ id: "obs-look", kind: "sensed" }) }),
+    })]);
+  });
+
+  it("tells only the Mate how it went when nothing came back, with no Outcome_Line", async () => {
+    for (const action of [{ commandStatus: "not_sent", response: { summary: "The camera didn't take a picture." } }, {}]) {
+      const { run, posted, queued } = world(outcome({}, action));
+      await run("action_outcome", { actionId: "a1" });
+      expect(posted).toEqual([]);
+      expect(queued.filter((work) => work.kind === "perceive")).toEqual([expect.objectContaining({
+        payload: expect.objectContaining({ receiverMateIds: ["moulder"], perception: expect.objectContaining({ id: "a1", kind: "result", source: "Moulder's chassis", from: "card" }) }),
+      })]);
+    }
+  });
+});
+
+describe("a Mate knows its Body: being spoken to, and being named", () => {
+  const SPEAKER = {
+    name: "any.speaker.speak", kind: "physical_action", summary: "Say a line aloud.", status: "available" as const,
+    action: { label: "saying a line aloud", does: "Plays a line through the speaker.", do: "speak", settings: {}, returns: "nothing" as const, mate: false },
+  };
+  const EARS = { name: "any.microphone.transcript", kind: "read", summary: "What a person said.", status: "available" as const, heard: true as const,
+    reachesAs: "Someone in the room talked to you", trigger: { kind: "event", summary: "Someone spoke." } };
+  const quietMoulder = { ...crew[0]!, profile: { ...crew[0]!.profile, talkativeness: 0.5 }, body: { ...roomba, capabilities: [...roomba.capabilities, SPEAKER, EARS] } };
+  const cast = [quietMoulder, crew[1]!, crew[2]!];
+  const heard: ChannelObservation = {
+    id: "obs-heard", providerId: "p-roomba", providerAlias: "Moulder's chassis", observationType: "any.microphone.transcript",
+    fact: { heard: true, words: "Are you awake?", madeBy: "speech-service" }, at: "2026-11-07T01:03:00.000Z", mediaIds: [],
+  };
+  const think = (urge: number) => async (input: ThoughtInput): Promise<MateThought> => ({
+    urgeStep: stepAt(input.mate.name === "Moulder" ? urge : 0), urge: input.mate.name === "Moulder" ? urge : 0, importance: 3, reason: "r", text: "t", cites: [],
+  });
+
+  it("words a Heard_Line as a person near the Body speaking to it, in its sense's words, and never as overheard", () => {
+    expect(heardSummary(heard)).toBe('A person near your Body spoke to you. As the speech service made it out, they said (it may be wrong): "Are you awake?"');
+    expect(heardSummary(heard, { reachesAs: "Someone in the room talked to you.", aloud: true }))
+      .toBe('Someone in the room talked to you. As the speech service made it out, they said (it may be wrong): "Are you awake?" You can answer aloud.');
+    expect(heardSummary({ fact: { heard: true } })).toBe("A person near your Body spoke to you, but the speech service made out no words.");
+    for (const text of [heardSummary(heard), heardSummary(heard, { aloud: true })]) expect(text).not.toMatch(/\b(heard|log|record|recording|overheard|board)\b/iu);
+  });
+
+  it("delivers a Heard_Line from a person near the Mate, with the answer-aloud reminder only while it can say aloud", async () => {
+    for (const [quietNow, reminded] of [[false, true], [true, false]] as const) {
+      const { run, queued } = harness({ crew: cast, observations: [heard], extra: {
+        channel: { routing: async () => ({ providerAlias: "Moulder's chassis", mateId: "moulder", capabilities: quietMoulder.body.capabilities, triggerSettings: {} }) },
+        voice: { mateSpeechState: async () => ({ present: true, speakEnabled: true, speakWorking: true, quietNow, listening: "button" }) },
+      } });
+      await run("observation", { observationId: "obs-heard" });
+      const [perceive] = queued.filter((work) => work.kind === "perceive");
+      expect(perceive!.payload).toMatchObject({ receiverMateIds: ["moulder"], perception: { kind: "told", from: "reading", source: "a person near you" } });
+      const summary = (perceive!.payload as { perception: { summary: string } }).perception.summary;
+      expect(summary.startsWith("Someone in the room talked to you. As the speech service made it out")).toBe(true);
+      expect(summary.endsWith("You can answer aloud.")).toBe(reminded);
+    }
+  });
+
+  it("does not scale a quiet Mate's Urge for a Heard_Line, keeps its words, and tells its turn who spoke only as a person near it", async () => {
+    const { run, model, thoughts } = harness({ crew: cast, observations: [heard] });
+    model.think.mockImplementation(think(0.7));
+    model.speak.mockResolvedValueOnce({ say: null, sayAloud: "Yes, I am.", addressMateIds: [], showImage: false, picture: null, propose: null });
+    const summary = heardSummary(heard, { reachesAs: EARS.reachesAs, aloud: true });
+    await run("perceive", { perception: { id: "obs-heard", kind: "told", source: "a person near you", summary, at: heard.at, from: "reading" },
+      receiverMateIds: ["moulder"], momentId: "moment-1", mateLines: 0 });
+    expect(thoughts.find((thought) => thought.mateId === "moulder")).toMatchObject({ urge: 0.7, scaledUrge: 0.7 });
+    expect(model.think.mock.calls[0]![0].perception).toMatchObject({ source: "a person near you", summary });
+    expect(model.speak.mock.calls[0]![0].sensed).toMatchObject({ source: "a person near you", summary });
+    expect(JSON.stringify(model.speak.mock.calls[0]![0].sensed)).not.toContain("Moulder's chassis");
+  });
+
+  it("scales a Mate's Urge by its Talkativeness when another Mate names it, and still tells it it was named", async () => {
+    const said = { id: "msg-9", senderKind: "mate", senderLabel: "Scullery", body: "Moulder, was that you?", createdAt: "2026-11-07T01:02:00.000Z", addresseeMateIds: ["moulder"], mediaIds: [] };
+    const { run, model, thoughts } = harness({ crew: cast, recent: [said] });
+    model.think.mockImplementation(think(0.7));
+    await run("perceive", { perception: { id: "msg-9", kind: "told", source: "Scullery", summary: said.body, at: said.createdAt, from: "mate" },
+      receiverMateIds: ["moulder", "deep-focus"], momentId: "moment-1", mateLines: 1 });
+    expect(thoughts.find((thought) => thought.mateId === "moulder")).toMatchObject({ urge: 0.7, scaledUrge: 0.35 });
+    expect(model.think.mock.calls.find((call) => call[0].mate.name === "Moulder")![0]).toMatchObject({ spokenTo: true });
+    // 0.35 is under the Speak_Threshold: named, and nothing new to add, it keeps quiet.
+    expect(model.speak).not.toHaveBeenCalled();
+  });
+
+  it("still treats a member's message and the Director's request as addressed", async () => {
+    for (const perception of [
+      { id: "l2", kind: "told" as const, source: "Owner", summary: "Anyone awake?", at: "2026-11-07T01:01:00.000Z", from: "member" as const },
+      { id: "d1", kind: "told" as const, source: "Director", summary: "Do your rounds.", at: "2026-11-07T01:01:00.000Z", from: "director" as const },
+    ]) {
+      const { run, model, thoughts } = harness({ crew: cast });
+      model.think.mockImplementation(think(0.7));
+      await run("perceive", { perception, receiverMateIds: ["moulder"], momentId: "moment-1", mateLines: 0 });
+      expect(thoughts.find((thought) => thought.mateId === "moulder")).toMatchObject({ scaledUrge: 0.7 });
+    }
+  });
+
+  it("ends an exchange of two Mates naming each other on its own, with no cap on lines (Requirement 6.3)", async () => {
+    // Each names the other with the same small Urge; at a Talkativeness of 1 neither reaches the Speak_Threshold.
+    const pair = [{ ...crew[0]!, body: null }, { ...crew[2]! }];
+    const { run, model, posted } = harness({ crew: pair, recent: [
+      { id: "msg-a", senderKind: "mate", senderLabel: "Scullery", senderMateId: "scullery", body: "Moulder, nothing new here.", createdAt: "2026-11-07T01:02:00.000Z", addresseeMateIds: ["moulder"], mediaIds: [] },
+    ] });
+    model.think.mockImplementation(async () => ({ urgeStep: "small", urge: 0.4, importance: 2, reason: "Only repeating.", text: "Same as before.", cites: [] }));
+    await run("perceive", { perception: { id: "msg-a", kind: "told", source: "Scullery", summary: "Moulder, nothing new here.", at: "2026-11-07T01:02:00.000Z", from: "mate" },
+      receiverMateIds: ["moulder"], momentId: "moment-1", mateLines: 1 });
+    expect(model.speak).not.toHaveBeenCalled();
+    expect(posted).toEqual([]);
+  });
+});
+
+describe("a Mate knows its Body: a line said aloud as everyone sees it", () => {
+  const message = (over: Record<string, unknown>) => ({
+    id: "m1", sequence: 1, createdAt: "2026-11-07T01:00:00.000Z", senderKind: "mate", senderLabel: "Moulder", senderMateId: "moulder",
+    addresseeMateIds: [], wakeReason: "member", body: "Hello, room.", observationIds: [], mediaIds: [], ...over,
+  }) as never;
+
+  it("marks only a Mate's own line said aloud, for the Channel and for the other Mates", async () => {
+    expect(channelEntry(message({ request: { saidAloud: true } }), new Map(), (id) => id)).toMatchObject({ saidAloud: true, text: "Hello, room." });
+    expect(channelEntry(message({}), new Map(), (id) => id)).not.toHaveProperty("saidAloud");
+    expect(channelEntry(message({ senderKind: "member", request: { saidAloud: true } }), new Map(), (id) => id)).not.toHaveProperty("saidAloud");
+    const { run, model } = harness({ recent: [{ id: "a1", senderKind: "mate", senderLabel: "Deep Focus", senderMateId: "deep-focus", body: "Hello, room.",
+      createdAt: "2026-11-07T01:02:00.000Z", addresseeMateIds: [], mediaIds: [], request: { saidAloud: true } }] });
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(model.speak.mock.calls[0]![0].recent.find((line) => line.id === "a1")).toMatchObject({ saidAloud: true });
+  });
+});
+
+describe("a Mate knows its Body: each sense's latest reading, and senses that are off (the owner's decisions)", () => {
+  const NOW = Date.parse("2026-11-07T03:00:00.000Z");
+  const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000).toISOString();
+  const reading = (type: string, fact: Record<string, unknown>, minutesAgo: number): ChannelObservation => ({
+    id: `r-${type}`, providerId: "p-roomba", providerAlias: "Moulder's chassis", observationType: type, fact, at: at(minutesAgo), mediaIds: ["m1"],
+  });
+  const STATE = { name: "any.reading.battery", kind: "read", summary: "Battery.", status: "available" as const };
+  const ROBOT = { name: "any.telemetry.state", kind: "read", summary: "State.", status: "available" as const, trigger: { kind: "event" }, reports: "state" as const };
+  const KNOCK = { name: "any.event.knocked", kind: "read", summary: "A knock.", status: "available" as const, trigger: { kind: "event" } };
+  const EARS = { name: "any.microphone.transcript", kind: "read", summary: "What a person said.", status: "available" as const, heard: true as const };
+  const EYES = { name: "any.camera.frame-observation", kind: "read", summary: "A still.", status: "available" as const };
+  const LOCKED = { name: "any.reading.lock", kind: "read", summary: "The lock.", status: "available" as const, ownerEnabled: false };
+
+  it("words a state's latest value with its age, and an event, a picture or speech only by when it last happened", () => {
+    expect(latestOf(STATE, reading(STATE.name, { summary: "Battery 80%." }, 12), NOW)).toBe("Latest: Battery 80% (12 minutes ago).");
+    expect(latestOf(ROBOT, reading(ROBOT.name, { summary: "On the dock, battery 100%." }, 300), NOW)).toBe("Latest: On the dock, battery 100% (5 hours ago).");
+    expect(latestOf(KNOCK, reading(KNOCK.name, { summary: "Knocked." }, 3), NOW)).toBe("Last happened 3 minutes ago.");
+    expect(latestOf(KNOCK, reading(KNOCK.name, { summary: "Knocked." }, LATEST_EVENT_MINUTES + 1), NOW)).toBeNull();
+    const heard = latestOf(EARS, reading(EARS.name, { heard: true, words: "The spare key is under the pot" }, 0), NOW);
+    expect(heard).toBe("Someone last spoke to you just now.");
+    expect(latestOf(EYES, reading(EYES.name, { summary: "A picture taken when asked." }, 61), NOW)).toBe("Last picture taken 1 hour ago.");
+    expect(agoText(at(60 * 72), NOW)).toBe("3 days ago");
+  });
+
+  it("puts each sense's latest reading on its own brief, gives none for a sense that is off, and wakes no one", async () => {
+    const body = { ...roomba, capabilities: [STATE, KNOCK, EARS, EYES, LOCKED], latest: [],
+      senseReadings: [reading(STATE.name, { summary: "Battery 80%." }, 12), reading(KNOCK.name, { summary: "Knocked." }, 2),
+        reading(EARS.name, { heard: true, words: "secret words" }, 1), reading(EYES.name, { summary: "A still." }, 5), reading(LOCKED.name, { summary: "Locked." }, 1)] };
+    const mate = { ...crew[0]!, body };
+    const { run, model, queued } = harness({ crew: [mate, crew[1]!, crew[2]!], now: () => NOW });
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    const senses = new Map(model.speak.mock.calls[0]![0].mate.senses.map((sense) => [sense.what, sense]));
+    expect(senses.get("Battery.")).toMatchObject({ latest: "Latest: Battery 80% (12 minutes ago)." });
+    expect(senses.get("A knock.")).toMatchObject({ latest: "Last happened 2 minutes ago." });
+    expect(senses.get("What a person said.")).toMatchObject({ latest: "Someone last spoke to you 1 minute ago." });
+    expect(senses.get("A still.")).toMatchObject({ latest: "Last picture taken 5 minutes ago." });
+    // Off: told it is off, in those words, and never its reading.
+    expect(senses.get("The lock.")).toEqual({ what: "The lock.", working: true, use: "automatic", limits: ["It is off."] });
+    expect(JSON.stringify(model.speak.mock.calls[0]![0].mate)).not.toContain("secret words");
+    expect(JSON.stringify(model.speak.mock.calls[0]![0])).not.toContain("owner has turned");
+    // The others are never given a sense of this Body that is off.
+    const others = await (async () => {
+      const other = harness({ crew: [mate, crew[1]!, crew[2]!], now: () => NOW });
+      await other.run("mate_turn", { mateId: "deep-focus", wake: "member", chain: 0 });
+      return other.model.speak.mock.calls[0]![0].crew.find((member) => member.id === "moulder")!.senses.map((sense) => sense.what);
+    })();
+    expect(others).not.toContain("The lock.");
+    // Giving the readings wakes no one: nothing is queued for them.
+    expect(queued.filter((work) => work.kind === "perceive")).toEqual([]);
   });
 });

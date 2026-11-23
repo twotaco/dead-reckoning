@@ -115,7 +115,15 @@ export type ActionEntry = Readonly<{
    * (the system queues it) or showing a colour (the owner's Try it). Absent means a Mate is given it.
    */
   mate?: boolean;
+  /**
+   * A Mate knows its Body: for an action that gives something back, the shortest time in whole seconds between two uses
+   * of it by one Mate for itself (For_Itself). Without one, DEFAULT_USE_INTERVAL_SECONDS applies.
+   */
+  useInterval?: number;
 }>;
+
+/** The shortest time between two For_Itself uses of one action by one Mate, when its entry gives none (app.mark_for_itself). */
+export const DEFAULT_USE_INTERVAL_SECONDS = 60;
 
 /** Whether a Mate is given this action: every entry is, unless it says `mate: false`. */
 export function forMate(entry: ActionEntry | undefined): boolean {

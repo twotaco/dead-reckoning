@@ -14,6 +14,7 @@ import {
   ObservationIngestService,
   type CameraPreset,
   type ClaimedDeviceAction,
+  type ClaimKind,
   type DeviceInventory,
   type InventoryPart,
   type ObservationIngestResult,
@@ -55,6 +56,10 @@ type QueryExecutor = {
 };
 
 export type PairingCode = Readonly<{ code: string; codeHash: Uint8Array; expiresAt: Date }>;
+
+/** The longest a board's claim may wait for an action, and how often it looks meanwhile (A Mate knows its Body). */
+export const CLAIM_WAIT_MAX_SECONDS = 20;
+export const CLAIM_LOOK_MS = 500;
 
 /** A fresh one-time code. Only its hash is stored; the owner sees the code once. */
 export function newPairingCode(now: Date = new Date()): PairingCode {
@@ -119,12 +124,19 @@ export class ControllerService {
     private readonly runner: TenantTransactionRunner,
     private readonly stills?: StillStore,
     private readonly voice?: BoardVoice,
+    /** The clock and the wait between a long poll's looks; real time unless a test plays it. */
+    private readonly clock: () => number = Date.now,
+    private readonly pause: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
   ) {}
 
-  /** A board's voice: the speak and listen switches and the owner's settings for the board's own device. */
-  async voiceSettings(token: string | undefined): Promise<BoardVoiceSettings> {
+  /**
+   * A board's voice: the speak and listen switches and the owner's settings for the board's own device. `speechClaim`
+   * tells a board (0.6.0 and later) that this server claims Speak_Actions on their own, so it may run its speech loop.
+   */
+  async voiceSettings(token: string | undefined): Promise<BoardVoiceSettings & Readonly<{ speechClaim: true }>> {
     const { context } = await this.#authenticate(token);
-    return this.#voice(() => this.runner.run(context, (repositories) => repositories.voice.boardSettings()));
+    const settings = await this.#voice(() => this.runner.run(context, (repositories) => repositories.voice.boardSettings()));
+    return { ...settings, speechClaim: true };
   }
 
   /**
@@ -346,13 +358,40 @@ export class ControllerService {
   }
 
   /** The next approved action for the board's own device, claimed once; null when there is none. */
-  async claimAction(token: string | undefined): Promise<ClaimedDeviceAction | null> {
-    return this.claimActionFor(await this.#authenticate(token, "action_claim"));
+  /**
+   * The board claims its next action. With `wait` (0 to 20 seconds; anything else is no wait), it is a long poll (A Mate
+   * knows its Body, Requirement 7.3): the server looks again every half second, each look its own transaction with no
+   * lock held between, until one is found or the time is up, so a line queued while the board waits is claimed at once.
+   * A look that fails mid-wait answers as nothing found, and the board waits as it always has. Older boards send no
+   * `wait` and are answered at once, as before. Once `gone` is aborted (the board's connection closed), no further look
+   * is made, so nothing is claimed for a board that is no longer listening. `only` ("speak" or "other") limits the claim
+   * to Speak_Actions or to everything else, for a board that runs a speech loop beside its main one (board 0.6.0, which
+   * starts it only when its voice settings say `speechClaim`); anything else claims as before.
+   */
+  async claimAction(token: string | undefined, wait?: unknown, gone?: AbortSignal, only?: unknown): Promise<ClaimedDeviceAction | null> {
+    const scope = await this.#authenticate(token, "action_claim");
+    const which: ClaimKind | undefined = only === "speak" || only === "other" ? only : undefined;
+    const seconds = typeof wait === "number" && Number.isFinite(wait) ? Math.min(CLAIM_WAIT_MAX_SECONDS, Math.max(0, wait)) : 0;
+    const deadline = this.clock() + seconds * 1_000;
+    let first = true;
+    for (;;) {
+      if (gone?.aborted === true) return null;
+      let found: ClaimedDeviceAction | null;
+      try {
+        found = await this.claimActionFor(scope, which);
+      } catch (error) {
+        if (first) throw error;
+        return null;
+      }
+      first = false;
+      if (found !== null || this.clock() + CLAIM_LOOK_MS > deadline) return found;
+      await this.pause(CLAIM_LOOK_MS);
+    }
   }
 
   /** The same, for a device already authenticated; the scope's operation must be action_claim. */
-  async claimActionFor({ context }: DeviceScope): Promise<ClaimedDeviceAction | null> {
-    return this.runner.run(context, (repositories) => repositories.deviceActions.claimNext());
+  async claimActionFor({ context }: DeviceScope, which?: ClaimKind): Promise<ClaimedDeviceAction | null> {
+    return this.runner.run(context, (repositories) => (which === undefined ? repositories.deviceActions.claimNext() : repositories.deviceActions.claimNext(which)));
   }
 
   /** The movement settings a board should apply for its own device, and no other. */

@@ -941,8 +941,14 @@ function registerControllerRoutes(api: FastifyInstance, options: CreateApiOption
       }));
   });
   // The board takes the next approved action for its device, and says how it went.
-  api.post("/api/controller/actions/claim", (request, reply) =>
-    send(reply, async () => ({ action: await controllers.claimAction(bearerToken(request)) })));
+  // A Mate knows its Body: `wait` (seconds, up to 20) makes the claim a long poll, so a queued line is claimed at once.
+  // A board that hangs up mid-wait claims nothing: its connection closing before the answer stops the looks.
+  api.post("/api/controller/actions/claim", (request, reply) => {
+    const gone = new AbortController();
+    reply.raw.once("close", () => { if (!reply.raw.writableFinished) gone.abort(); });
+    const body = typeof request.body === "object" && request.body !== null ? request.body as { wait?: unknown; only?: unknown } : {};
+    return send(reply, async () => ({ action: await controllers.claimAction(bearerToken(request), body.wait, gone.signal, body.only) }));
+  });
   api.post<{ Params: { actionId: string } }>("/api/controller/actions/:actionId/result", (request, reply) =>
     send(reply, async () => {
       await controllers.finishAction(bearerToken(request), request.params.actionId, request.body);

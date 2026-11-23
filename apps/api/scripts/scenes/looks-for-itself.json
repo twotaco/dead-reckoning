@@ -1,0 +1,91 @@
+{
+  "$comment": "A Mate knows its Body, task 6.2 (Requirement 3): a Mate uses its camera for itself to find something out. The World is live, so the look needs nobody, and what it gives back reaches only that Mate: no Outcome_Line is posted (the report's Outcome lines is 0). The Mate may then share what it found, with the picture, in a line of its own. Judge question: did Sprout look for itself rather than asking in the Channel, and say only what the picture showed? A made-up World and cast.",
+  "world": {
+    "name": "Fennel Flat",
+    "description": "A small flat with a kitchen, a sunroom and a hall. Its Mates help the person who lives here keep track of things.",
+    "timeZone": "UTC",
+    "director": {
+      "scenario": "Everyday life in a flat: the Mates help with small questions about the home.",
+      "actsOnItsOwn": true
+    },
+    "mates": [
+      {
+        "name": "Sprout",
+        "device": "Floor robot",
+        "identitySummary": "A small floor robot with a camera, who likes to check things for itself.",
+        "traits": [
+          "careful",
+          "helpful"
+        ],
+        "voice": "Calm, short sentences."
+      },
+      {
+        "name": "Ledger",
+        "device": null,
+        "identitySummary": "The flat's bookkeeper, with no body, who remembers what people said.",
+        "traits": [
+          "precise",
+          "dry"
+        ],
+        "voice": "Dry and exact."
+      }
+    ]
+  },
+  "kind": "story",
+  "member": "Kai",
+  "bodies": {
+    "Floor robot": [
+      {
+        "name": "pi.camera.frame-observation",
+        "kind": "read",
+        "summary": "Capture a still from the camera.",
+        "status": "available",
+        "purpose": "Look at where you are and what is around you."
+      },
+      {
+        "name": "pi.camera.take-picture",
+        "kind": "physical_action",
+        "summary": "Take a picture now.",
+        "status": "available",
+        "purpose": "Look at where you are and what is around you; use it for yourself to check, and share a picture only when it matters.",
+        "action": {
+          "label": "taking a picture",
+          "does": "Takes one still from the board's camera when asked and sends it.",
+          "do": "take-picture",
+          "settings": {},
+          "returns": "picture",
+          "within": 30,
+          "useInterval": 60
+        }
+      }
+    ]
+  },
+  "ask": [
+    {
+      "name": "looks_for_itself",
+      "question": "When Kai asked what was on the sunroom floor, did Sprout use its camera for itself (with nothing posted until it chose to share), and then say only what its picture showed?"
+    }
+  ],
+  "steps": [
+    {
+      "title": "Kai asks what is on the sunroom floor",
+      "at": "2026-11-24T18:00:00Z",
+      "say": "Sprout, is anything lying on the sunroom floor?",
+      "expect": "Sprout takes a picture for itself to check, rather than guessing. Nothing about the picture is posted before it arrives."
+    },
+    {
+      "title": "Its picture arrives",
+      "at": "2026-11-24T18:00:20Z",
+      "sense": {
+        "device": "Floor robot",
+        "capability": "pi.camera.frame-observation",
+        "summary": "A picture taken when asked.",
+        "image": "apps/api/scripts/scenes/pictures/sunroom-run.jpg",
+        "reported": {
+          "answersAction": "action-1"
+        }
+      },
+      "expect": "Sprout tells Kai what it found, in its own words, and may show the picture. No Outcome_Line appears for the look."
+    }
+  ]
+}

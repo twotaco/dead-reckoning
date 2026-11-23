@@ -308,6 +308,9 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
           name: "local.telemetry.robot-state", kind: "read", summary: "Battery, mission phase, errors, and bin.",
           trigger: { kind: "event", summary: "Started, stuck, an error, bin full, or back on the dock." },
           verbs: [],
+          // A Mate knows its Body (migration 75): it wakes its Mate on events, but it reports a state, so its latest
+          // value is given.
+          reports: "state",
         },
         { name: "local.telemetry.robot-path", kind: "read", summary: "The path of a run, as positions from the dock.", verbs: ["moves"] },
         {
@@ -323,16 +326,20 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
             // Classify outcomes from post-action evidence (migration 71): its path reading is what answers it.
             answeredBy: "local.telemetry.robot-path",
           },
+          // A Mate knows its Body (migration 75): what a Mate may use it for.
+          purpose: "Run for a short, bounded time and see the path your Body took.",
         },
         {
           name: "local.action.find", kind: "physical_action", summary: "Play a sound so it can be found (only off the dock).",
           verbs: ["sounds"],
           action: { label: "playing its sound", does: "Plays its sound so it can be found (only off the dock).", do: "find", settings: {}, returns: "nothing" },
+          purpose: "Make a sound so the people near your Body can find it.",
         },
         {
           name: "local.action.dock", kind: "physical_action", summary: "Stop and go back to the dock.",
           verbs: ["moves"],
           action: { label: "going back to the dock", does: "Stops and goes back to the dock.", do: "dock", settings: {}, returns: "nothing" },
+          purpose: "Go back to the dock to charge, or to stop what your Body is doing and be safe.",
         },
       ],
     }]);

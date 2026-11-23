@@ -86,7 +86,9 @@ const sceneFiles = wanted === "all" || wanted === "day"
 
 type MateConfig = { name: string; device: string | null; identitySummary?: string; traits?: string[]; recurringConcerns?: string[];
   establishedFacts?: string[]; voice?: string; lens?: string; sampleLines?: string[] };
-type WorldConfig = { name: string; description: string; timeZone?: string; director: { scenario: string; heartbeatMinutes?: number; moveBudget?: number };
+type WorldConfig = { name: string; description: string; timeZone?: string;
+  /** actsOnItsOwn: the World is live, so a tested action runs with nobody approving it (A Mate knows its Body's looks-for-itself scene). */
+  director: { scenario: string; heartbeatMinutes?: number; moveBudget?: number; actsOnItsOwn?: boolean };
   mates: MateConfig[] };
 type Step = { title: string; at: string; quiet?: boolean; say?: string; heartbeat?: boolean;
   /** A JPEG the member shows in the Channel with this step's words, or alone (People in the Channel). */
@@ -260,7 +262,7 @@ async function play(file: string): Promise<Played> {
         return { providerAlias: alias, mateId: mateOn(providerId)?.id ?? null, capabilities: scene.bodies[alias], triggerSettings: {} };
       },
       direction: async () => ({ name: config.name, description: config.description, scenario: config.director.scenario,
-        heartbeatMinutes: config.director.heartbeatMinutes ?? null, actsOnItsOwn: false, timeZone: config.timeZone ?? "UTC" }),
+        heartbeatMinutes: config.director.heartbeatMinutes ?? null, actsOnItsOwn: config.director.actsOnItsOwn === true, timeZone: config.timeZone ?? "UTC" }),
       // The latest report from each Shared Tool (a device without a Mate).
       sharedReadings: async () => [...providers.values()].filter((id) => mateOn(id) === undefined).flatMap((id) => latest.get(id)?.slice(0, 1) ?? []),
       // A scene's picture is its file path.
@@ -400,7 +402,11 @@ async function play(file: string): Promise<Played> {
       outcomeOf: async (_env: string, actionId: string) => actions.outcomeOf(actionId,
         aliasOf(actions.actions.find((item) => item.id === actionId)?.providerId ?? ""),
         messages.some((line) => (line.request as { outcomeOf?: string } | null | undefined)?.outcomeOf === actionId)),
-      propose: async (_env: string, mateId: string, action: string, requested: Record<string, unknown>, reason: string) => {
+      // A Mate knows its Body: a use for itself, made in the last hour, so a Mate is told when it may use one again.
+      forItselfUses: async () => actions.actions.filter((item) => item.forItself === true).reverse()
+        .map((item) => ({ providerId: item.providerId, mateId: item.mateId, capability: item.action, createdAt: item.createdAt })),
+      propose: async (_env: string, mateId: string, action: string, requested: Record<string, unknown>, reason: string,
+        _message?: string | null, _askedIn?: string | null, options: { forItself?: boolean } = {}) => {
         const body = crew().find((mate) => mate.id === mateId)?.body;
         const providerId = body?.providerId;
         if (actions.newestOpen(providerId ?? "") !== undefined) {
@@ -410,13 +416,19 @@ async function play(file: string): Promise<Played> {
         const stored = sceneAction(action, body?.capabilities.find((capability) => capability.name === action), requested);
         const id = `action-${proposals.length + 1}`;
         actions.add({ id, providerId: providerId ?? "", mateId, action, ...stored, entry: body?.capabilities.find((capability) => capability.name === action)?.action,
-          purpose: reason, askedIn: null, createdAt: now(), finishedAt: null, resultObservationId: null, resultMediaIds: [] });
+          purpose: reason, askedIn: null, createdAt: now(), finishedAt: null, resultObservationId: null, resultMediaIds: [],
+          ...(options.forItself === true ? { forItself: true } : {}) });
         const name = mates.get(mateId)?.name;
-        proposals.push(`${name} proposed ${action} ${JSON.stringify(requested)}: "${reason}"`);
-        record({ senderKind: "card", senderLabel: "Approvals", body: `(${name} asks for ${stored.label}; it waits for a person.)` });
+        proposals.push(`${name} proposed ${action} ${JSON.stringify(requested)}${options.forItself === true ? " for itself" : ""}: "${reason}"`);
+        // A use for itself in a live World needs nobody and shows nothing in the Channel.
+        if (!(options.forItself === true && config.director.actsOnItsOwn === true)) {
+          record({ senderKind: "card", senderLabel: "Approvals", body: `(${name} asks for ${stored.label}; it waits for a person.)` });
+        }
         return id;
       },
     },
+    // A Mate knows its Body: a scene's speaker works and is on, and it is never quiet hours.
+    voice: { mateSpeechState: async () => ({ present: true, speakEnabled: true, speakWorking: true, quietNow: false, listening: "button" }) },
     events: {
       insertModelUsageRecord: async (_env: string, record: { actorKind: "mate" | "director"; modelIdentifier: string;
         inputTokens: number | null; outputTokens: number | null; elapsedMs: number }) => {
@@ -723,6 +735,8 @@ function report(name: string, played: Played, checks: Checks, verdict: Verdict |
     `| Quiet steps that spoke | ${checks.notQuiet.length === 0 ? "none" : checks.notQuiet.join("; ")} |`,
     `| Repeated lines | ${checks.repeats.length} |`,
     `| Mate lines | ${checks.measures.mateLines} |`,
+    `| Mate lines said aloud | ${checks.measures.saidAloud} |`,
+    `| Outcome lines | ${checks.measures.outcomeLines} |`,
     `| Readings spoken about | ${share(checks.measures.readingsSpokenAbout, checks.measures.readings)} |`,
     `| Thoughts kept, and how many led to a line | ${checks.measures.thoughts}, ${checks.measures.thoughtsSpoke} (${checks.measures.mateLines} Mate lines) |`,
     `| Repeated phrases | ${checks.measures.repeatedPhrases} |`,

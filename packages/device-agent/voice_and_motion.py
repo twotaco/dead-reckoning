@@ -71,6 +71,12 @@ def spi_speed(handle, hertz: int = LIGHT_SPI_HZ) -> None:
     fcntl.ioctl(handle, SPI_IOC_WR_MAX_SPEED_HZ, struct.pack("I", hertz))
 
 
+def iso_millis(seconds: float) -> str:
+    """A UTC time to the millisecond, as the server reads one: 2026-11-23T10:00:00.123Z."""
+    whole = int(seconds)
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(whole)) + ".%03dZ" % int(round((seconds - whole) * 1000) % 1000)
+
+
 def log(message: str) -> None:
     import sys
     print(f"[animates voice] {message}", file=sys.stderr, flush=True)
@@ -926,6 +932,8 @@ class VoiceAndMotion:
         self.gate.hold("speaking")
         if self.lights is not None:
             self.lights.show("speaking")
+        # A Mate knows its Body: the moment the player is handed the line, to the millisecond, reported with the result.
+        started = iso_millis(time.time())
         try:
             played, said = self.speaker.play(audio)
         finally:
@@ -937,8 +945,8 @@ class VoiceAndMotion:
             # (not played) and after (played), and the classifier counts it as the outcome's evidence.
             return report(claimed, "sent", "successful", said, evidence={
                 "capability": claimed.get("capability") or SPEAK, "before": "not played", "value": "played", "wanted": "played",
-                "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
-        return report(claimed, "sent" if "stopped" in said else "not_sent", "failed", said)
+                "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, started=started)
+        return report(claimed, "sent" if "stopped" in said else "not_sent", "failed", said, started=started)
 
     # ── the lights, for the owner's Try it ──
     def show_light(self, claimed: dict, colour: str, report) -> None:

@@ -90,6 +90,8 @@ export type DeviceActionSummary = Readonly<{
   label: string;
   /** The pictures of the Observation that answered it, once one is linked. */
   resultMediaIds: readonly string[];
+  /** A Mate knows its Body: a Mate's use of the action for itself; its result reaches only that Mate. Absent means false. */
+  forItself?: boolean;
 }>;
 
 /** Everything the worker needs to report how one action went. */
@@ -107,6 +109,8 @@ export type ActionOutcomeInput = Readonly<{
   movement: boolean;
   /** An Outcome_Line for this action is already in the Channel. */
   lineExists: boolean;
+  /** A Speak_Action: when the line it says aloud was posted, which is when its Mate chose to say it; null otherwise. */
+  lineAt?: string | null;
   entry: ActionEntry | undefined;
 }>;
 
@@ -149,7 +153,11 @@ export class DeviceActionError extends Error {
  */
 export interface DeviceActionRepository {
   tryAction(environmentId: string, providerId: string, capability: string, requested: Readonly<Record<string, unknown>>): Promise<string>;
-  claimNext(): Promise<ClaimedDeviceAction | null>;
+  /**
+   * The board claims its next approved action. A Mate knows its Body: `which` limits it to Speak_Actions ("speak", the
+   * board's speech loop) or to everything else ("other", its main loop while the speech loop runs).
+   */
+  claimNext(which?: ClaimKind): Promise<ClaimedDeviceAction | null>;
   /** The owner turns one physical capability On or Off. Off expires its waiting, unclaimed actions. */
   setSwitch(environmentId: string, providerId: string, capability: string, enabled: boolean): Promise<void>;
   /** Steer gateway cameras: the owner saves a Saved_View from one of the device's stills that carries a position. */
@@ -164,7 +172,12 @@ export interface DeviceActionRepository {
   recordPresets(providerId: string, presets: readonly CameraPreset[]): Promise<number>;
   /** A Mate proposes one of its own body's actions; it waits for an owner or operator, unless one just asked for it in askedIn. */
   propose(environmentId: string, mateId: string, capability: string, requested: Readonly<Record<string, unknown>>,
-    reason: string, channelMessageId: string, askedIn?: string | null): Promise<string>;
+    reason: string, channelMessageId: string | null, askedIn?: string | null, options?: ProposeOptions): Promise<string>;
+  /**
+   * A Mate knows its Body: each Mate's For_Itself uses in the last hour, newest first, by device and capability, so a
+   * Mate is told when it may use one again.
+   */
+  forItselfUses(environmentId: string): Promise<readonly ForItselfUse[]>;
   /**
    * A Mate proposes one bounded movement sequence for its own body. The exact approved
    * command bytes and digest are stored with the Action Record in this same transaction;
@@ -208,6 +221,15 @@ export interface DeviceActionRepository {
   latest(environmentId: string): Promise<readonly DeviceActionSummary[]>;
 }
 
+/** Which of a board's actions one claim may take: only Speak_Actions, or everything but them. */
+export type ClaimKind = "speak" | "other";
+
+/** How a Mate's proposal is made: `forItself` marks it For_Itself in the same transaction (app.mark_for_itself). */
+export type ProposeOptions = Readonly<{ forItself?: boolean }>;
+
+/** One For_Itself use of an action by a Mate. */
+export type ForItselfUse = Readonly<{ providerId: string; mateId: string; capability: string; createdAt: string }>;
+
 /** One of a device's Saved_Views, as a proposal to look at it shows: its name and the still it was saved from. */
 export type SavedViewStill = Readonly<{ providerId: string; name: string; stillMediaId: string | null }>;
 
@@ -217,7 +239,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 
 const SUMMARY_COLUMNS = `a.id, a.provider_id, c.name AS capability, a.requested_by, a.approval_status, a.command_status,
   a.outcome, a.command, a.device_response, a.blocked_reason, a.created_at, a.finished_at, a.channel_message_id, a.purpose,
-  a.expires_at, found.definition, a.outcome_reason,
+  a.expires_at, found.definition, a.outcome_reason, a.for_itself,
   (SELECT o.media_ids FROM app.observation AS o WHERE o.id = a.result_observation_id) AS result_media_ids,
   (SELECT coalesce(jsonb_agg(jsonb_build_object('id', o.id, 'capability', o.observation_type,
             'at', coalesce(o.source_time, o.received_at), 'summary', o.fact->>'summary', 'mediaIds', o.media_ids)
@@ -276,6 +298,7 @@ function summary(row: Row): DeviceActionSummary {
     resultMediaIds: Array.isArray(row.result_media_ids) ? row.result_media_ids.filter((id): id is string => typeof id === "string") : [],
     label: actionLabel({ name: row.capability, ...(isRecord(row.definition) ? row.definition : {}) },
       isRecord(row.command) ? row.command : {}),
+    ...(row.for_itself === true ? { forItself: true } : {}),
   };
 }
 
@@ -327,8 +350,10 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
     return Number(result.rows[0]?.left_out ?? 0);
   }
 
-  async claimNext(): Promise<ClaimedDeviceAction | null> {
-    const result = await this.#call<Row>("SELECT action_id, claim_id, command, requested_by, mate_name, approved_command_json, approved_command_sha256 FROM app.claim_device_action()", []);
+  async claimNext(which?: ClaimKind): Promise<ClaimedDeviceAction | null> {
+    const result = which === undefined
+      ? await this.#call<Row>("SELECT action_id, claim_id, command, requested_by, mate_name, approved_command_json, approved_command_sha256 FROM app.claim_device_action()", [])
+      : await this.#call<Row>("SELECT action_id, claim_id, command, requested_by, mate_name, approved_command_json, approved_command_sha256 FROM app.claim_device_action($1::text)", [which]);
     const row = result.rows[0];
     if (row === undefined) return null;
     return {
@@ -343,11 +368,32 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
   }
 
   async propose(environmentId: string, mateId: string, capability: string, requested: Readonly<Record<string, unknown>>,
-    reason: string, channelMessageId: string, askedIn: string | null = null): Promise<string> {
+    reason: string, channelMessageId: string | null, askedIn: string | null = null, options: ProposeOptions = {}): Promise<string> {
     this.#assertScope(environmentId);
     const result = await this.#call<{ id: string }>("SELECT app.propose_device_action($1, $2, $3, $4, $5, $6, $7) AS id",
       [environmentId, mateId, capability, JSON.stringify(requested), reason, channelMessageId, askedIn]);
-    return String(result.rows[0]!.id);
+    const id = String(result.rows[0]!.id);
+    // A Mate knows its Body: marked in this same transaction, so a refusal (too soon, or nothing to find out) takes the
+    // proposal back with it.
+    if (options.forItself === true) await this.#call("SELECT app.mark_for_itself($1, $2, $3)", [environmentId, mateId, id]);
+    return id;
+  }
+
+  async forItselfUses(environmentId: string): Promise<readonly ForItselfUse[]> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT a.provider_id, a.mate_id, c.name AS capability, a.created_at
+      FROM app.action_record AS a
+      JOIN app.provider_capability AS c ON c.id = a.capability_id
+      WHERE a.organization_id = $1 AND a.environment_id = $2 AND a.for_itself AND a.mate_id IS NOT NULL
+        AND a.created_at > now() - interval '1 hour'
+      ORDER BY a.created_at DESC
+      LIMIT 100
+    `, [this.context.organizationId, environmentId]);
+    return result.rows.map((row) => ({
+      providerId: String(row.provider_id), mateId: String(row.mate_id), capability: String(row.capability),
+      createdAt: new Date(row.created_at as string).toISOString(),
+    }));
   }
 
   async proposeBoundedMovement(record: BoundedMovementProposalRecord): Promise<string> {
@@ -546,6 +592,9 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
     const result = await this.client.query<Row>(`
       SELECT ${SUMMARY_COLUMNS}, a.mate_id, a.result_observation_id, a.claimed_at, a.movement_loop_id,
              p.display_alias,
+             (SELECT m.created_at FROM app.channel_message AS m
+              WHERE m.organization_id = a.organization_id AND m.environment_id = a.environment_id
+                AND a.command->>'action' = 'speak' AND m.id::text = a.parameters->>'line') AS line_at,
              EXISTS (SELECT 1 FROM app.channel_message AS m
                      WHERE m.organization_id = a.organization_id AND m.environment_id = a.environment_id
                        AND m.request->>'outcomeOf' = a.id::text) AS line_exists
@@ -567,6 +616,7 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
       resultObservationId: row.result_observation_id === null || row.result_observation_id === undefined ? null : String(row.result_observation_id),
       movement: row.movement_loop_id !== null && row.movement_loop_id !== undefined,
       lineExists: row.line_exists === true,
+      lineAt: row.line_at === null || row.line_at === undefined ? null : new Date(row.line_at as string).toISOString(),
       entry: actionEntryOf(row.definition),
     };
   }

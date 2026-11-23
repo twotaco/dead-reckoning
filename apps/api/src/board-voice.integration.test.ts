@@ -119,6 +119,11 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
   const logs: string[] = [];
   let model: ChannelModel;
   let say = "Hello, cottage. I can hear the rain.";
+  /**
+   * A Mate knows its Body replaced Requirement 2.1 and 2.2: only words a Mate chooses to say aloud are spoken. The
+   * stand-in Mate says `say` aloud unless a test makes it say it only in the Channel.
+   */
+  let aloud = true;
 
   const handlers = () => channelWorkHandlers({
     runner, model, speech: voice.speech, speechAudio: storage.store, log: (message) => logs.push(message),
@@ -191,7 +196,8 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
     boards.loose = await pairBoard(devices.loose);
     model = {
       think: vi.fn(),
-      speak: vi.fn(async () => ({ say, addressMateIds: [], showImage: false, picture: null, propose: null })),
+      speak: vi.fn(async () => (aloud ? { say: null, sayAloud: say, addressMateIds: [], showImage: false, picture: null, propose: null }
+        : { say, addressMateIds: [], showImage: false, picture: null, propose: null })),
       summarize: vi.fn(async () => "Quiet."),
     } as unknown as ChannelModel;
     const users = new UserWorldsService(verifier, new PgWorldDirectory(pool), runner);
@@ -227,6 +233,13 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       const line = await mateSays(ids.hearer);
       expect(await pending("speak")).toEqual([expect.objectContaining({ payload: { messageId: line }, dedupe_key: `speak:${line}` })]);
       await clearWork();
+      // A Mate knows its Body: a line said only in the Channel is never spoken, even if a job were queued for it.
+      aloud = false;
+      const channelOnly = await mateSays(ids.hearer);
+      aloud = true;
+      expect(await pending("speak")).toEqual([]);
+      await speakLine(channelOnly);
+      expect(voice.calls.synthesize).toEqual([]);
       await mateSays(ids.plain);
       await mateSays(ids.loose);
       await runner.run(as("character_write"), async (repositories) => {
@@ -315,7 +328,7 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       const key = speechObjectKey(ids.organization, ids.world, queued.command.audio);
       const claimed = await controllers.claimAction(boards.robot);
       await controllers.finishAction(boards.robot, queued.id, { claimId: claimed!.claimId, sent: "sent", outcome: "successful", response: {
-        summary: "Played the line through the speaker.",
+        summary: "Played the line through the speaker.", startedAt: new Date().toISOString(),
         evidence: { capability: "respeaker.speaker.speak", before: "not played", value: "played", wanted: "played", at: new Date().toISOString() },
       } });
       const perceptionsBefore = (await pending("perceive")).length;
@@ -328,6 +341,10 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       expect((await pool.query("SELECT count(*)::int AS n FROM app.channel_message WHERE request->>'outcomeOf' = $1", [queued.id])).rows[0].n).toBe(0);
       expect((await pending("perceive")).length).toBe(perceptionsBefore);
       expect(storage.log.deleted).toEqual([key]);
+      // A Mate knows its Body (Requirement 7.1): each step's time, from the Mate's choice to the board starting to play.
+      expect(logs).toContainEqual(expect.stringMatching(
+        new RegExp(`^voice latency: choice→audio \\d+ms, audio→claim \\d+ms, claim→play \\d+ms, total \\d+ms \\(action ${queued.id}\\)$`, "u")));
+      expect(logs.some((line) => /^voice audio: line .+ made in \d+ms$/u.test(line))).toBe(true);
 
       // The owner's lights Try it still gets its Outcome_Line.
       const tried = await runner.run(owner("action_approval"), (repositories) =>
@@ -336,6 +353,30 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       await controllers.finishAction(boards.robot, tried, { claimId: lights!.claimId, sent: "sent", outcome: "successful", response: { summary: "Sent the colour to the lights." } });
       await handlers().action_outcome!(job("action_outcome", { actionId: tried }), as);
       expect((await pool.query("SELECT count(*)::int AS n FROM app.channel_message WHERE request->>'outcomeOf' = $1", [tried])).rows[0].n).toBe(1);
+    });
+
+    it("claims a line queued while the board waits, within about half a second, through the route (A Mate knows its Body, 7.3)", async () => {
+      await clearActions();
+      const asked = Date.now();
+      const waiting = api.inject({ method: "POST", url: "/api/controller/actions/claim", headers: asBoard(boards.robot), payload: { wait: 10 } });
+      await new Promise((resolve) => { setTimeout(resolve, 800); });
+      const queuedAt = Date.now();
+      await speakLine(await mateSays(ids.hearer));
+      const answered = await waiting;
+      expect(answered.statusCode).toBe(200);
+      expect(answered.json().action).toMatchObject({ command: { action: "speak" } });
+      expect(Date.now() - queuedAt).toBeLessThan(3_000);
+      expect(Date.now() - asked).toBeLessThan(8_000);
+      // The board's two loops (the owner's decision Q2): with only a line waiting, the main loop's claim takes nothing and
+      // the speech loop's takes the line.
+      await speakLine(await mateSays(ids.hearer));
+      const claimAs = (only: string) => api.inject({ method: "POST", url: "/api/controller/actions/claim", headers: asBoard(boards.robot), payload: { only } });
+      expect((await claimAs("other")).json().action).toBeNull();
+      expect((await claimAs("speak")).json().action).toMatchObject({ command: { action: "speak" } });
+      // Nothing waiting: it answers nothing once the wait is over, and at once without one.
+      const before = Date.now();
+      expect((await api.inject({ method: "POST", url: "/api/controller/actions/claim", headers: asBoard(boards.robot), payload: {} })).json().action).toBeNull();
+      expect(Date.now() - before).toBeLessThan(1_000);
     });
 
     it("settles a played line from a board without the speaker's reading as inconclusive", async () => {
@@ -423,6 +464,8 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       expect(read.json().voiceSettings).toEqual({
         speak: { present: true, enabled: true, working: true }, listen: { present: true, enabled: false, capability: HEARD },
         listening: "always", keepAudio: true, quietFrom: null, quietTo: null, quietNow: false, embodied: true, mateName: "Hearer",
+        // A Mate knows its Body: this server claims lines said aloud on their own, so a 0.6.0 board runs its speech loop.
+        speechClaim: true,
       });
       const plain = await api.inject({ method: "GET", url: "/api/controller/voice-settings", headers: asBoard(boards.plainRobot) });
       expect(plain.json().voiceSettings).toMatchObject({ speak: { present: false, enabled: false }, listen: { present: false, enabled: false } });
@@ -487,10 +530,11 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       const [perceive] = await pending("perceive");
       expect(perceive!.payload).toMatchObject({
         receiverMateIds: [ids.hearer],
-        perception: { id: observation.id, kind: "told", from: "reading", source: "someone Voice API robot heard" },
+        // A Mate knows its Body replaced the Heard_Line's words (Requirement 5.1): a person near it spoke to it.
+        perception: { id: observation.id, kind: "told", from: "reading", source: "a person near you" },
       });
       expect(String((perceive!.payload.perception as { summary: string }).summary))
-        .toBe('Heard, as the speech service made it out (it may be wrong): "Is anyone home?"');
+        .toBe('A person near your Body spoke to you. As the speech service made it out, they said (it may be wrong): "Is anyone home?" You can answer aloud.');
       expect(String((perceive!.payload.perception as { reported?: string }).reported)).toContain("speech-service");
     });
 
@@ -646,7 +690,7 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       expect(given.length).toBeGreaterThanOrEqual(2);
       for (const input of given) {
         const text = JSON.stringify(input);
-        expect(text).toContain('Heard, as the speech service made it out (it may be wrong): \\"The spare key is under the blue pot\\"');
+        expect(text).toContain('A person near your Body spoke to you. As the speech service made it out, they said (it may be wrong): \\"The spare key is under the blue pot\\"');
         expect(text).not.toContain("Someone spoke to the board.");
       }
       // The Mate kept its line to itself: the log of its silent turn names the Perception, never the words.

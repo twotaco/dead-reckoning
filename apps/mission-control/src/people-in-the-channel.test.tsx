@@ -432,3 +432,16 @@ describe("review fixes: names, portraits and the World's time (Requirements 1, 2
     expect(render({ ...view, timeZone: "Europe/London" })).toMatch(/class="channel-day"><span>[^<]*21[^<]*<\/span>/u);
   });
 });
+
+describe("a Mate's words said aloud (A Mate knows its Body, Requirement 4.4)", () => {
+  it("draws them as that Mate's line, marked said aloud, and a plain line without the mark", () => {
+    const aloud = line({ text: "Yes, I'm awake.", saidAloud: true });
+    const plain = line({ at: "2026-11-22T10:20:00.000Z", text: "Only in the channel." });
+    const html = renderToStaticMarkup(<Channel entries={[aloud, plain]} people={[]} timeZone="UTC" now={NOW} />);
+    expect(html).toContain('<strong>Pebble</strong><span class="wt-aloud"> · said aloud</span>');
+    expect(html).toContain('<p class="channel-text wt-said-aloud">Yes, I&#x27;m awake.</p>');
+    expect(html).toContain('<p class="channel-text">Only in the channel.</p>');
+    expect(html.match(/said aloud/gu)).toHaveLength(1);
+    expect(announceLines([aloud])).toBe("Pebble, aloud: Yes, I'm awake.");
+  });
+});
