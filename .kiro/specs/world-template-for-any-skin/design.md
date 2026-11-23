@@ -84,7 +84,7 @@ Each layout follows its board.
 
 ### Application (`packages/application`)
 
-- `matePortraitPrompt({ name, identitySummary, traits, deviceModel, note, accent, background })` returns a prompt under 1,500 characters. It starts with a fixed style line ("High-end 3D animated feature-film character portrait, polished stylised realism … no text, no letters, no logos"), describes the device as the body (or "a small friendly robot" when the Mate has no Body), and names the skin's colours as the background mood. The Mate's free text is quoted and length-limited.
+- `matePortraitPrompt({ name, identitySummary, traits, deviceModel, note, accent, background })` returns a prompt under 1,500 characters. It starts with a fixed style line ("High-end 3D animated feature-film character portrait, polished stylised realism … no text, no letters, no logos"), describes the device as the body (or "a small friendly robot" when the Mate has no Body), and names the skin's colours as the background mood. With an Editor's note, the note leads instead: it comes straight after the style line, the prompt says to follow it fully, including form, costume, setting and pose, and the device, traits and skin colours are only a fallback for what the note leaves open; the Mate's long description is left out so it doesn't water the note down (owner's change, 23 November 2026, because the note was being outweighed by the device). The Mate's free text is quoted and length-limited.
 - A `PortraitPainter` port: `paint(prompt: string, styleReferences: readonly Uint8Array[]): Promise<Uint8Array>` returning a JPEG.
 
 ### Portrait painter (`apps/api/src/vertex-portraits.ts`)
