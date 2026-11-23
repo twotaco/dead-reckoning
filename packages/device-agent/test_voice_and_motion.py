@@ -366,6 +366,22 @@ class LightsTest(unittest.TestCase):
         lights.show(None)
         self.assertEqual(len(writes), 2)
 
+    def test_sets_the_lights_clock_before_each_frame(self):
+        events = []
+
+        class Handle(io.BytesIO):
+            def write(self, data):
+                events.append("frame")
+                return super().write(data)
+        lights = vm.Lights("/dev/spidev0.0", 3, opener=lambda path: Handle(), speed=lambda handle: events.append("speed"))
+        lights.show("listening")
+        lights.show("speaking")
+        self.assertEqual(events, ["speed", "frame", "speed", "frame"])
+        self.assertEqual(vm.LIGHT_SPI_HZ, 1_000_000)
+        with mock.patch.object(vm.fcntl, "ioctl") as ioctl:
+            vm.spi_speed("handle")
+        ioctl.assert_called_once_with("handle", vm.SPI_IOC_WR_MAX_SPEED_HZ, struct.pack("I", 1_000_000))
+
     def test_the_try_it_shows_a_colour_for_a_few_seconds_and_says_it_was_sent(self):
         part, _s, _u, reports, report, _t, clock, _c = voice()
         before = clock.now

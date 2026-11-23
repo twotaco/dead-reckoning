@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import array
 import collections
+import fcntl
 import json
 import math
 import os
@@ -59,6 +60,15 @@ MOTION_SUMMARY = {
 # Colours of the lights, as red, green, blue, and their brightness (0 to 31). Listening and speaking differ.
 COLOURS = {"listening": (0, 40, 255), "speaking": (0, 255, 40)}
 LIGHT_BRIGHTNESS = 6
+# The lights' SPI clock. A Pi's SPI device may default to 125 MHz, far above what the lights take, and then some colours
+# arrive garbled (seen on a Pi Zero W: an all-red frame lit one light of three). 1 MHz sends a frame in well under 1 ms.
+LIGHT_SPI_HZ = 1_000_000
+SPI_IOC_WR_MAX_SPEED_HZ = 0x40046B04
+
+
+def spi_speed(handle, hertz: int = LIGHT_SPI_HZ) -> None:
+    """Sets the SPI clock for writes through this open device."""
+    fcntl.ioctl(handle, SPI_IOC_WR_MAX_SPEED_HZ, struct.pack("I", hertz))
 
 
 def log(message: str) -> None:
@@ -454,16 +464,19 @@ def apa102_frame(count: int, colour: tuple | None, brightness: int = LIGHT_BRIGH
 class Lights:
     """The board's coloured lights on SPI. Sets a colour only when it changes; off is no colour."""
 
-    def __init__(self, device: str, count: int, opener=None):
+    def __init__(self, device: str, count: int, opener=None, speed=None):
         self.device = device
         self.count = count
         self.opener = opener or (lambda path: open(path, "wb", buffering=0))
+        # The real device is slowed to the lights' clock; a stand-in opener has no clock to set unless one is given.
+        self.speed = speed or (spi_speed if opener is None else (lambda handle: None))
         self.colour = "unset"
         self.lock = threading.Lock()
 
     def write(self, name: str | None) -> None:
         with self.lock:
             with self.opener(self.device) as handle:
+                self.speed(handle)
                 handle.write(apa102_frame(self.count, COLOURS.get(name) if name else None))
             self.colour = name
 
