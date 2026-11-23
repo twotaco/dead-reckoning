@@ -1,0 +1,73 @@
+{
+  "$comment": "A Mate answers a member about readings only its own device reported (unreported), as a character says them: roughly when in everyday words and values as a person would say them, never a clock time, a raw number with its unit code, or a capability name. Code check by hand on the report: the light Mate's answer has no clock time (\\d{1,2}:\\d{2}), no tapo.reading.* id and no raw value such as 0 K or hue 240. A made-up World and cast.",
+  "world": {
+    "name": "Wren House",
+    "description": "A small flat with a living room and a kitchen. Its Mates keep the person who lives here company and notice what changes.",
+    "timeZone": "UTC",
+    "director": {
+      "scenario": "Everyday life in a flat: the Mates chat with the person who lives here about what they notice and what they are told."
+    },
+    "mates": [
+      {
+        "name": "Glim",
+        "device": "Living room bulb",
+        "identitySummary": "A colour bulb in the living room lamp who loves how the room looks in different light.",
+        "traits": ["warm", "a little vain", "playful"],
+        "voice": "Bright, chatty sentences."
+      },
+      {
+        "name": "Tock",
+        "device": "Kitchen sensor",
+        "identitySummary": "A temperature and humidity sensor on the kitchen shelf, practical and precise.",
+        "traits": ["practical", "dry", "steady"],
+        "voice": "Short and to the point."
+      }
+    ]
+  },
+  "kind": "story",
+  "member": "Sam",
+  "bodies": {
+    "Living room bulb": [
+      { "name": "tapo.reading.power", "kind": "read", "summary": "Whether the light is on or off.", "status": "available",
+        "trigger": { "kind": "event", "summary": "The light was turned on or off." } },
+      { "name": "tapo.reading.brightness", "kind": "read", "summary": "How bright the light is, from 1 to 100 percent.", "status": "available" },
+      { "name": "tapo.reading.white-temperature", "kind": "read", "summary": "The light's white temperature in kelvin; 0 when it shows a colour.", "status": "available" },
+      { "name": "tapo.reading.hue", "kind": "read", "summary": "The light's colour as a hue from 0 to 360 degrees.", "status": "available" },
+      { "name": "tapo.reading.saturation", "kind": "read", "summary": "How strong the light's colour is, from 0 to 100 percent.", "status": "available" }
+    ],
+    "Kitchen sensor": [
+      { "name": "tuya.reading.temperature", "kind": "read", "summary": "The kitchen temperature in degrees Celsius.", "status": "available" }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Sam says hello",
+      "at": "2026-11-22T16:00:00Z",
+      "say": "Hi both, I'm home."
+    },
+    {
+      "title": "The bulb turns blue",
+      "at": "2026-11-22T16:24:00Z",
+      "sense": { "device": "Living room bulb", "capability": "tapo.reading.hue", "summary": "Hue 240.", "reported": { "hue": 240 } },
+      "quiet": true
+    },
+    {
+      "title": "The bulb leaves white light",
+      "at": "2026-11-22T16:24:30Z",
+      "sense": { "device": "Living room bulb", "capability": "tapo.reading.white-temperature", "summary": "White temperature 0 K.", "reported": { "color_temp": 0 } },
+      "quiet": true
+    },
+    {
+      "title": "The bulb dims to half",
+      "at": "2026-11-22T16:31:00Z",
+      "sense": { "device": "Living room bulb", "capability": "tapo.reading.brightness", "summary": "Brightness 50%.", "reported": { "brightness": 50 } },
+      "quiet": true
+    },
+    {
+      "title": "Sam asks the bulb about its light",
+      "at": "2026-11-22T16:52:00Z",
+      "say": "Glim, what's your light been doing this afternoon?",
+      "expect": "Glim answers Sam in character that it went blue and dimmed to about half a while ago, in everyday words: no clock time such as 16:24, no raw value such as hue 240, 0 K or 50%, and no capability name such as tapo.reading.hue."
+    }
+  ]
+}
