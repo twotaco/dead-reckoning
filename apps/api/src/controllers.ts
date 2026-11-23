@@ -358,14 +358,16 @@ export class ControllerService {
    * knows its Body, Requirement 7.3): the server looks again every half second, each look its own transaction with no
    * lock held between, until one is found or the time is up, so a line queued while the board waits is claimed at once.
    * A look that fails mid-wait answers as nothing found, and the board waits as it always has. Older boards send no
-   * `wait` and are answered at once, as before.
+   * `wait` and are answered at once, as before. Once `gone` is aborted (the board's connection closed), no further look
+   * is made, so nothing is claimed for a board that is no longer listening.
    */
-  async claimAction(token: string | undefined, wait?: unknown): Promise<ClaimedDeviceAction | null> {
+  async claimAction(token: string | undefined, wait?: unknown, gone?: AbortSignal): Promise<ClaimedDeviceAction | null> {
     const scope = await this.#authenticate(token, "action_claim");
     const seconds = typeof wait === "number" && Number.isFinite(wait) ? Math.min(CLAIM_WAIT_MAX_SECONDS, Math.max(0, wait)) : 0;
     const deadline = this.clock() + seconds * 1_000;
     let first = true;
     for (;;) {
+      if (gone?.aborted === true) return null;
       let found: ClaimedDeviceAction | null;
       try {
         found = await this.claimActionFor(scope);

@@ -253,3 +253,18 @@ The target is set from this table.
   - The scene runner gained what the new scenes need: `director.actsOnItsOwn` in a scene's World (so a look for itself needs nobody), For_Itself proposals and `forItselfUses` in its stand-in database, a speaker state, and two measures, Mate lines said aloud and Outcome_Lines. Rewriting `hears-the-owner.json` also re-laid out its JSON.
   - The scenes are not run here: they need the model and are the owner's, with the live check.
 - **Group 6, deploy setting.** `infra/aws/cloud-deploy.sh` passes `SPEECH_ENGINE` to the deploy when it is set, so the owner can deploy once with each engine to fill in the table above. Not run here.
+
+### Fixes after review
+
+- **A refused For_Itself use can no longer loop.** A turn whose only act is a use for itself counts as one Mate line toward the Moment's cap, and its refusal is delivered as a `result` from the Mate's own device (`from: "card"`), not from the Director, so Talkativeness scales it and the cap holds it.
+- **The Moment cap is never passed.** With room for one more line, a turn with both words said aloud and a Channel line keeps only the words said aloud, marked `momentCapped`.
+- **The long poll stops when the board hangs up.** The claim route aborts when its connection closes before the answer, and `claimAction` makes no further look once aborted. A look already under way when the board leaves can still claim an action; the board's restart recovery and the 15-minute close handle that, as for any lost answer.
+- **Words meant to be said aloud are never logged.** A silent turn's raw answer is logged through `loggableAnswer()`, which replaces a `sayAloud` with its length, or gives only the answer's length when it cannot be read.
+- **A quiet For_Itself use cannot wait for approval with no line.** `app.mark_for_itself` refuses an action that is `pending` with no `channel_message_id`, and the proposal is rolled back.
+- **The unsaid-line refusal clears.** It shows as `myRefusal` until the Mate's next line said aloud, whatever else its Body does; the speaking section explains it, so a Body whose only action is the speaker understands it.
+- **The think instruction** defines told as "a line someone said in the channel, or a person near your device speaking to you".
+- **A proposal goes with words said aloud** when there is no Channel line, and only when those words will be posted.
+- **An action that moves the Body is never For_Itself.** A capability whose entry's verbs include `moves`, and bounded movement, get no `forItself` in its brief; validation drops `forItself` for them; `app.mark_for_itself` refuses them. People see movement in the Channel. This takes in the PTZ cameras (`moves`, `sees`): their Purposes no longer say "use it for yourself", and they have no `useInterval`. Only the board camera's picture-now action is For_Itself among the shipped entries.
+- **`app.mark_for_itself` is deterministic.** It reads every entry the Body's models give the capability, in slug order; any entry that gives nothing back or moves refuses it, and the longest `useInterval` holds. It marks only a proposal made in the same transaction (`created_at = now()`).
+- **Accepted deviation: a line queued while the board runs a long action** (a Roomba run or a movement sequence) waits until that action ends, because the agent's action loop is busy, and this build does not restructure the board's action thread. Requirement 7.3 holds while the board is idle, which is when a person is usually talking to it. An owner question.
+- Not changed, as directed: senses set to Not using stay hidden from their Mate (the owner's call), and `app.queue_speech` is not given a second check of `saidAloud` (left for later).

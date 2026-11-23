@@ -1,8 +1,10 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
-import { LIMITS } from "./capability-brief.js";
-import { isSilent, mateTurnSchema, validateMateTurn, type Ability, type MateTurnInput } from "./channel.js";
+import { BOUNDED_MOVEMENT_CAPABILITY } from "@dead-reckoning/domain";
+
+import { capabilityBriefs, LIMITS, type BodyCapability } from "./capability-brief.js";
+import { BedrockChannelModel, isSilent, loggableAnswer, mateSystem, mateTurnSchema, THINK_SYSTEM, validateMateTurn, type Ability, type MateTurnInput } from "./channel.js";
 
 const base: MateTurnInput = {
   mate: {
@@ -100,5 +102,55 @@ describe("For_Itself in a Mate's turn (A Mate knows its Body, Requirement 3)", (
       const result = turn({ say: says ? "Go." : "", propose: { action: asked, settings: [], forItself } }, withActions(look(), run)).turn;
       if (asked !== look().id && asked !== run.id) expect(result.propose).toBeNull();
     }), { numRuns: 200 });
+  });
+});
+
+describe("fixes after review (A Mate knows its Body)", () => {
+  it("keeps a proposal that goes with words said aloud and no Channel line, and only then", () => {
+    expect(turn({ sayAloud: "Let me look.", propose: { action: look().id, settings: [] } }, withActions(speaker(), look())).turn.propose)
+      .toEqual({ action: look().id, settings: {} });
+    // Words the speaker's limits rule out are not posted, so they carry no proposal.
+    const refused = turn({ sayAloud: "Let me look.", propose: { action: look().id, settings: [] } }, withActions(speaker([LIMITS.quiet]), look()));
+    expect(refused.turn.propose).toBeNull();
+    expect(refused.rescues).toContain("proposed an action without saying anything");
+  });
+
+  it("never uses an action that moves the Body for itself, in the brief or the turn", () => {
+    const run: BodyCapability = { name: "any.action.run", kind: "physical_action", status: "available", summary: "Run.", moves: true,
+      action: { label: "a run", do: "bounded-run", settings: {}, returns: "path", within: 60 } };
+    const [brief] = capabilityBriefs([run], { actsOnItsOwn: true, busy: false, speech: null, uses: [], now: 0 }).actions;
+    expect(brief).not.toHaveProperty("forItself");
+    const kept = turn({ say: "Off I go.", propose: { action: run.name, settings: [], forItself: true } }, withActions(brief!)).turn.propose;
+    expect(kept).toEqual({ action: run.name, settings: {} });
+    const asked = turn({ say: "Moving.", propose: { action: BOUNDED_MOVEMENT_CAPABILITY, settings: [], forItself: true, sequence: { steps: [] }, grounds: [], intendedResult: "x" } },
+      withActions({ what: "Moves.", working: true, id: BOUNDED_MOVEMENT_CAPABILITY, forItself: true, limits: [] })).turn.propose;
+    expect(asked?.forItself).toBeUndefined();
+  });
+
+  it("never lets words meant to be said aloud reach a silent turn's log", () => {
+    const words = "The spare key is under the blue pot";
+    const raw = JSON.stringify({ say: "", sayAloud: words, addressMateIds: [], showImage: false, picture: "", propose: { action: "", settings: [] } });
+    expect(loggableAnswer(raw)).not.toContain(words);
+    expect(loggableAnswer(raw)).toContain(`(${words.length} characters, not logged)`);
+    expect(loggableAnswer(`{"sayAloud":"${words}`)).toBe(`(an answer of ${`{"sayAloud":"${words}`.length} characters, not logged)`);
+    expect(loggableAnswer('{"say":""}')).toBe('{"say":""}');
+  });
+
+  it("tells the Thought a person near its device speaking to it is told, and explains myRefusal to a Mate that speaks", () => {
+    expect(THINK_SYSTEM).toContain("told (a line someone said in the channel, or a person near your device speaking to you, in perception.source)");
+    expect(mateSystem({ senses: [], actions: [speaker()] })).toMatch(/myRefusal says saying it aloud didn't go ahead/u);
+  });
+});
+
+describe("a silent turn's log, end to end (fixes after review)", () => {
+  it("keeps refused words said aloud out of the model's answer as the worker logs it", async () => {
+    const words = "The spare key is under the blue pot";
+    const client = { send: async () => ({ stopReason: "end_turn", output: { message: { content: [{ text: JSON.stringify({ say: "", sayAloud: words, addressMateIds: [], showImage: false, picture: "", propose: { action: "", settings: [] } }) }] } } }) };
+    const model = new BedrockChannelModel({ region: "us-east-1", mateModelId: "m", directorModelId: "d", client: client as never });
+    const quietSpeaker = withActions(speaker([LIMITS.quiet]));
+    const result = await model.speak({ ...quietSpeaker, world: { name: "W", description: "" }, scenario: "", wake: "member" } as MateTurnInput);
+    expect(result.sayAloudRefused).toBe(LIMITS.quiet);
+    expect(JSON.stringify(result)).not.toContain(words);
+    expect(result.silence?.answer).toContain("characters, not logged");
   });
 });

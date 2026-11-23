@@ -351,10 +351,12 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         const own = mate.body?.capabilities.find((capability) => capability.name === proposal.action);
         const what = actionLabel({ name: proposal.action, ...(own === undefined ? {} : { summary: own.summary, action: own.action }) },
           proposal.settings ?? {});
-        // A use for itself is told to the Mate alone, as the result of its own action, and never shown in the Channel.
+        // A use for itself is told to the Mate alone, as the result of its own action from its own device, and never shown
+        // in the Channel. It is not addressed (not from the Director), so its Talkativeness holds it back like any reading,
+        // and inside a Moment it counts toward the cap like any line.
         if (proposal.forItself === true) {
           await runner.run(as("character_write"), async (repositories) => {
-            const told = { id: randomUUID(), kind: "result" as const, source: "Director", at: new Date(now()).toISOString(), from: "director" as const,
+            const told = { id: randomUUID(), kind: "result" as const, source: mate.body?.alias ?? mate.name, at: new Date(now()).toISOString(), from: "card" as const,
               summary: `${what} didn't go ahead. ${error.message}` };
             if (input.moment === undefined) await deliver(repositories, job.environmentId, told, [mate.id]);
             else if (input.moment.mateLines < MOMENT_CAP) await deliver(repositories, job.environmentId, told, [mate.id], input.moment);
@@ -385,15 +387,14 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
    * shown in the Channel so the owner sees why, but they wake no one: nothing new happened in the room.
    */
   async function tellUnsaid(job: ClaimedWork, as: (operation: string) => VerifiedPrincipalContext, mate: Readonly<{ id: string; name: string }>, reason: string): Promise<void> {
-    const what = "Saying it aloud";
     await runner.run(as("character_write"), (repositories) => repositories.channel.post({
       environmentId: job.environmentId,
       senderKind: "director",
       senderLabel: "Director",
       addresseeMateIds: [mate.id],
       wakeReason: "none",
-      body: `${mate.name}: ${what.toLowerCase()} didn't go ahead. ${reason}`,
-      request: { refused: { what: what.toLowerCase(), reason } },
+      body: `${mate.name}: ${UNSAID} didn't go ahead. ${reason}`,
+      request: { refused: { what: UNSAID, reason } },
     })).catch((error: unknown) => log(`${mate.name} wasn't told its words weren't said aloud: ${error instanceof Error ? error.name : "unknown"}`));
   }
 
@@ -646,10 +647,17 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
         return;
       }
-      // A Moment holds at most MOMENT_CAP Mate lines, each line counted: words said aloud and a Channel line are two.
-      // The last one is not delivered, and the cap is recorded with it.
-      const lines = (turn.say === null ? 0 : 1) + ((turn.sayAloud ?? null) === null ? 0 : 1);
-      const capped = lines > 0 && mateLines + lines >= MOMENT_CAP;
+      // A Moment holds at most MOMENT_CAP Mate lines, each line counted: words said aloud and a Channel line are two, and a
+      // use for itself with no line counts as one, so a Mate that keeps looking still meets the cap. With room for only
+      // one more line, a turn with both keeps only the words said aloud. The last one is not delivered, and the cap is
+      // recorded with it.
+      if (turn.say !== null && (turn.sayAloud ?? null) !== null && mateLines + 2 > MOMENT_CAP) {
+        log(`moment cap: ${mate.name}'s Channel line was left out, its words said aloud kept, in ${job.environmentId}`);
+        turn = { ...turn, say: null, addressMateIds: [], showImage: false, picture: null };
+      }
+      const posted = (turn.say === null ? 0 : 1) + ((turn.sayAloud ?? null) === null ? 0 : 1);
+      const lines = Math.max(posted, 1);
+      const capped = posted > 0 && mateLines + lines >= MOMENT_CAP;
       await postTurn(job, as, {
         scene, mate, turn, wake, askedIn: perception.from === "member" ? perception.id : null, sensed, recalled, spoke: speaking.at(-1),
         observationIds: citedObservations(sensed?.id ?? null, thought.cites, unreported.map((reading) => reading.id)),
@@ -670,7 +678,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         },
       });
       // A use of an action for itself posts nothing: the exchange winds down until what it gives back arrives.
-      if (lines === 0) await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
+      if (posted === 0) await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
     },
 
     // Left over from before Mates chose to speak: a queued director_turn only makes sure the member's message it followed was
@@ -1390,7 +1398,7 @@ function speakInput(
     wake: more.wake,
     actsOnItsOwn: scene.actsOnItsOwn,
     ...openAction(scene.actions, mate),
-    ...refusedAction(scene.refusals, scene.actions, mate),
+    ...refusedAction(scene.refusals, scene.actions, mate, scene.messages),
     ...(more.request ? { request: more.request } : {}),
     ...(more.addressedBy ? { addressedBy: more.addressedBy } : {}),
     ...(more.thought === undefined ? {} : { thought: more.thought }),
@@ -1585,13 +1593,23 @@ function refusedAction(
   refusals: readonly (Refusal & { mateIds: readonly string[]; at: string })[],
   actions: readonly DeviceActionSummary[],
   mate: ChannelMate,
+  lines: readonly ChannelMessageRecord[] = [],
 ): { myRefusal?: string } {
   const refused = refusals.filter((refusal) => refusal.mateIds.includes(mate.id)).at(-1);
   if (refused === undefined || mate.body === null) return {};
+  // Words not said aloud: told until the Mate's words are said aloud again, whatever else its Body does.
+  if (refused.what === UNSAID) {
+    const spokenSince = lines.some((line) => line.senderKind === "mate" && line.senderMateId === mate.id
+      && line.request?.saidAloud === true && line.createdAt > refused.at);
+    return spokenSince ? {} : { myRefusal: `${refused.what}: ${refused.reason}` };
+  }
   const since = actions.some((action) => action.providerId === mate.body?.providerId && action.createdAt > refused.at);
   const open = Object.keys(openAction(actions, mate)).length > 0;
   return since || open ? {} : { myRefusal: `${refused.what}: ${refused.reason}` };
 }
+
+/** What a note about words that were not said aloud calls them. */
+const UNSAID = "saying it aloud";
 
 /** Folds the World's lines in later, once the exchange has had a moment to finish. */
 async function wrapUpLater(repositories: TenantRepositories, job: ClaimedWork, delayMs = WRAP_UP_DELAY_MS): Promise<void> {

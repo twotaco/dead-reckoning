@@ -26,6 +26,7 @@ const ids = Object.freeze({
 });
 const PICTURE = "pi.camera.take-picture";
 const DOCK = "local.action.dock";
+const RUN = "local.action.bounded-start-stop";
 const SPEAK = "respeaker.speaker.speak";
 const NAME = "Knows its body test";
 
@@ -83,6 +84,32 @@ describeDatabase("PostgreSQL: a Mate knows its Body (the database)", () => {
     }
     throw new Error("it was not refused");
   };
+
+  /** The character agent's context on a connection, without changing its role. */
+  async function asAgentIn(client: PoolClient): Promise<void> {
+    await client.query("SELECT set_config('app.principal_id', $1, true)", [seed.agent]);
+    await client.query("SELECT set_config('app.principal_type', 'background_agent', true)");
+    await client.query("SELECT set_config('app.organization_id', $1, true)", [seed.organization]);
+    await client.query("SELECT set_config('app.environment_ids', $1, true)", [JSON.stringify([seed.environment])]);
+    await client.query("SELECT set_config('app.operation', 'character_write', true)");
+  }
+
+  /** Work under the character agent's context in one committed transaction, as the worker does it. */
+  async function agentTransaction<T>(run: (client: PoolClient) => Promise<T>): Promise<T> {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await asAgentIn(client);
+      const result = await run(client);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
 
   /** One statement under the runtime role with the character agent's context, in its own transaction. */
   async function asRuntime<T>(run: (client: PoolClient) => Promise<T>): Promise<T> {
@@ -198,6 +225,9 @@ describeDatabase("PostgreSQL: a Mate knows its Body (the database)", () => {
       expect(of(SPEAK)[0]!.purpose).toContain("Your Channel lines are not heard in the room.");
       expect(of("respeaker.microphone.transcript")[0]!.reaches_as).toBe("A person near your Body spoke to you");
       expect(of(PICTURE)[0]!.use_interval).toBe(60);
+      // A camera that turns moves its Body, so it is never used for itself and has no interval (fixes after review).
+      expect(of("onvif.ptz-control")[0]!.use_interval).toBeNull();
+      expect(of("onvif.ptz-free")[0]!.purpose).not.toMatch(/for yourself/u);
     });
 
     it("names no World, Mate or household: no capitalised word but a sentence's first, Body, Channel and Try", async () => {
@@ -221,7 +251,14 @@ describeDatabase("PostgreSQL: a Mate knows its Body (the database)", () => {
   describe("For_Itself", () => {
     it("marks a Mate's own proposal For_Itself in the same transaction, with or without a Channel line", async () => {
       await clearActions();
-      const quiet = await propose(PICTURE, true);
+      // With no line, only a use that needs nobody: here the World's own approval, as a live World gives it.
+      const quiet = await agentTransaction(async (client) => {
+        const made = (await client.query<{ id: string }>("SELECT app.propose_device_action($1, $2, $3, '{}'::jsonb, 'A test.', NULL, NULL) AS id",
+          [seed.environment, ids.mate, PICTURE])).rows[0]!.id;
+        await client.query("UPDATE app.action_record SET approval_status = 'approved', approval = '{\"how\":\"the World is live\"}'::jsonb WHERE id = $1", [made]);
+        await client.query("SELECT app.mark_for_itself($1, $2, $3)", [seed.environment, ids.mate, made]);
+        return made;
+      });
       await finishAll();
       await pool.query("UPDATE app.action_record SET created_at = now() - interval '61 seconds' WHERE id = $1", [quiet]);
       const said = await propose(PICTURE, true, ids.mate, lineId);
@@ -243,9 +280,9 @@ describeDatabase("PostgreSQL: a Mate knows its Body (the database)", () => {
 
     it("refuses a second use within the entry's useInterval, and takes the proposal back with it", async () => {
       await clearActions();
-      await propose(PICTURE, true);
+      await propose(PICTURE, true, ids.mate, lineId);
       await finishAll();
-      const error = await refusal(propose(PICTURE, true));
+      const error = await refusal(propose(PICTURE, true, ids.mate, lineId));
       expect(error).toBeInstanceOf(DeviceActionError);
       expect((error as DeviceActionError).code).toBe("invalid_input");
       expect((error as Error).message).toMatch(/^You used it for yourself less than 60 seconds ago; you can again in \d+ seconds\.$/u);
@@ -256,9 +293,64 @@ describeDatabase("PostgreSQL: a Mate knows its Body (the database)", () => {
       // Once the interval has passed, it may look for itself again.
       await finishAll();
       await pool.query("UPDATE app.action_record SET created_at = now() - interval '61 seconds' WHERE provider_id = $1", [ids.robot]);
-      await propose(PICTURE, true);
+      await propose(PICTURE, true, ids.mate, lineId);
       expect((await actionsOf()).filter((row) => row.for_itself)).toHaveLength(2);
     });
+
+    it("refuses a quiet use that would wait for a person with no line to approve it under, and takes it back (fixes after review)", async () => {
+      await clearActions();
+      const error = await refusal(propose(PICTURE, true));
+      expect((error as Error).message).toBe("It needs a person's approval, so ask for it in the Channel.");
+      expect(await actionsOf()).toHaveLength(0);
+    });
+
+    it("refuses an action that moves the Body, however it is asked (fixes after review)", async () => {
+      await clearActions();
+      const error = await refusal(propose(RUN, true, ids.mate, lineId));
+      expect((error as Error).message).toMatch(/moves the Body/u);
+      expect(await actionsOf()).toHaveLength(0);
+    });
+
+    it("marks only a proposal made in this same transaction (fixes after review)", async () => {
+      await clearActions();
+      const made = await propose(PICTURE, false, ids.mate, lineId);
+      const late = await refusal(agentTransaction((client) => client.query("SELECT app.mark_for_itself($1, $2, $3)", [seed.environment, ids.mate, made])));
+      expect((late as Error).message).toMatch(/made just now/u);
+    });
+
+    it("takes the longest interval when two models on the Body give the action, whatever their order (fixes after review)", async () => {
+      // A second part giving the action every 120 seconds, last used 100 seconds ago; and one giving it every 10, last used 30
+      // seconds ago. Either way the longer of the two intervals holds, whichever entry would be read first.
+      for (const [interval, ago, longest] of [[120, 100, 120], [10, 30, 60]] as const) {
+        await longestHolds(interval, ago, longest);
+      }
+    });
+
+    async function longestHolds(interval: number, ago: number, longest: number): Promise<void> {
+      await clearActions();
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await asAgentIn(client);
+        // A second part with the same action, every 120 seconds; its last use was 100 seconds ago, inside 120 but not 60.
+        const definitions = [{ name: PICTURE, kind: "physical_action", summary: "Take a picture now.", verbs: ["sees"],
+          action: { label: "taking a picture", does: "Takes one picture.", do: "take-picture", settings: {}, returns: "picture", within: 30, useInterval: interval } }];
+        await client.query(MODEL_SQL, [JSON.stringify(definitions)]);
+        await client.query(`INSERT INTO app.installed_device_part (organization_id, environment_id, provider_id, device_model_id)
+                            VALUES ($1, $2, $3, (SELECT id FROM catalog.device_model WHERE slug = 'knows-its-body-test'))`, [seed.organization, seed.environment, ids.robot]);
+        const first = (await client.query<{ id: string }>("SELECT app.propose_device_action($1, $2, $3, '{}'::jsonb, 'A test.', $4, NULL) AS id",
+          [seed.environment, ids.mate, PICTURE, lineId])).rows[0]!.id;
+        await client.query("SELECT app.mark_for_itself($1, $2, $3)", [seed.environment, ids.mate, first]);
+        await client.query("UPDATE app.action_record SET created_at = now() - make_interval(secs => $2), finished_at = now(), approval_status = 'expired' WHERE id = $1", [first, ago]);
+        const second = (await client.query<{ id: string }>("SELECT app.propose_device_action($1, $2, $3, '{}'::jsonb, 'A test.', $4, NULL) AS id",
+          [seed.environment, ids.mate, PICTURE, lineId])).rows[0]!.id;
+        await expect(client.query("SELECT app.mark_for_itself($1, $2, $3)", [seed.environment, ids.mate, second]))
+          .rejects.toThrow(new RegExp(`less than ${longest} seconds ago`, "u"));
+      } finally {
+        await client.query("ROLLBACK");
+        client.release();
+      }
+    }
 
     it("refuses an action that gives nothing back, and takes the proposal back", async () => {
       await clearActions();

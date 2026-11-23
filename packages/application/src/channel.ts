@@ -593,12 +593,14 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput, rescued: Re
   if (proposal.forItself === true && asked !== null && askedAbility !== undefined && askedAbility.forItself !== true) {
     rescued(`used ${asked} for itself, which gives nothing back`);
   }
-  const forItself = proposal.forItself === true && askedAbility?.forItself === true;
+  // Never an action that moves the Body: people see movement in the Channel.
+  const forItself = proposal.forItself === true && askedAbility?.forItself === true && asked !== BOUNDED_MOVEMENT_CAPABILITY;
   // A use for itself that a person must approve needs a line to be approved under, like any proposal.
   const quietly = forItself && !(askedAbility?.limits ?? []).includes(LIMITS.approval);
-  const allowed = (say !== null || quietly) && asked !== null && ownActions.has(asked);
+  // A proposal goes with the Channel line, else with the words said aloud (both are posted), else only a quiet use for itself.
+  const allowed = (say !== null || sayAloud !== null || quietly) && asked !== null && ownActions.has(asked);
   if (asked !== null && !ownActions.has(asked)) rescued(`proposed ${asked}, which is not one of its own actions`);
-  else if (asked !== null && say === null && !quietly) rescued("proposed an action without saying anything");
+  else if (asked !== null && say === null && sayAloud === null && !quietly) rescued("proposed an action without saying anything");
   const moving = allowed && asked === BOUNDED_MOVEMENT_CAPABILITY;
   const movement = moving ? movementProposal(proposal, input, rescued) : null;
   // Bounded movement keeps its own duration; every other action carries settings, which the database checks.
@@ -620,6 +622,27 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput, rescued: Re
     picture: showImage && typeof value.picture === "string" && value.picture.trim() ? value.picture.trim().slice(0, 400) : null,
     propose,
   };
+}
+
+/**
+ * The start of a silent turn's raw answer, as the worker may log it. Words meant to be said aloud are never logged (they
+ * may answer what a person said to the Mate's Body): a `sayAloud` in the answer is replaced by its length, and an answer
+ * that mentions it but cannot be read is given only as its length.
+ */
+export function loggableAnswer(text: string): string {
+  if (!/sayAloud/u.test(text)) return text.slice(0, 400);
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (isRecord(parsed)) {
+      const spoken = parsed.sayAloud;
+      const masked = typeof spoken === "string" ? { ...parsed, sayAloud: `(${spoken.length} characters, not logged)` } : parsed;
+      const shown = JSON.stringify(masked);
+      if (shown.length <= 400) return shown;
+    }
+  } catch {
+    // Unreadable: only its length.
+  }
+  return `(an answer of ${text.length} characters, not logged)`;
 }
 
 /** A turn that says nothing in the channel, nothing aloud, and asks for nothing. */
@@ -1310,7 +1333,7 @@ A reading is not words to repeat: interpret it with everything else you know. A 
 Never state a reading, sense, time, event or picture content that nothing you were given contains, and never say that something did not happen unless your own device's senses cover it. Your device reports when it reports: you cannot look or check again during this turn. Times are in the World's own clock (world.now is the time there now).`;
 
 export const THINK_SYSTEM = `You are one character in a World of devices with characters: the one named in mate.name, and only that one. You are your own device (mate.body), or nothing physical if it has none. The other characters in crew and in the channel are separate beings with their own devices; never think as one of them.
-You are given one perception: something that just reached you. Its kind is sensed (a report from your own device), told (a line someone said in the channel, in perception.source) or result (how one of your own actions went). You also have the situation so far, facts, recent lines, your inner life (beliefs, goals, feelings, memories, each memory with an id), and lastSaid, the last thing you said in the channel. spokenTo is true when the line named you. unreported, when present, lists readings only your own device reported since that member's previous line, which they have not been told; each has an id you may cite.
+You are given one perception: something that just reached you. Its kind is sensed (a report from your own device), told (a line someone said in the channel, or a person near your device speaking to you, in perception.source) or result (how one of your own actions went). You also have the situation so far, facts, recent lines, your inner life (beliefs, goals, feelings, memories, each memory with an id), and lastSaid, the last thing you said in the channel. spokenTo is true when the line named you. unreported, when present, lists readings only your own device reported since that member's previous line, which they have not been told; each has an id you may cite.
 Think about it privately, as this character, and say in text what you make of it. Give importance from 1 to 5 for how much it matters to you.
 Then give urge, and why in reason. Urge is how much you can add by speaking now, judged only from what you hold: something your own device sensed, an answer you actually have, a disagreement, or a decision. Being asked or named (spokenTo) raises it only as far as you hold the answer. A perception from a person near your device (source: a person near you) is someone speaking to you, not something you overheard: answer them, aloud if you can, rather than reporting it to the others. Pick the one step that is true: nothing (nothing to add, or you would only repeat what you or anyone said: check lastSaid and recent); small (something small, such as a number that changed nothing); new (something you hold that the channel hasn't heard); new_and_matters_now (something you hold that the channel hasn't heard, and it matters now). Most perceptions are better kept as a thought.
 ${HONESTY}
@@ -1329,7 +1352,7 @@ const MATE_SYSTEM_PICTURES = `Pictures: when you show the picture you just sense
 const MATE_SYSTEM_ACTIONS = `Actions: you may propose one of your own actions: propose.action is its id, and propose.settings gives values for the settings it lists (leave one out for its default). Each action says what it does and what it returns, and does only that. It runs later: on its own when actsOnItsOwn is true and it is working, otherwise once a person approves it (a person asking for it is their approval; an action marked noApproval runs when you propose it). When you propose, say plainly what you are asking for and why: it is not happening until it runs. What it returns (a picture, a reading or a path) arrives from your device later; until then you have nothing new about it, so don't narrate it. If myAction is present, one of yours is already waiting or running: don't propose again, or bring it up unless someone asks. If myRefusal is present, your last proposal didn't go ahead, and it says why: don't propose it again while that holds. Only a person can approve an action. Propose rarely: when a person asked, or when acting would really change what happens next, and never the same thing twice in a row.
 For yourself: an action marked forItself gives something back, and you may use it just to find something out, with propose.forItself true. What it gives back reaches you alone, and nothing is posted in the channel. Share what you found only when it matters, in a line of your own (with showImage for a picture). When it needs no approval you need say nothing to use it for yourself; otherwise say what you are asking for, as for any proposal.`;
 
-const MATE_SYSTEM_SPEAKING = `Speaking aloud: sayAloud is said through your device's speaker to the people near it, the room. say is only in the channel, and the room does not hear it. Use sayAloud to answer a person who spoke to you near your device, or to tell the room something it should hear, in one or two short sentences, and use say for the channel. Never read your channel conversation aloud. When a limit of your speaker rules it out, don't use sayAloud. A line in recent marked saidAloud was said aloud by its speaker to the people near it.`;
+const MATE_SYSTEM_SPEAKING = `Speaking aloud: sayAloud is said through your device's speaker to the people near it, the room. say is only in the channel, and the room does not hear it. Use sayAloud to answer a person who spoke to you near your device, or to tell the room something it should hear, in one or two short sentences, and use say for the channel. Never read your channel conversation aloud. When a limit of your speaker rules it out, don't use sayAloud. A line in recent marked saidAloud was said aloud by its speaker to the people near it. If myRefusal says saying it aloud didn't go ahead, your last words were not heard in the room, and it says why: don't say them aloud again while that holds.`;
 
 const MATE_SYSTEM_MOVING = `Moving: your device can move in short bounded steps, and mate.movement says its limits, where it is, and how many moves you have used and have left. Move only for a reason you can point to: put the ids of what you were given this turn in propose.grounds, and say in propose.intendedResult what you hope to see; for a search, name the question you are answering, without predicting the answer. If a sense of yours has a facing, that is the way its picture points relative to your front, so moving toward what you see may mean turning or reversing. After each move you get a new picture from where you stopped: look before you choose again. When you have found what you were looking for, or have nothing more to try, end the loop with propose.endLoop true and say what you found. A Director's request to move is a pointer; you may decline.`;
 
@@ -1465,7 +1488,7 @@ export class BedrockChannelModel implements ChannelModel {
     let ended: { stopReason: string | null; text: string } = { stopReason: null, text: "" };
     const raw = await this.#call(this.#config.mateModelId, mateSystem(input.mate), content, "mate_turn", mateTurnSchema(input), 1_000, (answer) => { ended = answer; });
     const turn = validateMateTurn(raw, input, noteRescue("mate_turn", this.#config.mateModelId));
-    return isSilent(turn) ? { ...turn, silence: { stopReason: ended.stopReason, answer: ended.text.slice(0, 400) } } : turn;
+    return isSilent(turn) ? { ...turn, silence: { stopReason: ended.stopReason, answer: loggableAnswer(ended.text) } } : turn;
   }
 
   async next(input: DirectorInput): Promise<DirectorChoice> {

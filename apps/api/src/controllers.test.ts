@@ -158,6 +158,21 @@ describe("a board's long-poll claim (A Mate knows its Body, Requirement 7.3)", (
     expect(looks()).toBe(41);
   });
 
+  it("stops looking once the board has hung up, so nothing is claimed for it (fixes after review)", async () => {
+    const { controllers, looks } = service(4);
+    const gone = new AbortController();
+    const waiting = controllers.claimAction(TOKEN, 20, gone.signal);
+    gone.abort();
+    expect(await waiting).toBeNull();
+    // The first look had started; none after the board left, so the action queued for the fourth look stays unclaimed.
+    expect(looks()).toBeLessThanOrEqual(1);
+    const before = service(1);
+    const left = new AbortController();
+    left.abort();
+    expect(await before.controllers.claimAction(TOKEN, 20, left.signal)).toBeNull();
+    expect(before.looks()).toBe(0);
+  });
+
   it("answers nothing when a look fails mid-wait, and refuses as before when the first one does", async () => {
     const midway = service(null, 2);
     expect(await midway.controllers.claimAction(TOKEN, 5)).toBeNull();

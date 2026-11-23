@@ -561,12 +561,8 @@ WITH given(name, purpose, reaches_as, use_interval) AS (VALUES
   ('pi.camera.take-picture',
    'Look at where you are and what is around you; use it for yourself to check, and share a picture only when it matters.',
    NULL, 60),
-  ('onvif.ptz-control',
-   'Turn to look at one of the places the owner saved; use it for yourself to check, and share a picture only when it matters.',
-   NULL, 60),
-  ('onvif.ptz-free',
-   'Turn to look somewhere the owner allows; use it for yourself to check, and share a picture only when it matters.',
-   NULL, 60),
+  ('onvif.ptz-control', 'Turn to look at one of the places the owner saved, and show what you see when it matters.', NULL, NULL),
+  ('onvif.ptz-free', 'Turn to look somewhere the owner allows, and show what you see when it matters.', NULL, NULL),
   ('local.action.bounded-start-stop', 'Run for a short, bounded time and see the path your Body took.', NULL, NULL),
   ('local.action.dock', 'Go back to the dock to charge, or to stop what your Body is doing and be safe.', NULL, NULL),
   ('local.action.find', 'Make a sound so the people near your Body can find it.', NULL, NULL)
@@ -594,9 +590,12 @@ COMMENT ON COLUMN app.action_record.for_itself IS
   'A Mate''s use of the action for itself: its result reaches only that Mate and no Outcome_Line is posted. Set only by app.mark_for_itself.';
 
 -- The character agent marks a Mate's proposal, made just before in the same transaction, as For_Itself. Only that
--- Mate's own action, not yet claimed, of an entry that gives something back; and not within the entry's useInterval
--- (60 seconds without one) of the same Mate's last For_Itself use of the same action. A refusal rolls the proposal back
--- with it. Its approval stays what app.propose_device_action gave it.
+-- Mate's own action, not yet claimed, made in this transaction, of an entry that gives something back and does not move
+-- the Body (people see movement in the Channel); never one waiting for a person with no Channel line to approve it
+-- under; and not within the entry's useInterval (60 seconds without one) of the same Mate's last For_Itself use of the
+-- same action. Where the Body's models give the capability more than one entry, any that gives nothing back or moves
+-- refuses it, and the longest interval holds. A refusal rolls the proposal back with it. Its approval stays what
+-- app.propose_device_action gave it.
 CREATE FUNCTION app.mark_for_itself(target_environment_id uuid, mate uuid, action uuid)
 RETURNS void
 LANGUAGE plpgsql
@@ -606,7 +605,7 @@ SET search_path = pg_catalog, app
 AS $$
 DECLARE
   proposed app.action_record%ROWTYPE;
-  entry jsonb;
+  entries jsonb;
   wait_seconds integer;
   last_use timestamptz;
 BEGIN
@@ -621,19 +620,31 @@ BEGIN
   IF proposed.finished_at IS NOT NULL OR proposed.command_status <> 'not_claimed' THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'that action has already started';
   END IF;
-  SELECT definition.value->'action' INTO entry
+  IF proposed.created_at <> now() THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'only a proposal made just now can be used for itself';
+  END IF;
+  IF proposed.approval_status = 'pending' AND proposed.channel_message_id IS NULL THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'it needs a person''s approval, so ask for it in the Channel';
+  END IF;
+  -- Every entry the Body's models give this capability, in a fixed order.
+  SELECT jsonb_agg(definition.value ORDER BY model.slug) INTO entries
   FROM app.provider_capability AS c
   JOIN app.installed_device AS placed ON placed.provider_id = c.provider_id
   JOIN catalog.device_model AS model
     ON model.id = placed.device_model_id
     OR model.id IN (SELECT part.device_model_id FROM app.installed_device_part AS part WHERE part.provider_id = placed.provider_id)
   CROSS JOIN LATERAL jsonb_array_elements(model.capability_definitions) AS definition(value)
-  WHERE c.id = proposed.capability_id AND definition.value->>'name' = c.name
-  LIMIT 1;
-  IF entry IS NULL OR coalesce(entry->>'returns', 'nothing') = 'nothing' THEN
+  WHERE c.id = proposed.capability_id AND definition.value->>'name' = c.name;
+  IF entries IS NULL OR EXISTS (SELECT 1 FROM jsonb_array_elements(entries) AS e(value)
+                                WHERE coalesce(e.value->'action'->>'returns', 'nothing') = 'nothing') THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'it gives nothing back, so there is nothing to find out with it';
   END IF;
-  wait_seconds := CASE WHEN jsonb_typeof(entry->'useInterval') = 'number' THEN (entry->>'useInterval')::integer ELSE 60 END;
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(entries) AS e(value)
+             WHERE jsonb_typeof(e.value->'verbs') = 'array' AND e.value->'verbs' ? 'moves') THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'it moves the Body, so it is asked for in the Channel, where people see it';
+  END IF;
+  SELECT max(CASE WHEN jsonb_typeof(e.value->'action'->'useInterval') = 'number' THEN (e.value->'action'->>'useInterval')::integer ELSE 60 END)
+  INTO wait_seconds FROM jsonb_array_elements(entries) AS e(value);
   SELECT max(a.created_at) INTO last_use FROM app.action_record AS a
   WHERE a.provider_id = proposed.provider_id AND a.mate_id = mate AND a.capability_id = proposed.capability_id
     AND a.for_itself AND a.id <> proposed.id AND a.created_at > now() - make_interval(secs => wait_seconds);

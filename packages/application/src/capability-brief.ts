@@ -3,7 +3,7 @@
  * entry and the stored state of that device (Requirement 1). Nothing here knows a device model, a Mate or a World: the
  * words a Mate is given are its entries' own, and the limit sentences below are the platform's, the same for every Body.
  */
-import { actionLabel, DEFAULT_USE_INTERVAL_SECONDS, forMate, NO_APPROVAL_VERBS, SPEAK_VERB, type ActionEntry } from "@dead-reckoning/domain";
+import { actionLabel, BOUNDED_MOVEMENT_CAPABILITY, DEFAULT_USE_INTERVAL_SECONDS, forMate, NO_APPROVAL_VERBS, SPEAK_VERB, type ActionEntry } from "@dead-reckoning/domain";
 
 import type { Ability, ImageSenseFacing } from "./channel.js";
 
@@ -19,6 +19,8 @@ export type BodyCapability = Readonly<{
   reachesAs?: string;
   /** False when the owner has it Off; absent means On. */
   ownerEnabled?: boolean;
+  /** Its registry entry says it moves the Body (verbs include "moves"). */
+  moves?: boolean;
 }>;
 
 /** What else limits a Body's capabilities now, from what the Channel already loads. */
@@ -101,7 +103,8 @@ export function capabilityBriefs(capabilities: readonly BodyCapability[], now: B
       continue;
     }
     const noApproval = entry !== undefined && NO_APPROVAL_VERBS.includes(entry.do);
-    const gives = entry !== undefined && entry.returns !== "nothing";
+    // An action that moves the Body is never used for itself: people see movement in the Channel.
+    const gives = entry !== undefined && entry.returns !== "nothing" && capability.moves !== true && capability.name !== BOUNDED_MOVEMENT_CAPABILITY;
     const recent = gives ? recentUse(capability, now) : null;
     actions.push(fit({
       what: entry?.does ?? capability.summary, working, id: capability.name, ...purpose, use: "propose",

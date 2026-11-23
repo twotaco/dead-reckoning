@@ -57,6 +57,8 @@ export type ChannelCapability = Readonly<{
   purpose?: string;
   /** A Mate knows its Body: for a read, how what it senses reaches its Mate, as the start of a sentence. */
   reachesAs?: string;
+  /** A Mate knows its Body: its registry entry says it moves the Body (verbs include "moves"). */
+  moves?: true;
   /** False when the owner has an action Off (a sense that is Off is never listed: Device cards at a glance); absent means On. */
   ownerEnabled?: boolean;
 }>;
@@ -766,6 +768,7 @@ export class PgChannelRepository implements ChannelRepository {
         ...(typeof definition.reachesAs === "string" && definition.reachesAs.trim() !== "" && String(row.kind) === "read"
           ? { reachesAs: definition.reachesAs.trim() } : {}),
         ...(row.owner_enabled === false ? { ownerEnabled: false } : {}),
+        ...(Array.isArray(definition.verbs) && definition.verbs.includes("moves") ? { moves: true as const } : {}),
       };
     });
   }

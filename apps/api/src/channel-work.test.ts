@@ -2206,9 +2206,77 @@ describe("a Mate knows its Body: saying aloud and using an action for itself", (
     expect(posted).toEqual([]);
     expect(queued.filter((work) => work.kind === "perceive")).toEqual([expect.objectContaining({ payload: expect.objectContaining({
       receiverMateIds: ["moulder"],
-      perception: expect.objectContaining({ kind: "result", from: "director",
+      // From its own device, not the Director: not addressed, so its Talkativeness holds it back (fixes after review).
+      perception: expect.objectContaining({ kind: "result", from: "card", source: "Moulder's chassis",
         summary: "taking a picture didn't go ahead. You used it for yourself less than 60 seconds ago; you can again in 40 seconds." }),
     }) })]);
+  });
+
+  it("counts a use for itself with no line toward the Moment's cap, so refusals cannot loop (fixes after review)", async () => {
+    const refuse = "You used it for yourself less than 60 seconds ago; you can again in 40 seconds.";
+    // With room left, the refusal is delivered in the Moment, one line further on.
+    const room = harness({ crew: cast, refuseProposal: refuse });
+    room.model.think.mockImplementation(speaks("Moulder"));
+    room.model.speak.mockResolvedValueOnce(turn({ propose: { action: LOOK.name, settings: {}, forItself: true } }));
+    await room.run("perceive", { perception: owner, receiverMateIds: ["moulder"], momentId: "moment-1", mateLines: 2 });
+    expect(room.queued.filter((work) => work.kind === "perceive")).toEqual([expect.objectContaining({ payload: expect.objectContaining({ mateLines: 3 }) })]);
+    // At the cap, it is not delivered: a Mate that keeps being refused stops.
+    const full = harness({ crew: cast, refuseProposal: refuse });
+    full.model.think.mockImplementation(speaks("Moulder"));
+    full.model.speak.mockResolvedValueOnce(turn({ propose: { action: LOOK.name, settings: {}, forItself: true } }));
+    await full.run("perceive", { perception: owner, receiverMateIds: ["moulder"], momentId: "moment-1", mateLines: MOMENT_CAP - 1 });
+    expect(full.queued.filter((work) => work.kind === "perceive")).toEqual([]);
+  });
+
+  it("scales a refused use for itself by Talkativeness, as an unaddressed result (fixes after review)", async () => {
+    const quiet = { ...voiced, profile: { ...voiced.profile, talkativeness: 0.5 } };
+    const cast2 = [quiet, crew[1]!, crew[2]!];
+    // The refusal as the worker delivers it, then that Perception thought about.
+    const refusing = harness({ crew: cast2, refuseProposal: "You used it for yourself less than 60 seconds ago; you can again in 40 seconds." });
+    refusing.model.speak.mockResolvedValueOnce(turn({ propose: { action: LOOK.name, settings: {}, forItself: true } }));
+    await refusing.run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    const delivered = refusing.queued.find((work) => work.kind === "perceive")!.payload;
+    const { run, model, thoughts } = harness({ crew: cast2 });
+    model.think.mockImplementation(speaks("Moulder"));
+    await run("perceive", delivered);
+    expect(thoughts.find((thought) => thought.mateId === "moulder")).toMatchObject({ urge: 0.9, scaledUrge: 0.45 });
+  });
+
+  it("keeps only the words said aloud when the Moment has room for one more line, and marks it capped (fixes after review)", async () => {
+    const { run, model, posted, queued, logged } = harness({ crew: cast });
+    model.think.mockImplementation(speaks("Moulder"));
+    model.speak.mockResolvedValueOnce(turn({ say: "In the channel.", sayAloud: "Hello, room." }));
+    await run("perceive", { perception: owner, receiverMateIds: ["moulder", "deep-focus", "scullery"], momentId: "moment-1", mateLines: MOMENT_CAP - 1 });
+    expect(posted).toEqual([expect.objectContaining({ body: "Hello, room.", request: { saidAloud: true, momentCapped: true } })]);
+    expect(queued.filter((work) => work.kind === "perceive")).toEqual([]);
+    expect(logged.join("\n")).not.toContain("Hello, room.");
+  });
+
+  it("attaches a proposal to the words said aloud when there is no Channel line (fixes after review)", async () => {
+    const { run, model, posted, proposed } = harness({ crew: cast });
+    model.speak.mockResolvedValueOnce(turn({ sayAloud: "Let me have a look.", propose: { action: LOOK.name, settings: {} } }));
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(posted).toEqual([expect.objectContaining({ body: "Let me have a look.", request: { saidAloud: true } })]);
+    expect(proposed).toEqual([[ENV, "moulder", LOOK.name, {}, "Let me have a look.", "msg-1", null]]);
+  });
+
+  it("tells the Mate its words were not said until it says something aloud again, whatever else its Body does (fixes after review)", async () => {
+    const note = { id: "n1", senderKind: "director", senderLabel: "Director", body: "Moulder: saying it aloud didn't go ahead. It is quiet hours, so nothing is said aloud now.",
+      createdAt: "2026-11-07T01:02:00.000Z", addresseeMateIds: ["moulder"], mediaIds: [],
+      request: { refused: { what: "saying it aloud", reason: "It is quiet hours, so nothing is said aloud now." } } };
+    // Another of its actions open since does not hide it.
+    const running = [{ id: "a9", providerId: "p-roomba", capability: "local.action.bounded-start-stop", requestedBy: "mate", approvalStatus: "approved",
+      commandStatus: "claimed", outcome: null, reason: null, cited: [], command: null, response: null, blockedReason: null,
+      createdAt: "2026-11-07T01:03:00.000Z", finishedAt: null, channelMessageId: null, purpose: "", label: "a run", resultMediaIds: [] }];
+    const still = harness({ crew: cast, recent: [note], actions: running });
+    await still.run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(still.model.speak.mock.calls[0]![0].myRefusal).toBe("saying it aloud: It is quiet hours, so nothing is said aloud now.");
+    // A later line said aloud clears it.
+    const said = { id: "s1", senderKind: "mate", senderLabel: "Moulder", senderMateId: "moulder", body: "Hello.", createdAt: "2026-11-07T01:04:00.000Z",
+      addresseeMateIds: [], mediaIds: [], request: { saidAloud: true } };
+    const cleared = harness({ crew: cast, recent: [note, said] });
+    await cleared.run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(cleared.model.speak.mock.calls[0]![0]).not.toHaveProperty("myRefusal");
   });
 });
 
