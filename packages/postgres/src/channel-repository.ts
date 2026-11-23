@@ -53,6 +53,12 @@ export type ChannelCapability = Readonly<{
   action?: ActionEntry;
   /** A board's voice: a read whose entry says `"heard": true` gives what the Body heard said to it. */
   heard?: true;
+  /** A Mate knows its Body: what its registry entry says a Mate may use it for. */
+  purpose?: string;
+  /** A Mate knows its Body: for a read, how what it senses reaches its Mate, as the start of a sentence. */
+  reachesAs?: string;
+  /** False when the owner has an action Off (a sense that is Off is never listed: Device cards at a glance); absent means On. */
+  ownerEnabled?: boolean;
 }>;
 
 export type ChannelMate = Readonly<{
@@ -707,7 +713,7 @@ export class PgChannelRepository implements ChannelRepository {
 
   async #capabilities(environmentId: string, providerId: string): Promise<ChannelCapability[]> {
     const result = await this.client.query<Row>(`
-      SELECT c.name, c.kind, c.status, definition AS definition
+      SELECT c.name, c.kind, c.status, c.owner_enabled, definition AS definition
       FROM app.provider_capability AS c
       LEFT JOIN LATERAL (
         SELECT item AS definition
@@ -756,6 +762,10 @@ export class PgChannelRepository implements ChannelRepository {
         ...(entry === undefined ? {} : { action: steers ? entryForDevice(entry, viewNames, rangesOf(String(row.name))) : entry }),
         ...(facing !== undefined && String(row.name).startsWith("pi.camera.") ? { facing } : {}),
         ...(definition.heard === true && String(row.kind) === "read" ? { heard: true as const } : {}),
+        ...(typeof definition.purpose === "string" && definition.purpose.trim() !== "" ? { purpose: definition.purpose.trim() } : {}),
+        ...(typeof definition.reachesAs === "string" && definition.reachesAs.trim() !== "" && String(row.kind) === "read"
+          ? { reachesAs: definition.reachesAs.trim() } : {}),
+        ...(row.owner_enabled === false ? { ownerEnabled: false } : {}),
       };
     });
   }

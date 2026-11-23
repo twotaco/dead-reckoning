@@ -217,3 +217,14 @@ The `action_outcome` speak branch logs one line, `voice latency: choice→audio 
 | total (median) | | |
 
 The target is set from this table.
+
+## Build record
+
+- **Group 1, the registry and the database.** Migration `1762100000075_a_mate_knows_its_body.sql` replaces `catalog.check_action_entries()` and `catalog.check_gateway_ways()`, each 074's body with one block added (a test checks that, and that Down restores 074's bodies exactly); adds `app.action_record.for_itself` and `app.mark_for_itself`; and gives Purposes to the shipped entries in place (Down strips the three keys, which restores every entry exactly; a test compares the two models 074 inserted with 074's own text). The repository gains `forItself` on `DeviceActionSummary`, `propose(…, { forItself })`, `voice.mateSpeechState`, and `purpose`, `reachesAs` and `ownerEnabled` on a Body's capabilities. Deviations:
+  - Neither catalog check refused unknown keys (074 added `heard` without touching them), so "allow these three keys" became "check these three keys": `purpose` (any capability, one line, 1 to 200 characters), `reachesAs` (a read only, one line, 1 to 120) and `useInterval` (a whole number from 10 to 3600, only on an action that returns something).
+  - `propose_device_action`'s `message_id` already takes NULL (the column is nullable and the function never checks it), so no fix was needed for a For_Itself use with no line.
+  - `mark_for_itself` refuses with "you used it for yourself less than N seconds ago; you can again in M seconds", one sentence for every entry, rather than words from each entry: no entry has words for it.
+  - A new `deviceActions.forItselfUses(environmentId)` reads each Mate's For_Itself uses in the last hour, so a Capability_Brief can say when the Mate may use one again; `latest` keeps only each device's newest action and could miss it.
+  - `ActionOutcomeInput.lineAt` (when a Speak_Action's line was posted) is added for the latency log line (group 5).
+  - Purposes are also given to the board's button and the lights; the bounded movement action has no registry entry (Bounded Movement adds its capability row itself), so it has no Purpose and its brief keeps the platform's moving section.
+  - A sense the owner has set to Not using stays out of the Mate's Body, as Device cards at a glance requires (its test holds this), so "the owner has turned it off" is said of actions and of the speaker, not of senses.
