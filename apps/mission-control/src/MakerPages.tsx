@@ -1414,21 +1414,25 @@ function TryControls({ device, registry, change, children }: Readonly<{
   const [trying, setTrying] = useState(false);
   const { tryables, busy, tryBlocked, home, homeBlocked } = tryState(device, registry);
   useFollowBusy(busy, change);
+  // While the panel is open its Start is the way to try: Try it and Open step aside, and Send home stays to stop it.
+  const open = trying && tryables.length > 0;
   return (
     <>
-      {trying && tryables.length > 0 && <TryPanel device={device} capabilities={tryables} change={change} onDone={() => setTrying(false)} />}
+      {open && <TryPanel device={device} capabilities={tryables} change={change} onDone={() => setTrying(false)} />}
       <div className="device-actions">
-        <button type="button" disabled={tryBlocked !== null} title={tryBlocked ?? "Run one of its actions once and see what happens."}
-          onClick={() => setTrying(true)}>
-          Try it
-        </button>
+        {!open && (
+          <button type="button" disabled={tryBlocked !== null} title={tryBlocked ?? "Run one of its actions once and see what happens."}
+            onClick={() => setTrying(true)}>
+            Try it
+          </button>
+        )}
         {home !== undefined && (
           <button type="button" disabled={homeBlocked !== null} title={homeBlocked ?? "Stop and go back to the dock, now."}
             onClick={() => { void change(`/devices/${device.id}/try`, "POST", { capability: home.name, settings: {} }); }}>
             Send home
           </button>
         )}
-        {children}
+        {!open && children}
       </div>
     </>
   );

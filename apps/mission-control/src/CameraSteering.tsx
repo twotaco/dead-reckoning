@@ -22,7 +22,9 @@ export const GENERIC_WORDS = "-1 is one end of its turn and 1 the other; 0 is th
 
 function Thumb({ url, alt }: Readonly<{ url: string | null; alt: string }>) {
   const src = useStill(url);
-  return src === null ? null : <img className="view-still" src={src} alt={alt} loading="lazy" width={160} height={120} />;
+  return src === null
+    ? <span className="view-still view-still-empty" aria-hidden="true" />
+    : <img className="view-still" src={src} alt={alt} loading="lazy" width={160} height={120} />;
 }
 
 function ViewRow({ device, view, owner, change }: Readonly<{
@@ -32,9 +34,9 @@ function ViewRow({ device, view, owner, change }: Readonly<{
   return (
     <li className="camera-view">
       <Thumb url={view.stillUrl} alt={`The view ${view.name}`} />
-      <div>
+      <div className="view-caption">
         <strong>{view.name}</strong>
-        <span className="muted"> {positionWords(view)}{view.source === "camera_preset" ? ` · from the camera${view.presetName ? ` (${view.presetName})` : ""}` : ""}</span>
+        <span className="muted">{positionWords(view)}{view.source === "camera_preset" ? ` · from the camera${view.presetName ? ` (${view.presetName})` : ""}` : ""}</span>
         {owner && renaming === null && (
           <span className="view-tools">
             <button type="button" className="link-button" onClick={() => setRenaming(view.name)}>Rename</button>
@@ -65,7 +67,7 @@ function SaveFromStill({ device, still, change }: Readonly<{
   return (
     <li className="camera-still">
       <Thumb url={still.url} alt={`A still from ${formatWhen(still.at)}`} />
-      <span className="muted">{formatWhen(still.at)} · {positionWords(still)}</span>
+      <span className="view-caption muted"><span>{formatWhen(still.at)}</span><span>{positionWords(still)}</span></span>
       {name === null ? (
         <button type="button" className="small-button" onClick={() => setName("")}>Save as a view</button>
       ) : (
@@ -95,7 +97,7 @@ export function ViewsSection({ device, owner, change }: Readonly<{ device: Devic
       {steering.views.length >= 20 && <p className="muted">That is the most a camera may have: remove one to save another.</p>}
       {owner && steering.recentStills.length > 0 && (
         <>
-          <h5>Recent stills</h5>
+          <h5 className="camera-stills-head">Recent stills</h5>
           <ul className="camera-stills" aria-label="Recent stills">
             {steering.recentStills.map((still) => <SaveFromStill key={still.observationId} device={device} still={still} change={change} />)}
           </ul>
@@ -122,18 +124,23 @@ function RangeRow({ device, capability, setting, label, change, owner, whole }: 
   }
   return (
     <li>
-      <form className="inline-field" aria-label={`${label} range`} onSubmit={(event) => {
+      <form className="camera-range" aria-label={`${label} range`} onSubmit={(event) => {
         event.preventDefault();
         void change(path, "PUT", { smallest: Number(from), largest: Number(to) });
       }}>
-        {label} from{" "}
-        <input type="number" min={whole.min} max={whole.max} step={0.01} value={from} placeholder={String(whole.min)} aria-label={`${label} from`} onChange={(event) => setFrom(event.target.value)} />
-        {" "}to{" "}
-        <input type="number" min={whole.min} max={whole.max} step={0.01} value={to} placeholder={String(whole.max)} aria-label={`${label} to`} onChange={(event) => setTo(event.target.value)} />
-        <button type="submit" className="small-button" disabled={from === "" || to === ""}>Save</button>
-        {range !== undefined && (
-          <button type="button" onClick={() => { void change(path, "PUT", { smallest: null, largest: null }); }}>Clear</button>
-        )}
+        <strong className="camera-range-name">{label}</strong>
+        <label>from{" "}
+          <input type="number" min={whole.min} max={whole.max} step={0.01} value={from} placeholder={String(whole.min)} aria-label={`${label} from`} onChange={(event) => setFrom(event.target.value)} />
+        </label>
+        <label>to{" "}
+          <input type="number" min={whole.min} max={whole.max} step={0.01} value={to} placeholder={String(whole.max)} aria-label={`${label} to`} onChange={(event) => setTo(event.target.value)} />
+        </label>
+        <span className="camera-range-buttons">
+          <button type="submit" className="small-button" disabled={from === "" || to === ""}>Save</button>
+          {range !== undefined && (
+            <button type="button" className="small-button secondary" onClick={() => { void change(path, "PUT", { smallest: null, largest: null }); }}>Clear</button>
+          )}
+        </span>
       </form>
     </li>
   );

@@ -1036,6 +1036,40 @@ dialog.wt-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .world-skin .device-page .device-actions > button.secondary:not(:disabled) { color: var(--text); background: transparent; border-color: var(--border); }
 .world-skin .device-fold-body .form-section { margin-top: var(--s5); }
 
+/* A camera's Views and Recent stills: a grid of picture tiles, each with its caption and buttons under it. */
+.world-skin :is(.camera-views, .camera-stills) {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 7.75rem), 1fr)); gap: var(--s3);
+  margin: 0; padding: 0; list-style: none;
+}
+.world-skin :is(.camera-view, .camera-still) {
+  display: flex; flex-direction: column; gap: var(--s2); min-width: 0; padding: var(--s2);
+  background: var(--field); border: 1px solid var(--rule); border-radius: var(--r);
+}
+.world-skin .view-still {
+  display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: cover;
+  background: var(--rule); border-radius: calc(var(--r) - 4px);
+}
+.world-skin .view-caption { display: flex; flex-direction: column; gap: 0.125rem; min-width: 0; overflow-wrap: anywhere; }
+.world-skin .view-caption .muted, .world-skin .view-caption.muted { font-size: 0.8125rem; }
+.world-skin .view-tools { display: flex; flex-wrap: wrap; gap: 0 var(--s2); }
+.world-skin .device-page .view-tools .link-button { font-size: 0.8125rem; }
+.world-skin :is(.camera-view, .camera-still) > .small-button {
+  align-self: stretch; margin-top: auto; padding-inline: var(--s1); font-size: 0.8125rem; white-space: nowrap;
+}
+.world-skin :is(.camera-view, .camera-still) .inline-field { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: auto; }
+.world-skin :is(.camera-view, .camera-still) .inline-field input { flex: 1 1 100%; width: 100%; min-width: 0; }
+.world-skin .camera-stills-head { margin: var(--s3) 0 0; font-family: var(--font-body); font-size: 1rem; font-weight: 700; }
+
+/* Where it may look: one line per limited setting, its name, from and to, and its buttons. */
+.world-skin .camera-ranges { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.world-skin .camera-ranges > li { padding: var(--s3) 0; border-top: 1px solid var(--rule); }
+.world-skin .camera-ranges > li:first-child { border-top: 0; padding-top: 0; }
+.world-skin .camera-range { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); }
+.world-skin .camera-range-name { flex-basis: 100%; }
+.world-skin .camera-range label { display: inline-flex; align-items: center; gap: var(--s2); color: var(--text-soft); font-size: 0.875rem; }
+.world-skin .camera-range input { width: 5rem; min-width: 0; }
+.world-skin .camera-range-buttons { display: inline-flex; gap: var(--s2); }
+
 /* A device's Cards in the Channel, on its page. */
 .world-skin .device-feed { display: flex; flex-direction: column; gap: var(--s2); }
 .world-skin .device-feed h3 { font-family: var(--font-body); font-size: 1rem; font-weight: 700; }
