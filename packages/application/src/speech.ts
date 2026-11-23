@@ -12,9 +12,59 @@ export type SpeechService = Readonly<{
   voices(): readonly string[];
   /** Raw 16-bit mono PCM at 16 kHz, or null if it could not be made. Never logs the text. */
   synthesize(text: string, voice: string): Promise<Uint8Array | null>;
-  /** The words in a recording of raw 16-bit mono PCM at 16 kHz, or null if there were none or it failed. Never logs either. */
-  transcribe(audio: Uint8Array): Promise<string | null>;
+  /**
+   * The words in a recording of raw 16-bit mono PCM at 16 kHz, or null if there were none or it failed. Never logs either.
+   * `names` are names a speaker may use (the Mate's), given to the service so it spells them as written.
+   */
+  transcribe(audio: Uint8Array, hint?: Readonly<{ names?: readonly string[] }>): Promise<string | null>;
 }>;
+
+/** A word with its accents taken off, in lower case, letters and digits only. */
+function plainWord(word: string): string {
+  return word.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+/** A word's consonants after its first letter, doubles made single: "Moulder" and "Mulder" both give "mldr". */
+function skeleton(word: string): string {
+  return (word[0] ?? "") + word.slice(1).replace(/[aeiouyhw]/gu, "").replace(/(.)\1+/gu, "$1");
+}
+
+/** The number of single-letter edits from one word to the other, up to `limit + 1`. */
+function edits(a: string, b: string, limit: number): number {
+  if (Math.abs(a.length - b.length) > limit) return limit + 1;
+  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j += 1) {
+      row[j] = Math.min(previous[j]! + 1, row[j - 1]! + 1, previous[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    previous = row;
+  }
+  return previous[b.length]!;
+}
+
+/** A word that sounds enough like the name to count: the same, or (for a name of four letters or more) a near spelling. */
+function soundsLike(word: string, name: string): boolean {
+  if (word === name) return true;
+  if (name.length < 4 || word.length < 4 || word[0] !== name[0]) return false;
+  return skeleton(word) === skeleton(name) || (name.length >= 5 && edits(word, name, 1) <= 1);
+}
+
+/**
+ * In the `always` Listening_Mode, a phrase reaches the Mate only when it names the Mate, the way a person wakes a
+ * speaker by its name. True when the words hold the Mate's whole name, or a word that sounds like its first name, since
+ * a transcript may spell a name the way it sounds ("Mulder" for "Moulder"). A name with no letters or digits is never named.
+ */
+export function namesTheMate(words: string, mateName: string): boolean {
+  const said = words.split(/\s+/u).map(plainWord).filter((word) => word !== "");
+  const name = mateName.split(/\s+/u).map(plainWord).filter((word) => word !== "");
+  if (name.length === 0 || said.length === 0) return false;
+  const whole = name.join(" ");
+  if (` ${said.join(" ")} `.includes(` ${whole} `)) return true;
+  const first = name[0]!;
+  // A short first name ("Al") only counts when said as it is; it is too easily another word.
+  return said.some((word) => soundsLike(word, first));
+}
 
 /**
  * Generative English voices of the speech service, starting with the Daily Episodes' own. Fixed, so the owner picks

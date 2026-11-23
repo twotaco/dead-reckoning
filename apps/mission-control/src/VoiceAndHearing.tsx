@@ -17,7 +17,7 @@ export function listeningWords(voice: VoiceView): string {
   if (voice.microphones === null) return "No microphones.";
   if (voice.listening === "off") return "Listening is off.";
   return voice.listening === "always"
-    ? "Listening all the time: it sends each phrase it hears."
+    ? "Listening for its Mate's name: it sends each phrase it hears, and its Mate hears only a phrase that names it."
     : "Listening while its button is held.";
 }
 
@@ -77,7 +77,7 @@ export function VoiceAndHearing({ device, mate, voices, owner, change }: Readonl
             <label className="inline-field">Listen{" "}
               <select value={mode} aria-label="When it listens" onChange={(event) => setMode(event.target.value === "always" ? "always" : "button")}>
                 <option value="button">while its button is held</option>
-                <option value="always">all the time</option>
+                <option value="always">when its Mate is called by name</option>
               </select>
             </label>
           )}

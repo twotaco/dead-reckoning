@@ -614,14 +614,18 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         // A movement sequence reports through its Look_Again; a line is posted once.
         if (out === null || out.movement || out.lineExists || out.action.finishedAt === null) return;
         const { action, entry } = out;
-        // A board's voice: a line said aloud is settled by the one classifier, from the board's own report only (nothing
-        // the board senses shows a line was heard), and then posts nothing, wakes no Mate, and its audio is deleted.
+        // A board's voice: a line said aloud is settled by the one classifier, from the board's own reading of its speaker
+        // (the player finished the line without an error: "played"), never as heard by anyone; then it posts nothing,
+        // wakes no Mate, and its audio is deleted.
         if (action.command?.action === SPEAK_VERB) {
           const finishedAt = action.finishedAt ?? new Date(now()).toISOString();
+          const report = deviceReportOf(action.response, finishedAt);
           await repositories.deviceActions.settleOutcome(actionId, classifyOutcome({
             commandStatus: action.commandStatus === "sent" || action.commandStatus === "uncertain" ? action.commandStatus : "not_sent",
             claimedAt: out.claimedAt, finishedAt, now: new Date(now()).toISOString(), within: 0, returns: "nothing",
-            evidence: [], deviceSaid: typeof action.response?.outcome === "string" ? action.response.outcome : null,
+            expect: { reading: action.capability, becomes: SPEAKER_PLAYED },
+            evidence: report === null ? [] : [report],
+            deviceSaid: typeof action.response?.outcome === "string" ? action.response.outcome : null,
           }));
           const audioId = typeof action.command.audio === "string" ? action.command.audio : "";
           if (dependencies.speechAudio !== undefined && /^[0-9a-f-]{36}$/u.test(audioId)) {
@@ -1312,6 +1316,9 @@ export function heardSummary(observation: Pick<ChannelObservation, "fact">): str
   return words === "" ? "Someone spoke to the board, but no words were made out."
     : `Heard, as the speech service made it out (it may be wrong): "${words}"`;
 }
+
+/** What a board's speaker reads after it played a line through to the end without an error. */
+const SPEAKER_PLAYED = "played";
 
 /** An Observation of what a board heard, as the server's transcription marks it. */
 export function isHeard(observation: Pick<ChannelObservation, "fact">): boolean {

@@ -1261,9 +1261,10 @@ class ActionRunner:
             "show-light": lambda claimed, command: self.show_light(claimed, command),
         }
 
-    def voice_report(self, claimed: dict, sent: str, outcome: str, summary: str) -> None:
+    def voice_report(self, claimed: dict, sent: str, outcome: str, summary: str, evidence: dict | None = None) -> None:
         # A line plays beside whatever else runs, so its result never touches another action's ledger entry.
-        self.finish(claimed, sent, outcome, summary, keep_ledger=True)
+        response = {"summary": summary} if evidence is None else {"summary": summary, "evidence": evidence}
+        self.finish(claimed, sent, outcome, summary, keep_ledger=True, response=response)
 
     def speak(self, claimed: dict) -> None:
         """A Mate's line said aloud: handed to the speaker, which plays it in its own thread and reports how it went."""

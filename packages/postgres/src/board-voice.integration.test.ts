@@ -359,6 +359,7 @@ describeDatabase("PostgreSQL: a board's voice and sense of motion (the database)
     expect(read).toEqual({
       speak: { present: true, enabled: true, working: true }, listen: { present: true, enabled: false, capability: HEARD },
       listening: "always", keepAudio: true, quietFrom: "22:30", quietTo: "07:00", quietNow: expect.any(Boolean), embodied: true,
+      mateName: `${NAME} ${ids.mate.slice(-2)}`,
     });
     await setSettings({});
 

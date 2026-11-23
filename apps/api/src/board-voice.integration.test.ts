@@ -63,7 +63,7 @@ const pcm = (seconds: number) => new Uint8Array(Math.round(seconds * 32_000)).fi
 
 /** The speech service stand-in: records what it was asked, and answers what the test says. */
 function standInSpeech() {
-  const calls = { synthesize: [] as { text: string; voice: string }[], transcribe: 0 };
+  const calls = { synthesize: [] as { text: string; voice: string }[], transcribe: 0, names: [] as (readonly string[] | undefined)[] };
   let audio: Uint8Array | null = pcm(1);
   let words: string | null = "Is anyone home?";
   let gate: Promise<void> | null = null;
@@ -73,8 +73,9 @@ function standInSpeech() {
       calls.synthesize.push({ text, voice });
       return audio;
     },
-    transcribe: async () => {
+    transcribe: async (_audio, hint) => {
       calls.transcribe += 1;
+      calls.names.push(hint?.names);
       if (gate !== null) await gate;
       return words;
     },
@@ -313,12 +314,16 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       const [queued] = await actions();
       const key = speechObjectKey(ids.organization, ids.world, queued.command.audio);
       const claimed = await controllers.claimAction(boards.robot);
-      await controllers.finishAction(boards.robot, queued.id, { claimId: claimed!.claimId, sent: "sent", outcome: "successful", response: { summary: "Played the line." } });
+      await controllers.finishAction(boards.robot, queued.id, { claimId: claimed!.claimId, sent: "sent", outcome: "successful", response: {
+        summary: "Played the line through the speaker.",
+        evidence: { capability: "respeaker.speaker.speak", before: "not played", value: "played", wanted: "played", at: new Date().toISOString() },
+      } });
       const perceptionsBefore = (await pending("perceive")).length;
       await handlers().action_outcome!(job("action_outcome", { actionId: queued.id }), as);
       const [settled] = await actions();
-      // Played, never "heard": nothing the board senses shows a person heard it.
-      expect(settled).toMatchObject({ command_status: "sent", outcome: "inconclusive" });
+      // The board's own reading of its speaker settles it as played; never "heard": nothing shows a person heard it.
+      expect(settled).toMatchObject({ command_status: "sent", outcome: "successful" });
+      expect(settled.outcome_reason).toBe("A reading after the command showed respeaker.speaker.speak as played.");
       expect(settled.outcome_reason).not.toMatch(/heard/iu);
       expect((await pool.query("SELECT count(*)::int AS n FROM app.channel_message WHERE request->>'outcomeOf' = $1", [queued.id])).rows[0].n).toBe(0);
       expect((await pending("perceive")).length).toBe(perceptionsBefore);
@@ -333,6 +338,16 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       expect((await pool.query("SELECT count(*)::int AS n FROM app.channel_message WHERE request->>'outcomeOf' = $1", [tried])).rows[0].n).toBe(1);
     });
 
+    it("settles a played line from a board without the speaker's reading as inconclusive", async () => {
+      await speakLine(await mateSays(ids.hearer));
+      const [queued] = await actions();
+      const claimed = await controllers.claimAction(boards.robot);
+      await controllers.finishAction(boards.robot, queued.id, { claimId: claimed!.claimId, sent: "sent", outcome: "successful", response: { summary: "Played the line." } });
+      await handlers().action_outcome!(job("action_outcome", { actionId: queued.id }), as);
+      const [settled] = await actions();
+      expect(settled).toMatchObject({ command_status: "sent", outcome: "inconclusive" });
+      expect(settled.outcome_reason).toMatch(/^The device said it worked, but nothing showed it\./u);
+    });
     it("sweeps a line nobody played once it has expired, and looks again later at one still playing", async () => {
       await speakLine(await mateSays(ids.hearer));
       const [queued] = await actions();
@@ -407,7 +422,7 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       const read = await api.inject({ method: "GET", url: "/api/controller/voice-settings", headers: asBoard(boards.robot) });
       expect(read.json().voiceSettings).toEqual({
         speak: { present: true, enabled: true, working: true }, listen: { present: true, enabled: false, capability: HEARD },
-        listening: "always", keepAudio: true, quietFrom: null, quietTo: null, quietNow: false, embodied: true,
+        listening: "always", keepAudio: true, quietFrom: null, quietTo: null, quietNow: false, embodied: true, mateName: "Hearer",
       });
       const plain = await api.inject({ method: "GET", url: "/api/controller/voice-settings", headers: asBoard(boards.plainRobot) });
       expect(plain.json().voiceSettings).toMatchObject({ speak: { present: false, enabled: false }, listen: { present: false, enabled: false } });
@@ -477,6 +492,36 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       expect(String((perceive!.payload.perception as { summary: string }).summary))
         .toBe('Heard, as the speech service made it out (it may be wrong): "Is anyone home?"');
       expect(String((perceive!.payload.perception as { reported?: string }).reported)).toContain("speech-service");
+    });
+
+    it("in always, takes only a phrase that names the Mate, the way a person wakes a speaker by its name", async () => {
+      await listen("in_use");
+      await setVoice({ listening: "always", keepAudio: true });
+      try {
+        voice.calls.names.length = 0;
+        voice.hears("Is anyone home?");
+        expect(await hear()).toEqual({ observationId: null });
+        // Not named: nothing reaches the Mate, and nothing is kept, though Keep_Audio is on.
+        expect(await heard()).toEqual([]);
+        expect(storage.log.put).toEqual([]);
+        // The transcriber is told the name, so it spells it as written; a near spelling still counts.
+        expect(voice.calls.names).toEqual([["Hearer"]]);
+        voice.hears("Hey, hearrer, is anyone home?");
+        expect((await hear()).observationId).not.toBeNull();
+        expect((await heard()).map((row) => row.fact.words)).toEqual(["Hey, hearrer, is anyone home?"]);
+      } finally {
+        voice.hears("Is anyone home?");
+        await setVoice({ listening: "button", keepAudio: false });
+        await pool.query("DELETE FROM app.media_object WHERE environment_id = $1 AND media_kind = 'audio'", [ids.world]);
+        storage.log.put.length = 0;
+      }
+    });
+
+    it("held to the button, takes a phrase without the Mate's name, and gives the transcriber no name", async () => {
+      await listen("in_use");
+      voice.calls.names.length = 0;
+      expect((await hear()).observationId).not.toBeNull();
+      expect(voice.calls.names).toEqual([undefined]);
     });
 
     it("never shows what was heard to the public, to other members' timeline, or to a Daily Episode", async () => {

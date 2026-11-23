@@ -55,7 +55,7 @@ describe("the Voice and hearing block (task 5)", () => {
     const on = html(<VoiceAndHearing device={board({ voice: voice({ listening: "always", mode: "always" }) }) as unknown as Device} mate={mate}
       voices={VOICES} owner change={change} />);
     expect(on).toContain('aria-label="When it listens"');
-    expect(on).toContain("Listening all the time");
+    expect(on).toContain("its Mate hears only a phrase that names it");
   });
 
   it("shows another member whether it listens and the last line that failed, with nothing to change", () => {

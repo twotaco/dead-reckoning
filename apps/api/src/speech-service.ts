@@ -12,6 +12,13 @@ import { googleTokens, type GoogleTokenSource } from "./vertex-portraits.js";
 export const TRANSCRIBE_INSTRUCTION = "Write down the words spoken in this recording, in the language they are spoken in, and nothing else: "
   + "no description, no labels, no quotation marks. If nobody speaks in it, answer with nothing at all.";
 
+/** The instruction, with the names a speaker may use so the transcript spells them as written; at most five, each short. */
+export function transcribeInstruction(names: readonly string[]): string {
+  const given = [...new Set(names.map((name) => name.replace(/[^\p{L}\p{N} '-]/gu, "").replace(/\s+/gu, " ").trim()).filter((name) => name !== "" && name.length <= 60))].slice(0, 5);
+  return given.length === 0 ? TRANSCRIBE_INSTRUCTION
+    : `${TRANSCRIBE_INSTRUCTION} The speaker may call someone by name: ${given.join(", ")}. When you hear that name, write it exactly so.`;
+}
+
 export type SpeechServiceConfig = Readonly<{
   /** AWS region for Polly. */
   region: string;
@@ -69,7 +76,7 @@ export class WorldSpeechService implements SpeechService {
     }
   }
 
-  async transcribe(audio: Uint8Array): Promise<string | null> {
+  async transcribe(audio: Uint8Array, hint?: Readonly<{ names?: readonly string[] }>): Promise<string | null> {
     const { project, transcriptionModel } = this.#config;
     if (!project || !transcriptionModel) {
       this.#config.log?.("Speech: transcription isn't set up (GEMINI_GCP_PROJECT and TRANSCRIPTION_MODEL_ID).");
@@ -87,7 +94,7 @@ export class WorldSpeechService implements SpeechService {
         body: JSON.stringify({
           contents: [{ role: "user", parts: [
             { inlineData: { mimeType: "audio/wav", data: Buffer.from(wavOf(audio)).toString("base64") } },
-            { text: TRANSCRIBE_INSTRUCTION },
+            { text: transcribeInstruction(hint?.names ?? []) },
           ] }],
           generationConfig: { temperature: 0, maxOutputTokens: 1_024 },
         }),

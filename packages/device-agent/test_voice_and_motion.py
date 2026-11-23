@@ -133,7 +133,10 @@ def voice(answer=None, popen=None, clock=None, **kwargs):
         lights_factory=kwargs.pop("lights_factory", Lights), **kwargs)
     part.update({"parts": [{"model": "respeaker-2mics-hat-v2", "_audio": {"card": 1, "id": "seeed2micvoicec", "wiring": RULES[0]["wiring"]}}]})
     part.read_settings()
-    report = lambda claimed, sent_, outcome, summary: reports.append((sent_, outcome, summary))  # noqa: E731
+    def report(claimed, sent_, outcome, summary, evidence=None):
+        reports.append((sent_, outcome, summary))
+        report.evidence.append(evidence)
+    report.evidence = []
     return part, sent, uploads, reports, report, threads, clock, calls
 
 
@@ -287,6 +290,17 @@ class SpeakingTest(unittest.TestCase):
         self.assertEqual(popen.commands[-1][:4], ["aplay", "-q", "-D", "plughw:1,0"])
         self.assertIn("S16_LE", popen.commands[-1])
         self.assertNotIn("heard", reports[0][2].lower())
+        # The board's own reading of its speaker goes with it, in the shape the server's classifier counts.
+        evidence = report.evidence[0]
+        self.assertEqual({k: evidence[k] for k in ("capability", "before", "value", "wanted")},
+                         {"capability": "respeaker.speaker.speak", "before": "not played", "value": "played", "wanted": "played"})
+        self.assertRegex(evidence["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
+    def test_a_failed_line_carries_no_evidence(self):
+        part, _s, _u, reports, report, *_ = voice(popen=Popen(Process(1, error=b"aplay: audio open error")))
+        part.play_line({"actionId": "a1"}, report, fetch=lambda claimed: pcm(0.2))
+        self.assertEqual(reports[0][1], "failed")
+        self.assertEqual(report.evidence, [None])
 
     def test_not_sent_when_the_audio_cannot_be_fetched_or_the_player_fails(self):
         def refused(_claimed):

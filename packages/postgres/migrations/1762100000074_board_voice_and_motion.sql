@@ -684,8 +684,8 @@ REVOKE ALL ON FUNCTION app.set_voice_settings(uuid, uuid, jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.set_voice_settings(uuid, uuid, jsonb) TO dead_reckoning_runtime;
 
 -- What the board's agent reads for its own device: the speak and listen switches, whether the speaker works, the
--- listening mode and Keep_Audio, whether it is quiet hours now in the World's time zone, and whether the device is a
--- Mate's Body (what is heard is only for its own Mate). A switch is on only while the owner has it In use and the
+-- listening mode and Keep_Audio, whether it is quiet hours now in the World's time zone, whether the device is a
+-- Mate's Body (what is heard is only for its own Mate), and that Mate's name (in `always`, a phrase must name it). A switch is on only while the owner has it In use and the
 -- device is not paused.
 CREATE FUNCTION app.board_voice_settings()
 RETURNS jsonb
@@ -734,7 +734,9 @@ BEGIN
     'quietNow', coalesce(CASE WHEN quiet_from = quiet_to THEN false
                               WHEN quiet_from < quiet_to THEN local_now >= quiet_from AND local_now < quiet_to
                               ELSE local_now >= quiet_from OR local_now < quiet_to END, false),
-    'embodied', EXISTS (SELECT 1 FROM app.embodiment AS e WHERE e.provider_id = device_id));
+    'embodied', EXISTS (SELECT 1 FROM app.embodiment AS e WHERE e.provider_id = device_id),
+    'mateName', (SELECT m.display_name FROM app.embodiment AS e JOIN app.mate AS m ON m.id = e.mate_id
+                 WHERE e.provider_id = device_id));
 END;
 $$;
 

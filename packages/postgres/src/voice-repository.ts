@@ -30,6 +30,8 @@ export type BoardVoiceSettings = Readonly<{
   quietNow: boolean;
   /** The device is a Mate's Body: only then is what it hears taken, since it is only for that Mate. */
   embodied: boolean;
+  /** The name of the Mate whose Body it is, or null: in the `always` Listening_Mode a phrase must name it to be heard. */
+  mateName: string | null;
 }>;
 
 /**
@@ -250,6 +252,7 @@ function boardSettingsOf(value: Record<string, unknown>): BoardVoiceSettings {
     quietTo: typeof value.quietTo === "string" ? value.quietTo : null,
     quietNow: value.quietNow === true,
     embodied: value.embodied === true,
+    mateName: typeof value.mateName === "string" && value.mateName.trim() !== "" ? value.mateName : null,
   };
 }
 

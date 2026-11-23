@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { TRANSCRIBE_INSTRUCTION, wavOf, WorldSpeechService } from "./speech-service.js";
+import { TRANSCRIBE_INSTRUCTION, transcribeInstruction, wavOf, WorldSpeechService } from "./speech-service.js";
 
 /** No real Polly or Vertex call: both are stand-ins that record what they were asked. */
 function service(answer: () => Response | Promise<Response>, polly?: (input: Record<string, unknown>) => unknown) {
@@ -27,6 +27,15 @@ function service(answer: () => Response | Promise<Response>, polly?: (input: Rec
 const gemini = (text: string) => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text, thought: true }, { text }] } }] }));
 
 describe("the World's speech service", () => {
+  it("tells the transcriber the Mate's name, when there is one, so it is spelt as written", async () => {
+    const { speech, requests } = service(() => gemini("Moulder, are you there?"));
+    await speech.transcribe(new Uint8Array(3200), { names: ["Moulder"] });
+    const parts = (requests[0]!.body.contents as { parts: { text?: string }[] }[])[0]!.parts;
+    expect(parts[1]!.text).toBe(`${TRANSCRIBE_INSTRUCTION} The speaker may call someone by name: Moulder. When you hear that name, write it exactly so.`);
+    expect(transcribeInstruction([])).toBe(TRANSCRIBE_INSTRUCTION);
+    expect(transcribeInstruction(["  ", "Mo{u}lder\n"])).toContain("name: Moulder.");
+  });
+
   it("asks Polly's generative engine for 16 kHz PCM in the voice given", async () => {
     const { speech, pollyInputs } = service(() => gemini(""));
     expect(await speech.synthesize("Hello there.", "Amy")).toEqual(new Uint8Array([1, 2, 3, 4]));

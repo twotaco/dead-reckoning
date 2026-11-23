@@ -2,7 +2,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import {
-  cleanLine, DEFAULT_SPEECH_VOICE, inQuietHours, MAX_RECORDING_BYTES, MAX_SPOKEN_CHARACTERS, minutesInZone, recordingSeconds,
+  cleanLine, DEFAULT_SPEECH_VOICE, inQuietHours, MAX_RECORDING_BYTES, MAX_SPOKEN_CHARACTERS, minutesInZone, namesTheMate, recordingSeconds,
   speechObjectKey, speechVoiceFor, spokenText,
 } from "./speech.js";
 
@@ -119,5 +119,41 @@ describe("voices, keys and recordings", () => {
     expect(MAX_RECORDING_BYTES).toBe(480_000);
     expect(recordingSeconds(480_000)).toBe(15);
     expect(recordingSeconds(48_000)).toBe(1.5);
+  });
+});
+
+describe("a phrase that names the Mate (the always Listening_Mode)", () => {
+  it("counts the name said anywhere, in any case, with punctuation or accents around it", () => {
+    expect(namesTheMate("Moulder, are you there?", "Moulder")).toBe(true);
+    expect(namesTheMate("is that you MOULDER", "Moulder")).toBe(true);
+    expect(namesTheMate("hey móulder!", "Moulder")).toBe(true);
+  });
+
+  it("counts a spelling that sounds the same, as a transcript may write it", () => {
+    expect(namesTheMate("Mulder, go home.", "Moulder")).toBe(true);
+    expect(namesTheMate("Moldar are you awake", "Moulder")).toBe(true);
+  });
+
+  it("does not count a phrase without the name, or a word that only starts the same", () => {
+    expect(namesTheMate("Is anyone home?", "Moulder")).toBe(false);
+    expect(namesTheMate("the mould in the shed", "Moulder")).toBe(false);
+    expect(namesTheMate("murder on the dancefloor", "Moulder")).toBe(false);
+    expect(namesTheMate("", "Moulder")).toBe(false);
+    expect(namesTheMate("Moulder", "   ")).toBe(false);
+  });
+
+  it("takes a many-word name whole or by its first word, and a short name only as it is", () => {
+    expect(namesTheMate("is Sparky the Plug on", "Sparky the Plug")).toBe(true);
+    expect(namesTheMate("sparky, turn on", "Sparky the Plug")).toBe(true);
+    expect(namesTheMate("the plug is on", "Sparky the Plug")).toBe(false);
+    expect(namesTheMate("al, come here", "Al")).toBe(true);
+    expect(namesTheMate("all of you", "Al")).toBe(false);
+  });
+
+  it("never throws, and a phrase holding the name always counts", () => {
+    fc.assert(fc.property(fc.string(), fc.string(), (before, after) => {
+      expect(namesTheMate(`${before} Moulder ${after}`, "Moulder")).toBe(true);
+      expect(typeof namesTheMate(before, after)).toBe("boolean");
+    }));
   });
 });

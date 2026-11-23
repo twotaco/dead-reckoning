@@ -896,7 +896,8 @@ class VoiceAndMotion:
             return response.read()
 
     def play_line(self, claimed: dict, report, fetch=None) -> None:
-        """Requirement 2.11 and 8.3: `sent`/`successful` only when the player exited without error; never "heard"."""
+        """Requirement 2.11 and 8.3: `sent`/`successful`, with the speaker's reading as evidence, only when the player
+        exited without error; never "heard"."""
         self.read_settings()
         if not self.speak_enabled():
             return report(claimed, "not_sent", "failed", "Speaking is turned off by the owner, so the line wasn't played.")
@@ -919,7 +920,11 @@ class VoiceAndMotion:
             if self.lights is not None:
                 self.lights.show("listening" if self.recorder is not None and self.recorder.open else None)
         if played:
-            return report(claimed, "sent", "successful", said)
+            # The board saw the player finish the line without an error: that is its own reading of its speaker, before
+            # (not played) and after (played), and the classifier counts it as the outcome's evidence.
+            return report(claimed, "sent", "successful", said, evidence={
+                "capability": claimed.get("capability") or SPEAK, "before": "not played", "value": "played", "wanted": "played",
+                "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
         return report(claimed, "sent" if "stopped" in said else "not_sent", "failed", said)
 
     # ── the lights, for the owner's Try it ──

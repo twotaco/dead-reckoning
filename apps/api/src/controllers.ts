@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
 import {
-  keptAudioObjectKey, MAX_RECORDING_BYTES, recordingSeconds, speechObjectKey, type SpeechService,
+  keptAudioObjectKey, MAX_RECORDING_BYTES, namesTheMate, recordingSeconds, speechObjectKey, type SpeechService,
 } from "@dead-reckoning/application";
 import { validDeviceEvidence } from "@dead-reckoning/domain";
 
@@ -165,7 +165,10 @@ export class ControllerService {
     if (this.#hearing.has(scope.providerId)) throw new ControllerError("busy", "Another recording from this board is still being heard.");
     this.#hearing.add(scope.providerId);
     const capability = settings.listen.capability;
-    const done = this.#transcribe(scope, voice, voice.speech, capability, settings.keepAudio, audio)
+    // In `always`, a phrase is for the Mate only when it names the Mate, as a person wakes a speaker by its name; held
+    // to the button, the press is the call.
+    const nameNeeded = settings.listening === "always" ? settings.mateName ?? "" : null;
+    const done = this.#transcribe(scope, voice, voice.speech, capability, settings.keepAudio, audio, nameNeeded)
       .catch((error: unknown) => {
         voice.log?.(`Speech: a recording was dropped (${error instanceof Error ? error.name : "unknown"}).`);
         return { observationId: null } as HeardResult;
@@ -177,9 +180,11 @@ export class ControllerService {
   readonly #hearing = new Set<string>();
 
   async #transcribe(scope: DeviceScope, voice: BoardVoice, speech: SpeechService, capability: string, keep: boolean,
-    audio: Uint8Array): Promise<HeardResult> {
-    const words = await speech.transcribe(audio);
+    audio: Uint8Array, nameNeeded: string | null): Promise<HeardResult> {
+    const words = await speech.transcribe(audio, nameNeeded === null || nameNeeded === "" ? {} : { names: [nameNeeded] });
     if (words === null || words.trim() === "") return { observationId: null };
+    // A phrase that doesn't name the Mate is dropped here, before anything is kept, and nothing about it is logged.
+    if (nameNeeded !== null && !namesTheMate(words, nameNeeded)) return { observationId: null };
     const heardAt = new Date();
     let keptAudioId: string | undefined;
     if (keep) {
