@@ -387,6 +387,11 @@ export type ChannelEntry = Readonly<{
   /** An action this message proposed, and where it stands; members only. */
   proposal?: ProposalView | null;
   /**
+   * The public view of a Mate line's action once it is past approval: what it did and how it went, and nothing more.
+   * Only in the public view; members read `proposal`.
+   */
+  action?: PublicActionView | null;
+  /**
    * The id the reader's browser gave the line, so it knows its own line once stored; null when it gave none. Only in
    * the member view, and only on the reader's own lines: never in the public view or on anyone else's line.
    */
@@ -410,6 +415,33 @@ export type ProposalView = Readonly<{
   /** Steer gateway cameras: for a look at a saved view, the still that view was saved from, so the approver sees where. */
   viewPictureUrl?: string | null;
 }>;
+
+/** A Mate's action as the public sees it: no evidence, summary, command, pictures or id. */
+export type PublicActionView = Readonly<{
+  what: string;
+  state: Exclude<ProposalView["state"], "waiting_for_approval">;
+  outcome: ProposalView["outcome"];
+}>;
+
+/** The public view of an action; null while it waits for approval, since visitors don't see requests. */
+export function publicActionView(action: DeviceActionSummary): PublicActionView | null {
+  const { what, state, outcome } = proposalView(action);
+  return state === "waiting_for_approval" ? null : { what, state, outcome };
+}
+
+/** The public actions of the Mate lines among these, by line. */
+export async function publicActionsOf(
+  lines: readonly Pick<ChannelMessageRecord, "id" | "senderKind">[],
+  read: (messageIds: readonly string[]) => Promise<readonly DeviceActionSummary[]>,
+): Promise<ReadonlyMap<string, PublicActionView>> {
+  const mateLines = lines.filter((line) => line.senderKind === "mate").map((line) => line.id);
+  const actions = mateLines.length === 0 ? [] : await read(mateLines);
+  return new Map(actions.flatMap((action) => {
+    const line = action.channelMessageId;
+    const view = line === null ? null : publicActionView(action);
+    return line === null || view === null ? [] : [[line, view] as const];
+  }));
+}
 
 /** The still of the saved view a look asks for, from the device's own views; null when there is none. */
 export function viewPicture(
@@ -519,17 +551,23 @@ export class PgWorldService implements WorldService {
   ) {}
 
   async getWorld(): Promise<WorldView> {
-    const { snapshot, episodes } = await this.runner.run(this.viewer, async (repositories) => ({
-      snapshot: await repositories.world.loadWorkspace(this.environmentId),
-      // The public only sees episodes the owner approved.
-      episodes: await repositories.episodes.list(this.environmentId, { approvedOnly: true }),
-    }));
+    const { snapshot, episodes, actions } = await this.runner.run(this.viewer, async (repositories) => {
+      const snapshot = await repositories.world.loadWorkspace(this.environmentId);
+      return {
+        snapshot,
+        // The public only sees episodes the owner approved.
+        episodes: await repositories.episodes.list(this.environmentId, { approvedOnly: true }),
+        actions: await publicActionsOf(snapshot?.channel ?? [], (messageIds) =>
+          repositories.deviceActions.proposals(this.environmentId, messageIds)),
+      };
+    });
     if (snapshot === null) throw new WorkspaceUnavailableError();
     const world = projectWorld(snapshot, publicImagePath);
     return {
       ...world,
       smallWorld: {
         ...world.smallWorld,
+        channel: world.smallWorld.channel.map((entry) => withPublicAction(entry, actions)),
         // What a board found is for the owner's setup screen.
         devices: world.smallWorld.devices.map((device) => ({
           ...device,
@@ -577,12 +615,20 @@ export class PgWorldService implements WorldService {
   }
 
   async channelBefore(before: number): Promise<ChannelPageView> {
-    const { page, mates } = await this.runner.run(this.viewer, async (repositories) => ({
-      page: await repositories.channel.channelBefore(this.environmentId, before, CHANNEL_PAGE),
-      mates: await repositories.channel.crew(this.environmentId),
-    }));
+    const { page, mates, actions } = await this.runner.run(this.viewer, async (repositories) => {
+      const page = await repositories.channel.channelBefore(this.environmentId, before, CHANNEL_PAGE);
+      return {
+        page,
+        mates: await repositories.channel.crew(this.environmentId),
+        // Only the actions made on this page's Mate lines.
+        actions: await publicActionsOf(page.lines, (messageIds) => repositories.deviceActions.proposals(this.environmentId, messageIds)),
+      };
+    });
     const mateNames = new Map(mates.map((mate) => [mate.id, mate.name]));
-    return { entries: page.lines.map((message) => channelEntry(message, mateNames, publicStillPath)), more: page.more };
+    return {
+      entries: page.lines.map((message) => withPublicAction(channelEntry(message, mateNames, publicStillPath), actions)),
+      more: page.more,
+    };
   }
 
   async episodeVideo(episodeId: string, download: boolean): Promise<Readonly<{ url: string; expiresInSeconds: number }>> {
@@ -783,6 +829,12 @@ export function projectWorld(
     })),
     protocols: snapshot.protocols ?? [],
   };
+}
+
+/** A public line with its action, when it is a Mate's line with one past approval. */
+function withPublicAction(entry: ChannelEntry, actions: ReadonlyMap<string, PublicActionView>): ChannelEntry {
+  const action = entry.kind === "mate" ? actions.get(entry.id) : undefined;
+  return action === undefined ? entry : { ...entry, action };
 }
 
 /**

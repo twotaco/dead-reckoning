@@ -537,6 +537,7 @@ describe("People in the Channel: the public World", () => {
             return { lines: earlier.slice(-limit), more: earlier.length > limit };
           },
         },
+        deviceActions: { proposals: async () => [] },
       } as unknown as TenantRepositories),
     };
     const images: SkinImageStore = {

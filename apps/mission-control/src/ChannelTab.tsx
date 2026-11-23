@@ -68,6 +68,41 @@ function useFillScreen(ref: RefObject<HTMLElement | null>): void {
   }, [ref]);
 }
 
+/** Where a browser remembers the Owner's Device activity switch for one World. */
+export const deviceActivityKey = (environmentId: string) => `animates.deviceActivity.${environmentId}`;
+
+/** The Owner's Device activity for a World in this browser: off by default, and off where the browser keeps nothing. */
+export function readDeviceActivity(environmentId: string): boolean {
+  try {
+    return typeof window !== "undefined" && window.localStorage.getItem(deviceActivityKey(environmentId)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeDeviceActivity(environmentId: string, on: boolean): void {
+  try {
+    if (on) window.localStorage.setItem(deviceActivityKey(environmentId), "1");
+    else window.localStorage.removeItem(deviceActivityKey(environmentId));
+  } catch {
+    // A browser that keeps nothing still switches for this visit.
+  }
+}
+
+/**
+ * The Owner's switch for Device activity: shows the device Cards and Director notes in the Channel (A quiet Channel,
+ * Requirement 3).
+ */
+export function DeviceActivitySwitch({ on, onChange }: Readonly<{ on: boolean; onChange: (on: boolean) => void }>) {
+  return (
+    <label className="wt-switch">
+      <input type="checkbox" role="switch" checked={on} onChange={(event) => onChange(event.target.checked)} />
+      <span className="wt-switch-track" aria-hidden="true"><span className="wt-switch-thumb" /></span>
+      <span>Show device activity</span>
+    </label>
+  );
+}
+
 /**
  * The Channel tab: the Channel as a chat, the Composer pinned under it for those who may speak, and the crew beside it
  * with the World's people above its Mates.
@@ -85,6 +120,13 @@ export function ChannelTab({ view, member, environmentId, change, setView, portr
   const [thinking, setThinking] = useState(false);
   const [portraitOpen, setPortraitOpen] = useState(false);
   const [earlierOpen, setEarlierOpen] = useState(false);
+  const owner = member?.world.canEdit === true;
+  const [activityOn, setActivityOn] = useState(() => readDeviceActivity(environmentId));
+  useEffect(() => { setActivityOn(readDeviceActivity(environmentId)); }, [environmentId]);
+  const switchActivity = (on: boolean) => {
+    setActivityOn(on);
+    writeDeviceActivity(environmentId, on);
+  };
   const layoutRef = useRef<HTMLDivElement>(null);
   const timers = useRef<number[]>([]);
   const thinkingTurn = useRef(0);
@@ -245,13 +287,18 @@ export function ChannelTab({ view, member, environmentId, change, setView, portr
           onRetry={retry}
           onDiscard={discard}
           loadEarlier={loadEarlier}
+          deviceActivity={owner && activityOn}
           decide={member?.world.canApprove ? (actionId, approve) => { void change(`/actions/${actionId}/decision`, "POST", { approve }); } : undefined}
         />
       </div>
       <aside className="wt-crew" aria-label="About this World">
         <CrewList world={view} portraits={portraits} ownUserId={me?.userId}
-          ownEntry={me === undefined ? undefined : <OwnEntry me={me} onPortrait={() => setPortraitOpen(true)} onRename={rename} />} />
-        <p className="wt-earlier"><button type="button" className="btn-quiet" onClick={() => setEarlierOpen(true)}>Earlier turns</button></p>
+          ownEntry={me === undefined ? undefined : <OwnEntry me={me} onPortrait={() => setPortraitOpen(true)} onRename={rename} />}
+          deviceLink={owner ? (mate) => (mate.bodyDeviceId === null ? undefined : `/worlds/${view.worldSlug}/devices/${mate.bodyDeviceId}`) : undefined} />
+        <div className="wt-earlier">
+          <button type="button" className="btn-quiet" onClick={() => setEarlierOpen(true)}>Earlier turns</button>
+          {owner && <DeviceActivitySwitch on={activityOn} onChange={switchActivity} />}
+        </div>
       </aside>
       <Dialog title="Earlier turns" open={earlierOpen} onClose={() => setEarlierOpen(false)} keepContent>
         <EarlierTurns world={view} />

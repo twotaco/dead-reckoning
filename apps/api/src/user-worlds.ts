@@ -214,6 +214,12 @@ export type SkinDesignResult = Readonly<{ theme: ThemeView; notice?: string }>;
 
 const THEME_DESIGNS_PER_HOUR = 20;
 
+/** A device's Cards in the Channel, newest first. */
+export type DeviceActivityView = Readonly<{ entries: readonly Readonly<{ id: string; at: string; text: string }>[] }>;
+
+/** How many of a device's Cards its page lists. */
+export const DEVICE_ACTIVITY = 20;
+
 /**
  * Signed-in makers: their worlds, creating one, and owner setup. Identity comes
  * from a verified Supabase token; every read and write then runs under RLS as
@@ -351,6 +357,15 @@ export class UserWorldsService {
       })),
       more: page.more,
     };
+  }
+
+  /** A device's Cards from the Channel, newest first, the latest 20, for any member of the World. */
+  async deviceActivity(accessToken: string | undefined, environmentId: string, deviceId: string): Promise<DeviceActivityView> {
+    const membership = await this.#membership(accessToken, environmentId);
+    const cards = await this.runner.run(contextFor(membership, "tenant_read"), (repositories) =>
+      repositories.channel.deviceCards(environmentId, deviceId, DEVICE_ACTIVITY));
+    if (cards === null) throw new UserWorldsError("not_found", "Device not found.");
+    return { entries: cards.map((card) => ({ id: card.id, at: card.createdAt, text: card.body })) };
   }
 
   // ── The signed-in member's name, portrait and pictures ─────────────────────

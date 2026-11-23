@@ -8,7 +8,7 @@ import {
 import { Composer, enterSends } from "./Composer.js";
 import { MateCards } from "./Platform.js";
 import { WorldSetup } from "./setup-with-device-manage.js";
-import { ADDED_AT_SETUP, canonicalPath, Channel, deviceAddress, deviceOf, Platform, routeFor, type ChannelEntry, type WorldView } from "./Platform.js";
+import { ActionCard, ADDED_AT_SETUP, canonicalPath, Channel, deviceAddress, deviceOf, Platform, routeFor, type ChannelEntry, type WorldView } from "./Platform.js";
 import { setKiroween } from "./kiroween.js";
 
 const world: WorldView = {
@@ -169,7 +169,8 @@ describe("Platform", () => {
     expect(html).toContain("<strong>Deep Focus</strong> to Moulder");
     expect(html).toContain("its device sensed something");
     expect(html).toContain("Showed the channel a picture.");
-    expect(html).toContain("Humidity 86%. 86 is above 80.");
+    // Replaced by A quiet Channel, Requirement 2.1: a device's Card is not in a visitor's Channel.
+    expect(html).not.toContain("Humidity 86%. 86 is above 80.");
     expect(html).toContain("Senses and acts only through its own device");
   });
 
@@ -202,8 +203,9 @@ describe("Platform", () => {
   });
 
   // Replaced by People in the Channel, Requirement 5.1: oldest at the top, the box to speak in under the lines.
+  // Replaced by A quiet Channel, Requirements 2.1 and 3.3: the Card is drawn only with Device activity on.
   it("shows the Channel oldest first, over the box to speak in", () => {
-    const html = renderToStaticMarkup(<Channel entries={world.smallWorld.channel} composer={<form id="speak-box" />} />);
+    const html = renderToStaticMarkup(<Channel deviceActivity entries={world.smallWorld.channel} composer={<form id="speak-box" />} />);
     expect(html.indexOf("Humidity 86%. 86 is above 80.")).toBeLessThan(html.indexOf("02:14. Movement, east rail."));
     expect(html.indexOf("02:14. Movement, east rail.")).toBeLessThan(html.indexOf("speak-box"));
   });
@@ -490,14 +492,19 @@ describe("Platform", () => {
     expect(notSent).toContain("Nothing was sent.");
     expect(notSent).not.toContain("What would settle it");
 
-    const channel = renderToStaticMarkup(<Channel entries={[{
+    // Replaced by A quiet Channel, Requirements 1.1 and 1.4: the line carries a chip, and what the outcome rests on is in
+    // the Action_Card it opens.
+    const looked: ChannelEntry = {
       id: "m1", at, kind: "mate", speaker: "Moulder", mateId: "moulder", text: "Let me look.", addressedTo: [], wake: "heartbeat", showedPicture: false,
       proposal: { actionId: "a1", what: "taking a picture", state: "done", outcome: "inconclusive", summary: "Took a picture and sent it.",
         evidence: { reason: "Nothing came back from the device after the command.", missing: "the device's own picture after the command", cited: [] } },
-    }]} />);
-    expect(channel).toContain("Did:</strong> taking a picture (not sure it worked).");
-    expect(channel).toContain("Nothing came back from the device after the command.");
-    expect(channel).toContain("What would settle it: the device&#x27;s own picture after the command.");
+    };
+    const channel = renderToStaticMarkup(<Channel entries={[looked]} />);
+    expect(channel).toMatch(/class="wt-action-chip[^"]*"[^>]*>.*taking a picture.*not sure<\/span><\/button>/u);
+    expect(channel).not.toContain("Nothing came back from the device after the command.");
+    const card = renderToStaticMarkup(<ActionCard entry={looked} />);
+    expect(card).toContain("Nothing came back from the device after the command.");
+    expect(card).toContain("What would settle it: the device&#x27;s own picture after the command.");
   });
 
   it("shows a Mate's proposed run in the Channel, with Approve and Decline only for those who decide", () => {
@@ -521,14 +528,17 @@ describe("Platform", () => {
 
     const done = renderToStaticMarkup(<Channel decide={() => undefined} entries={[{ ...proposing, proposal: {
       ...proposing.proposal!, state: "done", outcome: "successful", summary: "Started, cleaned for 45 seconds, then went back to the dock." } }]} />);
-    expect(done).toContain("Did:</strong> a 45-second run, then back to the dock (worked).");
+    // Replaced by A quiet Channel, Requirement 1.1: once done, the action is a chip on the line.
+    expect(done).toMatch(/a 45-second run, then back to the dock<\/span>.*worked<\/span><\/button>/u);
+    expect(done).not.toContain("Did:");
     expect(done).not.toContain("Approve");
 
-    // A picture the device sent back for it shows under the asking line.
-    const answered = renderToStaticMarkup(<Channel entries={[{ ...proposing, proposal: {
+    // Replaced by A quiet Channel, Requirement 1.4: a picture the device sent back for it is in the Action_Card.
+    const answered: ChannelEntry = { ...proposing, proposal: {
       ...proposing.proposal!, what: "taking a picture", state: "done", outcome: "successful", summary: "Took a picture and sent it.",
-      pictureUrl: "/api/world/stills/7a000000-0000-4000-8000-0000000000bb.jpg" } }]} />);
-    expect(answered).toContain('<img src="/api/world/stills/7a000000-0000-4000-8000-0000000000bb.jpg" alt="What Moulder saw"');
+      pictureUrl: "/api/world/stills/7a000000-0000-4000-8000-0000000000bb.jpg" } };
+    expect(renderToStaticMarkup(<ActionCard entry={answered} />))
+      .toContain('<img src="/api/world/stills/7a000000-0000-4000-8000-0000000000bb.jpg" alt="What Moulder saw"');
   });
 
   it("tells the owner how to reach the board's terminal before pasting the line", () => {

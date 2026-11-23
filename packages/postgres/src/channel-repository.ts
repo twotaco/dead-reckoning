@@ -240,6 +240,11 @@ export interface ChannelRepository {
    * `limit` of the newest, oldest first.
    */
   readingsBetween(environmentId: string, providerId: string, after: string | null, upTo: string, limit?: number): Promise<readonly ChannelObservation[]>;
+  /**
+   * One device's Cards, newest first, at most `limit` (1 to 50): the Cards that cite one of its readings or report the
+   * outcome of one of its actions. Null when the World has no such device.
+   */
+  deviceCards(environmentId: string, providerId: string, limit?: number): Promise<readonly ChannelMessageRecord[] | null>;
 }
 
 /** A page of earlier lines, oldest first, and whether any line before them is left. */
@@ -252,6 +257,8 @@ export type MemberMessageContext = Readonly<{
 }>;
 
 type Row = QueryResultRow & Record<string, unknown>;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 
 export class PgChannelRepository implements ChannelRepository {
   constructor(
@@ -572,6 +579,30 @@ export class PgChannelRepository implements ChannelRepository {
       ORDER BY o.received_at DESC LIMIT $6
     `, [this.context.organizationId, environmentId, providerId, after, upTo, Math.max(1, Math.min(limit, 50))]);
     return result.rows.map(toObservation).reverse();
+  }
+
+  async deviceCards(environmentId: string, providerId: string, limit = 20): Promise<readonly ChannelMessageRecord[] | null> {
+    this.#assertScope(environmentId);
+    if (!UUID.test(providerId)) return null;
+    const device = await this.client.query<Row>(`
+      SELECT 1 FROM app.provider AS p
+      JOIN app.installed_device AS d ON d.provider_id = p.id AND d.organization_id = p.organization_id AND d.environment_id = p.environment_id
+      WHERE p.organization_id = $1 AND p.environment_id = $2 AND p.id = $3 AND p.removed_at IS NULL
+    `, [this.context.organizationId, environmentId, providerId]);
+    if (device.rows.length === 0) return null;
+    // Walks the World's Channel newest first (channel_message_recent_idx) and stops at the limit.
+    const result = await this.client.query<Row>(`
+      SELECT m.* FROM app.channel_message AS m
+      WHERE m.organization_id = $1 AND m.environment_id = $2 AND m.sender_kind = 'card'
+        AND (EXISTS (SELECT 1 FROM app.observation AS o
+                     WHERE o.organization_id = m.organization_id AND o.environment_id = m.environment_id
+                       AND o.provider_id = $3 AND o.id = ANY (m.observation_ids))
+             OR EXISTS (SELECT 1 FROM app.action_record AS a
+                        WHERE a.organization_id = m.organization_id AND a.environment_id = m.environment_id
+                          AND a.provider_id = $3 AND a.id::text = m.request->>'outcomeOf'))
+      ORDER BY m.sequence DESC LIMIT $4
+    `, [this.context.organizationId, environmentId, providerId, Math.max(1, Math.min(limit, 50))]);
+    return result.rows.map(toMessage);
   }
 
   async crew(environmentId: string): Promise<readonly ChannelMate[]> {

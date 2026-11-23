@@ -17,7 +17,7 @@ import {
 } from "./Gateways.js";
 import { apiRequest, sendSignInLink, type SessionState } from "./session.js";
 import { BoundedPermission, useBoundedMovement } from "./BoundedMovement.js";
-import { ActivityAndChecks, AdvancedFold, Connection, Fold, WhatItCanDo, type SetUse } from "./DevicePage.js";
+import { ActivityAndChecks, AdvancedFold, Connection, DeviceChannelFeed, Fold, WhatItCanDo, type SetUse } from "./DevicePage.js";
 import { MovesOnItsOwnNote, ViewsSection, WhereItMayLook } from "./CameraSteering.js";
 import { VoiceAndHearing } from "./VoiceAndHearing.js";
 import { DeviceAlerts, useReturnPolicy } from "./ReturnSafety.js";
@@ -1620,7 +1620,8 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
       <ActivityAndChecks device={device} alias={device.alias}
         lastAction={device.lastAction ? <ActionStatus action={device.lastAction} /> : null}
         returnView={returnState.view} movementView={movementState.view}
-        controls={owner ? <TryControls device={device} registry={registry} change={change} /> : null} />
+        controls={owner ? <TryControls device={device} registry={registry} change={change} /> : null}
+        feed={<DeviceChannelFeed worldId={worldId} deviceId={device.id} />} />
 
       <Connection>
         {device.board && <p className={`muted board-line${device.board.online ? " board-online" : ""}`}>{boardLine(device.board)}</p>}
