@@ -412,7 +412,7 @@ describeDatabase("PostgreSQL Gateways", () => {
     const models = await pool.query<{ slug: string; connections: unknown }>(
       // The Tuya models move to the tuya-cloud protocol (Requirements 2.7 and 8), so they are tested in their own file.
       // The two Tapo local models are new (Tapo plugs and lights, Requirement 2.6) and are tested in theirs.
-      "SELECT slug, connections FROM catalog.device_model WHERE slug IS NOT NULL AND slug <> 'tplink-tapo-c520ws' AND slug NOT LIKE 'tuya-%' AND slug NOT LIKE 'tapo-%' AND slug <> ALL($1) AND origin = 'curated' ORDER BY slug",
+      "SELECT slug, connections FROM catalog.device_model WHERE slug IS NOT NULL AND slug NOT LIKE 'tplink-tapo-%' AND slug NOT LIKE 'tuya-%' AND slug NOT LIKE 'tapo-%' AND slug <> ALL($1) AND origin = 'curated' ORDER BY slug",
       [newParts]);
     expect(Object.fromEntries(models.rows.map((row) => [row.slug, row.connections])))
       .toEqual(Object.fromEntries(Object.entries(otherWaysBeforeGateways).filter(([slug]) => !slug.startsWith("tuya-"))));

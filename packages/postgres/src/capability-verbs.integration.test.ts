@@ -14,7 +14,7 @@ const TYPES = ["sensor", "camera", "lock", "alarm", "robot", "switch", "light", 
 // Models and their types, as the migration's table gives them.
 const CURATED_TYPES: Record<string, string> = {
   bme280: "sensor", bmp280: "sensor", dht22: "sensor", ds18b20: "sensor", "tuya-temperature-humidity": "sensor",
-  "raspberry-pi-camera": "camera", "tplink-tapo-c520ws": "camera",
+  "raspberry-pi-camera": "camera", "tplink-tapo-c520ws": "camera", "tplink-tapo-c200": "camera",
   "tuya-door-lock": "lock", "tuya-smoke-alarm": "alarm",
   "irobot-roomba-960": "robot", "irobot-braava-jet-m6": "robot",
   "smart-light-switch": "switch", "raspberry-pi-zero-w": "board", "something-built": "other",
