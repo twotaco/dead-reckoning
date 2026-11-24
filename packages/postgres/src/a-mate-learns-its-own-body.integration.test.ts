@@ -978,10 +978,14 @@ describeDatabase("PostgreSQL: a Mate learns its own Body, group 1 (every run is 
         await forItself();
       }
       await closeAll();
-      // Set uses to 11 (one more until limit)
-      await pool.query("UPDATE app.body_search SET uses = 11 WHERE id = $1", [searchId]);
-      // The 12th use: refused at limit
-      await expect(forItself()).rejects.toMatchObject({ message: "The Search has reached its limit and has ended." });
+      // Set uses to 12 (all 12 allowed uses done; next propose is refused)
+      await pool.query("UPDATE app.body_search SET uses = 12 WHERE id = $1", [searchId]);
+      // The 13th use: refused at limit — mark_for_itself raises but does NOT update the Search status
+      // (the TypeScript catch ends it in a separate transaction; SQL no longer updates to avoid rollback).
+      await expect(forItself()).rejects.toMatchObject({ message: "the Search has reached its limit" });
+      const { rows: [limitRow] } = await pool.query<{ status: string }>(
+        "SELECT status FROM app.body_search WHERE id = $1", [searchId]);
+      expect(limitRow?.status).toBe("running"); // SQL raised without updating; TS catch must end it
       await clearSearches();
       await clearActions();
     });

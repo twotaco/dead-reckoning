@@ -900,7 +900,9 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
     // asked once, never twice and never not at all.
     action_outcome: async (job, as) => {
       const actionId = text(job.payload.actionId);
-      await runner.run(as("character_write"), async (repositories) => {
+      const continueSearch = await runner.run(as("character_write"), async (repositories): Promise<{
+        searchId: string; mateId: string; capability: string; settings: Record<string, string | number>; goal: string; source: string;
+      } | undefined> => {
         const out = await repositories.deviceActions.outcomeOf(job.environmentId, actionId);
         // A movement sequence reports through its Look_Again; a line is posted once.
         if (out === null || out.movement || out.lineExists || out.action.finishedAt === null) return;
@@ -1010,20 +1012,12 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             const advance = await repositories.deviceActions.advanceBodySearchUse(
               search.id, out.resultObservationId ?? null, saw.slice(0, 200));
             if ("continue" in advance && advance.continue) {
-              try {
-                await repositories.deviceActions.propose(job.environmentId, out.mateId, action.capability,
-                  advance.nextSettings as Record<string, string | number>, `Search for: ${search.goal}`, null, null, { forItself: true });
-              } catch {
-                // propose refused (limit reached, device paused, capability off): end the Search (Requirement 8.4)
-                await repositories.deviceActions.endBodySearch(search.id, "stopped", "The next use was refused.");
-                await deliver(repositories, job.environmentId, {
-                  id: platformPerceptionId("search-end", search.id),
-                  kind: "told", from: "director",
-                  source: out.deviceAlias,
-                  summary: `Your search for "${search.goal}" ended: stopped. The next use could not run.`,
-                  at: new Date(now()).toISOString(),
-                }, [out.mateId]);
-              }
+              // propose runs in its own transaction after this one commits; return the info needed.
+              return {
+                searchId: search.id, mateId: out.mateId!, capability: action.capability,
+                settings: advance.nextSettings as Record<string, string | number>,
+                goal: search.goal, source: out.deviceAlias,
+              };
             } else if ("complete" in advance && advance.complete) {
               await repositories.pendingWork.enqueue({
                 environmentId: job.environmentId, kind: "search_step",
@@ -1066,6 +1060,34 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           id: line.id, kind: "result", source: out.deviceAlias, summary: line.body, at: line.createdAt, from: "card",
         }, [out.mateId]);
       });
+      // A Mate searches with its Body: propose the next Search use in its own transaction so a refusal does not abort the
+      // advance that already committed. Catch only DeviceActionError (a connection error must still retry the job).
+      if (continueSearch !== undefined) {
+        try {
+          await runner.run(as("character_write"), (repositories) =>
+            repositories.deviceActions.propose(
+              job.environmentId, continueSearch.mateId, continueSearch.capability,
+              continueSearch.settings, `Search for: ${continueSearch.goal}`, null, null, { forItself: true }
+            )
+          );
+        } catch (error) {
+          if (!(error instanceof DeviceActionError)) throw error;
+          const isLimit = /reached its limit/u.test(error.message);
+          await runner.run(as("character_write"), async (repositories) => {
+            await repositories.deviceActions.endBodySearch(
+              continueSearch.searchId, isLimit ? "limit" : "stopped", error.message
+            );
+            await deliver(repositories, job.environmentId, {
+              id: platformPerceptionId("search-end", continueSearch.searchId),
+              kind: "told", from: "director", source: continueSearch.source,
+              summary: isLimit
+                ? `Your search for "${continueSearch.goal}" ended: the Search has reached its limit.`
+                : `Your search for "${continueSearch.goal}" ended: stopped. The next use could not run.`,
+              at: new Date(now()).toISOString(),
+            }, [continueSearch.mateId]);
+          });
+        }
+      }
     },
 
     // A new Observation: does it wake anyone, and who?
@@ -1407,7 +1429,12 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         ...(capabilityKnowledge.length > 0 ? { bodyKnowledge: capabilityKnowledge } : {}),
       };
       const decision = await metered(as, job.environmentId, mateId, () => model.searchStep(input));
-      await runner.run(as("character_write"), async (repositories) => {
+      // Write the step outcome. propose (when outcome is "next") runs in its own transaction after this commits, so a
+      // refused propose does not abort the recordSearchStep that already committed (Requirement 8.4).
+      const needsPropose = await runner.run(as("character_write"), async (repositories): Promise<boolean> => {
+        // Re-read under write lock: body_change may have ended the Search between the model call and now.
+        const current = await repositories.deviceActions.bodySearch(job.environmentId, searchId);
+        if (current === null) return false;
         if (decision.outcome === "found" || decision.outcome === "give_up") {
           const status = decision.outcome === "found" ? "found" : "gave_up";
           const foundObs = decision.outcome === "found" ? (decision.observationId ?? null) : null;
@@ -1435,32 +1462,43 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             summary, at: new Date(now()).toISOString(),
           }, [mateId]);
           log(`search_step ${searchId}: ${status} — ${decision.note}`);
-        } else {
-          await repositories.deviceActions.recordSearchStep(
-            searchId,
-            { saw: results.map((r) => r.saw), outcome: "next", note: decision.note },
-            decision.nextSettings,
-          );
-          try {
-            await repositories.deviceActions.propose(
+          return false;
+        }
+        // outcome === "next": record the step and signal that the next use needs proposing.
+        await repositories.deviceActions.recordSearchStep(
+          searchId,
+          { saw: results.map((r) => r.saw), outcome: "next", note: decision.note },
+          decision.nextSettings,
+        );
+        return true;
+      });
+      if (needsPropose && decision.outcome === "next") {
+        try {
+          await runner.run(as("character_write"), (repositories) =>
+            repositories.deviceActions.propose(
               job.environmentId, mateId, search.capabilityName,
               decision.nextSettings[0] ?? {},
               `Search for: ${search.goal}`, null, null, { forItself: true },
-            );
-          } catch {
-            // propose refused (limit reached, device paused, capability off): end the Search (Requirement 8.4)
-            await repositories.deviceActions.endBodySearch(searchId, "stopped", "The next use was refused.");
+            )
+          );
+          log(`search_step ${searchId}: next — ${decision.note}`);
+        } catch (error) {
+          if (!(error instanceof DeviceActionError)) throw error;
+          const isLimit = /reached its limit/u.test(error.message);
+          await runner.run(as("character_write"), async (repositories) => {
+            await repositories.deviceActions.endBodySearch(searchId, isLimit ? "limit" : "stopped", error.message);
             await deliver(repositories, job.environmentId, {
               id: platformPerceptionId("search-end", searchId),
               kind: "told", from: "director",
               source: mate.body?.alias ?? search.capabilityName,
-              summary: `Your search for "${search.goal}" ended: stopped. The next use could not run.`,
+              summary: isLimit
+                ? `Your search for "${search.goal}" ended: the Search has reached its limit.`
+                : `Your search for "${search.goal}" ended: stopped. The next use could not run.`,
               at: new Date(now()).toISOString(),
             }, [mateId]);
-          }
-          log(`search_step ${searchId}: next — ${decision.note}`);
+          });
         }
-      });
+      }
       await learnAndName(job, as, mate, decision);
     },
 

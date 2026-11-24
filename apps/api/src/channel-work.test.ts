@@ -3301,7 +3301,7 @@ describe("a Mate searches with its Body", () => {
       bodySearch: async () => makeSearch(),
       endBodySearch: async (...args: unknown[]) => { ended.push(args); },
       recordSearchStep: async () => {},
-      propose: async () => { throw new Error("the Search has reached its limit"); },
+      propose: async () => { throw new DeviceActionError("not_allowed", "the Search has reached its limit"); },
     } } });
     h.model.searchStep.mockResolvedValueOnce({
       outcome: "next",
@@ -3311,7 +3311,7 @@ describe("a Mate searches with its Body", () => {
     await h.run("search_step", { searchId: "search-1", mateId: "look-mate", results: [] });
     expect(h.posted).toEqual([]);
     expect(ended).toHaveLength(1);
-    expect(ended[0]).toContain("stopped");
+    expect(ended[0]).toContain("limit"); // limit message → "limit" status, not "stopped"
     const sent = perceptions(h.queued);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.payload).toMatchObject({
@@ -3328,6 +3328,26 @@ describe("a Mate searches with its Body", () => {
     } } });
     await h.run("search_step", { searchId: "search-1", mateId: "look-mate", results: [] });
     expect(h.model.searchStep).not.toHaveBeenCalled();
+    expect(h.posted).toEqual([]);
+    expect(perceptions(h.queued)).toEqual([]);
+  });
+
+  it("skips writes when body_change ends the search between the model call and the write transaction (issue 3)", async () => {
+    // First bodySearch call (initial load) returns the search so the model runs.
+    // Second call (inside write transaction re-read) returns null — search was ended concurrently.
+    let call = 0;
+    const ended: unknown[][] = [];
+    const recorded: unknown[][] = [];
+    const h = harness({ crew: lookCrew, observations: [obs1], extra: { deviceActions: {
+      bodySearch: async () => { call += 1; return call === 1 ? makeSearch() : null; },
+      endBodySearch: async (...args: unknown[]) => { ended.push(args); },
+      recordSearchStep: async (...args: unknown[]) => { recorded.push(args); },
+    } } });
+    h.model.searchStep.mockResolvedValueOnce({ outcome: "next", nextSettings: [{ pan: 0.3, tilt: 0, seconds: 30 }], note: "Trying right." });
+    await h.run("search_step", { searchId: "search-1", mateId: "look-mate", results: [] });
+    expect(h.model.searchStep).toHaveBeenCalledTimes(1); // model ran on first load
+    expect(recorded).toHaveLength(0); // no recordSearchStep: search was already gone
+    expect(ended).toHaveLength(0);    // no endBodySearch either
     expect(h.posted).toEqual([]);
     expect(perceptions(h.queued)).toEqual([]);
   });
