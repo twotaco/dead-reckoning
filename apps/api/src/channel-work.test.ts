@@ -190,6 +190,7 @@ function harness(options: Readonly<{
       latest: async () => options.actions ?? [],
       forItselfUses: async () => [],
       claimExploreInvitation: async () => true,
+      openLoop: async () => null,
       runningBodySearch: async () => null,
       bodySearch: async () => null,
       propose: async (...args: unknown[]) => {
@@ -1011,7 +1012,11 @@ describe("the Channel's work", () => {
         await run("perceive", { perception, receiverMateIds: ["moulder"], momentId: "moment-look", mateLines: 0 });
         // With its loop open, Moulder decides the next move; with none, a low Urge keeps it quiet as usual.
         expect(model.speak).toHaveBeenCalledTimes(speaks);
-        if (speaks === 1) expect(model.speak.mock.calls[0]![0].mate.name).toBe("Moulder");
+        if (speaks === 1) {
+          expect(model.speak.mock.calls[0]![0].mate.name).toBe("Moulder");
+          // Its answer must carry its next move or end the loop.
+          expect(model.speak.mock.calls[0]![0].mate.movement?.mustMove).toBe(true);
+        }
       }
     });
 
@@ -2863,6 +2868,17 @@ describe("a Mate learns its own Body: Explore (group 3, Requirement 4)", () => {
     const none = live([explorer({ ...LOOK, status: "unavailable" }, SIDE), crew[1]!, crew[2]!], { extra: { deviceActions: { forItselfUses: async () => uses(SIDE.name, 10) } } });
     await none.run("heartbeat", {});
     expect(invitations(none.queued)).toEqual([]);
+  });
+
+  it("never invites a Mate in the middle of an outing: its Body's movement loop is open", async () => {
+    const claimed: string[] = [];
+    const moving = live([explorer(LOOK), crew[1]!, crew[2]!], { extra: { deviceActions: {
+      openLoop: async () => ({ id: "loop-1", used: 3, budget: 20, sequences: [] }),
+      claimExploreInvitation: async (_env: string, mateId: string) => { claimed.push(mateId); return true; },
+    } } });
+    await moving.run("heartbeat", {});
+    expect(claimed).toEqual([]);
+    expect(invitations(moving.queued)).toEqual([]);
   });
 
   it("invites a Mate at most once in 6 hours: only when the database grants the claim, in the same transaction (review fix)", async () => {

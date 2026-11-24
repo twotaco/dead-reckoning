@@ -123,3 +123,4 @@ Tasks 1 to 4 do not depend on the Safe Return Home and Bounded Movement changes 
 
 - Tasks marked with `*` are optional and can be skipped for a faster first version.
 - Task 5 builds the Safe Return Home and Bounded Movement changes listed in the requirements introduction (5.0) before the loop itself. Tasks 1 to 4 do not need them.
+  - A Moving_Mate's turn after a Look_Again in its open loop carries `mate.movement.mustMove`; `mateTurnSchema` then offers only the movement action, and `MATE_SYSTEM_MOVING` says to send the next move or end the loop with a short line (Requirement 4.12). `inviteToExplore` skips a Mate whose Body has an open loop (4.13). Replay of `moving-search`: every look in an open loop ended in a move or an end of the loop.

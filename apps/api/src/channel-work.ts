@@ -514,8 +514,10 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       // Its uses for itself this hour, read only when some Mate may be invited: an action explored 10 times is spent.
       const invited = explorations({ ...scene, uses: await repositories.deviceActions.forItselfUses(job.environmentId) });
       for (const [mateId, action] of invited) {
-        if (!await repositories.deviceActions.claimExploreInvitation(job.environmentId, mateId)) continue;
         const mate = scene.crew.find((member) => member.id === mateId)!;
+        // Never in the middle of an outing: exploring there took a Mate away from its next move (2026-11-24).
+        if (mate.body !== null && await repositories.deviceActions.openLoop(job.environmentId, mate.body.providerId) !== null) continue;
+        if (!await repositories.deviceActions.claimExploreInvitation(job.environmentId, mateId)) continue;
         await deliver(repositories, job.environmentId, {
           id: platformPerceptionId("explore", job.id, mateId), kind: "told", source: mate.body?.alias ?? mate.name,
           summary: exploreInvitation(action.label), at: new Date(now()).toISOString(), from: "director",
@@ -1932,7 +1934,9 @@ function speakInput(
     scenario: scene.scenario,
     situation: scene.situation,
     facts: scene.facts,
-    mate: mateSide(scene, mate, recalled, movement),
+    // After a Look_Again in its own open loop, its answer must carry its next move or end the loop.
+    mate: mateSide(scene, mate, recalled, movement !== undefined && movement.loop !== null
+      && sensed?.observationType === LOOK_AGAIN && sensed.providerId === mate.body?.providerId ? { ...movement, mustMove: true } : movement),
     crew: scene.crew.filter((member) => member.id !== mate.id).map((member) => crewMember(member, scene.actions)),
     // Direction is for the owner to see; to the Mates it is private stage direction.
     recent: scene.told.filter((line) => line.kind !== "director"),

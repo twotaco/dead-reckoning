@@ -696,6 +696,11 @@ describe("Urge from what the Mate holds (group 11)", () => {
       expect(step.items.properties.headingChange!.properties!.unit).toMatchObject({ enum: ["degrees"] });
       expect(step.items.properties.speed!.properties!.value).toMatchObject({ minimum: 50, maximum: 150 });
       expect(step.items.description).toContain("reverse 50 to 200 mm");
+      // After a look in its open loop, the only action it may answer with is its next move (or ending the loop).
+      const must = mateTurnSchema({ ...turnInput, mate: { ...turnInput.mate, movement: { limits: [], bodyState: "waiting_away", loop: { used: 2, budget: 20, moves: [] }, steps, mustMove: true } } }) as {
+        properties: { propose: { properties: { action: { enum: string[] } } } };
+      };
+      expect(must.properties.propose.properties.action.enum).toEqual(["local.action.bounded-movement-sequence"]);
       // Without known step rules, the plain format stays.
       const plain = mateTurnSchema({ ...turnInput, mate: { ...turnInput.mate, movement: { limits: [], bodyState: "home", loop: null } } }) as typeof schema;
       expect(plain.properties.propose.properties.sequence.properties.steps.items.properties.direction!.enum).toBeUndefined();

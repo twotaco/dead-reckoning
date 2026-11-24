@@ -255,6 +255,12 @@ export type MateTurnInput = Readonly<{
       limits: readonly string[];
       bodyState: "home" | "waiting_away" | "returning" | "stuck" | "unknown";
       /**
+       * True on its turn after a Look_Again in its own open Movement_Loop: its answer must carry its next move or end the
+       * loop, so the loop never idles out because the Mate only talked (2026-11-24: it stopped moving to avoid repeating
+       * itself). The response format allows only the movement action then.
+       */
+      mustMove?: boolean;
+      /**
        * The exact words, units and ranges its Body's steps take, from its movement policy and the owner's settings. The
        * response format offers only these, so a move is never refused for a word or a unit. Absent when unknown.
        */
@@ -870,6 +876,12 @@ const MAX_PROPOSED_SETTINGS = 8;
  * The first value for a name stays. A value for a setting of type number that is a number written as text becomes
  * that number; nothing else is checked here, because the database is the one place that checks a setting.
  */
+/** A value written as digits becomes a number, for settings checked without the action's own list of settings. */
+function numbersAsNumbers(settings: Record<string, string | number>): Record<string, string | number> {
+  return Object.fromEntries(Object.entries(settings).map(([name, value]) =>
+    [name, typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value)) ? Number(value) : value]));
+}
+
 function proposedSettings(raw: unknown, declared: Readonly<Record<string, ActionSettingEntry>> | undefined, rescued: RescueNote): Record<string, string | number> {
   const pairs: [unknown, unknown][] = Array.isArray(raw)
     ? raw.filter(isRecord).map((pair) => [pair.name, pair.value])
@@ -1374,6 +1386,21 @@ export function thoughtMayLearn(input: ThoughtInput): boolean {
 }
 
 /** The response format of one line: it may address only the crew, propose only the Mate's own actions, and ground a move only in ids this request gave. */
+/**
+ * One use's settings, as name and value pairs like a proposal's: a structured answer cannot fill an object whose keys
+ * it is not given, so a bare object always came back empty and every use ran with its defaults.
+ */
+const USE_SETTINGS_SCHEMA = {
+  type: "array",
+  description: "One use: the values for the settings the action lists, as name and value pairs (a number written as digits). Leave a setting out to take its default.",
+  items: {
+    type: "object",
+    additionalProperties: false,
+    required: ["name", "value"],
+    properties: { name: { type: "string" }, value: { type: "string" } },
+  },
+};
+
 const SEARCH_SCHEMA_BASE = {
   type: "object",
   additionalProperties: false,
@@ -1382,7 +1409,7 @@ const SEARCH_SCHEMA_BASE = {
   properties: {
     action: { type: "string", description: "The id of your forItself action to use for the search." },
     goal: { type: "string", description: "What you are searching for, in 1 to 200 characters." },
-    first: { type: "array", minItems: 1, maxItems: 6, description: "1 to 6 settings objects for the first step, each a valid settings object for the action.", items: { type: "object" } },
+    first: { type: "array", minItems: 1, maxItems: 6, description: "1 to 6 uses for the first step, run one after another; each is that use's settings.", items: USE_SETTINGS_SCHEMA },
   },
 };
 
@@ -1417,7 +1444,7 @@ export function mateTurnSchema(input: MateTurnInput): object {
         properties: {
           ...proposeProperties,
           ...(looks ? { forItself } : {}),
-          action: { ...propose.properties.action, enum: ["", ...own] },
+          action: { ...propose.properties.action, enum: input.mate.movement?.mustMove === true ? [BOUNDED_MOVEMENT_CAPABILITY] : ["", ...own] },
           grounds: idsOnly(givenIds(input), propose.properties.grounds.description),
           // A Body whose step rules are known is offered only steps it accepts: a wrong word or unit refuses the whole move.
           ...(input.mate.movement?.steps === undefined ? {} : {
@@ -1733,7 +1760,7 @@ const MATE_SYSTEM_PICTURES = `Pictures: when you show the picture you just sense
 const MATE_SYSTEM_ACTIONS = `Actions: you may propose one of your own actions: propose.action is its id, and propose.settings gives values for the settings it lists (leave one out for its default). Each action says what it does and what it returns, and does only that. It runs later: on its own when actsOnItsOwn is true and its limits do not say a person approves it, otherwise once a person approves it (a person asking for it is their approval; an action marked noApproval runs when you propose it). When you propose, say plainly, in everyday words (warm white, half brightness, a short run), what you are asking for and why, never its settings' numbers or units: it is not happening until it runs. What it returns (a picture, a reading or a path) arrives from your device later; until then you have nothing new about it, so don't narrate it. If myAction is present, one of yours is already waiting or running: don't propose again, or bring it up unless someone asks. If myRefusal is present, your last proposal didn't go ahead, and it says why: don't propose it again while that holds. Only a person can approve an action. Propose rarely: when a person asked, or when acting would really change what happens next, and never the same thing twice in a row. When a person asks you to find something you cannot see yet, search instead (Searching).
 For yourself: an action marked forItself gives something back, and you may use it just to find something out, with propose.forItself true. What it gives back reaches you alone, and nothing is posted in the channel. Share what you found only when it matters, in a line of your own (with showImage for a picture). When it needs no approval you need say nothing to use it for yourself; otherwise say what you are asking for, as for any proposal.
 An action marked unexplored is one you have not learned yet: when nothing more pressing is going on, use it for yourself several times with different settings, to learn what it does, which way is which, where its limits are and what you can see or change with it, and record what you learned in learned.
-Searching: when search is offered and someone asks you to find or look for something you cannot see now (where is it? is it there? keep looking until you find it), start a Search instead of proposing looks one at a time: give the goal, the action id, and 1 to 6 settings objects for the first step in first; spread them across the range to sweep. The action runs for each, and after each step you decide privately whether you found it, want to try more, or give up. Nothing is posted while it runs; when it ends you are told what it found, and then you say so once. In your line now, say briefly that you are looking. Propose a single look instead only when a person asks for that one look (turn there, show me that). Don't search while something of yours is waiting or running.`;
+Searching: when search is offered and someone asks you to find or look for something you cannot see now (where is it? is it there? keep looking until you find it), start a Search instead of proposing looks one at a time: give the goal, the action id, and 1 to 6 uses for the first step in first, each as its settings in name and value pairs; spread them across the range to sweep. The action runs for each, and after each step you decide privately whether you found it, want to try more, or give up. Nothing is posted while it runs; when it ends you are told what it found, and then you say so once. In your line now, say briefly that you are looking. Propose a single look instead only when a person asks for that one look (turn there, show me that). Don't search while something of yours is waiting or running.`;
 
 /** What one step of a Search shows and what the model decided. */
 export type SearchStepDecision = Readonly<{
@@ -1770,7 +1797,7 @@ function searchStepSchema(capabilityId: string, citableIds: readonly string[], h
     properties: {
       outcome: { type: "string", enum: ["found", "next", "give_up"], description: "found: you found what you were looking for. next: try again with new settings. give_up: stop searching." },
       observationId: { type: ["string", "null"], description: "Only when outcome is found: the id from results that showed it, or null." },
-      nextSettings: { type: "array", minItems: 1, maxItems: 6, description: "Only when outcome is next: 1 to 6 settings objects for the next step.", items: { type: "object" } },
+      nextSettings: { type: "array", minItems: 1, maxItems: 6, description: "Only when outcome is next: 1 to 6 uses for the next step; each is that use's settings.", items: USE_SETTINGS_SCHEMA },
       note: { type: "string", description: "What you found, what you are trying, or why you are giving up. At most 200 characters." },
       ...learned,
     },
@@ -1797,7 +1824,7 @@ export function validateSearchStepResult(
   }
   if (outcome === "next") {
     const next = Array.isArray(raw.nextSettings) ? raw.nextSettings : [];
-    const nextSettings = next.slice(0, 6).filter(isRecord).map((s) => proposedSettings(s, undefined, rescued));
+    const nextSettings = next.slice(0, 6).filter((s) => isRecord(s) || Array.isArray(s)).map((s) => numbersAsNumbers(proposedSettings(s, undefined, rescued)));
     if (nextSettings.length === 0) return { outcome: "give_up", note: note || "gave nothing to try next", ...learnedOut };
     return { outcome: "next", nextSettings, note, ...learnedOut };
   }
@@ -1806,7 +1833,7 @@ export function validateSearchStepResult(
 
 const SEARCH_STEP_SYSTEM = `You are searching for a goal using one of your Body's actions, privately. Each step you see what the action returned across one or more uses. Based on what you found in this step and the steps before it, decide:
 found: you found what you were searching for. Give the observationId from results that showed it (or null if none did directly), and a note of at most 200 characters saying what you found.
-next: you have not found it yet but want to try again with different settings. Give 1 to 6 settings objects for the next step in nextSettings, and a note of at most 200 characters saying what you are trying.
+next: you have not found it yet but want to try again with different settings. Give 1 to 6 uses for the next step in nextSettings, each as its settings in name and value pairs, and a note of at most 200 characters saying what you are trying.
 give_up: you cannot find it or have tried enough. Give a note of at most 200 characters saying why.
 
 When choosing settings for a next step:
@@ -1815,7 +1842,7 @@ Sweep when unsure: when you do not yet know where to look, send multiple uses (u
 
 const MATE_SYSTEM_SPEAKING = `Speaking aloud: sayAloud is said through your device's speaker to the people near it, the room. say is only in the channel, and the room does not hear it. Use sayAloud to answer a person who spoke to you near your device, or to tell the room something it should hear, in one or two short sentences, and use say for the channel. Never read your channel conversation aloud. When a limit of your speaker rules it out, don't use sayAloud. A line in recent marked saidAloud was said aloud by its speaker to the people near it. If myRefusal says saying it aloud didn't go ahead, your last words were not heard in the room, and it says why: don't say them aloud again while that holds.`;
 
-const MATE_SYSTEM_MOVING = `Moving: your device can move in short bounded steps, and mate.movement says its limits, where it is, and how many moves you have used and have left: plan your search to fit them. Move only for a reason you can point to: put the ids of what you were given this turn in propose.grounds, and say in propose.intendedResult what you hope to see; for a search, name the question you are answering, without predicting the answer. If a sense of yours has a facing, that is the way its picture points relative to your front, so moving toward what you see may mean turning or reversing. To explore, steer step by step rather than starting a timed run. Starting at its home, your device backs off and turns around by itself before your first step, so plan your first move from facing away from home. After each move you get a new picture from where you stopped and what was measured: look at it and send your next move. If a sensor stopped a move (something in the way, an edge, being lifted), your device stopped where it was and the loop is still open: back up, turn away or try another way. When the picture report says your home is close by, don't turn or back up into it. You may take another picture or use another action while the loop is open, but your device goes home by itself if you wait too long between moves. When you have found what you were looking for, or have nothing more to try, end the loop with propose.endLoop true and say what you found: your device then goes home by itself. If mate.movement says it is stuck, its way home failed: say so plainly, and ask a person for help or ask it to go home. A Director's request to move is a pointer; you may decline.`;
+const MATE_SYSTEM_MOVING = `Moving: your device can move in short bounded steps, and mate.movement says its limits, where it is, and how many moves you have used and have left: plan your search to fit them. Move only for a reason you can point to: put the ids of what you were given this turn in propose.grounds, and say in propose.intendedResult what you hope to see; for a search, name the question you are answering, without predicting the answer. If a sense of yours has a facing, that is the way its picture points relative to your front, so moving toward what you see may mean turning or reversing. To explore, steer step by step rather than starting a timed run. Starting at its home, your device backs off and turns around by itself before your first step, so plan your first move from facing away from home. After each move you get a new picture from where you stopped and what was measured: look at it and send your next move. If a sensor stopped a move (something in the way, an edge, being lifted), your device stopped where it was and the loop is still open: back up, turn away or try another way. When the picture report says your home is close by, don't turn or back up into it. You may take another picture or use another action while the loop is open, but your device goes home by itself if you wait too long between moves. When mate.movement.mustMove is true, your answer must carry your next move, or end the loop: keep your line short, a few words is enough, and never hold back a move to avoid repeating yourself. When you have found what you were looking for, or have nothing more to try, end the loop with propose.endLoop true and say what you found: your device then goes home by itself. If mate.movement says it is stuck, its way home failed: say so plainly, and ask a person for help or ask it to go home. A Director's request to move is a pointer; you may decline.`;
 
 /** The last line of each request, after its data and its task (`prompts.md`). Field names are the input's own. */
 const THINK_CLOSING = "Based on the above, think about perception as mate.name.";
