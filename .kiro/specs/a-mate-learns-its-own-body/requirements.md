@@ -14,6 +14,8 @@ On 24 November 2026 a camera Mate whose Body could turn told its owner three tim
 
 None of this is particular to one camera or one Mate. Any device has actions whose numbers only mean something once they are tried in their place. So this story is about every Body: an action's **Risk**, from its registry entry, decides whether a Mate may run it on its own, not whether the owner has tried it first; a Mate tests its own actions; and what it learns is kept as **Body_Knowledge**, evidence-backed and apart from its story memory.
 
+**Added later on 24 November 2026 (Requirement 8).** Once its camera could turn freely, a Mate asked to find the fireplace did find it, the hard way. Every look was its own Channel turn, with the other Mates joining in and every picture posted. The camera swung back to where it started after each look, so each step began from nothing. And it asked the owner for "bounds" that were not needed. It looked once in one direction, reasoned that the fireplace must be the other way, and looked again: the judgement was there, and the platform made it slow, public and forgetful. A person should be able to ask a Mate to look for something and have it search with its Body: act, look at what came back, decide, act again, privately, until it finds it or gives up, and then say once what it found.
+
 **Replaced requirements:**
 
 | Story | Requirement | Now |
@@ -40,6 +42,10 @@ This story builds on, and does not redefine:
 - **Body_Knowledge**: a Mate's active Body_Facts. It is not a memory or a belief of Grounded memory and continuity, and those never change it.
 - **Body_Change**: a capability of a Mate's own Body that starts or stops working, becomes untried again, is turned on or off, or is added or removed.
 - **Unexplored**: an action of a Mate's own Body, in use, whose Risk is `none` or `low`, that gives something back, and about which the Mate has no Body_Fact.
+- **Search**: a Mate using one action of its own Body for itself, again and again, toward a Goal it states, deciding each next use from what the last ones gave back, until it finds what it is looking for, gives up, or reaches a Search_Limit.
+- **Goal**: what a Search is looking for, in the Mate's own words, 1 to 200 characters ("the fireplace", "whether the back door is open").
+- **Search_Step**: one decision inside a Search: one to six uses of the action, chosen together by the Mate and run one after another with no decision between them, whose results reach it together. A step of several uses spread across the action's range is a sweep.
+- **Search_Limit**: at most 12 uses and 4 minutes per Search, and at most 3 Searches per Mate per hour.
 
 ## Requirements
 
@@ -125,3 +131,20 @@ This story builds on, and does not redefine:
 2. THE proposal, approval, claim and outcome path, the Saved_View and Owner_Range rules except as above, and row-level security SHALL stay as they are.
 3. THE Capability_Brief budget of A Mate knows its Body SHALL hold. Body_Knowledge is given beside the briefs, not inside them.
 4. Every rule in this story SHALL be stated in terms of Bodies, capabilities, Risk and registry entries, never one device model, one Mate or one World.
+
+### Requirement 8: A Mate Searches With Its Body
+
+**User Story:** As a maker, I want to ask a Mate to look for something and have it work out how with its Body, so that I never have to tell it which numbers to use.
+
+#### Acceptance Criteria
+
+1. IN a turn, a Mate SHALL be able to start a Search, naming a Goal, one action of its own Body, and its first Search_Step. A Search SHALL start only for an action the Mate may use for itself (it gives something back and does not move the Body), that is in use, whose Risk is `none` or `low`, and that would run without a person now (Requirement 2.3), while the Body has no action waiting or running and no other Search. Otherwise it SHALL be refused, and the Mate told why, privately.
+2. EACH use in a Search SHALL be a For_Itself use: what comes back SHALL reach the Mate alone, and nothing SHALL be posted in the Channel until the Search ends. The uses of a Search SHALL NOT be held back by `useInterval` and SHALL NOT count as Learning_Uses; the Search_Limit holds them instead.
+3. WHEN every use of a Search_Step has come back, THE Dead_Reckoning_System SHALL ask the Mate, privately and with nothing posted, for its next decision. It SHALL give the Mate its Goal, the action as its Capability_Brief gives it, its Body_Knowledge, each earlier step's settings with the Mate's own note of what it saw, and what this step gave back, pictures included. The Mate SHALL answer with a note of what it saw (at most 200 characters), and either that it found the Goal, or its next Search_Step, or that it gives up.
+4. WHILE a Search runs, its uses SHALL follow one another without a person and without the Channel's turn order. An action that holds the Body and then puts it back SHALL be used so that the Body is put back once, after the last use, not between uses.
+5. A Search SHALL end when the Mate finds the Goal, gives up, or reaches its Search_Limit; when a use of it fails or is refused; or when the action is switched off, set Not using, or its Body is paused. Its other uses SHALL then not run.
+6. WHEN a Search ends, THE Dead_Reckoning_System SHALL give the Mate one private Perception saying how it ended, in plain words, with the Goal, how many uses it made, its last note, and the picture or reading that showed the Goal when it found it. The Mate SHALL decide what to say from it like any other Perception, and MAY share that picture in its line.
+7. IN its decisions and when its Search ends, a Mate SHALL be able to record Body_Facts (Requirement 3) and name a Saved_View (Requirement 5) from what its Search gave back, by the same rules, so that what it found is kept.
+8. THE Mate's instructions SHALL say: when a person asks you to look for something, or you want to find something with your Body, start a Search rather than proposing one use at a time; begin with a sweep across the range you may use when you do not yet know where to look; use what you have learned about your Body to choose each next step.
+9. THE device page SHALL list each Search in its Body's activity: its Goal, its Mate, how it ended and how many uses it made, with the picture that showed the Goal where there is one.
+10. A Search SHALL be kept and read under its World's row-level security.
