@@ -674,6 +674,32 @@ describe("Urge from what the Mate holds (group 11)", () => {
       const schema = mateTurnSchema(turnInput) as ReturnType<typeof schemaOf>;
       expect(schema.properties.propose!.properties!.action!.enum).toEqual([""]);
     });
+
+    it("offers a moving Mate only the step words, units and ranges its Body accepts, so a move is never refused for them", () => {
+      const steps = {
+        straight: { directions: ["forward", "reverse"], unit: "mm", min: 50, max: 500, most: { forward: 500, reverse: 200 } },
+        turn: { directions: ["left", "right"], unit: "degrees", min: 5, max: 180 },
+        speed: { unit: "mm/s", min: 50, max: 150 },
+        most: 5,
+      };
+      const schema = mateTurnSchema({ ...turnInput, mate: { ...turnInput.mate, movement: { limits: [], bodyState: "home", loop: null, steps } } }) as {
+        properties: { propose: { properties: { sequence: { properties: { steps: {
+          maxItems: number; items: { description: string; properties: Record<string, { enum?: string[]; properties?: Record<string, { enum?: string[]; minimum?: number; maximum?: number }> }> };
+        } } } } } };
+      };
+      const step = schema.properties.propose.properties.sequence.properties.steps;
+      expect(step.maxItems).toBe(5);
+      expect(step.items.properties.kind!.enum).toEqual(["straight", "turn"]);
+      expect(step.items.properties.direction!.enum).toEqual(["forward", "reverse", "left", "right"]);
+      expect(step.items.properties.distance!.properties!.unit).toMatchObject({ enum: ["mm"] });
+      expect(step.items.properties.distance!.properties!.value).toMatchObject({ minimum: 50, maximum: 500 });
+      expect(step.items.properties.headingChange!.properties!.unit).toMatchObject({ enum: ["degrees"] });
+      expect(step.items.properties.speed!.properties!.value).toMatchObject({ minimum: 50, maximum: 150 });
+      expect(step.items.description).toContain("reverse 50 to 200 mm");
+      // Without known step rules, the plain format stays.
+      const plain = mateTurnSchema({ ...turnInput, mate: { ...turnInput.mate, movement: { limits: [], bodyState: "home", loop: null } } }) as typeof schema;
+      expect(plain.properties.propose.properties.sequence.properties.steps.items.properties.direction!.enum).toBeUndefined();
+    });
   });
 
   describe("the instructions for each Mate's Body", () => {

@@ -254,6 +254,11 @@ export type MateTurnInput = Readonly<{
       /** From Bounded Movement's reported status, in plain words and declared units. */
       limits: readonly string[];
       bodyState: "home" | "waiting_away" | "returning" | "unknown";
+      /**
+       * The exact words, units and ranges its Body's steps take, from its movement policy and the owner's settings. The
+       * response format offers only these, so a move is never refused for a word or a unit. Absent when unknown.
+       */
+      steps?: StepRules;
       loop: Readonly<{
         used: number;
         budget: number;
@@ -1149,6 +1154,65 @@ export function validateDecision(raw: unknown, input: ReflectionInput, rescued: 
 
 // ── Bedrock ─────────────────────────────────────────────────────────────────
 
+/** One kind of step's allowed directions, its quantity's unit and range, from a Body's movement policy and settings. */
+export type StepKindRule = Readonly<{
+  directions: readonly string[]; unit: string; min: number; max: number;
+  /** Each direction's own largest step, when they differ (a Body may reverse less far than it goes forward). */
+  most?: Readonly<Record<string, number>>;
+}>;
+
+/** What one step of a Body's movement may be: straight and turn steps, their speed, and how many steps a move holds. */
+export type StepRules = Readonly<{
+  straight?: StepKindRule;
+  turn?: StepKindRule;
+  speed: Readonly<{ unit: string; min: number; max: number }>;
+  most: number;
+}>;
+
+/** A quantity in exactly one unit, within a range: the response format of one step's distance, turn or speed. */
+function quantityIn(unit: string, min: number, max: number): object {
+  return {
+    type: "object",
+    additionalProperties: false,
+    required: ["value", "unit"],
+    properties: { value: { type: "number", minimum: min, maximum: max }, unit: { type: "string", enum: [unit] } },
+  };
+}
+
+/**
+ * The response format of a move's steps for a Body whose step rules are known: only its directions, its units and its
+ * ranges, and at most its number of steps. A straight step's direction and a turn step's are listed together, with
+ * which is which in the description.
+ */
+function stepsSchema(rules: StepRules): object {
+  const kinds = [rules.straight === undefined ? null : "straight", rules.turn === undefined ? null : "turn"].filter((kind): kind is string => kind !== null);
+  const reach = (rule: StepKindRule) => rule.most === undefined
+    ? `${rule.min} to ${rule.max} ${rule.unit}`
+    : rule.directions.map((direction) => `${direction} ${rule.min} to ${rule.most![direction] ?? rule.max} ${rule.unit}`).join(", ");
+  const says = [
+    rules.straight === undefined ? null : `a straight step goes ${rules.straight.directions.join(" or ")} by a distance (${reach(rules.straight)})`,
+    rules.turn === undefined ? null : `a turn step turns ${rules.turn.directions.join(" or ")} by a headingChange (${reach(rules.turn)})`,
+  ].filter((part): part is string => part !== null).join("; ");
+  return {
+    type: "array",
+    minItems: 1,
+    maxItems: rules.most,
+    items: {
+      type: "object",
+      additionalProperties: false,
+      required: ["kind", "direction", "speed"],
+      description: `One step: ${says}; each at a speed of ${rules.speed.min} to ${rules.speed.max} ${rules.speed.unit}. Give distance only for a straight step and headingChange only for a turn.`,
+      properties: {
+        kind: { type: "string", enum: kinds },
+        direction: { type: "string", enum: [...(rules.straight?.directions ?? []), ...(rules.turn?.directions ?? [])] },
+        ...(rules.straight === undefined ? {} : { distance: quantityIn(rules.straight.unit, rules.straight.min, rules.straight.max) }),
+        ...(rules.turn === undefined ? {} : { headingChange: quantityIn(rules.turn.unit, rules.turn.min, rules.turn.max) }),
+        speed: quantityIn(rules.speed.unit, rules.speed.min, rules.speed.max),
+      },
+    },
+  };
+}
+
 const QUANTITY_SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -1311,6 +1375,10 @@ export function mateTurnSchema(input: MateTurnInput): object {
           ...(looks ? { forItself } : {}),
           action: { ...propose.properties.action, enum: ["", ...own] },
           grounds: idsOnly(givenIds(input), propose.properties.grounds.description),
+          // A Body whose step rules are known is offered only steps it accepts: a wrong word or unit refuses the whole move.
+          ...(input.mate.movement?.steps === undefined ? {} : {
+            sequence: { ...propose.properties.sequence, properties: { steps: stepsSchema(input.mate.movement.steps) } },
+          }),
         },
       },
     },

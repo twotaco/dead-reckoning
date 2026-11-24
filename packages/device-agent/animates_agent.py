@@ -56,7 +56,7 @@ try:  # A board's voice and sense of motion: speaker, microphones, button, light
 except ImportError:
     voice_and_motion = None  # type: ignore[assignment]
 
-VERSION = "0.6.1"
+VERSION = "0.6.2"
 SUPERVISE_SECONDS = 1  # well inside Safe Return Home's 5-second detection and start delays
 REST_CHECK_SECONDS = 5  # how often the board lets a Body at home go back to charging
 RETURN_SYNC_SECONDS = 60  # how often the board fetches the owner's return settings and reports status
@@ -1686,16 +1686,34 @@ def camera_facing(config: dict) -> str | None:
     return facing if facing in CAMERA_FACINGS else None
 
 
+def camera_rotation(config: dict) -> int:
+    """
+    How far the camera is turned in its mount, from the board's configuration (cameraRotation): 180 for a camera fitted
+    upside down, so its pictures are turned the right way up before anyone sees them. 0 otherwise.
+    """
+    rotation = config.get("cameraRotation") if isinstance(config, dict) else None
+    return 180 if rotation == 180 else 0
+
+
+def still_command(tool: str, target: str, rotation: int) -> list:
+    """The camera tool's arguments for one still, turned the right way up when the camera is mounted upside down."""
+    return [tool, "-n", "-t", "800", "--width", "1024", "--height", "768", "-q", "80",
+            *(["--rotation", "180"] if rotation == 180 else []), "-o", target]
+
+
 def take_still() -> bytes | None:
-    """One JPEG from the board's camera, or None if there is no camera or it didn't work."""
+    """One JPEG from the board's camera, the right way up, or None if there is no camera or it didn't work."""
     tool = next((t for t in ("rpicam-still", "libcamera-still") if shutil.which(t)), None)
     if tool is None:
         return None
+    try:
+        rotation = camera_rotation(load_config())
+    except (OSError, ValueError):
+        rotation = 0
     with CAMERA_LOCK, tempfile.TemporaryDirectory() as folder:
         target = os.path.join(folder, "still.jpg")
         try:
-            subprocess.run([tool, "-n", "-t", "800", "--width", "1024", "--height", "768", "-q", "80", "-o", target],
-                           capture_output=True, timeout=30)
+            subprocess.run(still_command(tool, target, rotation), capture_output=True, timeout=30)
             with open(target, "rb") as handle:
                 data = handle.read()
         except (OSError, subprocess.SubprocessError):

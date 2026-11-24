@@ -986,6 +986,32 @@ describe("the Channel's work", () => {
       expect(model.speak.mock.calls[1]![0].mate.movement).toBeUndefined();
     });
 
+    it("tells a Moving_Mate the exact step words, units and ranges its Body accepts", async () => {
+      const { run, model } = harness({ crew: cast, extra: { ...body, deviceActions: { openLoop: async () => null } } });
+      await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+      const steps = model.speak.mock.calls[0]![0].mate.movement!.steps!;
+      expect(steps.straight).toMatchObject({ unit: "mm", most: { forward: 500, reverse: 200 } });
+      expect(steps.turn).toMatchObject({ unit: "degrees", max: 180 });
+      expect(steps.speed.unit).toBe("mm/s");
+    });
+
+    it("gives the Mate whose Body waits after a move the next turn, however little it wants to speak", async () => {
+      const look: ChannelObservation = {
+        id: "obs-look", providerId: "p-roomba", providerAlias: "Moulder's chassis", observationType: "local.telemetry.look-again",
+        fact: { capability: "local.telemetry.look-again", askedFor: "a1", summary: "Moved back 200 mm and turned 180 degrees." }, at: "2026-11-07T02:14:00.000Z", mediaIds: [],
+      };
+      const perception = { id: "obs-look", kind: "sensed" as const, source: "Moulder's chassis", summary: "Moved back 200 mm.", at: look.at, from: "reading" as const };
+      const quiet = async (input: ThoughtInput): Promise<MateThought> => ({ urgeStep: "nothing", urge: 0.1, importance: 2, reason: "r", text: `${input.mate.name} watches.`, cites: [] });
+      for (const [open, speaks] of [[loop, 1], [null, 0]] as const) {
+        const { run, model } = harness({ crew: cast, observations: [look], extra: { ...body, deviceActions: { openLoop: async () => open } } });
+        model.think.mockImplementation(quiet);
+        await run("perceive", { perception, receiverMateIds: ["moulder"], momentId: "moment-look", mateLines: 0 });
+        // With its loop open, Moulder decides the next move; with none, a low Urge keeps it quiet as usual.
+        expect(model.speak).toHaveBeenCalledTimes(speaks);
+        if (speaks === 1) expect(model.speak.mock.calls[0]![0].mate.name).toBe("Moulder");
+      }
+    });
+
     it("tells a Moving_Mate which way its camera faces, and marks senses that take pictures", async () => {
       const withCamera: ChannelMate = { ...mover, body: { ...mover.body!, capabilities: [...mover.body!.capabilities,
         { name: "pi.camera.frame-observation", kind: "read", summary: "A still from its camera.", status: "available" as const, facing: "rear" }] } };

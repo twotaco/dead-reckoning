@@ -57,6 +57,7 @@ The owner decided on 2026-11-17 that these changes are built in this story, not 
 3. WHILE a Movement_Loop is open, THE Channel SHALL give the Moving_Mate the sequences used and remaining under the Move_Budget, and the measured distance and turn of each completed sequence in the loop.
 4. WHERE a Body has an Image_Sense, THE Channel SHALL tell the Moving_Mate its Image_Sense_Facing, so that moving toward what it sees uses the matching direction.
 5. THE Channel SHALL give a Moving_Mate's turn no movement ability when its Body does not expose the bounded movement capability.
+6. WHERE its Body's movement policy and active settings are known, THE response format of a Moving_Mate's turn SHALL offer only the steps that Body accepts: its enabled directions, the unit its policy declares for each quantity, each quantity from its Safe Minimum to its active limit, and at most its step count, with each direction's own limit stated where they differ. A move SHALL NOT be refused for a direction word or a unit the format could have ruled out.
 
 ### Requirement 2: Ground Every Move in What the Mate Observed
 
@@ -90,12 +91,13 @@ The owner decided on 2026-11-17 that these changes are built in this story, not 
 #### Acceptance Criteria
 
 1. WHEN a sequence in a Movement_Loop ends for any reason, THE Local_Device_Agent SHALL take one Look_Again after the final Stop_Effect and before the next Propulsive_Movement_Effect.
-2. WHERE the Body has an Image_Sense, THE Look_Again SHALL include one picture from it.
+2. WHERE the Body has an Image_Sense, THE Look_Again SHALL include one picture from it, the right way up: a Body whose camera is fitted upside down SHALL say so in its board's configuration, and the Local_Device_Agent SHALL turn every still it takes before sending it.
 3. THE Look_Again SHALL include the sequence's terminal reason and the measured distance and turn from its Sequence_Execution_Result, and SHALL link to the sequence's Action_Record.
 4. WHEN the Animates_Service receives a Look_Again, THE Channel SHALL wake the Moving_Mate with it, giving the Mate the picture as its own Body's Observation.
 5. WHEN a Moving_Mate receives a Look_Again, THE Moving_Mate SHALL be permitted to propose a Continuation_Sequence, show the picture in the Channel, say what it found, or end the Movement_Loop.
 6. THE Channel SHALL give another Mate the Look_Again's picture only after the Moving_Mate shows it in the Channel, as frozen Dead Reckoning Requirement 5.13 requires.
 7. IF a Look_Again cannot be taken or delivered, THEN THE Local_Device_Agent SHALL report the failure as a factual Observation, and the Movement_Loop SHALL end.
+8. WHEN a Look_Again reaches a Moving_Mate whose Movement_Loop is open, THE Channel SHALL give that Mate the turn after its Thought, whatever its Urge to speak, so that it decides the next move or ends the loop before the Idle_Timeout.
 
 ### Requirement 5: Keep Each Loop Bounded and Safe
 
@@ -180,3 +182,4 @@ Requirements updated by GoodVibes from requests made while building.
 | Date | Requirement | Change | Request | Commit |
 |---|---|---|---|---|
 | 2026-11-16 | 6.6 | New: a refused proposal is reported in the Channel with the real reason, and the Mate is told. | "you can do the open gap 1 while we wait" | 64d49fb |
+| 2026-11-24 | 1.6, 4.8 | New: the response format offers only the steps the Body accepts, and a Look_Again in an open loop always gives its Mate the turn. In a live World on 24 November, both steering requests a Moving_Mate made that afternoon were refused for a word or a unit ("must be one of forward, reverse", "unit must be degrees"). 4.8 is a guard: a loop whose Mate gets no turn waits out its Idle_Timeout and goes home. 4.2: the Body's camera had been refitted upside down, so its Mate read the floor as the ceiling ("cables overhead"). | "connect directly to the Pi and start experimenting… make sure that an LLM can drive the device" | |

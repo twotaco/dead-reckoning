@@ -1,8 +1,8 @@
-import type { DirectorChoice, MateTurnInput } from "@dead-reckoning/application";
-import { BOUNDED_MOVEMENT_CAPABILITY } from "@dead-reckoning/domain";
+import type { DirectorChoice, MateTurnInput, StepKindRule, StepRules } from "@dead-reckoning/application";
+import { BOUNDED_MOVEMENT_CAPABILITY, type BoundedMovementPolicy } from "@dead-reckoning/domain";
 import type { ChannelMate, TenantRepositories } from "@dead-reckoning/postgres";
 
-import { movementCapabilityView, type MovementLoopView } from "./movement-capability.js";
+import { movementCapabilityView, movementPolicyFor, type MovementLoopView } from "./movement-capability.js";
 import { memberStillPath } from "./skin-images.js";
 import type { ReportedReturnStatus } from "./return-policy.js";
 
@@ -25,7 +25,10 @@ export async function movementFor(repositories: TenantRepositories, environmentI
   const loop = await repositories.deviceActions.openLoop(environmentId, body.providerId);
   const returned = await repositories.returnPolicy.state(environmentId, body.providerId);
   const bodyState = bodyStateOf(returned?.reportedStatus ?? null, loop !== null && loop.sequences.every((sequence) => sequence.finished));
+  const policy = state === null ? null : movementPolicyFor(state.modelSlug);
+  const steps = policy === null || view === null ? null : stepRules(policy, new Map(view.settings.map((setting) => [setting.name, setting.activeValue])));
   return {
+    ...(steps === null ? {} : { steps }),
     limits: view === null ? [] : [
       view.readiness === "available" ? "Movement is ready." : `Movement is not ready (${view.readiness}).`,
       ...view.readinessFailures,
@@ -38,6 +41,39 @@ export async function movementFor(repositories: TenantRepositories, environmentI
       moves: loop.sequences.filter((sequence) => sequence.finished).map((sequence, index) => moveWords(index + 1, sequence.response)),
     },
   };
+}
+
+/**
+ * The exact steps a Body accepts: each enabled direction, the unit its policy declares, from its Safe Minimum up to the
+ * owner's active setting (the largest of a kind's directions), the speed's range, and the steps one move may hold.
+ * Null when a value the steps need is missing, so the Mate gets the plain response format instead.
+ */
+export function stepRules(policy: BoundedMovementPolicy, active: ReadonlyMap<string, number>): StepRules | null {
+  const range = (name: string) => {
+    const definition = policy.values[name];
+    const value = active.get(name);
+    return definition === undefined || value === undefined ? null : { unit: definition.unit, min: definition.safeMinimum, max: value };
+  };
+  const kind = (which: "straight" | "turn"): StepKindRule | null | undefined => {
+    const directions = policy.enabledDirections[which];
+    if (directions.length === 0) return undefined;
+    const ranges = directions.map((direction) => range(policy.directionValues[which][direction] ?? ""));
+    if (ranges.some((item) => item === null)) return null;
+    const known = ranges as { unit: string; min: number; max: number }[];
+    if (new Set(known.map((item) => item.unit)).size !== 1) return null;
+    const max = Math.max(...known.map((item) => item.max));
+    const differ = known.some((item) => item.max !== max);
+    return {
+      directions: [...directions], unit: known[0]!.unit, min: Math.min(...known.map((item) => item.min)), max,
+      ...(differ ? { most: Object.fromEntries(directions.map((direction, index) => [direction, known[index]!.max])) } : {}),
+    };
+  };
+  const straight = kind("straight");
+  const turn = kind("turn");
+  const speed = range("speed");
+  const most = active.get("stepCount");
+  if (straight === null || turn === null || speed === null || most === undefined || (straight === undefined && turn === undefined)) return null;
+  return { ...(straight === undefined ? {} : { straight }), ...(turn === undefined ? {} : { turn }), speed, most };
 }
 
 /**

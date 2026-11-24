@@ -768,7 +768,13 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       for (const kept of await runner.run(as("character_write"), (repositories) => repositories.channel.thoughtsInMoment(job.environmentId, momentId))) {
         if (kept.spoke) spoken.set(kept.mateId, (spoken.get(kept.mateId) ?? 0) + 1);
       }
-      const speakerId = chooseSpeaker(held, spoken);
+      // A Look_Again in an open Movement_Loop is its Body waiting where it stopped for the next move: its own Mate always
+      // gets the turn, whatever its Urge to speak, since the Body goes home if nobody decides in time.
+      const waitingMover = scene.observation?.observationType === LOOK_AGAIN
+        ? scene.receivers.find((member) => member.body?.providerId === scene.observation!.providerId
+          && scene.movements.get(member.id)?.loop != null && held.some((candidate) => candidate.mateId === member.id))
+        : undefined;
+      const speakerId = waitingMover?.id ?? chooseSpeaker(held, spoken);
       steps.mark("record");
       const mate = scene.receivers.find((member) => member.id === speakerId);
       const thought = held.find((candidate) => candidate.mateId === speakerId);

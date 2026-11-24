@@ -26,6 +26,7 @@
  * anything in the final summary or the reflections that no step or message gave.
  * Each Run reports its model cost (from Bedrock's token counts and PRICES) and time.
  */
+import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -248,6 +249,7 @@ async function play(file: string): Promise<Played> {
   const record_card = (body: string) => record({ senderKind: "card", senderLabel: "Movement", body: `(${body})` });
   const repositories = {
     channel: {
+      capabilityDefinitions: async () => [],
       post: async (message: Record<string, unknown>) => {
         clock += 20_000;
         return record(message);
@@ -363,6 +365,10 @@ async function play(file: string): Promise<Played> {
     },
     returnPolicy: { state: async () => ({ reportedStatus: loopOpen ? { movement: { phase: "moving" } } : null }) },
     deviceActions: {
+      // A Mate learns its own Body: a scene keeps no Body_Facts or named views, and invites no one to explore.
+      learnBodyFact: async () => randomUUID(),
+      mateSaveView: async () => randomUUID(),
+      claimExploreInvitation: async () => false,
       openLoop: async () => (loopOpen ? { id: "loop-1", used: moves.length, budget, approval: "loop_request", sequences: moves.map((move) => ({
         id: move.id, finished: move.response !== null, response: move.response })) } : null),
       proposeBoundedMovement: async (record: { mateId: string; reason: string; approvedCommandJson: string; grounds?: { id: string; label: string }[];

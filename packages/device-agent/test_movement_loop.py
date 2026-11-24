@@ -523,3 +523,13 @@ class CameraFacing(unittest.TestCase):
         self.assertNotIn("facing", by_via["usb"])
         self.assertIsNone(animates_agent.camera_facing({"cameraFacing": "sideways"}))
         self.assertIsNone(animates_agent.camera_facing({}))
+
+    def test_a_camera_mounted_upside_down_takes_its_stills_the_right_way_up(self):
+        import animates_agent
+        self.assertEqual(animates_agent.camera_rotation({"cameraRotation": 180}), 180)
+        self.assertEqual(animates_agent.camera_rotation({"cameraRotation": 90}), 0)
+        self.assertEqual(animates_agent.camera_rotation({}), 0)
+        turned = animates_agent.still_command("rpicam-still", "/tmp/s.jpg", 180)
+        self.assertEqual(turned[turned.index("--rotation") + 1], "180")
+        self.assertEqual(turned[-2:], ["-o", "/tmp/s.jpg"])
+        self.assertNotIn("--rotation", animates_agent.still_command("rpicam-still", "/tmp/s.jpg", 0))

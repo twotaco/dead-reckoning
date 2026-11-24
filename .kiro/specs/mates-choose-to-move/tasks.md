@@ -100,6 +100,15 @@ Tasks 1 to 4 do not depend on the Safe Return Home and Bounded Movement changes 
   - When the database refuses a Mate's proposal, the Director says so in the Channel with the real reason, and the Mate is told on its next turn. Built in 64d49fb.
   - _Requirements: 6.6_
 
+- [x] 12. Steps the Body accepts, and the next turn after a Look_Again (24 November 2026)
+  - `stepRules` in `apps/api/src/movement-loop-view.ts` reads the Body's movement policy and the owner's active settings into the Moving_Mate's `movement.steps`; `mateTurnSchema` then offers only those directions, units and ranges for `propose.sequence.steps`, with each direction's own limit in the step's description.
+  - In `perceive`, a Look_Again for a Mate whose loop is open gives that Mate the turn whatever its Urge. A guard: in the scenes every Look_Again Thought already had an Urge of 0.7 or more, so it did not fire there. The turn it gives still needs a Channel line for its move, as 6.6's proposals do.
+  - The scene tool's in-memory World gains the repository calls added since (`learnBodyFact`, `mateSaveView`, `claimExploreInvitation`, `capabilityDefinitions`); without them a Thought that learned a Body_Fact failed the whole Perception.
+  - Measured with scenes replaying the live moment (the Moving_Mate on its dock, Live, its real Body and memories; three requests from vague to step by step): before, 9 runs gave 6 moves, 2 refused for a word or unit and 1 model timeout; after, 12 runs gave 11 moves, none refused and 1 timeout. `moving-search`, 3 runs after the tool fix: every Look_Again answered with a next move (4 proposals a run, none ignored); before the tool fix, the Perceptions whose Thought learned a Body_Fact failed.
+  - The board agent (0.6.2) reads `cameraRotation` (0 or 180) from its configuration and takes every still with `--rotation 180` when the camera is fitted upside down. The cottage Pi's configuration now says `cameraRotation: 180` and `cameraFacing: forward` (it had no facing since its configuration was rewritten on 19 November, and the camera was refitted when the ReSpeaker went on).
+  - Tests: the response format for known step rules, `stepRules` from the Roomba 960 policy, the turn after a Look_Again with and without an open loop, and the agent's still command with and without rotation.
+  - _Requirements: 1.6, 4.2, 4.8_
+
 ## Notes
 
 - Tasks marked with `*` are optional and can be skipped for a faster first version.
