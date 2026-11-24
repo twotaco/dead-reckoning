@@ -34,6 +34,7 @@ import queue
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -44,7 +45,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.5.1"
+VERSION = "0.5.2"
 DEVICE_LOOP_SECONDS = 300
 # How often the gateway looks for a changed login between passes, so rerunning
 # `login` (say, after a camera moves to a new address) reconnects it in seconds.
@@ -101,6 +102,133 @@ class GatewayError(Exception):
         self.status = status
 
 
+#: How long to wait before trying once more when Animates refused the connection.
+REFUSED_RETRY_SECONDS = 2.0
+
+
+def _connection_problem(error: BaseException) -> str | None:
+    """What went wrong reaching Animates when the request never got an answer, or None for anything else."""
+    if isinstance(error, urllib.error.HTTPError):
+        return None
+    reason = error.reason if isinstance(error, urllib.error.URLError) else error
+    if isinstance(reason, ConnectionRefusedError):
+        return "connection refused"
+    if isinstance(reason, ConnectionResetError):
+        return "connection reset"
+    if isinstance(reason, (TimeoutError, socket.timeout)):
+        return "timed out"
+    if isinstance(reason, socket.gaierror):
+        return "its name didn't resolve"
+    if isinstance(reason, OSError):
+        return f"connection failed ({reason.strerror or reason})"
+    return None
+
+
+def _refused(error: BaseException) -> bool:
+    return isinstance(error, urllib.error.URLError) and isinstance(error.reason, ConnectionRefusedError)
+
+
+def _addresses(server: str) -> str:
+    """The addresses Animates' host name resolves to right now, for a line in the log."""
+    parts = urllib.parse.urlsplit(server)
+    host = parts.hostname or server
+    try:
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except (OSError, ValueError) as error:
+        return f"{host} does not resolve right now ({error})"
+    addresses: list[str] = []
+    for info in found:
+        if info[4][0] not in addresses:
+            addresses.append(info[4][0])
+    return ", ".join(addresses) if addresses else f"{host} resolves to no address"
+
+
+class AnimatesReach:
+    """Whether requests to Animates get through, so one outage is a few lines in the log, not hundreds.
+
+    The first failure of a burst says why and where the server's name points; each other reason in the
+    same burst says so once; the first success after it says how many requests failed and for how long.
+    """
+
+    def __init__(self, clock=time.time):
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._failures = 0
+        self._since: float | None = None
+        self._reasons: set[str] = set()
+
+    def failed(self, server: str, reason: str, detail: str = "") -> None:
+        with self._lock:
+            self._failures += 1
+            if self._since is None:
+                self._since = self._clock()
+            first, new = not self._reasons, reason not in self._reasons
+            self._reasons.add(reason)
+        if not new:
+            return
+        where = _addresses(server)
+        if reason == "connection refused":
+            said = f"connection refused at {where} (all addresses refused)"
+        else:
+            said = f"{reason}{detail} (the server's addresses: {where})"
+        if first:
+            log(f"Can't reach Animates: {said}. Holding on; next report when it's back.")
+        else:
+            log(f"Still can't reach Animates, now: {said}.")
+
+    def reached(self) -> None:
+        with self._lock:
+            if not self._reasons:
+                return
+            count, since = self._failures, self._since or self._clock()
+            self._failures, self._since = 0, None
+            self._reasons.clear()
+        minutes = max(1, round((self._clock() - since) / 60))
+        log(f"Reached Animates again after {count} failed request{'s' if count != 1 else ''} "
+            f"over {minutes} minute{'s' if minutes != 1 else ''}.")
+
+
+REACH = AnimatesReach()
+
+
+def already_reported(error: BaseException) -> bool:
+    """True when the error is Animates being out of reach, which REACH has already put in the log."""
+    return getattr(error, "animates_unreachable", False) is True
+
+
+def _open_animates(server: str, request: urllib.request.Request, timeout: int) -> bytes:
+    """The body of Animates' answer. A refused connection never sent the request, so it is tried once more."""
+    for attempt in (1, 2):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                body = response.read()
+        except urllib.error.HTTPError as error:
+            if error.code < 500:
+                REACH.reached()
+            raise
+        except Exception as error:
+            if attempt == 1 and _refused(error):
+                time.sleep(REFUSED_RETRY_SECONDS)
+                continue
+            problem = _connection_problem(error)
+            if problem is not None:
+                REACH.failed(server, problem)
+                error.animates_unreachable = True  # type: ignore[attr-defined]
+            raise
+        REACH.reached()
+        return body
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+def _answered_with(server: str, status: int, message: str) -> GatewayError:
+    error = GatewayError(status, message)
+    if status >= 500:
+        REACH.failed(server, f"Animates answered {status}", f": {message}")
+        error.animates_unreachable = True  # type: ignore[attr-defined]
+    return error
+
+
 def call(server: str, method: str, route: str, body: object | None = None,
          token: str | None = None) -> object:
     data = None if body is None else json.dumps(body).encode("utf-8")
@@ -111,14 +239,13 @@ def call(server: str, method: str, route: str, body: object | None = None,
     if token:
         request.add_header("authorization", f"Bearer {token}")
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            return json.loads(response.read().decode("utf-8") or "{}")
+        return json.loads(_open_animates(server, request, 30).decode("utf-8") or "{}")
     except urllib.error.HTTPError as error:
         try:
             message = json.loads(error.read().decode("utf-8")).get("message")
         except Exception:  # noqa: BLE001
             message = None
-        raise GatewayError(error.code, message or f"Animates answered {error.code}.") from None
+        raise _answered_with(server, error.code, message or f"Animates answered {error.code}.") from None
 
 
 def upload_still_for_device(server: str, token: str, device_id: str, jpeg: bytes) -> str:
@@ -129,10 +256,9 @@ def upload_still_for_device(server: str, token: str, device_id: str, jpeg: bytes
     request.add_header("content-type", "image/jpeg")
     request.add_header("authorization", f"Bearer {token}")
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            return json.loads(response.read().decode("utf-8"))["mediaId"]
+        return json.loads(_open_animates(server, request, 60).decode("utf-8"))["mediaId"]
     except urllib.error.HTTPError as error:
-        raise GatewayError(error.code, f"Animates answered {error.code} to the picture.") from None
+        raise _answered_with(server, error.code, f"Animates answered {error.code} to the picture.") from None
 
 
 # -------------------------------------------------------------- config ---
@@ -2536,7 +2662,8 @@ def _claim_safely(config: dict, device_id: str, driver, post) -> None:
     try:
         _claim_one(config, device_id, driver, post)
     except Exception as error:  # noqa: BLE001 - one device never stops the others
-        log(f"Couldn't run an action for a device: {redact(str(error))[:200]}")
+        if not already_reported(error):
+            log(f"Couldn't run an action for a device: {redact(str(error))[:200]}")
 
 
 def claim_pass(config: dict, running: dict, post=call) -> None:
@@ -2679,7 +2806,8 @@ class Outbox:
                                 self.server, self.token, device_id, picture)
                             item["mediaIds"] = [media_id]
                         except (GatewayError, urllib.error.URLError, OSError) as error:
-                            log(f"Couldn't upload picture: {redact(str(error))}. Sending without it.")
+                            if not already_reported(error):
+                                log(f"Couldn't upload picture: {redact(str(error))}. Sending without it.")
                         picture = None
                     call(self.server, "POST",
                          f"/api/gateway/devices/{device_id}/observations",
@@ -2687,11 +2815,13 @@ class Outbox:
                     log(f"Sent: {item['fact'].get('summary', item['observationType'])}")
                     break
                 except GatewayError as error:
-                    log(f"Animates refused an observation: {redact(str(error))}")
+                    if not already_reported(error):
+                        log(f"Animates refused an observation: {redact(str(error))}")
                     if error.status != 401 and error.status < 500:
                         break
                 except (urllib.error.URLError, OSError) as error:
-                    log(f"Couldn't send observation: {redact(str(error))}")
+                    if not already_reported(error):
+                        log(f"Couldn't send observation: {redact(str(error))}")
                 time.sleep(delay)
                 delay = min(delay * 2, 300)
 
@@ -2778,7 +2908,8 @@ def post_checks(config: dict, device: dict, driver, driver_class) -> None:
              body,
              token=config["token"])
     except (GatewayError, urllib.error.URLError, OSError) as error:
-        log(f"Couldn't post checks for {device.get('name', device_id)}: {redact(str(error))}")
+        if not already_reported(error):
+            log(f"Couldn't post checks for {device.get('name', device_id)}: {redact(str(error))}")
 
 
 #: device_id -> running Driver instance, so shutdown can release what they hold.
@@ -2907,7 +3038,8 @@ def run_device_loop(config: dict, outbox: Outbox) -> None:
                           token=config["token"])
             devices: list = result.get("devices", [])  # type: ignore[union-attr]
         except (GatewayError, urllib.error.URLError, OSError) as error:
-            log(f"Couldn't get device list: {redact(str(error))}")
+            if not already_reported(error):
+                log(f"Couldn't get device list: {redact(str(error))}")
             wait_for_next_pass(DEVICE_LOOP_SECONDS)
             continue
         sync_drivers(config, devices, outbox)

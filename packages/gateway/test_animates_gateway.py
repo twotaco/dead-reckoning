@@ -3395,3 +3395,159 @@ class TestFirstStill(unittest.TestCase):
         self.assertEqual(len(sent), 1)
         sent = self.run_loop([(True, "ok")] + [None] * 30)
         self.assertEqual([at for at, _ in sent], [1_700_000_010.0, 1_700_000_010.0 + 30 * 60])
+
+
+class _Answer:
+    def __init__(self, body: bytes = b'{"ok": true}'):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self):
+        return self.body
+
+
+def _refused():
+    return urllib.error.URLError(ConnectionRefusedError(61, "Connection refused"))
+
+
+def _http(status: int, message: str = "Animates is temporarily unavailable."):
+    return urllib.error.HTTPError("https://animates.test/x", status, "x", None,
+                                  io.BytesIO(json.dumps({"message": message}).encode()))
+
+
+class TestReachingAnimates(unittest.TestCase):
+    """A refused connection is tried once more, and one outage is a few lines in the log, not hundreds."""
+
+    SERVER = "https://animates.test"
+
+    def setUp(self):
+        self.lines: list[str] = []
+        self.now = [1000.0]
+        self.sleeps: list[float] = []
+        self.answers: list = []
+        self.sent = 0
+        for target, value in (
+            ("log", self.lines.append),
+            ("REACH", gw.AnimatesReach(clock=lambda: self.now[0])),
+        ):
+            patcher = unittest.mock.patch.object(gw, target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        for target, value in (
+            ("urllib.request.urlopen", self._urlopen),
+            ("socket.getaddrinfo", lambda host, port, **kw: [
+                (2, 1, 6, "", ("3.226.103.147", port)), (2, 1, 6, "", ("54.205.1.2", port)),
+                (2, 1, 6, "", ("3.226.103.147", port))]),
+            ("time.sleep", self.sleeps.append),
+        ):
+            patcher = unittest.mock.patch(target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _urlopen(self, request, timeout=None):
+        self.sent += 1
+        answer = self.answers.pop(0)
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    def call(self):
+        return gw.call(self.SERVER, "POST", "/api/gateway/devices/d1/actions/claim", {}, token="t")
+
+    def test_refused_once_then_answered_is_tried_again(self):
+        self.answers = [_refused(), _Answer()]
+        self.assertEqual(self.call(), {"ok": True})
+        self.assertEqual(self.sent, 2)
+        self.assertEqual(self.sleeps, [gw.REFUSED_RETRY_SECONDS])
+        self.assertEqual(self.lines, [])
+
+    def test_refused_twice_raises_and_says_where_the_name_points(self):
+        self.answers = [_refused(), _refused()]
+        with self.assertRaises(urllib.error.URLError) as caught:
+            self.call()
+        self.assertEqual(self.sent, 2)
+        self.assertTrue(gw.already_reported(caught.exception))
+        self.assertEqual(len(self.lines), 1)
+        self.assertIn("connection refused at 3.226.103.147, 54.205.1.2 (all addresses refused)", self.lines[0])
+
+    def test_a_picture_refused_once_is_tried_again(self):
+        self.answers = [_refused(), _Answer(b'{"mediaId": "m1"}')]
+        self.assertEqual(gw.upload_still_for_device(self.SERVER, "t", "d1", b"jpeg"), "m1")
+        self.assertEqual(self.sent, 2)
+
+    def test_reset_timeout_and_503_are_not_tried_again(self):
+        for error, kind in ((urllib.error.URLError(ConnectionResetError(54, "Connection reset by peer")), urllib.error.URLError),
+                            (urllib.error.URLError(TimeoutError("_ssl.c:989: The handshake operation timed out")), urllib.error.URLError),
+                            (TimeoutError("timed out"), TimeoutError),
+                            (_http(503), gw.GatewayError)):
+            self.sent = 0
+            self.answers = [error, _Answer()]
+            with self.assertRaises(kind) as caught:
+                self.call()
+            self.assertEqual(self.sent, 1, error)
+            self.assertTrue(gw.already_reported(caught.exception), error)
+        self.assertEqual(self.sleeps, [])
+
+    def test_a_burst_of_failures_is_one_line_and_one_line_when_back(self):
+        config = {"server": self.SERVER, "token": "t"}
+
+        class Driver:
+            has_controls = True
+
+        for _ in range(20):
+            self.answers = [_refused(), _refused()]
+            gw.claim_pass(config, {"d1": Driver()})
+            self.now[0] += 15
+        self.assertEqual(len(self.lines), 1, self.lines)
+        self.assertTrue(self.lines[0].startswith("Can't reach Animates: connection refused at "))
+        self.answers = [_Answer(b"{}")]
+        gw.claim_pass(config, {"d1": Driver()})
+        self.assertEqual(self.lines[1], "Reached Animates again after 20 failed requests over 5 minutes.")
+        self.answers = [_Answer(b"{}")]
+        gw.claim_pass(config, {"d1": Driver()})
+        self.assertEqual(len(self.lines), 2)
+
+    def test_a_new_reason_in_the_burst_is_said_once(self):
+        self.answers = [_refused(), _refused(), _http(503), _http(503), _Answer()]
+        for _ in range(3):
+            with self.assertRaises(Exception):
+                self.call()
+        self.call()
+        self.assertEqual(len(self.lines), 3, self.lines)
+        self.assertIn("Still can't reach Animates, now: Animates answered 503: Animates is temporarily unavailable.",
+                      self.lines[1])
+        self.assertIn("after 3 failed requests", self.lines[2])
+
+    def test_reasons_that_take_turns_are_each_said_once(self):
+        self.answers = [_refused(), _refused(), _http(503), _refused(), _refused(), _http(503), _Answer()]
+        for _ in range(4):
+            with self.assertRaises(Exception):
+                self.call()
+        self.call()
+        self.assertEqual(len(self.lines), 3, self.lines)
+        self.assertIn("after 4 failed requests", self.lines[2])
+
+    def test_other_errors_are_still_logged_each_time(self):
+        config = {"server": self.SERVER, "token": "t"}
+
+        class Broken:
+            has_controls = True
+
+            def run_action(self, command):
+                raise RuntimeError("the plug said no")
+
+        for _ in range(3):
+            self.answers = [_Answer(b'{"action": {"actionId": "a1", "claimId": "c1", "command": {}}}')]
+            with unittest.mock.patch.object(gw, "save_private_json"), \
+                 unittest.mock.patch.object(gw, "load_json_file", return_value=None):
+                gw.claim_pass(config, {"d1": Broken()})
+        self.answers = [_http(404, "No such device."), _http(404, "No such device.")]
+        for _ in range(2):
+            gw.claim_pass(config, {"d1": Broken()})
+        self.assertEqual(self.lines, ["Couldn't run an action for a device: the plug said no"] * 3
+                         + ["Couldn't run an action for a device: No such device."] * 2)
