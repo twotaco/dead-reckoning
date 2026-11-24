@@ -1282,11 +1282,18 @@ class ActionRunner:
         moving = VOICE is not None and command.get("action") in MOVING_VERBS
         if moving:
             VOICE.moving(True)
+        # Another action of its Mate's during an outing (a picture between moves) is the Mate at work, not idle:
+        # Safe Return Home's Idle_Timeout counts from when it ends.
+        busy = command.get("action") not in MOVING_VERBS and self.supervisor is not None and return_home is not None
+        if busy:
+            return_home.note_movement(self.supervisor)
         try:
             return handler(claimed, command)
         finally:
             if moving:
                 VOICE.moving(False)
+            if busy:
+                return_home.note_movement(self.supervisor)
 
     def handlers(self) -> dict:
         """What this board can do, by the verb a registry entry stores in a command (its `do`)."""

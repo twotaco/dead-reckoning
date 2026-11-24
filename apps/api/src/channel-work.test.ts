@@ -15,7 +15,7 @@ import type {
 import { describe, expect, it, vi } from "vitest";
 
 import { channelEntry } from "./animates-world.js";
-import { agoText, cardText, channelWorkHandlers, crewMember, deviceOutput, exploreInvitation, heardSummary, LATEST_EVENT_MINUTES, latestOf } from "./channel-work.js";
+import { agoText, cardText, channelWorkHandlers, crewMember, deviceOutput, exploreInvitation, heardSummary, KEEP_MOVING_REQUEST, LATEST_EVENT_MINUTES, latestOf } from "./channel-work.js";
 import { SILENT_SPEAKER_MARK } from "@dead-reckoning/application";
 
 import { measureScene } from "../scripts/scene-measures.js";
@@ -1016,6 +1016,33 @@ describe("the Channel's work", () => {
           expect(model.speak.mock.calls[0]![0].mate.name).toBe("Moulder");
           // Its answer must carry its next move or end the loop.
           expect(model.speak.mock.calls[0]![0].mate.movement?.mustMove).toBe(true);
+        }
+      }
+    });
+
+    it("gives a Moving_Mate one more turn when its turn after a look left the open loop with no next move, and only then", async () => {
+      const look: ChannelObservation = {
+        id: "obs-look", providerId: "p-roomba", providerAlias: "Moulder's chassis", observationType: "local.telemetry.look-again",
+        fact: { capability: "local.telemetry.look-again", askedFor: "a1", summary: "Moved forward 300 mm." }, at: "2026-11-07T02:14:00.000Z", mediaIds: [],
+      };
+      const perception = { id: "obs-look", kind: "sensed" as const, source: "Moulder's chassis", summary: "Moved forward 300 mm.", at: look.at, from: "reading" as const };
+      const next = { id: "a2", providerId: "p-roomba", capability: "local.action.bounded-movement-sequence", requestedBy: "mate" as const,
+        approvalStatus: "approved" as const, commandStatus: "not_claimed" as const, outcome: null, reason: null, cited: [], command: null,
+        response: null, blockedReason: null, createdAt: look.at, finishedAt: null, channelMessageId: null, purpose: "p", label: "move", resultMediaIds: [] };
+      for (const [latest, retried] of [[[], true], [[next], false]] as const) {
+        const { run, model, queued } = harness({ crew: cast, observations: [look], extra: { ...body, deviceActions: {
+          openLoop: async () => loop, latest: async () => latest,
+        } } });
+        model.think.mockImplementation(async (input: ThoughtInput): Promise<MateThought> => ({ urgeStep: "nothing", urge: 0.1, importance: 2, reason: "r", text: `${input.mate.name} watches.`, cites: [] }));
+        // It talks and sends no move.
+        model.speak.mockImplementation(async () => ({ say: "Still rolling.", addressMateIds: [], showImage: false, picture: null, propose: null }));
+        await run("perceive", { perception, receiverMateIds: ["moulder"], momentId: "moment-look", mateLines: 0 });
+        const again = queued.filter((work) => work.kind === "mate_turn");
+        if (retried) {
+          expect(again).toEqual([expect.objectContaining({
+            payload: { mateId: "moulder", wake: "trigger", observationId: "obs-look", request: KEEP_MOVING_REQUEST }, dedupeKey: "keep-moving:obs-look" })]);
+        } else {
+          expect(again).toEqual([]);
         }
       }
     });

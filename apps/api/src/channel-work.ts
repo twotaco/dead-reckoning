@@ -497,6 +497,29 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
   }
 
   /**
+   * Mates Choose to Move (Requirement 4.12): after the turn a Look_Again gave its Mate, the loop must have its next move
+   * waiting (or have ended). If it has neither (the model call failed, or the move was dropped or refused), the Mate gets
+   * one more turn on the same Look_Again, with its refusal in its input, before the Body's Idle_Timeout sends it home. Only
+   * once per Look_Again: the retry is a mate_turn, which never retries itself.
+   */
+  async function keepLoopGoing(job: ClaimedWork, as: (operation: string) => VerifiedPrincipalContext, mate: ChannelMate,
+    look: ChannelObservation): Promise<void> {
+    const providerId = mate.body?.providerId;
+    if (providerId === undefined) return;
+    await runner.run(as("character_write"), async (repositories) => {
+      if (await repositories.deviceActions.openLoop(job.environmentId, providerId) === null) return;
+      const waiting = (await repositories.deviceActions.latest(job.environmentId)).some((action) =>
+        action.providerId === providerId && action.capability === BOUNDED_MOVEMENT_CAPABILITY && action.finishedAt === null
+        && (action.approvalStatus === "pending" || action.approvalStatus === "approved"));
+      if (waiting) return;
+      log(`${mate.name}'s turn after ${look.id} left its movement loop with no next move: one more turn`);
+      await enqueue(repositories, job, "mate_turn", {
+        mateId: mate.id, wake: "trigger", observationId: look.id, request: KEEP_MOVING_REQUEST,
+      }, `keep-moving:${look.id}`);
+    });
+  }
+
+  /**
    * A Mate learns its own Body (Requirement 4.3): on each heartbeat of a World that acts on its own, each Mate with an
    * Unexplored action it can explore now and none of its actions waiting or running is given one private Perception
    * naming one, inviting it to explore it, at most once in EXPLORE_INVITATION_HOURS. It comes from the platform: no
@@ -827,6 +850,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         if (!lastAttempt) throw error;
         log(`${mate.name} kept ${perception.id} with no line after ${job.attempts} attempts: ${error instanceof Error ? error.message : String(error)}`);
         await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
+        if (waitingMover !== undefined && sensed !== null) await keepLoopGoing(job, as, mate, sensed);
         return;
       }
       // One step learns from one Perception: when the speaker's Thought already recorded what it learned, the line's
@@ -848,6 +872,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         // as one line toward the Moment's cap, as a use for itself with no line does, so a Mate refused again and again stops.
         await learnAndName(job, as, mate, turn, { momentId, mateLines: mateLines + 1 });
         await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
+        if (waitingMover !== undefined && sensed !== null) await keepLoopGoing(job, as, mate, sensed);
         return;
       }
       // A Moment holds at most MOMENT_CAP Mate lines, each line counted: words said aloud and a Channel line are two, and a
@@ -883,6 +908,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       steps.mark("post");
       // A use of an action for itself posts nothing: the exchange winds down until what it gives back arrives.
       if (posted === 0) await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
+      if (waitingMover !== undefined && sensed !== null) await keepLoopGoing(job, as, mate, sensed);
       } finally {
         log(steps.line(`perceive timing: ${job.id}`));
       }
@@ -1693,6 +1719,9 @@ function evidenceOf(reading: ChannelObservation, actionId: string, resultObserva
     answersOtherAction: typeof fact.answersAction === "string" && fact.answersAction !== actionId,
   };
 }
+
+/** The one more turn a Moving_Mate gets when its turn after a look left its open loop with no next move. */
+export const KEEP_MOVING_REQUEST = "Your movement loop is still open and your device is waiting where it stopped, but your last answer did not move it. Send your next move now, or end the loop and say why. If your last move was refused, myRefusal says why.";
 
 /** How a sequence may end and leave its loop open, as the board's Look_Again names it. */
 const LOOP_GOES_ON: ReadonlySet<string> = new Set(["completed", "guard_failure"]);

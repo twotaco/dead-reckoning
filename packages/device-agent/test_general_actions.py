@@ -133,3 +133,19 @@ class TakePictureTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OutingActivityTest(unittest.TestCase):
+    def test_another_action_during_an_outing_counts_as_activity_and_a_move_does_not_count_twice(self):
+        noted = []
+        runner = Runner()
+        runner._supervisor = object()  # noqa: SLF001 - any supervisor: note_movement is replaced below
+        with mock.patch.object(animates_agent.return_home, "note_movement", lambda supervisor: noted.append(supervisor)), \
+                mock.patch.object(runner, "take_picture", lambda claimed: None):
+            runner.run(claimed({"action": "take-picture"}))
+            # Before and after: the Idle_Timeout counts from when the picture is done.
+            self.assertEqual(len(noted), 2)
+            with mock.patch.object(runner, "bounded_movement_run", lambda claimed: None):
+                runner.handlers = lambda: {"bounded-movement-sequence": lambda c, command: None}
+                runner.run(claimed({"action": "bounded-movement-sequence"}))
+            self.assertEqual(len(noted), 2)
