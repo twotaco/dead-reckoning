@@ -993,11 +993,22 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           const search = await repositories.deviceActions.runningBodySearch(
             job.environmentId, out.mateId, action.providerId, action.capability);
           if (search !== null) {
-            const obs = settled.outcome !== "failed" && out.resultObservationId !== null
+            if (settled.outcome === "failed") {
+              await repositories.deviceActions.endBodySearch(search.id, "stopped", "A use of the action failed.");
+              await deliver(repositories, job.environmentId, {
+                id: platformPerceptionId("search-end", search.id),
+                kind: "told", from: "director",
+                source: out.deviceAlias,
+                summary: `Your search for "${search.goal}" ended: stopped. The action failed.`,
+                at: new Date(now()).toISOString(),
+              }, [out.mateId]);
+              return;
+            }
+            const obs = out.resultObservationId !== null
               ? await repositories.channel.observation(job.environmentId, out.resultObservationId) : null;
             const saw = obs !== null ? observationSummary(obs) : outcomeBody(action, settled.outcome, settled.reason);
             const advance = await repositories.deviceActions.advanceBodySearchUse(
-              search.id, settled.outcome !== "failed" ? (out.resultObservationId ?? null) : null, saw.slice(0, 200));
+              search.id, out.resultObservationId ?? null, saw.slice(0, 200));
             if ("continue" in advance && advance.continue) {
               await repositories.deviceActions.propose(job.environmentId, out.mateId, action.capability,
                 advance.nextSettings as Record<string, string | number>, `Search for: ${search.goal}`, null, null, { forItself: true });
@@ -1322,6 +1333,13 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
               job.environmentId, mate.id, read.providerId, change.capability);
             if (search !== null) {
               await repositories.deviceActions.endBodySearch(search.id, "stopped", `The capability was ${change.change}.`);
+              await deliver(repositories, job.environmentId, {
+                id: platformPerceptionId("search-end", search.id),
+                kind: "told", from: "director",
+                source: mate.body?.alias ?? change.capability,
+                summary: `Your search for "${search.goal}" ended: stopped. ${change.capability} was ${change.change}.`,
+                at: new Date(now()).toISOString(),
+              }, [mate.id]);
               log(`body_change: ended search ${search.id} for ${mate.name} (${change.capability} ${change.change})`);
             }
           }
@@ -1362,6 +1380,9 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       });
       if (search === null || mate === undefined) return;
       const ownCapability = mate.body?.capabilities.find((c) => c.name === search.capabilityName);
+      const capabilityKnowledge = (mate.body?.knowledge ?? [])
+        .filter((f) => f.capability === search.capabilityName)
+        .map((f) => ({ id: f.id, capability: f.capability, fact: f.fact, ago: agoWords(Date.parse(f.at), now()) }));
       const input: SearchStepInput = {
         mate: { name: mate.name },
         search: {
@@ -1371,6 +1392,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           steps: search.steps as readonly Readonly<{ saw: readonly string[]; outcome: string; note: string }>[],
           results,
         },
+        ...(capabilityKnowledge.length > 0 ? { bodyKnowledge: capabilityKnowledge } : {}),
       };
       const decision = await metered(as, job.environmentId, mateId, () => model.searchStep(input));
       await runner.run(as("character_write"), async (repositories) => {
@@ -1382,8 +1404,10 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             ? `Your search for "${search.goal}" found what you were looking for. ${decision.note}`
             : `Your search for "${search.goal}" ended without finding it. ${decision.note}`;
           await deliver(repositories, job.environmentId, {
-            id: randomUUID(), kind: "result", source: ownCapability?.summary ?? search.capabilityName,
-            summary, at: new Date(now()).toISOString(), from: "card",
+            id: platformPerceptionId("search-end", searchId),
+            kind: "told", from: "director",
+            source: mate.body?.alias ?? search.capabilityName,
+            summary, at: new Date(now()).toISOString(),
           }, [mateId]);
           log(`search_step ${searchId}: ${status} — ${decision.note}`);
         } else {
@@ -1400,6 +1424,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           log(`search_step ${searchId}: next — ${decision.note}`);
         }
       });
+      await learnAndName(job, as, mate, decision);
     },
 
     // The World's periodic check under its Scenario. Usually nothing happens.

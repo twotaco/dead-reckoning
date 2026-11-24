@@ -1680,41 +1680,55 @@ export type SearchStepInput = Readonly<{
     steps: readonly Readonly<{ saw: readonly string[]; outcome: string; note: string }>[];
     results: readonly Readonly<{ observationId: string | null; saw: string }>[];
   }>;
+  bodyKnowledge?: readonly BodyKnowledgeEntry[];
 }>;
 
 export type SearchStepResult =
-  | Readonly<{ outcome: "found"; observationId: string | null; note: string }>
-  | Readonly<{ outcome: "next"; nextSettings: readonly Readonly<Record<string, unknown>>[]; note: string }>
-  | Readonly<{ outcome: "give_up"; note: string }>;
+  | Readonly<{ outcome: "found"; observationId: string | null; note: string; learned?: readonly LearnedFact[]; saveView?: SavedViewRequest }>
+  | Readonly<{ outcome: "next"; nextSettings: readonly Readonly<Record<string, unknown>>[]; note: string; learned?: readonly LearnedFact[]; saveView?: SavedViewRequest }>
+  | Readonly<{ outcome: "give_up"; note: string; learned?: readonly LearnedFact[]; saveView?: SavedViewRequest }>;
 
-const SEARCH_STEP_SCHEMA = {
-  type: "object",
-  additionalProperties: false,
-  required: ["outcome", "note"],
-  properties: {
-    outcome: { type: "string", enum: ["found", "next", "give_up"], description: "found: you found what you were looking for. next: try again with new settings. give_up: stop searching." },
-    observationId: { type: ["string", "null"], description: "Only when outcome is found: the id from results that showed it, or null." },
-    nextSettings: { type: "array", minItems: 1, maxItems: 6, description: "Only when outcome is next: 1 to 6 settings objects for the next step.", items: { type: "object" } },
-    note: { type: "string", description: "What you found, what you are trying, or why you are giving up. At most 200 characters." },
-  },
-};
+function searchStepSchema(capabilityId: string, citableIds: readonly string[], held: readonly BodyKnowledgeEntry[]): object {
+  const learned = citableIds.length > 0 ? { learned: learnedSchema([capabilityId], citableIds, held) } : {};
+  return {
+    type: "object",
+    additionalProperties: false,
+    required: ["outcome", "note"],
+    properties: {
+      outcome: { type: "string", enum: ["found", "next", "give_up"], description: "found: you found what you were looking for. next: try again with new settings. give_up: stop searching." },
+      observationId: { type: ["string", "null"], description: "Only when outcome is found: the id from results that showed it, or null." },
+      nextSettings: { type: "array", minItems: 1, maxItems: 6, description: "Only when outcome is next: 1 to 6 settings objects for the next step.", items: { type: "object" } },
+      note: { type: "string", description: "What you found, what you are trying, or why you are giving up. At most 200 characters." },
+      ...learned,
+    },
+  };
+}
 
-export function validateSearchStepResult(raw: unknown, results: readonly Readonly<{ observationId: string | null }>[]): SearchStepResult {
+export function validateSearchStepResult(
+  raw: unknown,
+  results: readonly Readonly<{ observationId: string | null }>[],
+  capabilityId = "",
+  held: readonly BodyKnowledgeEntry[] = [],
+  rescued: RescueNote = unheard,
+): SearchStepResult {
   if (!isRecord(raw)) return { outcome: "give_up", note: "no answer from the model" };
   const outcome = typeof raw.outcome === "string" ? raw.outcome : "give_up";
   const note = typeof raw.note === "string" ? raw.note.trim().slice(0, 200) : "";
+  const citableSet = new Set(results.map((r) => r.observationId).filter((id): id is string => id !== null));
+  const learned = capabilityId !== "" ? learnedFacts(raw.learned, [capabilityId], citableSet, held, rescued) : [];
+  const learnedOut = learned.length > 0 ? { learned } : {};
   if (outcome === "found") {
     const obsId = typeof raw.observationId === "string" ? raw.observationId : null;
     const validId = obsId !== null && results.some((r) => r.observationId === obsId) ? obsId : null;
-    return { outcome: "found", observationId: validId, note };
+    return { outcome: "found", observationId: validId, note, ...learnedOut };
   }
   if (outcome === "next") {
     const next = Array.isArray(raw.nextSettings) ? raw.nextSettings : [];
     const nextSettings = next.slice(0, 6).filter((s): s is Readonly<Record<string, unknown>> => isRecord(s));
-    if (nextSettings.length === 0) return { outcome: "give_up", note: note || "gave nothing to try next" };
-    return { outcome: "next", nextSettings, note };
+    if (nextSettings.length === 0) return { outcome: "give_up", note: note || "gave nothing to try next", ...learnedOut };
+    return { outcome: "next", nextSettings, note, ...learnedOut };
   }
-  return { outcome: "give_up", note };
+  return { outcome: "give_up", note, ...learnedOut };
 }
 
 const SEARCH_STEP_SYSTEM = `You are searching for a goal using one of your Body's actions, privately. Each step you see what the action returned across one or more uses. Based on what you found in this step and the steps before it, decide:
@@ -1910,9 +1924,11 @@ export class BedrockChannelModel implements ChannelModel {
   }
 
   async searchStep(input: SearchStepInput): Promise<SearchStepResult> {
+    const citableIds = input.search.results.map((r) => r.observationId).filter((id): id is string => id !== null);
+    const schema = searchStepSchema(input.search.action, citableIds, input.bodyKnowledge ?? []);
     const raw = await this.#call(this.#config.mateModelId, SEARCH_STEP_SYSTEM,
-      [{ text: JSON.stringify({ task: "decide_search_step", ...input }) }], "search_step", SEARCH_STEP_SCHEMA, 500);
-    return validateSearchStepResult(raw, input.search.results);
+      [{ text: JSON.stringify({ task: "decide_search_step", ...input }) }], "search_step", schema, 500);
+    return validateSearchStepResult(raw, input.search.results, input.search.action, input.bodyKnowledge ?? [], noteRescue("search_step", this.#config.mateModelId));
   }
 
   async #call(modelId: string, system: string, content: ContentBlock[], name: string, schema: object, maxTokens = 1_000,
