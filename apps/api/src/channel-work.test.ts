@@ -1,7 +1,7 @@
 import { ACTIVE_MEMORIES_MAX, FACT_HISTORY_GIVEN as MEMORY_FACT_HISTORY_GIVEN, mateSystem, mateTurnSchema, MOMENT_CAP, noteModelUsage, THINK_SYSTEM, thinkSchema } from "@dead-reckoning/application";
 import fc from "fast-check";
 import type {
-  ChannelModel, Consolidation, ConsolidationInput, DirectorChoice, EstablishInput, Established, DirectorInput, MateThought, MateTurn, MateTurnInput, Reflection, ReflectionInput, SpeechService, SummaryInput, ThoughtInput,
+  ChannelModel, Consolidation, ConsolidationInput, DirectorChoice, EstablishInput, Established, DirectorInput, MateThought, MateTurn, MateTurnInput, Reflection, ReflectionInput, SearchStepInput, SearchStepResult, SpeechService, SummaryInput, ThoughtInput,
 } from "@dead-reckoning/application";
 import { ROOMBA_960_BOUNDED_MOVEMENT_POLICY, resolveMovementSettings } from "@dead-reckoning/domain";
 import { DeviceActionError, FACT_HISTORY_GIVEN, VoiceError } from "@dead-reckoning/postgres";
@@ -190,6 +190,8 @@ function harness(options: Readonly<{
       latest: async () => options.actions ?? [],
       forItselfUses: async () => [],
       claimExploreInvitation: async () => true,
+      runningBodySearch: async () => null,
+      bodySearch: async () => null,
       propose: async (...args: unknown[]) => {
         proposed.push(args);
         if (typeof options.refuseProposal === "string") throw new DeviceActionError("invalid_input", options.refuseProposal);
@@ -254,6 +256,7 @@ function harness(options: Readonly<{
         },
       },
     })),
+    searchStep: vi.fn<(input: SearchStepInput) => Promise<SearchStepResult>>(async () => ({ outcome: "give_up", note: "no search" })),
   } satisfies ChannelModel;
   const stills = { read: vi.fn(async () => new Uint8Array([0xff, 0xd8])) };
   const logged: string[] = [];
@@ -3145,5 +3148,285 @@ describe("a Mate learns its own Body: Body changes reach the Mate (group 5, Requ
     await none.run("body_change", { changes: [] });
     expect(perceptions(none.queued)).toEqual([]);
     expect(none.asked).toEqual([]);
+  });
+});
+
+describe("a Mate searches with its Body", () => {
+  const LOOK_CAP = {
+    name: "onvif.ptz-control", kind: "physical_action", summary: "Look somewhere.", status: "available" as const,
+    forItself: true as const,
+    action: { label: "looking for {seconds} seconds, then back", do: "camera-look", within: 40,
+      settings: { pan: { type: "number" as const, min: -1, max: 1, default: 0, label: "Pan" },
+        tilt: { type: "number" as const, min: -1, max: 1, default: 0, label: "Tilt" },
+        seconds: { type: "number" as const, min: 5, max: 600, default: 30, label: "Seconds" } },
+      returns: "picture" as const },
+  };
+  const lookMate: ChannelMate = {
+    id: "look-mate", name: "Watcher",
+    profile: { identitySummary: "Observant." }, continuity: {}, version: 1,
+    body: { providerId: "p-cam", alias: "Watcher's cam", capabilities: [LOOK_CAP], latest: [] as ChannelObservation[] },
+  };
+  const lookCrew = [lookMate];
+
+  const makeSearch = (over: Record<string, unknown> = {}) => ({
+    id: "search-1", mateId: "look-mate", providerId: "p-cam", capabilityName: "onvif.ptz-control",
+    goal: "the red mug", uses: 3, steps: [], ...over,
+  });
+  const makeRunning = (over: Record<string, unknown> = {}) => ({
+    id: "search-1", mateId: "look-mate", goal: "the red mug", uses: 3,
+    startedAt: "2026-11-07T02:00:00.000Z", currentStep: null, ...over,
+  });
+
+  const obs1: ChannelObservation = {
+    id: "obs-s1", providerId: "p-cam", providerAlias: "Watcher's cam", observationType: "onvif.ptz-control",
+    fact: { summary: "Looking north." }, at: "2026-11-07T02:01:00.000Z", mediaIds: [],
+  };
+
+  const perceptions = (queued: Record<string, unknown>[]) => queued.filter((work) => work.kind === "perceive");
+
+  it("delivers one private told Perception from director when found, posts nothing to the Channel", async () => {
+    const ended: unknown[][] = [];
+    const h = harness({ crew: lookCrew, observations: [obs1], extra: { deviceActions: {
+      bodySearch: async () => makeSearch(),
+      endBodySearch: async (...args: unknown[]) => { ended.push(args); },
+      recordSearchStep: async () => {},
+    } } });
+    h.model.searchStep.mockResolvedValueOnce({ outcome: "found", observationId: "obs-s1", note: "Red mug on the left shelf." });
+    await h.run("search_step", { searchId: "search-1", mateId: "look-mate", results: [{ observationId: "obs-s1", saw: "Red mug on the left shelf." }] });
+    expect(h.posted).toEqual([]);
+    expect(ended).toHaveLength(1);
+    const sent = perceptions(h.queued);
+    // A found search delivers two Perceptions: sensed (the found picture) then told (the end message).
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.payload).toMatchObject({
+      receiverMateIds: ["look-mate"],
+      perception: { kind: "sensed", from: "reading" },
+    });
+    expect(sent[1]!.payload).toMatchObject({
+      receiverMateIds: ["look-mate"],
+      perception: { kind: "told", from: "director", source: "Watcher's cam" },
+    });
+    const summary = (sent[1]!.payload as { perception: { summary: string } }).perception.summary;
+    expect(summary).toContain("the red mug");
+    expect(summary).toContain("found");
+  });
+
+  it("delivers one private told Perception from director when giving up, posts nothing", async () => {
+    const ended: unknown[][] = [];
+    const h = harness({ crew: lookCrew, observations: [obs1], extra: { deviceActions: {
+      bodySearch: async () => makeSearch(),
+      endBodySearch: async (...args: unknown[]) => { ended.push(args); },
+      recordSearchStep: async () => {},
+    } } });
+    h.model.searchStep.mockResolvedValueOnce({ outcome: "give_up", note: "Looked everywhere, did not find it." });
+    await h.run("search_step", { searchId: "search-1", mateId: "look-mate", results: [] });
+    expect(h.posted).toEqual([]);
+    expect(ended).toHaveLength(1);
+    const sent = perceptions(h.queued);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.payload).toMatchObject({
+      receiverMateIds: ["look-mate"],
+      perception: { kind: "told", from: "director" },
+    });
+  });
+
+  it("proposes the next use and records the step when outcome is next (sweep of multiple uses)", async () => {
+    const recorded: unknown[][] = [];
+    const h = harness({ crew: lookCrew, observations: [obs1], extra: { deviceActions: {
+      bodySearch: async () => makeSearch(),
+      endBodySearch: async () => {},
+      recordSearchStep: async (...args: unknown[]) => { recorded.push(args); },
+    } } });
+    h.model.searchStep.mockResolvedValueOnce({
+      outcome: "next",
+      nextSettings: [{ pan: -0.5, tilt: 0, seconds: 30 }, { pan: 0.5, tilt: 0, seconds: 30 }],
+      note: "Sweeping left and right.",
+    });
+    await h.run("search_step", { searchId: "search-1", mateId: "look-mate", results: [] });
+    expect(h.posted).toEqual([]);
+    expect(perceptions(h.queued)).toEqual([]);
+    expect(recorded).toHaveLength(1);
+    expect(h.proposed).toHaveLength(1);
+  });
+
+  it("ends the search and delivers an end Perception when body_change turns off the search capability", async () => {
+    const ended: unknown[][] = [];
+    const h = harness({ crew: lookCrew, extra: { deviceActions: {
+      runningBodySearch: async () => makeRunning(),
+      endBodySearch: async (...args: unknown[]) => { ended.push(args); },
+    } } });
+    await h.run("body_change", { providerId: "p-cam", changes: [{ capability: "onvif.ptz-control", change: "off" }] });
+    expect(h.posted).toEqual([]);
+    expect(ended).toHaveLength(1);
+    expect(ended[0]).toContain("stopped");
+    const sent = perceptions(h.queued);
+    const searchEnd = sent.find((w) => {
+      const p = (w.payload as { perception?: { summary?: string } }).perception;
+      return p?.summary?.includes("the red mug");
+    });
+    expect(searchEnd).toBeDefined();
+    expect(searchEnd!.payload).toMatchObject({
+      receiverMateIds: ["look-mate"],
+      perception: { kind: "told", from: "director" },
+    });
+  });
+
+  it("ends the search as stopped and delivers an end Perception when a use of the search action fails", async () => {
+    const ended: unknown[][] = [];
+    const failedOut = {
+      action: {
+        id: "a1", providerId: "p-cam", capability: "onvif.ptz-control", requestedBy: "mate",
+        approvalStatus: "approved", commandStatus: "sent", outcome: "failed", reason: "Timed out.", cited: [],
+        command: { action: "camera-look" }, response: { summary: "Timed out.", outcome: "failed" }, blockedReason: null,
+        createdAt: "2026-11-07T03:00:00.000Z", finishedAt: "2026-11-07T03:00:30.000Z", channelMessageId: null,
+        purpose: "Search for: the red mug", label: "looking for 30 seconds", resultMediaIds: [], forItself: true,
+      },
+      entry: { label: "looking for {seconds} seconds, then back", do: "camera-look", within: 40, settings: {}, returns: "picture" as const },
+      deviceAlias: "Watcher's cam", mateId: "look-mate", askedIn: null, claimedAt: "2026-11-07T03:00:05.000Z",
+      resultObservationId: null, movement: false, lineExists: false,
+    };
+    const h = harness({ crew: lookCrew, extra: { deviceActions: {
+      outcomeOf: async () => failedOut,
+      settleOutcome: async () => false,
+      runningBodySearch: async () => makeRunning(),
+      endBodySearch: async (...args: unknown[]) => { ended.push(args); },
+    } } });
+    await h.run("action_outcome", { actionId: "a1" });
+    expect(h.posted).toEqual([]);
+    expect(ended).toHaveLength(1);
+    expect(ended[0]).toContain("stopped");
+    const sent = perceptions(h.queued);
+    expect(sent.some((w) => {
+      const p = (w.payload as { perception?: { summary?: string } }).perception;
+      return p?.summary?.includes("failed");
+    })).toBe(true);
+    expect(sent.every((w) => (w.payload as { receiverMateIds: string[] }).receiverMateIds[0] === "look-mate")).toBe(true);
+  });
+
+  it("gives up and delivers an end Perception when the model returns a malformed answer (no answer from model)", async () => {
+    const ended: unknown[][] = [];
+    const h = harness({ crew: lookCrew, observations: [obs1], extra: { deviceActions: {
+      bodySearch: async () => makeSearch(),
+      endBodySearch: async (...args: unknown[]) => { ended.push(args); },
+      recordSearchStep: async () => {},
+    } } });
+    h.model.searchStep.mockResolvedValueOnce({ outcome: "give_up", note: "no answer from the model" });
+    await h.run("search_step", { searchId: "search-1", mateId: "look-mate", results: [] });
+    expect(ended).toHaveLength(1);
+    const sent = perceptions(h.queued);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.payload).toMatchObject({
+      receiverMateIds: ["look-mate"],
+      perception: { kind: "told", from: "director" },
+    });
+    const summary = (sent[0]!.payload as { perception: { summary: string } }).perception.summary;
+    expect(summary).toContain("the red mug");
+  });
+
+  it("ends the search and delivers a told Perception when propose throws in the next branch (issue 2)", async () => {
+    const ended: unknown[][] = [];
+    const h = harness({ crew: lookCrew, observations: [obs1], extra: { deviceActions: {
+      bodySearch: async () => makeSearch(),
+      endBodySearch: async (...args: unknown[]) => { ended.push(args); },
+      recordSearchStep: async () => {},
+      propose: async () => { throw new DeviceActionError("not_allowed", "the Search has reached its limit"); },
+    } } });
+    h.model.searchStep.mockResolvedValueOnce({
+      outcome: "next",
+      nextSettings: [{ pan: 0.5, tilt: 0, seconds: 30 }],
+      note: "Trying the right side.",
+    });
+    await h.run("search_step", { searchId: "search-1", mateId: "look-mate", results: [] });
+    expect(h.posted).toEqual([]);
+    expect(ended).toHaveLength(1);
+    expect(ended[0]).toContain("limit"); // limit message → "limit" status, not "stopped"
+    const sent = perceptions(h.queued);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.payload).toMatchObject({
+      receiverMateIds: ["look-mate"],
+      perception: { kind: "told", from: "director" },
+    });
+  });
+
+  it("skips all writes when search_step loads a search that is no longer running (issue 6)", async () => {
+    // bodySearch returns null when status <> 'running' (SQL filters by status = 'running').
+    // The handler must return early and not call the model.
+    const h = harness({ crew: lookCrew, observations: [obs1], extra: { deviceActions: {
+      bodySearch: async () => null,
+    } } });
+    await h.run("search_step", { searchId: "search-1", mateId: "look-mate", results: [] });
+    expect(h.model.searchStep).not.toHaveBeenCalled();
+    expect(h.posted).toEqual([]);
+    expect(perceptions(h.queued)).toEqual([]);
+  });
+
+  it("skips writes when body_change ends the search between the model call and the write transaction (issue 3)", async () => {
+    // First bodySearch call (initial load) returns the search so the model runs.
+    // Second call (inside write transaction re-read) returns null — search was ended concurrently.
+    let call = 0;
+    const ended: unknown[][] = [];
+    const recorded: unknown[][] = [];
+    const h = harness({ crew: lookCrew, observations: [obs1], extra: { deviceActions: {
+      bodySearch: async () => { call += 1; return call === 1 ? makeSearch() : null; },
+      endBodySearch: async (...args: unknown[]) => { ended.push(args); },
+      recordSearchStep: async (...args: unknown[]) => { recorded.push(args); },
+    } } });
+    h.model.searchStep.mockResolvedValueOnce({ outcome: "next", nextSettings: [{ pan: 0.3, tilt: 0, seconds: 30 }], note: "Trying right." });
+    await h.run("search_step", { searchId: "search-1", mateId: "look-mate", results: [] });
+    expect(h.model.searchStep).toHaveBeenCalledTimes(1); // model ran on first load
+    expect(recorded).toHaveLength(0); // no recordSearchStep: search was already gone
+    expect(ended).toHaveLength(0);    // no endBodySearch either
+    expect(h.posted).toEqual([]);
+    expect(perceptions(h.queued)).toEqual([]);
+  });
+
+  it("ends the search and delivers an end Perception when body_change marks the search capability stopped (issue 7)", async () => {
+    const ended: unknown[][] = [];
+    const h = harness({ crew: lookCrew, extra: { deviceActions: {
+      runningBodySearch: async () => makeRunning(),
+      endBodySearch: async (...args: unknown[]) => { ended.push(args); },
+    } } });
+    await h.run("body_change", { providerId: "p-cam", changes: [{ capability: "onvif.ptz-control", change: "stopped" }] });
+    expect(h.posted).toEqual([]);
+    expect(ended).toHaveLength(1);
+    expect(ended[0]).toContain("stopped");
+    const sent = perceptions(h.queued);
+    const searchEnd = sent.find((w) => {
+      const p = (w.payload as { perception?: { summary?: string } }).perception;
+      return p?.summary?.includes("the red mug");
+    });
+    expect(searchEnd).toBeDefined();
+    expect(searchEnd!.payload).toMatchObject({
+      receiverMateIds: ["look-mate"],
+      perception: { kind: "told", from: "director" },
+    });
+  });
+
+  it("delivers a sensed Perception with the found picture before the told end Perception when found (issue 8)", async () => {
+    const foundObs: ChannelObservation = {
+      id: "obs-found", providerId: "p-cam", providerAlias: "Watcher's cam", observationType: "onvif.ptz-control",
+      fact: { summary: "Red mug on the left shelf." }, at: "2026-11-07T02:05:00.000Z", mediaIds: ["media-found"],
+    };
+    const ended: unknown[][] = [];
+    const h = harness({ crew: lookCrew, observations: [obs1, foundObs], extra: { deviceActions: {
+      bodySearch: async () => makeSearch(),
+      endBodySearch: async (...args: unknown[]) => { ended.push(args); },
+      recordSearchStep: async () => {},
+    } } });
+    h.model.searchStep.mockResolvedValueOnce({ outcome: "found", observationId: "obs-found", note: "Red mug found." });
+    await h.run("search_step", { searchId: "search-1", mateId: "look-mate",
+      results: [{ observationId: "obs-found", saw: "Red mug on the left shelf." }] });
+    expect(h.posted).toEqual([]);
+    const sent = perceptions(h.queued);
+    // Two Perceptions: sensed (the picture) then told (the end message).
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.payload).toMatchObject({
+      receiverMateIds: ["look-mate"],
+      perception: { id: "obs-found", kind: "sensed", from: "reading" },
+    });
+    expect(sent[1]!.payload).toMatchObject({
+      receiverMateIds: ["look-mate"],
+      perception: { kind: "told", from: "director" },
+    });
   });
 });

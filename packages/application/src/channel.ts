@@ -478,6 +478,12 @@ export type MateTurn = Readonly<{
   learned?: readonly LearnedFact[];
   /** A Mate learns its own Body: a view it names this turn from a still of its own Body. Absent when none. */
   saveView?: SavedViewRequest;
+  /** A Mate searches with its Body: starts a Search using this action toward this goal. Absent when not searching. */
+  search?: Readonly<{
+    goal: string;
+    action: string;
+    first: readonly Readonly<Record<string, unknown>>[];
+  }>;
 }>;
 
 export type DirectorInput = Readonly<{
@@ -630,6 +636,8 @@ export interface ChannelModel {
   establish(input: EstablishInput): Promise<Established>;
   /** What a Mate's repeated Memories amount to: Beliefs, merges, and Beliefs later evidence contradicts. */
   consolidate(input: ConsolidationInput): Promise<Consolidation>;
+  /** A Mate searches with its Body: what the model makes of one step's results, and what to do next. */
+  searchStep(input: SearchStepInput): Promise<SearchStepResult>;
 }
 
 /** Hears what a validator dropped or clamped from a model's output, as a short description. */
@@ -691,6 +699,18 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput, rescued: Re
   const showImage = say !== null && value.showImage === true && input.sensed?.image !== undefined;
   const learned = learnedFacts(value.learned, learnable(input.mate), citableIds(input), input.mate.bodyKnowledge ?? [], rescued);
   const saveView = namesViews(input.mate) ? savedView(value.saveView, viewableIds(input), rescued) : rejectedView(value.saveView, rescued);
+  // A Mate searches with its Body: starts a Search using a forItself-eligible action it owns.
+  const searchRaw = isRecord(value.search) ? value.search : null;
+  const searchAction = searchRaw !== null && typeof searchRaw.action === "string" ? searchRaw.action : null;
+  const searchAbility = searchAction !== null ? input.mate.actions.find((a) => a.id === searchAction) : undefined;
+  const searchGoal = searchRaw !== null && typeof searchRaw.goal === "string" ? searchRaw.goal.trim() : "";
+  const searchFirst = searchRaw !== null && Array.isArray(searchRaw.first) ? searchRaw.first : null;
+  const canSearch = searchAction !== null && ownActions.has(searchAction) && searchAbility?.forItself === true
+    && searchGoal.length >= 1 && searchGoal.length <= 200 && searchFirst !== null && searchFirst.length >= 1 && searchFirst.length <= 6;
+  const search = canSearch && propose === null
+    ? { goal: searchGoal.slice(0, 200), action: searchAction!, first: searchFirst!.map((s) => proposedSettings(s, searchAbility?.settings, rescued)) }
+    : undefined;
+  if (searchRaw !== null && search === undefined && propose === null) rescued("search was given but could not be started (wrong action, bad goal, or bad first)");
   return {
     say,
     ...(sayAloud === null ? {} : { sayAloud }),
@@ -701,6 +721,7 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput, rescued: Re
     propose,
     ...(learned.length === 0 ? {} : { learned }),
     ...(saveView === null ? {} : { saveView }),
+    ...(search !== undefined ? { search } : {}),
   };
 }
 
@@ -1348,6 +1369,18 @@ export function thoughtMayLearn(input: ThoughtInput): boolean {
 }
 
 /** The response format of one line: it may address only the crew, propose only the Mate's own actions, and ground a move only in ids this request gave. */
+const SEARCH_SCHEMA_BASE = {
+  type: "object",
+  additionalProperties: false,
+  required: ["action", "goal", "first"],
+  description: "Start a Search: use one of your forItself actions privately, again and again, toward a goal. Only when you have something to search for and nothing else waiting. Absent when not searching.",
+  properties: {
+    action: { type: "string", description: "The id of your forItself action to use for the search." },
+    goal: { type: "string", description: "What you are searching for, in 1 to 200 characters." },
+    first: { type: "array", minItems: 1, maxItems: 6, description: "1 to 6 settings objects for the first step, each a valid settings object for the action.", items: { type: "object" } },
+  },
+};
+
 export function mateTurnSchema(input: MateTurnInput): object {
   const base = MATE_TURN_SCHEMA_BASE;
   const propose = base.properties.propose;
@@ -1359,6 +1392,11 @@ export function mateTurnSchema(input: MateTurnInput): object {
   const looks = input.mate.actions.some((action) => action.forItself === true);
   // A Mate learns its own Body: offered only when it has an action or sense to learn about and something of its own Body to cite.
   const learned = learnedOffer(learnable(input.mate), citableIds(input), input.mate.bodyKnowledge ?? []);
+  // A Mate searches with its Body: search is offered when it has at least one forItself-eligible action.
+  const searchIds = input.mate.actions.filter((action) => action.forItself === true).map((action) => action.id).filter((id): id is string => typeof id === "string");
+  const searchOffer = searchIds.length > 0
+    ? { search: { ...SEARCH_SCHEMA_BASE, properties: { ...SEARCH_SCHEMA_BASE.properties, action: { ...SEARCH_SCHEMA_BASE.properties.action, enum: searchIds } } } }
+    : {};
   return {
     ...base,
     required: speaks ? [...base.required, "sayAloud"] : base.required,
@@ -1367,6 +1405,7 @@ export function mateTurnSchema(input: MateTurnInput): object {
       ...(speaks ? { sayAloud } : {}),
       ...learned,
       ...viewOffer(input.mate, viewableIds(input)),
+      ...searchOffer,
       addressMateIds: idsOnly(input.crew.map((member) => member.id).filter((id) => id !== input.mate.id), base.properties.addressMateIds.description),
       propose: {
         ...propose,
@@ -1688,7 +1727,86 @@ const MATE_SYSTEM_PICTURES = `Pictures: when you show the picture you just sense
 
 const MATE_SYSTEM_ACTIONS = `Actions: you may propose one of your own actions: propose.action is its id, and propose.settings gives values for the settings it lists (leave one out for its default). Each action says what it does and what it returns, and does only that. It runs later: on its own when actsOnItsOwn is true and its limits do not say a person approves it, otherwise once a person approves it (a person asking for it is their approval; an action marked noApproval runs when you propose it). When you propose, say plainly, in everyday words (warm white, half brightness, a short run), what you are asking for and why, never its settings' numbers or units: it is not happening until it runs. What it returns (a picture, a reading or a path) arrives from your device later; until then you have nothing new about it, so don't narrate it. If myAction is present, one of yours is already waiting or running: don't propose again, or bring it up unless someone asks. If myRefusal is present, your last proposal didn't go ahead, and it says why: don't propose it again while that holds. Only a person can approve an action. Propose rarely: when a person asked, or when acting would really change what happens next, and never the same thing twice in a row.
 For yourself: an action marked forItself gives something back, and you may use it just to find something out, with propose.forItself true. What it gives back reaches you alone, and nothing is posted in the channel. Share what you found only when it matters, in a line of your own (with showImage for a picture). When it needs no approval you need say nothing to use it for yourself; otherwise say what you are asking for, as for any proposal.
-An action marked unexplored is one you have not learned yet: when nothing more pressing is going on, use it for yourself several times with different settings, to learn what it does, which way is which, where its limits are and what you can see or change with it, and record what you learned in learned.`;
+An action marked unexplored is one you have not learned yet: when nothing more pressing is going on, use it for yourself several times with different settings, to learn what it does, which way is which, where its limits are and what you can see or change with it, and record what you learned in learned.
+Searching: when search is offered, you may start a Search: use a forItself action repeatedly toward a specific goal (what you are looking for), privately. Give the goal, the action id, and 1 to 6 settings objects for the first step in first. The action runs for each setting set, and after each step you decide privately whether you found it, want to try more, or want to give up. Use search when you have a clear question to answer (is it on? where is it? what does it look like now?) and nothing else is waiting or running.`;
+
+/** What one step of a Search shows and what the model decided. */
+export type SearchStepDecision = Readonly<{
+  saw: readonly string[];
+  outcome: "found" | "next" | "give_up";
+  note: string;
+  nextSettings?: readonly Readonly<Record<string, unknown>>[];
+  foundObservationId?: string | null;
+}>;
+
+export type SearchStepInput = Readonly<{
+  mate: Readonly<{ name: string }>;
+  search: Readonly<{
+    goal: string;
+    action: string;
+    actionSummary: string;
+    steps: readonly Readonly<{ saw: readonly string[]; outcome: string; note: string }>[];
+    results: readonly Readonly<{ observationId: string | null; saw: string }>[];
+  }>;
+  bodyKnowledge?: readonly BodyKnowledgeEntry[];
+}>;
+
+export type SearchStepResult =
+  | Readonly<{ outcome: "found"; observationId: string | null; note: string; learned?: readonly LearnedFact[]; saveView?: SavedViewRequest }>
+  | Readonly<{ outcome: "next"; nextSettings: readonly Record<string, string | number>[]; note: string; learned?: readonly LearnedFact[]; saveView?: SavedViewRequest }>
+  | Readonly<{ outcome: "give_up"; note: string; learned?: readonly LearnedFact[]; saveView?: SavedViewRequest }>;
+
+function searchStepSchema(capabilityId: string, citableIds: readonly string[], held: readonly BodyKnowledgeEntry[]): object {
+  const learned = citableIds.length > 0 ? { learned: learnedSchema([capabilityId], citableIds, held) } : {};
+  return {
+    type: "object",
+    additionalProperties: false,
+    required: ["outcome", "note"],
+    properties: {
+      outcome: { type: "string", enum: ["found", "next", "give_up"], description: "found: you found what you were looking for. next: try again with new settings. give_up: stop searching." },
+      observationId: { type: ["string", "null"], description: "Only when outcome is found: the id from results that showed it, or null." },
+      nextSettings: { type: "array", minItems: 1, maxItems: 6, description: "Only when outcome is next: 1 to 6 settings objects for the next step.", items: { type: "object" } },
+      note: { type: "string", description: "What you found, what you are trying, or why you are giving up. At most 200 characters." },
+      ...learned,
+    },
+  };
+}
+
+export function validateSearchStepResult(
+  raw: unknown,
+  results: readonly Readonly<{ observationId: string | null }>[],
+  capabilityId = "",
+  held: readonly BodyKnowledgeEntry[] = [],
+  rescued: RescueNote = unheard,
+): SearchStepResult {
+  if (!isRecord(raw)) return { outcome: "give_up", note: "no answer from the model" };
+  const outcome = typeof raw.outcome === "string" ? raw.outcome : "give_up";
+  const note = typeof raw.note === "string" ? raw.note.trim().slice(0, 200) : "";
+  const citableSet = new Set(results.map((r) => r.observationId).filter((id): id is string => id !== null));
+  const learned = capabilityId !== "" ? learnedFacts(raw.learned, [capabilityId], citableSet, held, rescued) : [];
+  const learnedOut = learned.length > 0 ? { learned } : {};
+  if (outcome === "found") {
+    const obsId = typeof raw.observationId === "string" ? raw.observationId : null;
+    const validId = obsId !== null && results.some((r) => r.observationId === obsId) ? obsId : null;
+    return { outcome: "found", observationId: validId, note, ...learnedOut };
+  }
+  if (outcome === "next") {
+    const next = Array.isArray(raw.nextSettings) ? raw.nextSettings : [];
+    const nextSettings = next.slice(0, 6).filter(isRecord).map((s) => proposedSettings(s, undefined, rescued));
+    if (nextSettings.length === 0) return { outcome: "give_up", note: note || "gave nothing to try next", ...learnedOut };
+    return { outcome: "next", nextSettings, note, ...learnedOut };
+  }
+  return { outcome: "give_up", note, ...learnedOut };
+}
+
+const SEARCH_STEP_SYSTEM = `You are searching for a goal using one of your Body's actions, privately. Each step you see what the action returned across one or more uses. Based on what you found in this step and the steps before it, decide:
+found: you found what you were searching for. Give the observationId from results that showed it (or null if none did directly), and a note of at most 200 characters saying what you found.
+next: you have not found it yet but want to try again with different settings. Give 1 to 6 settings objects for the next step in nextSettings, and a note of at most 200 characters saying what you are trying.
+give_up: you cannot find it or have tried enough. Give a note of at most 200 characters saying why.
+
+When choosing settings for a next step:
+Hold time: use what your Body_Knowledge tells you each look takes -- that is what you learned from exploring this action. Do not guess or use a fixed value.
+Sweep when unsure: when you do not yet know where to look, send multiple uses (up to 6) in one step covering different directions or positions. The action returns to its resting position only after the last use of the step, so a sweep of 4-6 looks costs one return, not four to six.`;
 
 const MATE_SYSTEM_SPEAKING = `Speaking aloud: sayAloud is said through your device's speaker to the people near it, the room. say is only in the channel, and the room does not hear it. Use sayAloud to answer a person who spoke to you near your device, or to tell the room something it should hear, in one or two short sentences, and use say for the channel. Never read your channel conversation aloud. When a limit of your speaker rules it out, don't use sayAloud. A line in recent marked saidAloud was said aloud by its speaker to the people near it. If myRefusal says saying it aloud didn't go ahead, your last words were not heard in the room, and it says why: don't say them aloud again while that holds.`;
 
@@ -1767,7 +1885,7 @@ export function noteModelUsage(usage: ModelCallUsage): void {
 }
 
 /** A validator's change to one model call's output: which call, which model, and what it changed. */
-export type ValidatorRescue = Readonly<{ call: "think" | "mate_turn" | "director_next" | "heartbeat" | "summary" | "reflection" | "establish" | "consolidate"; modelId: string; what: string }>;
+export type ValidatorRescue = Readonly<{ call: "think" | "mate_turn" | "director_next" | "heartbeat" | "summary" | "reflection" | "establish" | "consolidate" | "search_step"; modelId: string; what: string }>;
 
 const rescueScope = new AsyncLocalStorage<ValidatorRescue[]>();
 
@@ -1871,6 +1989,14 @@ export class BedrockChannelModel implements ChannelModel {
     const raw = await this.#call(this.#config.mateModelId, CONSOLIDATE_SYSTEM,
       [{ text: JSON.stringify({ task: "consolidate_memories", ...(shown as object) }) }], "consolidation", CONSOLIDATE_SCHEMA, 3_000);
     return validateConsolidation(real(raw), input, noteRescue("consolidate", this.#config.mateModelId));
+  }
+
+  async searchStep(input: SearchStepInput): Promise<SearchStepResult> {
+    const citableIds = input.search.results.map((r) => r.observationId).filter((id): id is string => id !== null);
+    const schema = searchStepSchema(input.search.action, citableIds, input.bodyKnowledge ?? []);
+    const raw = await this.#call(this.#config.mateModelId, SEARCH_STEP_SYSTEM,
+      [{ text: JSON.stringify({ task: "decide_search_step", ...input }) }], "search_step", schema, 500);
+    return validateSearchStepResult(raw, input.search.results, input.search.action, input.bodyKnowledge ?? [], noteRescue("search_step", this.#config.mateModelId));
   }
 
   async #call(modelId: string, system: string, content: ContentBlock[], name: string, schema: object, maxTokens = 1_000,

@@ -241,6 +241,20 @@ export interface DeviceActionRepository {
   /** What the worker needs to report how an action went, or null when there is no such action. */
   outcomeOf(environmentId: string, actionId: string): Promise<ActionOutcomeInput | null>;
   latest(environmentId: string): Promise<readonly DeviceActionSummary[]>;
+  /** A Mate searches with its Body: starts a Search and returns its id. */
+  startBodySearch(environmentId: string, mateId: string, capability: string, goal: string, first: readonly Readonly<Record<string, unknown>>[]): Promise<string>;
+  /** The running Search for this Mate and provider's capability, or null when none is running. */
+  runningBodySearch(environmentId: string, mateId: string, providerId: string, capabilityName: string): Promise<RunningBodySearch | null>;
+  /** The running Search by its id, with its prior step decisions, for the search_step job. */
+  bodySearch(environmentId: string, searchId: string): Promise<BodySearchRecord | null>;
+  /** Records one use's result; returns whether to continue the step or the step is complete. */
+  advanceBodySearchUse(searchId: string, observationId: string | null, saw: string): Promise<AdvanceBodySearchResult>;
+  /** Records the model's step decision; when nextSettings is given, sets up the next step. */
+  recordSearchStep(searchId: string, step: Readonly<Record<string, unknown>>, nextSettings?: readonly Readonly<Record<string, unknown>>[]): Promise<void>;
+  /** Closes the Search with its final status. */
+  endBodySearch(searchId: string, status: string, endedReason: string, foundObservationId?: string | null): Promise<void>;
+  /** All body_searches on a device, with their Mate's name, newest first. */
+  deviceBodySearches(environmentId: string, providerId: string): Promise<readonly BodySearchActivity[]>;
 }
 
 /** Which of a board's actions one claim may take: only Speak_Actions, or everything but them. */
@@ -279,6 +293,48 @@ export type BodyFactRecord = Readonly<{
 
 /** One of a device's Saved_Views, as a proposal to look at it shows: its name and the still it was saved from. */
 export type SavedViewStill = Readonly<{ providerId: string; name: string; stillMediaId: string | null }>;
+
+/** A Mate searches with its Body: a running Search that action_outcome routing uses. */
+export type RunningBodySearch = Readonly<{
+  id: string;
+  mateId: string;
+  goal: string;
+  uses: number;
+  startedAt: string;
+  currentStep: Readonly<{
+    pending: readonly Readonly<Record<string, unknown>>[];
+    results: readonly Readonly<{ observationId: string | null; saw: string }>[];
+  }> | null;
+}>;
+
+/** advance_body_search_use returns either continue (with next settings) or complete (with all step results). */
+export type AdvanceBodySearchResult =
+  | Readonly<{ continue: true; nextSettings: Readonly<Record<string, unknown>> }>
+  | Readonly<{ complete: true; results: readonly Readonly<{ observationId: string | null; saw: string }>[] }>;
+
+/** One body_search entry for the device page activity list. */
+export type BodySearchActivity = Readonly<{
+  id: string;
+  mateId: string;
+  mateName: string;
+  goal: string;
+  status: string;
+  endedReason: string | null;
+  uses: number;
+  startedAt: string;
+  endedAt: string | null;
+}>;
+
+/** A running body_search record with its prior step decisions, for the search_step job. */
+export type BodySearchRecord = Readonly<{
+  id: string;
+  mateId: string;
+  providerId: string;
+  capabilityName: string;
+  goal: string;
+  uses: number;
+  steps: readonly Readonly<Record<string, unknown>>[];
+}>;
 
 type Row = QueryResultRow & Record<string, unknown>;
 
@@ -750,6 +806,125 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
       ORDER BY a.provider_id
     `, [this.context.organizationId, environmentId]);
     return result.rows.map(summary);
+  }
+
+  async startBodySearch(environmentId: string, mateId: string, capability: string, goal: string, first: readonly Readonly<Record<string, unknown>>[]): Promise<string> {
+    this.#assertScope(environmentId);
+    const result = await this.#call<{ id: string }>(
+      "SELECT app.start_body_search($1, $2, $3, $4, $5::jsonb) AS id",
+      [environmentId, mateId, capability, goal, JSON.stringify(first)],
+    );
+    const id = result.rows[0]?.id;
+    if (!id) throw new DeviceActionError("not_found", "Search could not be started.");
+    await this.propose(environmentId, mateId, capability, (first[0] ?? {}) as Record<string, unknown>, `Search for: ${goal}`, null, null, { forItself: true });
+    return id;
+  }
+
+  async runningBodySearch(environmentId: string, mateId: string, providerId: string, capabilityName: string): Promise<RunningBodySearch | null> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<{
+      id: string; mate_id: string; goal: string; uses: number; started_at: string; current_step: unknown;
+    }>(
+      `SELECT s.id, s.mate_id, s.goal, s.uses, s.started_at, s.current_step
+       FROM app.body_search AS s
+       WHERE s.organization_id = $1 AND s.environment_id = $2
+         AND s.mate_id = $3 AND s.provider_id = $4 AND s.capability_name = $5
+         AND s.status = 'running'
+       LIMIT 1`,
+      [this.context.organizationId, environmentId, mateId, providerId, capabilityName],
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    const cs = typeof row.current_step === "object" && row.current_step !== null ? row.current_step as Record<string, unknown> : null;
+    return {
+      id: String(row.id),
+      mateId: String(row.mate_id),
+      goal: String(row.goal),
+      uses: Number(row.uses),
+      startedAt: new Date(row.started_at).toISOString(),
+      currentStep: cs === null ? null : {
+        pending: Array.isArray(cs.pending) ? cs.pending as readonly Readonly<Record<string, unknown>>[] : [],
+        results: Array.isArray(cs.results) ? cs.results as readonly Readonly<{ observationId: string | null; saw: string }>[] : [],
+      },
+    };
+  }
+
+  async bodySearch(environmentId: string, searchId: string): Promise<BodySearchRecord | null> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<{
+      id: string; mate_id: string; provider_id: string; capability_name: string; goal: string; uses: number; steps: unknown;
+    }>(
+      `SELECT s.id, s.mate_id, s.provider_id, s.capability_name, s.goal, s.uses, s.steps
+       FROM app.body_search AS s
+       WHERE s.organization_id = $1 AND s.environment_id = $2 AND s.id = $3 AND s.status = 'running'`,
+      [this.context.organizationId, environmentId, searchId],
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    return {
+      id: String(row.id),
+      mateId: String(row.mate_id),
+      providerId: String(row.provider_id),
+      capabilityName: String(row.capability_name),
+      goal: String(row.goal),
+      uses: Number(row.uses),
+      steps: Array.isArray(row.steps) ? (row.steps as readonly Readonly<Record<string, unknown>>[]) : [],
+    };
+  }
+
+  async advanceBodySearchUse(searchId: string, observationId: string | null, saw: string): Promise<AdvanceBodySearchResult> {
+    const result = await this.#call<{ result: unknown }>(
+      "SELECT app.advance_body_search_use($1, $2, $3) AS result",
+      [searchId, observationId, saw],
+    );
+    const raw = result.rows[0]?.result;
+    if (typeof raw !== "object" || raw === null) throw new DeviceActionError("not_found", "Search advance failed.");
+    const r = raw as Record<string, unknown>;
+    if (r.continue === true) {
+      return { continue: true, nextSettings: (r.nextSettings ?? {}) as Readonly<Record<string, unknown>> };
+    }
+    return { complete: true, results: (Array.isArray(r.results) ? r.results : []) as readonly Readonly<{ observationId: string | null; saw: string }>[] };
+  }
+
+  async recordSearchStep(searchId: string, step: Readonly<Record<string, unknown>>, nextSettings?: readonly Readonly<Record<string, unknown>>[]): Promise<void> {
+    await this.#call(
+      "SELECT app.record_search_step($1, $2::jsonb, $3::jsonb)",
+      [searchId, JSON.stringify(step), nextSettings !== undefined ? JSON.stringify(nextSettings) : null],
+    );
+  }
+
+  async endBodySearch(searchId: string, status: string, endedReason: string, foundObservationId?: string | null): Promise<void> {
+    await this.#call(
+      "SELECT app.end_body_search($1, $2, $3, $4)",
+      [searchId, status, endedReason, foundObservationId ?? null],
+    );
+  }
+
+  async deviceBodySearches(environmentId: string, providerId: string): Promise<readonly BodySearchActivity[]> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<{
+      id: string; mate_id: string; mate_name: string; goal: string; status: string;
+      ended_reason: string | null; uses: number; started_at: string; ended_at: string | null;
+    }>(
+      `SELECT s.id, s.mate_id, m.display_name AS mate_name, s.goal, s.status, s.ended_reason,
+              s.uses, s.started_at, s.ended_at
+       FROM app.body_search AS s
+       JOIN app.mate AS m ON m.organization_id = s.organization_id AND m.environment_id = s.environment_id AND m.id = s.mate_id
+       WHERE s.organization_id = $1 AND s.environment_id = $2 AND s.provider_id = $3
+       ORDER BY s.started_at DESC`,
+      [this.context.organizationId, environmentId, providerId],
+    );
+    return result.rows.map((row) => ({
+      id: String(row.id),
+      mateId: String(row.mate_id),
+      mateName: String(row.mate_name),
+      goal: String(row.goal),
+      status: String(row.status),
+      endedReason: row.ended_reason === null ? null : String(row.ended_reason),
+      uses: Number(row.uses),
+      startedAt: new Date(row.started_at).toISOString(),
+      endedAt: row.ended_at === null ? null : new Date(row.ended_at).toISOString(),
+    }));
   }
 
   async #call<T extends QueryResultRow>(sql: string, values: readonly unknown[]): Promise<{ rows: T[] }> {

@@ -119,6 +119,8 @@ export type WorldView = Readonly<{
       voice?: VoiceView | null;
       /** A Mate learns its own Body: what its Mate has learned about it, newest first; null for a device with no Mate, and for the public. */
       bodyKnowledge?: readonly BodyFactView[] | null;
+      /** A Mate searches with its Body: all Searches on this device, newest first; null for a device with no Mate, and for the public. */
+      bodySearch?: readonly BodySearchView[] | null;
     }>[];
     timeline: readonly TimelineEntry[];
     /** The World's Channel, oldest first. */
@@ -225,6 +227,18 @@ export type BodyFactView = Readonly<{
   learnedAt: string;
   /** The first picture among the Observations it cites, when one has one. */
   pictureUrl: string | null;
+}>;
+
+/** One Search a Mate ran with this device, for the device page activity list. */
+export type BodySearchView = Readonly<{
+  id: string;
+  mateId: string;
+  goal: string;
+  status: string;
+  endedReason: string | null;
+  uses: number;
+  startedAt: string;
+  endedAt: string | null;
 }>;
 
 /**
@@ -798,6 +812,12 @@ export function projectWorld(
         ? (device.bodyFacts ?? []).map((fact) => ({
           id: fact.id, capability: fact.capability, label: factLabel(fact.capability, definitionOf.get(fact.capability)), fact: fact.fact,
           learnedAt: fact.createdAt, pictureUrl: fact.pictureMediaId === null ? null : stillPath(fact.pictureMediaId),
+        }))
+        : null,
+      bodySearch: mateByDevice.has(device.providerId)
+        ? (device.bodySearches ?? []).map((s) => ({
+          id: s.id, mateId: s.mateId, goal: s.goal, status: s.status, endedReason: s.endedReason,
+          uses: s.uses, startedAt: s.startedAt, endedAt: s.endedAt,
         }))
         : null,
     };

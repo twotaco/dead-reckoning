@@ -208,6 +208,8 @@ export type WorldView = Readonly<{
       voice?: VoiceView | null;
       /** What its Mate has learned about its Body, newest first; null or absent with no Mate, and for the public. */
       bodyKnowledge?: readonly BodyFactView[] | null;
+      /** Searches a Mate ran with this device, newest first; null or absent with no Mate, and for the public. */
+      bodySearch?: readonly BodySearchView[] | null;
     }>[];
     /** The World's Channel: its newest lines, oldest first. */
     channel: readonly ChannelEntry[];
@@ -609,6 +611,17 @@ export type BodyFactView = Readonly<{
   fact: string;
   learnedAt: string;
   pictureUrl: string | null;
+}>;
+
+export type BodySearchView = Readonly<{
+  id: string;
+  mateId: string;
+  goal: string;
+  status: string;
+  endedReason: string | null;
+  uses: number;
+  startedAt: string;
+  endedAt: string | null;
 }>;
 
 export type SteeringView = Readonly<{

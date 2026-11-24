@@ -59,6 +59,7 @@ import {
   bodyChangesOf,
   bodyChangeText,
   netBodyChanges,
+  type SearchStepInput,
 } from "@dead-reckoning/application";
 import { randomUUID } from "node:crypto";
 import type {
@@ -335,6 +336,26 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
     // What it learned about its own Body and the view it named, after its words and before its proposal, whose refusal may
     // end this turn early; a look it proposes now may already ask for the view it just named.
     await learnAndName(job, as, mate, turn, input.moment);
+    // A Mate searches with its Body: starts a Search and proposes the first use in one transaction.
+    if (turn.search !== undefined) {
+      const { action, goal, first } = turn.search;
+      try {
+        await runner.run(as("character_write"), async (repositories) => {
+          const searchId = await repositories.deviceActions.startBodySearch(job.environmentId, mate.id, action, goal, first);
+          log(`${mate.name} started Search ${searchId} for "${goal}" using ${action}`);
+        });
+      } catch (error) {
+        if (!(error instanceof DeviceActionError)) throw error;
+        log(`${mate.name}'s search didn't start: ${error.message}`);
+        await runner.run(as("character_write"), async (repositories) => {
+          const told = { id: randomUUID(), kind: "result" as const, source: mate.body?.alias ?? mate.name, at: new Date(now()).toISOString(), from: "card" as const,
+            summary: `Search for "${goal}" didn't start. ${error.message}` };
+          if (input.moment === undefined) await deliver(repositories, job.environmentId, told, [mate.id]);
+          else if (input.moment.mateLines < MOMENT_CAP) await deliver(repositories, job.environmentId, told, [mate.id], input.moment);
+        });
+      }
+      return;
+    }
     // The proposal goes with the Channel line, else with the line said aloud; a use for itself may have neither.
     const proposedIn: string | null = posted.at(-1)?.id ?? null;
     const reason = turn.say ?? aloud ?? "Used for itself, to find something out.";
@@ -885,7 +906,9 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
     // asked once, never twice and never not at all.
     action_outcome: async (job, as) => {
       const actionId = text(job.payload.actionId);
-      await runner.run(as("character_write"), async (repositories) => {
+      const continueSearch = await runner.run(as("character_write"), async (repositories): Promise<{
+        searchId: string; mateId: string; capability: string; settings: Record<string, string | number>; goal: string; source: string;
+      } | undefined> => {
         const out = await repositories.deviceActions.outcomeOf(job.environmentId, actionId);
         // A movement sequence reports through its Look_Again; a line is posted once.
         if (out === null || out.movement || out.lineExists || out.action.finishedAt === null) return;
@@ -974,6 +997,42 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         // the Mate alone is told how it went, as the result of its own action.
         if (action.forItself === true) {
           if (out.mateId === null) return;
+          // A Mate searches with its Body: when a running Search claims this use, route it through the Search.
+          const search = await repositories.deviceActions.runningBodySearch(
+            job.environmentId, out.mateId, action.providerId, action.capability);
+          if (search !== null) {
+            if (settled.outcome === "failed") {
+              await repositories.deviceActions.endBodySearch(search.id, "stopped", "A use of the action failed.");
+              await deliver(repositories, job.environmentId, {
+                id: platformPerceptionId("search-end", search.id),
+                kind: "told", from: "director",
+                source: out.deviceAlias,
+                summary: `Your search for "${search.goal}" ended: stopped. The action failed.`,
+                at: new Date(now()).toISOString(),
+              }, [out.mateId]);
+              return;
+            }
+            const obs = out.resultObservationId !== null
+              ? await repositories.channel.observation(job.environmentId, out.resultObservationId) : null;
+            const saw = obs !== null ? observationSummary(obs) : outcomeBody(action, settled.outcome, settled.reason);
+            const advance = await repositories.deviceActions.advanceBodySearchUse(
+              search.id, out.resultObservationId ?? null, saw.slice(0, 200));
+            if ("continue" in advance && advance.continue) {
+              // propose runs in its own transaction after this one commits; return the info needed.
+              return {
+                searchId: search.id, mateId: out.mateId!, capability: action.capability,
+                settings: advance.nextSettings as Record<string, string | number>,
+                goal: search.goal, source: out.deviceAlias,
+              };
+            } else if ("complete" in advance && advance.complete) {
+              await repositories.pendingWork.enqueue({
+                environmentId: job.environmentId, kind: "search_step",
+                payload: { searchId: search.id, mateId: out.mateId, results: advance.results },
+                dedupeKey: `search_step:${search.id}`,
+              });
+            }
+            return;
+          }
           const answered = commandStatus === "sent" && settled.outcome !== "failed" && out.resultObservationId !== null;
           if (answered) return;
           await deliver(repositories, job.environmentId, {
@@ -1007,6 +1066,34 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           id: line.id, kind: "result", source: out.deviceAlias, summary: line.body, at: line.createdAt, from: "card",
         }, [out.mateId]);
       });
+      // A Mate searches with its Body: propose the next Search use in its own transaction so a refusal does not abort the
+      // advance that already committed. Catch only DeviceActionError (a connection error must still retry the job).
+      if (continueSearch !== undefined) {
+        try {
+          await runner.run(as("character_write"), (repositories) =>
+            repositories.deviceActions.propose(
+              job.environmentId, continueSearch.mateId, continueSearch.capability,
+              continueSearch.settings, `Search for: ${continueSearch.goal}`, null, null, { forItself: true }
+            )
+          );
+        } catch (error) {
+          if (!(error instanceof DeviceActionError)) throw error;
+          const isLimit = /reached its limit/u.test(error.message);
+          await runner.run(as("character_write"), async (repositories) => {
+            await repositories.deviceActions.endBodySearch(
+              continueSearch.searchId, isLimit ? "limit" : "stopped", error.message
+            );
+            await deliver(repositories, job.environmentId, {
+              id: platformPerceptionId("search-end", continueSearch.searchId),
+              kind: "told", from: "director", source: continueSearch.source,
+              summary: isLimit
+                ? `Your search for "${continueSearch.goal}" ended: the Search has reached its limit.`
+                : `Your search for "${continueSearch.goal}" ended: stopped. The next use could not run.`,
+              at: new Date(now()).toISOString(),
+            }, [continueSearch.mateId]);
+          });
+        }
+      }
     },
 
     // A new Observation: does it wake anyone, and who?
@@ -1279,6 +1366,24 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       await runner.run(as("character_write"), async (repositories) => {
         const mates = (await repositories.channel.crew(job.environmentId)).filter((mate) => mate.body?.providerId === read.providerId);
         if (mates.length === 0) return;
+        // A Mate searches with its Body: end any running Search whose capability was turned off or removed.
+        for (const mate of mates) {
+          for (const change of changes.filter((c) => c.change === "off" || c.change === "removed" || c.change === "stopped")) {
+            const search = await repositories.deviceActions.runningBodySearch(
+              job.environmentId, mate.id, read.providerId, change.capability);
+            if (search !== null) {
+              await repositories.deviceActions.endBodySearch(search.id, "stopped", `The capability was ${change.change}.`);
+              await deliver(repositories, job.environmentId, {
+                id: platformPerceptionId("search-end", search.id),
+                kind: "told", from: "director",
+                source: mate.body?.alias ?? change.capability,
+                summary: `Your search for "${search.goal}" ended: stopped. ${change.capability} was ${change.change}.`,
+                at: new Date(now()).toISOString(),
+              }, [mate.id]);
+              log(`body_change: ended search ${search.id} for ${mate.name} (${change.capability} ${change.change})`);
+            }
+          }
+        }
         // A removed capability is not in a Mate's Body any more: the registry still names it.
         const given = new Set(mates.flatMap((mate) => mate.body!.capabilities.map((capability) => capability.name)));
         const missing = [...new Set(changes.map((change) => change.capability).filter((name) => !given.has(name)))];
@@ -1296,6 +1401,111 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           log(`body change in ${job.environmentId}: told ${mate.name} ${changes.map((change) => `${change.capability} ${change.change}`).join(", ")}`);
         }
       });
+    },
+
+    // A Mate searches with its Body: when a Search step is complete, the model decides found/next/give_up privately.
+    search_step: async (job, as) => {
+      const searchId = text(job.payload.searchId);
+      const mateId = text(job.payload.mateId);
+      if (searchId === "" || mateId === "") return;
+      const rawResults = Array.isArray(job.payload.results) ? job.payload.results : [];
+      const results = rawResults.map((r) => {
+        const rec = typeof r === "object" && r !== null ? r as Record<string, unknown> : {};
+        return { observationId: typeof rec.observationId === "string" ? rec.observationId : null, saw: typeof rec.saw === "string" ? rec.saw : "" };
+      });
+      const { search, mate } = await runner.run(as("character_write"), async (repositories) => {
+        const s = await repositories.deviceActions.bodySearch(job.environmentId, searchId);
+        const m = s !== null ? (await repositories.channel.crew(job.environmentId)).find((c) => c.id === mateId) : undefined;
+        return { search: s, mate: m };
+      });
+      if (search === null || mate === undefined) return;
+      const ownCapability = mate.body?.capabilities.find((c) => c.name === search.capabilityName);
+      const capabilityKnowledge = (mate.body?.knowledge ?? [])
+        .filter((f) => f.capability === search.capabilityName)
+        .map((f) => ({ id: f.id, capability: f.capability, fact: f.fact, ago: agoWords(Date.parse(f.at), now()) }));
+      const input: SearchStepInput = {
+        mate: { name: mate.name },
+        search: {
+          goal: search.goal,
+          action: search.capabilityName,
+          actionSummary: ownCapability?.summary ?? search.capabilityName,
+          steps: search.steps as readonly Readonly<{ saw: readonly string[]; outcome: string; note: string }>[],
+          results,
+        },
+        ...(capabilityKnowledge.length > 0 ? { bodyKnowledge: capabilityKnowledge } : {}),
+      };
+      const decision = await metered(as, job.environmentId, mateId, () => model.searchStep(input));
+      // Write the step outcome. propose (when outcome is "next") runs in its own transaction after this commits, so a
+      // refused propose does not abort the recordSearchStep that already committed (Requirement 8.4).
+      const needsPropose = await runner.run(as("character_write"), async (repositories): Promise<boolean> => {
+        // Re-read under write lock: body_change may have ended the Search between the model call and now.
+        const current = await repositories.deviceActions.bodySearch(job.environmentId, searchId);
+        if (current === null) return false;
+        if (decision.outcome === "found" || decision.outcome === "give_up") {
+          const status = decision.outcome === "found" ? "found" : "gave_up";
+          const foundObs = decision.outcome === "found" ? (decision.observationId ?? null) : null;
+          await repositories.deviceActions.endBodySearch(searchId, status, decision.note, foundObs);
+          // Deliver the found picture as a sensed Perception so the Mate may share it (Requirement 8.4).
+          if (foundObs !== null) {
+            const foundObservation = await repositories.channel.observation(job.environmentId, foundObs);
+            if (foundObservation !== null) {
+              await deliver(repositories, job.environmentId, {
+                id: foundObservation.id, kind: "sensed",
+                source: mate.body?.alias ?? search.capabilityName,
+                summary: observationSummary(foundObservation),
+                ...deviceOutput(foundObservation),
+                at: foundObservation.at, from: "reading",
+              }, [mateId]);
+            }
+          }
+          const summary = decision.outcome === "found"
+            ? `Your search for "${search.goal}" found what you were looking for. ${decision.note}`
+            : `Your search for "${search.goal}" ended without finding it. ${decision.note}`;
+          await deliver(repositories, job.environmentId, {
+            id: platformPerceptionId("search-end", searchId),
+            kind: "told", from: "director",
+            source: mate.body?.alias ?? search.capabilityName,
+            summary, at: new Date(now()).toISOString(),
+          }, [mateId]);
+          log(`search_step ${searchId}: ${status} — ${decision.note}`);
+          return false;
+        }
+        // outcome === "next": record the step and signal that the next use needs proposing.
+        await repositories.deviceActions.recordSearchStep(
+          searchId,
+          { saw: results.map((r) => r.saw), outcome: "next", note: decision.note },
+          decision.nextSettings,
+        );
+        return true;
+      });
+      if (needsPropose && decision.outcome === "next") {
+        try {
+          await runner.run(as("character_write"), (repositories) =>
+            repositories.deviceActions.propose(
+              job.environmentId, mateId, search.capabilityName,
+              decision.nextSettings[0] ?? {},
+              `Search for: ${search.goal}`, null, null, { forItself: true },
+            )
+          );
+          log(`search_step ${searchId}: next — ${decision.note}`);
+        } catch (error) {
+          if (!(error instanceof DeviceActionError)) throw error;
+          const isLimit = /reached its limit/u.test(error.message);
+          await runner.run(as("character_write"), async (repositories) => {
+            await repositories.deviceActions.endBodySearch(searchId, isLimit ? "limit" : "stopped", error.message);
+            await deliver(repositories, job.environmentId, {
+              id: platformPerceptionId("search-end", searchId),
+              kind: "told", from: "director",
+              source: mate.body?.alias ?? search.capabilityName,
+              summary: isLimit
+                ? `Your search for "${search.goal}" ended: the Search has reached its limit.`
+                : `Your search for "${search.goal}" ended: stopped. The next use could not run.`,
+              at: new Date(now()).toISOString(),
+            }, [mateId]);
+          });
+        }
+      }
+      await learnAndName(job, as, mate, decision);
     },
 
     // The World's periodic check under its Scenario. Usually nothing happens.

@@ -63,6 +63,7 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       { table_schema: "app", table_name: "agent_security_event" },
       { table_schema: "app", table_name: "app_user" },
       { table_schema: "app", table_name: "body_fact" },
+      { table_schema: "app", table_name: "body_search" },
       { table_schema: "app", table_name: "channel_message" },
       { table_schema: "app", table_name: "character_turn" },
       { table_schema: "app", table_name: "controller" },
@@ -479,8 +480,8 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       ORDER BY relation.relname
     `);
 
-    // 51 since A Mate learns its own Body (migration 80) added body_fact.
-    expect(tables.rows).toHaveLength(51);
+    // 52 since A Mate searches with its Body (migration 82) added body_search.
+    expect(tables.rows).toHaveLength(52);
     for (const table of tables.rows) {
       expect(table, table.table_name).toMatchObject({
         row_security: true,

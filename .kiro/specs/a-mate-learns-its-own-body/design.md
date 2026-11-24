@@ -83,7 +83,7 @@ The device page (`MakerPages.tsx` device page, beside Saved_Views) gets a sectio
 
 ## A Mate searches with its Body (Requirement 8, added later)
 
-Built after tasks 1 to 6 were merged, so it has its own migration, the next number free on `origin/main` when task 8 starts (082 at the time of writing; `1762100000080_…` is never edited). The Gateway and the board agent still do not change.
+Built after tasks 1 to 6 were merged, so it has its own migration, the next number free on `origin/main` when task 8 starts (it became 084; `1762100000080_…` is never edited). The Gateway and the board agent still do not change.
 
 **Table** `app.body_search`: `id`, `organization_id`, `environment_id`, `mate_id`, `provider_id`, `capability_name`, `goal` (text, 1–200 after trim), `status` (`running | found | gave_up | limit | stopped`), `ended_reason` (text, nullable: why it stopped), `uses` (int, the uses run so far), `steps jsonb` (each step: its settings, the observation ids it gave back, the Mate's note), `found_observation_id` (nullable), `started_at`, `ended_at`. At most one `running` row per provider (a partial unique index). Row-level security like `app.body_fact`'s: forced, select for members of the World, no direct writes for the runtime role.
 

@@ -71,6 +71,7 @@ export {
   PgWorldRepository,
   type ConnectionProtocolRecord,
   type DeviceBodyFact,
+  type DeviceBodySearch,
   type DeviceSteering,
   type DeviceViewRecord,
   type RegistryDeviceModel,
@@ -225,6 +226,10 @@ export {
   type ForItselfUse,
   type ProposeOptions,
   type SavedViewStill,
+  type RunningBodySearch,
+  type AdvanceBodySearchResult,
+  type BodySearchActivity,
+  type BodySearchRecord,
 } from "./device-action-repository.js";
 export {
   PgVoiceRepository,

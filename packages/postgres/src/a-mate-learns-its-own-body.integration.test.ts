@@ -820,6 +820,198 @@ describeDatabase("PostgreSQL: a Mate learns its own Body, group 1 (every run is 
       expect(down).toMatch(/DROP TRIGGER provider_capability_body_change ON app\.provider_capability;\nDROP FUNCTION app\.queue_body_change\(\);\nDELETE FROM app\.pending_work WHERE kind = 'body_change';/u);
     });
   });
+
+  describe("migration 084 (Search)", () => {
+    const MIGRATION_082 = new URL("../migrations/1762100000084_a_mate_learns_its_own_body_search.sql", import.meta.url);
+    const sql082 = readFileSync(MIGRATION_082, "utf8");
+    const up082 = sql082.slice(0, sql082.indexOf("-- Down Migration"));
+    const down082 = sql082.slice(sql082.indexOf("-- Down Migration"));
+
+    it("creates app.body_search with RLS enabled and forced, a select policy, and a select grant to the runtime role", () => {
+      expect(up082).toMatch(/CREATE TABLE app\.body_search/u);
+      expect(up082).toMatch(/ALTER TABLE app\.body_search ENABLE ROW LEVEL SECURITY;/u);
+      expect(up082).toMatch(/ALTER TABLE app\.body_search FORCE ROW LEVEL SECURITY;/u);
+      expect(up082).toMatch(/CREATE POLICY body_search_select ON app\.body_search/u);
+      expect(up082).toMatch(/GRANT SELECT ON app\.body_search TO dead_reckoning_runtime/u);
+      expect(down082).toMatch(/DROP TABLE app\.body_search/u);
+    });
+
+    it("creates the four Search functions with REVOKE ALL FROM PUBLIC and runtime grants, and no other grants", () => {
+      for (const fn of ["start_body_search", "advance_body_search_use", "record_search_step", "end_body_search"]) {
+        expect(up082).toMatch(new RegExp(`REVOKE ALL ON FUNCTION app\\.${fn}\\(`, "u"));
+        expect(up082).toMatch(new RegExp(`GRANT EXECUTE ON FUNCTION app\\.${fn}\\([^)]*\\) TO dead_reckoning_runtime`, "u"));
+      }
+    });
+
+    it("adds the search_step kind to the pending_work CHECK constraint and removes it in the Down Migration", () => {
+      expect(up082).toMatch(/'search_step'/u);
+      expect(down082).toMatch(/DELETE FROM app\.pending_work WHERE kind = 'search_step'/u);
+    });
+
+    it("copies mark_for_itself exactly except the search branch lines marked changed", () => {
+      const src = migrations("1762100000080_a_mate_learns_its_own_body.sql");
+      const srcUp = src.slice(0, src.indexOf("-- Down Migration"));
+      const head = "CREATE OR REPLACE FUNCTION app.mark_for_itself(";
+      const fnOf = (text: string) => { const i = text.indexOf(head); return text.slice(i, text.indexOf("$$;", text.indexOf("AS $$", i)) + 3); };
+      const original = fnOf(srcUp).split("\n");
+      const copy = fnOf(up082).split("\n");
+      const unmarked = copy.filter((line) => !line.includes("-- changed"));
+      const kept = original.filter((line) => unmarked.includes(line));
+      expect(unmarked).toEqual(kept);
+      expect(copy.some((line) => line.includes("-- changed"))).toBe(true);
+    });
+
+    it("restores 080's mark_for_itself exactly in its Down Migration", () => {
+      const src = migrations("1762100000080_a_mate_learns_its_own_body.sql");
+      const srcUp = src.slice(0, src.indexOf("-- Down Migration"));
+      const head = "CREATE OR REPLACE FUNCTION app.mark_for_itself(";
+      const fnOf = (text: string) => { const i = text.indexOf(head); return text.slice(i, text.indexOf("$$;", text.indexOf("AS $$", i)) + 3); };
+      expect(down082).toContain(fnOf(srcUp));
+    });
+  });
+
+  describe("Search (group 6, Requirement 8)", () => {
+    const live = { scenario: "Rounds.", mode: "live" };
+    const setDirector = (value: unknown) => pool.query("UPDATE app.environment SET director = $2::jsonb WHERE id = $1", [seed.environment, JSON.stringify(value)]);
+    const setStatus = (capability: string, status: string) =>
+      pool.query("UPDATE app.provider_capability SET status = $3 WHERE provider_id = $1 AND name = $2", [ids.robot, capability, status]);
+    const closeAll = () => pool.query("UPDATE app.action_record SET finished_at = now(), approval_status = 'expired' WHERE provider_id = $1 AND finished_at IS NULL", [ids.robot]);
+    const clearActions = async () => {
+      await pool.query("DELETE FROM app.pending_work WHERE dedupe_key LIKE 'outcome:%' AND payload->>'actionId' IN (SELECT id::text FROM app.action_record WHERE provider_id = $1)", [ids.robot]);
+      await pool.query("DELETE FROM app.action_record WHERE provider_id = $1", [ids.robot]);
+    };
+    const clearSearches = () => pool.query("DELETE FROM app.body_search WHERE provider_id = $1", [ids.robot]);
+    const searches = async () => (await pool.query<{ id: string; status: string; uses: number; steps: unknown }>(
+      "SELECT id, status, uses, steps FROM app.body_search WHERE provider_id = $1 ORDER BY started_at", [ids.robot])).rows;
+    const startSearch = (goal = "Find the chair", first: unknown[] = [{}]) =>
+      runner.run(asAgent, (repositories) => repositories.deviceActions.startBodySearch(seed.environment, ids.mate, PICTURE, goal, first as readonly Readonly<Record<string, unknown>>[]));
+    const forItself = (capability = PICTURE) => runner.run(asAgent, (repositories) =>
+      repositories.deviceActions.propose(seed.environment, ids.mate, capability, {}, "Used for itself.", null, null, { forItself: true }));
+    const advance = (searchId: string, saw: string) =>
+      runner.run(asAgent, (repositories) => repositories.deviceActions.advanceBodySearchUse(searchId, null, saw));
+
+    beforeAll(async () => {
+      await setDirector(live);
+      await setStatus(PICTURE, "available");
+      await clearSearches();
+      await clearActions();
+    });
+    afterAll(async () => {
+      await clearSearches();
+      await clearActions();
+    });
+
+    it("starts a Search, stores it as running, and proposes the first use as for_itself", async () => {
+      await clearSearches();
+      await clearActions();
+      const searchId = await startSearch("Find the chair", [{}, {}]);
+      const rows = await searches();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.status).toBe("running");
+      expect(rows[0]!.id).toBe(searchId);
+      const action = (await pool.query<{ for_itself: boolean; approval_status: string }>(
+        "SELECT for_itself, approval_status FROM app.action_record WHERE provider_id = $1 ORDER BY created_at DESC LIMIT 1", [ids.robot])).rows[0];
+      expect(action?.for_itself).toBe(true);
+      await clearActions();
+    });
+
+    it("refuses a second running Search on the same provider", async () => {
+      await clearSearches();
+      await clearActions();
+      await startSearch("Find the first");
+      await expect(startSearch("Find the second")).rejects.toMatchObject({ code: "invalid_input" });
+      await clearSearches();
+      await clearActions();
+    });
+
+    it("refuses more than 3 Searches in an hour", async () => {
+      await clearSearches();
+      await clearActions();
+      for (let n = 0; n < 3; n += 1) {
+        const id = await startSearch(`Search ${n}`);
+        await pool.query("UPDATE app.body_search SET status = 'gave_up', ended_at = now() WHERE id = $1", [id]);
+        await closeAll(); // each Search's first use is still open; the device would otherwise refuse the next as busy
+      }
+      await expect(startSearch("Fourth")).rejects.toMatchObject({ code: "invalid_input" });
+      await clearSearches();
+    });
+
+    it("advance returns continue when the step has more pending uses, and complete when the step is done", async () => {
+      await clearSearches();
+      await clearActions();
+      const searchId = await startSearch("Test step", [{}, {}]);
+      const first = await advance(searchId, "saw the floor");
+      expect("continue" in first && first.continue).toBe(true);
+      const second = await advance(searchId, "saw the wall");
+      expect("complete" in second && second.complete).toBe(true);
+      if ("complete" in second) expect(second.results).toHaveLength(2);
+      await clearSearches();
+      await clearActions();
+    });
+
+    it("record_search_step appends the step and sets up the next pending uses", async () => {
+      await clearSearches();
+      await clearActions();
+      const searchId = await startSearch("Test record", [{}]);
+      await advance(searchId, "saw something");
+      await runner.run(asAgent, (repositories) => repositories.deviceActions.recordSearchStep(
+        searchId, { outcome: "next", saw: ["saw something"], note: "try more" }, [{}],
+      ));
+      const rows = await searches();
+      expect(rows[0]?.steps).toHaveLength(1);
+      await clearSearches();
+      await clearActions();
+    });
+
+    it("end_body_search closes the Search with the given status and reason", async () => {
+      await clearSearches();
+      const searchId = await startSearch("Test end", [{}]);
+      await runner.run(asAgent, (repositories) => repositories.deviceActions.endBodySearch(searchId, "found", "Found the chair.", null));
+      const rows = await searches();
+      expect(rows[0]?.status).toBe("found");
+      await clearSearches();
+      await clearActions();
+    });
+
+    it("mark_for_itself with a running Search marks the use for_itself immediately (skips useInterval), and refuses at 12 uses", async () => {
+      await clearSearches();
+      await clearActions();
+      const searchId = await startSearch("Test limit", Array.from({ length: 6 }, () => ({})));
+      // The first 6 uses go ahead (pending: 5 more after first[0] was proposed at start)
+      const first = await pool.query<{ for_itself: boolean }>(
+        "SELECT for_itself FROM app.action_record WHERE provider_id = $1 ORDER BY created_at LIMIT 1", [ids.robot]);
+      expect(first.rows[0]?.for_itself).toBe(true);
+      // Advance all 6 uses to complete step 1
+      for (let n = 0; n < 5; n += 1) {
+        await closeAll();
+        await forItself();
+      }
+      await closeAll();
+      // Set uses to 12 (all 12 allowed uses done; next propose is refused)
+      await pool.query("UPDATE app.body_search SET uses = 12 WHERE id = $1", [searchId]);
+      // The 13th use: refused at limit — mark_for_itself raises but does NOT update the Search status
+      // (the TypeScript catch ends it in a separate transaction; SQL no longer updates to avoid rollback).
+      await expect(forItself()).rejects.toMatchObject({ message: "The Search has reached its limit." });
+      const { rows: [limitRow] } = await pool.query<{ status: string }>(
+        "SELECT status FROM app.body_search WHERE id = $1", [searchId]);
+      expect(limitRow?.status).toBe("running"); // SQL raised without updating; TS catch must end it
+      await clearSearches();
+      await clearActions();
+    });
+
+    it("body_search entries appear in the device page's world snapshot for a device with a Mate", async () => {
+      await clearSearches();
+      const searchId = await startSearch("Find the lamp", [{}]);
+      await runner.run(asAgent, (repositories) => repositories.deviceActions.endBodySearch(searchId, "found", "Found it.", null));
+      const snapshot = await runner.run(asOwner("tenant_read"), (repositories) => repositories.world.loadWorkspace(seed.environment));
+      const device = snapshot?.devices.find((d) => d.providerId === ids.robot);
+      expect(device?.bodySearches).toEqual([
+        expect.objectContaining({ id: searchId, goal: "Find the lamp", status: "found", endedReason: "Found it." }),
+      ]);
+      await clearSearches();
+      await clearActions();
+    });
+  });
 });
 
 async function cleanup(pool: Pool): Promise<void> {
@@ -833,6 +1025,7 @@ async function cleanup(pool: Pool): Promise<void> {
   await pool.query("DELETE FROM app.installed_device WHERE provider_id = ANY($1)", [lamps]);
   await pool.query("DELETE FROM app.provider WHERE id = ANY($1)", [lamps]);
   const devices = [ids.robot, ids.other, ids.foreign];
+  await pool.query("DELETE FROM app.body_search WHERE provider_id = ANY($1)", [devices]);
   await pool.query("DELETE FROM app.body_fact WHERE provider_id = ANY($1)", [devices]);
   await pool.query("DELETE FROM app.observation WHERE provider_id = ANY($1) AND source_identity = 'learns-its-body'", [devices]);
   await pool.query("DELETE FROM app.mate WHERE id = $1", [ids.foreignMate]);
