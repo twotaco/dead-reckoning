@@ -7,7 +7,7 @@ import type { RepositoryTransactionClient } from "./repositories.js";
 import type { VerifiedPrincipalContext } from "./transaction-runner.js";
 
 import { operatingHours, worldMode } from "./director-settings.js";
-import { readSpendAlarm, readTalkativeness, type OperatingHours, type WorldMode } from "./world-setup-repository.js";
+import { MOVE_BUDGET_DEFAULT, MOVE_BUDGET_MOST, readSpendAlarm, readTalkativeness, type OperatingHours, type WorldMode } from "./world-setup-repository.js";
 import { NOT_HEARD_SQL, settingsOf, type VoiceSettings } from "./voice-repository.js";
 
 /** A board's voice: the owner's settings on a device, and how its latest line said aloud ended. */
@@ -497,7 +497,7 @@ export class PgWorldRepository implements WorldRepository {
         themePrompt: nullableText(environmentRow.theme_prompt),
         scenario: typeof director.scenario === "string" ? director.scenario : "",
         heartbeatMinutes: Number.isInteger(director.heartbeatMinutes) ? Number(director.heartbeatMinutes) : null,
-        moveBudget: Number.isInteger(director.moveBudget) && Number(director.moveBudget) >= 1 && Number(director.moveBudget) <= 20 ? Number(director.moveBudget) : 10,
+        moveBudget: Number.isInteger(director.moveBudget) && Number(director.moveBudget) >= 1 && Number(director.moveBudget) <= MOVE_BUDGET_MOST ? Number(director.moveBudget) : MOVE_BUDGET_DEFAULT,
         spendAlarm: readSpendAlarm(director),
         mode: worldMode(director.mode),
         hours: operatingHours(director.hours),

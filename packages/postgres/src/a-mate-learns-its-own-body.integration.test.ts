@@ -223,16 +223,24 @@ describeDatabase("PostgreSQL: a Mate learns its own Body, group 1 (every run is 
   });
 
   describe("every run is a test (Requirement 1)", () => {
-    it("marks a Mate's successful run Available and a failed one Not working, as Used by its Mate", async () => {
+    it("marks a Mate's successful run Available and a failed one it sent Not working, as Used by its Mate; one it didn't send changes nothing", async () => {
       await clearActions();
       await setStatus(PICTURE, "unverified");
       const looked = await mateRun(PICTURE);
       expect(await settle(looked, classified("successful", "Its picture came back after the command."))).toBe(true);
       expect(await capabilityOf(PICTURE)).toEqual({ status: "available", behavior_checked: "Used by its Mate", observed_result: "Its picture came back after the command." });
-      // A run that never reached the device fails when it finishes, and that tests it too.
+      // A run the board sent that failed tests it: Not working.
+      await setStatus(FIND, "unverified");
+      const tried = await mateRun(FIND);
+      expect(await settle(tried, classified("failed", "Nothing showed it ran."))).toBe(true);
+      expect(await capabilityOf(FIND)).toMatchObject({ status: "unavailable", behavior_checked: "Used by its Mate" });
+      await clearActions();
+      // A run that never reached the device (low battery, out of date, already docked) fails, but says nothing about the
+      // action: its status stays as it was (migration 083).
+      await setStatus(FIND, "available");
       const failed = await mateRun(FIND, "not_sent");
       expect((await pool.query("SELECT outcome FROM app.action_record WHERE id = $1", [failed])).rows[0].outcome).toBe("failed");
-      expect(await capabilityOf(FIND)).toMatchObject({ status: "unavailable", behavior_checked: "Used by its Mate" });
+      expect(await capabilityOf(FIND)).toMatchObject({ status: "available" });
     });
 
     it("changes nothing for an inconclusive outcome", async () => {
@@ -813,8 +821,8 @@ describeDatabase("PostgreSQL: a Mate learns its own Body, group 1 (every run is 
     });
   });
 
-  describe("migration 082 (Search)", () => {
-    const MIGRATION_082 = new URL("../migrations/1762100000082_a_mate_learns_its_own_body_search.sql", import.meta.url);
+  describe("migration 084 (Search)", () => {
+    const MIGRATION_082 = new URL("../migrations/1762100000084_a_mate_learns_its_own_body_search.sql", import.meta.url);
     const sql082 = readFileSync(MIGRATION_082, "utf8");
     const up082 = sql082.slice(0, sql082.indexOf("-- Down Migration"));
     const down082 = sql082.slice(sql082.indexOf("-- Down Migration"));
@@ -922,6 +930,7 @@ describeDatabase("PostgreSQL: a Mate learns its own Body, group 1 (every run is 
       for (let n = 0; n < 3; n += 1) {
         const id = await startSearch(`Search ${n}`);
         await pool.query("UPDATE app.body_search SET status = 'gave_up', ended_at = now() WHERE id = $1", [id]);
+        await closeAll(); // each Search's first use is still open; the device would otherwise refuse the next as busy
       }
       await expect(startSearch("Fourth")).rejects.toMatchObject({ code: "invalid_input" });
       await clearSearches();
@@ -982,7 +991,7 @@ describeDatabase("PostgreSQL: a Mate learns its own Body, group 1 (every run is 
       await pool.query("UPDATE app.body_search SET uses = 12 WHERE id = $1", [searchId]);
       // The 13th use: refused at limit — mark_for_itself raises but does NOT update the Search status
       // (the TypeScript catch ends it in a separate transaction; SQL no longer updates to avoid rollback).
-      await expect(forItself()).rejects.toMatchObject({ message: "the Search has reached its limit" });
+      await expect(forItself()).rejects.toMatchObject({ message: "The Search has reached its limit." });
       const { rows: [limitRow] } = await pool.query<{ status: string }>(
         "SELECT status FROM app.body_search WHERE id = $1", [searchId]);
       expect(limitRow?.status).toBe("running"); // SQL raised without updating; TS catch must end it

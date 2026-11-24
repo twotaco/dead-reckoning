@@ -43,14 +43,14 @@ export type MovementLoopView = Readonly<{
   open: boolean;
   used: number;
   budget: number;
-  bodyState: "home" | "waiting_away" | "returning" | "unknown";
+  bodyState: "home" | "waiting_away" | "returning" | "stuck" | "unknown";
   endedBecause: string | null;
   endedAt: string | null;
   latestLook: Readonly<{ summary: string; at: string; pictureUrl: string | null }> | null;
 }>;
 
 const BODY_STATES: Readonly<Record<MovementLoopView["bodyState"], string>> = {
-  home: "at Home", waiting_away: "waiting away from Home for the next move", returning: "on its way Home", unknown: "somewhere the board has not said",
+  home: "at Home", waiting_away: "waiting away from Home for the next move", returning: "on its way Home", stuck: "stuck away from Home: its way home failed", unknown: "somewhere the board has not said",
 };
 
 /** The Movement_Loop section: who is searching, how many moves are used and left, the latest look, and why it ended. */

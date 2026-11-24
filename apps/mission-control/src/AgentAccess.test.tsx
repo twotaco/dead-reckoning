@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import {
-  AgentAccess, clientConfiguration, ConfirmationSummary, ConnectionCard, CredentialPanel, localInputValue, READ_PERMISSIONS, SETUP_PERMISSIONS,
+  AgentAccess, clientConfiguration, ConfirmationSummary, ConnectionCard, CredentialPanel, latestExpiryOf, localInputValue, READ_PERMISSIONS, SETUP_PERMISSIONS,
   type ConnectionEntry,
 } from "./AgentAccess.js";
 import source from "./AgentAccess.tsx?raw";
@@ -27,7 +27,7 @@ const manifest = {
   approvalsGranted: false as const,
 };
 
-function entry(overrides: { state?: "active" | "revoked" | "expired"; lastUse?: string | null; canManage?: boolean } = {}): ConnectionEntry {
+function entry(overrides: { state?: "active" | "revoked" | "expired"; lastUse?: string | null; canManage?: boolean; canDelete?: boolean } = {}): ConnectionEntry {
   return {
     connectionId: "c1",
     status: "available",
@@ -35,6 +35,7 @@ function entry(overrides: { state?: "active" | "revoked" | "expired"; lastUse?: 
       manifest: { ...manifest, state: overrides.state ?? "active", lastSuccessfulUseAt: overrides.lastUse ?? null },
       owner: { userId: "u1", displayName: null },
       canManage: overrides.canManage ?? true,
+      canDelete: overrides.canDelete ?? false,
       securityEvents: [
         { sequence: 1, eventTime: "2026-11-14T10:00:00.000Z", eventKind: "connection_created", actorKind: "interactive_user", outcomeCategory: "created" },
         { sequence: 2, eventTime: "2026-11-14T10:00:00.000Z", eventKind: "connection_activated", actorKind: "interactive_user", outcomeCategory: "activated" },
@@ -187,6 +188,64 @@ describe("connection card", () => {
     const html = renderToStaticMarkup(<ConnectionCard entry={{ connectionId: "c1", status: "unavailable" }} base="/x" onChanged={noop} onRotated={noop} />);
     expect(html).toContain("Access manifest unavailable");
     expect(html).not.toContain("Kiro laptop");
+  });
+});
+
+describe("changing and deleting a connection", () => {
+  const card = (view: ConnectionEntry) => renderToStaticMarkup(<ConnectionCard entry={view} base="/x" onChanged={noop} onRotated={noop} />);
+
+  it("offers Edit permissions and Change expiry on an active connection someone can manage, and no Delete", () => {
+    const html = card(entry());
+    expect(html).toContain("Edit permissions");
+    expect(html).toContain("Change expiry");
+    expect(html).not.toContain(">Delete<");
+  });
+
+  it("offers Delete only on an inactive connection an Administrator may delete, and nothing else", () => {
+    for (const state of ["revoked", "expired"] as const) {
+      const html = card(entry({ state, canManage: false, canDelete: true }));
+      expect(html).toContain(">Delete<");
+      expect(html).not.toContain("Edit permissions");
+      expect(html).not.toContain("Change expiry");
+      expect(card(entry({ state, canManage: false, canDelete: false }))).not.toContain(">Delete<");
+    }
+  });
+
+  it("hides the change controls from someone who can't manage it", () => {
+    const html = card(entry({ canManage: false }));
+    expect(html).not.toContain("Edit permissions");
+    expect(html).not.toContain("Change expiry");
+  });
+
+  it("names the new history events in words", () => {
+    const view = entry();
+    if (view.status !== "available") throw new Error("expected an available entry");
+    const events = [
+      { sequence: 3, eventTime: "2026-11-15T10:00:00.000Z", eventKind: "permissions_changed", actorKind: "interactive_user", outcomeCategory: "changed" },
+      { sequence: 4, eventTime: "2026-11-15T11:00:00.000Z", eventKind: "credential_expiry_changed", actorKind: "interactive_user", outcomeCategory: "changed" },
+    ];
+    const html = card({ ...view, connection: { ...view.connection, securityEvents: [...view.connection.securityEvents, ...events] } });
+    expect(html).toContain("Permissions changed");
+    expect(html).toContain("Expiry changed");
+  });
+
+  it("caps a new expiry at 30 days from the latest activation or rotation, and never past 30 days from now", () => {
+    const day = 24 * 60 * 60 * 1000;
+    const now = Date.parse("2026-11-24T00:00:00.000Z");
+    const event = (eventKind: string, at: number) => ({ sequence: 1, eventTime: new Date(at).toISOString(), eventKind, actorKind: "interactive_user", outcomeCategory: "x" });
+    expect(latestExpiryOf([event("connection_activated", now - 20 * day)], now).getTime()).toBe(now + 10 * day);
+    expect(latestExpiryOf([event("connection_activated", now - 20 * day), event("credential_rotated", now - 2 * day)], now).getTime()).toBe(now + 28 * day);
+    expect(latestExpiryOf([], now).getTime()).toBe(now + 30 * day);
+  });
+
+  it("shows the server's field message when a change is refused", () => {
+    expect(source).toContain("Object.values(failure.fields)[0]");
+  });
+
+  it("sends each change to its own route, and Delete as a DELETE", () => {
+    expect(source).toContain("/permissions`, { method: \"POST\", body: { permissions: granted } }");
+    expect(source).toContain("/expiry`, {");
+    expect(source).toContain("{ method: \"DELETE\" }");
   });
 });
 

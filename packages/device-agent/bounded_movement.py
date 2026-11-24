@@ -42,7 +42,7 @@ from device_driver import (
     ROUTE_LINEAR_UNIT,
     ROUTE_TURN_UNIT,
 )
-from return_home import PHASE_MOVING, PHASE_RETURN_IN_PROGRESS, AdmissionRefused
+from return_home import PHASE_MOVING, AdmissionRefused
 
 CAPABILITY = "local.action.bounded-movement-sequence"
 COMMAND_ACTION = "bounded-movement-sequence"
@@ -69,6 +69,14 @@ END_COMPLETE = "complete"
 END_GUARD_STOP = "guard_stop"
 END_HARD_LIMIT = "hard_limit"
 END_FAILURE = "failure"
+
+# Undocking (Mates Choose to Move): a sequence that starts on the Home Base first backs
+# straight out and turns around, so the Mate's own steps start clear of the dock. Measured
+# on the 960 on 2026-11-24: its light bumper stops seeing the dock about 6 cm out, and a
+# half turn 20 cm out stayed clear. Skipped when the Mate's first step already backs out.
+UNDOCK_REVERSE_MM = 200.0
+UNDOCK_TURN_DEGREES = 180.0
+UNDOCK_SPEED_MM_PER_S = 100.0
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _REVISION = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
@@ -564,6 +572,8 @@ def movement_state(store: MovementPolicyStore, driver: Any, return_snapshot: Any
     for kind in ("straight", "turn"):
         for direction in policy["enabledDirections"][kind]:
             guard = guard_directions.get(direction)
+            if guard == "turn" and guard not in return_policy.directional_guards:
+                guard = "forward"  # a policy without its own turn guard: turns read the forward one, as before
             if not isinstance(guard, str) or guard not in return_policy.directional_guards:
                 local.failures.append("no guard rule covers %s %s" % (kind, direction))
             else:
@@ -829,6 +839,7 @@ class BoundedSequenceExecutor(object):
         self._session = None  # type: Optional[str]
         self._propelled = False
         self._loop = None  # type: Optional[str]
+        self._completion_offset = 0  # undock steps come first in the session's Step Completions
         self._look_again = None  # type: Optional[Callable[[Dict[str, Any]], bool]]
         self.status = {"state": "verifying", "activeStep": None, "stopState": None,
                        "terminalReason": None, "movementSessionId": None}
@@ -858,7 +869,8 @@ class BoundedSequenceExecutor(object):
         Return Home admits this one into the session waiting after it, and ``loop`` ("continue" or
         "end") is passed on to ``movement_ended``. Safe Return Home decides whether to wait.
         ``look_again`` takes the Look_Again after the final Stop_Effect and before ``movement_ended``,
-        so no return propulsion comes first; a failed look ends the loop.
+        so no return propulsion comes first; a failed look is reported and the loop goes on.
+        A new session that starts on the Home Base first backs out and turns around (undocking).
         """
         self._loop = loop
         self._look_again = look_again
@@ -894,6 +906,10 @@ class BoundedSequenceExecutor(object):
         except Exception as error:  # noqa: BLE001 - the moving transition must commit before propulsion
             self._fail_stop("the moving transition was not saved (%s)" % type(error).__name__)
             return self._end(END_FAILURE)
+        if self._should_undock(verification.steps):
+            reason = self._undock(hard_deadline)
+            if reason is not None:
+                return self._end(reason)
         for step in verification.steps:
             reason = self._run_step(step, hard_deadline)
             if reason is not None:
@@ -906,9 +922,63 @@ class BoundedSequenceExecutor(object):
             return copy.deepcopy(self._result)
         return self._end(reason)
 
+    # -- undocking
+
+    def _should_undock(self, steps: List[PlannedStep]) -> bool:
+        """On the Home Base, unless the Mate's own first step already backs straight out."""
+        on_home_base = getattr(self._driver, "on_home_base", None)
+        if on_home_base is None or "reverse" not in self._local.guard_directions:
+            return False
+        if steps and steps[0].kind == "straight" and steps[0].direction == "reverse":
+            return False
+        try:
+            return on_home_base() is True
+        except Exception:  # noqa: BLE001 - not knowing is not being on the dock
+            return False
+
+    def _undock(self, hard_deadline: float) -> Optional[str]:
+        """Backs straight out and turns around, as steps of their own before the Mate's; None when done."""
+        turn = next((d for d in ("right", "left") if d in self._local.guard_directions), None)
+        steps = [PlannedStep(1, "straight", "reverse", UNDOCK_REVERSE_MM, DISTANCE_UNIT, UNDOCK_SPEED_MM_PER_S,
+                             UNDOCK_REVERSE_MM / UNDOCK_SPEED_MM_PER_S)]
+        if turn is not None:
+            steps.append(PlannedStep(2, "turn", turn, UNDOCK_TURN_DEGREES, TURN_UNIT, UNDOCK_SPEED_MM_PER_S, 4.0))
+        measured = []  # type: List[Dict[str, Any]]
+        self._result["undock"] = measured
+        for step in steps:
+            reason = self._run_step(step, hard_deadline, into=measured)
+            if reason is not None:
+                return reason
+        self._completion_offset = len(steps)
+        return None
+
     # -- one step
 
-    def _run_step(self, step: PlannedStep, hard_deadline: float) -> Optional[str]:
+    def _checked_guard(self, direction: str, rule: Dict[str, Any], limit: float) -> Tuple[Any, Optional[str]]:
+        """One guard reading and its judgement; a late, stale or unreadable one is read once more before it stops anything."""
+        reading, elapsed = self._read_guard(direction, rule, limit)
+        problem = guard_problem(reading, direction, rule, self._policy, elapsed)
+        if problem is not None and not problem.startswith("unsafe"):
+            reading, elapsed = self._read_guard(direction, rule, limit)
+            problem = guard_problem(reading, direction, rule, self._policy, elapsed)
+        return reading, problem
+
+    def _record_partial(self, step: PlannedStep, baseline: Dict[str, Any], into: List[Dict[str, Any]]) -> None:
+        """What a step stopped part-way actually did, measured after the stop, so nothing after it plans from a guess."""
+        fact = _measurement_fact(self._driver.measure_step_completion(baseline, {}))
+        if fact is None:
+            return
+        into.append(dict(fact, position=step.position, partial=True))
+        try:
+            self._supervisor.append_step_completion(self._session, {
+                "sequence": step.position + self._completion_offset, "linearDistance": fact["linearDistance"],
+                "turn": fact["turn"], "completedAt": _iso(self._wall())})
+        except Exception:  # noqa: BLE001 - the stop has happened; the measurement stays in the result
+            pass
+
+    def _run_step(self, step: PlannedStep, hard_deadline: float,
+                  into: Optional[List[Dict[str, Any]]] = None) -> Optional[str]:
+        measurements = self._result["stepMeasurements"] if into is None else into
         session = self._session
         assert session is not None
         self.status.update(state="step_ready", activeStep=step.position, stopState=None)
@@ -923,8 +993,7 @@ class BoundedSequenceExecutor(object):
             return END_FAILURE
 
         # Every required reading before the pending propulsion.
-        reading, elapsed = self._read_guard(guard_direction, rule, response_limit)
-        problem = guard_problem(reading, guard_direction, rule, self._policy, elapsed)
+        reading, problem = self._checked_guard(guard_direction, rule, response_limit)
         if problem is not None:
             self._guard_failure(reading, problem)
             return END_GUARD_STOP
@@ -969,10 +1038,10 @@ class BoundedSequenceExecutor(object):
             if self._monotonic() >= hard_deadline:
                 self._fail_stop("the hard time limit was reached during step %d" % step.position, END_HARD_LIMIT)
                 return END_HARD_LIMIT
-            reading, elapsed = self._read_guard(guard_direction, rule, response_limit)
-            problem = guard_problem(reading, guard_direction, rule, self._policy, elapsed)
+            reading, problem = self._checked_guard(guard_direction, rule, response_limit)
             if problem is not None:
                 self._guard_failure(reading, problem)
+                self._record_partial(step, baseline, measurements)
                 return END_GUARD_STOP
             measured = self._driver.measure_step_completion(baseline, {})
             fact = _measurement_fact(measured)
@@ -998,8 +1067,8 @@ class BoundedSequenceExecutor(object):
         final = _measurement_fact(self._driver.measure_step_completion(baseline, {}))
         fact = final if final is not None else last_valid
         assert fact is not None
-        self._result["stepMeasurements"].append(dict(fact, position=step.position))
-        completion = {"sequence": step.position, "linearDistance": fact["linearDistance"],
+        measurements.append(dict(fact, position=step.position))
+        completion = {"sequence": step.position + self._completion_offset, "linearDistance": fact["linearDistance"],
                       "turn": fact["turn"], "completedAt": _iso(self._wall())}
         self.status.update(state="saving_completion")
         try:
@@ -1007,7 +1076,7 @@ class BoundedSequenceExecutor(object):
         except Exception as error:  # noqa: BLE001 - no later propulsion until a completion commits
             self._fail_stop("step %d's completion was not saved (%s)" % (step.position, type(error).__name__))
             return END_FAILURE
-        self._result["durableStepCompletionIds"].append("%s:%d" % (session, step.position))
+        self._result["durableStepCompletionIds"].append("%s:%d" % (session, step.position + self._completion_offset))
         return None
 
     # -- helpers
@@ -1030,7 +1099,7 @@ class BoundedSequenceExecutor(object):
         self.status.update(state="stopping")
         causal = dict(reading if isinstance(reading, dict) else {}, problem=problem)
         try:
-            outcome = self._supervisor.record_guard_stop(session, causal, PHASE_RETURN_IN_PROGRESS)
+            outcome = self._supervisor.record_guard_stop(session, causal, PHASE_MOVING)
             self._result["causalGuardReadingIds"].append("%s:guard:%d" % (session, len(self._result["causalGuardReadingIds"]) + 1))
             self.status.update(stopState="stopped" if outcome.get("stopped") else "failed")
             self._result["observedEffectResponses"].append({"effect": "stop", "cause": problem,
@@ -1093,11 +1162,10 @@ class BoundedSequenceExecutor(object):
             if self._look_again is not None:
                 self._result["terminalReason"] = final_reason
                 try:
-                    looked = self._look_again(copy.deepcopy(self._result)) is True
-                except Exception:  # noqa: BLE001 - a failed look ends the loop
-                    looked = False
-                if not looked:
-                    self._loop = "end"
+                    # A failed look is reported to the Mate, and the loop goes on: it can move or look again.
+                    self._look_again(copy.deepcopy(self._result))
+                except Exception:  # noqa: BLE001 - the look's own failure is in its Look_Again
+                    pass
             try:
                 returned = (self._supervisor.movement_ended(self._session, final_reason) if self._loop is None
                             else self._supervisor.movement_ended(self._session, final_reason, loop=self._loop))

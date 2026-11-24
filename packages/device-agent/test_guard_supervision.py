@@ -119,7 +119,14 @@ class TestProperty9StopBeforeWrite(unittest.TestCase):
             # Blocked Return Path: alerted, with exactly one alert.
             self.assertEqual(session["phase"], PHASE_ALERTED)
             self.assertEqual([a["alertId"] for a in alerts(rig)], ["return-alert:%s" % sid])
+        elif stop_outcome == "stopped":
+            # Stopped and recorded; this sequence moves no more, and movement_ended decides
+            # whether its loop waits or the Body returns (Mates Choose to Move).
+            self.assertTrue(session["guardStopped"])
+            self.assertNotEqual(session["phase"], PHASE_RETURN_IN_PROGRESS)
+            self.assertEqual(alerts(rig), [])
         else:
+            # A stop that didn't take never leaves the Body waiting: it returns.
             self.assertEqual(session["phase"], PHASE_RETURN_IN_PROGRESS)
             self.assertEqual(alerts(rig), [])
 

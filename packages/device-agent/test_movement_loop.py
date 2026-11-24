@@ -87,7 +87,7 @@ class WaitingAwayFromHome(unittest.TestCase):
         self.assertIn("waiting", refused["refused"])
 
     def test_every_other_ending_returns_exactly_as_before_even_with_the_loop_open(self):
-        for reason in ("failure", "guard_stop", "hard_limit", "stale", "recalled"):
+        for reason in ("failure", "hard_limit", "stale", "recalled"):
             rig = Rig()
             session = rig.sup.admit({"actionId": "a-1"}, *ROUTE)
             rig.sup.append_state_transition(session, {"phase": PHASE_MOVING, "reason": "bounded movement sequence"})
@@ -95,6 +95,16 @@ class WaitingAwayFromHome(unittest.TestCase):
             self.assertEqual(state["phase"], PHASE_RETURN_IN_PROGRESS, reason)
             self.assertEqual(rig.session()["returnReason"], reason)
             self.assertIsNotNone(rig.session()["absoluteReturnDeadline"])
+
+    def test_a_guard_stop_leaves_the_loop_waiting_for_the_mates_next_move(self):
+        rig = Rig()
+        session = rig.sup.admit({"actionId": "a-1"}, *ROUTE)
+        rig.sup.append_state_transition(session, {"phase": PHASE_MOVING, "reason": "bounded movement sequence"})
+        state = rig.sup.movement_ended(session, "guard_stop", loop=LOOP_CONTINUE)
+        self.assertEqual(state["phase"], PHASE_MOVING)
+        self.assertTrue(rig.session()["loopWaiting"])
+        # Outside a loop, the same stop returns.
+        self.assertEqual(rig.sup.movement_ended(session, "guard_stop")["phase"], PHASE_RETURN_IN_PROGRESS)
 
     def test_end_and_unknown_loop_values_return(self):
         for loop in (LOOP_END, "maybe", "", None):
@@ -334,6 +344,10 @@ class RealLoop(unittest.TestCase):
         body.run("a-2", 2, continues="a-1", unsafe_at={2})  # a guard stop part way
         looks = [t for t in body.trace if t[0] == "look_again"]
         self.assertEqual(looks, [("look_again", "a-1", "completed"), ("look_again", "a-2", "guard_failure")])
+        # A guard stop leaves the loop waiting for the Mate's next move; ending it starts return.
+        self.assertEqual(body.session()["phase"], PHASE_MOVING)
+        self.assertTrue(body.session()["loopWaiting"])
+        return_home.end_waiting(body.supervisor, "loop_ended")
         # The still comes after the sequence's last stop and before return is planned; its result comes before its look.
         stills = [i for i, t in enumerate(body.trace) if t == ("still",)]
         plans = [i for i, t in enumerate(body.trace) if t[0] == "plan"]
@@ -349,10 +363,11 @@ class RealLoop(unittest.TestCase):
         self.assertEqual(fact["facing"], "rear")
         self.assertTrue(body.looks[0]["picture"])
 
-    def test_a_failed_still_ends_the_loop_and_says_so(self):
+    def test_a_failed_still_says_so_and_the_loop_goes_on(self):
         body = Body(still_fails=True)
         body.run("a-1", 1)
-        self.assertEqual(body.session()["phase"], PHASE_RETURN_IN_PROGRESS)
+        self.assertEqual(body.session()["phase"], PHASE_MOVING)
+        self.assertTrue(body.session()["loopWaiting"])
         self.assertTrue(body.looks[0]["fact"]["lookFailed"])
         self.assertFalse(body.looks[0]["picture"])
 
@@ -493,7 +508,10 @@ class TestProperty6LookAgain(unittest.TestCase):
                 if any(t[:2] == ("effect", "propulsion") for t in later[:at]):
                     self.assertTrue(stops)
             failed_look = camera and how == "still_fails"
-            ended = fact["terminalReason"] != "completed" or failed_look
+            # A guard stop or a failed look leaves the loop waiting; anything else ends it.
+            ended = fact["terminalReason"] not in ("completed", "guard_failure")
+            if failed_look:
+                self.assertTrue(fact["lookFailed"])
             if ended:
                 self.assertNotEqual((body.session() or {}).get("phase"), PHASE_MOVING)
                 if fact["terminalReason"] != "stale" and failed_look:
@@ -523,3 +541,28 @@ class CameraFacing(unittest.TestCase):
         self.assertNotIn("facing", by_via["usb"])
         self.assertIsNone(animates_agent.camera_facing({"cameraFacing": "sideways"}))
         self.assertIsNone(animates_agent.camera_facing({}))
+
+    def test_a_camera_mounted_upside_down_takes_its_stills_the_right_way_up(self):
+        import animates_agent
+        self.assertEqual(animates_agent.camera_rotation({"cameraRotation": 180}), 180)
+        self.assertEqual(animates_agent.camera_rotation({"cameraRotation": 90}), 0)
+        self.assertEqual(animates_agent.camera_rotation({}), 0)
+        turned = animates_agent.still_command("rpicam-still", "/tmp/s.jpg", 180)
+        self.assertEqual(turned[turned.index("--rotation") + 1], "180")
+        self.assertEqual(turned[-2:], ["-o", "/tmp/s.jpg"])
+        self.assertNotIn("--rotation", animates_agent.still_command("rpicam-still", "/tmp/s.jpg", 0))
+
+
+class LookAgainWords(unittest.TestCase):
+    def test_it_says_when_the_dock_is_near_when_it_undocked_and_when_a_step_stopped_part_way(self):
+        result = {"undock": [{"position": 1}], "stepMeasurements": [
+            {"position": 1, "partial": True, "linearDistance": {"value": -40.0, "unit": "mm"}, "turn": {"value": 0.0, "unit": "degrees"}}]}
+        fact = movement_loop.look_again_fact("a-1", "guard_failure", result, None, True, False, "close")
+        self.assertEqual(fact["dock"], "close")
+        self.assertTrue(fact["summary"].startswith("First it backed off its dock and turned around by itself."))
+        self.assertIn("measured part-way", fact["summary"])
+        self.assertIn("dock is close by", fact["summary"])
+        plain = movement_loop.look_again_fact("a-1", "completed", {"stepMeasurements": []}, None, True, False, None)
+        self.assertNotIn("dock", plain)
+        self.assertNotIn("dock", plain["summary"])
+        self.assertIn("signal", movement_loop.look_again_fact("a-1", "completed", {}, None, True, False, "in view")["summary"])

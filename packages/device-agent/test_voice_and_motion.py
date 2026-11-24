@@ -1070,8 +1070,8 @@ class KnowsItsBodyTest(unittest.TestCase):
     class Stop(Exception):
         pass
 
-    def test_the_agent_is_version_0_6_1(self):
-        self.assertEqual(animates_agent.VERSION, "0.6.1")
+    def test_the_agent_is_version_0_7_0(self):
+        self.assertEqual(animates_agent.VERSION, "0.7.0")
 
     def test_an_idle_claim_asks_the_server_to_wait_and_a_claim_during_a_run_does_not(self):
         bodies = []

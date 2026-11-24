@@ -22,11 +22,11 @@ member or Director ──▶ Moving_Mate turn ──▶ proposal + Move_Grounds 
 
 This design assumes the three changes listed in the requirements introduction:
 
-- A sequence that completes every step, while its loop is open, leaves the Movement_Session waiting away from Home.
+- A sequence that completes every step, or that a guard stops, while its loop is open, leaves the Movement_Session waiting away from Home.
 - A Continuation_Sequence is admitted into that waiting session.
 - `movement_ended` carries whether the loop continues.
 
-These changes are built in this story (task 5.0, Requirement 9), by owner decision on 2026-11-17. There is no one-sequence fallback. `movement_ended(session, reason, loop)` waits only for a sequence that completed every step with `loop="continue"`; a waiting session stays in the moving phase with a durable `loop_waiting` transition, so the Idle_Timeout, battery polling and restart recovery apply to it unchanged. `admit` with `continuesActionId` joins that session, and its Step_Completions number on from the loop's earlier ones. The board's next movement status report that says the Body is returning or back closes the cloud's open loop (`app.close_returned_movement_loop`).
+These changes are built in this story (task 5.0, Requirement 9), by owner decision on 2026-11-17. There is no one-sequence fallback. `movement_ended(session, reason, loop)` waits only for a sequence whose reason is `complete` or `guard_stop` with `loop="continue"` (changed 2026-11-24: `guard_stop` added); a waiting session stays in the moving phase with a durable `loop_waiting` transition, so the Idle_Timeout, battery polling and restart recovery apply to it unchanged. `admit` with `continuesActionId` joins that session, and its Step_Completions number on from the loop's earlier ones. The board's next movement status report that says the Body is returning or back closes the cloud's open loop (`app.close_returned_movement_loop`).
 
 ## Architecture
 
@@ -40,6 +40,8 @@ These changes are built in this story (task 5.0, Requirement 9), by owner decisi
 6. The agent takes one Look_Again: a still from the Image_Sense if the Body has one, plus the terminal reason and the measured distance and turn. It sends this as an Observation linked to the action.
 7. The Look_Again wakes the Moving_Mate with its own picture. The Mate proposes the next sequence, shows the picture, reports what it found, or ends the loop.
 8. When the loop ends, the agent tells Safe Return Home, which returns the Body.
+
+Changed 2026-11-24: a guard stop on the way out stops that sequence and blocks its further propulsion (`guardStopped` in the session), then waits like a completed one; a stop that did not take always returns. A new sequence that starts on the Home Base undocks first (see the Local Device Agent below). A picture or other non-movement action between moves leaves the loop open, and going home ends it.
 
 ### Where each rule lives
 
@@ -76,7 +78,8 @@ movement?: Readonly<{
   /** From Bounded Movement's reported status (its Requirement 5.6), in plain words. */
   limits: readonly string[];
   /** From Safe Return Home's reported status. */
-  bodyState: "home" | "waiting_away" | "returning" | "unknown";
+  /** "stuck" (added 2026-11-24): the session is alerted, so its return failed. It was reported as "home". */
+  bodyState: "home" | "waiting_away" | "returning" | "stuck" | "unknown";
   loop: Readonly<{
     used: number;
     budget: number;
@@ -140,6 +143,8 @@ The Mate instructions in `BedrockChannelModel` gain one paragraph for Moving_Mat
 - to look before choosing again;
 - to end the loop when it has found the thing or has nothing more to try.
 
+Added 2026-11-24 (Requirement 1.7): plan to fit the limits and the moves left; at Home the device backs off and turns around by itself before the first step; after a sensor stop the loop is still open, so back up, turn or try another way; don't turn or back into Home when the Look_Again says it is close; other actions are allowed while the loop is open, but waiting too long sends the Body home; ending the loop sends it home by itself; if stuck, say so and ask a person for help or ask it to go home. The sentence that another action ends the loop is gone.
+
 The Director instructions gain one sentence: it may ask a Moving_Mate to move or a Mate with a camera to look, citing what prompted the ask and the question, even when the result is uncertain.
 
 The output JSON schemas add the new optional fields with `additionalProperties: false`.
@@ -149,6 +154,8 @@ The output JSON schemas add the new optional fields with `additionalProperties: 
 - `mate_turn` builds the `movement` block from the latest reported Bounded Movement and Safe Return Home status and the open loop row. It passes `sequence`, `grounds`, `intendedResult` and `endLoop` to `deviceActions.propose`.
 - `director_turn` passes `ask` into the woken Mate's job payload as its `request`, with the question and cited grounds in plain words. Under the existing rule the Director ever only points; the Mate decides.
 - A Look_Again Observation (`local.telemetry.look-again`) always wakes its own Body's Mate with `wake: "trigger"`. It is declared with an always-fire trigger, so no owner trigger setting can silence it.
+- `settleLookAgain` links the Look_Again to its action and closes the loop only when the terminal reason is something other than `completed` or `guard_failure` (`not_completed`, or `stale`). A Look_Again whose picture failed (`lookFailed`) leaves the loop open; `look_failed` is no longer used to close one (changed 2026-11-24).
+- `asksToStop` matches only stop, halt, freeze, come back, come home, go home and return home. Subtler wording is the Mate's to read in its turn (changed 2026-11-24: "abort", "cancel", "enough" and "go back" were dropped).
 
 ### Device action rules (database)
 
@@ -173,13 +180,14 @@ movement_loop
 
 The function's rules are:
 
-- **Start or continue.** A movement proposal continues the Body's open loop when one exists. Otherwise it starts a new loop. There is never more than one open loop per Body: a partial unique index on `movement_loop (provider_id) WHERE ended_at IS NULL` enforces this.
+- **Start or continue.** A movement proposal continues the Body's open loop when one exists, its last movement's `terminalReason` is `complete` or `guard_stop` (whatever its `command_status`), and that movement finished less than 300 seconds ago. Otherwise the open loop ends (`idle_timeout` or `not_completed`) and the proposal starts a new loop. There is never more than one open loop per Body: a partial unique index on `movement_loop (provider_id) WHERE ended_at IS NULL` enforces this.
+- **Other actions in a loop** (changed 2026-11-24, migration `1762100000083`). A picture or any other non-movement action leaves the open loop as it is and is not linked to it; the next move continues from the loop's last movement action. Going home (the dock action) ends the loop with `end_reason = 'ended_by_mate'`. The 300-second window (was 120) is longer than the longest Idle_Timeout, so the board's own Idle_Timeout decides first.
 - **Budget.** When `used` equals `budget`, the proposal is refused with `not_allowed` and a message the Channel passes back to the Mate.
-- **Approval.** The first sequence follows the existing rules. If `askedIn` is a Loop_Request, the loop records `loop_request` and every continuation is approved by it. If the World is live and inside its hours, every continuation runs as a tested action. Otherwise each continuation waits for a person (Requirement 6.5).
+- **Approval.** The first sequence follows the existing rules. If `askedIn` is a Loop_Request, the loop records `loop_request` and every continuation is approved by it. If the World is live and inside its hours, every continuation runs as a tested action. A loop started in a live World records `live_world`, and that covers its own next moves as a Loop_Request does (changed 2026-11-24). Otherwise each continuation waits for a person (Requirement 6.5).
 - **Unasked acts.** Without a person, a loop starts or continues only as a tested action in a Live World inside its hours, and only when nothing else is waiting or running for the Body.
 - **Stop.** A member's stop request (`stopLoop(environmentId, providerId)`) ends the loop with `end_reason = 'stopped'` and declines its waiting continuation.
 
-The World's `move_budget` setting is stored with the World's other settings. It is validated against the range in the acceptance proof.
+The World's `move_budget` setting is stored with the World's other settings. It is validated against the range in the acceptance proof: 1 to 50, default 20 when the World doesn't say (changed 2026-11-24: was 1 to 20, default 10). `app.move_budget` and `MOVE_BUDGET_MOST`/`MOVE_BUDGET_DEFAULT` in the World setup repository hold the same numbers, and the World page field allows 1 to 50.
 
 ### Local Device Agent (`packages/device-agent/`)
 
@@ -192,8 +200,11 @@ class MovementLoop(object):
 ```
 
 - **Stale check.** A continuation action carries `continuesActionId`. The agent keeps, in memory and in Safe Return Home's session state, the action id of the last sequence in the waiting session. If the session isn't waiting away from Home, or its last action id differs, the agent reports `stale` and requests no Propulsive_Movement_Effect. This holds after a restart too, because Safe Return Home's recovery always starts return. A planned continuation is therefore never run from Home.
-- **Run.** The agent calls Bounded Movement's executor with the loop's continue-or-end intent. The executor passes the intent to `movement_ended`. "Continue" applies only when every step completed and the action did not ask to end the loop.
-- **Look_Again.** After `movement_ended` returns, and only once the Driver reports the Body stopped, the agent takes one still with the existing `CAMERA_LOCK` and still tool when the Body has a camera. It sends one `local.telemetry.look-again` Observation with `askedFor` set to the action id. The Observation carries the terminal reason, the measured distance and turn from the Sequence_Execution_Result, and the still. If the still fails, the Observation says so, and the agent ends the loop through `movement_ended`.
+- **Run.** The agent calls Bounded Movement's executor with the loop's continue-or-end intent. The executor passes the intent to `movement_ended`. "Continue" applies only when every step completed or a guard stopped the sequence, and the action did not ask to end the loop.
+- **Undocking** (added 2026-11-24). In `BoundedSequenceExecutor`, `_should_undock` is true for a new sequence (not a continuation) when the Driver's `on_home_base` says the Body is on its Home Base, the policy has a reverse guard, and the Mate's first step is not a straight reverse. `_undock` then runs a 200 mm straight reverse and a 180° turn at 100 mm/s as steps of their own, under the same guards, before the Mate's steps. Their measurements go in the result's `undock`; the Mate's own steps keep positions from 1, and the session's Step_Completions number on after the undock steps.
+- **Look_Again.** After `movement_ended` returns, and only once the Driver reports the Body stopped, the agent takes one still with the existing `CAMERA_LOCK` and still tool when the Body has a camera. It sends one `local.telemetry.look-again` Observation with `askedFor` set to the action id. The Observation carries the terminal reason, the measured distance and turn from the Sequence_Execution_Result, and the still. If the still fails, the Observation says so (`lookFailed`) and the loop goes on. If the Observation cannot be delivered, the agent tries once more, and then ends the wait (`end_waiting(..., "look_again_undelivered")`) so Safe Return Home returns the Body (changed 2026-11-24: a failed still ended the loop, and delivery was not retried).
+- **Near Home** (added 2026-11-24). When the Driver has `dock_nearby`, the Look_Again carries `dock: "close"` or `dock: "in view"`, and its summary says so. The summary also says when the Body undocked by itself and when a step was measured part-way.
+- **Go home while waiting** (added 2026-11-24). When the dock action arrives while a session waits away from Home, `send_home` ends the wait through Safe Return Home (`end_waiting(..., "loop_ended")`), which returns the Body by its own return method, instead of sending a separate dock command.
 - **End.** An `endLoop` proposal is a zero-step action. The agent runs no movement and calls `movement_ended` with "end". Safe Return Home then returns the Body.
 
 ### World page (`apps/mission-control/src/MakerPages.tsx`)
@@ -213,6 +224,8 @@ Look_Again Observation payload:
   "terminalReason": "completed | guard_failure | hard_limit | execution_failure | stop_failure | stale",
   "measured": { "linearDistance": { "value": 487, "unit": "millimetres" }, "turn": { "value": 46.5, "unit": "degrees" } },
   "facing": "rear",
+  "dock": "close | in view (absent when neither)",
+  "lookFailed": "true, present only when the picture could not be taken",
   "summary": "Moved back 487 mm and turned 46.5° left; the stool is now centred, about a metre away."
 }
 ```
@@ -243,7 +256,7 @@ For any sequence of proposals, stops, and loop endings across Bodies, every Body
 
 ### Property 4: A Loop_Request approves exactly its own loop
 
-For any interleaving of Loop_Requests, unasked proposals, Live World hours, and loop endings, a continuation is approved without a person only when its loop started from a Loop_Request or runs in a Live World inside hours; it is never approved by a Loop_Request from an ended loop; and an unasked loop starts without a person only in a Live World inside hours.
+For any interleaving of Loop_Requests, unasked proposals, Live World hours, and loop endings, a continuation is approved without a person only when its loop started from a Loop_Request or started in a Live World inside hours (changed 2026-11-24: such a loop covers its next moves without checking the hours again); it is never approved by a Loop_Request from an ended loop; and an unasked loop starts without a person only in a Live World inside hours.
 
 **Validates: Requirements 6.1, 6.2, 6.3, 6.4, 6.5**
 
@@ -255,7 +268,7 @@ For any Movement_Session state history, including restarts, return, and replacem
 
 ### Property 6: Every sequence in a loop is followed by exactly one Look_Again
 
-For any terminal reason and camera outcome, each sequence in a loop produces exactly one Look_Again, after the final Stop_Effect and before any later propulsion; it links to the sequence's action; and a failed Look_Again ends the loop.
+For any terminal reason and camera outcome, each sequence in a loop produces exactly one Look_Again, after the final Stop_Effect and before any later propulsion; it links to the sequence's action; a Look_Again whose picture failed leaves the loop open; and one that cannot be delivered after one retry ends the loop (changed 2026-11-24).
 
 **Validates: Requirements 4.1, 4.2, 4.3, 4.7, 5.6**
 
@@ -268,8 +281,10 @@ For any terminal reason and camera outcome, each sequence in a loop produces exa
 | Move_Budget reached | Refused before approval; the Mate is told the loop is at its limit |
 | Another sequence waiting or running | Existing `busy` refusal |
 | Continuation dispatched after return started or after a restart | Reported `stale`; no movement; loop ends |
-| Look_Again still fails | Factual Observation without a picture; loop ends; Safe Return Home returns the Body |
-| Look_Again never reaches the cloud | The Mate is not woken. The Idle_Timeout ends the session and the Body returns home. The loop row is closed when the agent next reports status. |
+| Look_Again still fails | Factual Observation without a picture (`lookFailed`); the loop goes on (changed 2026-11-24) |
+| Look_Again never reaches the cloud | Retried once. Then the agent ends the wait and Safe Return Home returns the Body. The loop row is closed when the agent next reports status. |
+| A guard stops a sequence on the way out | The Body stops; the causal reading is saved; the loop stays open and waits for the Mate's next move (changed 2026-11-24). A stop that did not take starts return. |
+| A picture or other action between moves | Runs on its own; the loop stays open (changed 2026-11-24) |
 | Idle_Timeout expires while the Mate is deciding | Safe Return Home returns the Body; any later continuation is stale |
 | Member stops the loop | Loop ends; the waiting continuation is declined; an already-running sequence finishes under Bounded Movement's stop rules |
 
@@ -303,7 +318,9 @@ Use fake Drivers and the real Safe Return Home supervisor to cover:
 
 - a stale continuation after return, after a restart, and after session replacement;
 - a Look_Again after every terminal reason;
-- a failed still ending the loop;
+- a failed still leaving the loop open, and an undelivered Look_Again retried once and then ending it;
+- a guard stop leaving the session waiting, and a failed stop returning;
+- undocking from the Home Base, skipped for a continuation or a first straight reverse;
 - an `endLoop` action starting return without movement.
 
 ### Scene evals

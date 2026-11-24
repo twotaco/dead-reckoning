@@ -56,7 +56,7 @@ try:  # A board's voice and sense of motion: speaker, microphones, button, light
 except ImportError:
     voice_and_motion = None  # type: ignore[assignment]
 
-VERSION = "0.6.1"
+VERSION = "0.7.0"
 SUPERVISE_SECONDS = 1  # well inside Safe Return Home's 5-second detection and start delays
 REST_CHECK_SECONDS = 5  # how often the board lets a Body at home go back to charging
 RETURN_SYNC_SECONDS = 60  # how often the board fetches the owner's return settings and reports status
@@ -1364,6 +1364,16 @@ class ActionRunner:
         if self.watcher.phase() == "charge":
             self.finish(claimed, "not_sent", "successful", "It was already on the dock.", keep_ledger)
             return True
+        if (not keep_ledger and self.supervisor is not None and return_home is not None
+                and return_home.waiting_session(self.supervisor) is not None):
+            # Away in a Movement_Loop: Safe Return Home ends the wait and takes it home with Seek Dock.
+            return_home.end_waiting(self.supervisor, "loop_ended")
+            if self.wait_for(lambda phase: phase == "charge", 240):
+                self.finish(claimed, "sent", "successful", "It went back to the dock.")
+                return True
+            self.finish(claimed, "sent", "inconclusive",
+                        f"Safe Return Home is taking it home, but it wasn't on the dock after 4 minutes (it was {self.describe_phase()}).")
+            return False
         self.watcher.asked = None
         # Ledgered before the command is sent, unless it ends a run whose own entry is still open (keep_ledger):
         # a restart from here reports it uncertain and never sends it again.
@@ -1519,8 +1529,9 @@ class ActionRunner:
     def loop_helper(self):
         """This Body's Movement_Loop helper: its camera, and Look_Agains sent straight to Animates."""
         facing = camera_facing(self.config)
+        driver = getattr(self._safety, "driver", None)
         return movement_loop.MovementLoop(self.supervisor, take_still if camera_present() else None,
-                                          self.deliver_observation, facing)
+                                          self.deliver_observation, facing, getattr(driver, "dock_nearby", None))
 
     def loop_sequence(self, claimed: dict, verification, executor) -> None:
         """One sequence in a Movement_Loop: stale check, the moves, the action's result, then its Look_Again."""
@@ -1686,16 +1697,34 @@ def camera_facing(config: dict) -> str | None:
     return facing if facing in CAMERA_FACINGS else None
 
 
+def camera_rotation(config: dict) -> int:
+    """
+    How far the camera is turned in its mount, from the board's configuration (cameraRotation): 180 for a camera fitted
+    upside down, so its pictures are turned the right way up before anyone sees them. 0 otherwise.
+    """
+    rotation = config.get("cameraRotation") if isinstance(config, dict) else None
+    return 180 if rotation == 180 else 0
+
+
+def still_command(tool: str, target: str, rotation: int) -> list:
+    """The camera tool's arguments for one still, turned the right way up when the camera is mounted upside down."""
+    return [tool, "-n", "-t", "800", "--width", "1024", "--height", "768", "-q", "80",
+            *(["--rotation", "180"] if rotation == 180 else []), "-o", target]
+
+
 def take_still() -> bytes | None:
-    """One JPEG from the board's camera, or None if there is no camera or it didn't work."""
+    """One JPEG from the board's camera, the right way up, or None if there is no camera or it didn't work."""
     tool = next((t for t in ("rpicam-still", "libcamera-still") if shutil.which(t)), None)
     if tool is None:
         return None
+    try:
+        rotation = camera_rotation(load_config())
+    except (OSError, ValueError):
+        rotation = 0
     with CAMERA_LOCK, tempfile.TemporaryDirectory() as folder:
         target = os.path.join(folder, "still.jpg")
         try:
-            subprocess.run([tool, "-n", "-t", "800", "--width", "1024", "--height", "768", "-q", "80", "-o", target],
-                           capture_output=True, timeout=30)
+            subprocess.run(still_command(tool, target, rotation), capture_output=True, timeout=30)
             with open(target, "rb") as handle:
                 data = handle.read()
         except (OSError, subprocess.SubprocessError):

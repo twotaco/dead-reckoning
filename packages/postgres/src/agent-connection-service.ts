@@ -37,6 +37,7 @@ export type AgentConnectionFailureCode =
   | "not_found"
   | "revoked"
   | "expired"
+  | "still_active"
   | "submission_conflict";
 
 export type AgentConnectionField = "agentName" | "environmentId" | "permissions" | "credentialExpiresAt" | "setupSubmissionId" | "rotationRequestId";
@@ -382,6 +383,168 @@ export class AgentConnectionService {
       }
       return metadata;
     });
+  }
+
+  /**
+   * Replaces an Active connection's Granted Permission Set, with one
+   * `permissions_changed` event. The next Agent Request is authorized against
+   * the new set. Saving the set it already has changes nothing.
+   */
+  async changePermissions(
+    session: AgentSession,
+    target: ConnectionTarget & Readonly<{ permissions: unknown }>,
+  ): Promise<AgentConnectionMetadata> {
+    this.assertTarget(target);
+    const permissions = validatePermissions(target.permissions);
+    if (permissions === null) {
+      throw new AgentConnectionError("validation_failed", { permissions: "Choose at least one permission from the list." });
+    }
+    const now = this.now();
+    return this.changeActive(session, target, now, async (repo, lifecycleVersion, current) => {
+      const same = current.permissions.length === permissions.length
+        && permissions.every((permission) => current.permissions.includes(permission));
+      if (same) return;
+      const next = lifecycleVersion + 1;
+      await repo.replacePermissions(target.connectionId, permissions, next);
+      await repo.insertSecurityEvent({
+        connectionId: target.connectionId,
+        environmentId: target.environmentId,
+        sequence: await repo.nextEventSequence(target.connectionId),
+        eventTime: now,
+        kind: "permissions_changed",
+        actorKind: "interactive_user",
+        actorId: session.userId,
+        outcome: "changed",
+        lifecycleVersion: next,
+        idempotencyKey: `permissions:${next}`,
+      });
+    });
+  }
+
+  /**
+   * Moves an Active connection's expiry, and its current credential's, to a
+   * new time from 1 minute to 30 days from now, with one
+   * `credential_expiry_changed` event. The credential itself is unchanged.
+   */
+  async changeExpiry(
+    session: AgentSession,
+    target: ConnectionTarget & Readonly<{ credentialExpiresAt: Date }>,
+  ): Promise<AgentConnectionMetadata> {
+    this.assertTarget(target);
+    const now = this.now();
+    if (!credentialExpiryIsValid(target.credentialExpiresAt, now)) {
+      throw new AgentConnectionError("validation_failed", {
+        credentialExpiresAt: "Expiry must be from 1 minute to 30 days from now.",
+      });
+    }
+    return this.changeActive(session, target, now, async (repo, lifecycleVersion, current) => {
+      if (current.credentialExpiresAt === target.credentialExpiresAt.toISOString()) return;
+      // A credential lives at most 30 days from when it was issued; past that, rotate it.
+      const issuedAt = current.credentialIssuedAt === null ? null : new Date(current.credentialIssuedAt);
+      if (issuedAt === null || target.credentialExpiresAt.getTime() > issuedAt.getTime() + MAX_CREDENTIAL_LIFETIME_MS) {
+        throw new AgentConnectionError("validation_failed", {
+          credentialExpiresAt: "A credential can last at most 30 days from when it was issued. Rotate it to go further.",
+        });
+      }
+      const next = lifecycleVersion + 1;
+      await repo.setExpiry(target.connectionId, target.credentialExpiresAt, next);
+      await repo.insertSecurityEvent({
+        connectionId: target.connectionId,
+        environmentId: target.environmentId,
+        sequence: await repo.nextEventSequence(target.connectionId),
+        eventTime: now,
+        kind: "credential_expiry_changed",
+        actorKind: "interactive_user",
+        actorId: session.userId,
+        outcome: "changed",
+        lifecycleVersion: next,
+        idempotencyKey: `expiry:${next}`,
+      });
+    });
+  }
+
+  /**
+   * Deletes a Revoked or Expired connection from the maker's list, with one
+   * `connection_removed` event. The connection, its credentials and its
+   * Security Events are kept for review. An Active one must be revoked first.
+   * Idempotent.
+   */
+  async remove(session: AgentSession, target: ConnectionTarget): Promise<void> {
+    this.assertTarget(target);
+    const now = this.now();
+    const outcome = await this.runAsAdministrator(session, target.environmentId, async (repo) => {
+      if (!(await repo.checkAdministratorMembership())) {
+        throw new AgentConnectionError("authority_denied");
+      }
+      const locked = await repo.lockConnection(target.connectionId, target.environmentId);
+      if (locked === null) {
+        throw new AgentConnectionError("not_found");
+      }
+      let { state, lifecycleVersion } = locked;
+      if (state === "active" && now.getTime() >= locked.expiresAt.getTime()) {
+        await this.finalizeExpired(repo, target.connectionId, target.environmentId, lifecycleVersion, now);
+        state = "expired";
+        lifecycleVersion += 1;
+      }
+      if (state === "active") {
+        return "still_active" as const;
+      }
+      if (await repo.isRemoved(target.connectionId)) {
+        return "removed" as const;
+      }
+      await repo.markRemoved(target.connectionId, now);
+      await repo.insertSecurityEvent({
+        connectionId: target.connectionId,
+        environmentId: target.environmentId,
+        sequence: await repo.nextEventSequence(target.connectionId),
+        eventTime: now,
+        kind: "connection_removed",
+        actorKind: "interactive_user",
+        actorId: session.userId,
+        outcome: "removed",
+        lifecycleVersion,
+        idempotencyKey: "removed",
+      });
+      return "removed" as const;
+    });
+    if (outcome === "still_active") throw new AgentConnectionError("still_active");
+  }
+
+  /** Runs one change on an Active connection; refuses a Revoked or Expired one, finalizing a lapsed one. */
+  private async changeActive(
+    session: AgentSession,
+    target: ConnectionTarget,
+    now: Date,
+    change: (repo: AgentConnectionRepository, lifecycleVersion: number, current: AgentConnectionMetadata) => Promise<void>,
+  ): Promise<AgentConnectionMetadata> {
+    const outcome = await this.runAsAdministrator(session, target.environmentId, async (repo) => {
+      if (!(await repo.checkAdministratorMembership())) {
+        throw new AgentConnectionError("authority_denied");
+      }
+      const locked = await repo.lockConnection(target.connectionId, target.environmentId);
+      if (locked === null) {
+        throw new AgentConnectionError("not_found");
+      }
+      if (locked.state === "revoked") return { kind: "revoked" as const };
+      if (locked.state !== "active") return { kind: "expired" as const };
+      if (now.getTime() >= locked.expiresAt.getTime()) {
+        await this.finalizeExpired(repo, target.connectionId, target.environmentId, locked.lifecycleVersion, now);
+        return { kind: "expired" as const };
+      }
+      const current = await repo.readMetadata(target.connectionId);
+      if (current === null) {
+        throw new AgentConnectionError("not_found");
+      }
+      await change(repo, locked.lifecycleVersion, current);
+      const metadata = await repo.readMetadata(target.connectionId);
+      if (metadata === null) {
+        throw new AgentConnectionError("not_found");
+      }
+      return { kind: "changed" as const, metadata };
+    });
+    if (outcome.kind === "revoked") throw new AgentConnectionError("revoked");
+    if (outcome.kind === "expired") throw new AgentConnectionError("expired");
+    return outcome.metadata;
   }
 
   /**

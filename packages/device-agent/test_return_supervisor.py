@@ -448,11 +448,12 @@ class TestContract(unittest.TestCase):
         with self.assertRaises(AdmissionRefused) as caught:
             rig.sup.admit({"actionId": "a"}, *ROUTE)
         self.assertEqual(caught.exception.reason, "the battery reading was late")
-        self.assertEqual(rig.trace, [("read", "battery"), ("write",)])
+        # A late reading is read once more before it refuses anything; the refusal is saved after.
+        self.assertEqual(rig.trace, [("read", "battery"), ("read", "battery"), ("write",)])
         # The same action gets the same refusal without reading again.
         with self.assertRaises(AdmissionRefused):
             rig.sup.admit({"actionId": "a"}, *ROUTE)
-        self.assertEqual(rig.trace.count(("read", "battery")), 1)
+        self.assertEqual(rig.trace.count(("read", "battery")), 2)
 
     def test_battery_at_floor_is_admitted_and_below_is_refused(self):
         Rig(battery={"available": True, "valid": True, "percent": 30.0}).sup.admit({"actionId": "a"}, *ROUTE)
@@ -523,12 +524,17 @@ class TestContract(unittest.TestCase):
         self.assertFalse(result["performed"])
         self.assertEqual(rig.trace, [("read", "guard", "forward"), ("effect", "stop", None), ("write",)])
         session = rig.session()
-        self.assertEqual(session["phase"], PHASE_RETURN_IN_PROGRESS)
+        # Stopped and recorded; this sequence moves no more. Whether the Body returns or its loop
+        # waits for the Mate's next sequence is movement_ended's to decide.
+        self.assertTrue(session["guardStopped"])
         saved = dict(session["causalReadings"][0]["reading"])
         self.assertEqual(saved.pop("problem"), "unsafe: cliffFrontLeft")
         self.assertEqual(saved, bad)
+        self.assertFalse(rig.sup.authorize_effect(sid, drive())["performed"])
+        rig.sup.movement_ended(sid, "guard_stop")
+        session = rig.session()
+        self.assertEqual(session["phase"], PHASE_RETURN_IN_PROGRESS)
         self.assertIsNotNone(session["absoluteReturnDeadline"])
-        # Outward movement stays ended.
         self.assertFalse(rig.sup.authorize_effect(sid, drive())["performed"])
 
     def test_guard_check_that_raises_counts_as_failed(self):
@@ -540,7 +546,8 @@ class TestContract(unittest.TestCase):
 
         result = rig.sup.authorize_effect(sid, drive(), broken)
         self.assertFalse(result["performed"])
-        self.assertEqual(rig.session()["phase"], PHASE_RETURN_IN_PROGRESS)
+        self.assertTrue(rig.session()["guardStopped"])
+        self.assertFalse(rig.sup.authorize_effect(sid, drive())["performed"])
 
     def test_guard_for_another_direction_is_not_safe(self):
         rig = Rig()

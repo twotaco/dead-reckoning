@@ -1271,6 +1271,10 @@ LOOP_CONTINUE = "continue"
 LOOP_END = "end"
 # The terminal reason Bounded Movement gives when every step completed (bounded_movement.END_COMPLETE).
 LOOP_COMPLETE_REASON = "complete"
+# A sequence a guard stopped (bounded_movement.END_GUARD_STOP) also leaves its loop waiting: the
+# Body stopped, recorded why, and the Mate chooses the next move from there (Mates Choose to Move).
+LOOP_GUARD_STOP_REASON = "guard_stop"
+LOOP_WAITING_REASONS = (LOOP_COMPLETE_REASON, LOOP_GUARD_STOP_REASON)
 STALE_CONTINUATION = "stale continuation"
 PHASE_RETURN_IN_PROGRESS = "return_in_progress"
 PHASE_RETURNED = "returned"
@@ -1293,6 +1297,7 @@ RETURN_ALERT_OBSERVATION = "local.safety.return-alert"
 _KEEP_TERMINAL_SUMMARIES = 10
 
 GuardCheck = Callable[[], Dict[str, Any]]
+BATTERY_BELOW_FLOOR = "the battery is below the floor"
 
 
 class AdmissionRefused(Exception):
@@ -1419,8 +1424,7 @@ class ReturnSupervisor(object):
 
             return_def = self._check_readiness(movement_method, return_method)
 
-            reading, elapsed = self._read_battery()
-            problem = self._battery_problem(reading, elapsed)
+            reading, elapsed, problem = self._checked_battery()
             if problem is not None:
                 record = {
                     "actionId": action_id,
@@ -1494,8 +1498,7 @@ class ReturnSupervisor(object):
         if active["movementMethod"] != movement_method or active["returnMethod"] != return_method:
             raise AdmissionRefused(STALE_CONTINUATION + ": it uses other movement or return methods")
         self._check_readiness(movement_method, return_method)
-        reading, elapsed = self._read_battery()
-        problem = self._battery_problem(reading, elapsed)
+        reading, elapsed, problem = self._checked_battery()
         if problem is not None:
             # Waiting away from Home with a battery problem: stop, save the cause, and go home.
             self._stop_then_record_battery(active, reading, elapsed, problem)
@@ -1506,6 +1509,7 @@ class ReturnSupervisor(object):
         def take(s: Dict[str, Any]) -> None:
             s["actionId"] = action_id
             s["loopWaiting"] = False
+            s["guardStopped"] = False  # a new sequence, admitted on its own
             # This sequence's steps number on from the loop's earlier ones, so return retraces them all.
             s["loopStepOffset"] = len(s["stepCompletions"])
             s["transitions"].append(entry)
@@ -1624,10 +1628,12 @@ class ReturnSupervisor(object):
         """Stop first, then durably record the causal guard and transition."""
         if not isinstance(guard_reading, dict):
             raise ValueError("a guard reading must be a dict")
-        if resulting_phase not in (PHASE_RETURN_IN_PROGRESS, PHASE_ALERTED):
-            # return_in_progress ends outward movement; alerted is a Blocked
-            # Return Path, which also creates the session's one alert.
-            raise ValueError("a guard stop results in %s or %s" % (PHASE_RETURN_IN_PROGRESS, PHASE_ALERTED))
+        if resulting_phase not in (PHASE_MOVING, PHASE_RETURN_IN_PROGRESS, PHASE_ALERTED):
+            # moving stops only this sequence: no more propulsion until movement_ended and a new
+            # admission (Mates Choose to Move: the Mate replans from where it stopped);
+            # return_in_progress ends outward movement; alerted is a Blocked Return Path, which
+            # also creates the session's one alert.
+            raise ValueError("a guard stop results in %s, %s or %s" % (PHASE_MOVING, PHASE_RETURN_IN_PROGRESS, PHASE_ALERTED))
         with self._lock:
             session = self._require_session(movement_session_id)
             for causal in session["causalReadings"]:
@@ -1651,16 +1657,16 @@ class ReturnSupervisor(object):
         Durably enter return for the shared session and begin return processing.
 
         With ``loop="continue"`` (Mates Choose to Move), a sequence that completed
-        every step leaves the session waiting away from Home for its loop's next
-        sequence instead, still under the Idle_Timeout, battery floor and every
-        other rule here. Any other reason, or any other loop value, ends the loop
-        and returns, exactly as before.
+        every step, or that a guard stopped, leaves the session waiting away from
+        Home for its loop's next sequence instead, still under the Idle_Timeout,
+        battery floor and every other rule here. Any other reason, or any other
+        loop value, ends the loop and returns.
         """
         if not isinstance(reason, str) or not reason:
             raise ValueError("movement_ended needs a reason")
         with self._lock:
             session = self._require_session(movement_session_id)
-            if (loop == LOOP_CONTINUE and reason == LOOP_COMPLETE_REASON and session["phase"] == PHASE_MOVING
+            if (loop == LOOP_CONTINUE and reason in LOOP_WAITING_REASONS and session["phase"] == PHASE_MOVING
                     and not self._awaiting_completion and self._propulsion_blocked_reason is None):
                 if session.get("loopWaiting") is not True:
                     entry = {"phase": PHASE_MOVING, "reason": "loop_waiting", "occurredAt": self._now_iso()}
@@ -1748,6 +1754,15 @@ class ReturnSupervisor(object):
             reading = unavailable("the battery read returned no reading")
         return reading, elapsed
 
+    def _checked_battery(self) -> Tuple[Dict[str, Any], float, Optional[str]]:
+        """A battery reading and its problem; a late, unavailable or invalid one is read once more before it stops anything."""
+        reading, elapsed = self._read_battery()
+        problem = self._battery_problem(reading, elapsed)
+        if problem is not None and problem != BATTERY_BELOW_FLOOR:
+            reading, elapsed = self._read_battery()
+            problem = self._battery_problem(reading, elapsed)
+        return reading, elapsed, problem
+
     def _battery_problem(self, reading: Dict[str, Any], elapsed: float) -> Optional[str]:
         policy = self._snapshot.parsed_policy
         if elapsed > _value_seconds(policy, policy.battery["responseTimeValue"]):
@@ -1760,7 +1775,7 @@ class ReturnSupervisor(object):
             return "the battery reading was invalid"
         floor = self._snapshot.owner_settings.values.get(policy.battery["floorValue"])
         if floor is None or percent < floor:
-            return "the battery is below the floor"
+            return BATTERY_BELOW_FLOOR
         return None
 
     def _propulsion_refusal(
@@ -1783,6 +1798,8 @@ class ReturnSupervisor(object):
                 return "only return movement is allowed while returning"
             if session.get("loopWaiting") is True:
                 return "the session is waiting for its loop's next sequence to be admitted"
+            if session.get("guardStopped") is True:
+                return "a guard stopped this sequence; the next one needs its own admission"
             if self._awaiting_completion:
                 return "the previous step's completion has not been saved"
         elif phase != PHASE_RETURN_IN_PROGRESS:
@@ -1815,10 +1832,13 @@ class ReturnSupervisor(object):
         stop = stop_response if stop_response is not None else self._perform(stop_effect(why))
         if session is None:
             return {"stopped": bool(stop.get("stopped", stop.get("performed"))), "phase": None}
+        stopped = bool(stop.get("stopped", stop.get("performed")))
+        if resulting_phase == PHASE_MOVING and not stopped:
+            resulting_phase = PHASE_RETURN_IN_PROGRESS  # a stop that didn't take never leaves a loop waiting
         causal = {
             "kind": "guard",
             "reading": copy.deepcopy(reading),
-            "stopped": bool(stop.get("stopped", stop.get("performed"))),
+            "stopped": stopped,
             "resultingPhase": resulting_phase,
             "recordedAt": self._now_iso(),
         }
@@ -1828,7 +1848,12 @@ class ReturnSupervisor(object):
                 return  # a later reading never revives or rewrites an ended session
             s["causalReadings"].append(causal)
             if s["phase"] in (PHASE_ADMITTED, PHASE_MOVING):
-                self._enter_return(s, "guard_stop")
+                if resulting_phase == PHASE_MOVING:
+                    # Stopped, and no more propulsion in this sequence; movement_ended decides
+                    # whether the session waits for the loop's next sequence or returns.
+                    s["guardStopped"] = True
+                else:
+                    self._enter_return(s, "guard_stop")
             if resulting_phase == PHASE_ALERTED:
                 self._raise_alert(s, state, "blocked_return_path", "blocked")
 
@@ -1851,10 +1876,11 @@ class ReturnSupervisor(object):
         problem: str,
     ) -> Dict[str, Any]:
         """
-        An unsafe guard while moving out ends the movement; on the way home it
-        is a Blocked Return Path: the pending return movement cannot proceed.
+        An unsafe guard while moving out stops that sequence, and movement_ended
+        then decides whether its loop waits or the Body returns; on the way home
+        it is a Blocked Return Path: the pending return movement cannot proceed.
         """
-        resulting = PHASE_ALERTED if purpose == PURPOSE_RETURN else PHASE_RETURN_IN_PROGRESS
+        resulting = PHASE_ALERTED if purpose == PURPOSE_RETURN else PHASE_MOVING
         return self._stop_then_record_guard(session, dict(reading, problem=problem), resulting, problem)
 
     def _guard_problem(
@@ -1972,8 +1998,7 @@ class ReturnSupervisor(object):
             poll_every = _value_seconds(policy, policy.battery["pollingIntervalValue"])
             if self._last_battery_poll is None or now - self._last_battery_poll >= poll_every:
                 self._last_battery_poll = now
-                reading, elapsed = self._read_battery()
-                problem = self._battery_problem(reading, elapsed)
+                reading, elapsed, problem = self._checked_battery()
                 if problem is not None and session["phase"] in (PHASE_ADMITTED, PHASE_MOVING):
                     # Routine readings stay in memory; a stop-causing one is
                     # saved only after the Stop Effect.

@@ -15,7 +15,7 @@ This story includes:
 - a power in the repository, `powers/animates-onboarding/`, that a maker installs in Kiro the same way as the existing `kiro-epics` power;
 - a secret-free MCP configuration for the Animates endpoint, with the credential read from `ANIMATES_AGENT_TOKEN`;
 - one skill that holds the onboarding steps and, in its first section, the rules Kiro keeps to throughout;
-- a plain answer for a device whose model is not in the registry: Kiro tells the maker to add it in the web form;
+- a plain answer for a device whose model is not in the registry: Kiro says it can't be added from here and the maker asks the Animates team to add it;
 - tests that keep the package consistent with the tools Animates offers; and
 - a short install and first-steps page for the maker.
 
@@ -93,9 +93,9 @@ This story excludes:
 
 #### Acceptance Criteria
 
-1. WHEN `inspect_registry` returns no model for the Maker's device, THE skill SHALL have Kiro tell the Maker that the model is not in the registry and that the Maker adds it in the Animates web form for a new device model.
+1. WHEN `inspect_registry` returns no model for the Maker's device, THE skill SHALL have Kiro tell the Maker that the model is not in the registry yet, that it can't be added from here, and that the Maker asks the Animates team to add it. (Changed 2026-11-24: the "Add a device model" web form was removed on 2026-11-21 by The registry fills itself, and no maker-facing way to add a model exists yet.)
 2. THE skill SHALL NOT have Kiro propose a similar model in its place, invent a slug, or put the Maker's connection details into a draft to work around the gap.
-3. AFTER the Maker has added the model, THE skill SHALL have Kiro search the registry again and carry on from Requirement 3.
+3. AFTER the Maker says the model is in the registry, THE skill SHALL have Kiro search the registry again and carry on from Requirement 3.
 
 ### Requirement 6: Propose the Mate After the Device Exists
 

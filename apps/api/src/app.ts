@@ -271,7 +271,8 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
           authentication = await options.users.canOperate(bearerToken(request), options.showcaseEnvironmentId)
             ? "authenticated"
             : undefined;
-        } catch {
+        } catch (error) {
+          logFailure("observations/sign-in", error);
           return reply.code(503).send(serviceError());
         }
         if (authentication === undefined) {
@@ -304,6 +305,7 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
         if (error instanceof MissionControlInputError) {
           return reply.code(400).send({ status: "error", message: error.message });
         }
+        logFailure("observations", error);
         return reply.code(503).send(serviceError());
       }
     },
@@ -357,6 +359,7 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
             message: error.message,
           });
         }
+        logFailure("gateway/observations", error);
         return reply.code(503).send(serviceError());
       }
     },
@@ -464,7 +467,7 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
         const code = { invalid_input: 400, not_found: 404, conflict: 409, not_authorized: 403 }[error.code];
         return reply.code(code).send({ status: "error", message: error.message });
       }
-      api.log.error(error);
+      logFailure("worlds", error);
       return reply.code(503).send({ status: "error", message: "Animates is temporarily unavailable." });
     }
   };
@@ -902,7 +905,7 @@ function registerAgentAccessRoutes(
         const code = { invalid_input: 400, forbidden: 403, not_found: 404, conflict: 409 }[error.code];
         return reply.code(code).send({ status: "error", message: error.message, ...(error.code === "invalid_input" ? { fields: error.fields } : {}) });
       }
-      api.log.error({ route: "agent-access", name: error instanceof Error ? error.name : "unknown" }, "agent access failed");
+      logFailure("agent-access", error);
       return reply.code(503).send({ status: "error", message: "Animates is temporarily unavailable." });
     }
   };
@@ -927,6 +930,14 @@ function registerAgentAccessRoutes(
       bearerToken(request), request.params.environmentId, request.params.connectionId, request.body ?? {}, endpointOf(request))));
   api.post<{ Params: ConnectionParams }>(`${base}/:connectionId/revoke`, (request, reply) =>
     send(reply, () => agentAccess.revoke(bearerToken(request), request.params.environmentId, request.params.connectionId)));
+  api.post<{ Params: ConnectionParams; Body: Record<string, unknown> }>(`${base}/:connectionId/permissions`, (request, reply) =>
+    send(reply, () => agentAccess.changePermissions(
+      bearerToken(request), request.params.environmentId, request.params.connectionId, request.body ?? {})));
+  api.post<{ Params: ConnectionParams; Body: Record<string, unknown> }>(`${base}/:connectionId/expiry`, (request, reply) =>
+    send(reply, () => agentAccess.changeExpiry(
+      bearerToken(request), request.params.environmentId, request.params.connectionId, request.body ?? {})));
+  api.delete<{ Params: ConnectionParams }>(`${base}/:connectionId`, (request, reply) =>
+    send(reply, () => agentAccess.remove(bearerToken(request), request.params.environmentId, request.params.connectionId)));
 
   if (agentReview === undefined) return;
   // What agents proposed, for an Administrator to approve or decline. No agent credential reaches these.
@@ -965,7 +976,7 @@ function registerControllerRoutes(api: FastifyInstance, options: CreateApiOption
         return reply.code(error.code === "unauthenticated" ? 401 : error.code === "busy" ? 429 : 400)
           .send({ status: "error", message: error.message });
       }
-      api.log.error(error);
+      logFailure("board", error);
       return reply.code(503).send({ status: "error", message: "Animates is temporarily unavailable." });
     }
   };
@@ -1077,7 +1088,7 @@ function registerGatewayRoutes(api: FastifyInstance, options: CreateApiOptions):
       if (error instanceof ControllerError) {
         return reply.code(error.code === "unauthenticated" ? 401 : 400).send({ status: "error", message: error.message });
       }
-      api.log.error(error);
+      logFailure("gateway", error);
       return reply.code(503).send({ status: "error", message: "Animates is temporarily unavailable." });
     }
   };
@@ -1251,6 +1262,7 @@ function sendInvestigationError(
       message: error.message,
     });
   }
+  logFailure("investigations", error);
   return reply.code(503).send(serviceError());
 }
 
@@ -1259,6 +1271,16 @@ function authenticationError() {
     status: "error",
     message: "Authentication or principal authorization failed",
   } as const;
+}
+
+/**
+ * Every answer of "temporarily unavailable" says in the server's log what failed and where, so a run of them can be
+ * traced. Only the error's kind, message and database code: never the request, its ids, words or token.
+ */
+export function logFailure(where: string, error: unknown): void {
+  const code = typeof error === "object" && error !== null && "code" in error ? ` (${String((error as { code: unknown }).code)})` : "";
+  const what = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  console.error(`[api/${where}] ${what}${code}`);
 }
 
 function serviceError() {

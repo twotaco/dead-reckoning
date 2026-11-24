@@ -27,9 +27,11 @@ The migration lists each model and capability it set, in its header, so a review
 - `app.propose_device_action` (latest `…074`): the line that decides a Mate's proposal runs without a person becomes `live AND (capability.status = 'available' OR risk IN ('none','low'))`. Nothing else in it changes.
 - `capabilityBriefs` (`packages/application/src/capability-brief.ts`): `BodyCapability` gains `risk`. While the World acts on its own (`actsOnItsOwn`), a `none`/`low` action that is `untried` gives `LIMITS.explore` ("It has not been tried yet: use it for yourself to learn what it does.") and one that is `unavailable` gives `LIMITS.retry` ("Its last run failed: try it again for yourself to see whether it works now."). For an action a Mate cannot use for itself (it returns nothing, or it moves the Body), those become `LIMITS.exploreByTrying` ("It has not been tried yet: try it to learn what it does.") and `LIMITS.retryByTrying` ("Its last run failed: try it again to see whether it works now."). `working` (the brief's field) is true for all of them, and there is no approval limit. A `high` action, and every action in a World that does not act on its own (Requirement 2.5), keeps `LIMITS.untried` / `LIMITS.notWorking` and the approval rule as today.
 
-## Every run is a test
+## Every run the board sent is a test
 
 `app.finish_device_action` (latest form: find it; first `…019`) and `app.settle_action_outcome` (latest `…071`) lose `requested_by = 'owner'` from the condition that sets `provider_capability.status`. `behavior_checked` becomes `CASE WHEN requested_by = 'owner' THEN 'Tried from the device card' ELSE 'Used by its Mate' END`, and `observed_result` the outcome's reason as today. An action whose entry says `mate: false` (the system queues it, as a line said aloud, or only the owner uses it) keeps `requested_by = 'owner'` in that condition, so only the owner's Try it tests it (Requirement 1.5); `app.owner_tests_only(capability)` reads that from the device's registry entries. An entry whose action speaks (`do: speak`) counts the same, whatever it says of `mate`: a spoken line is never a test.
+
+Changed 2026-11-24, migration `1762100000083_a_mate_roams_freely.sql`: only a run the board sent tests an action. `app.finish_device_action` changes `provider_capability.status` only when `sent = 'sent'`, and `app.settle_action_outcome` only when the action's `command_status = 'sent'`. A run the board didn't send (`not_sent` or `uncertain`: a low battery, an out-of-date command, already docked, busy) says something about the moment, not the action. In `app.finish_device_action`, a sent movement whose `sequenceExecutionResult.terminalReason` is `complete` marks it Available even though the board reports it `inconclusive`. The migration reset to `unverified` every capability marked `unavailable` whose latest finished action was `not_sent` or `uncertain`, so it can be tried again. The `mate: false` and `do: speak` rule is unchanged.
 
 ## Body_Knowledge
 
@@ -81,7 +83,7 @@ The device page (`MakerPages.tsx` device page, beside Saved_Views) gets a sectio
 
 ## A Mate searches with its Body (Requirement 8, added later)
 
-Built after tasks 1 to 6 were merged, so it has its own migration, the next number free on `origin/main` when task 8 starts (082 at the time of writing; `1762100000080_…` is never edited). The Gateway and the board agent still do not change.
+Built after tasks 1 to 6 were merged, so it has its own migration, the next number free on `origin/main` when task 8 starts (it became 084; `1762100000080_…` is never edited). The Gateway and the board agent still do not change.
 
 **Table** `app.body_search`: `id`, `organization_id`, `environment_id`, `mate_id`, `provider_id`, `capability_name`, `goal` (text, 1–200 after trim), `status` (`running | found | gave_up | limit | stopped`), `ended_reason` (text, nullable: why it stopped), `uses` (int, the uses run so far), `steps jsonb` (each step: its settings, the observation ids it gave back, the Mate's note), `found_observation_id` (nullable), `started_at`, `ended_at`. At most one `running` row per provider (a partial unique index). Row-level security like `app.body_fact`'s: forced, select for members of the World, no direct writes for the runtime role.
 

@@ -32,8 +32,10 @@ import os
 import platform
 import queue
 import re
+import shlex
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -44,7 +46,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.5.1"
+VERSION = "0.5.4"
 DEVICE_LOOP_SECONDS = 300
 # How often the gateway looks for a changed login between passes, so rerunning
 # `login` (say, after a camera moves to a new address) reconnects it in seconds.
@@ -101,6 +103,133 @@ class GatewayError(Exception):
         self.status = status
 
 
+#: How long to wait before trying once more when Animates refused the connection.
+REFUSED_RETRY_SECONDS = 2.0
+
+
+def _connection_problem(error: BaseException) -> str | None:
+    """What went wrong reaching Animates when the request never got an answer, or None for anything else."""
+    if isinstance(error, urllib.error.HTTPError):
+        return None
+    reason = error.reason if isinstance(error, urllib.error.URLError) else error
+    if isinstance(reason, ConnectionRefusedError):
+        return "connection refused"
+    if isinstance(reason, ConnectionResetError):
+        return "connection reset"
+    if isinstance(reason, (TimeoutError, socket.timeout)):
+        return "timed out"
+    if isinstance(reason, socket.gaierror):
+        return "its name didn't resolve"
+    if isinstance(reason, OSError):
+        return f"connection failed ({reason.strerror or reason})"
+    return None
+
+
+def _refused(error: BaseException) -> bool:
+    return isinstance(error, urllib.error.URLError) and isinstance(error.reason, ConnectionRefusedError)
+
+
+def _addresses(server: str) -> str:
+    """The addresses Animates' host name resolves to right now, for a line in the log."""
+    parts = urllib.parse.urlsplit(server)
+    host = parts.hostname or server
+    try:
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except (OSError, ValueError) as error:
+        return f"{host} does not resolve right now ({error})"
+    addresses: list[str] = []
+    for info in found:
+        if info[4][0] not in addresses:
+            addresses.append(info[4][0])
+    return ", ".join(addresses) if addresses else f"{host} resolves to no address"
+
+
+class AnimatesReach:
+    """Whether requests to Animates get through, so one outage is a few lines in the log, not hundreds.
+
+    The first failure of a burst says why and where the server's name points; each other reason in the
+    same burst says so once; the first success after it says how many requests failed and for how long.
+    """
+
+    def __init__(self, clock=time.time):
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._failures = 0
+        self._since: float | None = None
+        self._reasons: set[str] = set()
+
+    def failed(self, server: str, reason: str, detail: str = "") -> None:
+        with self._lock:
+            self._failures += 1
+            if self._since is None:
+                self._since = self._clock()
+            first, new = not self._reasons, reason not in self._reasons
+            self._reasons.add(reason)
+        if not new:
+            return
+        where = _addresses(server)
+        if reason == "connection refused":
+            said = f"connection refused at {where} (all addresses refused)"
+        else:
+            said = f"{reason}{detail} (the server's addresses: {where})"
+        if first:
+            log(f"Can't reach Animates: {said}. Holding on; next report when it's back.")
+        else:
+            log(f"Still can't reach Animates, now: {said}.")
+
+    def reached(self) -> None:
+        with self._lock:
+            if not self._reasons:
+                return
+            count, since = self._failures, self._since or self._clock()
+            self._failures, self._since = 0, None
+            self._reasons.clear()
+        minutes = max(1, round((self._clock() - since) / 60))
+        log(f"Reached Animates again after {count} failed request{'s' if count != 1 else ''} "
+            f"over {minutes} minute{'s' if minutes != 1 else ''}.")
+
+
+REACH = AnimatesReach()
+
+
+def already_reported(error: BaseException) -> bool:
+    """True when the error is Animates being out of reach, which REACH has already put in the log."""
+    return getattr(error, "animates_unreachable", False) is True
+
+
+def _open_animates(server: str, request: urllib.request.Request, timeout: int) -> bytes:
+    """The body of Animates' answer. A refused connection never sent the request, so it is tried once more."""
+    for attempt in (1, 2):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                body = response.read()
+        except urllib.error.HTTPError as error:
+            if error.code < 500:
+                REACH.reached()
+            raise
+        except Exception as error:
+            if attempt == 1 and _refused(error):
+                time.sleep(REFUSED_RETRY_SECONDS)
+                continue
+            problem = _connection_problem(error)
+            if problem is not None:
+                REACH.failed(server, problem)
+                error.animates_unreachable = True  # type: ignore[attr-defined]
+            raise
+        REACH.reached()
+        return body
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+def _answered_with(server: str, status: int, message: str) -> GatewayError:
+    error = GatewayError(status, message)
+    if status >= 500:
+        REACH.failed(server, f"Animates answered {status}", f": {message}")
+        error.animates_unreachable = True  # type: ignore[attr-defined]
+    return error
+
+
 def call(server: str, method: str, route: str, body: object | None = None,
          token: str | None = None) -> object:
     data = None if body is None else json.dumps(body).encode("utf-8")
@@ -111,14 +240,13 @@ def call(server: str, method: str, route: str, body: object | None = None,
     if token:
         request.add_header("authorization", f"Bearer {token}")
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            return json.loads(response.read().decode("utf-8") or "{}")
+        return json.loads(_open_animates(server, request, 30).decode("utf-8") or "{}")
     except urllib.error.HTTPError as error:
         try:
             message = json.loads(error.read().decode("utf-8")).get("message")
         except Exception:  # noqa: BLE001
             message = None
-        raise GatewayError(error.code, message or f"Animates answered {error.code}.") from None
+        raise _answered_with(server, error.code, message or f"Animates answered {error.code}.") from None
 
 
 def upload_still_for_device(server: str, token: str, device_id: str, jpeg: bytes) -> str:
@@ -129,10 +257,9 @@ def upload_still_for_device(server: str, token: str, device_id: str, jpeg: bytes
     request.add_header("content-type", "image/jpeg")
     request.add_header("authorization", f"Bearer {token}")
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            return json.loads(response.read().decode("utf-8"))["mediaId"]
+        return json.loads(_open_animates(server, request, 60).decode("utf-8"))["mediaId"]
     except urllib.error.HTTPError as error:
-        raise GatewayError(error.code, f"Animates answered {error.code} to the picture.") from None
+        raise _answered_with(server, error.code, f"Animates answered {error.code} to the picture.") from None
 
 
 # -------------------------------------------------------------- config ---
@@ -2333,6 +2460,9 @@ class TapoLocalDriver:
         label = str(capability).split(".")[-1].replace("-", " ").capitalize()
         if isinstance(value, bool):
             return f"{label} is {'on' if value else 'off'}"
+        if field == "color_temp" and value == 0:
+            # A bulb in colour mode reports color_temp 0. "0 K" reads like a fault; the value itself is still sent.
+            return f"{label} off: the light is in colour mode"
         unit = TAPO_UNITS.get(field)
         return f"{label} {value}{' ' + unit if unit else ''}"
 
@@ -2536,7 +2666,8 @@ def _claim_safely(config: dict, device_id: str, driver, post) -> None:
     try:
         _claim_one(config, device_id, driver, post)
     except Exception as error:  # noqa: BLE001 - one device never stops the others
-        log(f"Couldn't run an action for a device: {redact(str(error))[:200]}")
+        if not already_reported(error):
+            log(f"Couldn't run an action for a device: {redact(str(error))[:200]}")
 
 
 def claim_pass(config: dict, running: dict, post=call) -> None:
@@ -2679,7 +2810,8 @@ class Outbox:
                                 self.server, self.token, device_id, picture)
                             item["mediaIds"] = [media_id]
                         except (GatewayError, urllib.error.URLError, OSError) as error:
-                            log(f"Couldn't upload picture: {redact(str(error))}. Sending without it.")
+                            if not already_reported(error):
+                                log(f"Couldn't upload picture: {redact(str(error))}. Sending without it.")
                         picture = None
                     call(self.server, "POST",
                          f"/api/gateway/devices/{device_id}/observations",
@@ -2687,11 +2819,13 @@ class Outbox:
                     log(f"Sent: {item['fact'].get('summary', item['observationType'])}")
                     break
                 except GatewayError as error:
-                    log(f"Animates refused an observation: {redact(str(error))}")
+                    if not already_reported(error):
+                        log(f"Animates refused an observation: {redact(str(error))}")
                     if error.status != 401 and error.status < 500:
                         break
                 except (urllib.error.URLError, OSError) as error:
-                    log(f"Couldn't send observation: {redact(str(error))}")
+                    if not already_reported(error):
+                        log(f"Couldn't send observation: {redact(str(error))}")
                 time.sleep(delay)
                 delay = min(delay * 2, 300)
 
@@ -2733,6 +2867,15 @@ def make_reporter(device: dict, outbox: Outbox):
     return report
 
 
+#: What a device's checks say while this gateway has no login for it.
+MSG_NO_LOGIN = "This gateway has no login for it yet."
+
+
+def login_command(name: str) -> str:
+    """The exact command that asks for one device's login on this computer."""
+    return f"python3 ~/.animates-gateway/animates_gateway.py login {shlex.quote(name)}"
+
+
 def reach_reason_of(driver, result: str) -> str | None:
     """Why a failed check failed when it was not the feature's fault: `login` or `unreachable`, else None."""
     reason = getattr(driver, "reach_reason", lambda _result: None)(result)
@@ -2750,7 +2893,12 @@ def post_checks(config: dict, device: dict, driver, driver_class) -> None:
             for cap in features.values()
         ]
     elif driver is None:
-        return  # no login yet, skip
+        if load_login(device_id) is not None:
+            return  # it has a login but its driver could not start: the log says why
+        # No login on this computer yet. Saying so replaces any checks another gateway reported before the device
+        # moved here, so Mission Control shows the login command again instead of the old gateway's results.
+        checks = [{"capability": cap, "ok": False, "reason": "login", "result": MSG_NO_LOGIN}
+                  for cap in features.values()]
     else:
         try:
             check_results = driver.check()
@@ -2778,7 +2926,8 @@ def post_checks(config: dict, device: dict, driver, driver_class) -> None:
              body,
              token=config["token"])
     except (GatewayError, urllib.error.URLError, OSError) as error:
-        log(f"Couldn't post checks for {device.get('name', device_id)}: {redact(str(error))}")
+        if not already_reported(error):
+            log(f"Couldn't post checks for {device.get('name', device_id)}: {redact(str(error))}")
 
 
 #: device_id -> running Driver instance, so shutdown can release what they hold.
@@ -2907,7 +3056,8 @@ def run_device_loop(config: dict, outbox: Outbox) -> None:
                           token=config["token"])
             devices: list = result.get("devices", [])  # type: ignore[union-attr]
         except (GatewayError, urllib.error.URLError, OSError) as error:
-            log(f"Couldn't get device list: {redact(str(error))}")
+            if not already_reported(error):
+                log(f"Couldn't get device list: {redact(str(error))}")
             wait_for_next_pass(DEVICE_LOOP_SECONDS)
             continue
         sync_drivers(config, devices, outbox)
@@ -2980,7 +3130,7 @@ def cmd_run() -> int:
     return 0  # never returns normally
 
 
-def cmd_login(args) -> int:
+def cmd_login(args, tuya_client_factory=None) -> int:
     config = load_config()
     devices = _get_devices(config)
     if not devices:
@@ -3014,9 +3164,18 @@ def cmd_login(args) -> int:
         if account is not None and input(
                 f"  Use the same Tapo account as {account[0]}? [Y/n] ").strip().lower() in ("", "y", "yes"):
             login.update(account[1])
-        for field_name, field_def in device.get("connectionFields", {}).items():
+        tuya = device.get("protocol", {}).get("slug") == "tuya-cloud"
+        fields = list(device.get("connectionFields", {}).items())
+        if tuya:  # the device is picked from the project's own list, so the project's login is asked first
+            fields.sort(key=lambda item: item[0] == "deviceId")
+        for field_name, field_def in fields:
             if field_name in login:
                 continue
+            if tuya and field_name == "deviceId":
+                picked = pick_tuya_device(login, device, devices, tuya_client_factory or TuyaClient)
+                if picked:
+                    login[field_name] = picked
+                    continue
             label = field_def.get("label", field_name)
             default = field_def.get("default")
             is_secret = field_def.get("secret", False)
@@ -3057,6 +3216,71 @@ def tuya_project_to_reuse(device: dict, devices: list) -> tuple[str, dict] | Non
     return None
 
 
+#: The most devices a Tuya project's list is read for, page by page.
+TUYA_LIST_PAGES = 20
+
+
+def tuya_project_devices(project: dict, client_factory=TuyaClient) -> list:
+    """The devices in the app accounts linked to a Tuya project: only each one's name, id and whether it is online.
+
+    Tuya's answer also carries each device's local key, address and location, which are never kept or shown.
+    """
+    client = client_factory({name: project[name] for name in TUYA_PROJECT_FIELDS})
+    listed: list = []
+    last_row_key = ""
+    for _ in range(TUYA_LIST_PAGES):
+        query = {"size": "50", **({"last_row_key": last_row_key} if last_row_key else {})}
+        result = client.request("GET", "/v1.0/iot-01/associated-users/devices", query)
+        result = result if isinstance(result, dict) else {}
+        for item in result.get("devices") or []:
+            if isinstance(item, dict) and item.get("id"):
+                listed.append({"id": str(item["id"]), "name": str(item.get("name") or "").strip() or "A device with no name",
+                               "online": bool(item.get("online"))})
+        last_row_key = str(result.get("last_row_key") or "")
+        if not result.get("has_more") or not last_row_key:
+            break
+    return listed
+
+
+def pick_tuya_device(login: dict, device: dict, devices: list, client_factory=TuyaClient) -> str | None:
+    """Lets the owner pick this device from their Tuya project's list, by its name in the Smart Life app.
+
+    Returns its Tuya device id, or None when the list can't be read or holds nothing new, so the id is typed instead.
+    Devices another device on this gateway already uses are left out.
+    """
+    if not all(login.get(name) for name in TUYA_PROJECT_FIELDS):
+        return None
+    try:
+        listed = tuya_project_devices(login, client_factory)
+    except TuyaError as error:
+        print(f"  Couldn't list your Tuya project's devices, so type the device id instead. ({error})", flush=True)
+        return None
+    taken = set()
+    for other in devices:
+        saved = load_login(other["id"]) if other["id"] != device["id"] else None
+        if saved and saved.get("deviceId"):
+            taken.add(saved["deviceId"])
+    choices = [item for item in listed if item["id"] not in taken]
+    if not choices:
+        print("  Your Tuya project lists no device that isn't set up already. Check that your Smart Life account is "
+              "linked to the project, or type the device id.", flush=True)
+        return None
+    print("  Devices in your Smart Life account:", flush=True)
+    for number, item in enumerate(choices, 1):
+        print(f"    {number}. {item['name']}{'' if item['online'] else ' (offline)'}", flush=True)
+    only = len(choices) == 1
+    while True:
+        answer = input(f"  Which one is {device['name']}? (1-{len(choices)}, or type a Tuya device id)"
+                       f"{' [1]' if only else ''}: ").strip()
+        if not answer and only:
+            return choices[0]["id"]
+        if answer.isdigit() and 1 <= int(answer) <= len(choices):
+            return choices[int(answer) - 1]["id"]
+        if answer and not answer.isdigit():
+            return answer
+        print(f"  Choose a number from 1 to {len(choices)}.", flush=True)
+
+
 TAPO_ACCOUNT_FIELDS = ("email", "password")
 
 
@@ -3087,7 +3311,7 @@ def cmd_tuya_codes(args, client_factory=TuyaClient) -> int:
     for device in devices:
         login = load_login(device["id"])
         if login is None:
-            print(f"{device['name']}: needs login (run: animates_gateway.py login)", flush=True)
+            print(f"{device['name']}: needs login (run: {login_command(device['name'])})", flush=True)
             status = 1
             continue
         add_to_secrets(device, login)
@@ -3168,7 +3392,7 @@ def cmd_status() -> int:
         known = (proto.get("slug"), proto.get("version")) in DRIVERS
         status_parts = []
         if not has_login:
-            status_parts.append("needs login (run: animates_gateway.py login)")
+            status_parts.append(f"needs login (run: {login_command(device['name'])})")
         if not known:
             status_parts.append("protocol unknown (run: animates_gateway.py update)")
         status = ", ".join(status_parts) if status_parts else "login saved"
@@ -3226,7 +3450,22 @@ def cmd_update(config: dict) -> int:
             ["systemctl", "--user", "restart", "animates-gateway"],
             capture_output=True)
 
+    ask_for_missing_logins(current)
     return 0
+
+
+def ask_for_missing_logins(program: str, run=subprocess.run, interactive: bool | None = None) -> None:
+    """After an update, the new program asks for each device that has no login here, so a device that moved to this
+    gateway is never left waiting unseen. Without a terminal to type into, it lists them with their commands instead."""
+    if interactive is None:
+        interactive = sys.stdin.isatty()
+    command = "login" if interactive else "status"
+    try:
+        # The owner may take their time typing a login, so only the listing has a time limit.
+        run([sys.executable, program, command, *(["--missing"] if interactive else [])],
+            **({} if interactive else {"timeout": 120}))
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"Couldn't check for devices that need a login: {error}", file=sys.stderr, flush=True)
 
 
 # ---------------------------------------------------------------- main ---

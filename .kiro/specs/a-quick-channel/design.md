@@ -129,3 +129,16 @@ A side-by-side from a script, no deploy: 7 rounds, each a burst of 7 calls shape
 | Served at priority (`usageMetadata.trafficType`) | — | 49 of 49 |
 
 So every Channel call now sends `X-Vertex-AI-LLM-Request-Type: shared` and `X-Vertex-AI-LLM-Shared-Request-Type: priority` (`PRIORITY_HEADERS` in `vertex-channel.ts`). It is billed at a higher per-token rate, and served at the standard tier, at the standard rate, when Google has no spare priority capacity. Nothing else in the request changes.
+
+### After the Priority PayGo deploy (24 November 2026)
+
+A live test about 30 minutes after the deploy: 14 Perceptions in production logs.
+
+| | Before Priority PayGo | After |
+|---|---|---|
+| `think`, 6 or 7 Mates at once | 90% within 17.5 s, worst 116 s | 3.4–5.1 s, all 9 |
+| `think`, one Mate | 90% within 6.1 s | 2.4–4.6 s |
+| A whole Perception, from claim to posted line | — | 3.1–10.2 s |
+| Queue wait for a Perception | 14–18 ms | mostly under 0.3 s |
+
+The model is no longer the slow part. What is left in a Perception is `speak` (2.3–3.3 s) and `scene` (0.5–1.6 s). One Perception waited 5.2 s in the queue behind the one before it, because the conversation lane takes one job at a time.

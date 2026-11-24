@@ -302,6 +302,15 @@ Safe Return Home supplies the one authoritative `ReturnSupervisor`. Its sibling-
   - Ensure all tests pass, ask the user if questions arise, and report the exact number of Python and Vitest tests that ran, confirmation that database tests ran with `POSTGRES_TEST_DATABASE_URL`, and any skips.
   - Note (2026-11-15): on a fresh scratch PostgreSQL with migrations 1–36 applied, `npm run build`, `npm run lint`, and the full `npm test` with `POSTGRES_TEST_DATABASE_URL` set ran 834 tests, all passed, none skipped; `npm run test:device-agent` ran 186, all passed. The supervised check (task 6.5) has since run on the real Roomba and passed (see 6.5); saving it as the device's validation is still to do.
 
+- [x] 12. Return with the model's own return command, and let a guard stop wait in a loop (2026-11-24)
+  - In `roomba_960_driver.py`, `reconstruct_return` checks that the route facts can be read and then plans one `self_return` operation (Seek Dock, op 143) from wherever the Body is; the fixed retries (3 × 30 s) resend it. The forward-first planner and `DOCK_APPROACH_MM` are removed. The registry's return method stays `drive_direct_return` (route-based). Driver revision `roomba-960-oi-2`.
+  - In `return_home.py`, a guard stop on the way out records the causal reading with the resulting phase `moving` and sets `guardStopped`, which refuses further propulsion in that sequence; `movement_ended` then waits for `guard_stop` in a continuing loop, as for `complete`, or returns. A stop that did not take is recorded as `return_in_progress`. On the way home a guard problem is still a Blocked Return Path.
+  - `_checked_battery` reads a late, unavailable or invalid battery reading once more before it refuses or stops anything, at admission, at a continuation's admission and while polling. A reading below the floor is not read again.
+  - The return policy gains a `turn` directional guard (bumper, wheel drop, cliff; no light bumper). Idle Timeout 10/120/180 s (was 10/60/120); return deadline unchanged (default and ceiling 300 s: past that a Body left idle away from Home could fall asleep, Requirement 1.7).
+  - Tests: `test_roomba_960_driver.py` (Seek Dock from anywhere, resent on the fixed retries, unreadable route facts not planned, `dock_nearby` and `on_home_base`), `test_bounded_movement_roomba.py` (Seek Dock takes it home; a step a cliff stopped is saved as a partial completion), `test_return_supervisor.py` (the battery re-read, a guard stop that blocks propulsion and returns on `movement_ended`), `test_guard_supervision.py` (a stopped guard leaves `guardStopped`; a failed stop returns), `movement-return-policy.test.ts` (`180 + 5 + 5 = 190 < 300`), `return-policy.test.ts` (the new range).
+  - After deploy: the policy change gives a new validation key, so supervised Movement Return Validation must be run again on the device before it can move.
+  - _Requirements: 2.2, 2.10, 3.5, 3.6, 3.9, 3.12, 3.15_
+
 ## Notes
 
 - Tasks marked with `*` are optional test or supervised-validation-tooling tasks and can be skipped for a faster implementation. Production policy, persistence, movement, stop-ordering, return, Home, and alert behavior is never optional.
@@ -355,7 +364,8 @@ Safe Return Home supplies the one authoritative `ReturnSupervisor`. Its sibling-
     { "id": 36, "tasks": ["8.4", "9.2"] },
     { "id": 37, "tasks": ["10.1"] },
     { "id": 38, "tasks": ["10.2"] },
-    { "id": 39, "tasks": ["11"] }
+    { "id": 39, "tasks": ["11"] },
+    { "id": 40, "tasks": ["12"] }
   ]
 }
 ```

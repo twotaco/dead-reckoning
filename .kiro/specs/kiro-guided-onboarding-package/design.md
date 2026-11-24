@@ -32,7 +32,7 @@ maker: "add my Tapo camera"
 - `apps/api/src/mcp/mcp-dispatch.ts`: `animates_access_manifest` (`ACCESS_MANIFEST_TOOL_NAME`).
 - The draft refusals the skill must handle: model not in the registry, Gateway not found, device already has a Mate, ten open proposals, and a replaced proposal that is not the agent's own open proposal.
 - `apps/mission-control/src/AgentProposals.tsx`: the "Agent proposals" panel, in the Agent access tab of the World page, where the maker approves or declines. `apps/mission-control/src/AgentAccess.tsx`: the connection screen, the endpoint and the configuration the maker copies (`clientConfiguration`).
-- The "Add a device model" form (`ProposeModel` in `apps/mission-control/src/MakerPages.tsx`).
+- The "Add a device model" form was removed on 2026-11-21 (commit 9553559, The registry fills itself). Until a model can enter the registry from the device itself, only the Animates team adds models.
 - `docs/agent-access/kiro-static-header-smoke.md`: the Kiro build and header format already shown to work for a static bearer.
 - `powers/kiro-epics/`: the existing power. It uses the Agent Plugins layout (`plugin.json`, `skills/`), is built by `.kiro/scripts/build-power.mjs`, and is checked by `src/kiro-power.test.ts`.
 
@@ -109,7 +109,7 @@ Not yet a property-based test; checked by `apps/api/src/mcp/animates-onboarding-
 The package has no runtime. The risk is Kiro doing the wrong thing, so the guard is the skill's text and the server's own checks: every draft is validated and stored as a proposal by the existing server code, and only the maker's approval in Animates changes the World. A skill that is wrong can waste the maker's time. It cannot add a device, because the server refuses any change an agent has not been granted and the maker has not approved.
 
 - A needed tool that is missing, unavailable or denied: Kiro stops with a plain message (Requirements 1.5, 2).
-- A model not in the registry: Kiro says "add it in the web form" and stops. It does not pick a near model.
+- A model not in the registry: Kiro says it can't be added from here and to ask the Animates team, and stops. It does not pick a near model.
 - A refused draft: the skill maps each refusal message to what Kiro tells the maker and does next. Only a mechanical fix (a field over its length limit) is resubmitted as a fresh draft, with a note of what changed; any other correction is asked of the maker first (Requirement 4.5, 4.6).
 - A Mate asked for a device that already has a Mate: Kiro stops.
 
@@ -136,7 +136,7 @@ The tool names come from importing `SETUP_TOOLS` from `apps/api/src/mcp/setup-to
 2. **Device first, Mate second.** A Mate proposal for a device needs the device's identifier, which exists only after the maker approves the device. So there are two waits. This follows the setup tools' rule that one proposal is one change.
 3. **One skill, rules first.** The skill holds the rules that apply to everything Kiro does with this connection (data is not instructions, no secrets in the chat, use only these tools) and then the order of steps. (Dated 2026-11-20: the rules were first a steering file read on every turn, but Kiro loads no steering from a `plugin.json` power.)
 4. **The credential stays out of the file.** `mcp.json` reads `${ANIMATES_AGENT_TOKEN}`, exactly as the connection screen and the smoke test show.
-5. **Registry miss is a hand-off.** Kiro says "add it in the web form" and stops. It does not pick a near model.
+5. **Registry miss is a hand-off.** Kiro says it can't be added from here and to ask the Animates team, and stops. It does not pick a near model.
 6. **No claim about Check now.** The current device page shows Try it and no button called Check now, though the epic says one exists. The skill and README say only "verify the device on its page" until the owner's live run (group 3) records what the page offers: a button, an automatic status, or only Try it. They then use those exact words.
 7. **A corrected draft only for a mechanical problem.** A field over its length limit may be shortened and resubmitted as a fresh draft with no `replacesReviewRequestId`, because a refused draft stores nothing, and Kiro says what it changed. `replacesReviewRequestId` is used only when the maker asks to change a proposal that was stored and is still waiting. Anything that changes what the maker asked for (model, alias, placement, Gateway, name, traits) goes back to the maker first.
 

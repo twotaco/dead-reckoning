@@ -9,6 +9,8 @@ Requirements here that a later story has taken over. The story named in a row is
 | 1.3 (the six-item permission display in setup) | [Read and watch a running World](../read-and-watch-a-running-world/requirements.md), Requirement 1 | 2026-11-16 |
 | 6.10 (the catalog SHALL contain exactly those six items) | [Read and watch a running World](../read-and-watch-a-running-world/requirements.md), Requirement 1 | 2026-11-16 |
 | 4.8 (availability shown as Implemented or Unavailable, with no reason) | [Setup-focused Animates MCP tools](../setup-focused-animates-mcp-tools/requirements.md), Requirement 1 | 2026-11-17 |
+| 1.27 (the Granted Permission Set is the one confirmed at setup) | [Setup-focused Animates MCP tools](../setup-focused-animates-mcp-tools/requirements.md), Requirement 12 | 2026-11-24 |
+| 4.11 (a Revoked or Expired connection stays in the list) | [Setup-focused Animates MCP tools](../setup-focused-animates-mcp-tools/requirements.md), Requirement 14 | 2026-11-24 |
 
 ## Introduction
 

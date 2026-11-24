@@ -994,6 +994,7 @@ class FakeTuya:
         self.lock_awake = False
         self.command_error = None
         self.page_size = None     # when set, report-logs answers that many rows a page, newest first
+        self.linked = None        # the linked app accounts' devices, answered two a page; None answers "no such route"
 
     def http(self, method, url, headers, body, timeout=20):
         if self.network_down:
@@ -1055,6 +1056,13 @@ class FakeTuya:
                 self.logs.append({"code": "remote_no_dp_key", "event_time": int(now + 1000), "value": "x", "visible_at": now + 1000})
                 self.logs.append({"code": "unlock_app", "event_time": int(now + 7000), "value": 0, "visible_at": now + 7000})
             return {"success": True, "result": True}  # Tuya says success either way
+        if path == "/v1.0/iot-01/associated-users/devices" and self.linked is not None:
+            at = int(query.get("last_row_key") or 0)
+            page = [{**item, "local_key": "LOCALKEY999", "ip": "203.0.113.9", "lat": "35.6812"}
+                    for item in self.linked[at:at + 2]]
+            more = at + 2 < len(self.linked)
+            return {"success": True, "result": {"devices": page, "has_more": more,
+                                                "last_row_key": str(at + 2) if more else "", "total": len(self.linked)}}
         if path.endswith("/remote-unlocks"):
             return {"success": True, "result": []}
         return {"success": False, "code": 404, "msg": "no such route"}
@@ -1668,6 +1676,15 @@ class TestTuyaClaimLoop(TuyaCase):
 
 
 class TestTuyaLogin(TuyaCase):
+    def setUp(self):
+        super().setUp()
+        # Every Tuya request in these tests reaches the fake cloud, never the network.
+        real = gw.TuyaClient
+        patch = unittest.mock.patch.object(
+            gw, "TuyaClient", lambda login: real(login, http=self.cloud.http, clock=self.clock))
+        patch.start()
+        self.addCleanup(patch.stop)
+
     DEVICES = [
         {"id": "d1", "name": "Sensor", "protocol": {"slug": "tuya-cloud", "version": 1}},
         {"id": "d2", "name": "Lock", "protocol": {"slug": "tuya-cloud", "version": 1},
@@ -1713,6 +1730,106 @@ class TestTuyaLogin(TuyaCase):
         gw.add_to_secrets(self.DEVICES[1], TUYA_LOGIN)
         self.assertEqual(gw.SECRETS, {"idabc", "secretxyz", "bf1234567890abcdef"})
         self.assertEqual(gw.redact("us idabc secretxyz bf1234567890abcdef"), "us *** *** ***")
+
+    # Tuya devices through the gateway: the device is picked from the project's list, not typed.
+    LINKED = [{"id": "bfSENSOR", "name": "T & H Sensor ", "online": True},
+              {"id": "bf1234567890abcdef", "name": "Smoke Detector", "online": True},
+              {"id": "bfLOCK", "name": "WIFI Smart Lock", "online": False}]
+
+    def _login_with(self, answers, devices=None):
+        typed = iter(answers)
+        prompts, out = [], []
+        args = unittest.mock.MagicMock(missing=False)
+        args.name = "Lock"
+        with unittest.mock.patch.object(gw, "load_config", lambda: {}), \
+                unittest.mock.patch.object(gw, "_get_devices", lambda config: devices or self.DEVICES), \
+                unittest.mock.patch("builtins.input", lambda prompt="": prompts.append(prompt) or next(typed)), \
+                unittest.mock.patch.object(gw.getpass, "getpass", lambda prompt="": "secretxyz"), \
+                unittest.mock.patch("builtins.print", lambda *a, **k: out.append(" ".join(str(x) for x in a))):
+            gw.cmd_login(args)
+        return prompts, "\n".join(out)
+
+    def test_the_device_is_picked_by_its_app_name_from_every_page_leaving_out_one_already_set_up(self):
+        self.cloud.linked = self.LINKED
+        gw.save_login("d1", dict(TUYA_LOGIN))  # the Sensor already uses bf1234567890abcdef
+        prompts, text = self._login_with(["", "2"])
+        self.assertEqual(gw.load_login("d2"), {**TUYA_LOGIN, "deviceId": "bfLOCK"})
+        self.assertIn("1. T & H Sensor\n", text + "\n")
+        self.assertIn("2. WIFI Smart Lock (offline)", text)
+        self.assertNotIn("Smoke Detector", text)
+        self.assertIn("Which one is Lock?", prompts[-1])
+        self.assertNoLogin(text + "".join(prompts))
+        for private in ("bfSENSOR", "bfLOCK", *PRIVATE_BITS):
+            self.assertNotIn(private, text + "".join(prompts))
+        pages = [p for m, p, b in self.cloud.requests if p.startswith("/v1.0/iot-01/associated-users/devices")]
+        self.assertEqual(len(pages), 2)
+
+    def test_a_first_tuya_device_is_asked_its_project_before_the_list_whatever_order_the_fields_come_in(self):
+        self.cloud.linked = self.LINKED[:1]
+        lock = {**self.DEVICES[1], "connectionFields": {
+            "deviceId": {"label": "Tuya device id"}, "accessId": {"label": "Access ID"},
+            "dataCenter": {"label": "Tuya data center", "default": "us", "choices": ["us"]},
+            "accessSecret": {"label": "Access secret", "secret": True}}}
+        prompts, _ = self._login_with(["idabc", "", ""], devices=[lock])
+        self.assertIn("[1]", prompts[-1])  # one device: Enter picks it
+        self.assertEqual(gw.load_login("d2"), {**TUYA_LOGIN, "deviceId": "bfSENSOR"})
+
+    def test_an_unlinked_project_or_a_refused_list_falls_back_to_typing_the_id(self):
+        self.cloud.linked = []
+        gw.save_login("d1", dict(TUYA_LOGIN))
+        _, text = self._login_with(["", "bfTYPED"])
+        self.assertIn("linked to the project", text)
+        self.assertEqual(gw.load_login("d2")["deviceId"], "bfTYPED")
+
+        self.cloud.linked = None  # Tuya refuses the list
+        gw.delete_login("d2")
+        _, text = self._login_with(["", "bfTYPED2"])
+        self.assertIn("Couldn't list your Tuya project's devices", text)
+        self.assertEqual(gw.load_login("d2")["deviceId"], "bfTYPED2")
+
+
+class TestNoLoginYet(unittest.TestCase):
+    """A device with no login on this gateway says so, so its card asks for the login even after it moved here."""
+
+    DEVICE = {"id": "dev-moved", "name": "Humidity sensor", "protocol": {"slug": "tuya-cloud", "version": 1},
+              "features": {"status:va_humidity": "tuya.reading.humidity", "status:va_temperature": "tuya.reading.temperature"}}
+
+    def _posted(self, saved_login=None):
+        bodies = []
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(gw, "LOGINS_DIR", tmp), \
+                unittest.mock.patch.object(gw, "call", lambda server, method, route, body=None, token=None: bodies.append((route, body))):
+            if saved_login is not None:
+                gw.save_login(self.DEVICE["id"], saved_login)
+            gw.post_checks({"server": "http://test", "token": "tok"}, self.DEVICE, None, gw.TuyaCloudDriver)
+        return bodies
+
+    def test_each_capability_fails_for_want_of_a_login(self):
+        bodies = self._posted()
+        self.assertEqual(len(bodies), 1)
+        route, body = bodies[0]
+        self.assertEqual(route, "/api/gateway/devices/dev-moved/checks")
+        self.assertEqual({c["capability"] for c in body["checks"]}, {"tuya.reading.humidity", "tuya.reading.temperature"})
+        for check in body["checks"]:
+            self.assertEqual((check["ok"], check["reason"], check["result"]), (False, "login", gw.MSG_NO_LOGIN))
+
+    def test_a_device_with_a_login_whose_driver_did_not_start_posts_nothing(self):
+        self.assertEqual(self._posted(saved_login=dict(TUYA_LOGIN)), [])
+
+    def test_status_gives_the_exact_login_command(self):
+        out = []
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(gw, "LOGINS_DIR", tmp), \
+                unittest.mock.patch.object(gw, "load_config", lambda: {}), \
+                unittest.mock.patch.object(gw, "_get_devices", lambda config: [self.DEVICE]), \
+                unittest.mock.patch("builtins.print", lambda *a, **k: out.append(" ".join(str(x) for x in a))):
+            gw.cmd_status()
+        self.assertIn("python3 ~/.animates-gateway/animates_gateway.py login 'Humidity sensor'", out[0])
+
+    def test_an_update_asks_for_missing_logins_at_a_terminal_and_lists_them_otherwise(self):
+        runs = []
+        gw.ask_for_missing_logins("/x/animates_gateway.py", run=lambda command, **kw: runs.append(command), interactive=True)
+        gw.ask_for_missing_logins("/x/animates_gateway.py", run=lambda command, **kw: runs.append(command), interactive=False)
+        self.assertEqual([command[1:] for command in runs],
+                         [["/x/animates_gateway.py", "login", "--missing"], ["/x/animates_gateway.py", "status"]])
 
 
 class TestTuyaCodes(TuyaCase):
@@ -1942,6 +2059,16 @@ class TestTapoReadings(TapoCase):
         self.fake._state = {"device_on": True}
         self.driver().read_pass()
         self.assertEqual(self.features_reported(), ["state:device_on"])
+
+    def test_a_bulb_in_colour_mode_reads_as_colour_mode_and_not_as_zero_kelvin(self):
+        driver = self.driver()
+        driver.read_pass()
+        self.reports.clear()
+        self.fake._state.update({"hue": 320, "saturation": 100, "color_temp": 0})
+        driver.read_pass()
+        white = [r for r in self.reports if r["feature"] == "state:color_temp"]
+        self.assertEqual([(r["value"], r["summary"]) for r in white], [(0, "White temperature off: the light is in colour mode")])
+        self.assertNotIn("0 K", " ".join(r["summary"] for r in self.reports))
 
     def test_a_state_changed_by_hand_is_reported_on_the_next_read(self):
         driver = self.driver()
@@ -3395,3 +3522,159 @@ class TestFirstStill(unittest.TestCase):
         self.assertEqual(len(sent), 1)
         sent = self.run_loop([(True, "ok")] + [None] * 30)
         self.assertEqual([at for at, _ in sent], [1_700_000_010.0, 1_700_000_010.0 + 30 * 60])
+
+
+class _Answer:
+    def __init__(self, body: bytes = b'{"ok": true}'):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self):
+        return self.body
+
+
+def _refused():
+    return urllib.error.URLError(ConnectionRefusedError(61, "Connection refused"))
+
+
+def _http(status: int, message: str = "Animates is temporarily unavailable."):
+    return urllib.error.HTTPError("https://animates.test/x", status, "x", None,
+                                  io.BytesIO(json.dumps({"message": message}).encode()))
+
+
+class TestReachingAnimates(unittest.TestCase):
+    """A refused connection is tried once more, and one outage is a few lines in the log, not hundreds."""
+
+    SERVER = "https://animates.test"
+
+    def setUp(self):
+        self.lines: list[str] = []
+        self.now = [1000.0]
+        self.sleeps: list[float] = []
+        self.answers: list = []
+        self.sent = 0
+        for target, value in (
+            ("log", self.lines.append),
+            ("REACH", gw.AnimatesReach(clock=lambda: self.now[0])),
+        ):
+            patcher = unittest.mock.patch.object(gw, target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        for target, value in (
+            ("urllib.request.urlopen", self._urlopen),
+            ("socket.getaddrinfo", lambda host, port, **kw: [
+                (2, 1, 6, "", ("3.226.103.147", port)), (2, 1, 6, "", ("54.205.1.2", port)),
+                (2, 1, 6, "", ("3.226.103.147", port))]),
+            ("time.sleep", self.sleeps.append),
+        ):
+            patcher = unittest.mock.patch(target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _urlopen(self, request, timeout=None):
+        self.sent += 1
+        answer = self.answers.pop(0)
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    def call(self):
+        return gw.call(self.SERVER, "POST", "/api/gateway/devices/d1/actions/claim", {}, token="t")
+
+    def test_refused_once_then_answered_is_tried_again(self):
+        self.answers = [_refused(), _Answer()]
+        self.assertEqual(self.call(), {"ok": True})
+        self.assertEqual(self.sent, 2)
+        self.assertEqual(self.sleeps, [gw.REFUSED_RETRY_SECONDS])
+        self.assertEqual(self.lines, [])
+
+    def test_refused_twice_raises_and_says_where_the_name_points(self):
+        self.answers = [_refused(), _refused()]
+        with self.assertRaises(urllib.error.URLError) as caught:
+            self.call()
+        self.assertEqual(self.sent, 2)
+        self.assertTrue(gw.already_reported(caught.exception))
+        self.assertEqual(len(self.lines), 1)
+        self.assertIn("connection refused at 3.226.103.147, 54.205.1.2 (all addresses refused)", self.lines[0])
+
+    def test_a_picture_refused_once_is_tried_again(self):
+        self.answers = [_refused(), _Answer(b'{"mediaId": "m1"}')]
+        self.assertEqual(gw.upload_still_for_device(self.SERVER, "t", "d1", b"jpeg"), "m1")
+        self.assertEqual(self.sent, 2)
+
+    def test_reset_timeout_and_503_are_not_tried_again(self):
+        for error, kind in ((urllib.error.URLError(ConnectionResetError(54, "Connection reset by peer")), urllib.error.URLError),
+                            (urllib.error.URLError(TimeoutError("_ssl.c:989: The handshake operation timed out")), urllib.error.URLError),
+                            (TimeoutError("timed out"), TimeoutError),
+                            (_http(503), gw.GatewayError)):
+            self.sent = 0
+            self.answers = [error, _Answer()]
+            with self.assertRaises(kind) as caught:
+                self.call()
+            self.assertEqual(self.sent, 1, error)
+            self.assertTrue(gw.already_reported(caught.exception), error)
+        self.assertEqual(self.sleeps, [])
+
+    def test_a_burst_of_failures_is_one_line_and_one_line_when_back(self):
+        config = {"server": self.SERVER, "token": "t"}
+
+        class Driver:
+            has_controls = True
+
+        for _ in range(20):
+            self.answers = [_refused(), _refused()]
+            gw.claim_pass(config, {"d1": Driver()})
+            self.now[0] += 15
+        self.assertEqual(len(self.lines), 1, self.lines)
+        self.assertTrue(self.lines[0].startswith("Can't reach Animates: connection refused at "))
+        self.answers = [_Answer(b"{}")]
+        gw.claim_pass(config, {"d1": Driver()})
+        self.assertEqual(self.lines[1], "Reached Animates again after 20 failed requests over 5 minutes.")
+        self.answers = [_Answer(b"{}")]
+        gw.claim_pass(config, {"d1": Driver()})
+        self.assertEqual(len(self.lines), 2)
+
+    def test_a_new_reason_in_the_burst_is_said_once(self):
+        self.answers = [_refused(), _refused(), _http(503), _http(503), _Answer()]
+        for _ in range(3):
+            with self.assertRaises(Exception):
+                self.call()
+        self.call()
+        self.assertEqual(len(self.lines), 3, self.lines)
+        self.assertIn("Still can't reach Animates, now: Animates answered 503: Animates is temporarily unavailable.",
+                      self.lines[1])
+        self.assertIn("after 3 failed requests", self.lines[2])
+
+    def test_reasons_that_take_turns_are_each_said_once(self):
+        self.answers = [_refused(), _refused(), _http(503), _refused(), _refused(), _http(503), _Answer()]
+        for _ in range(4):
+            with self.assertRaises(Exception):
+                self.call()
+        self.call()
+        self.assertEqual(len(self.lines), 3, self.lines)
+        self.assertIn("after 4 failed requests", self.lines[2])
+
+    def test_other_errors_are_still_logged_each_time(self):
+        config = {"server": self.SERVER, "token": "t"}
+
+        class Broken:
+            has_controls = True
+
+            def run_action(self, command):
+                raise RuntimeError("the plug said no")
+
+        for _ in range(3):
+            self.answers = [_Answer(b'{"action": {"actionId": "a1", "claimId": "c1", "command": {}}}')]
+            with unittest.mock.patch.object(gw, "save_private_json"), \
+                 unittest.mock.patch.object(gw, "load_json_file", return_value=None):
+                gw.claim_pass(config, {"d1": Broken()})
+        self.answers = [_http(404, "No such device."), _http(404, "No such device.")]
+        for _ in range(2):
+            gw.claim_pass(config, {"d1": Broken()})
+        self.assertEqual(self.lines, ["Couldn't run an action for a device: the plug said no"] * 3
+                         + ["Couldn't run an action for a device: No such device."] * 2)

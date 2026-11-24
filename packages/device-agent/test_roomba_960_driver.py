@@ -450,49 +450,31 @@ class TestMeasurement(unittest.TestCase):
         roomba.ticks = [8000.0, 8000.0]  # about 3.5 m in one step
         self.assertFalse(driver.measure_step_completion(start, {})["valid"])
 
-    def test_route_plan_is_forward_first_and_bounded(self):
+    def test_the_way_home_is_seek_dock_from_anywhere(self):
+        # 2026-11-24: driving the route back read the dock, walls and cables as a blocked path;
+        # Seek Dock docked from 20 cm and from about 1.2 m out with the dock out of sight.
         driver, roomba, _ = make()
-        out = [completion(1, 600.0, 0.0), completion(2, 300.0, 90.0)]
-        plan = driver.reconstruct_return({}, out, {})
-        op = plan["operations"][0]
-        self.assertIn(op["direction"], ("left", "right"))
-        self.assertEqual(op["parameters"]["guardDirection"], "forward")
-        self.assertGreater(op["parameters"]["maxSeconds"], 0)
-        x, y, h = integrate(out)
-        facing = [completion(1, 600.0, 0.0), completion(2, 300.0, 90.0),
-                  completion(3, 0.0, math.degrees(math.atan2(-y, -x) - h))]
-        op = driver.reconstruct_return({}, facing, {})["operations"][0]
-        self.assertEqual(op["direction"], "forward")  # never reverses
-        self.assertLessEqual(op["parameters"]["targetLinearMm"], 1000.0)
+        for out in ([completion(1, 600.0, 0.0), completion(2, 300.0, 90.0)], [completion(1, 10.0, 0.0)], [],
+                    [completion(1, -106.9, 0.1), completion(2, 1.1, 33.1), completion(3, 107.6, 0.2)]):
+            for beacon in (0, 161):
+                roomba.values[17] = beacon
+                plan = driver.reconstruct_return({}, out, {})
+                self.assertTrue(plan["valid"])
+                self.assertEqual([op["direction"] for op in plan["operations"]], ["self_return"])
 
-    def test_at_the_origin_seek_dock_only_with_the_beacon_in_view(self):
-        driver, roomba, _ = make()
-        self.assertEqual(driver.reconstruct_return({}, [completion(1, 10.0, 0.0)], {})["operations"], [])
-        roomba.values[17] = 168
-        op = driver.reconstruct_return({}, [completion(1, 10.0, 0.0)], {})["operations"][0]
-        self.assertEqual(op["direction"], "self_return")
+    def test_unreadable_route_facts_are_not_planned(self):
+        driver, _, _ = make()
+        self.assertFalse(driver.reconstruct_return({}, [{"turn": "x"}], {})["valid"])
 
-    # Moulder's movement check: back out, turn left, forward, ending about 6 cm from
-    # the dock with its beacon (161) in view and a light bumper lit by the dock itself.
-    MOULDER = [completion(1, -106.9, 0.1), completion(2, 1.1, 33.1), completion(3, 107.6, 0.2)]
-
-    def test_near_the_dock_with_its_beacon_in_view_seek_dock_takes_over(self):
-        driver, roomba, _ = make()
-        x, y, _ = integrate(self.MOULDER)
-        self.assertGreater(math.hypot(x, y), rd.ARRIVED_MM)
-        self.assertLess(math.hypot(x, y), rd.DOCK_APPROACH_MM)
-        # Without the beacon it still turns to face home, as before.
-        self.assertIn(driver.reconstruct_return({}, self.MOULDER, {})["operations"][0]["direction"], ("left", "right"))
-        roomba.values[17] = 161
-        op = driver.reconstruct_return({}, self.MOULDER, {})["operations"][0]
-        self.assertEqual(op["direction"], "self_return")
-
-    def test_further_out_the_route_is_driven_even_with_the_beacon_in_view(self):
-        driver, roomba, _ = make()
-        roomba.values[17] = 161
-        out = [completion(1, -400.0, 0.0)]
-        self.assertGreater(400.0, rd.DOCK_APPROACH_MM)
-        self.assertEqual(driver.reconstruct_return({}, out, {})["operations"][0]["direction"], "forward")
+    def test_dock_nearby_and_home_base(self):
+        for ir17, ir53, said in ((0, 0, None), (168, 0, "in view"), (0, 172, "in view"), (161, 168, "close"), (100, 0, None)):
+            driver, roomba, _ = make()
+            roomba.values[17], roomba.values[53] = ir17, ir53
+            self.assertEqual(driver.dock_nearby(), said)
+        for value, home in ((0x02, True), (0x00, False)):
+            driver, roomba, _ = make()
+            roomba.values[34] = value
+            self.assertEqual(driver.on_home_base(), home)
 
 
 class TestThroughTheSupervisor(unittest.TestCase):
@@ -504,7 +486,7 @@ class TestThroughTheSupervisor(unittest.TestCase):
         rig.roomba = roomba
         return rig
 
-    def test_route_return_brings_the_simulated_roomba_back(self):
+    def test_the_way_home_is_the_roombas_own_seek_dock(self):
         rig = self.rig()
         sid = rig.sup.admit({"actionId": "a"}, *ROUTE)
         # Drive out one step through the supervisor, as Bounded Movement will.
@@ -517,13 +499,15 @@ class TestThroughTheSupervisor(unittest.TestCase):
         out = rig.driver.measure_step_completion(start, {})
         rig.sup.append_step_completion(sid, {"sequence": 1, "linearDistance": out["linearDistance"],
                                              "turn": out["turn"]})
+        drives = len(rig.roomba.sent(rd.OP_DRIVE_DIRECT))
         rig.sup.movement_ended(sid, "complete")
-        for _ in range(20):
+        for _ in range(5):
             rig.clock.wall += 1.0
             rig.clock.mono += 1.0
             supervise(rig.sup)
-        x, y, _ = integrate(rig.session()["stepCompletions"])
-        self.assertLess(math.hypot(x, y), rd.ARRIVED_MM + 10)
+        self.assertEqual(len(rig.roomba.sent(rd.OP_SEEK_DOCK)), 1)
+        # No drive of its own on the way home: only Seek Dock.
+        self.assertTrue(all(c == [145, 0, 0, 0, 0] for c in rig.roomba.sent(rd.OP_DRIVE_DIRECT)[drives:]))
         # Home only when packet 34 says so.
         self.assertEqual(rig.session()["phase"], PHASE_RETURN_IN_PROGRESS)
         rig.roomba.values[34] = 0x02
@@ -558,7 +542,7 @@ class TestThroughTheSupervisor(unittest.TestCase):
         rig = self.rig()
         rig.roomba.values[17], rig.roomba.values[45] = 161, 0x20
         sid = rig.sup.admit({"actionId": "a"}, *ROUTE)
-        for entry in TestMeasurement.MOULDER:
+        for entry in (completion(1, -106.9, 0.1), completion(2, 1.1, 33.1), completion(3, 107.6, 0.2)):
             rig.sup.append_step_completion(sid, entry)
         rig.sup.movement_ended(sid, "complete")
         for _ in range(5):
@@ -573,11 +557,10 @@ class TestThroughTheSupervisor(unittest.TestCase):
         supervise(rig.sup)
         self.assertEqual(rig.session()["phase"], PHASE_RETURNED)
 
-    def test_at_the_origin_the_route_return_docks_with_the_fixed_retries(self):
+    def test_the_way_home_resends_seek_dock_on_the_fixed_retries(self):
         rig = self.rig()
-        rig.roomba.values[17] = 168  # the dock's beacon is in view
         sid = rig.sup.admit({"actionId": "a"}, *ROUTE)
-        rig.sup.append_step_completion(sid, completion(1, 10.0, 0.0))  # already within reach of the origin
+        rig.sup.append_step_completion(sid, completion(1, 800.0, 90.0))  # far out, the dock out of sight
         rig.sup.movement_ended(sid, "complete")
         sent_at = []
         for second in range(130):
@@ -594,17 +577,6 @@ class TestThroughTheSupervisor(unittest.TestCase):
         rig.clock.wall += 1.0
         supervise(rig.sup)
         self.assertEqual(rig.session()["phase"], PHASE_RETURNED)
-
-    def test_a_cliff_mid_return_stops_first_then_alerts(self):
-        rig = self.rig()
-        sid = rig.sup.admit({"actionId": "a"}, *ROUTE)
-        rig.sup.append_step_completion(sid, completion(1, 800.0, 0.0))
-        rig.roomba.values[10] = 1  # cliff ahead of the turn home
-        rig.sup.movement_ended(sid, "complete")
-        stops = rig.roomba.sent(rd.OP_DRIVE_DIRECT)
-        self.assertTrue(all(c == [145, 0, 0, 0, 0] for c in stops))
-        self.assertEqual(rig.session()["phase"], "alerted")
-
 
 class TestFixedDescriptorsAndValidation(unittest.TestCase):
     def test_fixed_values_reach_the_driver_unchanged(self):

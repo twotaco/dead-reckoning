@@ -789,7 +789,13 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       for (const kept of await runner.run(as("character_write"), (repositories) => repositories.channel.thoughtsInMoment(job.environmentId, momentId))) {
         if (kept.spoke) spoken.set(kept.mateId, (spoken.get(kept.mateId) ?? 0) + 1);
       }
-      const speakerId = chooseSpeaker(held, spoken);
+      // A Look_Again in an open Movement_Loop is its Body waiting where it stopped for the next move: its own Mate always
+      // gets the turn, whatever its Urge to speak, since the Body goes home if nobody decides in time.
+      const waitingMover = scene.observation?.observationType === LOOK_AGAIN
+        ? scene.receivers.find((member) => member.body?.providerId === scene.observation!.providerId
+          && scene.movements.get(member.id)?.loop != null && held.some((candidate) => candidate.mateId === member.id))
+        : undefined;
+      const speakerId = waitingMover?.id ?? chooseSpeaker(held, spoken);
       steps.mark("record");
       const mate = scene.receivers.find((member) => member.id === speakerId);
       const thought = held.find((candidate) => candidate.mateId === speakerId);
@@ -1686,17 +1692,21 @@ function evidenceOf(reading: ChannelObservation, actionId: string, resultObserva
   };
 }
 
+/** How a sequence may end and leave its loop open, as the board's Look_Again names it. */
+const LOOP_GOES_ON: ReadonlySet<string> = new Set(["completed", "guard_failure"]);
+
 /**
- * A Look_Again links to the sequence it followed, and ends the loop when the sequence did not complete or the
- * look failed. The Moving_Mate is woken either way, so it can say what happened.
+ * A Look_Again links to the sequence it followed, and ends the loop when the sequence ended any way but completing
+ * every step or being stopped by a guard (the Body stopped where it was and waits for the Mate's next move). A failed
+ * look leaves the loop open: the Mate can move or look again. The Moving_Mate is woken either way, so it can say what
+ * happened.
  */
 async function settleLookAgain(repositories: TenantRepositories, environmentId: string, observation: ChannelObservation): Promise<void> {
   const fact = typeof observation.fact === "object" && observation.fact !== null ? observation.fact as Record<string, unknown> : {};
   try {
     if (typeof fact.askedFor === "string") await repositories.deviceActions.linkLookAgain(fact.askedFor, observation.id);
     const why = fact.terminalReason === "stale" ? "stale"
-      : typeof fact.terminalReason === "string" && fact.terminalReason !== "completed" ? "not_completed"
-      : fact.lookFailed === true ? "look_failed" : null;
+      : typeof fact.terminalReason === "string" && !LOOP_GOES_ON.has(fact.terminalReason) ? "not_completed" : null;
     if (why !== null) await repositories.deviceActions.closeLoop(environmentId, observation.providerId, why);
   } catch (error) {
     if (!(error instanceof DeviceActionError)) throw error;

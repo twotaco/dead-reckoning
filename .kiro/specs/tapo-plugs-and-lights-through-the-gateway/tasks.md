@@ -103,14 +103,14 @@ Rules that hold for every group:
   - [x] 4.6 Run the checks, including `npm run test:gateway`. Name in the report the test classes that prove 4.5.
   - Proved by: the classes added to `packages/gateway/test_animates_gateway.py`.
 
-- [x] 5. Mission Control (5.3 not built, see its note)
+- [x] 5. Mission Control (5.3 replaced, see its note)
   - [x] 5.1 In `apps/mission-control/src/MakerPages.tsx` and `Gateways.tsx`: the Tapo steps on a Tapo device's card (add it in the Tapo app, turn on Third_Party_Compatibility, reserve its address, turn off automatic updates, with the reason); the "does not answer" note, shown only for a device with a passing check on record; and the "Gateway needs updating" note for a Gateway without `tapo-local`.
     - _Requirements: 1.8, 4.6, 7.2_
   - [x] 5.2 Confirm, with a component test, that Try it draws a Tapo control's settings from its entry (a number field with its limits, and a choice for power), and change it only if it does not.
     - _Requirements: 5.2_
-  - [ ] 5.3 **Not built: the Add a device model form no longer exists.** It was removed from `main` in commit 9553559 ("Registry: remove the form to type in a device model"), so Requirement 2.8 has nothing to attach to; models reach the registry another way now. Original task text: In the Add a device model form, offer `tapo-local`, let the contributor map State_Fields to read capabilities, and write a control's settings, its Set_Template (`fields` and `answer`) and mark it sensitive, with no code. Update the registry page's use of `docs/` text only if a page lists protocols.
+  - [x] 5.3 **Replaced by The registry fills itself (Devices and bodies epic), which removes the Add a device model form.** It was removed from `main` in commit 9553559 ("Registry: remove the form to type in a device model"), so Requirement 2.8 has nothing to attach to; the requirements' "Replaced requirements" table records it. Original task text: In the Add a device model form, offer `tapo-local`, let the contributor map State_Fields to read capabilities, and write a control's settings, its Set_Template (`fields` and `answer`) and mark it sensitive, with no code. Update the registry page's use of `docs/` text only if a page lists protocols.
     - _Requirements: 2.8, 2.9_
-  - [x] 5.4 Write the tests in new files (`apps/mission-control/src/tapo-card.test.tsx`): the steps and the note show only when they should; Try it for the bulb's brightness and the plug's switch; the model form builds a valid Tapo model body; a World owner can choose the Gateway for a Tapo device.
+  - [x] 5.4 Write the tests in new files (`apps/mission-control/src/tapo-card.test.tsx`): the steps and the note show only when they should; Try it for the bulb's brightness and the plug's switch; a World owner can choose the Gateway for a Tapo device.
     - _Requirements: 1.8, 2.8, 2.9, 4.6, 5.2_
   - [x] 5.5 Run the checks. Name in the report the test files that prove 5.4.
   - Proved by: `apps/mission-control/src/tapo-card.test.tsx`.

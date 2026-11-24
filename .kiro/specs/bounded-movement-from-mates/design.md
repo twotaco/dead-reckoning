@@ -191,7 +191,7 @@ The registry resolves every policy number used by validation or supervision thro
 Safe Minimum <= Model Default <= Model Ceiling
 ```
 
-Each enabled direction has one complete Directional Guard Rule. Relations compare compatible units or name an explicit conversion. Missing references, incomplete direction coverage, nonfinite bounds, invalid ordering, unsupported units, or an incompatible return declaration invalidate the policy.
+Each enabled direction has one complete Directional Guard Rule. Straight directions use the rule of their own name. Turn directions use the return policy's `turn` rule when it has one, and otherwise the `forward` rule (changed 2026-11-24: turns always used `forward`; `TURN_GUARD` in `packages/domain/src/bounded-movement.ts`, and the semantic validation key uses the same choice). Relations compare compatible units or name an explicit conversion. Missing references, incomplete direction coverage, nonfinite bounds, invalid ordering, unsupported units, or an incompatible return declaration invalidate the policy.
 
 ### Fixed policy and Movement Validation
 
@@ -408,6 +408,11 @@ For each locally validated step in approved order:
 10. Call `append_step_completion` and wait for durable commit.
 11. Only after commit, start the next step or, for the final step, classify the sequence terminal and call `movement_ended`.
 
+Changed 2026-11-24:
+
+- **Undocking.** Before step 1 of a new sequence (not a continuation), when the Driver's `on_home_base` says the Body is on its Home Base, the policy has a reverse guard, and the first bound step is not a straight reverse, the executor runs a 200 mm straight reverse and a 180° turn at 100 mm/s through the same steps 1 to 11. Their measurements go in the result's `undock`, and the session's Step Completions for the bound steps number on after them. This is the one exception to running only the bound steps (Requirement 3.2; Mates Choose to Move Requirement 4.9).
+- **Partial steps.** When a guard stops a step part-way, the executor measures it after the Stop Effect and appends it to `stepMeasurements` with `partial: true`, and to the session as that step's Step Completion. A failed save leaves the measurement in the result; the sequence is already terminal (Requirement 3.15).
+
 A Step Completion is never based on elapsed time alone. A turn records measured turn and measured linear displacement according to the registry sign and measurement rules. A straight step records measured linear distance and any validly measurable turn or heading drift. Requested values never replace measured facts.
 
 ### Persistence barriers
@@ -435,7 +440,7 @@ Unavailable, malformed, implausible, wrong-unit, or wrong-direction measurement 
 
 Every enabled direction has one registry rule naming all required readings, response timing, freshness, monitoring timing, and classification. Before a pending Propulsive Movement Effect, the Driver obtains every required reading and the bounded guard evaluator applies the active rule.
 
-An unavailable, stale, mismatched, malformed, late, or unsafe reading refuses the pending effect. Bounded Movement requests no pending propulsion and uses `record_guard_stop` so Safe Return Home performs Stop Effect before durably recording the causal reading and refusal transition. Refusal is reported only after the required write commits.
+An unavailable, stale, mismatched, malformed, late, or unsafe reading refuses the pending effect. Changed 2026-11-24 (Requirement 4.12): `_checked_guard` reads any of these except an unsafe one once more, before and during movement, and the second reading decides. Bounded Movement requests no pending propulsion and uses `record_guard_stop` so Safe Return Home performs Stop Effect before durably recording the causal reading and refusal transition. Refusal is reported only after the required write commits.
 
 A passing earlier check does not bypass the optional immediate guard in `authorize_effect`.
 
@@ -458,6 +463,8 @@ Guard Failure detected
 
 The movement lock and terminal flag prevent another step or competing sequence effect. A later safe reading cannot revive the sequence. Only a reading that causes pre-movement refusal or Movement Safety Stop is durably persisted.
 
+Changed 2026-11-24: the executor calls `record_guard_stop` with the resulting phase `moving`, not `return_in_progress`. Safe Return Home sets `guardStopped`, so no further propulsion runs in this sequence, and `movement_ended` decides whether a continuing loop waits or the Body returns. A stop that did not take always returns.
+
 ## Terminal Result and Return Transfer
 
 Every terminal path produces one factual Sequence Execution Result:
@@ -475,10 +482,12 @@ type SequenceExecutionResult = Readonly<{
   causalGuardReadingIds: readonly string[];
   sessionTransitions: readonly Record<string, unknown>[];
   terminalReason: string;
+  /** Added 2026-11-24: the undocking steps' measurements, present only when the Body undocked first. */
+  undock?: readonly Record<string, unknown>[];
 }>;
 ```
 
-The result contains requests, responses, measurements, durable references, times, and terminal reason. It contains no claim that the Body physically succeeded, failed, returned, or reached Home. The existing foundation outcome classifier combines this factual result with post-action evidence.
+The result contains requests, responses, measurements, durable references, times, and terminal reason. A step measured part-way after a guard stop carries `partial: true` in `stepMeasurements` (added 2026-11-24). It contains no claim that the Body physically succeeded, failed, returned, or reached Home. The existing foundation outcome classifier combines this factual result with post-action evidence.
 
 When the sequence first becomes terminal, Bounded Movement calls `movement_ended` exactly once with the existing Movement Session and terminal reason. Repeated terminal signals resolve inside the executor to the same completed terminal operation and do not issue another call. Safe Return Home atomically saves the final session transition and starts or resumes return processing in the same process. On restart, Safe Return Home derives return work only from its durable Movement Session state.
 
@@ -593,8 +602,10 @@ The same shared registry entry includes Safe Return Home's owner-adjustable desc
 | Return setting | Unit | Safe_Minimum | Model_Default | Model_Ceiling |
 |---|---|---:|---:|---:|
 | Battery floor | percent | 20 | 30 | 80 |
-| Idle Timeout | seconds | 10 | 60 | 120 |
-| Return deadline | seconds | 60 | 300 | 300 |
+| Idle Timeout | seconds | 10 | 120 | 180 |
+| Return deadline | seconds | 120 | 300 | 300 |
+
+Changed 2026-11-24: the Idle Timeout was 10/60/120 and the return deadline was listed as 60/300/300 (the registry's Safe Minimum is 120). Safe Return Home owns these values.
 
 The Owner may select each owner-adjustable value from Safe Minimum through Model Ceiling, inclusive. The shared entry also defines these fixed, non-owner-adjustable descriptors. Each uses an equal Safe Minimum, Model Default, and Model Ceiling:
 
@@ -628,8 +639,8 @@ The shared registry arithmetic is explicit:
 Idle Timeout Model Ceiling
 + Maximum Idle Detection Delay
 + Maximum Return Start Delay
-= 120 s + 5 s + 5 s
-= 130 s < 300 s Sleep Unavailability Time
+= 180 s + 5 s + 5 s
+= 190 s < 300 s Sleep Unavailability Time
 ```
 
 Every declared physical away-from-Home idle-wait ceiling is independently below Sleep Unavailability Time:
@@ -659,7 +670,9 @@ The first Driver uses:
 - paired wheel encoder packets 43 and 44 at the evidence-verified 0.4446 mm per tick for transient measurement;
 - the evidence-verified 235 mm wheelbase for model-specific differential-turn execution and measurement;
 - zero wheel speed for Stop Effect;
-- front bumper packet 7, front cliff packets 9–12, and selected light-bumper packets 45–51 for applicable forward and turn guards;
+- front bumper packet 7, front cliff packets 9–12, and selected light-bumper packets 45–51 for the forward guard;
+- bumper, wheel-drop and front-cliff readings, without the light bumper, for the `turn` guard: a round Body turning in place sweeps no new floor, so a wall, its dock or a cable seen ahead is not in its way (changed 2026-11-24: turns used the forward guard; the manifest maps left and right to `turn`, Driver revision `roomba-960-oi-2`);
+- packet 34's home-base bit for `on_home_base`, which decides undocking (added 2026-11-24);
 - rear floor packets 60 and 61 for reverse floor-presence guards; and
 - Safe Return Home's existing battery, session-relative zero Departure Point, route reconstruction, docking, Home-contact, recovery, and alert behavior.
 
@@ -673,7 +686,7 @@ The Driver remains in Safe mode for movement. A drop to Passive, malformed or mi
 
 Initial Movement Validation covers the Roomba Device Model, active registry revision, Driver revision, and Compatible Return Capability. Changes to packets, parsing, encoder conversion, wheelbase application, command generation, stopping, guard acquisition or classification, monitoring, units, normalization, or return compatibility require new validation. Character, UI, logging, and unrelated application changes retain the prior matching result.
 
-Safe Return Home remains authoritative for validating the `120 + 5 + 5 < 300` aggregate rule and every declared physical away-from-Home idle wait against Sleep Unavailability Time. Cloud alert delivery retries occur after alert creation and are excluded because they are not physical movement waits.
+Safe Return Home remains authoritative for validating the `180 + 5 + 5 < 300` aggregate rule and every declared physical away-from-Home idle wait against Sleep Unavailability Time. Cloud alert delivery retries occur after alert creation and are excluded because they are not physical movement waits.
 
 ## Error Handling
 
@@ -812,7 +825,7 @@ Focused examples verify:
 - every owner-adjustable movement and return Safe Minimum, Model Default, and Model Ceiling in the fully specified shared first entry;
 - every fixed descriptor with equal Safe Minimum, Model Default, and Model Ceiling, including 500 ms battery response, 10 s battery polling, 50 ms guard response, three self-return retries, 30 s retry interval, three local-alert repetitions, and 20 s repetition gap;
 - 300 s Sleep Unavailability Time, 5 s Maximum Idle Detection Delay, 5 s Maximum Return Start Delay, 100 ms guard freshness, and 50 ms moving guard monitoring;
-- the exact `120 + 5 + 5 = 130 < 300` sleep arithmetic, each physical wait's strict sleep bound, and `3 × 30 = 90 < 300` return-deadline arithmetic;
+- the exact `180 + 5 + 5 = 190 < 300` sleep arithmetic, each physical wait's strict sleep bound, and `3 × 30 = 90 < 300` return-deadline arithmetic;
 - the post-alert cloud delivery schedule of 10 s, 30 s, 60 s, then every 300 s without an attempt cap, and its exclusion from physical movement wait validation;
 - the evidence-verified 0.4446 mm encoder conversion and 235 mm wheelbase at the registry/Driver boundary, with TypeScript output remaining model-neutral;
 - exact inclusive endpoint behavior and last-accepted-value retention;
@@ -859,6 +872,9 @@ Run the bounded executor against the authoritative sibling Return Supervisor, at
 - pre-movement refusal records its cause before report;
 - active guard failure performs Stop Effect before the first post-failure store write;
 - routine guard readings are absent from durable storage;
+- a late or unreadable guard is read once more before it stops anything, and an unsafe one is not;
+- a step a guard stopped part-way is measured and saved as a partial completion;
+- undocking on the Home Base, none away from Home or when the first step is a straight reverse, and a guard stop while undocking ending the sequence there;
 - hard limit, measurement failure, failed or missing Stop Effect response, and Stop Effect failure to complete under the foundation hard deadline, without a separate bounded-movement Stop Effect timeout; and
 - return, Home, recovery, physical away-from-Home idle-wait validation, and alert behavior remain solely in Safe Return Home, including the post-alert cloud retry schedule's exclusion from movement-wait validation.
 
@@ -902,6 +918,7 @@ Any failed validation withholds the affected movement combination until a matchi
 | 3.11–3.14 | Hard-limit/failure stop, failed-stop terminal behavior, factual result | Property 7 |
 | 4.1–4.4 | Complete directional rules and pre-movement refusal | Property 8; guard integration |
 | 4.5–4.11 | Timed active monitoring, memory-only routine reads, stop-first causal persistence, terminal monotonicity | Property 9; effect/write trace tests |
+| 3.15, 4.12–4.13 | Partial steps, the one guard re-read, the turn guard (added 2026-11-24) | `test_bounded_movement_executor.py`, `test_bounded_movement_roomba.py` |
 | 5.1–5.3 | Exactly-once terminal call after final or causal commits | Property 10 |
 | 5.4 | Final shared-session transition before return propulsion | Authoritative Safe Return Home integration test |
 | 5.5 | Restart return from durable Movement Session state only | Authoritative Safe Return Home recovery integration |
