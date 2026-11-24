@@ -72,6 +72,8 @@ export type ConnectionEntry =
     connection: Omit<MakerAgentConnectionView, "securityEvents" | "revocationControlAvailable" | "owner"> & Readonly<{
       owner: Readonly<{ userId: string; displayName: string | null }>;
       canManage: boolean;
+      /** An Administrator may delete a revoked or expired connection from the list. */
+      canDelete: boolean;
       securityEvents: readonly SafeSecurityEvent[];
     }>;
   }>
@@ -98,13 +100,13 @@ export class AgentAccessManagement {
   async list(accessToken: string | undefined, environmentId: string): Promise<readonly ConnectionEntry[]> {
     const member = await this.membership(accessToken, environmentId);
     const items = await this.access.listConnections(viewerOf(member), environmentId);
-    return items.map((item) => entryOf(item.connectionId, item.result));
+    return items.map((item) => entryOf(item.connectionId, item.result, member.role === "administrator"));
   }
 
   async view(accessToken: string | undefined, environmentId: string, connectionId: string): Promise<ConnectionEntry> {
     const member = await this.membership(accessToken, environmentId);
     const result = await this.guard(() => this.access.viewConnection(viewerOf(member), { connectionId, environmentId }));
-    return entryOf(connectionId, result);
+    return entryOf(connectionId, result, member.role === "administrator");
   }
 
   /** Validates a setup and returns the Final Confirmation Summary; creates nothing. */
@@ -174,6 +176,46 @@ export class AgentAccessManagement {
     return this.view(accessToken, environmentId, connectionId);
   }
 
+  /** Replaces an active connection's permissions. Returns the connection as it now stands. */
+  async changePermissions(
+    accessToken: string | undefined,
+    environmentId: string,
+    connectionId: string,
+    input: Readonly<{ permissions?: unknown }>,
+  ): Promise<ConnectionEntry> {
+    const member = await this.administrator(accessToken, environmentId);
+    await this.guard(() => this.connections.changePermissions(
+      { userId: member.userId, organizationId: member.organizationId },
+      { connectionId, environmentId, permissions: input.permissions },
+    ));
+    return this.view(accessToken, environmentId, connectionId);
+  }
+
+  /** Moves an active connection's expiry. The credential itself is unchanged. */
+  async changeExpiry(
+    accessToken: string | undefined,
+    environmentId: string,
+    connectionId: string,
+    input: Readonly<{ credentialExpiresAt?: unknown }>,
+  ): Promise<ConnectionEntry> {
+    const member = await this.administrator(accessToken, environmentId);
+    await this.guard(() => this.connections.changeExpiry(
+      { userId: member.userId, organizationId: member.organizationId },
+      { connectionId, environmentId, credentialExpiresAt: parseDate(input.credentialExpiresAt) },
+    ));
+    return this.view(accessToken, environmentId, connectionId);
+  }
+
+  /** Deletes a revoked or expired connection from the list. Its history is kept. Idempotent. */
+  async remove(accessToken: string | undefined, environmentId: string, connectionId: string): Promise<Readonly<{ removed: true }>> {
+    const member = await this.administrator(accessToken, environmentId);
+    await this.guard(() => this.connections.remove(
+      { userId: member.userId, organizationId: member.organizationId },
+      { connectionId, environmentId },
+    ));
+    return { removed: true };
+  }
+
   private async administrator(accessToken: string | undefined, environmentId: string): Promise<MemberWorld> {
     const member = await this.membership(accessToken, environmentId);
     if (member.role !== "administrator") {
@@ -205,8 +247,9 @@ export class AgentAccessManagement {
         case "validation_failed": throw new AgentAccessError("invalid_input", "Check the highlighted fields.", error.fields);
         case "authority_denied": throw new AgentAccessError("forbidden", "Only a world's owner can manage agent access.");
         case "not_found": throw new AgentAccessError("not_found", "Connection not found.");
-        case "revoked": throw new AgentAccessError("conflict", "That connection was revoked, so it can't be rotated.");
-        case "expired": throw new AgentAccessError("conflict", "That connection has expired, so it can't be rotated. Create a new one.");
+        case "revoked": throw new AgentAccessError("conflict", "That connection was revoked, so it can't be changed.");
+        case "expired": throw new AgentAccessError("conflict", "That connection has expired, so it can't be changed. Create a new one.");
+        case "still_active": throw new AgentAccessError("conflict", "That connection is still active. Revoke it before deleting it.");
         case "submission_conflict": throw new AgentAccessError("conflict", "That setup was already submitted. Start again.");
       }
     }
@@ -226,6 +269,7 @@ function viewerOf(member: MemberWorld): AccessViewer {
 function entryOf(
   connectionId: string,
   result: Awaited<ReturnType<AgentAccessService["viewConnection"]>>,
+  administrator: boolean,
 ): ConnectionEntry {
   if (result.status !== "available") return { connectionId, status: "unavailable" };
   const { securityEvents, revocationControlAvailable, ...rest } = result.view;
@@ -235,6 +279,7 @@ function entryOf(
     connection: {
       ...rest,
       canManage: revocationControlAvailable,
+      canDelete: administrator && rest.manifest.state !== "active",
       securityEvents: securityEvents.map((event) => ({
         sequence: event.sequence,
         eventTime: event.eventTime,

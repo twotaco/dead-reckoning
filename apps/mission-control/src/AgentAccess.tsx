@@ -55,6 +55,7 @@ export type ConnectionEntry =
       manifest: ConnectionManifest;
       owner: Readonly<{ userId: string; displayName: string | null }>;
       canManage: boolean;
+      canDelete?: boolean;
       securityEvents: readonly SafeEvent[];
     }>;
   }>;
@@ -289,26 +290,7 @@ function SetupFlow({ base, onCreated }: Readonly<{ base: string; onCreated: (res
       {fields.agentName !== undefined && <p className="form-error" id="agent-name-error" role="alert">{fields.agentName}</p>}
       <label htmlFor="agent-world">World</label>
       <select id="agent-world" disabled value="this"><option value="this">This world only</option></select>
-      <fieldset className="agent-permissions" aria-describedby={fields.permissions ? "agent-permissions-error" : undefined}>
-        <legend>Permissions</legend>
-        <p className="permission-section-label">Setup permissions</p>
-        {SETUP_PERMISSIONS.map((permission) => (
-          <label className="choice" key={permission} htmlFor={`permission-${permission}`}>
-            <input id={`permission-${permission}`} type="checkbox" checked={granted.includes(permission)}
-              onChange={(event) => setGranted(event.target.checked ? [...granted, permission] : granted.filter((item) => item !== permission))} />
-            <code>{permission}</code>
-          </label>
-        ))}
-        <p className="permission-section-label">Read permissions</p>
-        {READ_PERMISSIONS.map(({ id, label }) => (
-          <label className="choice" key={id} htmlFor={`permission-${id}`}>
-            <input id={`permission-${id}`} type="checkbox" checked={granted.includes(id)}
-              onChange={(event) => setGranted(event.target.checked ? [...granted, id] : granted.filter((item) => item !== id))} />
-            <code>{id}</code>
-            <span className="permission-desc">{label}</span>
-          </label>
-        ))}
-      </fieldset>
+      <PermissionChoices granted={granted} onChange={setGranted} errorId={fields.permissions ? "agent-permissions-error" : undefined} />
       {fields.permissions !== undefined && <p className="form-error" id="agent-permissions-error" role="alert">{fields.permissions}</p>}
       <label htmlFor="agent-expires">Credential expires</label>
       <input id="agent-expires" type="datetime-local" required value={expires}
@@ -321,6 +303,38 @@ function SetupFlow({ base, onCreated }: Readonly<{ base: string; onCreated: (res
       <button type="submit" disabled={busy}>{busy ? "Checking…" : "Review"}</button>
       {problem !== undefined && <p className="form-error" role="alert">{problem}</p>}
     </form>
+  );
+}
+
+/** The permission checkboxes, for a new connection and for changing an active one. */
+export function PermissionChoices({ granted, onChange, idPrefix = "permission", errorId }: Readonly<{
+  granted: readonly string[];
+  onChange: (granted: readonly string[]) => void;
+  idPrefix?: string;
+  errorId?: string | undefined;
+}>) {
+  const toggle = (id: string, on: boolean) => onChange(on ? [...granted, id] : granted.filter((item) => item !== id));
+  return (
+    <fieldset className="agent-permissions" aria-describedby={errorId}>
+      <legend>Permissions</legend>
+      <p className="permission-section-label">Setup permissions</p>
+      {SETUP_PERMISSIONS.map((permission) => (
+        <label className="choice" key={permission} htmlFor={`${idPrefix}-${permission}`}>
+          <input id={`${idPrefix}-${permission}`} type="checkbox" checked={granted.includes(permission)}
+            onChange={(event) => toggle(permission, event.target.checked)} />
+          <code>{permission}</code>
+        </label>
+      ))}
+      <p className="permission-section-label">Read permissions</p>
+      {READ_PERMISSIONS.map(({ id, label }) => (
+        <label className="choice" key={id} htmlFor={`${idPrefix}-${id}`}>
+          <input id={`${idPrefix}-${id}`} type="checkbox" checked={granted.includes(id)}
+            onChange={(event) => toggle(id, event.target.checked)} />
+          <code>{id}</code>
+          <span className="permission-desc">{label}</span>
+        </label>
+      ))}
+    </fieldset>
   );
 }
 
@@ -359,7 +373,23 @@ const EVENT_LABELS: Readonly<Record<string, string>> = {
   connection_revoked: "Revoked",
   connection_expired: "Expired",
   request_denied: "Request denied",
+  review_request_decided: "Proposal decided",
+  permissions_changed: "Permissions changed",
+  credential_expiry_changed: "Expiry changed",
+  connection_removed: "Deleted from the list",
 };
+
+/**
+ * The latest expiry the current credential may have: 30 days from when it was issued, which is the time of the
+ * connection's activation or its latest rotation. Never later than 30 days from now.
+ */
+export function latestExpiryOf(events: readonly SafeEvent[], now = Date.now()): Date {
+  const issued = events
+    .filter((event) => event.eventKind === "connection_activated" || event.eventKind === "credential_rotated")
+    .reduce((latest, event) => Math.max(latest, Date.parse(event.eventTime)), Number.NEGATIVE_INFINITY);
+  const cap = Number.isFinite(issued) ? issued + MAX_EXPIRY_MS : now + MAX_EXPIRY_MS;
+  return new Date(Math.min(cap, now + MAX_EXPIRY_MS));
+}
 
 const UNAVAILABLE_LABELS = { not_built: "Not built yet", owner_role: "Your role can't do this" } as const;
 
@@ -371,16 +401,17 @@ export function ConnectionCard({ entry, base, onChanged, onRotated }: Readonly<{
   onChanged: () => void;
   onRotated: (response: CredentialResponse) => void;
 }>) {
-  const [panel, setPanel] = useState<"none" | "rotate" | "revoke">("none");
+  const [panel, setPanel] = useState<"none" | "permissions" | "expiry" | "rotate" | "revoke" | "delete">("none");
   const [rotationRequestId, setRotationRequestId] = useState("");
   const [expires, setExpires] = useState("");
+  const [granted, setGranted] = useState<readonly string[]>([]);
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
 
   if (entry.status === "unavailable") {
     return <article className="device-card"><p className="empty-state">Access manifest unavailable</p></article>;
   }
-  const { manifest, owner, canManage, securityEvents } = entry.connection;
+  const { manifest, owner, canManage, canDelete = false, securityEvents } = entry.connection;
 
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -388,11 +419,14 @@ export function ConnectionCard({ entry, base, onChanged, onRotated }: Readonly<{
     try {
       await work();
     } catch (failure) {
-      setProblem(failure instanceof Error ? failure.message : "That didn't work.");
+      // A field message says what to change; show it rather than the general "Check the highlighted fields."
+      const field = failure instanceof ApiError ? Object.values(failure.fields)[0] : undefined;
+      setProblem(field ?? (failure instanceof Error ? failure.message : "That didn't work."));
     } finally {
       setBusy(false);
     }
   };
+  const latestExpiry = latestExpiryOf(securityEvents);
 
   return (
     <article className="device-card agent-card">
@@ -419,14 +453,85 @@ export function ConnectionCard({ entry, base, onChanged, onRotated }: Readonly<{
       </ul>
       <p className="muted">Granted is not approved. Approvals granted: none. Changes and physical actions wait for you.</p>
 
-      {canManage && panel === "none" && (
+      {canManage && panel === "none" && manifest.state === "active" && (
         <div className="form-buttons">
+          <button type="button" className="secondary" onClick={() => {
+            setGranted(manifest.permissions.map((permission) => permission.id));
+            setPanel("permissions");
+          }}>Edit permissions</button>
+          <button type="button" className="secondary" onClick={() => {
+            setExpires(localInputValue(new Date(manifest.credentialExpiresAt)));
+            setPanel("expiry");
+          }}>Change expiry</button>
           <button type="button" className="secondary" onClick={() => {
             setRotationRequestId(crypto.randomUUID());
             setExpires(localInputValue(new Date(Date.now() + 7 * DAY_MS)));
             setPanel("rotate");
           }}>Rotate credential</button>
           <button type="button" className="danger" onClick={() => setPanel("revoke")}>Revoke</button>
+        </div>
+      )}
+      {canDelete && panel === "none" && manifest.state !== "active" && (
+        <div className="form-buttons">
+          <button type="button" className="secondary" onClick={() => setPanel("delete")}>Delete</button>
+        </div>
+      )}
+      {panel === "permissions" && (
+        <form className="setup-form inline-form" aria-label={`Edit permissions for ${manifest.agentName}`} onSubmit={(event) => {
+          event.preventDefault();
+          void run(async () => {
+            await apiRequest(`${base}/${entry.connectionId}/permissions`, { method: "POST", body: { permissions: granted } });
+            setPanel("none");
+            onChanged();
+          });
+        }}>
+          <PermissionChoices granted={granted} onChange={setGranted} idPrefix={`edit-${entry.connectionId}`} />
+          <p className="muted">The agent's next request uses these. Its credential stays the same.</p>
+          <div className="form-buttons">
+            <button type="submit" disabled={busy || granted.length === 0}>{busy ? "Saving…" : "Save permissions"}</button>
+            <button type="button" className="secondary" disabled={busy} onClick={() => setPanel("none")}>Cancel</button>
+          </div>
+        </form>
+      )}
+      {panel === "expiry" && (
+        <form className="setup-form inline-form" aria-label={`Change expiry for ${manifest.agentName}`} onSubmit={(event) => {
+          event.preventDefault();
+          void run(async () => {
+            await apiRequest(`${base}/${entry.connectionId}/expiry`, {
+              method: "POST",
+              body: { credentialExpiresAt: new Date(expires).toISOString() },
+            });
+            setPanel("none");
+            onChanged();
+          });
+        }}>
+          <label htmlFor={`expiry-${entry.connectionId}`}>Credential expires</label>
+          <input id={`expiry-${entry.connectionId}`} type="datetime-local" required value={expires}
+            min={localInputValue(new Date(Date.now() + MIN_EXPIRY_MS))} max={localInputValue(latestExpiry)}
+            onChange={(event) => setExpires(event.target.value)} />
+          <p className="muted">
+            From 1 minute from now up to {formatExpiry(latestExpiry.toISOString())}, 30 days from when this credential was issued.
+            The credential stays the same. To go further, rotate it.
+          </p>
+          <div className="form-buttons">
+            <button type="submit" disabled={busy}>{busy ? "Saving…" : "Save expiry"}</button>
+            <button type="button" className="secondary" disabled={busy} onClick={() => setPanel("none")}>Cancel</button>
+          </div>
+        </form>
+      )}
+      {panel === "delete" && (
+        <div className="setup-form inline-form" role="group" aria-label={`Delete ${manifest.agentName}`}>
+          <p>This takes it off the list for good. Its security history is kept.</p>
+          <div className="form-buttons">
+            <button type="button" className="danger" disabled={busy} onClick={() => {
+              void run(async () => {
+                await apiRequest(`${base}/${entry.connectionId}`, { method: "DELETE" });
+                setPanel("none");
+                onChanged();
+              });
+            }}>{busy ? "Deleting…" : "Confirm delete"}</button>
+            <button type="button" className="secondary" disabled={busy} onClick={() => setPanel("none")}>Cancel</button>
+          </div>
         </div>
       )}
       {panel === "rotate" && (

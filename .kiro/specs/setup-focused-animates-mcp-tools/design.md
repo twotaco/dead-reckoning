@@ -125,9 +125,25 @@ The list route returns each row with `connectionState` (`active`, `revoked`, `ex
 
 `apps/mission-control/src/AgentProposals.tsx`, shown by `OwnedWorld` to Administrators next to `AgentAccess`. Each card shows the agent name, what it proposes in words ("Add device: Tapo C520WS, called Deck cam, on Gateway Garage"), the current values and proposed values side by side, and Approve and Decline. Every agent-written value, including the agent name, names, identity summaries, traits, placements and messages, is rendered as plain text through React text nodes, with no `dangerouslySetInnerHTML`, markdown renderer, link or image. The card for a Mate says it can be renamed or detached later but not removed. A request whose connection is revoked or expired shows its label and no Approve button. Read the host component props from source before use. A badge on the World page shows the open count.
 
+### Managing a connection (Requirements 12 to 14, added 24 November 2026)
+
+Three methods on `AgentConnectionService`, each in one tenant transaction as an Administrator under `agent_connection_manage`, holding the connection's row lock from `lockConnection`, as revocation does:
+
+- `changePermissions`: validates the set with `validatePermissions`, deletes the connection's permission rows and inserts the new ones, bumps `lifecycle_version`, and appends `permissions_changed`. The agent runner reads the permission rows in its own locked snapshot, so the next request sees the new set and nothing else changes.
+- `changeExpiry`: checks the new time is from 1 minute from now to 30 days after the current credential's `issued_at` (the credential table's own `lifetime_check`), then sets `expires_at` on the connection and on the one credential row that is not invalidated, bumps `lifecycle_version`, and appends `credential_expiry_changed`. The secret and its digest don't change. To go past 30 days the maker rotates.
+- `remove`: finalizes a lapsed connection as Expired, refuses an Active one (`still_active`, 409), sets `removed_at` once, and appends `connection_removed`. A second call changes nothing.
+
+`changePermissions` and `changeExpiry` share `changeActive`, which refuses a Revoked or Expired connection (409) and finalizes a lapsed one, returning the outcome instead of throwing so the finalize commits. Saving the value a connection already has records nothing.
+
+`listConnectionIds` leaves out rows with `removed_at`, so the maker list drops them; every other read is unchanged, so a Review Request from a removed connection still shows its agent name and `Connection revoked` or `Connection expired`.
+
+Routes: `POST /api/worlds/:id/agent-connections/:connectionId/permissions` `{ permissions }`, `POST …/:connectionId/expiry` `{ credentialExpiresAt }`, and `DELETE …/:connectionId`. Each returns the connection as it now stands, or `{ removed: true }`. Each connection in the list carries `canDelete`: the viewer is an Administrator and the connection is not Active.
+
+On the page, an Active connection someone can manage shows Edit permissions (the same checkbox list as setup, as `PermissionChoices`), Change expiry (a `datetime-local` holding the current expiry), Rotate credential and Revoke. An inactive one shows Delete, with a confirmation that its security history is kept. The security history names the new events: "Permissions changed", "Expiry changed", "Deleted from the list", and "Proposal decided" for `review_request_decided`.
+
 ## Data Models
 
-The first migration takes the next free number at build time (`1762100000043_agent_setup_tools.sql`; 042 was taken by Movement_Loops), with a `-- Down Migration` section. Two later groups each added one more, for what their tools needed: `1762100000044_agent_draft_lookup.sql` and `1762100000045_agent_review_decisions.sql`. `packages/postgres/MIGRATIONS.md` is updated in the same commit as each.
+The first migration takes the next free number at build time (`1762100000043_agent_setup_tools.sql`; 042 was taken by Movement_Loops), with a `-- Down Migration` section. Two later groups each added one more, for what their tools needed: `1762100000044_agent_draft_lookup.sql` and `1762100000045_agent_review_decisions.sql`. Managing a connection added `1762100000082_manage_agent_keys.sql`: `app.agent_connection.removed_at` (only on a connection that is not Active, by a CHECK), the three event kinds below, DELETE on `app.agent_connection_permission` for an Administrator under `agent_connection_manage`, and a credential guard that lets `expires_at` change on the current credential only. `packages/postgres/MIGRATIONS.md` is updated in the same commit as each.
 
 ### New table: `app.review_request`
 
@@ -167,7 +183,7 @@ It is the only way an Agent Client can write a Review Request. It never reads a 
 
 ### Security event kind
 
-The connection Security Event table has a CHECK on `event_kind`. The migration adds `review_request_decided` (outcome `approved` or `declined`, no values), dropping and re-adding the constraint with the old values plus the new one, and restoring the old list in the Down section. `LIFECYCLE_EVENT_KINDS` in the domain package gains the same value.
+The connection Security Event table has a CHECK on `event_kind`. The migration adds `review_request_decided` (outcome `approved` or `declined`, no values), dropping and re-adding the constraint with the old values plus the new one, and restoring the old list in the Down section. `LIFECYCLE_EVENT_KINDS` in the domain package gains the same value. Migration 082 adds `permissions_changed`, `credential_expiry_changed` and `connection_removed` the same way. None of the three bears state, so restoring a connection's state from its history is unchanged.
 
 ### Read functions for the two inspect tools
 
@@ -249,3 +265,5 @@ No open questions remain.
 | Agent text | Plain text only on the review page | Names and summaries are written by the agent, so they are treated as untrusted. |
 | Secrets | None pass through an agent | The maker pairs the board in the web app. |
 | Extracted validation | `validateNewDevice` and `validateNewMate` shared with the repository | Prevents the two paths from drifting. |
+| Deleting a connection | Mark it removed and leave it out of the list; keep the row and its events | The owner chose this on 24 November 2026. The audit trail survives, as Agent World Permissions 5.7 requires. |
+| Changing expiry | Move the current credential's expiry, capped at 30 days after it was issued | No new secret to copy, and no credential lives past the 30-day limit; past that the maker rotates. |

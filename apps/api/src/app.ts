@@ -930,6 +930,14 @@ function registerAgentAccessRoutes(
       bearerToken(request), request.params.environmentId, request.params.connectionId, request.body ?? {}, endpointOf(request))));
   api.post<{ Params: ConnectionParams }>(`${base}/:connectionId/revoke`, (request, reply) =>
     send(reply, () => agentAccess.revoke(bearerToken(request), request.params.environmentId, request.params.connectionId)));
+  api.post<{ Params: ConnectionParams; Body: Record<string, unknown> }>(`${base}/:connectionId/permissions`, (request, reply) =>
+    send(reply, () => agentAccess.changePermissions(
+      bearerToken(request), request.params.environmentId, request.params.connectionId, request.body ?? {})));
+  api.post<{ Params: ConnectionParams; Body: Record<string, unknown> }>(`${base}/:connectionId/expiry`, (request, reply) =>
+    send(reply, () => agentAccess.changeExpiry(
+      bearerToken(request), request.params.environmentId, request.params.connectionId, request.body ?? {})));
+  api.delete<{ Params: ConnectionParams }>(`${base}/:connectionId`, (request, reply) =>
+    send(reply, () => agentAccess.remove(bearerToken(request), request.params.environmentId, request.params.connectionId)));
 
   if (agentReview === undefined) return;
   // What agents proposed, for an Administrator to approve or decline. No agent credential reaches these.
