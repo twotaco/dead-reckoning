@@ -275,7 +275,7 @@ export function ConnectionTest({ device }: Readonly<{ device: Device }>) {
   const line = (check: (typeof checks)[number], index: number) => (
     <li key={index}>
       <strong>{check.ok ? "Worked" : "Didn't work"}:</strong> {sentence(check.summary)} {check.result}
-      {check.reason !== undefined && <span className="muted"> ({check.reason === "login" ? "login refused" : "couldn't reach it"})</span>}
+      {check.reason !== undefined && <span className="muted"> ({check.reason === "login" ? "needs its login" : "couldn't reach it"})</span>}
     </li>
   );
   return (

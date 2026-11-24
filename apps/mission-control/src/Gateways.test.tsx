@@ -135,6 +135,20 @@ describe("the card for a device behind a gateway", () => {
     expect(html).not.toContain("Senses motion: Event subscription");
   });
 
+  it("says a missing login once, not for every capability, and asks for it even after another gateway's checks", () => {
+    const login = (summary: string) => ({ summary, ok: false, reason: "login", result: "This gateway has no login for it yet." });
+    const found = { reportedAt: "2026-11-15T00:50:00.000Z", needsConfirming: false, parts: [{ model: null, candidates: [], description: "x", checks: [
+      login("Humidity"), login("Temperature"),
+    ] }] };
+    const html = setup([device({ gateway: link(), found })]);
+    // The red line under the gateway says it once; the Connection test still lists each check, with why.
+    expect(html.match(/class="form-error">This gateway has no login for it yet\./gu)).toHaveLength(1);
+    expect(html).not.toContain("Humidity: This gateway");
+    expect(html).toContain("(needs its login)");
+    expect(html).not.toContain("login refused");
+    expect(html).toContain("Enter its login on Study Mac");
+  });
+
   it("offers the update command when a newer gateway program is available, saying which version the Gateway runs", () => {
     const html = setup([device({ gateway: link({ updateAvailable: true, version: "0.2.1" }) })]);
     expect(html).toContain("A newer gateway program is available. Study Mac runs 0.2.1.");

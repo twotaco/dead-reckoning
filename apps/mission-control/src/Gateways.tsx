@@ -260,9 +260,17 @@ export function lastReachable(device: Pick<Device, "found">): { at: string; reac
   return { at: device.found.reportedAt, reachable: device.found.parts.some((part) => part.checks.some((check) => check.ok)) };
 }
 
-/** The checks that failed when its Gateway last checked the device, each with the reason the Gateway gave. */
-export function failingChecks(device: Pick<Device, "found">): readonly Readonly<{ summary: string; result: string }>[] {
-  return (device.found?.parts ?? []).flatMap((part) => part.checks.filter((check) => !check.ok));
+/**
+ * The checks that failed when its Gateway last checked the device, each with the reason the Gateway gave. A missing or
+ * refused login fails every check alike, so it is said once, without a capability's name.
+ */
+export function failingChecks(device: Pick<Device, "found">): readonly Readonly<{ summary: string | null; result: string }>[] {
+  const failed = (device.found?.parts ?? []).flatMap((part) => part.checks.filter((check) => !check.ok));
+  const login = failed.find((check) => check.reason === "login");
+  return [
+    ...(login === undefined ? [] : [{ summary: null, result: login.result }]),
+    ...failed.filter((check) => check.reason !== "login"),
+  ];
 }
 
 /**
@@ -298,7 +306,7 @@ export function GatewayReach({ device, reachedByModel, now }: Readonly<{ device:
             : `Not reachable when last checked ${formatWhen(last.at, now)}.`}
       </p>
       {failing.map((check, index) => (
-        <p className="form-error" key={index}>{check.summary}: {check.result}</p>
+        <p className="form-error" key={index}>{check.summary === null ? check.result : `${check.summary}: ${check.result}`}</p>
       ))}
       {gateway.needsUpdate ? (
         <div className="connect-line">

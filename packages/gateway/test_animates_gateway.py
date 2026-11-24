@@ -994,6 +994,7 @@ class FakeTuya:
         self.lock_awake = False
         self.command_error = None
         self.page_size = None     # when set, report-logs answers that many rows a page, newest first
+        self.linked = None        # the linked app accounts' devices, answered two a page; None answers "no such route"
 
     def http(self, method, url, headers, body, timeout=20):
         if self.network_down:
@@ -1055,6 +1056,13 @@ class FakeTuya:
                 self.logs.append({"code": "remote_no_dp_key", "event_time": int(now + 1000), "value": "x", "visible_at": now + 1000})
                 self.logs.append({"code": "unlock_app", "event_time": int(now + 7000), "value": 0, "visible_at": now + 7000})
             return {"success": True, "result": True}  # Tuya says success either way
+        if path == "/v1.0/iot-01/associated-users/devices" and self.linked is not None:
+            at = int(query.get("last_row_key") or 0)
+            page = [{**item, "local_key": "LOCALKEY999", "ip": "203.0.113.9", "lat": "35.6812"}
+                    for item in self.linked[at:at + 2]]
+            more = at + 2 < len(self.linked)
+            return {"success": True, "result": {"devices": page, "has_more": more,
+                                                "last_row_key": str(at + 2) if more else "", "total": len(self.linked)}}
         if path.endswith("/remote-unlocks"):
             return {"success": True, "result": []}
         return {"success": False, "code": 404, "msg": "no such route"}
@@ -1668,6 +1676,15 @@ class TestTuyaClaimLoop(TuyaCase):
 
 
 class TestTuyaLogin(TuyaCase):
+    def setUp(self):
+        super().setUp()
+        # Every Tuya request in these tests reaches the fake cloud, never the network.
+        real = gw.TuyaClient
+        patch = unittest.mock.patch.object(
+            gw, "TuyaClient", lambda login: real(login, http=self.cloud.http, clock=self.clock))
+        patch.start()
+        self.addCleanup(patch.stop)
+
     DEVICES = [
         {"id": "d1", "name": "Sensor", "protocol": {"slug": "tuya-cloud", "version": 1}},
         {"id": "d2", "name": "Lock", "protocol": {"slug": "tuya-cloud", "version": 1},
@@ -1713,6 +1730,106 @@ class TestTuyaLogin(TuyaCase):
         gw.add_to_secrets(self.DEVICES[1], TUYA_LOGIN)
         self.assertEqual(gw.SECRETS, {"idabc", "secretxyz", "bf1234567890abcdef"})
         self.assertEqual(gw.redact("us idabc secretxyz bf1234567890abcdef"), "us *** *** ***")
+
+    # Tuya devices through the gateway: the device is picked from the project's list, not typed.
+    LINKED = [{"id": "bfSENSOR", "name": "T & H Sensor ", "online": True},
+              {"id": "bf1234567890abcdef", "name": "Smoke Detector", "online": True},
+              {"id": "bfLOCK", "name": "WIFI Smart Lock", "online": False}]
+
+    def _login_with(self, answers, devices=None):
+        typed = iter(answers)
+        prompts, out = [], []
+        args = unittest.mock.MagicMock(missing=False)
+        args.name = "Lock"
+        with unittest.mock.patch.object(gw, "load_config", lambda: {}), \
+                unittest.mock.patch.object(gw, "_get_devices", lambda config: devices or self.DEVICES), \
+                unittest.mock.patch("builtins.input", lambda prompt="": prompts.append(prompt) or next(typed)), \
+                unittest.mock.patch.object(gw.getpass, "getpass", lambda prompt="": "secretxyz"), \
+                unittest.mock.patch("builtins.print", lambda *a, **k: out.append(" ".join(str(x) for x in a))):
+            gw.cmd_login(args)
+        return prompts, "\n".join(out)
+
+    def test_the_device_is_picked_by_its_app_name_from_every_page_leaving_out_one_already_set_up(self):
+        self.cloud.linked = self.LINKED
+        gw.save_login("d1", dict(TUYA_LOGIN))  # the Sensor already uses bf1234567890abcdef
+        prompts, text = self._login_with(["", "2"])
+        self.assertEqual(gw.load_login("d2"), {**TUYA_LOGIN, "deviceId": "bfLOCK"})
+        self.assertIn("1. T & H Sensor\n", text + "\n")
+        self.assertIn("2. WIFI Smart Lock (offline)", text)
+        self.assertNotIn("Smoke Detector", text)
+        self.assertIn("Which one is Lock?", prompts[-1])
+        self.assertNoLogin(text + "".join(prompts))
+        for private in ("bfSENSOR", "bfLOCK", *PRIVATE_BITS):
+            self.assertNotIn(private, text + "".join(prompts))
+        pages = [p for m, p, b in self.cloud.requests if p.startswith("/v1.0/iot-01/associated-users/devices")]
+        self.assertEqual(len(pages), 2)
+
+    def test_a_first_tuya_device_is_asked_its_project_before_the_list_whatever_order_the_fields_come_in(self):
+        self.cloud.linked = self.LINKED[:1]
+        lock = {**self.DEVICES[1], "connectionFields": {
+            "deviceId": {"label": "Tuya device id"}, "accessId": {"label": "Access ID"},
+            "dataCenter": {"label": "Tuya data center", "default": "us", "choices": ["us"]},
+            "accessSecret": {"label": "Access secret", "secret": True}}}
+        prompts, _ = self._login_with(["idabc", "", ""], devices=[lock])
+        self.assertIn("[1]", prompts[-1])  # one device: Enter picks it
+        self.assertEqual(gw.load_login("d2"), {**TUYA_LOGIN, "deviceId": "bfSENSOR"})
+
+    def test_an_unlinked_project_or_a_refused_list_falls_back_to_typing_the_id(self):
+        self.cloud.linked = []
+        gw.save_login("d1", dict(TUYA_LOGIN))
+        _, text = self._login_with(["", "bfTYPED"])
+        self.assertIn("linked to the project", text)
+        self.assertEqual(gw.load_login("d2")["deviceId"], "bfTYPED")
+
+        self.cloud.linked = None  # Tuya refuses the list
+        gw.delete_login("d2")
+        _, text = self._login_with(["", "bfTYPED2"])
+        self.assertIn("Couldn't list your Tuya project's devices", text)
+        self.assertEqual(gw.load_login("d2")["deviceId"], "bfTYPED2")
+
+
+class TestNoLoginYet(unittest.TestCase):
+    """A device with no login on this gateway says so, so its card asks for the login even after it moved here."""
+
+    DEVICE = {"id": "dev-moved", "name": "Humidity sensor", "protocol": {"slug": "tuya-cloud", "version": 1},
+              "features": {"status:va_humidity": "tuya.reading.humidity", "status:va_temperature": "tuya.reading.temperature"}}
+
+    def _posted(self, saved_login=None):
+        bodies = []
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(gw, "LOGINS_DIR", tmp), \
+                unittest.mock.patch.object(gw, "call", lambda server, method, route, body=None, token=None: bodies.append((route, body))):
+            if saved_login is not None:
+                gw.save_login(self.DEVICE["id"], saved_login)
+            gw.post_checks({"server": "http://test", "token": "tok"}, self.DEVICE, None, gw.TuyaCloudDriver)
+        return bodies
+
+    def test_each_capability_fails_for_want_of_a_login(self):
+        bodies = self._posted()
+        self.assertEqual(len(bodies), 1)
+        route, body = bodies[0]
+        self.assertEqual(route, "/api/gateway/devices/dev-moved/checks")
+        self.assertEqual({c["capability"] for c in body["checks"]}, {"tuya.reading.humidity", "tuya.reading.temperature"})
+        for check in body["checks"]:
+            self.assertEqual((check["ok"], check["reason"], check["result"]), (False, "login", gw.MSG_NO_LOGIN))
+
+    def test_a_device_with_a_login_whose_driver_did_not_start_posts_nothing(self):
+        self.assertEqual(self._posted(saved_login=dict(TUYA_LOGIN)), [])
+
+    def test_status_gives_the_exact_login_command(self):
+        out = []
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(gw, "LOGINS_DIR", tmp), \
+                unittest.mock.patch.object(gw, "load_config", lambda: {}), \
+                unittest.mock.patch.object(gw, "_get_devices", lambda config: [self.DEVICE]), \
+                unittest.mock.patch("builtins.print", lambda *a, **k: out.append(" ".join(str(x) for x in a))):
+            gw.cmd_status()
+        self.assertIn("python3 ~/.animates-gateway/animates_gateway.py login 'Humidity sensor'", out[0])
+
+    def test_an_update_asks_for_missing_logins_at_a_terminal_and_lists_them_otherwise(self):
+        runs = []
+        gw.ask_for_missing_logins("/x/animates_gateway.py", run=lambda command, **kw: runs.append(command), interactive=True)
+        gw.ask_for_missing_logins("/x/animates_gateway.py", run=lambda command, **kw: runs.append(command), interactive=False)
+        self.assertEqual([command[1:] for command in runs],
+                         [["/x/animates_gateway.py", "login", "--missing"], ["/x/animates_gateway.py", "status"]])
 
 
 class TestTuyaCodes(TuyaCase):
