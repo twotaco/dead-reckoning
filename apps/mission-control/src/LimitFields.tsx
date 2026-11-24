@@ -16,8 +16,16 @@ export type LimitView = Readonly<{
   adjustable: boolean;
 }>;
 
+/** Names that read wrong as plain words: they are per move, not per search (a World's moves are another setting). */
+const PLAIN_NAMES: Readonly<Record<string, string>> = {
+  stepCount: "Steps per move",
+  aggregateDistance: "Distance per move",
+  plannedMovementTime: "Time per move",
+};
+
 /** "idleTimeout" → "Idle timeout": registry names read as plain words, whatever the device. */
 export function settingLabel(name: string): string {
+  if (PLAIN_NAMES[name] !== undefined) return PLAIN_NAMES[name]!;
   const words = name.replace(/([a-z0-9])([A-Z])/gu, "$1 $2").toLowerCase();
   return words.charAt(0).toUpperCase() + words.slice(1);
 }

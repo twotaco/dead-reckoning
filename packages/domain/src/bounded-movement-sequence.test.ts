@@ -135,12 +135,12 @@ describe("Property 3: sequence admission", () => {
 
   it("accepts inclusive endpoints and rejects one past them", () => {
     const fwd = (distance: number, speed = 150) => toWire({ kind: "straight", direction: "forward", distance, speed });
-    // Aggregate 2000 mm exactly, from four 500 mm steps.
-    expect(normalizeMovementSequence(POLICY, SETTINGS, { steps: [fwd(500), fwd(500), fwd(500), fwd(500)] }).ok).toBe(true);
-    // 2001 mm total.
-    expect(normalizeMovementSequence(POLICY, SETTINGS, { steps: [fwd(500), fwd(500), fwd(500), fwd(500), fwd(1)] }).ok).toBe(false);
-    // 501 mm single step is over the per-step limit.
-    expect(normalizeMovementSequence(POLICY, SETTINGS, { steps: [fwd(501)] }).ok).toBe(false);
+    // Aggregate 4000 mm exactly (the default since 2026-11-25), from 1500 + 1500 + 1000 mm steps.
+    expect(normalizeMovementSequence(POLICY, SETTINGS, { steps: [fwd(1500), fwd(1500), fwd(1000)] }).ok).toBe(true);
+    // 4001 mm total.
+    expect(normalizeMovementSequence(POLICY, SETTINGS, { steps: [fwd(1500), fwd(1500), fwd(1000), fwd(1)] }).ok).toBe(false);
+    // 1501 mm single step is over the per-step limit.
+    expect(normalizeMovementSequence(POLICY, SETTINGS, { steps: [fwd(1501)] }).ok).toBe(false);
     // Step count: 5 accepted, 6 rejected.
     expect(normalizeMovementSequence(POLICY, SETTINGS, { steps: Array.from({ length: 5 }, () => fwd(10)) }).ok).toBe(true);
     expect(normalizeMovementSequence(POLICY, SETTINGS, { steps: Array.from({ length: 6 }, () => fwd(10)) }).ok).toBe(false);

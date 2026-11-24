@@ -447,7 +447,7 @@ class TestMeasurement(unittest.TestCase):
     def test_implausible_travel_is_invalid(self):
         driver, roomba, _ = make()
         start = driver.begin_step_measurement({})
-        roomba.ticks = [8000.0, 8000.0]  # about 3.5 m in one step
+        roomba.ticks = [10000.0, 10000.0]  # about 4.4 m in one step: more than any step may travel
         self.assertFalse(driver.measure_step_completion(start, {})["valid"])
 
     def test_near_its_start_the_way_home_is_seek_dock(self):

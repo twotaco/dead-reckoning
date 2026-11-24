@@ -36,8 +36,8 @@ describe("the Bounded movement section", () => {
     const html = render(view());
     for (const text of ["Bounded movement", "Forward distance", "50 to 1000 mm (default 500)", "Forward distance: 1000 mm",
       "Reverse distance", "50 to 300 mm (default 200)", "Turn heading change", "5 to 180 degrees (default 180)",
-      "Speed", "50 to 150 mm/s (default 150)", "Speed: 50 mm/s", "Step count", "1 to 6 steps (default 5)",
-      "Aggregate distance", "50 to 2000 mm (default 2000)", "Planned movement time", "1 to 30 seconds (default 30)",
+      "Speed", "50 to 150 mm/s (default 150)", "Speed: 50 mm/s", "Steps per move", "1 to 6 steps (default 5)",
+      "Distance per move", "50 to 2000 mm (default 2000)", "Time per move", "1 to 30 seconds (default 30)",
       "Turned on", "Ready: its Mate can propose short moves for you to approve.", "Movement check on this device: passed",
       `Reported ${formatWhen("2026-11-15T10:00:00.000Z", NOW)}.`]) {
       expect(html, text).toContain(text);

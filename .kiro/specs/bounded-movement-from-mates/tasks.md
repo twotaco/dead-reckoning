@@ -315,3 +315,4 @@ Safe Return Home creates and owns the sole Movement Session and its route-based 
   ]
 }
 ```
+  - 2026-11-25: Roomba 960 limits raised (forward 1,500/3,000 mm, Aggregate_Distance 4,000/6,000 mm, Planned_Movement_Time 45/60 s; reverse and speed unchanged); the owner's labels read Steps per move, Distance per move, Time per move; `MAX_STEP_TRAVEL_MM` 4,000; the shared approved-command and status-report fixtures regenerated. Needs a new supervised movement check after deploy.

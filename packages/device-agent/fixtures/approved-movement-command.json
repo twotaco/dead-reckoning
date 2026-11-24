@@ -50,8 +50,8 @@
       ]
     }
   },
-  "approvedCommandJson": "{\"actionBoundsId\":\"22222222-2222-4222-8222-222222222222\",\"aggregateDistance\":{\"unit\":\"mm\",\"value\":400},\"bodyId\":\"33333333-3333-4333-8333-333333333333\",\"capability\":\"local.action.bounded-movement-sequence\",\"commandSchemaVersion\":1,\"compatibleReturn\":{\"id\":\"drive_direct_return\",\"kind\":\"route_based\"},\"driverRevision\":\"roomba-960-oi-1\",\"mateId\":\"44444444-4444-4444-8444-444444444444\",\"plan\":{\"aggregateDistance\":{\"unit\":\"mm\",\"value\":400},\"plannedMovementTime\":{\"unit\":\"seconds\",\"value\":6.845685683984003},\"steps\":[{\"aggregateDistanceContribution\":{\"unit\":\"mm\",\"value\":300},\"direction\":\"forward\",\"kind\":\"straight\",\"plannedLinearDistance\":{\"unit\":\"mm\",\"value\":300},\"plannedMovementTime\":{\"unit\":\"seconds\",\"value\":3},\"plannedTurn\":{\"unit\":\"degrees\",\"value\":0},\"position\":0,\"speed\":{\"unit\":\"mm/s\",\"value\":100}},{\"aggregateDistanceContribution\":{\"unit\":\"mm\",\"value\":0},\"direction\":\"left\",\"kind\":\"turn\",\"plannedLinearDistance\":{\"unit\":\"mm\",\"value\":0},\"plannedMovementTime\":{\"unit\":\"seconds\",\"value\":1.8456856839840035},\"plannedTurn\":{\"unit\":\"degrees\",\"value\":90},\"position\":1,\"speed\":{\"unit\":\"mm/s\",\"value\":100}},{\"aggregateDistanceContribution\":{\"unit\":\"mm\",\"value\":100},\"direction\":\"reverse\",\"kind\":\"straight\",\"plannedLinearDistance\":{\"unit\":\"mm\",\"value\":100},\"plannedMovementTime\":{\"unit\":\"seconds\",\"value\":2},\"plannedTurn\":{\"unit\":\"degrees\",\"value\":0},\"position\":2,\"speed\":{\"unit\":\"mm/s\",\"value\":50}}]},\"plannedMovementTime\":{\"unit\":\"seconds\",\"value\":6.845685683984003},\"proposalId\":\"11111111-1111-4111-8111-111111111111\",\"providerId\":\"33333333-3333-4333-8333-333333333333\",\"registryRevision\":\"roomba-960-bm-v1\",\"sequence\":{\"steps\":[{\"direction\":\"forward\",\"distance\":{\"unit\":\"mm\",\"value\":300},\"kind\":\"straight\",\"speed\":{\"unit\":\"mm/s\",\"value\":100}},{\"direction\":\"left\",\"headingChange\":{\"unit\":\"degrees\",\"value\":90},\"kind\":\"turn\",\"speed\":{\"unit\":\"mm/s\",\"value\":100}},{\"direction\":\"reverse\",\"distance\":{\"unit\":\"mm\",\"value\":100},\"kind\":\"straight\",\"speed\":{\"unit\":\"mm/s\",\"value\":50}}]},\"settings\":{\"settings\":{\"aggregateDistance\":{\"activeValue\":2000,\"modelCeiling\":2000,\"modelDefault\":2000,\"name\":\"aggregateDistance\",\"safeMinimum\":50,\"source\":\"default\",\"unit\":\"mm\"},\"forwardDistance\":{\"activeValue\":500,\"modelCeiling\":1000,\"modelDefault\":500,\"name\":\"forwardDistance\",\"safeMinimum\":50,\"source\":\"default\",\"unit\":\"mm\"},\"plannedMovementTime\":{\"activeValue\":30,\"modelCeiling\":30,\"modelDefault\":30,\"name\":\"plannedMovementTime\",\"safeMinimum\":1,\"source\":\"default\",\"unit\":\"seconds\"},\"reverseDistance\":{\"activeValue\":200,\"modelCeiling\":300,\"modelDefault\":200,\"name\":\"reverseDistance\",\"safeMinimum\":50,\"source\":\"default\",\"unit\":\"mm\"},\"speed\":{\"activeValue\":150,\"modelCeiling\":150,\"modelDefault\":150,\"name\":\"speed\",\"safeMinimum\":50,\"source\":\"default\",\"unit\":\"mm/s\"},\"stepCount\":{\"activeValue\":5,\"modelCeiling\":6,\"modelDefault\":5,\"name\":\"stepCount\",\"safeMinimum\":1,\"source\":\"default\",\"unit\":\"steps\"},\"turnHeadingChange\":{\"activeValue\":180,\"modelCeiling\":180,\"modelDefault\":180,\"name\":\"turnHeadingChange\",\"safeMinimum\":5,\"source\":\"default\",\"unit\":\"degrees\"}}},\"validationKey\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
-  "approvedCommandSha256": "e41cad42e38df9dfdb6c30f03c54582f91fd7d632d273b44662a2d7421852a31",
+  "approvedCommandJson": "{\"actionBoundsId\":\"22222222-2222-4222-8222-222222222222\",\"aggregateDistance\":{\"unit\":\"mm\",\"value\":400},\"bodyId\":\"33333333-3333-4333-8333-333333333333\",\"capability\":\"local.action.bounded-movement-sequence\",\"commandSchemaVersion\":1,\"compatibleReturn\":{\"id\":\"drive_direct_return\",\"kind\":\"route_based\"},\"driverRevision\":\"roomba-960-oi-1\",\"mateId\":\"44444444-4444-4444-8444-444444444444\",\"plan\":{\"aggregateDistance\":{\"unit\":\"mm\",\"value\":400},\"plannedMovementTime\":{\"unit\":\"seconds\",\"value\":6.845685683984003},\"steps\":[{\"aggregateDistanceContribution\":{\"unit\":\"mm\",\"value\":300},\"direction\":\"forward\",\"kind\":\"straight\",\"plannedLinearDistance\":{\"unit\":\"mm\",\"value\":300},\"plannedMovementTime\":{\"unit\":\"seconds\",\"value\":3},\"plannedTurn\":{\"unit\":\"degrees\",\"value\":0},\"position\":0,\"speed\":{\"unit\":\"mm/s\",\"value\":100}},{\"aggregateDistanceContribution\":{\"unit\":\"mm\",\"value\":0},\"direction\":\"left\",\"kind\":\"turn\",\"plannedLinearDistance\":{\"unit\":\"mm\",\"value\":0},\"plannedMovementTime\":{\"unit\":\"seconds\",\"value\":1.8456856839840035},\"plannedTurn\":{\"unit\":\"degrees\",\"value\":90},\"position\":1,\"speed\":{\"unit\":\"mm/s\",\"value\":100}},{\"aggregateDistanceContribution\":{\"unit\":\"mm\",\"value\":100},\"direction\":\"reverse\",\"kind\":\"straight\",\"plannedLinearDistance\":{\"unit\":\"mm\",\"value\":100},\"plannedMovementTime\":{\"unit\":\"seconds\",\"value\":2},\"plannedTurn\":{\"unit\":\"degrees\",\"value\":0},\"position\":2,\"speed\":{\"unit\":\"mm/s\",\"value\":50}}]},\"plannedMovementTime\":{\"unit\":\"seconds\",\"value\":6.845685683984003},\"proposalId\":\"11111111-1111-4111-8111-111111111111\",\"providerId\":\"33333333-3333-4333-8333-333333333333\",\"registryRevision\":\"roomba-960-bm-v1\",\"sequence\":{\"steps\":[{\"direction\":\"forward\",\"distance\":{\"unit\":\"mm\",\"value\":300},\"kind\":\"straight\",\"speed\":{\"unit\":\"mm/s\",\"value\":100}},{\"direction\":\"left\",\"headingChange\":{\"unit\":\"degrees\",\"value\":90},\"kind\":\"turn\",\"speed\":{\"unit\":\"mm/s\",\"value\":100}},{\"direction\":\"reverse\",\"distance\":{\"unit\":\"mm\",\"value\":100},\"kind\":\"straight\",\"speed\":{\"unit\":\"mm/s\",\"value\":50}}]},\"settings\":{\"settings\":{\"aggregateDistance\":{\"activeValue\":4000,\"modelCeiling\":6000,\"modelDefault\":4000,\"name\":\"aggregateDistance\",\"safeMinimum\":50,\"source\":\"default\",\"unit\":\"mm\"},\"forwardDistance\":{\"activeValue\":1500,\"modelCeiling\":3000,\"modelDefault\":1500,\"name\":\"forwardDistance\",\"safeMinimum\":50,\"source\":\"default\",\"unit\":\"mm\"},\"plannedMovementTime\":{\"activeValue\":45,\"modelCeiling\":60,\"modelDefault\":45,\"name\":\"plannedMovementTime\",\"safeMinimum\":1,\"source\":\"default\",\"unit\":\"seconds\"},\"reverseDistance\":{\"activeValue\":200,\"modelCeiling\":300,\"modelDefault\":200,\"name\":\"reverseDistance\",\"safeMinimum\":50,\"source\":\"default\",\"unit\":\"mm\"},\"speed\":{\"activeValue\":150,\"modelCeiling\":150,\"modelDefault\":150,\"name\":\"speed\",\"safeMinimum\":50,\"source\":\"default\",\"unit\":\"mm/s\"},\"stepCount\":{\"activeValue\":5,\"modelCeiling\":6,\"modelDefault\":5,\"name\":\"stepCount\",\"safeMinimum\":1,\"source\":\"default\",\"unit\":\"steps\"},\"turnHeadingChange\":{\"activeValue\":180,\"modelCeiling\":180,\"modelDefault\":180,\"name\":\"turnHeadingChange\",\"safeMinimum\":5,\"source\":\"default\",\"unit\":\"degrees\"}}},\"validationKey\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+  "approvedCommandSha256": "00635d2cd7a1da61eab9fb301beec334e3a00fd0138cb053d19dc281d5aa2a0d",
   "policy": {
     "schemaVersion": 1,
     "deviceModelId": "roomba-960",
@@ -80,8 +80,8 @@
       "forwardDistance": {
         "unit": "mm",
         "safeMinimum": 50,
-        "modelDefault": 500,
-        "modelCeiling": 1000,
+        "modelDefault": 1500,
+        "modelCeiling": 3000,
         "ownerAdjustable": true
       },
       "reverseDistance": {
@@ -115,15 +115,15 @@
       "aggregateDistance": {
         "unit": "mm",
         "safeMinimum": 50,
-        "modelDefault": 2000,
-        "modelCeiling": 2000,
+        "modelDefault": 4000,
+        "modelCeiling": 6000,
         "ownerAdjustable": true
       },
       "plannedMovementTime": {
         "unit": "seconds",
         "safeMinimum": 1,
-        "modelDefault": 30,
-        "modelCeiling": 30,
+        "modelDefault": 45,
+        "modelCeiling": 60,
         "ownerAdjustable": true
       }
     },
@@ -167,9 +167,9 @@
         "name": "forwardDistance",
         "unit": "mm",
         "safeMinimum": 50,
-        "modelDefault": 500,
-        "modelCeiling": 1000,
-        "activeValue": 500,
+        "modelDefault": 1500,
+        "modelCeiling": 3000,
+        "activeValue": 1500,
         "source": "default"
       },
       "reverseDistance": {
@@ -212,18 +212,18 @@
         "name": "aggregateDistance",
         "unit": "mm",
         "safeMinimum": 50,
-        "modelDefault": 2000,
-        "modelCeiling": 2000,
-        "activeValue": 2000,
+        "modelDefault": 4000,
+        "modelCeiling": 6000,
+        "activeValue": 4000,
         "source": "default"
       },
       "plannedMovementTime": {
         "name": "plannedMovementTime",
         "unit": "seconds",
         "safeMinimum": 1,
-        "modelDefault": 30,
-        "modelCeiling": 30,
-        "activeValue": 30,
+        "modelDefault": 45,
+        "modelCeiling": 60,
+        "activeValue": 45,
         "source": "default"
       }
     }

@@ -589,13 +589,13 @@ The owner-adjustable bounded-movement descriptors are:
 
 | Movement setting | Safe_Minimum | Model_Default | Model_Ceiling |
 |---|---:|---:|---:|
-| Forward step distance | 50 mm | 500 mm | 1,000 mm |
+| Forward step distance | 50 mm | 1,500 mm | 3,000 mm |
 | Reverse step distance | 50 mm | 200 mm | 300 mm |
 | Turn heading change | 5 degrees | 180 degrees | 180 degrees |
 | Speed | 50 mm/s | 150 mm/s | 150 mm/s |
 | Steps per sequence | 1 step | 5 steps | 6 steps |
-| Aggregate_Distance | 50 mm | 2,000 mm | 2,000 mm |
-| Planned_Movement_Time | 1 second | 30 seconds | 30 seconds |
+| Aggregate_Distance | 50 mm | 4,000 mm | 6,000 mm |
+| Planned_Movement_Time | 1 second | 45 seconds | 60 seconds |
 
 The same shared registry entry includes Safe Return Home's owner-adjustable descriptors:
 

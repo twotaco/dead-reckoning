@@ -995,7 +995,7 @@ describe("the Channel's work", () => {
       const { run, model } = harness({ crew: cast, extra: { ...body, deviceActions: { openLoop: async () => null } } });
       await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
       const steps = model.speak.mock.calls[0]![0].mate.movement!.steps!;
-      expect(steps.straight).toMatchObject({ unit: "mm", most: { forward: 500, reverse: 200 } });
+      expect(steps.straight).toMatchObject({ unit: "mm", most: { forward: 1500, reverse: 200 } });
       expect(steps.turn).toMatchObject({ unit: "degrees", max: 180 });
       expect(steps.speed.unit).toBe("mm/s");
     });

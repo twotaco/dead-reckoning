@@ -164,12 +164,12 @@ class LocalLimitsTest(unittest.TestCase):
 
     def test_an_excessive_step_or_total_is_caught_even_when_the_digest_matches(self):
         steps = [{"kind": "straight", "direction": "forward", "distance": {"value": 1000, "unit": "mm"},
-                  "speed": {"value": 150, "unit": "mm/s"}}] * 3
+                  "speed": {"value": 150, "unit": "mm/s"}}] * 5
         binding = dict(BINDING, sequence={"steps": steps})
         local = local_state(with_setting("forwardDistance", 1000))
         verification = bm.verify_claim(claim_for(binding), local)
         self.assertFalse(verification.ok)
-        self.assertTrue(any("covers 3000.0 mm; at most 2000" in f for f in verification.failures), verification.failures)
+        self.assertTrue(any("covers 5000.0 mm; at most 4000" in f for f in verification.failures), verification.failures)
 
     def test_too_many_steps_and_every_bad_step_are_reported(self):
         good = BINDING["sequence"]["steps"][0]

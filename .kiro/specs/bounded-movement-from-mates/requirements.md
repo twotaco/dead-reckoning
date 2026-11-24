@@ -176,13 +176,15 @@ The initial registry values are:
 
 | Movement setting | Safe_Minimum | Model_Default | Model_Ceiling |
 |---|---:|---:|---:|
-| Forward step distance | 50 mm | 500 mm | 1,000 mm |
+| Forward step distance | 50 mm | 1,500 mm | 3,000 mm |
 | Reverse step distance | 50 mm | 200 mm | 300 mm |
 | Turn heading change | 5 degrees | 180 degrees | 180 degrees |
 | Speed | 50 mm/s | 150 mm/s | 150 mm/s |
 | Steps per sequence | 1 step | 5 steps | 6 steps |
-| Aggregate_Distance | 50 mm | 2,000 mm | 2,000 mm |
-| Planned_Movement_Time | 1 second | 30 seconds | 30 seconds |
+| Aggregate_Distance | 50 mm | 4,000 mm | 6,000 mm |
+| Planned_Movement_Time | 1 second | 45 seconds | 60 seconds |
+
+(changed 2026-11-25: forward step 500/1,000 mm, Aggregate_Distance 2,000/2,000 mm and Planned_Movement_Time 30/30 seconds were raised to the values above. The guards stop the Body at any distance, so these limits only set how far it drives between pictures; reverse distance and speed stay, because backing up is half-blind and a faster Body hits harder. The owner sees Steps per sequence, Aggregate_Distance and Planned_Movement_Time as Steps per move, Distance per move and Time per move. The board's per-step travel sanity limit rose from 2,000 to 4,000 mm. A new supervised Movement Validation is needed.)
 
 The initial Directional_Guard_Rules set guard freshness to 100 milliseconds and the moving monitoring interval to 50 milliseconds. The Owner may select each Movement_Setting from Safe_Minimum through Model_Ceiling, inclusive.
 

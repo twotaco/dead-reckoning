@@ -94,7 +94,7 @@ RESYNC_SECONDS = 0.1
 # Rear floor sensors read about 2,100 over the floor and under 100 with that corner lifted.
 REAR_FLOOR_MIN = 500
 # One bounded step never travels further than this; larger encoder deltas are implausible.
-MAX_STEP_TRAVEL_MM = 2000.0
+MAX_STEP_TRAVEL_MM = 4000.0  # above the 3 m forward ceiling (2026-11-25)
 # Infrared codes the dock broadcasts (packets 17 and 53). Seen on the 960 on 2026-11-24:
 # 161 within about 30 cm of the dock (its force field, bit 0), 164, 168 and 172 (its
 # buoys) further out. They flicker, so a reading samples a few times.

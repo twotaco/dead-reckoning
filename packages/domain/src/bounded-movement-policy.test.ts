@@ -287,9 +287,9 @@ describe(
       }
     });
 
-    it("rejects forwardDistance one above modelCeiling (1001 mm)", () => {
+    it("rejects forwardDistance one above modelCeiling (3001 mm)", () => {
       const sel: OwnerSelections = {
-        forwardDistance: { value: 1001, unit: "mm" },
+        forwardDistance: { value: 3001, unit: "mm" },
       };
       const result = resolveMovementSettings(BASE, sel, null);
       expect(result.accepted).toBe(false);
@@ -297,7 +297,7 @@ describe(
         const rej = result.rejections.find((r) => r.name === "forwardDistance");
         expect(rej).toBeDefined();
         if (rej) {
-          expect(rej.permittedRange.max).toBe(1000);
+          expect(rej.permittedRange.max).toBe(3000);
         }
       }
     });

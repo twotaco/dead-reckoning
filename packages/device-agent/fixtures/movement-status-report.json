@@ -1,31 +1,31 @@
 {
   "appliedRevision": 2,
-  "compatibleReturnCapabilityId": "drive_direct_return",
+  "registryRevision": "roomba-960-bm-v1",
   "driverRevision": "roomba-960-oi-1",
-  "execution": {
-    "actionId": "a-1",
-    "activeStep": 2,
-    "movementSessionId": "session-1",
-    "returnState": "return_in_progress",
-    "state": "ended",
-    "stopState": "stopped",
-    "terminalReason": "complete"
-  },
+  "validationKey": "c5e6520ae6bdae6534a61916faf8090dd45fe07cfb5de48bbbfd675acf9524c7",
+  "compatibleReturnCapabilityId": "drive_direct_return",
   "readiness": "available",
   "readinessFailures": [],
-  "registryRevision": "roomba-960-bm-v1",
   "validation": {
+    "semanticKey": "c5e6520ae6bdae6534a61916faf8090dd45fe07cfb5de48bbbfd675acf9524c7",
+    "result": "passed",
     "checks": [
       {
-        "detail": "51.6 mm",
         "name": "bounded step",
-        "ok": true
+        "ok": true,
+        "detail": "51.6 mm"
       }
     ],
     "limitations": null,
-    "result": "passed",
-    "semanticKey": "81d933bb0198adb28df0e842d650c9c769cec2506cecb225c81e81d5db50fe5f",
     "validatedAt": "2027-01-15T08:00:00.000Z"
   },
-  "validationKey": "81d933bb0198adb28df0e842d650c9c769cec2506cecb225c81e81d5db50fe5f"
+  "execution": {
+    "movementSessionId": "session-1",
+    "actionId": "a-1",
+    "state": "ended",
+    "activeStep": 2,
+    "stopState": "stopped",
+    "terminalReason": "complete",
+    "returnState": "return_in_progress"
+  }
 }

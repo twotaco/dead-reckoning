@@ -54,7 +54,7 @@ describe("the owner's movement request", () => {
   it("reports the range, default and active value when a value is refused", () => {
     const request = parseOwnerMovementRequest({ requestId: "r", enabled: true, settings: { forwardDistance: { value: 5000, unit: "mm" } } }, POLICY);
     expect(() => resolveOwnerMovementRequest(POLICY, request, defaults.settings as never))
-      .toThrow(/forwardDistance.*Allowed 50 to 1000 mm, default 500, now 500/);
+      .toThrow(/forwardDistance.*Allowed 50 to 3000 mm, default 1500, now 1500/);
     const wrongUnit = parseOwnerMovementRequest({ requestId: "r", enabled: true, settings: { forwardDistance: { value: 5, unit: "cm" } } }, POLICY);
     expect(() => resolveOwnerMovementRequest(POLICY, wrongUnit, null)).toThrow(/unit must be "mm"/);
   });
@@ -131,7 +131,7 @@ describe("what an owner and a board see", () => {
     const view = movementCapabilityView(config());
     expect(view).toMatchObject({ supported: true, enabled: true, pending: false, exposedToMate: true });
     expect(view.settings.find((s) => s.name === "forwardDistance")).toMatchObject({
-      unit: "mm", safeMinimum: 50, modelDefault: 500, modelCeiling: 1000, activeValue: 500, source: "default", ownerAdjustable: true, pendingValue: null,
+      unit: "mm", safeMinimum: 50, modelDefault: 1500, modelCeiling: 3000, activeValue: 1500, source: "default", ownerAdjustable: true, pendingValue: null,
     });
   });
 

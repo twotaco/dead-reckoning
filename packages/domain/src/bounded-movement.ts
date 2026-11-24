@@ -451,11 +451,13 @@ export const ROOMBA_960_BOUNDED_MOVEMENT_POLICY: BoundedMovementPolicy = {
     turn: { left: "turnHeadingChange", right: "turnHeadingChange" },
   },
   values: {
+    // Raised 2026-11-25: the guards (bumper, light bumper, cliff, wheel drop) stop the Body at any distance; these
+    // limits set how far it drives between pictures. Reverse and speed stay: backing up is half-blind.
     forwardDistance: {
       unit: "mm",
       safeMinimum: 50,
-      modelDefault: 500,
-      modelCeiling: 1000,
+      modelDefault: 1500,
+      modelCeiling: 3000,
       ownerAdjustable: true,
     },
     reverseDistance: {
@@ -489,15 +491,15 @@ export const ROOMBA_960_BOUNDED_MOVEMENT_POLICY: BoundedMovementPolicy = {
     aggregateDistance: {
       unit: "mm",
       safeMinimum: 50,
-      modelDefault: 2000,
-      modelCeiling: 2000,
+      modelDefault: 4000,
+      modelCeiling: 6000,
       ownerAdjustable: true,
     },
     plannedMovementTime: {
       unit: "seconds",
       safeMinimum: 1,
-      modelDefault: 30,
-      modelCeiling: 30,
+      modelDefault: 45,
+      modelCeiling: 60,
       ownerAdjustable: true,
     },
   },
