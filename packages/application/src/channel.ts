@@ -690,7 +690,7 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput, rescued: Re
   // Bounded movement keeps its own duration; every other action carries settings, which the database checks.
   const seconds = typeof proposal.seconds === "number" && Number.isFinite(proposal.seconds) ? proposal.seconds : 30;
   if (moving && Math.round(Math.min(120, Math.max(10, seconds))) !== Math.round(seconds)) rescued(`proposal seconds ${seconds} clamped to 10–120`);
-  const propose = !allowed || (moving && movement === null)
+  const proposed = !allowed || (moving && movement === null)
     ? null
     : moving
       ? { action: asked, seconds: Math.round(Math.min(120, Math.max(10, seconds))), ...movement }
@@ -707,10 +707,15 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput, rescued: Re
   const searchFirst = searchRaw !== null && Array.isArray(searchRaw.first) ? searchRaw.first : null;
   const canSearch = searchAction !== null && ownActions.has(searchAction) && searchAbility?.forItself === true
     && searchGoal.length >= 1 && searchGoal.length <= 200 && searchFirst !== null && searchFirst.length >= 1 && searchFirst.length <= 6;
+  // A look proposed with the same action as a Search is the Search's first look: the Search goes ahead instead.
+  const searchWins = canSearch && proposed !== null && proposed.action === searchAction;
+  if (searchWins) rescued(`proposed ${searchAction} and searched with it too, so only the Search goes ahead`);
+  const propose = searchWins ? null : proposed;
+  if (canSearch && propose !== null) rescued(`search was dropped because it also proposed ${propose.action}`);
   const search = canSearch && propose === null
     ? { goal: searchGoal.slice(0, 200), action: searchAction!, first: searchFirst!.map((s) => proposedSettings(s, searchAbility?.settings, rescued)) }
     : undefined;
-  if (searchRaw !== null && search === undefined && propose === null) rescued("search was given but could not be started (wrong action, bad goal, or bad first)");
+  if (searchRaw !== null && !canSearch) rescued("search was given but could not be started (wrong action, bad goal, or bad first)");
   return {
     say,
     ...(sayAloud === null ? {} : { sayAloud }),
@@ -1725,10 +1730,10 @@ ${BODY_KNOWLEDGE}`;
 
 const MATE_SYSTEM_PICTURES = `Pictures: when you show the picture you just sensed (showImage), put a plain description of it in picture. Nobody sees it in the channel; the others get it as your interpretation.`;
 
-const MATE_SYSTEM_ACTIONS = `Actions: you may propose one of your own actions: propose.action is its id, and propose.settings gives values for the settings it lists (leave one out for its default). Each action says what it does and what it returns, and does only that. It runs later: on its own when actsOnItsOwn is true and its limits do not say a person approves it, otherwise once a person approves it (a person asking for it is their approval; an action marked noApproval runs when you propose it). When you propose, say plainly, in everyday words (warm white, half brightness, a short run), what you are asking for and why, never its settings' numbers or units: it is not happening until it runs. What it returns (a picture, a reading or a path) arrives from your device later; until then you have nothing new about it, so don't narrate it. If myAction is present, one of yours is already waiting or running: don't propose again, or bring it up unless someone asks. If myRefusal is present, your last proposal didn't go ahead, and it says why: don't propose it again while that holds. Only a person can approve an action. Propose rarely: when a person asked, or when acting would really change what happens next, and never the same thing twice in a row.
+const MATE_SYSTEM_ACTIONS = `Actions: you may propose one of your own actions: propose.action is its id, and propose.settings gives values for the settings it lists (leave one out for its default). Each action says what it does and what it returns, and does only that. It runs later: on its own when actsOnItsOwn is true and its limits do not say a person approves it, otherwise once a person approves it (a person asking for it is their approval; an action marked noApproval runs when you propose it). When you propose, say plainly, in everyday words (warm white, half brightness, a short run), what you are asking for and why, never its settings' numbers or units: it is not happening until it runs. What it returns (a picture, a reading or a path) arrives from your device later; until then you have nothing new about it, so don't narrate it. If myAction is present, one of yours is already waiting or running: don't propose again, or bring it up unless someone asks. If myRefusal is present, your last proposal didn't go ahead, and it says why: don't propose it again while that holds. Only a person can approve an action. Propose rarely: when a person asked, or when acting would really change what happens next, and never the same thing twice in a row. When a person asks you to find something you cannot see yet, search instead (Searching).
 For yourself: an action marked forItself gives something back, and you may use it just to find something out, with propose.forItself true. What it gives back reaches you alone, and nothing is posted in the channel. Share what you found only when it matters, in a line of your own (with showImage for a picture). When it needs no approval you need say nothing to use it for yourself; otherwise say what you are asking for, as for any proposal.
 An action marked unexplored is one you have not learned yet: when nothing more pressing is going on, use it for yourself several times with different settings, to learn what it does, which way is which, where its limits are and what you can see or change with it, and record what you learned in learned.
-Searching: when search is offered, you may start a Search: use a forItself action repeatedly toward a specific goal (what you are looking for), privately. Give the goal, the action id, and 1 to 6 settings objects for the first step in first. The action runs for each setting set, and after each step you decide privately whether you found it, want to try more, or want to give up. Use search when you have a clear question to answer (is it on? where is it? what does it look like now?) and nothing else is waiting or running.`;
+Searching: when search is offered and someone asks you to find or look for something you cannot see now (where is it? is it there? keep looking until you find it), start a Search instead of proposing looks one at a time: give the goal, the action id, and 1 to 6 settings objects for the first step in first; spread them across the range to sweep. The action runs for each, and after each step you decide privately whether you found it, want to try more, or give up. Nothing is posted while it runs; when it ends you are told what it found, and then you say so once. In your line now, say briefly that you are looking. Propose a single look instead only when a person asks for that one look (turn there, show me that). Don't search while something of yours is waiting or running.`;
 
 /** What one step of a Search shows and what the model decided. */
 export type SearchStepDecision = Readonly<{

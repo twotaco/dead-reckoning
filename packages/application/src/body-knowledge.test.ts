@@ -149,16 +149,35 @@ describe("a Mate searches with its Body: search kept even when say is null (Requ
     expect(result.search).toMatchObject({ goal: "the red mug", action: "any.camera.take-picture" });
   });
 
-  it("drops search silently when a valid forItself propose is also set — propose wins, no rescue for search", () => {
-    // A forItself propose with say null is allowed (quietly=true), so propose is set.
-    // With propose non-null, search is silently skipped (no rescue fires for it).
+  it("keeps the Search when a look with the same action is also proposed, and says so", () => {
+    // The proposed look would be the Search's first look: one look in the Channel instead of a private Search is the slow way.
     const { turn: result, rescues } = turn({
-      say: null,
+      say: "Looking for it now.",
       propose: { action: "any.camera.take-picture", settings: [], forItself: true },
       search: { action: "any.camera.take-picture", goal: "the red mug", first: [{ pan: 0, tilt: 0 }] },
     });
-    expect(result.propose).not.toBeNull();
+    expect(result.propose).toBeNull();
+    expect(result.search).toMatchObject({ goal: "the red mug", action: "any.camera.take-picture" });
+    expect(rescues).toContain("proposed any.camera.take-picture and searched with it too, so only the Search goes ahead");
+  });
+
+  it("keeps a proposal of another action and says the Search was dropped", () => {
+    const { turn: result, rescues } = turn({
+      say: "Turning to the door.",
+      propose: { action: "any.camera.look", settings: {} },
+      search: { action: "any.camera.take-picture", goal: "the red mug", first: [{ pan: 0, tilt: 0 }] },
+    });
+    expect(result.propose).toMatchObject({ action: "any.camera.look" });
     expect(result.search).toBeUndefined();
-    expect(rescues.filter((r) => r.includes("search"))).toEqual([]);
+    expect(rescues).toContain("search was dropped because it also proposed any.camera.look");
+  });
+});
+
+describe("the instructions on Searching (Requirement 8)", () => {
+  it("send a request to find something to a Search, and a request for one look to a proposal", () => {
+    const text = mateSystem({ senses: [], actions: [look] });
+    expect(text).toContain("When a person asks you to find something you cannot see yet, search instead (Searching).");
+    expect(text).toContain("start a Search instead of proposing looks one at a time");
+    expect(text).toContain("Propose a single look instead only when a person asks for that one look");
   });
 });
