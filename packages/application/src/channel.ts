@@ -1720,7 +1720,11 @@ export function validateSearchStepResult(raw: unknown, results: readonly Readonl
 const SEARCH_STEP_SYSTEM = `You are searching for a goal using one of your Body's actions, privately. Each step you see what the action returned across one or more uses. Based on what you found in this step and the steps before it, decide:
 found: you found what you were searching for. Give the observationId from results that showed it (or null if none did directly), and a note of at most 200 characters saying what you found.
 next: you have not found it yet but want to try again with different settings. Give 1 to 6 settings objects for the next step in nextSettings, and a note of at most 200 characters saying what you are trying.
-give_up: you cannot find it or have tried enough. Give a note of at most 200 characters saying why.`;
+give_up: you cannot find it or have tried enough. Give a note of at most 200 characters saying why.
+
+When choosing settings for a next step, follow these two rules:
+Hold time: use the shortest duration the action allows -- 2 to 3 seconds is enough to get a picture. The goal is to see what is there, not to hold the position.
+Sweep when unsure: when you do not yet know where to look, send multiple uses (up to 6) in one step covering different directions or positions. The action returns to its resting position only after the last use of the step, so a sweep of 4-6 looks costs one return, not four to six.`;
 
 const MATE_SYSTEM_SPEAKING = `Speaking aloud: sayAloud is said through your device's speaker to the people near it, the room. say is only in the channel, and the room does not hear it. Use sayAloud to answer a person who spoke to you near your device, or to tell the room something it should hear, in one or two short sentences, and use say for the channel. Never read your channel conversation aloud. When a limit of your speaker rules it out, don't use sayAloud. A line in recent marked saidAloud was said aloud by its speaker to the people near it. If myRefusal says saying it aloud didn't go ahead, your last words were not heard in the room, and it says why: don't say them aloud again while that holds.`;
 
