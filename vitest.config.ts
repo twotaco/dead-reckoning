@@ -7,6 +7,7 @@ export default defineConfig({
       "apps/**/*.test.ts",
       "apps/**/*.test.tsx",
       "packages/**/*.test.ts",
+      ".kiro/scripts/**/*.test.mjs",
     ],
     passWithNoTests: false,
     // Records what the property-based tests catch; see .kiro/scripts/property-reporter.mjs.

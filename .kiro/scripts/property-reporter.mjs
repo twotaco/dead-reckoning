@@ -4,6 +4,12 @@
 // docs/kiroween-2026/evidence/property-catches.jsonl with the property, the
 // shrunk counterexample, the seed, the commit and the agent that ran the
 // tests. It never changes a test result and never fails a run.
+//
+// A failure whose cause is the test's setup, not the property (a test database
+// without its role, table or migration, or a test stand-in missing a method),
+// is not a catch and is not recorded. Every recorded row starts with kind
+// "unreviewed"; whoever reads the fix sets it to "code" (the code was wrong),
+// "test" (the test was wrong) or "setup", with a short note in "review".
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { appendJsonLine, detectAgent, gitState, repoRoot } from "./evidence-lib.mjs";
@@ -38,6 +44,17 @@ export function parseFastCheckFailure(message) {
   };
 }
 
+// Causes that say the test could not run as written, not that a property failed.
+const SETUP_CAUSES = [
+  /\b(?:role|relation|database|schema|column|function|type) "[^"]+" does not exist/i,
+  /\bis not a function\b/,
+  /\bECONNREFUSED\b|\bconnect ETIMEDOUT\b|password authentication failed/i,
+];
+
+export function isSetupFailure(cause) {
+  return typeof cause === "string" && SETUP_CAUSES.some((pattern) => pattern.test(cause));
+}
+
 // Property tests carry a comment such as
 //   // Feature: dead-reckoning, Property 6: Physical authorization ...
 // Find the one that belongs to the failing test.
@@ -48,8 +65,12 @@ export function findPropertyTag(source, testName, line) {
     start = lines.findIndex((text) => text.includes(testName));
   }
   if (start < 0) return null;
-  for (let index = start; index < Math.min(lines.length, start + 8); index += 1) {
-    const tag = lines[index].match(/Feature:\s*([^,]+),\s*Property\s+(\d+):\s*(.+?)\s*$/);
+  // The tag sits on the test's own line, in the few lines after it, or in the comment just above it.
+  const order = [];
+  for (let index = start; index < Math.min(lines.length, start + 8); index += 1) order.push(index);
+  for (let index = start - 1; index >= Math.max(0, start - 3); index -= 1) order.push(index);
+  for (const index of order) {
+    const tag = lines[index].match(/Feature:\s*([^,]+),\s*Property\s+(\d+)(?:\s*\([^)]*\))?:\s*([^"'`\n]+?)\s*(?:["'`]|$)/);
     if (tag) return { feature: tag[1].trim(), property: Number(tag[2]), title: tag[3].trim() };
   }
   return null;
@@ -68,6 +89,8 @@ export default class PropertyEvidenceReporter {
       for (const error of result.errors ?? []) {
         const failure = parseFastCheckFailure(error?.message);
         if (!failure) continue;
+        const cause = failure.cause ?? (typeof error?.cause?.message === "string" ? error.cause.message.slice(0, 300) : null);
+        if (isSetupFailure(cause)) continue;
         const moduleId = testCase.module?.moduleId ?? "";
         let tag = null;
         if (moduleId && existsSync(moduleId)) {
@@ -83,7 +106,8 @@ export default class PropertyEvidenceReporter {
           property: tag?.property ?? null,
           propertyTitle: tag?.title ?? null,
           ...failure,
-          cause: failure.cause ?? (typeof error?.cause?.message === "string" ? error.cause.message.slice(0, 300) : null),
+          cause,
+          kind: "unreviewed",
         });
       }
     } catch {
