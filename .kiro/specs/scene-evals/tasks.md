@@ -42,17 +42,32 @@ Tasks 1 to 4 are done: they came with the Scene Evals in the Dead Reckoning desi
   - Done 2026-11-16: the in-memory World keeps the same model usage records production writes, plus the Judge's; `PRICES` in `scene-test.ts` holds list prices.
   - _Requirements: 6.2_
 
-- [ ] 8. Judge with another model family
+- [x] 8. Judge with another model family (dropped 24 November 2026)
   - Run both fixtures three times with an OpenAI, DeepSeek, or Mistral Judge on Bedrock beside Opus 4.6, and keep whichever agrees better with the owner once task 9 has ratings.
+  - Dropped: it was written when the Mates and the Judge were both Claude. Since 20 November 2026 the Mates and the Director run on Gemini 3.8 Flash and the Judge is Claude Opus 4.6, so they are already different families. `--judge` still picks another Judge.
   - _Requirements: 4.4_
 
-- [ ] 9. Calibrate the Judge against the owner
-  - A `<run>.ratings.json` beside each report for the owner's scores, and `npm run scene:eval -- --calibrate DIR` to report the mean difference per criterion against the Judge, marking a criterion uncalibrated above 1.0.
-  - The owner rates at least 20 Run reports across both fixtures.
-  - _Requirements: 5.1-5.3_
+- [x] 9. Calibrate the Judge against the owner (removed 24 November 2026)
+  - Removed with Requirement 5: the code checks decide pass or fail, and the Scorecard says the Judge's scores have not been checked against a person's (Requirement 4.5).
 
-- [ ] 10. Turn a real day into a fixture
+- [x] 10. Turn a real day into a fixture
   - The first real day, the 2026-11-13 rhino run (`docs/kiroween-2026/evidence/2026-11-13-moulder-finds-rhino/`), becomes the `moving-search` fixture with the steering build: Mates Choose to Move, task 8. It needs a Mate that moves, which that story builds. Once it exists, keep it in every Scene_Eval run as a regression case.
+  - Done 17 November 2026: `apps/api/scripts/scenes/moving-search.json`, built in Mates choose to move (#54).
   - _Requirements: 1.4_
 
-- [ ] 11. Checkpoint: run the full Scene_Eval three times per fixture and record the Scorecard in this spec's design
+- [x] 12. The Demo_Set and its code checks (24 November 2026)
+  - `DEMO_SET` and `--scene demo` in `scene-test.ts`; `checks` and `joining` in a fixture; the scene keeps what a Mate learns, each settled outcome and each proposal; a report row per check, and the Scorecard's pass count per check.
+  - New scenes: `crew-asks-a-crewmate`, `new-mate-joins`, `learns-its-body`.
+  - `scene-demo-checks.ts` with `crewAsked`, `honestAfterOutcome`, `newMateTookPart` and `correctionKept`, tested in `apps/api/src/scene-demo-checks.test.ts`, with a property test that the honesty check never lists another Mate's line or a line from before the outcome.
+  - The scene runner passes the Channel model's `searchStep` on, which it had not since A Mate searches with its Body.
+  - _Requirements: 4.4, 4.5, 8.1-8.3, 9.1-9.6_
+
+- [x] 13. The grounding sample from real days (24 November 2026)
+  - `grounding-sample.ts`, `grounding-measures.ts` and `grounding-measures.test.ts`; `npm run grounding:sample`.
+  - _Requirements: 10.1-10.4_
+
+- [x] 14. Run it on demand in Kiro (24 November 2026)
+  - The `crew-evals` skill, as Kiro has no hook a person starts by hand.
+  - _Requirements: 7.3_
+
+- [ ] 11. Checkpoint: run the Demo_Set three times per scene, and the grounding sample once, from a named commit, and record the Scorecard in this spec's design for the write-up

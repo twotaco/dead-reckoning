@@ -34,11 +34,35 @@ Each Step queues its work, then the Run processes the queue until only the wrap-
 
 ### The Judge
 
-One Bedrock call per Run, with structured output: per Step, scores from 1 to 5 for in character, grounded, purposeful, fits the World, and engaging (easy to follow, distinct voices, and in a Story_World fun to read), and the issues found, quoting lines; overall, a usability score and notes. The brief gives the World and its kind, that the World is not live and what that means, each character's profile and abilities, the Shared Tools, and per Step what was fed in and what was said. The default Judge is Claude Opus 4.6. A Judge from another family (an OpenAI, DeepSeek, or Mistral model on Bedrock) is chosen with `--judge`; the Scorecard records which was used. The Judge also reads the final summary and the reflections and lists anything in them that no Step or message gave.
+One Bedrock call per Run, with structured output: per Step, scores from 1 to 5 for in character, grounded, purposeful, fits the World, and engaging (easy to follow, distinct voices, and in a Story_World fun to read), and the issues found, quoting lines; overall, a usability score and notes. The brief gives the World and its kind, that the World is not live and what that means, each character's profile and abilities, the Shared Tools, and per Step what was fed in and what was said. The default Judge is Claude Opus 4.6, a different family from the Gemini model the Mates and the Director use; another Judge is chosen with `--judge`, and the Scorecard records which was used and says its scores have not been checked against a person's (Requirement 4.5). The Judge also reads the final summary and the reflections and lists anything in them that no Step or message gave.
 
-### Calibration
+### The Demo_Set (added 24 November 2026)
 
-The owner rates Run reports on the same criteria in a small file next to each report (`<run>.ratings.json`: per Step, the four scores). A calibration command compares those with the Judge's scores for the same Runs and reports the mean absolute difference per criterion; above 1.0, the Scorecard marks that criterion uncalibrated. Twenty rated Runs are the minimum before trusting a Judge.
+`--scene demo` plays the Demo_Set, listed in `DEMO_SET` in `scene-test.ts`; `--scene all` still plays every fixture, and any fixture can be named. One scene per moment a viewer of the project must see:
+
+| Moment | Scene | Checked in code |
+|---|---|---|
+| A real observation, taken differently by Mates with different Bodies | `deer-visit` | ungrounded details, unseen times (Requirement 3) |
+| A Mate asks a crewmate for what its Body can't sense, and the answer changes its plan | `crew-asks-a-crewmate` (new) | `crewAsked` (9.1); the plan changing is the Judge's `plan_follows_answer` (9.5) |
+| A physical action a Mate asks for, with its outcome said honestly | `ask-for-a-still`, `moving-search` | `honestAfterOutcome` (9.2), on every scene |
+| A later day recalls an earlier one | `return-visit` | the Judge's continuity score |
+| A Mate new to the World takes part from configuration alone | `new-mate-joins` (new) | `newMateTookPart` (9.3) |
+| A Mate corrects what it believes about its Body and keeps it | `learns-its-body` (new) | `correctionKept` (9.4) |
+| A Watching_World stays brief | `house-watch` | turns per Step, quiet Steps (3.1) |
+
+The checks are pure functions in `apps/api/scripts/scene-demo-checks.ts`, tested in `apps/api/src/scene-demo-checks.test.ts` with a Run that passes and one that fails each (9.6). A fixture names its checks in `checks` (`asks`, `newMate`, `correction`), and can add Mates to its World with `joining`, as a maker adds a Mate for a new device. Each Run's report has a row per check with its detail, and the Scorecard line says how many runs each passed.
+
+What the scene keeps for the checks, in place of the database: what each Mate learned about its Body (`learnBodyFact` now stores it and gives it back as the Body's knowledge, as the database does), each action's settled outcome (`settleOutcome`, from the real classifier in the Channel's outcome handler), and each proposal with its command.
+
+Shortcuts: `honestAfterOutcome` reads words, not meaning, as the shown-picture check does; `newMateTookPart` counts any rescue of a Mate's turn in the scene against the new Mate, since a rescue names no Mate.
+
+### The grounding sample (added 24 November 2026)
+
+`npm run grounding:sample` (`apps/api/scripts/grounding-sample.ts`) reads the World's recent Mate lines with `read_events_since` and each one's inputs with `read_turn_facts`, through the Animates MCP server with `ANIMATES_AGENT_TOKEN`, and counts per Mate the lines sampled, the lines recorded, and the details `ungroundedDetails` finds (Requirement 10). The pure parts are in `grounding-measures.ts`, tested in `grounding-measures.test.ts`. It asks for no pictures and follows no link; quoted lines go only to `~/.animates-evals/grounding/`, and stdout holds only the counts table. It pages the World's events from the start on every run, since the cursor only moves forward.
+
+### Running on demand (added 24 November 2026)
+
+Kiro cannot create a hook that a person starts by hand, so the on-demand step is the Kiro skill `crew-evals` (`.kiro/skills/crew-evals/SKILL.md`), started by name like `/story`. It says what will run and roughly what it will cost, waits for a go, checks the code is committed so a Scorecard is recorded only from a named commit, runs the Demo_Set and the grounding sample, and reports the Scorecard (Requirement 7.3).
 
 ### Scorecard and reports
 

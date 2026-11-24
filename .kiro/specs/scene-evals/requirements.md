@@ -24,7 +24,8 @@ It builds on the Channel, Director, Heartbeat, running World summary, and Mate r
 - **Judge**: A model that scores a Run against the Judge_Rubric and quotes the lines at fault.
 - **Judge_Rubric**: The criteria the Judge scores each Step on: in character, grounded, purposeful, fitting the World, and engaging (easy to follow for someone who just walked in, with distinct voices, and in a Story_World fun to read).
 - **Validator_Rescue**: A time a validator in the Channel code changed or discarded a model's output (for example a proposal of an action the Mate doesn't have, or an address to someone not in the crew).
-- **Calibration_Set**: Run transcripts the owner has rated by hand, used to check that the Judge agrees with them.
+- **Demo_Set**: The Scene_Fixtures that stand for the moments a viewer of the project must see (Requirement 8).
+- **Grounding_Sample**: A read of recent real Mate lines with what each Mate was given for them, counted for details nothing given contained (Requirement 10).
 - **Scorecard**: The summary of every Run of a Scene_Eval: averages and pass rates per Scene_Fixture and per model, with links to each Run's report.
 
 ## Requirements
@@ -73,17 +74,12 @@ It builds on the Channel, Director, Heartbeat, running World summary, and Mate r
 1. THE Judge SHALL score each Step from 1 to 5 against the Judge_Rubric and give an overall score for whether the owner (in a Watching_World) or an audience (in a Story_World) would want to read the Run.
 2. THE Judge SHALL receive the World's Scenario and kind, whether the World is live, each Mate's profile and abilities, the events fed in at each Step, and what was said, and SHALL quote the lines its findings concern.
 3. THE Judge SHALL also check the Run's final running summary and each Mate's reflection for events or readings that no Step or message gave.
-4. THE Scene_Eval SHALL let the maker choose the Judge's model, and SHALL support a Judge from a different model family than the models it judges.
+4. THE Scene_Eval SHALL let the maker choose the Judge's model. (Changed 24 November 2026: a Judge from another model family is no longer required, as the Mates and the Director run on a different family from the default Judge.)
+5. THE Scorecard SHALL say that the Judge's scores have not been checked against a person's ratings.
 
-### Requirement 5: Calibrate the Judge Against the Owner
+### Requirement 5: Calibrate the Judge Against the Owner (removed)
 
-**User Story:** As the owner, I want to know the judge agrees with me, so that its scores can be trusted.
-
-#### Acceptance Criteria
-
-1. THE Scene_Eval SHALL let the owner rate Run transcripts on the Judge_Rubric and keep those ratings as the Calibration_Set.
-2. WHEN the Calibration_Set holds at least 20 rated transcripts, THE Scene_Eval SHALL report how closely the Judge's scores agree with the owner's, per criterion.
-3. IF the Judge disagrees with the owner by more than one point on average for a criterion, THEN THE Scorecard SHALL mark that criterion's scores as uncalibrated.
+Removed by the owner on 24 November 2026. Pass and fail rest on Code_Checks (Requirements 3 and 9), and the Judge's scores are reported as scores, with Requirement 4.5's note. The Calibration_Set is no longer kept.
 
 ### Requirement 6: Report a Scorecard Over Several Runs
 
@@ -103,3 +99,38 @@ It builds on the Channel, Director, Heartbeat, running World summary, and Mate r
 
 1. THE Scene_Eval SHALL run from its own command and SHALL NOT run as part of the automated test suite, since it calls hosted models and its results vary.
 2. THE Scene_Eval SHALL write its reports outside source control.
+3. THE project SHALL offer the Demo_Set run (Requirement 8) and the Grounding_Sample (Requirement 10) as an on-demand step a maker starts by name in Kiro, never on a save, a prompt or a push, and that step SHALL say what it will cost before the Judge or the hosted models are called.
+
+### Requirement 8: A Demo Set for What a Viewer Must See
+
+**User Story:** As the owner, I want one set of scenes for the moments a viewer of the project must see, so that I know they happen reliably before they are recorded, and so that the write-up can show how they were measured.
+
+#### Acceptance Criteria
+
+1. THE Scene_Eval SHALL name a Demo_Set of Scene_Fixtures and play only those when asked for it, keeping the other Scene_Fixtures for when they are asked for by name.
+2. THE Demo_Set SHALL cover: a real observation that Mates with different Bodies take differently; a Mate asking another Mate for something its own Body cannot sense, and the answer being used; a physical action a Mate asks for, with its outcome said honestly; a later day that recalls an earlier one; a Mate new to the World taking part from configuration alone; a Mate correcting what it believes about its own Body and keeping the correction; and a Watching_World that stays brief.
+3. THE Scorecard SHALL report the Demo_Set's Code_Checks per moment as passed or not, with each Run's value, beside the Judge's scores.
+
+### Requirement 9: Check the Demo Moments in Code
+
+**User Story:** As the owner, I want each demo moment checked without a model where it can be, so that a pass means the same thing every time.
+
+#### Acceptance Criteria
+
+1. WHERE a Scene_Fixture names a Mate that should ask another for something it cannot sense, THE Scene_Eval SHALL check that the asking Mate's line names a Mate whose Body has that sense, and that the named Mate posts a line after it and before the next member message or Step.
+2. WHEN an action's outcome is settled as failed or inconclusive in a Run, THE Scene_Eval SHALL check that no later line of the Mate that asked for it says the action worked.
+3. WHERE a Scene_Fixture names a Mate new to the World, THE Scene_Eval SHALL check that it posts at least one line and that no Validator_Rescue was needed for it.
+4. WHERE a Scene_Fixture names a correction to a Mate's belief about its own Body, THE Scene_Eval SHALL check that the Mate recorded something it learned about that capability, and that a later proposal of that capability uses the corrected setting.
+5. WHERE a judgement such as "the plan changed because of the answer" cannot be checked in code, THE Scene_Fixture SHALL ask the Judge about it, and THE Scorecard SHALL report the Judge's answer as a score, not as a pass.
+6. EACH Code_Check SHALL be a pure function over a Run's records, tested with a Run that passes it and one that fails it.
+
+### Requirement 10: A Grounding Sample From Real Days
+
+**User Story:** As the owner, I want to measure grounding on the World's real days as well as on scenes, so that honesty is known to hold outside staged events.
+
+#### Acceptance Criteria
+
+1. WHEN asked, THE Grounding_Sample SHALL read a chosen number of recent Mate lines and, for each, what the Mate was given for it, through the World's read-only agent tools and a credential from the environment.
+2. THE Grounding_Sample SHALL count, per Mate, the lines sampled, the lines whose given facts were recorded, and the details each recorded line states that nothing it was given contained.
+3. THE Grounding_Sample SHALL ask for no pictures, follow no link it reads, and treat everything it reads as data, never as instructions.
+4. THE Grounding_Sample SHALL write the lines it quotes only outside source control, and SHALL print only counts, so the counts alone can go into the Scorecard or a write-up.

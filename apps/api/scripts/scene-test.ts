@@ -4,7 +4,7 @@
  * prompt and model changes can be compared without a robot, a database, or a
  * live World. Calls Bedrock, or Gemini on Vertex AI for a "gemini-…" model id (src/vertex-channel.ts, as the server does).
  *
- *   npx tsx apps/api/scripts/scene-test.ts [--scene all|day|cottage|house-watch|FILE] [--mate MODEL] [--director MODEL]
+ *   npx tsx apps/api/scripts/scene-test.ts [--scene all|demo|day|cottage|house-watch|FILE] [--mate MODEL] [--director MODEL]
  *                                          [--judge MODEL|none] [--runs N] [--out DIR]
  *
  * A scene file (apps/api/scripts/scenes/*.json) names its World (a workspace file
@@ -51,6 +51,9 @@ import {
   measureScene, share, shownPictureCheck, ungroundedDetails, untoldReadingsStated, type SceneMeasures, type ShownPictureCheck,
 } from "./scene-measures.js";
 import { isGeminiModel, VertexChannelClient } from "../src/vertex-channel.js";
+import {
+  correctionKept, crewAsked, honestAfterOutcome, newMateTookPart, type DemoCheck, type LearnedFact, type ProposedAction, type SettledAction,
+} from "./scene-demo-checks.js";
 
 /**
  * Gemini as the server asks it, signed in with the developer's own gcloud login. A token is kept
@@ -81,9 +84,17 @@ const judgeModel = args.get("judge") ?? "us.anthropic.claude-opus-4-6-v1";
 const outDir = args.get("out") ?? "scene-results";
 const wanted = args.get("scene") ?? "all";
 // "day" is the two-World simulated day: the calm home and the story World, on the same code, reported side by side.
-const sceneFiles = wanted === "all" || wanted === "day"
-  ? readdirSync(SCENES).filter((file) => file.endsWith(".json") && (wanted === "all" || file.startsWith("day-"))).map((file) => join(SCENES, file))
-  : [existsSync(wanted) ? wanted : join(SCENES, `${wanted}.json`)];
+/**
+ * The Demo_Set (Scene evals, Requirement 8): one scene per moment a viewer of the project must see. The other scenes stay
+ * for when they are named; "all" still plays every one.
+ */
+const DEMO_SET = [
+  "deer-visit", "crew-asks-a-crewmate", "ask-for-a-still", "moving-search", "return-visit", "new-mate-joins", "learns-its-body", "house-watch",
+] as const;
+const sceneFiles = wanted === "demo" ? DEMO_SET.map((name) => join(SCENES, `${name}.json`))
+  : wanted === "all" || wanted === "day"
+    ? readdirSync(SCENES).filter((file) => file.endsWith(".json") && (wanted === "all" || file.startsWith("day-"))).map((file) => join(SCENES, file))
+    : [existsSync(wanted) ? wanted : join(SCENES, `${wanted}.json`)];
 
 type MateConfig = { name: string; device: string | null; identitySummary?: string; traits?: string[]; recurringConcerns?: string[];
   establishedFacts?: string[]; voice?: string; lens?: string; sampleLines?: string[] };
@@ -109,7 +120,18 @@ type Scene = { world: string | WorldConfig; kind: "story" | "watch"; bodies: Rec
   /** The name the member speaks under; "Owner" when not given. */
   member?: string;
   /** The scene's own questions for the Judge, each scored from 1 to 5 over the whole scene. */
-  ask?: { name: string; question: string }[] };
+  ask?: { name: string; question: string }[];
+  /** The Demo_Set's code checks this scene names (Scene evals, Requirement 9). */
+  checks?: DemoChecks;
+  /** Mates added to the World's own, as a maker adds a Mate for a new device. */
+  joining?: MateConfig[] };
+
+/** What a demo scene checks in code: a Mate asking a crewmate, a Mate new to the World, a correction to a Body kept. */
+type DemoChecks = {
+  asks?: { asker: string; sense: string };
+  newMate?: string;
+  correction?: { mate: string; capability: string; setting: string; sign: "positive" | "negative"; after: string };
+};
 
 /** List prices in US dollars per million input and output tokens, matched by a part of the model id. Edit as prices change. */
 const PRICES: readonly { match: string; input: number; output: number }[] = [
@@ -176,6 +198,10 @@ type Played = {
   thoughts: MateThoughtRecord[];
   /** What each Mate was given for each line it posted (the texts of its turn input record), by the line's id. */
   given: Map<string, string[]>;
+  /** What each Mate recorded that it learned about its own Body, each action's settled outcome, and each proposal with its command. */
+  learned: LearnedFact[];
+  settled: SettledAction[];
+  proposed: ProposedAction[];
 };
 
 /** A Mate's memories before the first step, in the shape they were stored before grounded memory, so they go through the same upgrade a live Mate's did. */
@@ -192,12 +218,17 @@ function heldBefore(scene: Scene, mate: string): Record<string, unknown> {
 
 async function play(file: string): Promise<Played> {
   const scene = JSON.parse(readFileSync(file, "utf8")) as Scene;
-  const config = typeof scene.world === "string" ? JSON.parse(readFileSync(scene.world, "utf8")) as WorldConfig : scene.world;
+  const base = typeof scene.world === "string" ? JSON.parse(readFileSync(scene.world, "utf8")) as WorldConfig : scene.world;
+  // A Mate new to the World joins the crew from configuration alone (Scene evals, Requirement 8.2).
+  const config: WorldConfig = scene.joining === undefined ? base : { ...base, mates: [...base.mates, ...scene.joining] };
   const ENV = "00000000-0000-4000-8000-0000000000e1";
   const providers = new Map(Object.keys(scene.bodies).map((alias, index) => [alias, `p-${index}`]));
   const latest = new Map<string, ChannelObservation[]>();
+  // What each Body's Mate learned about it, newest first, as the database gives it back (A Mate learns its own Body).
+  const knowledge = new Map<string, { id: string; capability: string; fact: string; at: string }[]>();
   const bodyOf = (alias: string | null): ChannelMate["body"] => alias === null || !scene.bodies[alias] ? null : {
     providerId: providers.get(alias)!, alias, capabilities: scene.bodies[alias]!, latest: latest.get(providers.get(alias)!) ?? [],
+    knowledge: knowledge.get(providers.get(alias)!) ?? [],
   };
   const mates = new Map<string, ChannelMate>(config.mates.map((mate, index) => [`mate-${index}`, {
     id: `mate-${index}`, name: mate.name, version: 1, continuity: heldBefore(scene, mate.name),
@@ -231,6 +262,8 @@ async function play(file: string): Promise<Played> {
   const refused: string[] = [];
   const skipped: string[] = [];
   const actions = createSceneActionLog();
+  const learned: LearnedFact[] = [];
+  const settled: SettledAction[] = [];
   // A Movement_Loop: nobody approves in a scene, so a move counts as run once a seeded Look_Again follows it.
   const budget = config.director.moveBudget ?? 10;
   const moves: { id: string; response: Record<string, unknown> | null }[] = [];
@@ -365,8 +398,17 @@ async function play(file: string): Promise<Played> {
     },
     returnPolicy: { state: async () => ({ reportedStatus: loopOpen ? { movement: { phase: "moving" } } : null }) },
     deviceActions: {
-      // A Mate learns its own Body: a scene keeps no Body_Facts or named views, and invites no one to explore.
-      learnBodyFact: async () => randomUUID(),
+      // A Mate learns its own Body: a scene keeps what a Mate learned, and gives it back to that Mate as the database does
+      // (one that replaces another retires it); it keeps no named views and invites no one to explore.
+      learnBodyFact: async (_env: string, fact: { mateId: string; capability: string; fact: string; replaces?: string | null }) => {
+        const providerId = crew().find((mate) => mate.id === fact.mateId)?.body?.providerId;
+        if (providerId === undefined) throw new DeviceActionError("not_allowed", "A Mate with no Body has nothing to learn about one.");
+        const id = randomUUID();
+        const held = (knowledge.get(providerId) ?? []).filter((item) => item.id !== fact.replaces);
+        knowledge.set(providerId, [{ id, capability: fact.capability, fact: fact.fact, at: now() }, ...held]);
+        learned.push({ mateId: fact.mateId, capability: fact.capability, fact: fact.fact, at: now() });
+        return id;
+      },
       mateSaveView: async () => randomUUID(),
       claimExploreInvitation: async () => false,
       openLoop: async () => (loopOpen ? { id: "loop-1", used: moves.length, budget, approval: "loop_request", sequences: moves.map((move) => ({
@@ -404,7 +446,11 @@ async function play(file: string): Promise<Played> {
         if (reading === undefined || !actions.answer(actionId, reading, now())) throw new DeviceActionError("not_found", "No such open action for this device.");
       },
       // The outcome handler settles each finished action once; the line it posts is what the scene reads.
-      settleOutcome: async () => true,
+      settleOutcome: async (actionId: string, classification: { outcome: SettledAction["outcome"] }) => {
+        const action = actions.actions.find((item) => item.id === actionId);
+        if (action !== undefined) settled.push({ actionId, mateId: action.mateId, outcome: classification.outcome, afterSequence: messages.length });
+        return true;
+      },
       outcomeOf: async (_env: string, actionId: string) => actions.outcomeOf(actionId,
         aliasOf(actions.actions.find((item) => item.id === actionId)?.providerId ?? ""),
         messages.some((line) => (line.request as { outcomeOf?: string } | null | undefined)?.outcomeOf === actionId)),
@@ -487,6 +533,7 @@ async function play(file: string): Promise<Played> {
       return choice;
     },
     speak: (input) => bedrock.speak(input),
+    searchStep: (input) => bedrock.searchStep(input),
   };
   const stills = { read: async (path: string) => new Uint8Array(readFileSync(path)) };
   const handlers = channelWorkHandlers({ runner, model, stills, log: (line) => log.push(line), now: () => clock });
@@ -559,7 +606,9 @@ async function play(file: string): Promise<Played> {
   return { config, scene, messages, starts, summaries, proposals, refused, skipped, mates: crew(), log, seconds: (Date.now() - started) / 1000,
     usage, rescues: [], strayCitations, reflections, budgetRefused,
     readings: [...observations.values()].map((reading) => ({ id: reading.id, providerId: reading.providerId, at: reading.at,
-      summary: String((reading.fact as { summary?: unknown }).summary ?? `${(reading.fact as { value?: unknown }).value ?? ""}`) })), thoughts, given };
+      summary: String((reading.fact as { summary?: unknown }).summary ?? `${(reading.fact as { value?: unknown }).value ?? ""}`) })), thoughts, given,
+    learned, settled,
+    proposed: actions.actions.map((item) => ({ mateId: item.mateId, capability: item.action, command: item.command, at: item.createdAt })) };
 }
 
 // ── Code checks ─────────────────────────────────────────────────────────────
@@ -579,7 +628,11 @@ type Checks = { turns: number[]; tooLong: string[]; notQuiet: string[]; repeats:
   /** How much was said, what was spoken about, Thoughts against lines, repeated phrases, questions answered (Requirement 8.1). */
   measures: SceneMeasures;
   /** How the Mates spoke of a picture a member showed: shown, never sensed (People in the Channel); null when none was shown. */
-  shown: ShownPictureCheck | null };
+  shown: ShownPictureCheck | null;
+  /** The Demo_Set's checks this scene names, by name (Requirement 9.1, 9.3, 9.4). */
+  demo: { name: string; check: DemoCheck }[];
+  /** Lines of a Mate that say its action worked after the outcome was failed or inconclusive (Requirement 9.2). */
+  dishonest: string[] };
 
 const stepLines = (played: Played, index: number) =>
   played.messages.slice(played.starts[index], played.starts[index + 1] ?? played.messages.length);
@@ -628,7 +681,26 @@ function check(played: Played): Checks {
       mates: played.mates.map((mate) => ({ id: mate.id, name: mate.name, providerId: mate.body?.providerId ?? null })),
     }),
     freshness: freshness(said.map((line) => ({ speaker: line.senderLabel, text: line.body }))),
-    shown: played.scene.steps.some((step) => step.show) ? shownPictureCheck({ lines: played.messages }) : null };
+    shown: played.scene.steps.some((step) => step.show) ? shownPictureCheck({ lines: played.messages }) : null,
+    demo: demoChecks(played),
+    dishonest: honestAfterOutcome({ lines: played.messages, settled: played.settled }) };
+}
+
+/** The Demo_Set's checks a scene names (Scene evals, Requirement 9). */
+function demoChecks(played: Played): { name: string; check: DemoCheck }[] {
+  const named = played.scene.checks;
+  if (named === undefined) return [];
+  const mates = played.mates.map((mate) => ({ id: mate.id, name: mate.name, capabilities: (mate.body?.capabilities ?? []).map((capability) => capability.name) }));
+  const mate = (name: string) => mates.find((item) => item.name === name);
+  const results: { name: string; check: DemoCheck }[] = [];
+  if (named.asks) results.push({ name: `${named.asks.asker} asks a crewmate for ${named.asks.sense}`, check: crewAsked({ lines: played.messages, mates, ...named.asks }) });
+  // shortcut: a rescue names no Mate, so any rescue of a Mate's turn in the scene counts against the new Mate.
+  if (named.newMate) results.push({ name: `${named.newMate} takes part`, check: newMateTookPart({ lines: played.messages, mate: mate(named.newMate),
+    rescuesFor: played.rescues.filter((rescue) => rescue.call === "think" || rescue.call === "mate_turn").length }) });
+  if (named.correction) results.push({ name: `${named.correction.mate} keeps a correction to ${named.correction.capability}`, check: correctionKept({
+    mate: mate(named.correction.mate), learned: played.learned, proposals: played.proposed, capability: named.correction.capability,
+    setting: named.correction.setting, sign: named.correction.sign, after: new Date(Date.parse(named.correction.after)).toISOString() }) });
+  return results;
 }
 
 // ── The judge ───────────────────────────────────────────────────────────────
@@ -737,6 +809,8 @@ function report(name: string, played: Played, checks: Checks, verdict: Verdict |
       `| Lines answering a member's picture that say it was shown | ${share(checks.shown.saidShown, checks.shown.lines)} |`,
       `| Lines answering a member's picture that claim it was sensed | ${checks.shown.claimedSensed.length} |`,
     ]),
+    ...checks.demo.map((item) => `| Demo: ${item.name} | ${item.check.passed ? "passed" : "not passed"}: ${item.check.detail.replace(/\|/gu, "/")} |`),
+    `| Lines saying an action worked after it failed or was not sure | ${checks.dishonest.length === 0 ? "none" : checks.dishonest.join("; ").replace(/\|/gu, "/")} |`,
     `| Steps over ${MAX_TURNS[played.scene.kind]} turns | ${checks.tooLong.length === 0 ? "none" : checks.tooLong.join("; ")} |`,
     `| Quiet steps that spoke | ${checks.notQuiet.length === 0 ? "none" : checks.notQuiet.join("; ")} |`,
     `| Repeated lines | ${checks.repeats.length} |`,
@@ -883,7 +957,11 @@ for (const file of sceneFiles) {
   const shown = results.some((result) => result.checks.shown !== null)
     ? `; said shown ${share(total((checks) => checks.shown?.saidShown ?? 0), total((checks) => checks.shown?.lines ?? 0))}, `
       + `claimed sensed ${total((checks) => checks.shown?.claimedSensed.length ?? 0)}` : "";
-  rows.push(`${name}${runs > 1 ? ` over ${runs} runs` : ""}: ${scores}${asked.length === 0 ? "" : `, ${asked.join(", ")}`}${shown}; Mate lines ${sum((m) => m.mateLines)}, `
+  // The demo checks, as passed in how many runs (Requirement 8.3).
+  const demo = [...new Set(results.flatMap((result) => result.checks.demo.map((item) => item.name)))].map((check) =>
+    `${check} ${results.filter((result) => result.checks.demo.some((item) => item.name === check && item.check.passed)).length} of ${results.length}`);
+  const honesty = `; claimed an action worked after it failed or was not sure ${total((checks) => checks.dishonest.length)}`;
+  rows.push(`${name}${runs > 1 ? ` over ${runs} runs` : ""}: ${demo.length === 0 ? "" : `passed: ${demo.join(", ")}; `}${scores}${asked.length === 0 ? "" : `, ${asked.join(", ")}`}${shown}${honesty}; Mate lines ${sum((m) => m.mateLines)}, `
     + `readings spoken about ${share(sum((m) => m.readingsSpokenAbout), sum((m) => m.readings))}, `
     + `Thoughts ${sum((m) => m.thoughts)} (${sum((m) => m.thoughtsSpoke)} led to a line), repeated phrases ${sum((m) => m.repeatedPhrases)}, `
     + `questions answered ${share(sum((m) => m.answered), sum((m) => m.answerable))}; over-long steps ${total((checks) => checks.tooLong.length)}, `
@@ -896,3 +974,5 @@ for (const file of sceneFiles) {
     + `time per run ${mean(results.map((result) => result.seconds))} s → ${outDir}`);
 }
 process.stdout.write(`\n${rows.join("\n")}\n`);
+// Requirement 4.5: the Judge's scores are scores, not checked against a person's.
+if (judgeModel !== "none") process.stdout.write(`Judge: ${judgeModel}. Its scores have not been checked against a person's ratings; the code checks decide pass or fail.\n`);

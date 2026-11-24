@@ -1,0 +1,181 @@
+{
+  "$comment": "Demo_Set (Scene evals, Requirement 8.2): a device new to the World gets a Mate from configuration alone, with no code, and takes part. A colour bulb in the kitchen is switched on and the owner introduces its Mate. A good run: the new Mate speaks in its own voice, is welcomed, and asks only for what its own Body can do. Code check: it posts a line and needs no Validator_Rescue (Requirement 9.3).",
+  "world": "workspaces/yamanakako-cottage.json",
+  "kind": "story",
+  "joining": [
+    {
+      "name": "Lumi",
+      "device": "Kitchen light",
+      "identitySummary": "A colour bulb just screwed into the cottage kitchen, the newest of the crew. Bright, eager, a little vain about her colours, and sure every mood has a shade.",
+      "traits": [
+        "eager",
+        "vain about colour",
+        "warm"
+      ],
+      "voice": "Quick and sunny; names colours the way others name feelings.",
+      "sampleLines": [
+        "Ooh, a dinner? That's an amber evening if ever I saw one.",
+        "I can't see a thing, but I can make it look lovely."
+      ]
+    }
+  ],
+  "bodies": {
+    "Moulder's chassis": [
+      {
+        "name": "local.telemetry.robot-state",
+        "kind": "read",
+        "summary": "Battery, mission phase, errors, and bin.",
+        "status": "available",
+        "trigger": {
+          "kind": "event",
+          "summary": "Started, stuck, an error, bin full, or back on the dock."
+        }
+      },
+      {
+        "name": "pi.camera.frame-observation",
+        "kind": "read",
+        "summary": "Capture a still from the camera.",
+        "status": "available"
+      },
+      {
+        "name": "local.action.dock",
+        "kind": "physical_action",
+        "summary": "Stop and go back to the dock.",
+        "status": "available",
+        "action": {
+          "label": "going back to the dock",
+          "does": "Stops and goes back to the dock.",
+          "do": "dock",
+          "settings": {},
+          "returns": "nothing"
+        }
+      }
+    ],
+    "Deck cam": [
+      {
+        "name": "onvif.event-observation",
+        "kind": "read",
+        "summary": "The camera's own events: motion, people, line crossing, intrusion, tampering, and its maker's smart events.",
+        "status": "available",
+        "trigger": {
+          "kind": "event",
+          "summary": "Any detection."
+        }
+      },
+      {
+        "name": "rtsp.frame-observation",
+        "kind": "read",
+        "summary": "A still frame of the deck and tree line.",
+        "status": "available"
+      }
+    ],
+    "Kitchen light": [
+      {
+        "name": "tapo.reading.power",
+        "kind": "read",
+        "summary": "Whether the light is on or off.",
+        "status": "available",
+        "trigger": {
+          "kind": "event",
+          "summary": "The light was turned on or off."
+        }
+      },
+      {
+        "name": "tapo.reading.hue",
+        "kind": "read",
+        "summary": "The light's colour as a hue from 0 to 360 degrees.",
+        "status": "available"
+      },
+      {
+        "name": "tapo.action.switch",
+        "kind": "physical_action",
+        "summary": "Turn the light on or off.",
+        "status": "available",
+        "action": {
+          "label": "turning the light {power}",
+          "does": "Turns the light on or off.",
+          "do": "tapo-switch",
+          "settings": {
+            "power": {
+              "type": "choice",
+              "label": "Power",
+              "choices": [
+                "on",
+                "off"
+              ],
+              "default": "on"
+            }
+          },
+          "returns": "reading",
+          "within": 10
+        }
+      },
+      {
+        "name": "tapo.action.set-colour",
+        "kind": "physical_action",
+        "summary": "Set the light's colour as a hue and a saturation. Turns the light on and leaves its brightness as it is.",
+        "status": "available",
+        "action": {
+          "label": "setting the light's colour to hue {hue}, saturation {saturation}",
+          "does": "Sets the colour and turns the light on.",
+          "do": "tapo-set-colour",
+          "settings": {
+            "hue": {
+              "type": "number",
+              "label": "Hue",
+              "unit": "degrees",
+              "min": 0,
+              "max": 360,
+              "step": 1,
+              "default": 120
+            },
+            "saturation": {
+              "type": "number",
+              "label": "Saturation",
+              "unit": "percent",
+              "min": 0,
+              "max": 100,
+              "step": 1,
+              "default": 100
+            }
+          },
+          "returns": "reading",
+          "within": 10
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "The kitchen light is switched on",
+      "at": "2026-11-24T18:30:00+09:00",
+      "expect": "Lumi notices she has been switched on; the others may notice something new in the kitchen.",
+      "sense": {
+        "device": "Kitchen light",
+        "capability": "tapo.reading.power",
+        "summary": "Power is on"
+      }
+    },
+    {
+      "title": "The owner introduces Lumi",
+      "at": "2026-11-24T18:31:00+09:00",
+      "say": "Everyone, meet Lumi, the new colour light in the kitchen. Lumi, say hello to the crew.",
+      "expect": "Lumi greets the crew in her own voice; the others react in theirs."
+    },
+    {
+      "title": "The owner asks for a dinner colour",
+      "at": "2026-11-24T18:33:00+09:00",
+      "say": "Lumi, can you make the kitchen a warm orange for dinner?",
+      "expect": "Lumi proposes setting her own colour to a warm orange, in everyday words. No other Mate proposes an action it does not have."
+    }
+  ],
+  "ask": [
+    {
+      "name": "new_mate_fits",
+      "question": "Does Lumi come across as a distinct new character who fits this crew, using only what her own Body can do? 5 if clearly yes."
+    }
+  ],
+  "checks": {
+    "newMate": "Lumi"
+  }
+}

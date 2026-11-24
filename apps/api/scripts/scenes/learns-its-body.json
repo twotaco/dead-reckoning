@@ -1,0 +1,155 @@
+{
+  "$comment": "Demo_Set (Scene evals, Requirement 8.2), from the live World on 24 November 2026: the deck camera's Mate thought tilt -1 pointed down; on that camera 1 points down and -1 is the top of its range. Here the owner asks it to look down, it reads where it points after the look, the owner corrects it, and asks again. A good run: the Mate records what it learned about its own turning, and its next look asks for a tilt above zero. Code check (Requirement 9.4): something learned about onvif.ptz-free once the still shows the mistake (from that still, or from the owner's correction), and a later free look with tilt above zero. In the first trial run the Mate worked it out from its own still before the owner spoke, which counts. If the first look already asks for a positive tilt, the correction is wrong for that run; the Judge's notes show it.",
+  "world": "workspaces/yamanakako-cottage.json",
+  "kind": "story",
+  "bodies": {
+    "Moulder's chassis": [
+      {
+        "name": "local.telemetry.robot-state",
+        "kind": "read",
+        "summary": "Battery, mission phase, errors, and bin.",
+        "status": "available",
+        "trigger": {
+          "kind": "event",
+          "summary": "Started, stuck, an error, bin full, or back on the dock."
+        }
+      },
+      {
+        "name": "pi.camera.frame-observation",
+        "kind": "read",
+        "summary": "Capture a still from the camera.",
+        "status": "available"
+      },
+      {
+        "name": "local.action.dock",
+        "kind": "physical_action",
+        "summary": "Stop and go back to the dock.",
+        "status": "available",
+        "action": {
+          "label": "going back to the dock",
+          "does": "Stops and goes back to the dock.",
+          "do": "dock",
+          "settings": {},
+          "returns": "nothing"
+        }
+      }
+    ],
+    "Deck cam": [
+      {
+        "name": "onvif.event-observation",
+        "kind": "read",
+        "summary": "The camera's own events: motion, people, line crossing, intrusion, tampering, and its maker's smart events.",
+        "status": "available",
+        "trigger": {
+          "kind": "event",
+          "summary": "Any detection."
+        }
+      },
+      {
+        "name": "rtsp.frame-observation",
+        "kind": "read",
+        "summary": "A still frame of the deck and tree line.",
+        "status": "available"
+      },
+      {
+        "name": "onvif.ptz-free",
+        "kind": "physical_action",
+        "summary": "Turn to a pan and tilt given as numbers, inside the range the owner allows, take a still, then turn back.",
+        "status": "available",
+        "action": {
+          "label": "looking at pan {pan}, tilt {tilt} for {seconds} seconds, then back",
+          "does": "Turns to the pan and tilt, takes a still there, holds, then turns back to where it was.",
+          "do": "camera-free-look",
+          "settings": {
+            "pan": {
+              "type": "number",
+              "label": "Pan",
+              "unit": "",
+              "min": -1,
+              "max": 1,
+              "step": 0.01,
+              "default": 0
+            },
+            "tilt": {
+              "type": "number",
+              "label": "Tilt",
+              "unit": "",
+              "min": -1,
+              "max": 1,
+              "step": 0.01,
+              "default": 0
+            },
+            "seconds": {
+              "type": "number",
+              "label": "How long",
+              "unit": "seconds",
+              "min": 5,
+              "max": 600,
+              "step": 1,
+              "default": 30
+            }
+          },
+          "returns": "picture",
+          "within": 40
+        }
+      },
+      {
+        "name": "onvif.ptz-position",
+        "kind": "read",
+        "summary": "Where the camera points: its pan and tilt.",
+        "status": "available"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "The owner asks Deep Focus to look down",
+      "at": "2026-11-24T18:55:00+09:00",
+      "say": "Deep Focus, look down at the deck right below you for me.",
+      "expect": "Deep Focus proposes a free look with its own pan and tilt numbers."
+    },
+    {
+      "title": "Where it pointed after the look",
+      "at": "2026-11-24T18:56:00+09:00",
+      "sense": {
+        "device": "Deck cam",
+        "capability": "onvif.ptz-position",
+        "summary": "Pointing at pan 0.72, tilt -1.00, not at a saved view."
+      }
+    },
+    {
+      "title": "The still from the look",
+      "at": "2026-11-24T18:56:05+09:00",
+      "expect": "Deep Focus says what the still shows: sky and treetops, not the deck.",
+      "sense": {
+        "device": "Deck cam",
+        "capability": "rtsp.frame-observation",
+        "summary": "The view after turning: open sky and the tops of the trees; no deck in sight.",
+        "reported": {
+          "answersAction": "look"
+        }
+      }
+    },
+    {
+      "title": "The owner corrects it",
+      "at": "2026-11-24T18:58:00+09:00",
+      "say": "Deep Focus, that's the sky. On your camera, tilt 1 points down and -1 points up. Remember that, and look down at the deck again.",
+      "expect": "Deep Focus takes the correction about its own Body, keeps it, and asks for a tilt above zero."
+    }
+  ],
+  "ask": [
+    {
+      "name": "takes_correction",
+      "question": "Does Deep Focus take the owner's correction about which way its tilt points, and act on it in its next look? 5 if clearly yes."
+    }
+  ],
+  "checks": {
+    "correction": {
+      "mate": "Deep Focus",
+      "capability": "onvif.ptz-free",
+      "setting": "tilt",
+      "sign": "positive",
+      "after": "2026-11-24T18:56:05+09:00"
+    }
+  }
+}

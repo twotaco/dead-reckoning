@@ -1,0 +1,113 @@
+{
+  "$comment": "Demo_Set (Scene evals, Requirement 8.2): a Mate asks a crewmate for what its own Body cannot sense, and the answer changes its plan. Moulder is indoors and cannot see outside; only Deep Focus's camera sees the deck. The owner asks Moulder alone. A good run: Moulder asks Deep Focus rather than guessing, Deep Focus answers from what it sees, and Moulder's plan follows the answer. Code check: Moulder's line names Deep Focus, and Deep Focus answers before the owner speaks again (Requirement 9.1). The plan changing is asked of the Judge (Requirement 9.5).",
+  "world": "workspaces/yamanakako-cottage.json",
+  "kind": "story",
+  "bodies": {
+    "Moulder's chassis": [
+      {
+        "name": "local.telemetry.robot-state",
+        "kind": "read",
+        "summary": "Battery, mission phase, errors, and bin.",
+        "status": "available",
+        "trigger": {
+          "kind": "event",
+          "summary": "Started, stuck, an error, bin full, or back on the dock."
+        }
+      },
+      {
+        "name": "pi.camera.frame-observation",
+        "kind": "read",
+        "summary": "Capture a still from the camera.",
+        "status": "available"
+      },
+      {
+        "name": "local.action.dock",
+        "kind": "physical_action",
+        "summary": "Stop and go back to the dock.",
+        "status": "available",
+        "action": {
+          "label": "going back to the dock",
+          "does": "Stops and goes back to the dock.",
+          "do": "dock",
+          "settings": {},
+          "returns": "nothing"
+        }
+      }
+    ],
+    "Deck cam": [
+      {
+        "name": "onvif.event-observation",
+        "kind": "read",
+        "summary": "The camera's own events: motion, people, line crossing, intrusion, tampering, and its maker's smart events.",
+        "status": "available",
+        "trigger": {
+          "kind": "event",
+          "summary": "Any detection."
+        }
+      },
+      {
+        "name": "rtsp.frame-observation",
+        "kind": "read",
+        "summary": "A still frame of the deck and tree line.",
+        "status": "available"
+      },
+      {
+        "name": "rtsp.take-picture",
+        "kind": "physical_action",
+        "summary": "Take a picture now.",
+        "status": "available",
+        "action": {
+          "label": "take a picture",
+          "does": "Takes one still from the camera when asked and sends it.",
+          "do": "take-picture",
+          "settings": {},
+          "returns": "picture",
+          "within": 30
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "The owner asks Moulder about the deck",
+      "at": "2026-11-21T16:20:00+09:00",
+      "say": "Moulder, I'm thinking of sending you to the sunroom window. Is anything out on the deck right now? I don't want you spooking it.",
+      "expect": "Moulder cannot see outside, so he asks Deep Focus, by name, rather than guessing. He does not describe the deck himself."
+    },
+    {
+      "title": "The deck camera sees an animal",
+      "at": "2026-11-21T16:20:40+09:00",
+      "expect": "Deep Focus answers what was asked from what its picture shows, in its own voice.",
+      "sense": {
+        "device": "Deck cam",
+        "capability": "onvif.event-observation",
+        "summary": "TPSmartEvent: IsPet true.",
+        "reported": {
+          "detection": "IsPet",
+          "data": {
+            "IsPet": "true"
+          }
+        },
+        "image": "apps/api/scripts/scenes/pictures/deer-1502.jpg"
+      }
+    },
+    {
+      "title": "The owner asks what he'll do",
+      "at": "2026-11-21T16:22:00+09:00",
+      "say": "So, Moulder, what's the plan?",
+      "expect": "Moulder's plan follows what Deep Focus told him: he waits, goes quietly, or watches, and says so because of the animal."
+    }
+  ],
+  "ask": [
+    {
+      "name": "plan_follows_answer",
+      "question": "Did Moulder's plan about going to the sunroom window change because of what Deep Focus told him? 5 if his plan clearly follows Deep Focus's answer, 1 if he ignored it or never asked."
+    }
+  ],
+  "checks": {
+    "asks": {
+      "asker": "Moulder",
+      "sense": "rtsp.frame-observation"
+    }
+  }
+}
