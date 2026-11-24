@@ -115,3 +115,17 @@ On the page (`ChannelTab.tsx`):
 - `voice latency: choice→audio` should fall from about 13 s to about 1 s.
 - `timeout exceeded when trying to connect` should stop appearing.
 - `[api] slow request:` lines name anything still slow.
+
+## Live test, and Priority PayGo (24 November 2026)
+
+After the deploy, a member's post took 1.6 s and Perceptions waited 14–18 ms in the queue. The time left was the model: with 7 Mates thinking at once, the slowest Gemini call set the pace (one took 116 s). The last 4 days of calls showed it grows with calls in flight: 90% within 6.1 s with one call, 17.5 s with 7 to 10.
+
+A side-by-side from a script, no deploy: 7 rounds, each a burst of 7 calls shaped like a Thought (about 15,000 tokens in, Gemini 3.8 Flash, thinking low), standard and priority alternating which went first:
+
+| | Standard PayGo | Priority PayGo |
+|---|---|---|
+| Single call, median / 90% / max | 29.9 s / 45.9 s / 139 s | 4.2 s / 5.5 s / 23 s |
+| Slowest call per burst, median (what a line waits for) | 57.1 s | 6.1 s |
+| Served at priority (`usageMetadata.trafficType`) | — | 49 of 49 |
+
+So every Channel call now sends `X-Vertex-AI-LLM-Request-Type: shared` and `X-Vertex-AI-LLM-Shared-Request-Type: priority` (`PRIORITY_HEADERS` in `vertex-channel.ts`). It is billed at a higher per-token rate, and served at the standard tier, at the standard rate, when Google has no spare priority capacity. Nothing else in the request changes.

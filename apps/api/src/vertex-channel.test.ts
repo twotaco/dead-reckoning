@@ -50,6 +50,9 @@ describe("Gemini for the Channel", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.url).toBe("https://aiplatform.googleapis.com/v1/projects/test-project/locations/global/publishers/google/models/gemini-3.8-flash:generateContent");
     expect(sent[0]!.headers.Authorization).toBe("Bearer token-1");
+    // Priority PayGo: the same request, served from Google's priority capacity.
+    expect(sent[0]!.headers["X-Vertex-AI-LLM-Request-Type"]).toBe("shared");
+    expect(sent[0]!.headers["X-Vertex-AI-LLM-Shared-Request-Type"]).toBe("priority");
     const body = sent[0]!.body as {
       systemInstruction: { parts: { text: string }[] };
       contents: { role: string; parts: { text?: string; inlineData?: { mimeType: string; data: string } }[] }[];

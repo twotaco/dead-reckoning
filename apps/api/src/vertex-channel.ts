@@ -41,6 +41,16 @@ export type VertexChannelConfig = Readonly<{
 
 const ATTEMPTS = 6;
 
+/**
+ * Every Channel call asks for Priority PayGo: served from Google's priority capacity at a higher per-token rate, and at
+ * the standard tier only when none is spare. Measured side by side on 24 November 2026 in bursts of 7 calls like one
+ * Channel line: the slowest call of a burst took 6.1 s at the median with priority against 57.1 s on the standard tier.
+ */
+export const PRIORITY_HEADERS: Readonly<Record<string, string>> = {
+  "X-Vertex-AI-LLM-Request-Type": "shared",
+  "X-Vertex-AI-LLM-Shared-Request-Type": "priority",
+};
+
 export class VertexChannelClient {
   readonly #config: VertexChannelConfig;
   readonly #tokens: GoogleTokenSource;
@@ -65,7 +75,7 @@ export class VertexChannelClient {
     for (let attempt = 1; ; attempt += 1) {
       const response = await this.#fetch(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${await this.#tokens()}` },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${await this.#tokens()}`, ...PRIORITY_HEADERS },
         body,
         ...(options?.abortSignal === undefined ? {} : { signal: options.abortSignal }),
       });
