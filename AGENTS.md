@@ -25,3 +25,15 @@ Skip them when you changed only Markdown documents, such as specs, epics, steeri
 
 - Run `npm run build` before `npm test`. The tests import the workspace packages from their built output, so on a fresh clone they fail to load until the build has run.
 - The database tests run only when `POSTGRES_TEST_DATABASE_URL` is set, and are skipped silently without it. Point it at a throwaway PostgreSQL with the migrations applied, never at production. If your work touches the database, confirm the variable is set and say in your report that the database tests ran.
+
+## Production logs (read-only)
+
+On the Kiro Crew machine you can read Animates' production logs in CloudWatch (us-east-1). You can't change them, and you have no other access to production.
+
+- `/ecs/animates-web`: the web app and the API
+- `/ecs/animates-episodes`: episode jobs
+- `/codebuild/animates-deploy`: deploy builds
+
+For example: `aws logs filter-log-events --region us-east-1 --log-group-name /ecs/animates-web --start-time <epoch ms> --filter-pattern '"error"'`
+
+Logs can hold people's messages and device details. Quote only the lines you need in the chat. Never copy log lines into a commit, spec or pull request.
