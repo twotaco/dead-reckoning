@@ -293,7 +293,10 @@ const SUMMARY_COLUMNS = `a.id, a.provider_id, c.name AS capability, a.requested_
           ORDER BY coalesce(o.source_time, o.received_at)), '[]'::jsonb)
    FROM app.observation AS o
    WHERE o.organization_id = a.organization_id AND o.environment_id = a.environment_id
-     AND o.id::text IN (SELECT jsonb_array_elements_text(a.post_observation_ids))) AS cited`;
+     -- Looked up by id, so only the cited readings are read. Comparing o.id as text read every reading in the World for
+     -- each action, each through the row-level access check, which took seconds (A quick Channel, Requirement 2).
+     AND o.id = ANY (ARRAY(SELECT cited_id::uuid FROM jsonb_array_elements_text(a.post_observation_ids) AS cited_id
+                           WHERE cited_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'))) AS cited`;
 
 /** The registry definition of the action's capability, found as the Channel finds a capability's. */
 const DEFINITION_JOIN = `LEFT JOIN LATERAL (
@@ -595,15 +598,22 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
     this.#assertScope(environmentId);
     const lines = messageIds?.filter((id) => UUID.test(id)) ?? null;
     if (lines !== null && lines.length === 0) return [];
+    // The actions are chosen first, and only those are summarized (A quick Channel, Requirement 2).
     const result = await this.client.query<Row>(`
       SELECT ${SUMMARY_COLUMNS}
-      FROM app.action_record AS a
+      FROM (
+        SELECT a.id
+        FROM app.action_record AS a
+        JOIN app.provider_capability AS c ON c.id = a.capability_id
+        WHERE a.organization_id = $1 AND a.environment_id = $2 AND a.channel_message_id IS NOT NULL
+          AND ($3::uuid[] IS NULL OR a.channel_message_id = ANY ($3::uuid[]))
+        ORDER BY a.created_at DESC
+        LIMIT CASE WHEN $3::uuid[] IS NULL THEN 50 END
+      ) AS chosen
+      JOIN app.action_record AS a ON a.id = chosen.id
       JOIN app.provider_capability AS c ON c.id = a.capability_id
       ${DEFINITION_JOIN}
-      WHERE a.organization_id = $1 AND a.environment_id = $2 AND a.channel_message_id IS NOT NULL
-        AND ($3::uuid[] IS NULL OR a.channel_message_id = ANY ($3::uuid[]))
       ORDER BY a.created_at DESC
-      LIMIT CASE WHEN $3::uuid[] IS NULL THEN 50 END
     `, [this.context.organizationId, environmentId, lines]);
     return result.rows.map(summary);
   }
@@ -722,15 +732,22 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
 
   async latest(environmentId: string): Promise<readonly DeviceActionSummary[]> {
     this.#assertScope(environmentId);
+    // Each device's latest action is chosen first, and only those are summarized (A quick Channel, Requirement 2).
     const result = await this.client.query<Row>(`
-      SELECT DISTINCT ON (a.provider_id) ${SUMMARY_COLUMNS}
-      FROM app.action_record AS a
+      SELECT ${SUMMARY_COLUMNS}
+      FROM (
+        SELECT DISTINCT ON (a.provider_id) a.id
+        FROM app.action_record AS a
+        JOIN app.provider_capability AS c ON c.id = a.capability_id
+        WHERE a.organization_id = $1 AND a.environment_id = $2
+          -- A line said aloud is not what a Body is doing: it never shows as its latest action (A board's voice).
+          AND coalesce(a.command->>'action', '') <> 'speak'
+        ORDER BY a.provider_id, a.created_at DESC
+      ) AS chosen
+      JOIN app.action_record AS a ON a.id = chosen.id
       JOIN app.provider_capability AS c ON c.id = a.capability_id
       ${DEFINITION_JOIN}
-      WHERE a.organization_id = $1 AND a.environment_id = $2
-        -- A line said aloud is not what a Body is doing: it never shows as its latest action (A board's voice).
-        AND coalesce(a.command->>'action', '') <> 'speak'
-      ORDER BY a.provider_id, a.created_at DESC
+      ORDER BY a.provider_id
     `, [this.context.organizationId, environmentId]);
     return result.rows.map(summary);
   }

@@ -84,4 +84,27 @@ describeDatabase("PostgreSQL pending work", () => {
     const row = await pool.query("SELECT status, last_error FROM app.pending_work WHERE id = $1", [id]);
     expect(row.rows[0]).toEqual({ status: "failed", last_error: "still failing" });
   });
+
+  it("keeps a conversation's work and background work in their own lanes, conversation first for any worker (A quick Channel)", async () => {
+    const runner = new PgTenantTransactionRunner(pool);
+    // The wrap-up is queued first, so oldest-first alone would take it first.
+    const [wrapUp, perceive] = await runner.run(agent("character_write"), async (repositories) => [
+      await repositories.pendingWork.enqueue({ environmentId: seed.environment, kind: "wrap_up", dedupeKey: "lane:wrap" }),
+      await repositories.pendingWork.enqueue({ environmentId: seed.environment, kind: "perceive", payload: { lane: "test" }, dedupeKey: "lane:perceive" }),
+    ]);
+    const first = await queue.claim("any-worker");
+    expect(first).toMatchObject({ id: perceive, kind: "perceive" });
+    expect(Date.parse(first!.readyAt!)).not.toBeNaN();
+    expect(await queue.claim("conversation-worker", "conversation")).toBeNull();
+    expect(await queue.claim("background-worker", "background")).toMatchObject({ id: wrapUp, kind: "wrap_up" });
+    for (const id of [perceive, wrapUp]) await queue.finish(id, id === perceive ? "any-worker" : "background-worker", { succeeded: true });
+
+    const heartbeat = await runner.run(agent("character_write"), (repositories) =>
+      repositories.pendingWork.enqueue({ environmentId: seed.environment, kind: "heartbeat", dedupeKey: "lane:heartbeat" }));
+    expect(await queue.claim("conversation-worker", "conversation")).toBeNull();
+    expect((await queue.claim("background-worker", "background"))?.id).toBe(heartbeat);
+    await queue.finish(heartbeat, "background-worker", { succeeded: true });
+    await expect(runtime.query("SELECT * FROM app.claim_pending_work('w', 300, 'fast')")).rejects.toThrow(/unknown work lane/u);
+  });
 });
+

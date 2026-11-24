@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
-import { newestSequence, storedCopy } from "./channel-lines.js";
+import { mergeLines, newestSequence, storedCopy } from "./channel-lines.js";
 import { Composer, NameFirst, type Outgoing } from "./Composer.js";
 import type { MemberWorldView } from "./MakerPages.js";
 import { OwnEntry } from "./People.js";
@@ -15,8 +15,22 @@ type Change = (path: string, method: string, body?: unknown) => Promise<boolean>
 /** A line on its way, with what it needs to be sent again, and the newest line the page had when it was sent. */
 type Sending = PendingLine & Readonly<{ picture: Blob | null; mediaId?: string | undefined; afterSequence: number | null }>;
 
-/** After a member speaks, the page checks back for the Mates' answers this often. */
-const CHECK_BACK_MS = [6_000, 15_000, 30_000, 60_000] as const;
+/**
+ * After a member speaks, the page asks for the lines after its newest one this often, so each Mate's reply shows within
+ * moments of being posted (A quick Channel, Requirement 5). The read is small: only the new lines.
+ */
+export const CHECK_NEW_MS = 2_000;
+/** The page stops asking once this long has passed with no new line, and loads the whole World once more. */
+export const QUIET_AFTER_MS = 45_000;
+/** However long the Mates keep talking, the page stops asking this long after the member's last line. */
+export const CHECK_NEW_FOR_MS = 5 * 60_000;
+
+/** The member's view with these lines put into its Channel, each line once and in order; a newer copy of a line wins. */
+export function withLines(view: MemberWorldView, entries: ChannelPage["entries"]): MemberWorldView {
+  if (entries.length === 0) return view;
+  const channel = mergeLines(view.smallWorld.channel, entries as typeof view.smallWorld.channel);
+  return { ...view, smallWorld: { ...view.smallWorld, channel } };
+}
 
 const messageOf = (failure: unknown) => (failure instanceof Error ? failure.message : "Something went wrong.");
 
@@ -134,6 +148,18 @@ export function ChannelTab({ view, member, environmentId, change, setView, portr
   useEffect(() => () => { for (const timer of timers.current) window.clearTimeout(timer); }, []);
 
   const url = `/api/worlds/${environmentId}`;
+  /** The member's view as it is now, for merging new lines into what a refresh may have just replaced. */
+  const latest = useRef(member);
+  latest.current = member;
+  /** Puts new lines into the page's Channel; returns the Channel as it now is. */
+  const addLines = (entries: ChannelPage["entries"]) => {
+    const current = latest.current;
+    if (current === undefined) return undefined;
+    const next = withLines(current, entries);
+    latest.current = next;
+    if (next !== current) setView(next);
+    return next.smallWorld.channel;
+  };
   const me = member?.me;
   const canSpeak = member?.world.canSpeak === true;
 
@@ -172,18 +198,42 @@ export function ChannelTab({ view, member, environmentId, change, setView, portr
     }
   };
 
-  /** After a member speaks, the page checks back for the Mates' answers; they are thinking until the last send's last check. */
+  /**
+   * After a member speaks, the page asks for the new lines every couple of seconds while the Mates reply, and shows each
+   * as it comes (A quick Channel, Requirement 5). The Mates are thinking until no new line has come for a while; then the
+   * whole World is loaded once more, for anything else that changed. A newer send takes over from an older one.
+   */
   const checkBack = () => {
     thinkingTurn.current += 1;
     const turn = thinkingTurn.current;
     setThinking(true);
-    const last = CHECK_BACK_MS[CHECK_BACK_MS.length - 1];
-    for (const delay of CHECK_BACK_MS) {
-      timers.current.push(window.setTimeout(() => {
-        void apiRequest<MemberWorldView>(url).then(setView, () => undefined);
-        if (delay === last && thinkingTurn.current === turn) setThinking(false);
-      }, delay));
-    }
+    const started = Date.now();
+    let lastNew = started;
+    const finish = () => {
+      if (thinkingTurn.current !== turn) return;
+      setThinking(false);
+      void apiRequest<MemberWorldView>(url).then((view) => { latest.current = view; setView(view); }, () => undefined);
+    };
+    const look = async () => {
+      if (thinkingTurn.current !== turn) return;
+      let more = false;
+      try {
+        const after = newestSequence(latest.current?.smallWorld.channel ?? []) ?? 0;
+        const page = await apiRequest<ChannelPage>(`${url}/channel?after=${after}`);
+        if (thinkingTurn.current !== turn) return;
+        if (page.entries.length > 0) {
+          addLines(page.entries);
+          lastNew = Date.now();
+        }
+        more = page.more;
+      } catch {
+        // A failed look is like one that found nothing; the next one tries again.
+      }
+      const now = Date.now();
+      if (now - lastNew >= QUIET_AFTER_MS || now - started >= CHECK_NEW_FOR_MS) { finish(); return; }
+      timers.current.push(window.setTimeout(() => { void look(); }, more ? 0 : CHECK_NEW_MS));
+    };
+    timers.current.push(window.setTimeout(() => { void look(); }, CHECK_NEW_MS));
   };
 
   const deliver = async (line: Sending) => {
@@ -194,12 +244,13 @@ export function ChannelTab({ view, member, environmentId, change, setView, portr
         mediaId = (await apiUpload<{ mediaId: string }>(`${url}/channel/pictures`, line.picture)).mediaId;
         update(line.id, { mediaId });
       }
-      // The line's id goes with it, so the World stores it once however many times it is sent.
-      const next = await apiRequest<MemberWorldView>(`${url}/channel`, {
-        method: "POST", body: { text: line.text, ...(mediaId === undefined ? {} : { mediaId }), clientId: line.id },
+      // The line's id goes with it, so the World stores it once however many times it is sent. The answer is the lines
+      // after the newest one the page had, this one among them, so it shows as sent as soon as it is stored.
+      const page = await apiRequest<ChannelPage>(`${url}/channel`, {
+        method: "POST", body: { text: line.text, ...(mediaId === undefined ? {} : { mediaId }), clientId: line.id, after: line.afterSequence ?? 0 },
       });
-      setView(next);
-      if (!settled.current.has(line.id)) settle(line, next.smallWorld.channel);
+      const channel = addLines(page.entries) ?? page.entries;
+      if (!settled.current.has(line.id)) settle(line, channel as WorldView["smallWorld"]["channel"]);
       setSending((lines) => lines.filter((item) => item.id !== line.id));
       checkBack();
     } catch (failure) {
