@@ -773,6 +773,47 @@ const HEARTBEATS: readonly Readonly<{ label: string; minutes: number | null }>[]
   { label: "Every 3 hours", minutes: 180 },
 ];
 
+/** "Write it for me" for the Scenario: a brief and the box's text in, a drafted Scenario in the box, unsaved. */
+function ScenarioBrief({ worldId, current, onDraft }: Readonly<{ worldId: string; current: string; onDraft: (scenario: string) => void }>) {
+  const [brief, setBrief] = useState("");
+  const [drafting, setDrafting] = useState(false);
+  const [notice, setNotice] = useState<string | undefined>(undefined);
+  const draft = async () => {
+    if (brief.trim() === "") return;
+    setDrafting(true);
+    setNotice(undefined);
+    try {
+      const result = await apiRequest<Readonly<{ scenario: string } | { notice: string }>>(`/api/worlds/${worldId}/director/draft`, {
+        method: "POST", body: { brief, current },
+      });
+      if ("notice" in result) {
+        setNotice(result.notice);
+      } else {
+        onDraft(result.scenario);
+        setNotice("Drafted. Read it through and change anything before you save.");
+      }
+    } catch (failure) {
+      setNotice(failure instanceof Error ? failure.message : "The draft didn't come out this time.");
+    } finally {
+      setDrafting(false);
+    }
+  };
+  return (
+    <details className="mate-brief">
+      <summary>Write it for me</summary>
+      <label htmlFor="director-brief">What should this world be like? One line is enough, or ask for a change to the scenario below</label>
+      <textarea id="director-brief" rows={4} maxLength={12_000} value={brief}
+        placeholder="A cosy cabin comedy: the Mates bicker like old friends, and only bother us when something really happens."
+        onChange={(event) => setBrief(event.target.value)} />
+      <button type="button" className="small-button" disabled={drafting || brief.trim() === ""} onClick={() => { void draft(); }}>
+        {drafting ? "Drafting…" : "Draft the scenario"}
+      </button>
+      <p className="muted">This replaces the scenario below. Nothing is saved until you save.</p>
+      {notice !== undefined && <p role="status">{notice}</p>}
+    </details>
+  );
+}
+
 /** The Director runs the World's Scenario: who speaks next, and what happens on each Heartbeat. */
 export function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldView; change: Change }>) {
   const [scenario, setScenario] = useState(view.world.scenario);
@@ -808,6 +849,7 @@ export function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldV
       <div className="wt-group">
         <div className="wt-group-label"><h4>Story</h4><p className="muted">What this world is about.</p></div>
         <div className="wt-group-fields">
+          <ScenarioBrief worldId={view.world.id} current={scenario} onDraft={setScenario} />
           <label htmlFor="director-scenario">Scenario</label>
           <textarea id="director-scenario" rows={5} maxLength={2000} value={scenario}
             placeholder="Keep the house safe: check the sensors and send someone to look when something seems wrong."

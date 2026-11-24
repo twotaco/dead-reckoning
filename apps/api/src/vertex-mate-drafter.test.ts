@@ -26,6 +26,20 @@ describe("VertexMateDrafter", () => {
     expect(calls[0]!.body.generationConfig).toMatchObject({ responseMimeType: "application/json" });
   });
 
+  it("drafts a Scenario in its own schema, given the World, its Mates and the Scenario now", async () => {
+    const { calls, drafter: d } = drafter(answer(JSON.stringify({ scenario: "  A gentle cottage comedy.  " })));
+    const scenario = await d.draftScenario({
+      brief: "Make it gentler and funnier.", world: { name: "W", description: "D" }, current: "Wound tight.", mates: [{ name: "Keeper", identitySummary: "A porch light." }],
+    });
+    expect(scenario).toBe("A gentle cottage comedy.");
+    const sent = calls[0]!.body as { generationConfig: { responseJsonSchema: { required: string[] } }; contents: { parts: { text: string }[] }[] };
+    expect(sent.generationConfig.responseJsonSchema.required).toEqual(["scenario"]);
+    expect(JSON.parse(sent.contents[0]!.parts[0]!.text)).toMatchObject({ currentScenario: "Wound tight.", characters: [{ name: "Keeper" }] });
+    await expect(drafter(answer(JSON.stringify({ scenario: " " }))).drafter.draftScenario({
+      brief: "x", world: { name: "W", description: "D" }, current: "", mates: [],
+    })).rejects.toThrow("came back empty");
+  });
+
   it("says in plain words when Gemini is busy, fails, or answers something that isn't a draft", async () => {
     await expect(drafter(new Response("", { status: 429 })).drafter.draft(brief)).rejects.toThrow("busy");
     await expect(drafter(new Response("", { status: 500 })).drafter.draft(brief)).rejects.toThrow("didn't come out");

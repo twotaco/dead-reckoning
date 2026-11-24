@@ -235,7 +235,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
   - [x] Open the pull request for group 11.
   - [x] Ask the owner's side to run the two-World day and the existing scenes, and compare the numbers from task 9.1 with the results in `docs/research/how-mates-live-in-a-world.md`. Only the owner's scene run can finish this. Done 20 November 2026: see "Results in the real Channel" in that note.
 
-- [x] 13. A Mate's character, easy to write, and two instruction rules
+- [x] 13. A Mate's character and the World's Scenario, easy to write, and two instruction rules
   - [x] 13.1 Voice, background and sample lines on the Mate form
     - `CHARACTER_LIMITS` and `characterDetail` in `packages/domain/src/character-schemas.ts`: one set of limits, and a profile's voice, background and lines as the form shows them, with an older profile's lens, concerns and facts folded into the background.
     - `validateCharacter` and the new limits in `world-setup-repository.ts`; `createMate` and `updateMate` take an optional `character`, and an update that gives one removes `lens` and empties `recurringConcerns` and `establishedFacts`. The workspace snapshot carries `character`; the public view sets it to null.
@@ -261,6 +261,11 @@ Owner decisions, 18 November 2026. The tasks below use them.
     - Tried and dropped, because they did not move their numbers: a rule against invented physical details (made-up details grew from 11 to 23 mentions in two runs), and a rule that a Mate keep to its own words (other Mates' use of one Mate's spy words went from 9 to 8 a run). A rule that a Mate speak after others only when its take really differs was dropped too: in `deer-visit` it kept the Mate whose camera saw the answer from answering the owner after another had answered from its log (recall scores 5 and 4 before, 1 and 2 with it, 5 and 3 without).
     - `house-watch` and `deer-visit` with the kept rules stay within run-to-run variation of before.
     - _Requirements: 4.8, 4.9_
+  - [x] 13.7 Draft the Scenario from a brief
+    - `scenario-draft.ts` in the application package holds the instructions, the JSON schema and `readScenarioDraft`, which keeps the Scenario within 2,000 characters. `VertexMateDrafter.draftScenario` makes the same one Gemini call as a Mate draft. `POST /api/worlds/:id/director/draft` takes `brief` (up to 12,000 characters), sends the World's name and description, its Mates and the Scenario box's text (`current`, unsaved edits included; the saved Scenario without it), and is counted by `#countDesign`.
+    - In the Director settings, "Write it for me" above the Scenario box fills the box for the owner to edit and save.
+    - Tests: `scenarioDraftRequest` and `readScenarioDraft`, `draftScenario` with a fake fetch, `UserWorlds.draftScenario` sending the box's text, and the form shows the brief.
+    - _Requirements: 10.10_
 
 ## Notes
 
