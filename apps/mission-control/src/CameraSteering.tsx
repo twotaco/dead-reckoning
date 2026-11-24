@@ -121,8 +121,9 @@ function RangeRow({ device, capability, setting, label, change, owner, whole }: 
   const [from, setFrom] = useState(range === undefined ? "" : String(range.smallest));
   const [to, setTo] = useState(range === undefined ? "" : String(range.largest));
   const path = `/devices/${device.id}/ranges/${encodeURIComponent(capability)}/${encodeURIComponent(setting)}`;
+  const now = range === undefined ? `anywhere it can turn (${whole.min} to ${whole.max})` : `from ${range.smallest} to ${range.largest}`;
   if (!owner) {
-    return <li>{label}: {range === undefined ? `anywhere it can turn (${whole.min} to ${whole.max})` : `from ${range.smallest} to ${range.largest}`}</li>;
+    return <li>{label}: {now}</li>;
   }
   return (
     <li>
@@ -143,6 +144,7 @@ function RangeRow({ device, capability, setting, label, change, owner, whole }: 
             <button type="button" className="small-button secondary" onClick={() => { void change(path, "PUT", { smallest: null, largest: null }); }}>Clear</button>
           )}
         </span>
+        <span className="muted camera-range-now">Now: {now}</span>
       </form>
     </li>
   );
@@ -162,10 +164,12 @@ export function WhereItMayLook({ device, owner, change }: Readonly<{ device: Dev
     <Fold title="Where it may look" hint="The range a free look may point in" label={`Where ${device.alias} may look`} className="device-section">
       <p className="muted">Now pointing at {steering.position === null ? "a place not read yet" : positionWords(steering.position)}. {GENERIC_WORDS}</p>
       <ul className="camera-ranges">
-        {limited.map((item) => (
-          <RangeRow key={`${item.capability}:${item.setting}`} device={device} capability={item.capability} setting={item.setting}
-            label={item.label} change={change} owner={owner} whole={item.whole} />
-        ))}
+        {limited.map((item) => {
+          // Keyed by the saved range too, so the fields show what is saved after a Save or a Clear, not what was typed.
+          const saved = steering.ranges.find((range) => range.capability === item.capability && range.setting === item.setting);
+          return <RangeRow key={`${item.capability}:${item.setting}:${saved?.smallest ?? ""}:${saved?.largest ?? ""}`} device={device} capability={item.capability} setting={item.setting}
+            label={item.label} change={change} owner={owner} whole={item.whole} />;
+        })}
       </ul>
       {unset && <p className="muted">With no range saved, a free look may point anywhere the camera can turn. Save a range to keep it narrower.</p>}
     </Fold>

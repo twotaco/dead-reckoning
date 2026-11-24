@@ -101,7 +101,8 @@ describe("Where it may look (5.4, 5.8)", () => {
   it("gives the owner from and to for each limited setting, the current position, and the plain words", () => {
     const shown = html(<WhereItMayLook device={camera() as unknown as Device} owner change={change} />);
     for (const text of ["Where it may look", "Now pointing at pan 0.25, tilt -0.50.", "-1 is one end of its turn and 1 the other",
-      'aria-label="Pan from"', 'aria-label="Tilt to"', "Clear", "a free look may point anywhere the camera can turn"]) {
+      'aria-label="Pan from"', 'aria-label="Tilt to"', "Clear", "a free look may point anywhere the camera can turn",
+      "Now: from -0.5 to 0.5", "Now: anywhere it can turn (-1 to 1)"]) {
       expect(shown, text).toContain(text);
     }
     expect(shown).toContain('value="-0.5"');
