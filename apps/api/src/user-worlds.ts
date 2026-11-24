@@ -14,7 +14,7 @@ import type {
 } from "@dead-reckoning/postgres";
 
 import {
-  MATE_BRIEF_MAX, MateDraftError, type MateDraft, type MateDrafter,
+  MATE_BRIEF_MAX, MateDraftError, SCENARIO_BRIEF_MAX, SCENARIO_MAX, type MateDraft, type MateDrafter, type ScenarioDrafter,
   matePortraitPrompt, MAX_MEMBER_PORTRAIT_DESCRIPTION, memberPortraitPrompt, mentionedMates, parseWorldTheme, PortraitError, seal, signState, validateWorldTheme, verifyState, WorldThemeError,
   type PortraitPainter, type WorldTheme, type WorldThemeDesign,
 } from "@dead-reckoning/application";
@@ -234,8 +234,8 @@ export class UserWorldsService {
     private readonly episodes: Readonly<{ media?: EpisodeMedia; launcher?: EpisodeLauncher }> = {},
     private readonly skins?: SkinStudio,
     private readonly social?: Readonly<{ services: SocialServices; publicOrigin?: string }>,
-    /** Drafts a Mate from a brief; absent when the server has no model for it. */
-    private readonly mateDrafter?: MateDrafter,
+    /** Drafts a Mate or the World's Scenario from a brief; absent when the server has no model for it. */
+    private readonly mateDrafter?: MateDrafter & ScenarioDrafter,
   ) {}
 
   readonly #designsByUser = new Map<string, number[]>();
@@ -891,6 +891,34 @@ export class UserWorldsService {
         ...(model === undefined || body === undefined ? {} : { device: deviceForDraft(body.alias, model) }),
         others: snapshot.mates.filter((mate) => mate.id !== mateId).map((mate) => ({ name: mate.name, identitySummary: mate.identitySummary })),
       });
+    } catch (failure) {
+      return { notice: failure instanceof MateDraftError ? failure.message : "The draft didn't come out this time. Try again." };
+    }
+  }
+
+  /**
+   * A Scenario drafted from the owner's brief, fitting the World and its Mates; nothing is saved. `current` is the
+   * Scenario box as the owner sees it, unsaved edits and drafts included; the saved Scenario stands in without it.
+   */
+  async draftScenario(accessToken: string | undefined, environmentId: string, brief: unknown, current?: unknown): Promise<Readonly<{ scenario: string } | { notice: string }>> {
+    const membership = await this.#owner(accessToken, environmentId);
+    if (this.mateDrafter === undefined) throw new UserWorldsError("forbidden", "Drafting isn't set up on this server.");
+    const text = typeof brief === "string" ? brief.trim() : "";
+    if (text.length === 0 || text.length > SCENARIO_BRIEF_MAX) {
+      throw new UserWorldsError("invalid_input", `Describe the World in 1 to ${SCENARIO_BRIEF_MAX.toLocaleString("en")} characters.`);
+    }
+    this.#countDesign(membership.userId);
+    const snapshot = await this.runner.run(contextFor(membership, "tenant_read"), (repositories) => repositories.world.loadWorkspace(environmentId));
+    if (snapshot === null) throw new UserWorldsError("not_found", "World not found.");
+    try {
+      return {
+        scenario: await this.mateDrafter.draftScenario({
+          brief: text,
+          world: { name: snapshot.environment.name, description: snapshot.environment.description ?? "" },
+          current: typeof current === "string" && current.length <= SCENARIO_MAX ? current : snapshot.environment.scenario,
+          mates: snapshot.mates.map((mate) => ({ name: mate.name, identitySummary: mate.identitySummary })),
+        }),
+      };
     } catch (failure) {
       return { notice: failure instanceof MateDraftError ? failure.message : "The draft didn't come out this time. Try again." };
     }

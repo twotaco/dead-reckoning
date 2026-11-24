@@ -39,7 +39,8 @@ function walk(node: ReactNode, visit: (element: ReactElement<Record<string, unkn
   visit(element);
   if (typeof element.type === "function") {
     let rendered: ReactNode;
-    try { rendered = (element.type as (props: unknown) => ReactNode)(element.props); } catch { return; } // a component that needs React's hooks
+    // A component that needs React's hooks (such as Fold) can't be called here: walk what it was given instead.
+    try { rendered = (element.type as (props: unknown) => ReactNode)(element.props); } catch { walk(element.props.children as ReactNode, visit); return; }
     walk(rendered, visit);
   }
   else walk(element.props.children as ReactNode, visit);

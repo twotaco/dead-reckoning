@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
 import { BoundedLimits, BoundedStatusBody, movementLimits, type MovementCapabilityView } from "./BoundedMovement.js";
 import { cardRows, type CardCapability } from "./card-rows.js";
@@ -12,19 +12,35 @@ type Device = WorldView["smallWorld"]["devices"][number];
 /** Sets one or more capabilities to a Use_State, one after another, through the `use` route. */
 export type SetUse = (capabilities: readonly CardCapability[], use: Use) => Promise<void>;
 
+/** Inside one of the device page's tabs a section is shown open, as a panel with its title, not folded. */
+export const SectionsOpen = createContext(false);
+
 /**
- * One section of the device page, folded until the owner opens it: a title, a line saying what is inside, and an arrow.
- * The page opens on the card alone, with each section one press away.
+ * One section of the device page: a title, a line saying what is inside, and what it holds. Inside a tab it is an open
+ * panel; elsewhere, or when it is kept folded (Advanced), it is folded until the owner opens it.
  */
-export function Fold({ title, hint, label, open = false, className, children }: Readonly<{
+export function Fold({ title, hint, label, open = false, keepFolded = false, className, children }: Readonly<{
   title: string;
   hint: string;
   /** What a screen reader names the section. */
   label: string;
   open?: boolean;
+  /** Stays folded even inside a tab. */
+  keepFolded?: boolean;
   className?: string;
   children: ReactNode;
 }>) {
+  if (useContext(SectionsOpen) && !keepFolded) {
+    return (
+      <section className={`device-fold device-open-section${className === undefined ? "" : ` ${className}`}`} aria-label={label}>
+        <div className="device-section-head">
+          <h3>{title}</h3>
+          <span className="muted">{hint}</span>
+        </div>
+        <div className="device-fold-body">{children}</div>
+      </section>
+    );
+  }
   return (
     <details className={`device-fold${className === undefined ? "" : ` ${className}`}`} aria-label={label} open={open}>
       <summary>
@@ -141,10 +157,6 @@ export function WhatItCanDo({ device, setUse, showAges, permission }: Readonly<{
   );
 }
 
-/**
- * Activity and checks: the last action and how it went, the recent readings, each check of the last round, the safety
- * status lines, and Try it.
- */
 /** One of a device's Cards in the Channel, as the device's activity route gives it. */
 export type DeviceFeedEntry = Readonly<{ id: string; at: string; text: string }>;
 
@@ -197,14 +209,9 @@ export function DeviceChannelFeed({ worldId, deviceId }: Readonly<{ worldId: str
   return <DeviceFeed state={state} onRetry={() => setAttempt((count) => count + 1)} />;
 }
 
-export function ActivityAndChecks({ device, lastAction, returnView, movementView, controls, alias, feed }: Readonly<{
+/** Activity: when it last reported, its newest readings, and its Cards in the Channel. */
+export function DeviceActivity({ device, feed }: Readonly<{
   device: Device;
-  alias: string;
-  lastAction: ReactNode;
-  returnView: ReturnPolicyView | null;
-  movementView: MovementCapabilityView | null;
-  /** Try it and Send home, with their panel. */
-  controls: ReactNode;
   /** The device's Cards in the Channel. */
   feed?: ReactNode;
 }>) {
@@ -212,11 +219,9 @@ export function ActivityAndChecks({ device, lastAction, returnView, movementView
     .filter((capability) => capability.kind === "sense" && capability.readingAt != null && useOf(capability) !== "not_on_device")
     .sort((a, b) => Date.parse(b.readingAt ?? "") - Date.parse(a.readingAt ?? ""))
     .slice(0, 8);
-  const checks = (device.found?.parts ?? []).flatMap((part) => part.checks);
   return (
-    <Fold title="Activity and checks" hint="What it did lately, and its readings and checks" label={`Activity and checks for ${device.alias}`}
+    <Fold title="Activity" hint="What it reported lately, and its lines in the Channel" label={`Activity for ${device.alias}`}
       className="device-section">
-      {lastAction ?? <p className="muted">Nothing has been asked of it yet.</p>}
       <p className="muted device-reported">
         {device.lastReportedAt === null ? "Has not reported yet." : `Last reported ${formatWhen(device.lastReportedAt)}.`}
       </p>
@@ -231,24 +236,127 @@ export function ActivityAndChecks({ device, lastAction, returnView, movementView
         </ul>
       )}
       {feed}
-      {checks.length > 0 && (
-        <ul className="device-checks" aria-label="Checks">
-          {checks.map((check, index) => (
-            <li key={index}>
-              {check.ok ? "Worked" : "Didn't work"}: {check.summary}. {check.result}
-              {check.reason !== undefined && <span className="muted"> ({check.reason === "login" ? "login refused" : "couldn't reach it"})</span>}
-            </li>
-          ))}
-        </ul>
-      )}
+    </Fold>
+  );
+}
+
+/** The Return safety and Bounded movement status lines, such as "Return policy: ready". */
+export function SafetyStatus({ alias, returnView, movementView }: Readonly<{
+  alias: string;
+  returnView: ReturnPolicyView | null;
+  movementView: MovementCapabilityView | null;
+}>) {
+  return (
+    <>
       {returnView !== null && returnView.supported && (
         <div className="return-safety"><ReturnStatusBody alias={alias} view={returnView} /></div>
       )}
       {movementView !== null && movementView.supported && (
         <div className="return-safety bounded-movement"><BoundedStatusBody view={movementView} /></div>
       )}
-      {controls}
-    </Fold>
+    </>
+  );
+}
+
+/** "Hue 320 degrees." and not "Hue 320 degrees..": a check's words may end in their own full stop. */
+function sentence(text: string): string {
+  const trimmed = text.trim();
+  return /[.!?]$/u.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+
+/**
+ * Connection test: each check from the last time its board or gateway connected, with its result. A check that didn't
+ * work is always shown; the ones that worked fold under a count.
+ */
+export function ConnectionTest({ device }: Readonly<{ device: Device }>) {
+  const checks = (device.found?.parts ?? []).flatMap((part) => part.checks);
+  const failed = checks.filter((check) => !check.ok);
+  const worked = checks.filter((check) => check.ok);
+  const line = (check: (typeof checks)[number], index: number) => (
+    <li key={index}>
+      <strong>{check.ok ? "Worked" : "Didn't work"}:</strong> {sentence(check.summary)} {check.result}
+      {check.reason !== undefined && <span className="muted"> ({check.reason === "login" ? "login refused" : "couldn't reach it"})</span>}
+    </li>
+  );
+  return (
+    <div className="connection-test" aria-label="Connection test">
+      <h4>Connection test</h4>
+      {checks.length === 0 ? <p className="muted">No results yet. It runs when its board or gateway connects.</p> : (
+        <>
+          <p className="muted">
+            {worked.length} of {checks.length} worked{device.found?.reportedAt ? `, ${formatWhen(device.found.reportedAt)}` : ""}.
+          </p>
+          {failed.length > 0 && <ul className="device-checks" aria-label="Checks that didn't work">{failed.map(line)}</ul>}
+          {worked.length > 0 && (
+            <details className="device-more">
+              <summary>{failed.length > 0 ? `The ${worked.length} that worked` : `Show all ${worked.length}`}</summary>
+              <ul className="device-checks" aria-label="Checks that worked">{worked.map(line)}</ul>
+            </details>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** The device page's tabs. Testing comes first: it is what an owner most often comes to do. */
+export const DEVICE_TABS = [
+  { id: "test", label: "Test it" },
+  { id: "can-do", label: "What it can do" },
+  { id: "activity", label: "Activity" },
+  { id: "setup", label: "Setup" },
+] as const;
+export type DeviceTab = (typeof DEVICE_TABS)[number]["id"];
+
+/** The tabs this viewer has: only the owner tests a device. */
+export function deviceTabs(owner: boolean): readonly (typeof DEVICE_TABS)[number][] {
+  return DEVICE_TABS.filter((tab) => owner || tab.id !== "test");
+}
+
+/** The tab an address asks for (its #hash), or the first this viewer has. */
+export function deviceTabOf(hash: string, owner: boolean): DeviceTab {
+  const tabs = deviceTabs(owner);
+  return tabs.find((tab) => tab.id === hash.replace(/^#/u, ""))?.id ?? tabs[0]!.id;
+}
+
+/** The open tab lives in the address (#setup), so it survives a reload and can be linked to. */
+export function useDeviceTab(owner: boolean): [DeviceTab, (tab: DeviceTab) => void] {
+  const read = () => deviceTabOf(typeof window === "undefined" ? "" : window.location.hash, owner);
+  const [tab, setTab] = useState<DeviceTab>(read);
+  useEffect(() => {
+    const follow = () => setTab(deviceTabOf(window.location.hash, owner));
+    window.addEventListener("hashchange", follow);
+    return () => window.removeEventListener("hashchange", follow);
+  }, [owner]);
+  return [tab, (next) => {
+    window.history.replaceState(window.history.state, "", `${window.location.pathname}${window.location.search}#${next}`);
+    setTab(next);
+  }];
+}
+
+/** The row of tabs, drawn as the World's own tabs are: each a link to its #hash. */
+export function DeviceTabBar({ alias, owner, tab, onTab }: Readonly<{
+  alias: string; owner: boolean; tab: DeviceTab; onTab: (tab: DeviceTab) => void;
+}>) {
+  return (
+    <nav className="world-tabs device-tabs" aria-label={`${alias}'s page`}>
+      {deviceTabs(owner).map((item) => (
+        <a key={item.id} href={`#${item.id}`} aria-current={item.id === tab ? "page" : undefined} aria-controls={`device-tab-${item.id}`}
+          onClick={(event) => { event.preventDefault(); onTab(item.id); }}>{item.label}</a>
+      ))}
+    </nav>
+  );
+}
+
+/**
+ * One tab's sections, shown open. Every tab stays drawn and the others are hidden, so a half-filled form in Setup
+ * keeps what was typed while the owner tests the device.
+ */
+export function DeviceTabPanel({ id, tab, label, children }: Readonly<{ id: DeviceTab; tab: DeviceTab; label: string; children: ReactNode }>) {
+  return (
+    <div className="device-tab-panel" id={`device-tab-${id}`} aria-label={label} hidden={id !== tab}>
+      <SectionsOpen.Provider value>{children}</SectionsOpen.Provider>
+    </div>
   );
 }
 
@@ -313,7 +421,7 @@ export function AdvancedFold({ device, owner, setUse, returnState, movementState
   const away = device.capabilities.filter((capability) => useOf(capability) === "not_on_device");
   return (
     <Fold title="Advanced" hint="Safety limits, technical names, and anything this device doesn't have" label="Advanced"
-      className="device-advanced">
+      className="device-advanced" keepFolded>
       <SafetyLimits alias={device.alias} owner={owner} returnState={returnState} movementState={movementState} />
       <div className="device-section">
         <h4>Technical names</h4>

@@ -1036,6 +1036,31 @@ dialog.wt-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .world-skin .device-page .device-actions > button.secondary:not(:disabled) { color: var(--text); background: transparent; border-color: var(--border); }
 .world-skin .device-fold-body .form-section { margin-top: var(--s5); }
 
+/* The device page's tabs: Test it, What it can do, Activity, Setup. Each tab's sections are open panels. */
+.world-skin .device-tabs { margin: 0; }
+.world-skin .device-tabs a { display: inline-flex; align-items: center; min-height: 2.75rem; }
+.world-skin .device-tab-panel { display: flex; flex-direction: column; gap: var(--s4); }
+.world-skin .device-tab-panel[hidden] { display: none; }
+.world-skin .device-section-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s3); }
+.world-skin .device-section-head h3 { margin: 0; font-family: var(--font-body); font-size: 1.125rem; font-weight: 700; }
+.world-skin .device-section-head .muted { font-size: 0.875rem; }
+.world-skin .device-open-section > .device-fold-body { margin-top: var(--s3); }
+.world-skin .try-inline { display: flex; flex-direction: column; gap: var(--s3); }
+.world-skin .try-inline :is(p, h5) { margin: 0; }
+.world-skin .try-unavailable {
+  margin: 0; padding: var(--s2) var(--s3); color: var(--text); background: var(--tint);
+  border-left: 3px solid var(--caution); border-radius: var(--r);
+}
+.world-skin .connection-test { display: flex; flex-direction: column; gap: var(--s2); padding-top: var(--s4); border-top: 1px solid var(--rule); }
+.world-skin .connection-test h4 { margin: 0; font-size: 1rem; }
+.world-skin .connection-test p { margin: 0; }
+.world-skin .connection-test .device-checks { margin: 0; padding-left: var(--s5); }
+@media (max-width: 700px) {
+  .world-skin .device-tabs { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+  .world-skin .device-tabs a { justify-content: center; padding-inline: var(--s2); text-align: center; white-space: normal; }
+  .world-skin .device-tabs:has(> a:nth-child(3):last-child) { grid-template-columns: repeat(3, 1fr); }
+}
+
 /* A camera's Views and Recent stills: a grid of picture tiles, each with its caption and buttons under it. */
 .world-skin :is(.camera-views, .camera-stills) {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 7.75rem), 1fr)); gap: var(--s3);

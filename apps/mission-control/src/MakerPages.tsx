@@ -16,12 +16,15 @@ import {
   type GatewaySummary,
 } from "./Gateways.js";
 import { apiRequest, sendSignInLink, type SessionState } from "./session.js";
-import { BoundedPermission, useBoundedMovement } from "./BoundedMovement.js";
-import { ActivityAndChecks, AdvancedFold, Connection, DeviceChannelFeed, Fold, WhatItCanDo, type SetUse } from "./DevicePage.js";
+import { BoundedPermission, useBoundedMovement, type MovementCapabilityView } from "./BoundedMovement.js";
+import {
+  AdvancedFold, Connection, ConnectionTest, DeviceActivity, DeviceChannelFeed, DeviceTabBar, DeviceTabPanel, Fold, SafetyStatus,
+  useDeviceTab, WhatItCanDo, type SetUse,
+} from "./DevicePage.js";
 import { BodyKnowledge } from "./BodyKnowledge.js";
 import { MovesOnItsOwnNote, ViewsSection, WhereItMayLook } from "./CameraSteering.js";
 import { VoiceAndHearing } from "./VoiceAndHearing.js";
-import { DeviceAlerts, useReturnPolicy } from "./ReturnSafety.js";
+import { DeviceAlerts, useReturnPolicy, type ReturnPolicyView } from "./ReturnSafety.js";
 import { cardSummary, useOf } from "./device-summary.js";
 import { VERBS } from "./registry-find.js";
 import { Avatar } from "./ui/Avatar.js";
@@ -424,8 +427,8 @@ export function WorldPage({ session, navigate, address, initialWorld, deviceId }
     setTab(next);
   };
   /** A device's page has its own address, so it can be linked, reloaded and left with the back button. */
-  const openDevice = (deviceId: string) => {
-    window.history.pushState({}, "", `/worlds/${view.worldSlug}/devices/${deviceId}`);
+  const openDevice = (deviceId: string, tab?: string) => {
+    window.history.pushState({}, "", `/worlds/${view.worldSlug}/devices/${deviceId}${tab === undefined ? "" : `#${tab}`}`);
     window.dispatchEvent(new PopStateEvent("popstate"));
     window.scrollTo(0, 0);
   };
@@ -774,6 +777,47 @@ const HEARTBEATS: readonly Readonly<{ label: string; minutes: number | null }>[]
   { label: "Every 3 hours", minutes: 180 },
 ];
 
+/** "Write it for me" for the Scenario: a brief and the box's text in, a drafted Scenario in the box, unsaved. */
+function ScenarioBrief({ worldId, current, onDraft }: Readonly<{ worldId: string; current: string; onDraft: (scenario: string) => void }>) {
+  const [brief, setBrief] = useState("");
+  const [drafting, setDrafting] = useState(false);
+  const [notice, setNotice] = useState<string | undefined>(undefined);
+  const draft = async () => {
+    if (brief.trim() === "") return;
+    setDrafting(true);
+    setNotice(undefined);
+    try {
+      const result = await apiRequest<Readonly<{ scenario: string } | { notice: string }>>(`/api/worlds/${worldId}/director/draft`, {
+        method: "POST", body: { brief, current },
+      });
+      if ("notice" in result) {
+        setNotice(result.notice);
+      } else {
+        onDraft(result.scenario);
+        setNotice("Drafted. Read it through and change anything before you save.");
+      }
+    } catch (failure) {
+      setNotice(failure instanceof Error ? failure.message : "The draft didn't come out this time.");
+    } finally {
+      setDrafting(false);
+    }
+  };
+  return (
+    <details className="mate-brief">
+      <summary>Write it for me</summary>
+      <label htmlFor="director-brief">What should this world be like? One line is enough, or ask for a change to the scenario below</label>
+      <textarea id="director-brief" rows={4} maxLength={12_000} value={brief}
+        placeholder="A cosy cabin comedy: the Mates bicker like old friends, and only bother us when something really happens."
+        onChange={(event) => setBrief(event.target.value)} />
+      <button type="button" className="small-button" disabled={drafting || brief.trim() === ""} onClick={() => { void draft(); }}>
+        {drafting ? "Drafting…" : "Draft the scenario"}
+      </button>
+      <p className="muted">This replaces the scenario below. Nothing is saved until you save.</p>
+      {notice !== undefined && <p role="status">{notice}</p>}
+    </details>
+  );
+}
+
 /** The Director runs the World's Scenario: who speaks next, and what happens on each Heartbeat. */
 export function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldView; change: Change }>) {
   const [scenario, setScenario] = useState(view.world.scenario);
@@ -809,6 +853,7 @@ export function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldV
       <div className="wt-group">
         <div className="wt-group-label"><h4>Story</h4><p className="muted">What this world is about.</p></div>
         <div className="wt-group-fields">
+          <ScenarioBrief worldId={view.world.id} current={scenario} onDraft={setScenario} />
           <label htmlFor="director-scenario">Scenario</label>
           <textarea id="director-scenario" rows={5} maxLength={2000} value={scenario}
             placeholder="Keep the house safe: check the sensors and send someone to look when something seems wrong."
@@ -1276,11 +1321,16 @@ function trySimplestFirst<T extends Readonly<{ action?: TryCapability["action"] 
 const isSendHome = (capability: Readonly<{ action?: TryCapability["action"] }>) => capability.action?.do === "dock";
 
 /** Try it: one bounded action, run once by the device's board. Its fields are the ones its registry entry gives. */
-export function TryPanel({ device, capabilities: given, change, onDone }: Readonly<{
+export function TryPanel({ device, capabilities: given, change, onDone, unavailable = null, inline = false }: Readonly<{
   device: Device;
   capabilities: readonly Pick<TryCapability, "name" | "summary" | "action">[];
   change: Change;
-  onDone: () => void;
+  /** Closes the panel after Start, or on Cancel. Without it the panel stays open and has no Cancel. */
+  onDone?: (() => void) | undefined;
+  /** Why it can't be tried now (paused, offline, still busy): Start is unavailable and the reason is said. */
+  unavailable?: string | null;
+  /** Drawn inside the page's Test it tab: no box of its own, and no "Try it" heading over a choice of actions. */
+  inline?: boolean;
 }>) {
   const capabilities = trySimplestFirst(given);
   const [chosen, setChosen] = useState(capabilities[0]?.name ?? "");
@@ -1305,17 +1355,17 @@ export function TryPanel({ device, capabilities: given, change, onDone }: Readon
     return String(setting.default);
   };
   const valueOf = (name: string, setting: ActionSetting) => typed[`${capability.name}:${name}`] ?? fallback(name, setting);
-  const blocked = settings.some(([, setting]) => setting.type === "view") && viewNames.length === 0
-    ? "No views are saved yet: take a picture first, then save it as a view under Views." : null;
+  const blocked = unavailable ?? (settings.some(([, setting]) => setting.type === "view") && viewNames.length === 0
+    ? "No views are saved yet: take a picture first, then save it as a view under Views." : null);
   return (
-    <form className="found-panel" onSubmit={(event) => {
+    <form className={inline ? "try-inline" : "found-panel"} onSubmit={(event) => {
       event.preventDefault();
       if (blocked !== null) return;
       const given = Object.fromEntries(settings.map(([name, setting]) =>
         [name, setting.type === "number" ? Number(valueOf(name, setting)) : valueOf(name, setting)]));
-      void change(`/devices/${device.id}/try`, "POST", { capability: capability.name, settings: given }).then((ok) => { if (ok) onDone(); });
+      void change(`/devices/${device.id}/try`, "POST", { capability: capability.name, settings: given }).then((ok) => { if (ok) onDone?.(); });
     }}>
-      <h5>Try it{capabilities.length === 1 ? `: ${actionName(capability)}` : ""}</h5>
+      {inline && capabilities.length > 1 ? null : <h5>Try it{capabilities.length === 1 ? `: ${actionName(capability)}` : ""}</h5>}
       {capabilities.length > 1 && (
         <div className="try-choices" role="radiogroup" aria-label="Which action">
           {capabilities.map((item) => (
@@ -1347,14 +1397,14 @@ export function TryPanel({ device, capabilities: given, change, onDone }: Readon
           </label>
         );
       })}
-      {blocked !== null && <p className="form-error">{blocked}</p>}
+      {blocked !== null && <p className={unavailable !== null ? "try-unavailable" : "form-error"} role="status">{blocked}</p>}
       {settings.some(([, setting]) => setting.type === "view") && <p className="muted">It turns there, takes a still, holds, then turns back.</p>}
       <p className="muted">{device.gateway == null
         ? "It runs once, as soon as the board picks it up. Make sure the floor around it is clear."
         : "It runs once, as soon as its gateway picks it up, and only if the device itself shows it happened."}</p>
       <div className="found-actions">
         <button type="submit" className="small-button" disabled={blocked !== null}>Start</button>
-        <button type="button" onClick={onDone}>Cancel</button>
+        {onDone !== undefined && <button type="button" onClick={onDone}>Cancel</button>}
       </div>
     </form>
   );
@@ -1514,7 +1564,7 @@ function DeviceIcon({ category }: Readonly<{ category: string }>) {
   );
 }
 
-/** Try it and Send home, with the Try it panel. The card draws them with Open; the page draws them under Activity and checks. */
+/** Try it and Send home, with the Try it panel, drawn on the card with Open. The page has its own Test it tab. */
 function TryControls({ device, registry, change, children }: Readonly<{
   device: Device;
   registry: readonly DeviceModel[];
@@ -1545,6 +1595,40 @@ function TryControls({ device, registry, change, children }: Readonly<{
         {!open && children}
       </div>
     </>
+  );
+}
+
+/**
+ * Test it: run one of its actions once, with Start, and see how it went; Send home to stop it; its safety status; and
+ * its connection test. The actions are listed at once, with no Try it to press first.
+ */
+function TestIt({ device, registry, change, returnView, movementView }: Readonly<{
+  device: Device;
+  registry: readonly DeviceModel[];
+  change: Change;
+  returnView: ReturnPolicyView | null;
+  movementView: MovementCapabilityView | null;
+}>) {
+  const { tryables, busy, tryBlocked, home, homeBlocked } = tryState(device, registry);
+  useFollowBusy(busy, change);
+  return (
+    <Fold title="Test it" hint="Run one of its actions once and see how it went" label={`Test ${device.alias}`} className="device-section device-test">
+      {tryables.length > 0
+        ? <TryPanel device={device} capabilities={tryables} change={change} unavailable={tryBlocked} inline />
+        : <p className="muted">{tryBlocked}</p>}
+      {home !== undefined && (
+        <div className="device-actions">
+          <button type="button" className="secondary" disabled={homeBlocked !== null} title={homeBlocked ?? "Stop and go back to the dock, now."}
+            onClick={() => { void change(`/devices/${device.id}/try`, "POST", { capability: home.name, settings: {} }); }}>
+            Send home
+          </button>
+          {homeBlocked !== null && <span className="muted">{homeBlocked}</span>}
+        </div>
+      )}
+      {device.lastAction ? <ActionStatus action={device.lastAction} /> : <p className="muted">Nothing has been asked of it yet.</p>}
+      <SafetyStatus alias={device.alias} returnView={returnView} movementView={movementView} />
+      <ConnectionTest device={device} />
+    </Fold>
   );
 }
 
@@ -1599,6 +1683,7 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
   goBack: () => void;
 }>) {
   const [mode, setMode] = useState<"view" | "new-mate">("view");
+  const [tab, setTab] = useDeviceTab(owner);
   // Saving or cancelling the edit form starts it again from the device as it now is.
   const [formKey, setFormKey] = useState(0);
   const [confirming, setConfirming] = useState<"remove" | "detach" | null>(null);
@@ -1708,6 +1793,25 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
       </ul>
       {owner && mate && <PortraitDialog worldId={worldId} mate={mate} change={change} open={portraitOpen} onClose={() => setPortraitOpen(false)} />}
 
+      <DeviceTabBar alias={device.alias} owner={owner} tab={tab} onTab={setTab} />
+      {owner && (
+        <DeviceTabPanel id="test" tab={tab} label="Test it">
+          <TestIt device={device} registry={registry} change={change} returnView={returnState.view} movementView={movementState.view} />
+        </DeviceTabPanel>
+      )}
+      <DeviceTabPanel id="can-do" tab={tab} label="What it can do">
+        <WhatItCanDo device={device} showAges={tuya} {...(owner ? { setUse } : {})} permission={permission} />
+        <ViewsSection device={device} owner={owner} change={change} />
+        <BodyKnowledge device={device} mateName={mate?.name} owner={owner} change={change} />
+        <WhereItMayLook device={device} owner={owner} change={change} />
+        <VoiceAndHearing device={device} mate={mate} voices={voices} owner={owner} change={change} />
+        {device.capabilities.some((capability) => capability.name === REMOTE_UNLOCK) && <RemoteUnlockNote />}
+      </DeviceTabPanel>
+      <DeviceTabPanel id="activity" tab={tab} label="Activity">
+        <DeviceActivity device={device} feed={<DeviceChannelFeed worldId={worldId} deviceId={device.id} />} />
+      </DeviceTabPanel>
+
+      <DeviceTabPanel id="setup" tab={tab} label="Setup">
       {owner && (
         <Fold title={mate ? `The device and ${mate.name}` : "The device"} label="Edit the device"
           hint={mate ? `Its name, model and place, and ${mate.name}'s character` : "Its name, model and place, and giving it a character"}>
@@ -1751,19 +1855,6 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
         </Fold>
       )}
 
-      <WhatItCanDo device={device} showAges={tuya} {...(owner ? { setUse } : {})} permission={permission} />
-      <ViewsSection device={device} owner={owner} change={change} />
-      <BodyKnowledge device={device} mateName={mate?.name} owner={owner} change={change} />
-      <WhereItMayLook device={device} owner={owner} change={change} />
-      <VoiceAndHearing device={device} mate={mate} voices={voices} owner={owner} change={change} />
-      {device.capabilities.some((capability) => capability.name === REMOTE_UNLOCK) && <RemoteUnlockNote />}
-
-      <ActivityAndChecks device={device} alias={device.alias}
-        lastAction={device.lastAction ? <ActionStatus action={device.lastAction} /> : null}
-        returnView={returnState.view} movementView={movementState.view}
-        controls={owner ? <TryControls device={device} registry={registry} change={change} /> : null}
-        feed={<DeviceChannelFeed worldId={worldId} deviceId={device.id} />} />
-
       <Connection>
         {device.board && <p className={`muted board-line${device.board.online ? " board-online" : ""}`}>{boardLine(device.board)}</p>}
         <GatewayReach device={device} reachedByModel={!device.board && reachedByGateway(registry.find((model) => model.id === device.model.id))} />
@@ -1790,6 +1881,7 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
       </Connection>
 
       <AdvancedFold device={device} owner={owner} {...(owner ? { setUse } : {})} returnState={returnState} movementState={movementState} />
+      </DeviceTabPanel>
       {back}
 
       {owner && <ConfirmDialog open={confirming === "remove"} onClose={() => setConfirming(null)}
@@ -1864,10 +1956,11 @@ export function DeviceCard({ worldId, slug, device, mate, registry, change, open
   mate: Mate | undefined;
   registry: readonly DeviceModel[];
   change: Change;
-  open?: ((deviceId: string) => void) | undefined;
+  /** Opens the device's page, on one of its tabs when given. */
+  open?: ((deviceId: string, tab?: string) => void) | undefined;
   /** A Member who is not the owner sees the card and Open, and no button that changes the device. */
   owner?: boolean;
-  /** On the device page the card is the summary only: no Open, and Try it is under Activity and checks. */
+  /** On the device page the card is the summary only: no Open, and Try it is the page's Test it tab. */
   onPage?: boolean;
   /** On the device page the owner changes the Mate's portrait by pressing it. */
   onPortrait?: (() => void) | undefined;
@@ -1887,12 +1980,12 @@ export function DeviceCard({ worldId, slug, device, mate, registry, change, open
         {owner && <DeviceAlerts worldId={worldId} deviceId={device.id} alias={device.alias} stamp={device.lastReportedAt} />}
         {owner && !onPage && loginRefused && (
           <p className="device-alert" role="alert">
-            Its login was refused. <a href={href} onClick={(event) => openLink(event, open, device.id)}>Open its connection</a>
+            Its login was refused. <a href={`${href}#setup`} onClick={(event) => openLink(event, open, device.id, "setup")}>Open its connection</a>
           </p>
         )}
         {owner && !onPage && needsYou(device, registry) && (
           <p className="device-alert" role="alert">
-            Needs you: <a href={href} onClick={(event) => openLink(event, open, device.id)}>open it</a>
+            Needs you: <a href={`${href}#setup`} onClick={(event) => openLink(event, open, device.id, "setup")}>open it</a>
           </p>
         )}
       </div>
@@ -1949,10 +2042,11 @@ export function DeviceCard({ worldId, slug, device, mate, registry, change, open
 }
 
 /** Open a device's page without leaving the app, unless the click means a new tab or window. */
-function openLink(event: MouseEvent<HTMLAnchorElement>, open: ((deviceId: string) => void) | undefined, deviceId: string): void {
+function openLink(event: MouseEvent<HTMLAnchorElement>, open: ((deviceId: string, tab?: string) => void) | undefined, deviceId: string,
+  tab?: string): void {
   if (open === undefined || event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
   event.preventDefault();
-  open(deviceId);
+  open(deviceId, tab);
 }
 
 type SetupDevice = MemberWorldView["smallWorld"]["devices"][number];

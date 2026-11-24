@@ -1,6 +1,8 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
+import { BOUNDED_MOVEMENT_CAPABILITY } from "@dead-reckoning/domain";
+
 import { BRIEF_COUNT, BRIEF_WORDS, briefWords, capabilityBriefs, LIMITS, type BodyCapability, type BodyNow } from "./capability-brief.js";
 import { mateSystem, THINK_SYSTEM } from "./channel.js";
 
@@ -45,6 +47,18 @@ describe("Capability_Briefs (A Mate knows its Body, Requirement 1)", () => {
     expect(body.actions[1]).toEqual({ what: "Plays a line through the speaker.", working: true, purpose: speaker.purpose, use: "yourself", sayAloud: true, limits: [] });
     expect(body.actions[2]).not.toHaveProperty("forItself");
     expect(body.others).toEqual([{ what: "Lights the LEDs.", working: true, purpose: lights.purpose, use: "owner_only", limits: [] }]);
+  });
+
+  it("gives steering the platform's words, so a Mate knows how to write steps and what it is for", () => {
+    const steer: BodyCapability = { name: BOUNDED_MOVEMENT_CAPABILITY, kind: "physical_action", summary: BOUNDED_MOVEMENT_CAPABILITY, status: "available", travels: true };
+    const brief = capabilityBriefs([steer], calm).actions[0]!;
+    expect(brief).toMatchObject({ id: BOUNDED_MOVEMENT_CAPABILITY, working: true, use: "propose", limits: [LIMITS.approval] });
+    expect(brief.what).toMatch(/^Steer your Body yourself, step by step: a straight step .* a turn step .* each at a speed\.$/u);
+    expect(brief.purpose).toMatch(/^Explore and go where you choose/u);
+    expect(brief).not.toHaveProperty("forItself");
+    expect(briefWords(brief)).toBeLessThanOrEqual(BRIEF_WORDS);
+    // A model that gives its own words keeps them.
+    expect(capabilityBriefs([{ ...steer, purpose: "Its own." }], calm).actions[0]).toMatchObject({ what: BOUNDED_MOVEMENT_CAPABILITY, purpose: "Its own." });
   });
 
   it("says each limit in the platform's words", () => {

@@ -73,7 +73,7 @@ This story excludes:
 
 1. THE Device_Card SHALL show an Alert_Strip above everything else when the device has a missed-return alert, and SHALL show nothing there when it has none.
 2. THE Alert_Strip SHALL say what the Return safety section says about the alert today: who missed it, why, the deadline, whether home is confirmed, and the alarm on the device.
-3. WHEN the device's last Check_Round carried the Reach_Reason `login`, THE Alert_Strip SHALL say its login was refused, with a link that opens the Connection section of the Device_Page.
+3. WHEN the device's last Check_Round carried the Reach_Reason `login`, THE Alert_Strip SHALL say its login was refused, with a link that opens the Device_Page on the tab that holds its Connection section (Setup).
 4. THE Alert_Strip SHALL NOT repeat the Status_Line. An offline device is told by the Status_Line alone.
 5. THE Alert_Strip SHALL NOT show anything that is only informational. Informational facts belong to the Status_Line or the Device_Page.
 
@@ -121,10 +121,16 @@ This story excludes:
 
 #### Acceptance Criteria
 
-1. THE Device_Page SHALL show, in order: a way back to the World's Mates and devices tab, the Device_Card's summary, What it can do, Activity and checks, Connection, and the Advanced_Fold.
+1. THE Device_Page SHALL show a way back to the World's Mates and devices tab, the Device_Card's summary, and then four tabs, one shown at a time:
+   - **Test it**, for the owner only, and the tab the page opens on for the owner: the Try it panel, Send home where it applies, the last action and its outcome, the Return safety and Bounded movement status lines, and the Connection test.
+   - **What it can do**, the tab the page opens on for any other Member: its actions and senses, and the sections that belong to them, such as a camera's Views and where it may look, and a voice.
+   - **Activity**: when it last reported, its recent readings with their times, and its lines in the Channel.
+   - **Setup**: the device and its Mate's character, Connection, and the Advanced_Fold.
+
+   The open tab SHALL be part of the page's address, so a reload or a link opens the same tab. Inside a tab each section SHALL be shown open, except the Advanced_Fold. A tab that is not shown SHALL keep what the owner typed in it. (Owner's change, 24 November 2026: the page read as one long scroll of different jobs, with testing, the most common one, at the end.)
 2. WHAT it can do SHALL list the device's actions and senses that are not Not_On_Device, with Card_Groups, the More_List and each capability's status as Tidy device cards Requirements 1 and 4 describe, and SHALL show on each capability one Use_Switch.
 3. EACH capability in What it can do SHALL have a menu with one choice, "This device doesn't have it", that sets it Not_On_Device (Requirement 7). A Group_Row has one Use_Switch and one menu for all its senses.
-4. Activity and checks SHALL show the last action and its outcome, the device's recent readings with their times, each check of the last Check_Round with its result and Reach_Reason, the Return safety and Bounded movement status lines (such as "Return policy: ready" and when it was last checked on the device), and the Try it panel.
+4. THE Test it tab SHALL list the actions that can be tried, with Start, without a Try it button to press first. WHEN the device can't be tried now (paused, unreachable, or still doing the last action), THE tab SHALL say why in words and Start SHALL be unavailable. THE Connection test SHALL show each check of the last Check_Round with its result and Reach_Reason: how many worked, each check that didn't work in full, and the ones that worked folded under their count.
 5. Connection SHALL show how the device is reached (board, Gateway or direct), whether that is online, when it was last visited, the update command where the Gateway needs one, and the login command and setup steps only when Tidy device cards Requirement 3 says they are needed.
 6. A Device_Page for a device that does not exist in the World, or that the viewer may not see, SHALL say so and link back to the Crew list. It SHALL NOT reveal whether the device exists in another World. A public visitor who opens a Device_Page address SHALL get the same state, with a link to the public World page.
 7. THE Device_Page SHALL be laid out in the same way for every device, from its registry entry and the owner's choices. No code SHALL name a device, a model or a capability. A test SHALL show it on a camera-shaped, a lock-shaped and a robot-shaped entry.

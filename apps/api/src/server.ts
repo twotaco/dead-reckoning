@@ -152,7 +152,7 @@ const users = pool && runner && supabaseUrl && supabaseIssuer && supabasePublish
           }
         : undefined,
       { services: socialServices, ...(process.env.ANIMATES_PUBLIC_ORIGIN ? { publicOrigin: process.env.ANIMATES_PUBLIC_ORIGIN } : {}) },
-      // Mates drafted from a brief: Gemini on Vertex AI, in the Channel's project and with the Channel's Mate model.
+      // Mates and Scenarios drafted from a brief: Gemini on Vertex AI, in the Channel's project and with the Channel's Mate model.
       process.env.GEMINI_GCP_PROJECT
         ? new VertexMateDrafter({
             project: process.env.GEMINI_GCP_PROJECT,

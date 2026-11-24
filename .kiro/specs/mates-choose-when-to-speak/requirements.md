@@ -151,7 +151,7 @@ Replaces the spending-alarm sentence of dead-reckoning requirement 3.13: "A spen
 3. FOR a live World, THE maker SHALL be able to read each Mate's Thoughts and Urges for a turn through the Animates MCP's turn facts, beside what it said.
 4. THE worker building this story SHALL NOT call a real model (Bedrock or Vertex AI). The owner's side runs the scenes.
 
-### Requirement 10: A Mate's Character, Easy to Write
+### Requirement 10: A Mate's Character and the World's Scenario, Easy to Write
 
 Added 24 November 2026. The Mate form offered only a name, "who they are" in 300 characters, and traits, while the platform already gave each Mate a voice, a lens, recurring concerns, established facts and sample lines that only a World's setup file could set. The form never showed them, so an owner couldn't see or change all of what a Mate was given.
 
@@ -168,6 +168,7 @@ Added 24 November 2026. The Mate form offered only a name, "who they are" in 300
 7. THE limits SHALL be the same wherever a Mate is set: the form, the API, and the Animates MCP's `draft_mate_onboarding`, which SHALL accept the voice, background and sample lines as well.
 8. THE voice, background and sample lines SHALL be shown to the World's members and SHALL NOT be shown on the public World page. Cards and lists SHALL show the start of a long "who they are", in whole words.
 9. A save that sends no voice, background or sample lines, such as from the voice and hearing panel, SHALL leave them as they are.
+10. WHERE the owner writes a brief, THE Director settings SHALL draft the World's Scenario (up to 2,000 characters) from it with one model call, given the World's name and description, its Mates, and the Scenario as it stands in the box, unsaved edits included, so a brief can ask for a change to it. The draft SHALL fill the Scenario box, SHALL be counted as in 10.6, and SHALL save nothing until the owner saves.
 
 ### Requirement 9: Record What This Story Replaced
 

@@ -667,6 +667,13 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
         { mateId: request.body?.mateId, deviceId: request.body?.deviceId })),
   );
 
+  // The World's Scenario drafted from a brief. Nothing is saved: the owner reads it and saves the Director settings.
+  api.post<{ Params: WorldParams; Body: { brief?: unknown; current?: unknown } }>(
+    "/api/worlds/:environmentId/director/draft",
+    (request, reply) => send(reply, () =>
+      users.draftScenario(bearerToken(request), request.params.environmentId, request.body?.brief, request.body?.current)),
+  );
+
   // A Mate's portrait: paint a draft to preview, then save it, or remove it with { imageId: null }.
   api.post<{ Params: WorldParams & { mateId: string }; Body: { note?: unknown } }>(
     "/api/worlds/:environmentId/mates/:mateId/portrait/design",

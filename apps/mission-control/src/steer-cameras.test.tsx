@@ -141,8 +141,8 @@ describe("the card's notes (9.1, 9.2, 10.3)", () => {
     const page = html(<DevicePage view={view} deviceId="cam" change={change} owner goBack={() => undefined} />);
     expect(page).toContain("Cottage iMac needs updating to turn this camera");
     expect(page).toContain(GATEWAY_UPDATE_COMMAND);
-    expect(page).toContain("<span>Views</span>");
-    expect(page).toContain("<span>Where it may look</span>");
+    expect(page).toContain("<h3>Views</h3>");
+    expect(page).toContain("<h3>Where it may look</h3>");
   });
 });
 
