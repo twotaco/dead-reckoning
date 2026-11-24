@@ -96,8 +96,9 @@ class SharedRuntimeTest(unittest.TestCase):
     def test_the_check_sequence_starts_on_the_dock_and_is_returned_by_safe_return_home(self):
         shared = Shared()
         steps = shared.steps()
+        # Away from the dock after the undock (2026-11-24: back 10 cm, then a turn, swung onto the dock's plate).
         self.assertEqual([(s.kind, s.direction, s.travel) for s in steps],
-                         [("straight", "reverse", 100.0), ("turn", "left", 30.0), ("straight", "forward", 100.0)])
+                         [("straight", "forward", 100.0), ("turn", "left", 30.0), ("straight", "forward", 100.0)])
         self.assertEqual(shared.local.readiness, "available")
         result = shared.executor().execute("action-1", bm.Verification([], binding={}, steps=steps),
                                            shared.clock.mono + 120)
@@ -108,11 +109,12 @@ class SharedRuntimeTest(unittest.TestCase):
         self.assertEqual(session["departurePoint"]["kind"], "movement_session_zero")
         self.assertEqual((session["departurePoint"]["linearDistance"]["value"],
                           session["departurePoint"]["turn"]["value"]), (0, 0))
-        # movement_ended commits the return transition, then Safe Return Home takes its first
-        # return step at once: completions after the third are its own.
-        outward = session["stepCompletions"][:3]
-        self.assertEqual([c["sequence"] for c in outward], [1, 2, 3])
-        self.assertLess(outward[0]["linearDistance"]["value"], -99)  # backed off the dock
+        # On the dock, it always backs out 25 cm and turns around first; then the sequence's own steps.
+        undock, outward = session["stepCompletions"][:2], session["stepCompletions"][2:5]
+        self.assertLess(undock[0]["linearDistance"]["value"], -249)
+        self.assertGreater(abs(undock[1]["turn"]["value"]), 179)
+        self.assertEqual([c["sequence"] for c in outward], [3, 4, 5])
+        self.assertGreater(outward[0]["linearDistance"]["value"], 99)
         self.assertGreater(outward[1]["turn"]["value"], 29)
         self.assertGreater(outward[2]["linearDistance"]["value"], 99)
         self.assertEqual(session["phase"], PHASE_RETURN_IN_PROGRESS)
@@ -123,7 +125,7 @@ class SharedRuntimeTest(unittest.TestCase):
         session = shared.rig.session()
         self.assertEqual(session["phase"], PHASE_RETURNED)
         # The Roomba's own Seek Dock took it home; it drove no route of its own.
-        self.assertEqual(len(session["stepCompletions"]), 3)
+        self.assertEqual(len(session["stepCompletions"]), 5)  # the 2 undock steps, then the check's 3
         self.assertTrue(shared.roomba.sent(rd.OP_SEEK_DOCK))
         text = json.dumps(shared.rig.saved())
         for raw in ('"ticks"', '"left"', '"right"', '"pose"', '"waypoint"', '"conditions"'):
@@ -168,7 +170,7 @@ class SharedRuntimeTest(unittest.TestCase):
         # The part of the step it drove before the cliff is measured after the stop and saved.
         self.assertEqual([c["sequence"] for c in session["stepCompletions"]], [1])
         self.assertLess(session["stepCompletions"][0]["linearDistance"]["value"], 0)
-        self.assertTrue(result["stepMeasurements"][0]["partial"])
+        self.assertTrue(result["undock"][0]["partial"])  # the cliff came while it backed off the dock
         # Outside a loop, a guard stop still ends the movement and the Body returns.
         self.assertEqual(session["phase"], PHASE_RETURN_IN_PROGRESS)
         self.assertEqual(session["returnReason"], "guard_stop")
@@ -219,8 +221,8 @@ class MovementCheckTest(unittest.TestCase):
         evidence = self.check()
         self.assertTrue(evidence["passed"], evidence["checks"])
         names = [c["name"] for c in evidence["checks"]]
-        self.assertEqual(names, ["revisions", "sequence", "step 1 reverse", "step 2 left", "step 3 forward",
-                                 "stops", "route record", "routine readings", "home"])
+        self.assertEqual(names, ["revisions", "sequence", "step 1 forward", "step 2 left", "step 3 forward",
+                                 "stops", "clear of home", "route record", "routine readings", "home"])
         local = self.movement.local()
         self.assertEqual(local.readiness, "available")
         self.assertEqual(local.validation["semanticKey"], evidence["validationKey"])
@@ -240,14 +242,14 @@ class MovementCheckTest(unittest.TestCase):
         steps = shared.steps()
         result = {"terminalReason": "complete", "observedEffectResponses": [{"stopped": True}],
                   "stepMeasurements": [
-                      {"position": 1, "linearDistance": {"value": -90.0, "unit": "mm"}, "turn": {"value": 0, "unit": "degrees"}},
+                      {"position": 1, "linearDistance": {"value": 90.0, "unit": "mm"}, "turn": {"value": 0, "unit": "degrees"}},
                       {"position": 2, "linearDistance": {"value": 0.0, "unit": "mm"}, "turn": {"value": 30.5, "unit": "degrees"}},
                       {"position": 3, "linearDistance": {"value": 160.0, "unit": "mm"}, "turn": {"value": 0, "unit": "degrees"}}]}
         session = {"departurePoint": {"kind": "movement_session_zero"}, "phase": "returned", "causalReadings": [],
                    "stepCompletions": [{"sequence": n} for n in (1, 2, 3)]}
         checks = bm.movement_check_results(steps, result, session, shared.local, shared.snapshot.parsed_policy)
         failed = [c["name"] for c in checks if not c["ok"]]
-        self.assertEqual(failed, ["step 1 reverse", "step 3 forward"])  # 90 of 100 mm; 160 overran 100 + 45
+        self.assertEqual(failed, ["step 1 forward", "step 3 forward"])  # 90 of 100 mm; 160 overran 100 + 45
 
     def test_an_unready_board_runs_nothing(self):
         shared = Shared()

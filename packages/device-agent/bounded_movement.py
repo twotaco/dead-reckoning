@@ -70,13 +70,19 @@ END_GUARD_STOP = "guard_stop"
 END_HARD_LIMIT = "hard_limit"
 END_FAILURE = "failure"
 
-# Undocking (Mates Choose to Move): a sequence that starts on the Home Base first backs
-# straight out and turns around, so the Mate's own steps start clear of the dock. Measured
-# on the 960 on 2026-11-24: its light bumper stops seeing the dock about 6 cm out, and a
-# half turn 20 cm out stayed clear. Skipped when the Mate's first step already backs out.
-UNDOCK_REVERSE_MM = 200.0
+# Undocking (Mates Choose to Move): a sequence that starts on the Home Base always backs
+# straight out and turns around first, so the Mate's own steps start clear of the dock.
+# Measured on the 960 on 2026-11-24: its light bumper stops seeing the dock about 6 cm out,
+# and a half turn 20 cm out stayed clear; a 30-degree turn 10 cm out swung its side onto
+# the dock's plate and moved the dock. So it backs out 25 cm, never less than 20.
+UNDOCK_REVERSE_MM = 250.0
 UNDOCK_TURN_DEGREES = 180.0
 UNDOCK_SPEED_MM_PER_S = 100.0
+# The Home zone: in a session that began on the Home Base, within this distance of where
+# the Body sat on it, no turn starts and no straight move may bring it closer; either is
+# stopped as a guard stop before it can strike the dock. Return is the model's own docking.
+HOME_ZONE_MM = 200.0
+HOME_ZONE_CONDITION = "homeZone"
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _REVISION = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
@@ -840,6 +846,9 @@ class BoundedSequenceExecutor(object):
         self._propelled = False
         self._loop = None  # type: Optional[str]
         self._completion_offset = 0  # undock steps come first in the session's Step Completions
+        self._undocking = False
+        # A session that began on the Home Base: its Step Completions so far, oldest first (the Home zone); else None.
+        self._home_route = None  # type: Optional[List[Dict[str, Any]]]
         self._look_again = None  # type: Optional[Callable[[Dict[str, Any]], bool]]
         self.status = {"state": "verifying", "activeStep": None, "stopState": None,
                        "terminalReason": None, "movementSessionId": None}
@@ -861,7 +870,8 @@ class BoundedSequenceExecutor(object):
 
     def execute(self, action_id: str, verification: Verification, hard_deadline: float,
                 continues_action_id: Optional[str] = None, loop: Optional[str] = None,
-                look_again: Optional[Callable[[Dict[str, Any]], bool]] = None) -> Dict[str, Any]:
+                look_again: Optional[Callable[[Dict[str, Any]], bool]] = None,
+                home_route: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
         """
         Runs the steps in order; returns the factual Sequence Execution Result.
 
@@ -874,6 +884,8 @@ class BoundedSequenceExecutor(object):
         """
         self._loop = loop
         self._look_again = look_again
+        # A continuation in a session that began on the Home Base: its route so far, from the agent.
+        self._home_route = copy.deepcopy(home_route) if home_route is not None else None
         self._result["approvedCommandSha256"] = verification.digest
         if not verification.ok:
             return self._finish_without_session("refused: " + "; ".join(verification.failures[:6]))
@@ -925,11 +937,9 @@ class BoundedSequenceExecutor(object):
     # -- undocking
 
     def _should_undock(self, steps: List[PlannedStep]) -> bool:
-        """On the Home Base, unless the Mate's own first step already backs straight out."""
+        """On the Home Base, always: whatever the Mate planned, it starts clear of the dock."""
         on_home_base = getattr(self._driver, "on_home_base", None)
         if on_home_base is None or "reverse" not in self._local.guard_directions:
-            return False
-        if steps and steps[0].kind == "straight" and steps[0].direction == "reverse":
             return False
         try:
             return on_home_base() is True
@@ -945,12 +955,35 @@ class BoundedSequenceExecutor(object):
             steps.append(PlannedStep(2, "turn", turn, UNDOCK_TURN_DEGREES, TURN_UNIT, UNDOCK_SPEED_MM_PER_S, 4.0))
         measured = []  # type: List[Dict[str, Any]]
         self._result["undock"] = measured
+        self._home_route = []  # this session began on the Home Base: the zone applies from here on
+        self._undocking = True
         for step in steps:
             reason = self._run_step(step, hard_deadline, into=measured)
             if reason is not None:
                 return reason
+        self._undocking = False
         self._completion_offset = len(steps)
         return None
+
+    # -- the Home zone
+
+    def _zone_route(self) -> Optional[List[Dict[str, Any]]]:
+        """The session's Step Completions so far when it began on the Home Base (the zone applies), else None."""
+        if self._undocking or self._home_route is None:
+            return None
+        return self._home_route
+
+    def _zone_stop(self, step: PlannedStep, distance: float, measurements: List[Dict[str, Any]],
+                   baseline: Optional[Dict[str, Any]]) -> str:
+        """Stops before the Body can strike its dock: an ordinary guard stop, with the zone as its condition."""
+        reading = {"available": True, "valid": True, "direction": self._local.guard_directions.get(step.direction),
+                   "conditions": [HOME_ZONE_CONDITION], "distanceFromHomeMm": round(distance, 1),
+                   "ageSeconds": 0.0, "at": _iso(self._wall())}
+        self._result["homeZone"] = True
+        self._guard_failure(reading, "too close to its home (%.0f mm, within %.0f mm)" % (distance, HOME_ZONE_MM))
+        if baseline is not None:
+            self._record_partial(step, baseline, measurements)
+        return END_GUARD_STOP
 
     # -- one step
 
@@ -969,6 +1002,8 @@ class BoundedSequenceExecutor(object):
         if fact is None:
             return
         into.append(dict(fact, position=step.position, partial=True))
+        if self._home_route is not None:
+            self._home_route.append({"linearDistance": fact["linearDistance"], "turn": fact["turn"]})
         try:
             self._supervisor.append_step_completion(self._session, {
                 "sequence": step.position + self._completion_offset, "linearDistance": fact["linearDistance"],
@@ -991,6 +1026,12 @@ class BoundedSequenceExecutor(object):
         if not isinstance(baseline, dict) or baseline.get("valid") is not True:
             self._fail_stop("step %d: the measurement could not start" % step.position)
             return END_FAILURE
+
+        home = self._zone_route()
+        start_pose = _pose(home) if home is not None else None
+        if start_pose is not None and math.hypot(start_pose[0], start_pose[1]) < HOME_ZONE_MM and step.kind != "straight":
+            # No turn starts inside the Home zone: a turning Body sweeps its sides across the dock.
+            return self._zone_stop(step, math.hypot(start_pose[0], start_pose[1]), measurements, None)
 
         # Every required reading before the pending propulsion.
         reading, problem = self._checked_guard(guard_direction, rule, response_limit)
@@ -1049,6 +1090,12 @@ class BoundedSequenceExecutor(object):
                 self._fail_stop("step %d: the measurement was unavailable or invalid" % step.position)
                 return END_FAILURE
             last_valid = fact
+            if start_pose is not None and step.kind == "straight":
+                before = math.hypot(start_pose[0], start_pose[1])
+                x, y, _ = _advance(start_pose, fact["linearDistance"]["value"], 0.0)
+                now = math.hypot(x, y)
+                if now < HOME_ZONE_MM and now < before:
+                    return self._zone_stop(step, now, measurements, baseline)
             progress = sign * (fact["linearDistance"]["value"] if step.kind == "straight" else fact["turn"]["value"])
             if progress < -tolerance:
                 self._fail_stop("step %d moved the wrong way" % step.position)
@@ -1077,6 +1124,8 @@ class BoundedSequenceExecutor(object):
             self._fail_stop("step %d's completion was not saved (%s)" % (step.position, type(error).__name__))
             return END_FAILURE
         self._result["durableStepCompletionIds"].append("%s:%d" % (session, step.position + self._completion_offset))
+        if self._home_route is not None:
+            self._home_route.append(completion)
         return None
 
     # -- helpers
@@ -1187,6 +1236,24 @@ class BoundedSequenceExecutor(object):
         return self._propelled
 
 
+def _advance(pose: Tuple[float, float, float], linear: float, turn_degrees: float) -> Tuple[float, float, float]:
+    """One Step Completion's effect on a pose: it turns (degrees, left positive), then drives (mm, forward positive)."""
+    x, y, heading = pose
+    heading += math.radians(turn_degrees)
+    return x + linear * math.cos(heading), y + linear * math.sin(heading), heading
+
+
+def _pose(completions: List[Dict[str, Any]]) -> Tuple[float, float, float]:
+    """Where the Body is from its zero origin, by its ordered Step Completions."""
+    pose = (0.0, 0.0, 0.0)
+    for entry in completions:
+        try:
+            pose = _advance(pose, float(entry["linearDistance"]["value"]), float(entry["turn"]["value"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return pose
+
+
 def _measurement_fact(measured: Any) -> Optional[Dict[str, Any]]:
     """A measurement in registry units, or None when it is unavailable, malformed, or the wrong unit."""
     if not isinstance(measured, dict) or measured.get("valid") is not True:
@@ -1259,10 +1326,11 @@ CHECK_LIMITATIONS = ("A guard stop while moving and a failed stop were checked a
 
 def validation_sequence(policy: Dict[str, Any], settings: Dict[str, Any]) -> Dict[str, Any]:
     """
-    The short sequence a supervised check drives: back out, turn, drive forward,
-    one step for each kind and straight direction the policy enables. Each value
-    is at least the Safe Minimum and inside the active limits, so it starts from
-    the dock and stays within a small indoor space.
+    The short sequence a supervised check drives after its undock: forward, turn,
+    forward, away from the dock. (Its old back out, turn, forward, from the dock,
+    swung the Body's side onto the dock's plate on 2026-11-24.) The undock backs
+    straight out first, so reverse is driven and measured too. Each value is at
+    least the Safe Minimum and inside the active limits.
     """
     def value(name: str, wanted: float) -> float:
         definition = policy["values"][name]
@@ -1271,9 +1339,8 @@ def validation_sequence(policy: Dict[str, Any], settings: Dict[str, Any]) -> Dic
     speed = value("speed", 100.0)
     steps = []
     enabled = policy["enabledDirections"]
-    order = [("straight", d) for d in enabled["straight"] if d == "reverse"] \
-        + [("turn", d) for d in enabled["turn"][:1]] \
-        + [("straight", d) for d in enabled["straight"] if d == "forward"]
+    ahead = [("straight", d) for d in enabled["straight"] if d == "forward"]
+    order = ahead + [("turn", d) for d in enabled["turn"][:1]] + ahead
     for kind, direction in order:
         limit_name = policy["directionValues"][kind][direction]
         unit = policy["values"][limit_name]["unit"]
@@ -1325,11 +1392,15 @@ def movement_check_results(steps: List[PlannedStep], result: Dict[str, Any], ses
         check("home", False, "no Movement Session")
         return checks
     completions = session.get("stepCompletions") or []
-    outward = completions[:len(steps)]
+    undock = result.get("undock") or []
+    outward = completions[len(undock):len(undock) + len(steps)]
+    check("clear of home", not result.get("homeZone") and (bool(undock) or not session.get("departedHome")),
+          "undocked %d step(s) first and stayed clear of its home" % len(undock) if not result.get("homeZone")
+          else "it was stopped for coming too close to its home")
     point = session.get("departurePoint") or {}
     facts_only = all(set(c) <= {"sequence", "linearDistance", "turn", "completedAt"} for c in completions)
     check("route record", point.get("kind") == "movement_session_zero" and facts_only
-          and [c.get("sequence") for c in outward] == list(range(1, len(steps) + 1)),
+          and [c.get("sequence") for c in outward] == list(range(len(undock) + 1, len(undock) + len(steps) + 1)),
           "zero origin and %d ordered completions" % len(outward))
     causal = session.get("causalReadings") or []
     check("routine readings", not causal, "no guard or battery reading was saved" if not causal

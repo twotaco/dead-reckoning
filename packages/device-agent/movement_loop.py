@@ -85,6 +85,8 @@ def look_again_fact(action_id: str, terminal: str, result: Dict[str, Any], facin
         "execution_failure": "it stopped after a failure",
         "stale": "it did not run: the Body was no longer where the move was planned from",
     }.get(terminal, terminal)
+    if terminal == "guard_failure" and result.get("homeZone"):
+        ending = "it stopped short of its home: it was too close to turn or move nearer"
     looked = "" if picture else (" The picture after it could not be taken." if look_failed else " No picture was taken.")
     undocked = "First it backed off its dock and turned around by itself. " if result.get("undock") else ""
     partial = any(step.get("partial") for step in result.get("stepMeasurements") or [] if isinstance(step, dict))

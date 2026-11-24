@@ -1538,8 +1538,23 @@ class ActionRunner:
         movement = self.movement
 
         def execute(continues, intent, look):
-            return executor.execute(claimed["actionId"], verification, time.monotonic() + MOVEMENT_HARD_LIMIT_SECONDS,
-                                    continues_action_id=continues, loop=intent, look_again=look)
+            # The Home zone: a continuation in a session that began on the Home Base carries its route so far.
+            home_route = None
+            waiting = return_home.waiting_session(self.supervisor) if continues else None
+            if waiting is not None:
+                try:
+                    route = return_home.route_so_far(self.supervisor, waiting[0])
+                    home_route = route["completions"] if route["departedHome"] else None
+                except ValueError:
+                    home_route = None
+            result = executor.execute(claimed["actionId"], verification, time.monotonic() + MOVEMENT_HARD_LIMIT_SECONDS,
+                                      continues_action_id=continues, loop=intent, look_again=look, home_route=home_route)
+            if result.get("undock") and result.get("movementSessionId"):
+                try:
+                    return_home.note_departed_home(self.supervisor, result["movementSessionId"])
+                except (ValueError, OSError):
+                    pass  # the session has already ended: there is no next sequence to keep clear
+            return result
 
         def finish(sent, outcome, result):
             session = result.get("movementSessionId")

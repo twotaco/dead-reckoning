@@ -2972,6 +2972,22 @@ def waiting_session(supervisor: ReturnSupervisor) -> Optional[Tuple[str, str]]:
         return session["sessionId"], session["actionId"]
 
 
+def note_departed_home(supervisor: ReturnSupervisor, movement_session_id: str) -> None:
+    """Durably marks that a Movement Session began on the Home Base, so its zero origin is where Home is (Home zone)."""
+    with supervisor._lock:  # noqa: SLF001
+        session = supervisor._require_session(movement_session_id)  # noqa: SLF001
+        if session.get("departedHome") is not True:
+            supervisor._commit_session(session, lambda s: s.__setitem__("departedHome", True))  # noqa: SLF001
+
+
+def route_so_far(supervisor: ReturnSupervisor, movement_session_id: str) -> Dict[str, Any]:
+    """Whether a Movement Session began on the Home Base, and a copy of its ordered Step Completions."""
+    with supervisor._lock:  # noqa: SLF001
+        session = supervisor._require_session(movement_session_id)  # noqa: SLF001
+        return {"departedHome": session.get("departedHome") is True,
+                "completions": copy.deepcopy(session["stepCompletions"])}
+
+
 def end_waiting(supervisor: ReturnSupervisor, reason: str) -> bool:
     """Ends a waiting Movement_Loop: Safe Return Home starts return. False when nothing was waiting."""
     with supervisor._lock:  # noqa: SLF001

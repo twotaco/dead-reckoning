@@ -630,12 +630,23 @@ class UndockTest(unittest.TestCase):
         self.assertEqual([m["position"] for m in result["stepMeasurements"]], [1])
         self.assertEqual([c["sequence"] for c in rig.sup.completions], [1, 2, 3])
 
-    def test_away_from_home_or_when_the_mate_backs_out_itself_there_is_no_undock(self):
-        for home, steps in ((False, [straight(mm=100)]), (True, [straight("reverse", mm=100), turn()])):
-            rig = self.rig(home=home)
-            result = rig.run(steps)
-            self.assertNotIn("undock", result)
-            self.assertEqual([t[2] for t in rig.effects() if t[1] == "propulsion"], [s.direction for s in steps])
+    def test_away_from_home_there_is_no_undock(self):
+        rig = self.rig(home=False)
+        result = rig.run([straight(mm=100)])
+        self.assertNotIn("undock", result)
+        self.assertEqual([t[2] for t in rig.effects() if t[1] == "propulsion"], ["forward"])
+
+    def test_on_the_home_base_it_always_undocks_and_the_home_zone_stops_a_reverse_back_toward_the_dock(self):
+        # The plan a Mate made in replays when told to back off and turn: after the undock, its own reverse
+        # would go rear-first onto the dock's plate. The Home zone stops it, as an ordinary guard stop.
+        rig = self.rig(home=True)
+        result = rig.run([straight("reverse", mm=150), turn("left", degrees=180), straight(mm=400)])
+        self.assertEqual(result["terminalReason"], "guard_stop")
+        self.assertTrue(result["homeZone"])
+        self.assertEqual([t[2] for t in rig.effects() if t[1] == "propulsion"], ["reverse", "right", "reverse"])
+        moved = result["stepMeasurements"][0]
+        self.assertTrue(moved["partial"])
+        self.assertLess(abs(moved["linearDistance"]["value"]), 100)  # stopped before it came within 200 mm of home
 
     def test_a_guard_stop_while_undocking_ends_the_sequence_there(self):
         rig = self.rig(home=True)
@@ -662,3 +673,33 @@ class GuardRetryTest(unittest.TestCase):
         rig.driver.read_guards = flaky  # type: ignore[assignment]
         result = rig.run([straight(mm=100)])
         self.assertEqual(result["terminalReason"], "complete")
+
+
+class HomeZoneTest(unittest.TestCase):
+    """A session that began on the Home Base: no turn inside the zone, and no straight move closer to home."""
+
+    def run_from(self, route, steps):
+        rig = Rig()
+        result = rig.executor.execute("action-1", verified(steps), rig.clock.mono + 120, continues_action_id="action-0",
+                                      home_route=route)
+        return rig, result
+
+    def test_no_turn_starts_inside_the_zone(self):
+        rig, result = self.run_from([completion_fact(-120.0, 0.0)], [turn("left", degrees=90)])
+        self.assertEqual(result["terminalReason"], "guard_stop")
+        self.assertTrue(result["homeZone"])
+        self.assertEqual([t for t in rig.effects() if t[1] == "propulsion"], [])
+
+    def test_inside_the_zone_it_may_still_move_straight_away_from_home(self):
+        rig, result = self.run_from([completion_fact(-120.0, 0.0)], [straight("reverse", mm=150)])
+        self.assertEqual(result["terminalReason"], "complete")
+        self.assertNotIn("homeZone", result)
+
+    def test_outside_the_zone_turns_and_moves_are_free_and_without_a_home_route_there_is_no_zone(self):
+        for route in ([completion_fact(-250.0, 0.0), completion_fact(0.0, -180.0)], None):
+            rig, result = self.run_from(route, [turn("left", degrees=90), straight(mm=100)])
+            self.assertEqual(result["terminalReason"], "complete")
+
+
+def completion_fact(linear: float, turn_degrees: float) -> Dict[str, Any]:
+    return {"linearDistance": {"value": linear, "unit": "mm"}, "turn": {"value": turn_degrees, "unit": "degrees"}}
