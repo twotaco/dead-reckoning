@@ -92,6 +92,8 @@ export {
   WorldSetupError,
   validateNewDevice,
   validateNewMate,
+  validateCharacter,
+  type CharacterInput,
   readSpendAlarm,
   readTalkativeness,
   SPEND_ALARM_MAX,

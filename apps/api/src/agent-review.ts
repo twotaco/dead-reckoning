@@ -179,6 +179,7 @@ export class AgentReviewManagement {
           identitySummary: text(values.identitySummary),
           traits: strings(values.traits),
           providerId: typeof values.providerId === "string" ? values.providerId : null,
+          character: { voice: values.voice, background: values.background, sampleLines: values.sampleLines },
         });
       } else {
         throw new AgentAccessError("conflict", "This kind of proposal can't be applied.");

@@ -117,6 +117,8 @@ export type WorldView = Readonly<{
       talkativeness?: number;
       /** A board's voice: the voice its lines are said aloud in, or null for the default. */
       speechVoice?: string | null;
+      /** Its voice, background and sample lines, for the Mate page; null or absent for the public. */
+      character?: Readonly<{ voice: string; background: string; sampleLines: readonly string[] }> | null;
       /** The device this Mate is, or null while its Body is not connected. */
       bodyDeviceId: string | null;
       /** Where the Mate's portrait loads from, or null when it has none. */
@@ -1298,7 +1300,7 @@ export function MateCards({ world }: Readonly<{ world: WorldView }>) {
             {mate.bodyDeviceId === null ? "No device yet" : devices.get(mate.bodyDeviceId)?.alias ?? "Device"}
           </p>
           <h3>{mate.name}</h3>
-          <p>{mate.identitySummary}</p>
+          <p>{briefly(mate.identitySummary)}</p>
           <p className="muted">{mate.traits.join(" · ")}</p>
           <p className="muted">
             {mate.bodyDeviceId === null
@@ -1497,3 +1499,10 @@ export function ModelCard({ model }: Readonly<{ model: DeviceModel }>) {
   );
 }
 
+/** The start of a long text for a card or a list: whole words, up to about two lines, then an ellipsis. */
+export function briefly(text: string, max = 220): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= max) return trimmed;
+  const cut = trimmed.slice(0, max);
+  return `${cut.slice(0, cut.lastIndexOf(" ") > max / 2 ? cut.lastIndexOf(" ") : max).replace(/[\s,;:.]+$/u, "")}…`;
+}

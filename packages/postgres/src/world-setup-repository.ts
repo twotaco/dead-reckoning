@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { CHARACTER_LIMITS } from "@dead-reckoning/domain";
 import type { QueryResultRow } from "pg";
 
 import type { RepositoryTransactionClient } from "./repositories.js";
@@ -56,10 +57,15 @@ export class WorldSetupError extends Error {
   }
 }
 
+/** A Mate's voice, background and sample lines, as the Mate page sends them. Each left out stays as it is. */
+export type CharacterInput = Readonly<{ voice?: unknown; background?: unknown; sampleLines?: unknown }>;
+
 export type NewMateInput = Readonly<{
   name: string;
   identitySummary: string;
   traits: readonly string[];
+  /** Its voice, background and sample lines; left out, it has none. */
+  character?: CharacterInput;
   /** The device this Mate wraps, its Body; omit for a Mate whose Body is not connected yet. */
   providerId?: string | null;
   /** 0.5 (quiet) to 1.5 (chatty); a new Mate starts at 1.0. */
@@ -69,6 +75,11 @@ export type NewMateInput = Readonly<{
 /** Left out, talkativeness stays as it is. */
 export type MateEdit = Readonly<{
   name: string; identitySummary: string; traits: readonly string[]; talkativeness?: number;
+  /**
+   * Its voice, background and sample lines. Given, they replace what the profile held, and the older lens, recurring
+   * concerns and established facts (which the page showed folded into the background) are removed. Left out, nothing changes.
+   */
+  character?: CharacterInput;
   /** A board's voice: the speech service's voice its lines are said aloud in; null clears it, absent leaves it. The API checks it is one of the list. */
   speechVoice?: string | null;
 }>;
@@ -167,6 +178,7 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
   async createMate(environmentId: string, input: NewMateInput): Promise<string> {
     this.#assertScope(environmentId);
     const { name, identitySummary, traits } = validateNewMate(input);
+    const character = input.character === undefined ? {} : validateCharacter(input.character);
     const id = randomUUID();
     const profile = {
       schemaVersion: 1,
@@ -177,6 +189,7 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
       talkativeness: input.talkativeness === undefined ? TALKATIVENESS_DEFAULT : validTalkativeness(input.talkativeness),
       recurringConcerns: [],
       establishedFacts: [],
+      ...character,
     };
     const continuity = { beliefs: [], goals: [], relationships: [], memories: [] };
     await this.#query(`
@@ -226,10 +239,8 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
   async updateMate(environmentId: string, mateId: string, input: MateEdit): Promise<void> {
     this.#assertScope(environmentId);
     if (!isUuid(mateId)) throw new WorldSetupError("not_found", "Mate not found.");
-    const name = text(input.name, "Mate name", 1, 40);
-    const identitySummary = text(input.identitySummary, "Who they are", 1, 300);
-    const traits = (Array.isArray(input.traits) ? input.traits : [])
-      .map((trait) => text(trait, "Trait", 1, 30)).slice(0, 6);
+    const { name, identitySummary, traits } = validateNewMate(input);
+    const character = input.character === undefined ? null : validateCharacter(input.character);
     const talkativeness = input.talkativeness === undefined ? null : validTalkativeness(input.talkativeness);
     if (input.speechVoice !== undefined && input.speechVoice !== null && !/^[A-Z][A-Za-z]{1,39}$/u.test(input.speechVoice)) {
       throw new WorldSetupError("invalid_input", "That voice isn't one of the list.");
@@ -239,12 +250,20 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
       SET display_name = $4,
           profile = (profile || jsonb_build_object('displayName', $4::text, 'identitySummary', $5::text, 'personalityTraits', $6::jsonb)
             || CASE WHEN $7::numeric IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('talkativeness', $7::numeric) END
-            || CASE WHEN $8::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('speechVoice', $8::text) END)
-            - CASE WHEN $9::boolean THEN 'speechVoice' ELSE '' END,
+            || CASE WHEN $8::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('speechVoice', $8::text) END
+            -- The page's character replaces the older fields it showed folded into the background.
+            || CASE WHEN $10::jsonb IS NULL THEN '{}'::jsonb
+                    ELSE $10::jsonb || jsonb_build_object('recurringConcerns', '[]'::jsonb, 'establishedFacts', '[]'::jsonb) END)
+            - CASE WHEN $9::boolean THEN 'speechVoice' ELSE '' END
+            - CASE WHEN $10::jsonb IS NULL THEN '' ELSE 'lens' END
+            - CASE WHEN $10::jsonb IS NULL OR $10::jsonb ? 'voice' THEN '' ELSE 'voice' END
+            - CASE WHEN $10::jsonb IS NULL OR $10::jsonb ? 'background' THEN '' ELSE 'background' END
+            - CASE WHEN $10::jsonb IS NULL OR $10::jsonb ? 'sampleLines' THEN '' ELSE 'sampleLines' END,
           version = version + 1, updated_at = now()
       WHERE organization_id = $1 AND environment_id = $2 AND id = $3
     `, [this.context.organizationId, environmentId, mateId, name, identitySummary, JSON.stringify(traits), talkativeness,
-        typeof input.speechVoice === "string" ? input.speechVoice : null, input.speechVoice === null],
+        typeof input.speechVoice === "string" ? input.speechVoice : null, input.speechVoice === null,
+        character === null ? null : JSON.stringify(character)],
     "This world already has a Mate with that name.");
     if (result.rowCount !== 1) throw new WorldSetupError("not_found", "Mate not found.");
   }
@@ -691,12 +710,30 @@ export function validateNewDevice(input: NewDeviceInput): Readonly<{
 }
 
 /** The rules for a new Mate's own fields, shared by the add-Mate action and the draft_mate_onboarding tool. */
-export function validateNewMate(input: NewMateInput): Readonly<{ name: string; identitySummary: string; traits: readonly string[] }> {
+export function validateNewMate(input: Pick<NewMateInput, "name" | "identitySummary" | "traits">): Readonly<{ name: string; identitySummary: string; traits: readonly string[] }> {
+  const traits = Array.isArray(input.traits) ? input.traits : [];
+  if (traits.length > CHARACTER_LIMITS.traits) throw new WorldSetupError("invalid_input", `Give at most ${CHARACTER_LIMITS.traits} traits.`);
   return {
-    name: text(input.name, "Mate name", 1, 40),
-    identitySummary: text(input.identitySummary, "Who they are", 1, 300),
-    traits: (Array.isArray(input.traits) ? input.traits : []).map((trait) => text(trait, "Trait", 1, 30)).slice(0, 6),
+    name: text(input.name, "Mate name", 1, CHARACTER_LIMITS.name),
+    identitySummary: text(input.identitySummary, "Who they are", 1, CHARACTER_LIMITS.identitySummary),
+    traits: traits.map((trait) => text(trait, "Trait", 1, CHARACTER_LIMITS.trait)),
   };
+}
+
+/**
+ * The rules for a Mate's voice, background and sample lines. An empty voice or background, or no sample lines, is
+ * left out of what is returned, so saving it clears that part.
+ */
+export function validateCharacter(input: CharacterInput): Readonly<{ voice?: string; background?: string; sampleLines?: readonly string[] }> {
+  const voice = input.voice === undefined || input.voice === null ? "" : text(input.voice, "Voice", 0, CHARACTER_LIMITS.voice);
+  const background = input.background === undefined || input.background === null ? "" : text(input.background, "Background", 0, CHARACTER_LIMITS.background);
+  const given = input.sampleLines === undefined || input.sampleLines === null ? [] : input.sampleLines;
+  if (!Array.isArray(given)) throw new WorldSetupError("invalid_input", "Sample lines must be a list.");
+  const sampleLines = given.map((line) => text(line, "Sample line", 0, CHARACTER_LIMITS.sampleLine)).filter((line) => line !== "");
+  if (sampleLines.length > CHARACTER_LIMITS.sampleLines) {
+    throw new WorldSetupError("invalid_input", `Give at most ${CHARACTER_LIMITS.sampleLines} sample lines.`);
+  }
+  return { ...(voice ? { voice } : {}), ...(background ? { background } : {}), ...(sampleLines.length > 0 ? { sampleLines } : {}) };
 }
 
 function text(value: unknown, label: string, min: number, max: number): string {

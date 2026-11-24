@@ -479,6 +479,13 @@ describeDatabase("A board's voice and sense of motion: the API and the worker ag
       expect((await api.inject({ method: "PATCH", url: mateUrl, headers: asMember("operator"), payload: { ...edit, speechVoice: "Matthew" } })).statusCode).toBe(403);
       expect((await api.inject({ method: "PATCH", url: mateUrl, headers: asMember("admin"), payload: { ...edit, speechVoice: null } })).statusCode).toBe(200);
       expect((await pool.query("SELECT profile ? 'speechVoice' AS has FROM app.mate WHERE id = $1", [ids.hearer])).rows[0].has).toBe(false);
+
+      // The Mate page's character: saved through the same route, and shown to the World's members.
+      const character = { voice: "Soft and slow.", background: "Woke in a storm.", sampleLines: ["Hello there."] };
+      expect((await api.inject({ method: "PATCH", url: mateUrl, headers: asMember("admin"), payload: { ...edit, character } })).statusCode).toBe(200);
+      const shown = (await api.inject({ method: "GET", url: `/api/worlds/${ids.world}`, headers: asMember("operator") })).json();
+      expect(shown.smallWorld.mates.find((mate: { id: string }) => mate.id === ids.hearer).character).toEqual(character);
+      expect((await api.inject({ method: "PATCH", url: mateUrl, headers: asMember("admin"), payload: { ...edit, character: { voice: "v".repeat(1_501) } } })).statusCode).toBe(400);
     });
 
     it("shows members the device's voice and the voices to choose from, and gives the board its part's wiring", async () => {

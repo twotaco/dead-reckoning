@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 
 import {
-  boardLine, BUILT_MODEL, PlainPage, DeviceCards, formatWhen, isWorldId, loadWorld, MateCards, OutcomeEvidence, Skinned,
+  boardLine, briefly, BUILT_MODEL, PlainPage, DeviceCards, formatWhen, isWorldId, loadWorld, MateCards, OutcomeEvidence, Skinned,
   WorldEpisodes, WorldHead, WORLD_REFRESH_MS,
   type DeviceActionView, type DeviceModel, type FoundParts, type Route, type WorldView,
 } from "./Platform.js";
@@ -907,33 +907,113 @@ export function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldV
 /** How much a Mate speaks up: 0.5 quiet to 1.5 chatty, 1.0 in the middle (the same range the server accepts). */
 const TALKATIVENESS = { min: 0.5, max: 1.5, step: 0.1, middle: 1 } as const;
 
-type MateDraft = { name: string; identitySummary: string; traits: string; talkativeness: number };
-export const EMPTY_MATE: MateDraft = { name: "", identitySummary: "", traits: "", talkativeness: TALKATIVENESS.middle };
+type MateDraft = {
+  name: string; identitySummary: string; traits: string; talkativeness: number;
+  voice: string; background: string;
+  /** One sample line per line of text. */
+  sampleLines: string;
+  /** False when the page wasn't given the Mate's voice, background and lines, so saving leaves them as they are. */
+  detailKnown: boolean;
+};
+export const EMPTY_MATE: MateDraft = {
+  name: "", identitySummary: "", traits: "", talkativeness: TALKATIVENESS.middle, voice: "", background: "", sampleLines: "", detailKnown: true,
+};
+
+/** The longest each part may be: the server's limits (CHARACTER_LIMITS). */
+const CHARACTER = { name: 40, identitySummary: 2_000, voice: 1_500, background: 4_000, sampleLines: 6, sampleLine: 300, brief: 12_000 } as const;
+
+/** Which Mate a draft is for, when it already exists, and which device it is or will be. */
+type DraftAbout = Readonly<{ mateId?: string; deviceId?: string }>;
+
+/** What drafting from a brief gives back: every field, or words saying why not. */
+type DraftedMate = Readonly<{
+  name: string; identitySummary: string; traits: readonly string[]; voice: string; background: string; sampleLines: readonly string[];
+}> | Readonly<{ notice: string }>;
 
 type Mate = MemberWorldView["smallWorld"]["mates"][number];
 type Device = MemberWorldView["smallWorld"]["devices"][number];
 type DeviceDraft = { model: string; parts: string[]; alias: string; placement: string; gatewayId?: string };
 
-function mateBody(draft: MateDraft) {
+export function mateBody(draft: MateDraft) {
   return {
     name: draft.name,
     identitySummary: draft.identitySummary,
     traits: draft.traits.split(",").map((trait) => trait.trim()).filter(Boolean),
     talkativeness: draft.talkativeness,
+    ...(draft.detailKnown ? {
+      character: {
+        voice: draft.voice,
+        background: draft.background,
+        sampleLines: draft.sampleLines.split("\n").map((line) => line.trim()).filter(Boolean),
+      },
+    } : {}),
   };
 }
 
 const modelName = (model: Pick<DeviceModel, "manufacturer" | "model">) => `${model.manufacturer} ${model.model}`;
 
-/** A Mate's name and personality. */
-function MateFields({ id, value, onChange }: Readonly<{ id: string; value: MateDraft; onChange: (value: MateDraft) => void }>) {
+/**
+ * A Mate's name and personality: drafted from a brief if the owner likes, then who they are and their traits, with
+ * their voice, background and sample lines folded away under "More about them".
+ */
+function MateFields({ id, value, onChange, worldId, draftAbout }: Readonly<{
+  id: string; value: MateDraft; onChange: (value: MateDraft) => void;
+  /** Given, the owner can have every field drafted from a brief. */
+  worldId?: string | undefined;
+  /** The Mate being redrafted and the device it is or will be, so the draft fits the device and isn't told to differ from itself. */
+  draftAbout?: DraftAbout | undefined;
+}>) {
+  const [brief, setBrief] = useState("");
+  const [drafting, setDrafting] = useState(false);
+  const [notice, setNotice] = useState<string | undefined>(undefined);
+  const hasDetail = value.voice !== "" || value.background !== "" || value.sampleLines !== "";
+  const [moreOpen, setMoreOpen] = useState(hasDetail);
+  const lines = value.sampleLines.split("\n").filter((line) => line.trim() !== "").length;
+  const draft = async () => {
+    if (worldId === undefined || brief.trim() === "") return;
+    setDrafting(true);
+    setNotice(undefined);
+    try {
+      const result = await apiRequest<DraftedMate>(`/api/worlds/${worldId}/mates/draft`, {
+        method: "POST", body: { brief, ...(value.name.trim() ? { name: value.name } : {}), ...draftAbout },
+      });
+      if ("notice" in result) {
+        setNotice(result.notice);
+      } else {
+        onChange({
+          ...value, name: result.name, identitySummary: result.identitySummary, traits: result.traits.join(", "),
+          voice: result.voice, background: result.background, sampleLines: result.sampleLines.join("\n"),
+        });
+        setMoreOpen(true);
+        setNotice("Drafted. Read it through and change anything before you save.");
+      }
+    } catch (failure) {
+      setNotice(failure instanceof Error ? failure.message : "The draft didn't come out this time.");
+    } finally {
+      setDrafting(false);
+    }
+  };
   return (
     <>
+      {worldId !== undefined && (
+        <details className="mate-brief">
+          <summary>Write it for me</summary>
+          <label htmlFor={`${id}-brief`}>Describe them: one line is enough, or paste a whole character</label>
+          <textarea id={`${id}-brief`} rows={4} maxLength={CHARACTER.brief} value={brief}
+            placeholder="A grumpy lighthouse keeper who lives in the porch light and thinks every moth is a smuggler."
+            onChange={(event) => setBrief(event.target.value)} />
+          <button type="button" className="small-button" disabled={drafting || brief.trim() === ""} onClick={() => { void draft(); }}>
+            {drafting ? "Drafting…" : "Draft every field"}
+          </button>
+          <p className="muted">This fills in the fields below. Nothing is saved until you save.</p>
+          {notice !== undefined && <p role="status">{notice}</p>}
+        </details>
+      )}
       <label htmlFor={`${id}-name`}>Name</label>
-      <input id={`${id}-name`} required maxLength={40} value={value.name}
+      <input id={`${id}-name`} required maxLength={CHARACTER.name} value={value.name}
         onChange={(event) => onChange({ ...value, name: event.target.value })} />
       <label htmlFor={`${id}-identity`}>Who they are</label>
-      <textarea id={`${id}-identity`} rows={5} required maxLength={300} value={value.identitySummary}
+      <textarea id={`${id}-identity`} rows={5} required maxLength={CHARACTER.identitySummary} value={value.identitySummary}
         placeholder="A fussy perfectionist who watches the printer and narrates every layer."
         onChange={(event) => onChange({ ...value, identitySummary: event.target.value })} />
       <label htmlFor={`${id}-traits`}>Traits, separated by commas</label>
@@ -944,6 +1024,26 @@ function MateFields({ id, value, onChange }: Readonly<{ id: string; value: MateD
         value={value.talkativeness} aria-valuetext={`${value.talkativeness.toFixed(1)}, from quiet to chatty`}
         onChange={(event) => onChange({ ...value, talkativeness: Number(event.target.value) })} />
       <p className="muted">From 0.5, quiet, to 1.5, chatty. It scales how much this Mate wants to speak; 1.0 is the middle.</p>
+      {value.detailKnown && (
+        <details className="mate-more" open={moreOpen} onToggle={(event) => setMoreOpen(event.currentTarget.open)}>
+          <summary>More about them</summary>
+          <label htmlFor={`${id}-voice`}>Voice</label>
+          <textarea id={`${id}-voice`} rows={3} maxLength={CHARACTER.voice} value={value.voice}
+            placeholder="Short, dry sentences. Never raises its voice; the funnier things get, the calmer it sounds."
+            onChange={(event) => onChange({ ...value, voice: event.target.value })} />
+          <label htmlFor={`${id}-background`}>Background</label>
+          <textarea id={`${id}-background`} rows={5} maxLength={CHARACTER.background} value={value.background}
+            placeholder="Anything else: its history, how it sees things, who it gets on with, running jokes to use now and then."
+            onChange={(event) => onChange({ ...value, background: event.target.value })} />
+          <label htmlFor={`${id}-lines`}>Sample lines, one per line (up to {CHARACTER.sampleLines})</label>
+          <textarea id={`${id}-lines`} rows={4} value={value.sampleLines}
+            placeholder={"If I had a mop, this conversation would already be over."}
+            onChange={(event) => onChange({ ...value, sampleLines: event.target.value })} />
+          <p className="muted">{lines > CHARACTER.sampleLines
+            ? `That's ${lines} lines; keep it to ${CHARACTER.sampleLines}.`
+            : "Examples of how they sound. Mates never repeat them word for word."}</p>
+        </details>
+      )}
     </>
   );
 }
@@ -1015,9 +1115,12 @@ function DeviceFields({ id, registry, gateways, value, onChange }: Readonly<{
 }
 
 /** A new Mate, or an edit of one waiting for a device. */
-export function MateForm({ id, initial, submitLabel, onSubmit, onCancel }: Readonly<{
+export function MateForm({ id, initial, submitLabel, onSubmit, onCancel, worldId, draftAbout }: Readonly<{
   id: string;
   initial: MateDraft;
+  /** Given, the form can draft the Mate from a brief. */
+  worldId?: string | undefined;
+  draftAbout?: DraftAbout | undefined;
   submitLabel: string;
   onSubmit: (draft: MateDraft) => Promise<boolean>;
   onCancel: () => void;
@@ -1028,7 +1131,7 @@ export function MateForm({ id, initial, submitLabel, onSubmit, onCancel }: Reado
       event.preventDefault();
       if (await onSubmit(mate)) onCancel();
     }}>
-      <MateFields id={id} value={mate} onChange={setMate} />
+      <MateFields id={id} value={mate} onChange={setMate} worldId={worldId} draftAbout={draftAbout} />
       <div className="form-buttons">
         <button type="submit">{submitLabel}</button>
         <button type="button" className="secondary" onClick={onCancel}>Cancel</button>
@@ -1038,8 +1141,11 @@ export function MateForm({ id, initial, submitLabel, onSubmit, onCancel }: Reado
 }
 
 /** Adds a device, or edits one together with its Mate's character, saved as one change. */
-export function DeviceForm({ id, registry, gateways, initial, mate, submitLabel, onSubmit, onCancel }: Readonly<{
+export function DeviceForm({ id, registry, gateways, initial, mate, submitLabel, onSubmit, onCancel, worldId, draftAbout }: Readonly<{
   id: string;
+  /** Given, the Mate's character can be drafted from a brief. */
+  worldId?: string | undefined;
+  draftAbout?: DraftAbout | undefined;
   registry: readonly DeviceModel[];
   gateways?: readonly GatewaySummary[] | undefined;
   initial: DeviceDraft;
@@ -1061,7 +1167,7 @@ export function DeviceForm({ id, registry, gateways, initial, mate, submitLabel,
       {mate !== undefined && character !== null && (
         <>
           <h4 className="form-section">Its character</h4>
-          <MateFields id={`${id}-mate`} value={character} onChange={setCharacter} />
+          <MateFields id={`${id}-mate`} value={character} onChange={setCharacter} worldId={worldId} draftAbout={draftAbout} />
         </>
       )}
       <div className="form-buttons">
@@ -1383,8 +1489,11 @@ export function FoundPanel({ device, found, change }: Readonly<{ device: Device;
   );
 }
 
-const draftOfMate = (mate: Mate): MateDraft =>
-  ({ name: mate.name, identitySummary: mate.identitySummary, traits: mate.traits.join(", "), talkativeness: mate.talkativeness ?? TALKATIVENESS.middle });
+export const draftOfMate = (mate: Mate): MateDraft => ({
+  name: mate.name, identitySummary: mate.identitySummary, traits: mate.traits.join(", "), talkativeness: mate.talkativeness ?? TALKATIVENESS.middle,
+  voice: mate.character?.voice ?? "", background: mate.character?.background ?? "", sampleLines: (mate.character?.sampleLines ?? []).join("\n"),
+  detailKnown: mate.character !== undefined && mate.character !== null,
+});
 
 /**
  * One device in setup: what it is, its Mate or that it is a shared tool, its
@@ -1611,6 +1720,8 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
               ...(device.gateway ? { gatewayId: device.gateway.id } : {}),
             }}
             {...(mate ? { mate: { name: mate.name, initial: draftOfMate(mate) } } : {})}
+            worldId={worldId}
+            draftAbout={{ deviceId: device.id, ...(mate ? { mateId: mate.id } : {}) }}
             submitLabel="Save"
             onSubmit={async (draft, character) => {
               if (!await change(`/devices/${device.id}`, "PATCH", draft)) return false;
@@ -1619,7 +1730,7 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
             onCancel={() => setFormKey((value) => value + 1)}
           />
           {!mate && (mode === "new-mate" ? (
-            <MateForm id={`new-mate-${device.id}`} initial={EMPTY_MATE} submitLabel={`Make it ${device.alias}`}
+            <MateForm id={`new-mate-${device.id}`} initial={EMPTY_MATE} submitLabel={`Make it ${device.alias}`} worldId={worldId} draftAbout={{ deviceId: device.id }}
               onSubmit={(draft) => change("/mates", "POST", { ...mateBody(draft), deviceId: device.id })} onCancel={close} />
           ) : (
             <div className="wt-mate-strip shared">
@@ -1940,7 +2051,7 @@ export function WorldSetup({ view, change, open }: Readonly<{
               {waiting.map((mate) => (
                 <li className="wt-row" key={mate.id}>
                   <Avatar name={mate.name} portraitUrl={mate.portraitUrl} size="small" />
-                  <p><strong>{mate.name}</strong>. <span className="muted">{mate.identitySummary}</span></p>
+                  <p><strong>{mate.name}</strong>. <span className="muted">{briefly(mate.identitySummary)}</span></p>
                   <button type="button" className="link-button" onClick={() => setEditingMate(mate.id)}>Edit {mate.name}</button>
                   <button type="button" className="link-button" onClick={() => setPortraitFor(mate.id)}>
                     {mate.portraitUrl ? "Change portrait" : "Make a portrait"}
@@ -1968,7 +2079,7 @@ export function WorldSetup({ view, change, open }: Readonly<{
 
       <Dialog title={editing ? `Edit ${editing.name}` : "Edit Mate"} open={editing !== undefined} onClose={() => setEditingMate(null)}>
         {editing && (
-          <MateForm id={`edit-mate-${editing.id}`} initial={draftOfMate(editing)} submitLabel={`Save ${editing.name}`}
+          <MateForm id={`edit-mate-${editing.id}`} initial={draftOfMate(editing)} submitLabel={`Save ${editing.name}`} worldId={view.world.id} draftAbout={{ mateId: editing.id }}
             onSubmit={(draft) => change(`/mates/${editing.id}`, "PATCH", mateBody(draft))} onCancel={() => setEditingMate(null)} />
         )}
       </Dialog>
@@ -1977,7 +2088,7 @@ export function WorldSetup({ view, change, open }: Readonly<{
       )}
       <Dialog title="Add a Mate" open={adding === "mate"} onClose={() => setAdding(null)}>
         {adding === "mate" && (
-          <MateForm id="new-mate" initial={EMPTY_MATE} submitLabel="Add Mate"
+          <MateForm id="new-mate" initial={EMPTY_MATE} submitLabel="Add Mate" worldId={view.world.id}
             onSubmit={(draft) => change("/mates", "POST", { ...mateBody(draft), deviceId: null })} onCancel={() => setAdding(null)} />
         )}
       </Dialog>

@@ -17,8 +17,8 @@
 
 import { createHash } from "node:crypto";
 
-import { OPERATION_REGISTRY, canonicalJson, type SetupPermission } from "@dead-reckoning/domain";
-import { WorldSetupError, validateNewDevice, validateNewMate, type TenantRepositories } from "@dead-reckoning/postgres";
+import { CHARACTER_LIMITS, OPERATION_REGISTRY, canonicalJson, type SetupPermission } from "@dead-reckoning/domain";
+import { WorldSetupError, validateCharacter, validateNewDevice, validateNewMate, type TenantRepositories } from "@dead-reckoning/postgres";
 
 import type { ReadToolResult, ReadToolRunner } from "./read-tools.js";
 
@@ -95,8 +95,11 @@ export const SETUP_TOOLS = Object.freeze([
       type: "object" as const,
       properties: Object.freeze({
         name: Object.freeze({ type: "string", maxLength: 40, description: "The Mate's name." }),
-        identitySummary: Object.freeze({ type: "string", maxLength: 300, description: "Who they are." }),
-        traits: Object.freeze({ type: "array", maxItems: 6, items: Object.freeze({ type: "string", maxLength: 30 }), description: "Up to six personality traits." }),
+        identitySummary: Object.freeze({ type: "string", maxLength: CHARACTER_LIMITS.identitySummary, description: "Who they are: what they are, their situation, what they want, how the others see them." }),
+        traits: Object.freeze({ type: "array", maxItems: CHARACTER_LIMITS.traits, items: Object.freeze({ type: "string", maxLength: CHARACTER_LIMITS.trait }), description: `Up to ${CHARACTER_LIMITS.traits} personality traits.` }),
+        voice: Object.freeze({ type: "string", maxLength: CHARACTER_LIMITS.voice, description: "How they talk: rhythm, register, habits, humour, and what they never do." }),
+        background: Object.freeze({ type: "string", maxLength: CHARACTER_LIMITS.background, description: "Anything else worth knowing: history, how they see things, relationships, running jokes." }),
+        sampleLines: Object.freeze({ type: "array", maxItems: CHARACTER_LIMITS.sampleLines, items: Object.freeze({ type: "string", maxLength: CHARACTER_LIMITS.sampleLine }), description: "A few short example lines in their voice; never repeated word for word." }),
         deviceId: uuidProperty("A device in this World that has no Mate yet."),
         replacesReviewRequestId: uuidProperty("Your earlier open proposal that this one replaces."),
       }),
@@ -137,6 +140,7 @@ export type SetupToolArguments =
   }>
   | Readonly<{
     tool: typeof DRAFT_MATE_ONBOARDING_TOOL_NAME; name: string; identitySummary: string; traits: readonly string[];
+    voice: string | null; background: string | null; sampleLines: readonly string[];
     deviceId: string | null; replacesReviewRequestId: string | null;
   }>;
 
@@ -148,7 +152,7 @@ const ARGUMENT_NAMES: Readonly<Record<SetupToolName, readonly string[]>> = Objec
   [INSPECT_WORLD_SETUP_TOOL_NAME]: [],
   [INSPECT_REGISTRY_TOOL_NAME]: ["search", "limit"],
   [DRAFT_DEVICE_SETUP_TOOL_NAME]: ["model", "alias", "parts", "placement", "gatewayId", "replacesReviewRequestId"],
-  [DRAFT_MATE_ONBOARDING_TOOL_NAME]: ["name", "identitySummary", "traits", "deviceId", "replacesReviewRequestId"],
+  [DRAFT_MATE_ONBOARDING_TOOL_NAME]: ["name", "identitySummary", "traits", "voice", "background", "sampleLines", "deviceId", "replacesReviewRequestId"],
 });
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
@@ -163,7 +167,8 @@ function shown(key: string): string {
 }
 
 /** The web app's limits for each field; a longer value is refused by name. */
-const LIMITS = Object.freeze({ model: 80, alias: 60, part: 80, placement: 120, mateName: 40, identitySummary: 300, trait: 30, search: 80 });
+const LIMITS = Object.freeze({ model: 80, alias: 60, part: 80, placement: 120, mateName: CHARACTER_LIMITS.name, identitySummary: CHARACTER_LIMITS.identitySummary, trait: CHARACTER_LIMITS.trait,
+  voice: CHARACTER_LIMITS.voice, background: CHARACTER_LIMITS.background, sampleLine: CHARACTER_LIMITS.sampleLine, search: 80 });
 
 export function checkSetupToolArguments(name: SetupToolName, raw: unknown): CheckedSetupToolArguments {
   const fail = (problem: string): CheckedSetupToolArguments => ({ ok: false, problem });
@@ -228,13 +233,23 @@ export function checkSetupToolArguments(name: SetupToolName, raw: unknown): Chec
       if (mateName === undefined || mateName === null) return fail(`name must be 1 to ${LIMITS.mateName} characters`);
       const summary = word("identitySummary", LIMITS.identitySummary, true);
       if (summary === undefined || summary === null) return fail(`identitySummary must be 1 to ${LIMITS.identitySummary} characters`);
-      const traits = words("traits", LIMITS.trait, 6);
-      if (traits === undefined) return fail(`traits must be a list of up to 6 traits of 1 to ${LIMITS.trait} characters`);
+      const traits = words("traits", LIMITS.trait, CHARACTER_LIMITS.traits);
+      if (traits === undefined) return fail(`traits must be a list of up to ${CHARACTER_LIMITS.traits} traits of 1 to ${LIMITS.trait} characters`);
+      const voice = word("voice", LIMITS.voice, false);
+      if (voice === undefined) return fail(`voice must be 1 to ${LIMITS.voice} characters`);
+      const background = word("background", LIMITS.background, false);
+      if (background === undefined) return fail(`background must be 1 to ${LIMITS.background} characters`);
+      const sampleLines = words("sampleLines", LIMITS.sampleLine, CHARACTER_LIMITS.sampleLines);
+      if (sampleLines === undefined) return fail(`sampleLines must be a list of up to ${CHARACTER_LIMITS.sampleLines} lines of 1 to ${LIMITS.sampleLine} characters`);
       const deviceId = id("deviceId");
       if (deviceId === undefined) return fail("deviceId must be the UUID of a device in this World");
       const replaces = id("replacesReviewRequestId");
       if (replaces === undefined) return fail("replacesReviewRequestId must be the UUID of your earlier proposal");
-      return { ok: true, value: { tool: name, name: mateName.trim(), identitySummary: summary.trim(), traits: traits.map((trait) => trait.trim()), deviceId, replacesReviewRequestId: replaces } };
+      return { ok: true, value: {
+        tool: name, name: mateName.trim(), identitySummary: summary.trim(), traits: traits.map((trait) => trait.trim()),
+        voice: voice?.trim() ?? null, background: background?.trim() ?? null, sampleLines: sampleLines.map((line) => line.trim()),
+        deviceId, replacesReviewRequestId: replaces,
+      } };
     }
   }
 }
@@ -399,8 +414,10 @@ async function store(
     operation = "draft_mate_onboarding";
     message = MATE_MESSAGE;
     let checked: ReturnType<typeof validateNewMate>;
+    let character: ReturnType<typeof validateCharacter>;
     try {
       checked = validateNewMate({ name: args.name, identitySummary: args.identitySummary, traits: args.traits });
+      character = validateCharacter({ voice: args.voice, background: args.background, sampleLines: args.sampleLines });
     } catch (error) {
       return asRejection(error);
     }
@@ -415,6 +432,7 @@ async function store(
       name: checked.name,
       identitySummary: checked.identitySummary,
       traits: checked.traits,
+      ...character,
       ...(args.deviceId === null ? {} : { providerId: args.deviceId }),
     };
   }

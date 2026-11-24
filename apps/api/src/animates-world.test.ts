@@ -297,6 +297,23 @@ describe("PgWorldService and /api/world", () => {
     await api.close();
   });
 
+  it("keeps a Mate's voice, background and sample lines off the public World page", async () => {
+    const [first, ...rest] = snapshot.mates;
+    const withCharacter = { ...snapshot, mates: [{ ...first!, character: { voice: "Breathless.", background: "Private notes.", sampleLines: ["One."] } }, ...rest] };
+    const runner: TenantTransactionRunner = {
+      run: async (_context, operation) => operation({
+        world: { loadWorkspace: async () => withCharacter },
+        deviceActions: { proposals: async () => [] },
+        episodes: { list: async () => [] },
+      } as unknown as TenantRepositories),
+    };
+    const api = createApi({ missionControl: new LocalMissionControlService(), world: new PgWorldService(runner, viewerConfig!.viewer, ENV) });
+    const view = (await api.inject({ method: "GET", url: "/api/world" })).json();
+    expect(view.smallWorld.mates.map((mate: { character: unknown }) => mate.character)).toEqual([null, null]);
+    expect(JSON.stringify(view)).not.toContain("Private notes.");
+    await api.close();
+  });
+
   it("returns 503 when the workspace is missing or not configured", async () => {
     const runner: TenantTransactionRunner = {
       run: async (_context, operation) =>

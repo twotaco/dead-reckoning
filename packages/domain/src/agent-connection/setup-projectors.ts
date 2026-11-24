@@ -48,8 +48,8 @@ export const inspectWorldSetupProjector: SafeProjector<WorldSetupView> = createS
       object: {
         id: text(36),
         name: text(40),
-        identitySummary: text(300),
-        traits: { array: text(30), maxItems: 6 },
+        identitySummary: text(2_000),
+        traits: { array: text(60), maxItems: 10 },
         deviceId: maybeText(36),
       },
     },

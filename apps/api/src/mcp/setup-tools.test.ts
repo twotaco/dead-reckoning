@@ -53,7 +53,13 @@ describe("setup tool arguments", () => {
     expect(checkSetupToolArguments("draft_device_setup", { model: "m", alias: "a".repeat(61) })).toMatchObject({ ok: false, problem: expect.stringContaining("alias") });
     expect(checkSetupToolArguments("draft_device_setup", { model: "m", alias: "Cam", placement: "p".repeat(121) })).toMatchObject({ ok: false });
     expect(checkSetupToolArguments("draft_device_setup", { alias: "Cam" })).toMatchObject({ ok: false, problem: expect.stringContaining("model") });
-    expect(checkSetupToolArguments("draft_mate_onboarding", { name: "M", identitySummary: "S", traits: ["a", "b", "c", "d", "e", "f", "g"] })).toMatchObject({ ok: false });
+    expect(checkSetupToolArguments("draft_mate_onboarding", { name: "M", identitySummary: "S", traits: Array.from({ length: 11 }, () => "t") })).toMatchObject({ ok: false });
+    expect(checkSetupToolArguments("draft_mate_onboarding", { name: "M", identitySummary: "S".repeat(2_001) })).toMatchObject({ ok: false });
+    expect(checkSetupToolArguments("draft_mate_onboarding", { name: "M", identitySummary: "S", voice: "v".repeat(1_501) })).toMatchObject({ ok: false, problem: expect.stringContaining("voice") });
+    expect(checkSetupToolArguments("draft_mate_onboarding", { name: "M", identitySummary: "S", sampleLines: Array.from({ length: 7 }, () => "s") })).toMatchObject({ ok: false, problem: expect.stringContaining("sampleLines") });
+    expect(checkSetupToolArguments("draft_mate_onboarding", {
+      name: "M", identitySummary: "S".repeat(2_000), voice: " Dry. ", background: "Old.", sampleLines: [" Hello. "],
+    })).toMatchObject({ ok: true, value: { voice: "Dry.", background: "Old.", sampleLines: ["Hello."] } });
     expect(checkSetupToolArguments("draft_mate_onboarding", { name: "M".repeat(41), identitySummary: "S" })).toMatchObject({ ok: false });
     expect(checkSetupToolArguments("draft_mate_onboarding", { name: "M", identitySummary: "S", deviceId: "nope" })).toMatchObject({ ok: false });
     expect(checkSetupToolArguments("draft_device_setup", { model: "m", alias: "Cam" })).toMatchObject({ ok: true });

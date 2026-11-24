@@ -582,6 +582,7 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
         traits: Array.isArray(request.body?.traits) ? request.body.traits.map(stringField) : [],
         providerId: stringField(request.body?.deviceId) || null,
         ...optionalNumber("talkativeness", request.body?.talkativeness),
+        ...characterField(request.body),
       }))),
   );
 
@@ -651,10 +652,19 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
         identitySummary: stringField(request.body?.identitySummary),
         traits: Array.isArray(request.body?.traits) ? request.body.traits.map(stringField) : [],
         ...optionalNumber("talkativeness", request.body?.talkativeness),
+        ...characterField(request.body),
         // A board's voice: one of the speech service's voices, or null for the default; left out, it stays.
         ...(request.body !== undefined && request.body !== null && "speechVoice" in request.body
           ? { speechVoice: speechVoiceField(request.body.speechVoice) } : {}),
       }))),
+  );
+
+  // A Mate drafted from a brief: one line or a long character description in, a draft of every field out. Nothing is saved.
+  api.post<{ Params: WorldParams; Body: { brief?: unknown; name?: unknown; mateId?: unknown; deviceId?: unknown } }>(
+    "/api/worlds/:environmentId/mates/draft",
+    (request, reply) => send(reply, () =>
+      users.draftMate(bearerToken(request), request.params.environmentId, request.body?.brief, request.body?.name,
+        { mateId: request.body?.mateId, deviceId: request.body?.deviceId })),
   );
 
   // A Mate's portrait: paint a draft to preview, then save it, or remove it with { imageId: null }.
@@ -1103,6 +1113,15 @@ function optionalNumber<K extends string>(key: K, value: unknown): { [P in K]?: 
 
 function stringField(value: unknown): string {
   return typeof value === "string" ? value : "";
+}
+
+/** A Mate's voice, background and sample lines when the request sent them; the repository checks each one. */
+function characterField(body: unknown): { character?: { voice?: unknown; background?: unknown; sampleLines?: unknown } } {
+  if (typeof body !== "object" || body === null || !("character" in body)) return {};
+  const character = (body as { character?: unknown }).character;
+  if (typeof character !== "object" || character === null) return {};
+  const { voice, background, sampleLines } = character as Record<string, unknown>;
+  return { character: { voice, background, sampleLines } };
 }
 
 /** A Mate's voice as an owner chose it: one of the speech service's voices, or null for the platform default. */

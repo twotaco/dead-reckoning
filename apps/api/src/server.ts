@@ -39,6 +39,7 @@ import { episodeServicesFromEnvironment, S3EpisodeMedia } from "./episodes.js";
 import { S3SkinImageStore } from "./skin-images.js";
 import { styleReferencesFrom, VertexPortraitPainter } from "./vertex-portraits.js";
 import { isGeminiModel, VertexChannelClient } from "./vertex-channel.js";
+import { VertexMateDrafter } from "./vertex-mate-drafter.js";
 import { PendingWorkWorker } from "./worker.js";
 import { channelWorkHandlers } from "./channel-work.js";
 import { socialServicesFromEnvironment } from "./social-services.js";
@@ -151,6 +152,13 @@ const users = pool && runner && supabaseUrl && supabaseIssuer && supabasePublish
           }
         : undefined,
       { services: socialServices, ...(process.env.ANIMATES_PUBLIC_ORIGIN ? { publicOrigin: process.env.ANIMATES_PUBLIC_ORIGIN } : {}) },
+      // Mates drafted from a brief: Gemini on Vertex AI, in the Channel's project and with the Channel's Mate model.
+      process.env.GEMINI_GCP_PROJECT
+        ? new VertexMateDrafter({
+            project: process.env.GEMINI_GCP_PROJECT,
+            model: process.env.MATE_DRAFT_MODEL_ID ?? (isGeminiModel(process.env.MATE_MODEL_ID ?? "") ? process.env.MATE_MODEL_ID! : "gemini-3.8-flash"),
+          })
+        : undefined,
     )
   : undefined;
 

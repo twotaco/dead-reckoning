@@ -471,7 +471,11 @@ describe("the instructions for a Thought and a line", () => {
   });
 
   it("tell a Mate that a proposal is a request, not something already happening", () => {
-    expect(everything).toContain("say plainly what you are asking for and why: it is not happening until it runs.");
+    expect(everything).toContain("what you are asking for and why, never its settings' numbers or units: it is not happening until it runs.");
+  });
+
+  it("keep a Mate from claiming its device's changes as its own choice", () => {
+    expect(everything).toContain("a change your device reports with no request of yours behind it was made by someone or something else");
   });
 
   it("leave staying silent to the Thought, not the line", () => {

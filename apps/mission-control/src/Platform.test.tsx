@@ -2,11 +2,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  ActionStatus, ConnectedNote, ConnectLine, DeviceForm, DirectorSettings, EMPTY_MATE, MateForm, modeLine, SkinDesigner, SpendWarning, TryPanel, WorldSettings,
+  ActionStatus, ConnectedNote, ConnectLine, DeviceForm, DirectorSettings, draftOfMate, EMPTY_MATE, MateForm, mateBody, modeLine, SkinDesigner, SpendWarning, TryPanel, WorldSettings,
   spendWarningOf, warningForAddress, sshLine, suggestSlug, type MemberWorldView,
 } from "./MakerPages.js";
 import { Composer, enterSends } from "./Composer.js";
-import { MateCards } from "./Platform.js";
+import { briefly, MateCards } from "./Platform.js";
 import { WorldSetup } from "./setup-with-device-manage.js";
 import { ActionCard, ADDED_AT_SETUP, canonicalPath, Channel, deviceAddress, deviceOf, Platform, routeFor, type ChannelEntry, type WorldView } from "./Platform.js";
 import { setKiroween } from "./kiroween.js";
@@ -611,6 +611,38 @@ describe("the owner sets the life: Talkativeness and the Spend_Alarm", () => {
       submitLabel="Save device" onSubmit={async () => true} onCancel={() => undefined} />);
     expect(chosen).toContain("Talkativeness: 0.7");
     expect(chosen).toMatch(/value="0\.7"/u);
+  });
+
+  it("lets the owner write a long character, with voice, background and sample lines under More about them", () => {
+    const fresh = renderToStaticMarkup(<MateForm id="m" initial={EMPTY_MATE} submitLabel="Add Mate" onSubmit={async () => true} onCancel={() => undefined} />);
+    expect(fresh).toMatch(/<textarea id="m-identity" rows="5" required="" maxLength="2000"/u);
+    expect(fresh).toContain("More about them");
+    for (const field of ["m-voice", "m-background", "m-lines"]) expect(fresh).toContain(`id="${field}"`);
+    // Drafting needs the World, so a form without one offers no "Write it for me".
+    expect(fresh).not.toContain("Write it for me");
+    expect(renderToStaticMarkup(<MateForm id="m" initial={EMPTY_MATE} submitLabel="Add Mate" worldId="w1" onSubmit={async () => true} onCancel={() => undefined} />))
+      .toContain("Write it for me");
+  });
+
+  it("opens More about them with what the Mate already holds, and leaves it out when the page wasn't given it", () => {
+    const mate = { ...world.smallWorld.mates[0]!, character: { voice: "Breathless.", background: "Old lens.", sampleLines: ["One.", "Two."] } };
+    const draft = draftOfMate(mate);
+    const form = renderToStaticMarkup(<MateForm id="m" initial={draft} submitLabel="Save" onSubmit={async () => true} onCancel={() => undefined} />);
+    expect(form).toMatch(/<details class="mate-more" open="">/u);
+    expect(form).toContain("Breathless.");
+    expect(mateBody(draft)).toMatchObject({ character: { voice: "Breathless.", background: "Old lens.", sampleLines: ["One.", "Two."] } });
+    // Without its character (none was sent), a save changes only what the form shows.
+    const unknown = draftOfMate({ ...mate, character: null });
+    expect(mateBody(unknown)).not.toHaveProperty("character");
+    expect(renderToStaticMarkup(<MateForm id="m" initial={unknown} submitLabel="Save" onSubmit={async () => true} onCancel={() => undefined} />))
+      .not.toContain("More about them");
+  });
+
+  it("shortens a long who-they-are on the cards to whole words", () => {
+    const long = `${"word ".repeat(80)}end`;
+    expect(briefly(long)).toMatch(/^word( word)*…$/u);
+    expect(briefly(long).length).toBeLessThanOrEqual(221);
+    expect(briefly("Short.")).toBe("Short.");
   });
 
   it("shows Talkativeness only where the owner edits a Mate, not on the Mate cards other members see", () => {

@@ -51,6 +51,8 @@ export type WorldView = Readonly<{
       talkativeness: number;
       /** A board's voice: the voice its lines are said aloud in, or null for the default. */
       speechVoice?: string | null;
+      /** Its voice, background and sample lines for the Mate page; null for the public. */
+      character?: Readonly<{ voice: string; background: string; sampleLines: readonly string[] }> | null;
       /** The device this Mate is, or null while its Body is not connected. */
       bodyDeviceId: string | null;
       /** Where the Mate's portrait loads from, or null when it has none. */
@@ -568,6 +570,8 @@ export class PgWorldService implements WorldService {
       smallWorld: {
         ...world.smallWorld,
         channel: world.smallWorld.channel.map((entry) => withPublicAction(entry, actions)),
+        // A Mate's background is its owner's notes, for the World's members.
+        mates: world.smallWorld.mates.map((mate) => ({ ...mate, character: null })),
         // What a board found is for the owner's setup screen.
         devices: world.smallWorld.devices.map((device) => ({
           ...device,
@@ -786,6 +790,7 @@ export function projectWorld(
         traits: mate.traits,
         talkativeness: mate.talkativeness,
         speechVoice: mate.speechVoice ?? null,
+        character: mate.character ?? null,
         bodyDeviceId: mate.bodyProviderId,
         portraitUrl: mate.portraitImageId === null ? null : imagePath(mate.portraitImageId),
       })),

@@ -218,8 +218,8 @@ describePostgres("the inspect tools, end to end", () => {
   it("returns data longer than the web app's limits, cut to the limit with an ellipsis, instead of failing", async () => {
     // Mates loaded from a workspace file never went through the web form's limits.
     const longMate = "65000000-0000-4000-8000-000000000033";
-    const trait = "often wrong, occasionally brilliant";
-    expect(trait.length).toBeGreaterThan(30);
+    const trait = "often wrong, occasionally brilliant, and never once in doubt about it";
+    expect(trait.length).toBeGreaterThan(60);
     await pool.query(`INSERT INTO app.mate (id, organization_id, environment_id, display_name, profile, continuity)
       VALUES ($1, $2, $3, 'Moulder', $4::jsonb, '{}'::jsonb)`, [longMate, ids.organization, ids.world,
       JSON.stringify({ identitySummary: "A retired Roomba.", personalityTraits: [trait] })]);
@@ -231,8 +231,8 @@ describePostgres("the inspect tools, end to end", () => {
       const world = await inspectWorld(await connect(["inspect_world_setup"]));
       if (world.outcome !== "ok") throw new Error(`expected ok, got ${world.outcome}`);
       const mate = (world.value.mates as { name: string; traits: string[] }[]).find((item) => item.name === "Moulder");
-      expect(mate!.traits).toEqual([`${trait.slice(0, 27)}...`]);
-      expect(mate!.traits[0]).toHaveLength(30);
+      expect(mate!.traits).toEqual([`${trait.slice(0, 57)}...`]);
+      expect(mate!.traits[0]).toHaveLength(60);
 
       const registry = await inspectRegistry(await connect(["inspect_registry"]), "LongText", 5);
       if (registry.outcome !== "ok") throw new Error(`expected ok, got ${registry.outcome}`);

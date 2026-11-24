@@ -85,7 +85,36 @@ export type CharacterProfile = Readonly<{
   lens?: string;
   /** A few lines in its voice, as examples, never to be repeated word for word. */
   sampleLines?: readonly string[];
+  /**
+   * Everything else about the character in the owner's own words: its history, how it sees things, running jokes,
+   * what is often on its mind. Written by the Mate page, which folds `lens`, `recurringConcerns` and `establishedFacts` into it.
+   */
+  background?: string;
 }>;
+
+/** The longest each part of a character may be, wherever it is set: the Mate page, the API and the agent setup tools. */
+export const CHARACTER_LIMITS = Object.freeze({
+  name: 40, identitySummary: 2_000, traits: 10, trait: 60, voice: 1_500, background: 4_000, sampleLines: 6, sampleLine: 300,
+});
+
+/** The parts of a character the Mate page shows beyond who they are and their traits. */
+export type CharacterDetail = Readonly<{ voice: string; background: string; sampleLines: readonly string[] }>;
+
+/**
+ * A Mate's voice, background and sample lines as its page shows them. A profile written before the page had a
+ * background field keeps its lens, recurring concerns and established facts; they are shown in the background, so
+ * nothing a Mate is given is hidden from its owner, and saving from the page writes them there.
+ */
+export function characterDetail(profile: Readonly<Record<string, unknown>>): CharacterDetail {
+  const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+  const list = (value: unknown) => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item.trim() !== "").map((item) => item.trim()) : []);
+  const background = text(profile.background) || [
+    text(profile.lens),
+    ...(list(profile.recurringConcerns).length > 0 ? [`Often on their mind: ${list(profile.recurringConcerns).join("; ")}.`] : []),
+    ...(list(profile.establishedFacts).length > 0 ? [`Known about them: ${list(profile.establishedFacts).join(" ")}`] : []),
+  ].filter(Boolean).join("\n\n");
+  return { voice: text(profile.voice), background, sampleLines: list(profile.sampleLines) };
+}
 
 export type Belief = Readonly<{
   id: BeliefId;

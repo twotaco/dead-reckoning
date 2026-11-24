@@ -8,6 +8,8 @@ The requirements have no design document yet, so each group names the files it c
 
 **Group 11 came later.** It was added on 20 November 2026, after the story went live, and is built on its own branch and pull request.
 
+**Group 13 came later still.** It was added on 24 November 2026 as an enhancement to this story rather than a story of its own: the Mate form's character fields (Requirement 10) and two instruction rules (Requirements 4.8 and 4.9). Its prompt changes were measured with scene evals before and after, so its worker did call a real model.
+
 The worker building any group SHALL NOT call a real model (Requirement 8.4). Every model call in tests uses a stub `ChannelModel`, as `apps/api/src/channel-work.test.ts` does. Existing tests change only where this story replaces the behaviour they check (Requirement 9). The pull request lists each changed test and the requirement that replaces it. A test of behaviour that should still hold must pass unchanged.
 
 ## Decisions
@@ -26,6 +28,7 @@ Owner decisions, 18 November 2026. The tasks below use them.
 10. **A Mate with no Body** thinks about every Channel line like the others.
 11. **Urge from what the Mate holds, as a step** (owner, 20 November 2026). The scene runs on Gemini 3.8 Flash gave inconsistent Urges, and the instructions were a general cause: they asked each Mate to judge whether someone else was better placed, which it cannot know, and asked for a decimal that Gemini gives in coarse steps anyway. A Mate now picks one of four Urge_Steps from what it holds, and the platform maps them: nothing 0.1, small 0.4, new 0.7, new and matters now 0.9. With the Speak_Threshold of 0.6 and Talkativeness from 0.5 to 1.5: an addressed Mate speaks for new or above; unprompted, new speaks at Talkativeness 0.86 and above, new and matters now at 0.67 and above, and small only at 1.5. A Mate at 0.5 does not speak unprompted. Scaling and ties are unchanged.
 12. **Structure in fields, not prose** (owner, 20 November 2026). What the instructions talk about is a named field in the input: where a memory came from is a field, not a text prefix, and the ids a Mate may return are limited by the response format of each request. Free text stays free: the thought, the reason, the line and the picture note. The instructions are put together for each Mate from the sections that apply to its Body, with the exact text in `prompts.md`. Each request puts its data first and the task last, as Google's Gemini 3 guidance says. No rule is written for one situation.
+13. **A character in three fields beyond the quick ones** (owner, 24 November 2026). Beyond name, who they are and traits, the form has only voice, background and sample lines; how a Mate sees things and its running jokes go in the background. The older `lens`, `recurringConcerns` and `establishedFacts` stay readable, so no data migration is needed: the form shows them folded into the background, and its first save replaces them. Owners are expected to start from a model draft and edit it, so drafting from a brief comes with the form.
 
 ## Tasks
 
@@ -231,6 +234,33 @@ Owner decisions, 18 November 2026. The tasks below use them.
   - [x] Run `npm run build`, `npm run lint` and `npm test` with `POSTGRES_TEST_DATABASE_URL` set, and report the counts, including whether the database tests ran.
   - [x] Open the pull request for group 11.
   - [x] Ask the owner's side to run the two-World day and the existing scenes, and compare the numbers from task 9.1 with the results in `docs/research/how-mates-live-in-a-world.md`. Only the owner's scene run can finish this. Done 20 November 2026: see "Results in the real Channel" in that note.
+
+- [x] 13. A Mate's character, easy to write, and two instruction rules
+  - [x] 13.1 Voice, background and sample lines on the Mate form
+    - `CHARACTER_LIMITS` and `characterDetail` in `packages/domain/src/character-schemas.ts`: one set of limits, and a profile's voice, background and lines as the form shows them, with an older profile's lens, concerns and facts folded into the background.
+    - `validateCharacter` and the new limits in `world-setup-repository.ts`; `createMate` and `updateMate` take an optional `character`, and an update that gives one removes `lens` and empties `recurringConcerns` and `establishedFacts`. The workspace snapshot carries `character`; the public view sets it to null.
+    - `MateFields` in `MakerPages.tsx`: the quick fields first, then "More about them" with voice, background and sample lines (one per line). Long "who they are" text is shortened on cards and lists by `briefly`.
+    - `mateSide` in `channel-work.ts` gives `background`; the Thought instructions name it beside identity, voice and lens.
+    - _Requirements: 10.1–10.4, 10.8, 10.9_
+  - [x] 13.2 Draft a Mate from a brief
+    - `mate-draft.ts` in the application package holds the instructions, the JSON schema and `readMateDraft`, which clips every field to the limits. `VertexMateDrafter` asks the Channel's Gemini model in the Channel's project, in the schema, with low thinking. `POST /api/worlds/:id/mates/draft` takes `brief` (up to 12,000 characters) and an optional `name`, and is counted by `#countDesign`.
+    - On the form, "Write it for me" sends the brief and fills every field for the owner to edit.
+    - _Requirements: 10.5, 10.6_
+  - [x] 13.3 The same fields for agents
+    - `draft_mate_onboarding` takes `voice`, `background` and `sampleLines` with the same limits; an approved proposal creates the Mate with them; the review page labels them; the setup projector allows the new lengths.
+    - _Requirements: 10.7_
+  - [x] 13.4 Two instruction rules
+    - In `HONESTY`: a change the Mate's own Body reports with no request of its own behind it was made by someone or something else. In the actions section: say a proposal in everyday words, not its settings' numbers or units. `prompts.md` keeps the same text.
+    - _Requirements: 4.8, 4.9_
+  - [x] 13.5 Write the tests
+    - Unit tests for `characterDetail`, `validateCharacter`, `readMateDraft`, `mateDraftRequest`, `VertexMateDrafter` (with a fake fetch), the setup tool's new arguments, the form's fields and `mateBody`; the instruction rules in `channel.test.ts`. Database tests: `updateMate` keeps the character when none is sent, replaces the older fields when one is, and clears emptied parts; the API saves a character and shows it to a member.
+    - _Requirements: 10.1–10.9, 4.8, 4.9_
+  - [x] 13.6 Measure the instruction rules
+    - Scene evals before and after, 24 November 2026: the seven-Mate cottage scene `apps/api/scripts/scenes/cast/cast-rich.json` twice each, counted in code, and `house-watch` and `deer-visit` twice each with the judge.
+    - Kept: a plug's Mate claimed the owner's switch-on as its own in 2 of 2 runs before and 0 of 2 after; setting units in a proposal's line went from several to none (the approval card still shows them).
+    - Tried and dropped, because they did not move their numbers: a rule against invented physical details (made-up details grew from 11 to 23 mentions in two runs), and a rule that a Mate keep to its own words (other Mates' use of one Mate's spy words went from 9 to 8 a run). A rule that a Mate speak after others only when its take really differs was dropped too: in `deer-visit` it kept the Mate whose camera saw the answer from answering the owner after another had answered from its log (recall scores 5 and 4 before, 1 and 2 with it, 5 and 3 without).
+    - `house-watch` and `deer-visit` with the kept rules stay within run-to-run variation of before.
+    - _Requirements: 4.8, 4.9_
 
 ## Notes
 

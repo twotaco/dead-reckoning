@@ -14,6 +14,7 @@ import type {
 } from "@dead-reckoning/postgres";
 
 import {
+  MATE_BRIEF_MAX, MateDraftError, type MateDraft, type MateDrafter,
   matePortraitPrompt, MAX_MEMBER_PORTRAIT_DESCRIPTION, memberPortraitPrompt, mentionedMates, parseWorldTheme, PortraitError, seal, signState, validateWorldTheme, verifyState, WorldThemeError,
   type PortraitPainter, type WorldTheme, type WorldThemeDesign,
 } from "@dead-reckoning/application";
@@ -233,6 +234,8 @@ export class UserWorldsService {
     private readonly episodes: Readonly<{ media?: EpisodeMedia; launcher?: EpisodeLauncher }> = {},
     private readonly skins?: SkinStudio,
     private readonly social?: Readonly<{ services: SocialServices; publicOrigin?: string }>,
+    /** Drafts a Mate from a brief; absent when the server has no model for it. */
+    private readonly mateDrafter?: MateDrafter,
   ) {}
 
   readonly #designsByUser = new Map<string, number[]>();
@@ -852,6 +855,41 @@ export class UserWorldsService {
     return { imageId, url: memberImagePath(environmentId)(imageId) };
   }
 
+  /**
+   * Drafts every field of a Mate from the owner's brief (one line or a long description), for the owner to edit and
+   * save. Nothing is saved. Counted with the World's other designs, so one owner can't run up the bill.
+   */
+  async draftMate(
+    accessToken: string | undefined, environmentId: string, brief: unknown, name: unknown,
+    /** The Mate being redrafted, left out of the others it should differ from; and the device it is or will be. */
+    about: Readonly<{ mateId?: unknown; deviceId?: unknown }> = {},
+  ): Promise<MateDraft | Readonly<{ notice: string }>> {
+    const membership = await this.#owner(accessToken, environmentId);
+    if (this.mateDrafter === undefined) throw new UserWorldsError("forbidden", "Drafting Mates isn't set up on this server.");
+    const text = typeof brief === "string" ? brief.trim() : "";
+    if (text.length === 0 || text.length > MATE_BRIEF_MAX) {
+      throw new UserWorldsError("invalid_input", `Describe the Mate in 1 to ${MATE_BRIEF_MAX.toLocaleString("en")} characters.`);
+    }
+    this.#countDesign(membership.userId);
+    const snapshot = await this.runner.run(contextFor(membership, "tenant_read"), (repositories) => repositories.world.loadWorkspace(environmentId));
+    if (snapshot === null) throw new UserWorldsError("not_found", "World not found.");
+    const mateId = typeof about.mateId === "string" ? about.mateId : undefined;
+    const bodyId = typeof about.deviceId === "string" ? about.deviceId : snapshot.mates.find((mate) => mate.id === mateId)?.bodyProviderId ?? undefined;
+    const body = bodyId === undefined ? undefined : snapshot.devices.find((device) => device.providerId === bodyId);
+    const model = body === undefined ? undefined : snapshot.registry.find((item) => item.id === body.modelId);
+    try {
+      return await this.mateDrafter.draft({
+        brief: text,
+        ...(typeof name === "string" && name.trim() !== "" ? { name: name.trim() } : {}),
+        world: { name: snapshot.environment.name, description: snapshot.environment.description ?? "", scenario: snapshot.environment.scenario },
+        ...(model === undefined || body === undefined ? {} : { device: deviceForDraft(body.alias, model) }),
+        others: snapshot.mates.filter((mate) => mate.id !== mateId).map((mate) => ({ name: mate.name, identitySummary: mate.identitySummary })),
+      });
+    } catch (failure) {
+      return { notice: failure instanceof MateDraftError ? failure.message : "The draft didn't come out this time. Try again." };
+    }
+  }
+
   /** Saves a drafted portrait as the Mate's, or removes it with null; the replaced picture is deleted. */
   async saveMatePortrait(accessToken: string | undefined, environmentId: string, mateId: string, imageId: unknown): Promise<MemberWorldView> {
     const membership = await this.#owner(accessToken, environmentId);
@@ -1378,4 +1416,13 @@ function capitalize(message: string): string {
 function sentence(message: string): string {
   const text = message.trim();
   return text.length === 0 ? "That action can't run." : `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?]$/u.test(text) ? "" : "."}`;
+}
+
+/** What a Mate's device is and can do, in a line or two, for drafting its character: its model and its abilities. */
+export function deviceForDraft(
+  alias: string,
+  model: Readonly<{ manufacturer: string; model: string; capabilities: readonly Readonly<{ summary?: string }>[] }>,
+): string {
+  const abilities = model.capabilities.map((capability) => capability.summary?.trim() ?? "").filter(Boolean);
+  return `${alias} (${model.manufacturer} ${model.model}).${abilities.length > 0 ? ` It can: ${abilities.join(" ")}` : ""}`.slice(0, 1_500);
 }

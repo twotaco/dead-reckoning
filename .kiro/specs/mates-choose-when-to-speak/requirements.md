@@ -104,6 +104,8 @@ Replaces dead-reckoning requirement 3.12: "WHEN a Channel_Message is posted, THE
 5. THE scene evals SHALL check every Mate line against what that Mate was given, and SHALL report each detail stated as fact that no Perception or memory contained.
 6. THE Dead_Reckoning_System SHALL give every Memory and belief to a Mate, both when it thinks and when it speaks, with where it came from as a field, in the words the Mate's instructions define: seen (its own Body sensed it), told (anyone said it), or concluded (it worked it out). The field SHALL NOT say whether a speaker is a member or a Mate.
 7. THE response format of each Thought and each line SHALL allow only the ids that request gave the Mate: the ids it may cite, the crew it may address, and its own actions.
+8. A Mate SHALL take a change its own Body reports as something its Body did or measured, not as its own choice: only the result of an action it asked for is its own doing. A change with no request of the Mate's behind it was made by someone or something else, such as a person, an app or a schedule. (Added 24 November 2026, after a plug's Mate claimed it had switched on the fan the owner switched on from an app.)
+9. WHEN a Mate proposes an action, it SHALL say in everyday words what it asks for, not the action's setting values or units, which the approval card shows.
 
 ### Requirement 5: Configuration Decides the Life
 
@@ -148,6 +150,24 @@ Replaces the spending-alarm sentence of dead-reckoning requirement 3.13: "A spen
 2. THE scene evals SHALL include the simulated day with two Worlds (a calm home and a story World) on the same code, and SHALL report both side by side.
 3. FOR a live World, THE maker SHALL be able to read each Mate's Thoughts and Urges for a turn through the Animates MCP's turn facts, beside what it said.
 4. THE worker building this story SHALL NOT call a real model (Bedrock or Vertex AI). The owner's side runs the scenes.
+
+### Requirement 10: A Mate's Character, Easy to Write
+
+Added 24 November 2026. The Mate form offered only a name, "who they are" in 300 characters, and traits, while the platform already gave each Mate a voice, a lens, recurring concerns, established facts and sample lines that only a World's setup file could set. The form never showed them, so an owner couldn't see or change all of what a Mate was given.
+
+**User Story:** As an owner, I want to set up a Mate quickly from a sentence, or in as much depth as I like, and see everything that shapes how it talks, so that each Mate sounds like the character I imagined.
+
+#### Acceptance Criteria
+
+1. THE Mate form SHALL ask first for the name, who they are (up to 2,000 characters) and up to ten traits, which are enough on their own to make a Mate.
+2. THE Mate form SHALL offer, folded away under "More about them", the Mate's voice (up to 1,500 characters), background (up to 4,000 characters) and up to six sample lines, and SHALL open it when the Mate already has any of them.
+3. THE Dead_Reckoning_System SHALL give a Mate's background to its Thoughts and lines with its other profile fields.
+4. THE Mate form SHALL show everything about the Mate's character that the Mate is given. A Mate whose profile holds a lens, recurring concerns or established facts SHALL show them in its background, and saving from the form SHALL store that background in their place.
+5. WHERE the owner writes a brief, from one line to a whole character description, THE Mate form SHALL draft every field from it with one model call, given the World's description and Scenario and the other Mates so the draft differs from them, and SHALL save nothing until the owner saves.
+6. A draft SHALL be counted with the owner's other designs, at most 20 an hour.
+7. THE limits SHALL be the same wherever a Mate is set: the form, the API, and the Animates MCP's `draft_mate_onboarding`, which SHALL accept the voice, background and sample lines as well.
+8. THE voice, background and sample lines SHALL be shown to the World's members and SHALL NOT be shown on the public World page. Cards and lists SHALL show the start of a long "who they are", in whole words.
+9. A save that sends no voice, background or sample lines, such as from the voice and hearing panel, SHALL leave them as they are.
 
 ### Requirement 9: Record What This Story Replaced
 

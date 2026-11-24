@@ -1,5 +1,5 @@
 import type { QueryResultRow } from "pg";
-import type { ActionEntry } from "@dead-reckoning/domain";
+import { characterDetail, type ActionEntry, type CharacterDetail } from "@dead-reckoning/domain";
 
 import { PgChannelRepository, type ChannelMessageRecord } from "./channel-repository.js";
 import { PgPeopleRepository, type MemberProfileRecord } from "./people-repository.js";
@@ -158,6 +158,8 @@ export type WorkspaceSnapshot = Readonly<{
     portraitImageId: string | null;
     /** A board's voice: the voice its lines are said aloud in, or null for the default. */
     speechVoice?: string | null;
+    /** Its voice, background and sample lines, as the Mate page shows them (older profiles' lens and lists folded into the background). */
+    character?: CharacterDetail;
   }>[];
   devices: readonly Readonly<{
     providerId: string;
@@ -430,6 +432,7 @@ export class PgWorldRepository implements WorldRepository {
           bodyProviderId: row.body_provider_id === null || row.body_provider_id === undefined ? null : String(row.body_provider_id),
           portraitImageId: row.portrait_image_id === null || row.portrait_image_id === undefined ? null : String(row.portrait_image_id),
           speechVoice: typeof (profile as { speechVoice?: unknown }).speechVoice === "string" ? String((profile as { speechVoice: string }).speechVoice) : null,
+          character: characterDetail(profile as Record<string, unknown>),
         };
       }),
       devices: devices.rows.map((row) => ({

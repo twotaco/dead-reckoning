@@ -30,6 +30,9 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
   name: "Name",
   identitySummary: "Who they are",
   traits: "Traits",
+  voice: "Voice",
+  background: "Background",
+  sampleLines: "Sample lines",
   providerId: "Device",
 };
 

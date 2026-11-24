@@ -202,6 +202,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         traits: strings(profile.personalityTraits),
         ...(typeof profile.voice === "string" ? { voice: profile.voice } : {}),
         ...(typeof profile.lens === "string" ? { lens: profile.lens } : {}),
+        ...(typeof profile.background === "string" ? { background: profile.background } : {}),
       },
       memories: view.memories, unconsolidated: view.unconsolidated, beliefs: view.beliefs,
     }));
@@ -1062,6 +1063,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             traits: strings(profile.personalityTraits),
             ...(typeof profile.voice === "string" ? { voice: profile.voice } : {}),
             ...(typeof profile.lens === "string" ? { lens: profile.lens } : {}),
+            ...(typeof profile.background === "string" ? { background: profile.background } : {}),
             ...innerLife(mate.continuity, gathered.crew, recalledForExchange),
             // By id, so the reflection updates a belief in place instead of adding a copy of it.
             beliefs: recalledForExchange.beliefs.map(({ id, summary, disposition }) => ({
@@ -1403,6 +1405,7 @@ function mateSide(scene: Scene, mate: ChannelMate, recalled: RecallSet, movement
     establishedFacts: strings(profile.establishedFacts),
     ...(typeof profile.voice === "string" && profile.voice.trim() ? { voice: profile.voice.trim() } : {}),
     ...(typeof profile.lens === "string" && profile.lens.trim() ? { lens: profile.lens.trim() } : {}),
+    ...(typeof profile.background === "string" && profile.background.trim() ? { background: profile.background.trim() } : {}),
     ...(strings(profile.sampleLines).length > 0 ? { sampleLines: strings(profile.sampleLines) } : {}),
     latestReports: (mate.body?.latest ?? []).map((report) => ({ at: scene.clock(report.at), summary: observationSummary(report, scene.now), ...deviceOutput(report) })),
     ...(movement === undefined ? {} : { movement }),

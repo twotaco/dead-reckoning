@@ -111,6 +111,32 @@ describeDatabase("World settings: Talkativeness and the Spend_Alarm", () => {
     expect((await profileOf(id)).talkativeness).toBe(1.3);
   });
 
+  it("saves a voice, background and sample lines, replacing the older fields the page showed folded into the background", async () => {
+    const id = await newMate("character");
+    await pool.query(`UPDATE app.mate SET profile = profile || '{"voice":"Old voice.","lens":"Old lens.","recurringConcerns":["the couch"],"establishedFacts":["A Roomba."],"sampleLines":["Old line."]}'::jsonb WHERE id = $1`, [id]);
+    const snapshot = await runner.run(member("administrator", "tenant_read"), (repositories) => repositories.world.loadWorkspace(seed.environment));
+    expect(snapshot!.mates.find((mate) => mate.id === id)?.character).toEqual({
+      voice: "Old voice.", background: "Old lens.\n\nOften on their mind: the couch.\n\nKnown about them: A Roomba.", sampleLines: ["Old line."],
+    });
+
+    const edit = (character?: Record<string, unknown>) => runner.run(member("administrator"), (repositories) => repositories.worldSetup.updateMate(seed.environment, id, {
+      name: `${MARK}character`, identitySummary: "x".repeat(2_000), traits: ["calm"], ...(character === undefined ? {} : { character }),
+    }));
+    // An edit without the character, such as the voice and hearing panel's, leaves it all as it was.
+    await edit();
+    expect(await profileOf(id)).toMatchObject({ lens: "Old lens.", voice: "Old voice." });
+
+    await edit({ voice: "New voice.", background: "New background.", sampleLines: ["New line."] });
+    const saved = await profileOf(id);
+    expect(saved).toMatchObject({ voice: "New voice.", background: "New background.", sampleLines: ["New line."], recurringConcerns: [], establishedFacts: [] });
+    expect(saved.lens).toBeUndefined();
+
+    // Emptied on the page, each part is removed.
+    await edit({ voice: "", background: "", sampleLines: [] });
+    const cleared = await profileOf(id);
+    expect([cleared.voice, cleared.background, cleared.sampleLines]).toEqual([undefined, undefined, undefined]);
+  });
+
   it("reads a Mate with no value in its profile as 1.0", async () => {
     const id = await newMate("legacy");
     await pool.query("UPDATE app.mate SET profile = profile - 'talkativeness' WHERE id = $1", [id]);
