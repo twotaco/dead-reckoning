@@ -1003,7 +1003,7 @@ function registerControllerRoutes(api: FastifyInstance, options: CreateApiOption
       }));
   });
   // The board takes the next approved action for its device, and says how it went.
-  // A Mate knows its Body: `wait` (seconds, up to 20) makes the claim a long poll, so a queued line is claimed at once.
+  // A Mate knows its Body: `wait` (seconds, up to 50) makes the claim a long poll, so a queued line is claimed at once.
   // A board that hangs up mid-wait claims nothing: its connection closing before the answer stops the looks.
   api.post("/api/controller/actions/claim", (request, reply) => {
     const gone = new AbortController();

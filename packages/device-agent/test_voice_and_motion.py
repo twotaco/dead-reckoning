@@ -1075,11 +1075,11 @@ class KnowsItsBodyTest(unittest.TestCase):
 
     def test_an_idle_claim_asks_the_server_to_wait_and_a_claim_during_a_run_does_not(self):
         bodies = []
-        with mock.patch.object(animates_agent, "call", side_effect=lambda server, method, route, body, token=None: bodies.append((route, body)) or {"action": None}):
+        with mock.patch.object(animates_agent, "call", side_effect=lambda server, method, route, body, token=None, timeout=30: bodies.append((route, body)) or {"action": None}):
             runner = self.Runner()
             runner.claim(animates_agent.CLAIM_WAIT_SECONDS)
             runner.claim()
-        self.assertEqual(bodies, [("/api/controller/actions/claim", {"wait": 20}), ("/api/controller/actions/claim", {})])
+        self.assertEqual(bodies, [("/api/controller/actions/claim", {"wait": 50}), ("/api/controller/actions/claim", {})])
 
     def test_after_a_long_poll_that_found_nothing_it_asks_again_at_once(self):
         runner = self.Runner()
@@ -1097,7 +1097,7 @@ class KnowsItsBodyTest(unittest.TestCase):
                 mock.patch("time.sleep", side_effect=AssertionError("it slept after a long poll")):
             with self.assertRaises(self.Stop):
                 runner.forever()
-        self.assertEqual(asked, [20, 20, 20])
+        self.assertEqual(asked, [50, 50, 50])
 
     def test_a_server_that_ignores_wait_is_asked_again_only_after_the_usual_pause(self):
         runner = self.Runner()
@@ -1162,7 +1162,7 @@ class SpeechLoopTest(unittest.TestCase):
         runner = self.Runner()
         line = {"actionId": "l1", "claimId": "c", "command": {"action": "speak", "audio": "x"}}
         voice, asked = self.loop(runner, [line, None], {"speechClaim": True})
-        self.assertEqual(asked[:2], [(20, "speak"), (20, "speak")])
+        self.assertEqual(asked[:2], [(50, "speak"), (50, "speak")])
         voice.speak.assert_called_once()
         self.assertTrue(runner.speech_loop)
         self.assertEqual(runner.finished, [])
@@ -1180,7 +1180,7 @@ class SpeechLoopTest(unittest.TestCase):
         self.assertEqual(asked, [])
         self.assertFalse(runner.speech_loop)
         bodies = []
-        with mock.patch.object(animates_agent, "call", side_effect=lambda server, method, route, body, token=None: bodies.append(body) or {"action": None}):
+        with mock.patch.object(animates_agent, "call", side_effect=lambda server, method, route, body, token=None, timeout=30: bodies.append(body) or {"action": None}):
             runner.claim_main(20)
         self.assertEqual(bodies, [{"wait": 20}])
 
@@ -1188,7 +1188,7 @@ class SpeechLoopTest(unittest.TestCase):
         runner = self.Runner()
         runner.speech_loop = True
         bodies = []
-        with mock.patch.object(animates_agent, "call", side_effect=lambda server, method, route, body, token=None: bodies.append(body) or {"action": None}):
+        with mock.patch.object(animates_agent, "call", side_effect=lambda server, method, route, body, token=None, timeout=30: bodies.append(body) or {"action": None}):
             runner.claim_main(20)
             runner.claim_main()
         self.assertEqual(bodies, [{"wait": 20, "only": "other"}, {"only": "other"}])

@@ -58,7 +58,7 @@ type QueryExecutor = {
 export type PairingCode = Readonly<{ code: string; codeHash: Uint8Array; expiresAt: Date }>;
 
 /** The longest a board's claim may wait for an action, and how often it looks meanwhile (A Mate knows its Body). */
-export const CLAIM_WAIT_MAX_SECONDS = 20;
+export const CLAIM_WAIT_MAX_SECONDS = 50; // the load balancer closes a quiet connection after 60 s
 export const CLAIM_LOOK_MS = 500;
 
 /** A fresh one-time code. Only its hash is stored; the owner sees the code once. */

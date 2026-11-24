@@ -151,11 +151,12 @@ describe("a board's long-poll claim (A Mate knows its Body, Requirement 7.3)", (
     expect(paused).toEqual([500, 500]);
   });
 
-  it("waits at most 20 seconds, however long it is asked to, and then answers nothing", async () => {
+  it("waits at most 50 seconds, however long it is asked to, and then answers nothing", async () => {
+    // 50: one kept connection per board saves the Pi's power, and the load balancer closes a quiet one after 60 s.
     const { controllers, paused, looks } = service(null);
     expect(await controllers.claimAction(TOKEN, 600)).toBeNull();
-    expect(paused.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(20_000);
-    expect(looks()).toBe(41);
+    expect(paused.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(50_000);
+    expect(looks()).toBe(101);
   });
 
   it("stops looking once the board has hung up, so nothing is claimed for it (fixes after review)", async () => {

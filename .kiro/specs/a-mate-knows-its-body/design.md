@@ -167,7 +167,7 @@ The `action_outcome` speak branch logs one line, `voice latency: choice→audio 
 
 **Engine.** `synthesizePcm` takes an `engine` ("generative" or "neural"), from `SPEECH_ENGINE`, defaulting to `neural`. Each listed voice is checked to have the chosen engine, and a voice without it falls back to the default voice. The live check measures both engines on the same board and records the medians below, then sets the target.
 
-**Claiming at once.** `POST /api/controller/actions/claim` takes `wait` (0 to 20 seconds). With `wait`, the server checks for a claimable action every 500 ms until one is found or the time is up. It holds no lock and no transaction between checks. The board (0.6.0) sends `wait: 20` in its idle loop instead of sleeping five seconds, so a queued line is claimed within about half a second. Older boards send no `wait` and work as before.
+**Claiming at once.** `POST /api/controller/actions/claim` takes `wait` (0 to 50 seconds; 20 until 2026-11-25, raised to save the board's power: the board keeps one encrypted connection open and the load balancer closes a quiet one after 60 seconds). With `wait`, the server checks for a claimable action every 500 ms until one is found or the time is up. It holds no lock and no transaction between checks. The board (0.6.0) sends `wait: 20` in its idle loop instead of sleeping five seconds, so a queued line is claimed within about half a second. Older boards send no `wait` and work as before.
 
 ## Data Models
 

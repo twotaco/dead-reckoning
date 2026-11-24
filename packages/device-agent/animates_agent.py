@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import glob
+import http.client
 import json
 import os
 import re
@@ -36,7 +37,9 @@ import sys
 import tempfile
 import threading
 import time
+import ssl
 import urllib.error
+import urllib.parse
 import urllib.request
 
 try:  # Safe Return Home ships as companion modules; an install without them runs as before.
@@ -60,8 +63,10 @@ VERSION = "0.7.0"
 SUPERVISE_SECONDS = 1  # well inside Safe Return Home's 5-second detection and start delays
 REST_CHECK_SECONDS = 5  # how often the board lets a Body at home go back to charging
 SETTLE_SECONDS = 5  # how often, idle away from home, the board settles the Roomba's lights
-RETURN_SYNC_SECONDS = 60  # how often the board fetches the owner's return settings and reports status
-MOVEMENT_SYNC_SECONDS = 60  # how often the board fetches the owner's movement settings and reports status
+RETURN_SYNC_SECONDS = 60  # how often the board fetches the owner's return settings and reports status, while busy
+MOVEMENT_SYNC_SECONDS = 60  # how often the board fetches the owner's movement settings and reports status, while busy
+QUIET_SYNC_SECONDS = 300  # both, once nothing has moved for QUIET_AFTER_SECONDS (to save power; an owner's change waits)
+QUIET_AFTER_SECONDS = 300
 # The hard limit on one bounded movement action, the same cap a run has. A sequence's
 # Planned Movement Time (at most 30 seconds) never extends or replaces it.
 MOVEMENT_HARD_LIMIT_SECONDS = 120
@@ -89,23 +94,76 @@ def log(message: str) -> None:
 
 # ---------------------------------------------------------------- server ---
 
-def call(server: str, method: str, route: str, body: object | None = None, token: str | None = None) -> object:
-    data = None if body is None else json.dumps(body).encode("utf-8")
-    request = urllib.request.Request(server.rstrip("/") + route, data=data, method=method)
-    request.add_header("user-agent", f"animates-agent/{VERSION}")
-    if data is not None:
-        request.add_header("content-type", "application/json")
-    if token:
-        request.add_header("authorization", f"Bearer {token}")
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            return json.loads(response.read().decode("utf-8") or "{}")
-    except urllib.error.HTTPError as error:
+# One kept connection per thread and server (2026-11-25, to save power): a new encrypted connection for every
+# request cost the Pi Zero CPU and radio time 4 to 5 times a minute. The load balancer keeps a quiet connection
+# 60 seconds and a reused one up to an hour.
+_LINKS = threading.local()
+# Requests that claim or report an action are never sent twice: if their connection drops, the loop asks again later.
+_NEVER_RESENT = ("/claim", "/result")
+
+
+def _link(scheme: str, host: str, timeout: float) -> tuple:
+    links = getattr(_LINKS, "links", None)
+    if links is None:
+        links = _LINKS.links = {}
+    key = (scheme, host)
+    conn = links.get(key)
+    reused = conn is not None
+    if conn is None:
+        conn = (http.client.HTTPSConnection(host, timeout=timeout, context=ssl.create_default_context())
+                if scheme == "https" else http.client.HTTPConnection(host, timeout=timeout))
+        links[key] = conn
+    conn.timeout = timeout
+    if conn.sock is not None:
+        conn.sock.settimeout(timeout)
+    return key, conn, reused
+
+
+def _drop_link(key: tuple) -> None:
+    conn = getattr(_LINKS, "links", {}).pop(key, None)
+    if conn is not None:
         try:
-            message = json.loads(error.read().decode("utf-8")).get("message")
-        except Exception:  # noqa: BLE001 - any unreadable error body
-            message = None
-        raise AgentError(error.code, message or f"Animates answered {error.code}.") from None
+            conn.close()
+        except Exception:  # noqa: BLE001 - it is being thrown away
+            pass
+
+
+def call(server: str, method: str, route: str, body: object | None = None, token: str | None = None,
+         timeout: float = 30) -> object:
+    data = None if body is None else json.dumps(body).encode("utf-8")
+    url = urllib.parse.urlsplit(server.rstrip("/") + route)
+    path = (url.path or "/") + ("?" + url.query if url.query else "")
+    headers = {"user-agent": f"animates-agent/{VERSION}", "connection": "keep-alive"}
+    if data is not None:
+        headers["content-type"] = "application/json"
+    if token:
+        headers["authorization"] = f"Bearer {token}"
+    resend = not any(part in route for part in _NEVER_RESENT)
+    for attempt in (1, 2):
+        key, conn, reused = _link(url.scheme, url.netloc, timeout)
+        try:
+            conn.request(method, path, body=data, headers=headers)
+            response = conn.getresponse()
+            payload = response.read()
+        except (http.client.RemoteDisconnected, ConnectionResetError, BrokenPipeError,
+                http.client.CannotSendRequest, http.client.ResponseNotReady) as error:
+            _drop_link(key)
+            if reused and resend and attempt == 1:
+                continue  # a kept connection the far end had closed: once more, on a new one
+            raise urllib.error.URLError(error) from None
+        except (OSError, http.client.HTTPException) as error:
+            _drop_link(key)
+            raise urllib.error.URLError(error) from None
+        if response.will_close:
+            _drop_link(key)
+        if response.status >= 400:
+            try:
+                message = json.loads(payload.decode("utf-8")).get("message")
+            except Exception:  # noqa: BLE001 - any unreadable error body
+                message = None
+            raise AgentError(response.status, message or f"Animates answered {response.status}.")
+        return json.loads(payload.decode("utf-8") or "{}")
+    raise urllib.error.URLError("no connection")
 
 
 class AgentError(Exception):
@@ -939,7 +997,7 @@ ACTION_POLL_SECONDS = 5
 #: A Mate knows its Body: while idle, a claim waits on the server this long for an action (a long poll), so a line said
 #: aloud is claimed within about half a second of being queued. A server that ignores it answers at once, and the board
 #: then waits ACTION_POLL_SECONDS as before.
-CLAIM_WAIT_SECONDS = 20
+CLAIM_WAIT_SECONDS = 50  # the server holds a claim this long (it caps it); the load balancer allows 60
 #: The verbs that move the Body, during which (and for a few seconds after) the accelerometer reports nothing.
 MOVING_VERBS = ("bounded-run", "bounded-movement-sequence", "dock", "find", "end-movement-loop")
 
@@ -1060,6 +1118,15 @@ class SafeReturnHome:
         if done.get("lights"):
             log("Idle away from home: the alert's red lights are off.")
 
+    def quiet(self) -> bool:
+        """Nothing has moved or signalled for QUIET_AFTER_SECONDS: the board can check in less often."""
+        now = self.clock.monotonic()
+        if not self.idle_away():
+            self._busy_at = now
+            return False
+        busy_at = getattr(self, "_busy_at", None)
+        return busy_at is None or now - busy_at >= QUIET_AFTER_SECONDS
+
     def settle_forever(self) -> None:
         """While idle away from home, puts the Body's lights back to normal once its alert has finished."""
         while True:
@@ -1070,7 +1137,7 @@ class SafeReturnHome:
         last_sync = last_rest = None
         while True:
             now = self.clock.monotonic()
-            if last_sync is None or now - last_sync >= RETURN_SYNC_SECONDS:
+            if last_sync is None or now - last_sync >= (QUIET_SYNC_SECONDS if self.quiet() else RETURN_SYNC_SECONDS):
                 last_sync = now
                 self.sync()
             if self.supervisor is not None:
@@ -1208,7 +1275,8 @@ class BoundedMovement:
     def forever(self) -> None:
         while True:
             self.sync()
-            self.clock.sleep(MOVEMENT_SYNC_SECONDS)
+            quiet = getattr(self.safety, "quiet", None)
+            self.clock.sleep(QUIET_SYNC_SECONDS if quiet is not None and quiet() else MOVEMENT_SYNC_SECONDS)
 
 
 def movement_check(config: dict, safety, movement, clock=time) -> dict:
@@ -1334,7 +1402,8 @@ class ActionRunner:
             body = {"wait": wait} if wait > 0 else {}
             if only is not None:
                 body["only"] = only
-            return call(self.config["server"], "POST", "/api/controller/actions/claim", body, token=self.config["token"]).get("action")
+            return call(self.config["server"], "POST", "/api/controller/actions/claim", body, token=self.config["token"],
+                        timeout=wait + 20).get("action")
         except (AgentError, urllib.error.URLError, OSError) as error:
             if not isinstance(error, AgentError) or error.status != 401:
                 log(f"Couldn't check for actions: {error}")
