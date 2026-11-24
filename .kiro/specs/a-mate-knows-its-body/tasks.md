@@ -32,8 +32,8 @@
   - [x] 6.2 Scenes: `hears-the-owner` updated; `mates-name-each-other` and `looks-for-itself` added. _Requirements: 5, 6.4, 3_
   - [x] 6.3 The epic line; the voice story's design notes that Requirement 2.1–2.2 is replaced. _Requirements: 8_
 
-- [ ] 7. The owner's live check
-  - [ ] 7.1 Deploy, migrate 075, update the board to 0.6.0.
-  - [ ] 7.2 Talk to the Mate: it answers aloud, not to the other Mates; the other Mates stop within a few lines.
-  - [ ] 7.3 It looks for itself, with nothing posted unless it shares.
-  - [ ] 7.4 Measure Voice_Latency with both engines and fill in the design's table; set the target.
+- [x] 7. The owner's live check
+  - [x] 7.1 Deploy, migrate 075, update the board to 0.6.0.
+  - [x] 7.2 Talk to the Mate: it answers aloud, not to the other Mates; the other Mates stop within a few lines.
+  - [x] 7.3 It looks for itself, with nothing posted unless it shares.
+  - [x] 7.4 Measure Voice_Latency with both engines and fill in the design's table; set the target.

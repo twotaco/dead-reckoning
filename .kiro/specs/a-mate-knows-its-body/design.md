@@ -207,16 +207,18 @@ The `action_outcome` speak branch logs one line, `voice latency: choice→audio 
   - A new `mates-name-each-other` scene expects the exchange to end within a few lines (Requirement 6.4).
   - A new `looks-for-itself` scene expects a For_Itself look with no Outcome_Line.
 
-## Measured on the live World (to fill in at the live check)
+## Measured on the live World (live check on 23 November 2026, 20:12-23:00 JST)
+
+From 102 voice latency log lines (`/ecs/animates-web`); claim->play and total from the 99 that finished playing.
 
 | | generative | neural |
 |---|---|---|
-| choice → audio (median) | | |
-| audio → claim (median) | | |
-| claim → play (median) | | |
-| total (median) | | |
+| choice -> audio (median) | not measured | 13.4 s |
+| audio -> claim (median) | not measured | 0.3 s |
+| claim -> play (median) | not measured | 4.1 s |
+| total (median) | not measured | 18.2 s |
 
-The target is set from this table.
+Middle half: choice->audio 10.6-20.9 s, total 15.0-26.1 s. Generative was never deployed, so its column is not measured. The audio itself is made in about 0.1 s (93-132 ms, from the `voice audio ... made in` lines); the 13.4 s of choice->audio is almost all the Mate's turn before the speech step, and claim->play is the board's playback buffer. Switching to generative would change very little. Voice_Latency target and engine selection are tracked in a separate performance thread.
 
 ## Build record
 
