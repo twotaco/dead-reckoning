@@ -5,6 +5,9 @@ import {
   ROOMBA_960_POLICY,
 } from "./movement-return-policy.js";
 
+/** The guard a turn in place reads, when the return policy has one; otherwise a turn reads the forward guard. */
+export const TURN_GUARD = "turn";
+
 // --- Re-export so callers don't need a second import ---
 export type { RegistryValueDefinition };
 
@@ -352,7 +355,7 @@ export function validateBoundedMovementPolicy(
   }
 
   // Check 10: every enabled direction has a guard in returnPolicy.directionalGuards
-  // Straight directions use their own name; all turn directions use "forward"
+  // Straight directions use their own name; turn directions use "turn" when the policy has it, else "forward"
   for (const dir of straightDirs) {
     if (!(dir in returnPolicy.directionalGuards)) {
       errors.push({
@@ -363,7 +366,7 @@ export function validateBoundedMovementPolicy(
   }
   let reportedMissingForwardGuard = false;
   for (const dir of turnDirs) {
-    if (!("forward" in returnPolicy.directionalGuards) && !reportedMissingForwardGuard) {
+    if (!(TURN_GUARD in returnPolicy.directionalGuards) && !("forward" in returnPolicy.directionalGuards) && !reportedMissingForwardGuard) {
       errors.push({
         field: "enabledDirections.turn",
         reason: `no "forward" directional guard in return policy (required for turn direction "${dir}")`,
@@ -749,13 +752,13 @@ export function computeMovementValidationKey(
 ): string {
   const { boundedPolicy, returnPolicy, driverManifest, compatibleReturnCapabilityId } = input;
 
-  // Build directional guard entries: straight uses named direction, turn uses "forward"
+  // Build directional guard entries: straight uses named direction, turn uses "turn" (else "forward")
   const guardEntries: Record<string, unknown> = {};
   for (const dir of boundedPolicy.enabledDirections.straight) {
     guardEntries[dir] = returnPolicy.directionalGuards[dir];
   }
   for (const dir of boundedPolicy.enabledDirections.turn) {
-    guardEntries[dir] = returnPolicy.directionalGuards["forward"];
+    guardEntries[dir] = returnPolicy.directionalGuards[TURN_GUARD] ?? returnPolicy.directionalGuards["forward"];
   }
 
   const payload = {

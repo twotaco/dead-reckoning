@@ -270,6 +270,16 @@ Safe Return Home creates and owns the sole Movement Session and its route-based 
       - The device card shows "Ready: its Mate can propose short moves for you to approve." and "Movement check on this device: passed."
     - Built by Claude (Claude Code).
 
+- [x] 10. Turn guard, guard re-reads, partial steps and undocking (2026-11-24)
+  - The return policy gains a `turn` directional guard (bumper, wheel drop, cliff; no light bumper). `TURN_GUARD` in `packages/domain/src/bounded-movement.ts`; policy validation and the semantic validation key use `turn` for turn directions when the policy has it, else `forward`, and `movement_state` in `bounded_movement.py` falls back the same way. The Roomba 960 manifest maps left and right to `turn` (Driver revision `roomba-960-oi-2`).
+  - `_checked_guard` reads a late, stale, unavailable, mismatched or invalid guard reading once more before it refuses or stops anything; an unsafe one is not read again.
+  - A guard stop calls `record_guard_stop` with the resulting phase `moving`; `movement_ended` then decides between waiting in a loop and returning (Mates Choose to Move Requirement 9.7).
+  - `_record_partial` measures a step a guard stopped part-way after the stop, adds it to `stepMeasurements` with `partial: true`, and saves it as that step's Step Completion.
+  - `_should_undock` and `_undock`: a new sequence on the Home Base first runs a 200 mm reverse and a 180° turn at 100 mm/s as steps of their own, reported under `undock`, unless the first bound step is a straight reverse. The bound steps keep positions from 1; their Step Completions number on after the undock steps.
+  - Tests: `test_bounded_movement_executor.py` (undocking on the Home Base, none away from it or after a first reverse, a guard stop while undocking, the guard re-read), `test_bounded_movement_roomba.py` (a step a cliff stopped saved as a partial completion), `test_guard_supervision.py`, `bounded-movement.cross-stack.test.ts` (a guard stop with nowhere to send its Look_Again returns on `look_again_undelivered`). No test covers the turn guard's policy entry directly; `movement-return-policy.test.ts` changed only for the new timing bound.
+  - After deploy: the policy and Driver revision change give a new validation key, so the supervised Movement Validation must be run again on the device.
+  - _Requirements: 3.2, 3.15, 4.3, 4.7, 4.12, 4.13_
+
 ## Notes
 
 - Tasks marked with `*` are optional automated test tasks and can be skipped for a faster implementation. Production validation, persistence, movement, safety, and ownership boundaries are not optional.
@@ -300,7 +310,8 @@ Safe Return Home creates and owns the sole Movement Session and its route-based 
     { "id": 12, "tasks": ["7"] },
     { "id": 13, "tasks": ["8.1"] },
     { "id": 14, "tasks": ["8.2", "8.3"] },
-    { "id": 15, "tasks": ["9"] }
+    { "id": 15, "tasks": ["9"] },
+    { "id": 16, "tasks": ["10"] }
   ]
 }
 ```

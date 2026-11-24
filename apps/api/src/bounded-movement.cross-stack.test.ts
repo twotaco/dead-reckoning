@@ -203,7 +203,9 @@ describeDatabase("bounded movement across the stack (task 8.2)", () => {
     expect(stopped.finish).toMatchObject({ sent: "sent", outcome: "inconclusive" });
     expect(stopped.finish!.response.sequenceExecutionResult).toMatchObject({ terminalReason: "guard_stop", durableStepCompletionIds: [] });
     expect(stopped.session.causalReadings).toHaveLength(1);
-    expect(stopped.session.returnReason).toBe("guard_stop");
+    // A guard stop leaves its loop waiting for the Mate's next move; here the board has nowhere to send its Look_Again,
+    // so the loop ends on that and the Body returns.
+    expect(stopped.session.returnReason).toBe("look_again_undelivered");
     await finish(guarded.actionId, stopped);
 
     // Bytes changed on the way: refused before parsing, nothing admitted.

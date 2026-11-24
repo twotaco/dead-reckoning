@@ -11,7 +11,11 @@ import type { VerifiedPrincipalContext } from "./transaction-runner.js";
 export type WorldMode = "setup" | "live";
 /** When heartbeats run and a live World acts on its own, in its time zone; null is all day. */
 export type OperatingHours = Readonly<{ from: string; to: string }> | null;
-/** moveBudget is the most sequences one Movement_Loop may use (1 to 20); left out, the World keeps what it has. */
+/** The most moves one Movement_Loop may have, and the number when a World doesn't say; app.move_budget holds the same. */
+export const MOVE_BUDGET_MOST = 50;
+export const MOVE_BUDGET_DEFAULT = 20;
+
+/** moveBudget is the most sequences one Movement_Loop may use (1 to MOVE_BUDGET_MOST); left out, the World keeps what it has. */
 /**
  * spendAlarm is the input plus output tokens a day the World's Mates may use before the owner is warned
  * (a whole number from 1); null removes the alarm, and left out the World keeps what it has.
@@ -606,8 +610,8 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
     if (hours !== null && (!CLOCK.test(hours.from) || !CLOCK.test(hours.to) || hours.from === hours.to)) {
       throw new WorldSetupError("invalid_input", "Operating hours need a start and an end, like 08:00 to 18:00.");
     }
-    if (input.moveBudget !== undefined && (!Number.isInteger(input.moveBudget) || input.moveBudget < 1 || input.moveBudget > 20)) {
-      throw new WorldSetupError("invalid_input", "A movement loop may use 1 to 20 moves.");
+    if (input.moveBudget !== undefined && (!Number.isInteger(input.moveBudget) || input.moveBudget < 1 || input.moveBudget > MOVE_BUDGET_MOST)) {
+      throw new WorldSetupError("invalid_input", `A movement loop may use 1 to ${MOVE_BUDGET_MOST} moves.`);
     }
     const alarm = input.spendAlarm;
     if (alarm !== undefined && alarm !== null && (!Number.isInteger(alarm) || alarm < 1 || alarm > SPEND_ALARM_MAX)) {

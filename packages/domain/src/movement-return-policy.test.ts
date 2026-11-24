@@ -199,17 +199,17 @@ describe("ROOMBA_960_POLICY", () => {
     expect(ROOMBA_960_POLICY.deviceModelId).toBe("roomba-960");
   });
 
-  it("satisfies 120 + 5 + 5 = 130 < 300 aggregate timing bound", () => {
-    // idleTimeout.modelCeiling = 120s
+  it("satisfies 180 + 5 + 5 = 190 < 300 aggregate timing bound", () => {
+    // idleTimeout.modelCeiling = 180s (raised from 120 on 2026-11-24: a Mate's next move takes two model calls)
     // maximumIdleDetectionDelay.safeMinimum = 5s
     // maximumReturnStartDelay.safeMinimum = 5s
     // sleepUnavailabilityTime.safeMinimum = 300s
     const values = ROOMBA_960_POLICY.values;
-    const it = values["idleTimeout"]!.modelCeiling; // 120
+    const it = values["idleTimeout"]!.modelCeiling; // 180
     const midd = values["maximumIdleDetectionDelay"]!.safeMinimum; // 5
     const mrsd = values["maximumReturnStartDelay"]!.safeMinimum; // 5
     const sut = values["sleepUnavailabilityTime"]!.safeMinimum; // 300
-    expect(it + midd + mrsd).toBe(130);
+    expect(it + midd + mrsd).toBe(190);
     expect(it + midd + mrsd).toBeLessThan(sut);
   });
 

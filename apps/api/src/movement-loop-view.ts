@@ -85,7 +85,9 @@ export function bodyStateOf(reported: Readonly<Record<string, unknown>> | null, 
   const phase = (reported as ReportedReturnStatus | null)?.movement?.phase;
   if (phase === undefined) return reported === null ? "unknown" : "home";
   if (phase === "return_in_progress") return "returning";
-  if (phase === "returned" || phase === "alerted") return "home";
+  if (phase === "returned") return "home";
+  // Alerted: the way home failed, so it is somewhere it could not get back from (changed: it was told "home").
+  if (phase === "alerted") return "stuck";
   return idle ? "waiting_away" : "unknown";
 }
 
@@ -165,10 +167,11 @@ export function askPointer(choice: DirectorChoice, labels: ReadonlyMap<string, s
 }
 
 /**
- * Whether a member's message asks a Mate to stop moving.
+ * Whether a member's message asks a Mate to stop moving: only plain words for stopping or coming home. Anything
+ * subtler ("that's enough of the kitchen", "go back to the hall") is the Mate's to read in its turn.
  * Shortcut: a keyword match. A turn that quotes "stop" without meaning it ends the loop too;
  * upgrade to the Director or the Mate reading the intent when that proves a problem.
  */
 export function asksToStop(text: string): boolean {
-  return /\b(stop|halt|freeze|abort|cancel|enough|come back|come home|go home|go back|return home)\b/iu.test(text);
+  return /\b(stop|halt|freeze|come back|come home|go home|return home)\b/iu.test(text);
 }

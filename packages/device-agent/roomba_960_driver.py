@@ -46,7 +46,7 @@ from device_driver import (
 )
 
 DEVICE_MODEL_ID = "roomba-960"
-DRIVER_REVISION = "roomba-960-oi-1"
+DRIVER_REVISION = "roomba-960-oi-2"
 DEFAULT_PORT = "/dev/ttyACM0"
 
 # Open Interface opcodes.
@@ -93,24 +93,23 @@ RESYNC_SECONDS = 0.1
 REAR_FLOOR_MIN = 500
 # One bounded step never travels further than this; larger encoder deltas are implausible.
 MAX_STEP_TRAVEL_MM = 2000.0
-# Infrared codes the 600-series docks broadcast. Unverified on the 960: check in
-# the supervised validation before relying on dock visibility.
+# Infrared codes the dock broadcasts (packets 17 and 53). Seen on the 960 on 2026-11-24:
+# 161 within about 30 cm of the dock (its force field, bit 0), 164, 168 and 172 (its
+# buoys) further out. They flicker, so a reading samples a few times.
 DOCK_IR_CODES = range(160, 256)
+DOCK_FORCE_FIELD_BIT = 0x01
+DOCK_SAMPLES = 5
 
 BATTERY_MIN_MV, BATTERY_MAX_MV = 10000, 18000
 CHARGING_FAULT = 5
 
-# Route return planning.
-ARRIVED_MM = 30.0
-TURN_TOLERANCE_DEG = 3.0
-RETURN_STRAIGHT_MM_PER_S = 150.0
-RETURN_TURN_MM_PER_S = 100.0
-SLOW_ZONE_MM = 150.0
-# Within this distance of the departure point (the dock), with the dock's beacon
-# in view, the Roomba's own Seek Dock takes over. Its light bumpers see the dock
-# itself, so planned turns and drives this close are read as a blocked path
-# (verified on the 960: beacon 161 and a lit light bumper 6 cm from the dock).
-DOCK_APPROACH_MM = 150.0
+# The way home. Driving the measured route back failed on the 960: its light bumpers
+# read the dock, a wall or a cable as a blocked path, and a turn stopped part-way was
+# left out of the route, so it ended beside the dock rather than on it. Its own Seek
+# Dock (op 143) docked every time in supervised tests on 2026-11-24: sent in Safe
+# mode, from 20 cm facing away (49 s), from about 1.2 m after a turn with the dock out
+# of sight (23 s), and with the command sent again mid-dock (35 s). So the route home
+# is handed to Seek Dock from wherever the Body is; Safe Return Home's retries resend it.
 
 
 # ---------------------------------------------------------------------------
@@ -315,7 +314,7 @@ class Roomba960Driver(DeviceDriver):
             "driverRevision": DRIVER_REVISION,
             "movementMethods": ["direct_drive", "wifi_cleaning"],
             "returnMethods": ["drive_direct_return", "seek_dock"],
-            "guardDirections": {"forward": "forward", "reverse": "reverse", "left": "forward", "right": "forward"},
+            "guardDirections": {"forward": "forward", "reverse": "reverse", "left": "turn", "right": "turn"},
             "measurement": {"mmPerTick": MM_PER_TICK, "wheelbaseMm": WHEELBASE_MM},
             "alertOutputs": ["sound", "lights"],
         }
@@ -476,38 +475,17 @@ class Roomba960Driver(DeviceDriver):
         policy: Dict[str, Any],
     ) -> Dict[str, Any]:
         """
-        Forward-first: turn to face the zero origin, then drive straight to it,
-        one bounded operation at a time. Never reverses. Near the origin, use
-        Seek Dock only when the dock's infrared is visible.
+        The Roomba's own Seek Dock, from wherever it is: it finds the dock by its
+        infrared and docks itself. The route facts are still checked, so a session
+        whose measurements can't be read doesn't return blind.
         """
         try:
-            x, y, heading = integrate(ordered_step_completions)
+            integrate(ordered_step_completions)
         except (KeyError, TypeError, ValueError):
             return {"valid": False, "reason": "the route facts could not be read"}
-        distance = math.hypot(x, y)
-        if distance <= DOCK_APPROACH_MM and self._dock_visible():
-            return {"valid": True, "operations": [{
-                "kind": EFFECT_PROPULSION, "purpose": PURPOSE_RETURN, "direction": "self_return",
-                "parameters": {"dock": True}}]}
-        if distance <= ARRIVED_MM:
-            return {"valid": True, "operations": []}
-        bearing = math.atan2(-y, -x)
-        delta = math.degrees(math.atan2(math.sin(bearing - heading), math.cos(bearing - heading)))
-        if abs(delta) > TURN_TOLERANCE_DEG:
-            degrees = min(abs(delta), 180.0)
-            speed = max(30.0, min(RETURN_TURN_MM_PER_S, degrees * 2.0))
-            arc = math.radians(degrees) * WHEELBASE_MM / 2.0
-            return {"valid": True, "operations": [{
-                "kind": EFFECT_PROPULSION, "purpose": PURPOSE_RETURN,
-                "direction": "left" if delta > 0 else "right",
-                "parameters": {"targetTurnDegrees": round(degrees, 1), "speedMmPerS": speed,
-                               "maxSeconds": round(arc / speed * 2.0 + 2.0, 1), "guardDirection": "forward"}}]}
-        leg = min(distance, 1000.0)
-        speed = RETURN_STRAIGHT_MM_PER_S if leg > SLOW_ZONE_MM else max(30.0, leg)
         return {"valid": True, "operations": [{
-            "kind": EFFECT_PROPULSION, "purpose": PURPOSE_RETURN, "direction": "forward",
-            "parameters": {"targetLinearMm": round(leg, 1), "speedMmPerS": speed,
-                           "maxSeconds": round(leg / speed * 2.0 + 2.0, 1)}}]}
+            "kind": EFFECT_PROPULSION, "purpose": PURPOSE_RETURN, "direction": "self_return",
+            "parameters": {"dock": True}}]}
 
     def _dock_visible(self) -> bool:
         values = self._query([17, 53], 0.05)
@@ -546,6 +524,26 @@ class Roomba960Driver(DeviceDriver):
             # Check-robot LED on, power light full red at full intensity.
             ok = self._write(bytes([OP_LEDS, 0x08, 255, 255])) and ok
         return {"played": ok, "outputs": list(outputs)}
+
+    def dock_nearby(self) -> Optional[str]:
+        """
+        "close" when the dock's force field is seen (within about 30 cm), "in view" when only its
+        buoys are, None when neither is, over DOCK_SAMPLES quick reads. Facts for the Mate's look.
+        """
+        codes = []  # type: List[int]
+        for _ in range(DOCK_SAMPLES):
+            values = self._query([17, 53], 0.05)
+            if values is not None:
+                codes.extend(code for code in (values[17], values[53]) if code in DOCK_IR_CODES)
+            self._sleep(0.05)
+        if not codes:
+            return None
+        return "close" if any(code & DOCK_FORCE_FIELD_BIT for code in codes) else "in view"
+
+    def on_home_base(self) -> bool:
+        """True when packet 34 says it's on its home base; False when not, or when it doesn't answer."""
+        values = self._query([34], 0.1)
+        return values is not None and bool(values[34] & 0x02)
 
     def dock_visibility(self) -> Optional[Dict[str, int]]:
         """Raw infrared values, for the supervised validation only."""

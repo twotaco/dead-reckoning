@@ -233,7 +233,7 @@ export type MovementLoopView = Readonly<{
   open: boolean;
   used: number;
   budget: number;
-  bodyState: "home" | "waiting_away" | "returning" | "unknown";
+  bodyState: "home" | "waiting_away" | "returning" | "stuck" | "unknown";
   /** Why it ended, in a sentence; null while it is open. */
   endedBecause: string | null;
   endedAt: string | null;

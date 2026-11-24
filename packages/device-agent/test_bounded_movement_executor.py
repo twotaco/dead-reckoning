@@ -384,7 +384,10 @@ class FailureTest(unittest.TestCase):
         self.assertEqual(after[0], ("effect", "stop"))
         self.assertEqual(after[1], ("write", "guard"))
         self.assertEqual([t for t in rig.trace[failed:] if t[:2] == ("effect", "propulsion")], [])
-        self.assertEqual(rig.sup.completions, [])
+        # What the stopped step actually did is measured after the stop and saved, marked partial,
+        # so nothing afterwards plans from a guess.
+        self.assertEqual([c["sequence"] for c in rig.sup.completions], [1])
+        self.assertEqual(result["stepMeasurements"][-1]["partial"], True)
         self.assertEqual(result["terminalReason"], "guard_stop")
 
     def test_an_unsafe_immediate_guard_is_handled_by_the_supervisor(self):
@@ -604,3 +607,58 @@ class PropertiesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UndockTest(unittest.TestCase):
+    """Mates Choose to Move: a sequence that starts on the Home Base backs out and turns around first."""
+
+    def rig(self, home: bool) -> Rig:
+        rig = Rig()
+        rig.driver.on_home_base = lambda: home  # type: ignore[attr-defined]
+        return rig
+
+    def test_on_the_home_base_it_backs_out_and_turns_around_before_the_mates_steps(self):
+        rig = self.rig(home=True)
+        result = rig.run([straight(mm=100)])
+        self.assertEqual(result["terminalReason"], "complete")
+        moves = [t[2] for t in rig.effects() if t[1] == "propulsion"]
+        self.assertEqual(moves, ["reverse", "right", "forward"])
+        self.assertEqual(len(result["undock"]), 2)
+        self.assertLess(result["undock"][0]["linearDistance"]["value"], -199)
+        self.assertGreater(abs(result["undock"][1]["turn"]["value"]), 179)
+        # The Mate's own step is measured as its step 1; the session numbers on after the undock.
+        self.assertEqual([m["position"] for m in result["stepMeasurements"]], [1])
+        self.assertEqual([c["sequence"] for c in rig.sup.completions], [1, 2, 3])
+
+    def test_away_from_home_or_when_the_mate_backs_out_itself_there_is_no_undock(self):
+        for home, steps in ((False, [straight(mm=100)]), (True, [straight("reverse", mm=100), turn()])):
+            rig = self.rig(home=home)
+            result = rig.run(steps)
+            self.assertNotIn("undock", result)
+            self.assertEqual([t[2] for t in rig.effects() if t[1] == "propulsion"], [s.direction for s in steps])
+
+    def test_a_guard_stop_while_undocking_ends_the_sequence_there(self):
+        rig = self.rig(home=True)
+        rig.driver.unsafe_at = {3}  # 1 pre, 2 immediate, 3 while backing out
+        result = rig.run([straight(mm=100)])
+        self.assertEqual(result["terminalReason"], "guard_stop")
+        self.assertEqual([t[2] for t in rig.effects() if t[1] == "propulsion"], ["reverse"])
+        self.assertTrue(result["undock"][0]["partial"])
+        self.assertEqual(result["stepMeasurements"], [])
+
+
+class GuardRetryTest(unittest.TestCase):
+    def test_a_late_or_unreadable_guard_is_read_once_more_before_it_stops_anything(self):
+        rig = Rig()
+        reads = rig.driver.read_guards
+        count = {"n": 0}
+
+        def flaky(direction, rule, timeout):
+            count["n"] += 1
+            if count["n"] == 1:
+                return {"available": False, "valid": False, "direction": direction}
+            return reads(direction, rule, timeout)
+
+        rig.driver.read_guards = flaky  # type: ignore[assignment]
+        result = rig.run([straight(mm=100)])
+        self.assertEqual(result["terminalReason"], "complete")

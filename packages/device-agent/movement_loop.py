@@ -11,9 +11,14 @@ between a claimed movement action and Bounded Movement's executor:
   Body's camera, taken after the final Stop_Effect and before any return
   propulsion, sent with the measured result after the action's result
   (Requirements 4.1 to 4.3);
-- a failed look, a look that cannot be delivered, a used-up budget, or a
-  sequence that did not complete ends the loop, and Safe Return Home returns
-  the Body (Requirements 4.7, 5.6);
+- a sequence a guard stopped leaves the loop waiting, like one that completed:
+  the Mate hears why and where it stopped, and chooses the next move;
+- a failed look is reported and the loop goes on; a look that cannot be
+  delivered (after one retry), a used-up budget, or a sequence that ended any
+  other way ends the loop, and Safe Return Home returns the Body
+  (Requirements 4.7, 5.6);
+- each Look_Again says when the dock is close or in view, and when the Body
+  undocked by itself before the Mate's first step;
 - an ``end-movement-loop`` action ends the loop with no movement.
 
 Safe Return Home decides whether its session waits; this only says whether
@@ -63,8 +68,14 @@ def measured_totals(result: Dict[str, Any]) -> Tuple[float, float]:
     return round(distance, 1), round(turn, 1)
 
 
+DOCK_WORDS = {
+    "close": " Its dock is close by (within about 30 cm): turning or backing up here can bump it.",
+    "in view": " It can see its dock's signal.",
+}
+
+
 def look_again_fact(action_id: str, terminal: str, result: Dict[str, Any], facing: Optional[str],
-                    picture: bool, look_failed: bool) -> Dict[str, Any]:
+                    picture: bool, look_failed: bool, dock: Optional[str] = None) -> Dict[str, Any]:
     """The Look_Again's facts: how the sequence ended and what was measured. What the picture shows is the Mate's to say."""
     distance, turn = measured_totals(result)
     ending = {
@@ -75,14 +86,21 @@ def look_again_fact(action_id: str, terminal: str, result: Dict[str, Any], facin
         "stale": "it did not run: the Body was no longer where the move was planned from",
     }.get(terminal, terminal)
     looked = "" if picture else (" The picture after it could not be taken." if look_failed else " No picture was taken.")
+    undocked = "First it backed off its dock and turned around by itself. " if result.get("undock") else ""
+    partial = any(step.get("partial") for step in result.get("stepMeasurements") or [] if isinstance(step, dict))
+    stopped_part_way = " The step it stopped in was measured part-way." if partial else ""
+    near = DOCK_WORDS.get(dock or "", "")
     fact = {
         "capability": LOOK_AGAIN,
         "askedFor": action_id,
         "terminalReason": terminal,
         "measured": {"linearDistance": {"value": distance, "unit": "millimetres"},
                      "turn": {"value": turn, "unit": "degrees"}},
-        "summary": ("Moved %s mm and turned %s degrees; %s.%s" % (distance, turn, ending, looked))[:300],
+        "summary": ("%sMoved %s mm and turned %s degrees; %s.%s%s%s"
+                    % (undocked, distance, turn, ending, stopped_part_way, looked, near))[:400],
     }
+    if dock in DOCK_WORDS:
+        fact["dock"] = dock
     if facing is not None:
         fact["facing"] = facing
     if look_failed:
@@ -105,11 +123,20 @@ class MovementLoop(object):
     """
 
     def __init__(self, supervisor: Any, take_still: Optional[Callable[[], Optional[bytes]]], deliver: Deliver,
-                 facing: Optional[str] = None) -> None:
+                 facing: Optional[str] = None, dock_nearby: Optional[Callable[[], Optional[str]]] = None) -> None:
         self._supervisor = supervisor
         self._take_still = take_still
         self._deliver = deliver
         self._facing = facing
+        self._dock_nearby = dock_nearby
+
+    def _dock(self) -> Optional[str]:
+        if self._dock_nearby is None:
+            return None
+        try:
+            return self._dock_nearby()
+        except Exception:  # noqa: BLE001 - not knowing is said as nothing
+            return None
 
     def run_sequence(self, action_id: str, command: Dict[str, Any], execute: Execute, finish: Finish) -> Dict[str, Any]:
         """Stale check, the sequence through Bounded Movement, then its one Look_Again. Returns the factual result."""
@@ -157,12 +184,15 @@ class MovementLoop(object):
             # The executor ended without running the hook (nothing was admitted): look now, nothing is moving.
             look(result)
         fact = look_again_fact(action_id, terminal, result, self._facing, looked.get("jpeg") is not None,
-                               looked.get("failed") is True)
+                               looked.get("failed") is True, self._dock())
         delivered = False
-        try:
-            delivered = self._deliver(LOOK_AGAIN, fact, looked.get("jpeg")) is True
-        except Exception:  # noqa: BLE001 - an undelivered look is reported by ending the loop
-            delivered = False
+        for _ in range(2):  # one retry: a dropped connection shouldn't end the outing
+            try:
+                delivered = self._deliver(LOOK_AGAIN, fact, looked.get("jpeg")) is True
+            except Exception:  # noqa: BLE001 - an undelivered look is reported by ending the loop
+                delivered = False
+            if delivered:
+                break
         if not delivered:
             return_home.end_waiting(self._supervisor, "look_again_undelivered")
         return result

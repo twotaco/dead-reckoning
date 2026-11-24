@@ -1080,7 +1080,7 @@ describe("the Channel's work", () => {
       expect(stopped).toEqual([]);
     });
 
-    it("links a Look_Again to its sequence, wakes its own Mate whatever the owner's settings, and ends the loop when it did not complete", async () => {
+    it("links a Look_Again to its sequence, wakes its own Mate whatever the owner's settings, and ends the loop only when it ended some other way than completing or a guard stop", async () => {
       const linked: unknown[][] = [];
       const closed: unknown[][] = [];
       const look = (fact: Record<string, unknown>): ChannelObservation => ({
@@ -1089,9 +1089,11 @@ describe("the Channel's work", () => {
       });
       for (const [fact, closes] of [
         [{ terminalReason: "completed" }, []],
-        [{ terminalReason: "guard_failure" }, [[ENV, "p-roomba", "not_completed"]]],
+        // A guard stop and a failed look leave the loop open: the Mate chooses the next move from where it stopped.
+        [{ terminalReason: "guard_failure" }, []],
+        [{ terminalReason: "hard_limit" }, [[ENV, "p-roomba", "not_completed"]]],
         [{ terminalReason: "stale" }, [[ENV, "p-roomba", "stale"]]],
-        [{ terminalReason: "completed", lookFailed: true }, [[ENV, "p-roomba", "look_failed"]]],
+        [{ terminalReason: "completed", lookFailed: true }, []],
       ] as const) {
         linked.length = 0;
         closed.length = 0;

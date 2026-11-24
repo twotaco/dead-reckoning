@@ -21,7 +21,7 @@ None of this is particular to one camera or one Mate. Any device has actions who
 | Story | Requirement | Now |
 |---|---|---|
 | V2 Mates choose to move | 8.1, "a Live World inside its hours for a tested action" | A Live World inside its hours for a tested action, **or for an action whose Risk is `none` or `low`, tested or not** (Requirement 2). |
-| V2 Mates choose to move | 6.3, the owner's Try it marks the picture action Available | Any successful run marks it Available, whoever asked (Requirement 1). |
+| V2 Mates choose to move | 6.3, the owner's Try it marks the picture action Available | Any successful run the board sent marks it Available, whoever asked (Requirement 1). |
 | Steer gateway cameras | 3.6, only a member who may set the Control_Switch saves a Saved_View | That member, **or the device's own Mate**, saves one; only that member renames or removes one (Requirement 5). |
 | A Mate knows its Body | Design, limit "It has not been tried yet, so a person approves it first." | Kept for an action whose Risk is `high`. An untried `none` or `low` action gets the Explore limit instead (Requirement 2.4). |
 
@@ -49,15 +49,15 @@ This story builds on, and does not redefine:
 
 ## Requirements
 
-### Requirement 1: Every Run Is a Test
+### Requirement 1: Every Run the Board Sent Is a Test
 
-**User Story:** As a maker, I want any successful run of an action to count as testing it, so that a Mate's own use proves its Body works without waiting for me.
+**User Story:** As a maker, I want any run of an action that its device carried out to count as testing it, so that a Mate's own use proves its Body works without waiting for me, and a run that never reached the device says nothing about it.
 
 #### Acceptance Criteria
 
-1. WHEN an action's outcome is settled as `successful` or `failed`, THE Dead_Reckoning_System SHALL mark its capability Available or Not working, whoever asked for it: the owner's Try it, a Mate, a person in the Channel or a Live World.
+1. WHEN an action that the board sent is settled as `successful` or `failed`, THE Dead_Reckoning_System SHALL mark its capability Available or Not working, whoever asked for it: the owner's Try it, a Mate, a person in the Channel or a Live World. A run the board did not send, or is not sure it sent (for example a low battery, an out-of-date command, already docked, or busy), SHALL NOT change its capability's status. (changed 2026-11-24: any settled run counted, sent or not)
 2. THE capability's record SHALL say how it was tested: "Tried from the device card" for the owner's Try it, and "Used by its Mate" for any other run, with the outcome's reason.
-3. AN `inconclusive` outcome SHALL change nothing, as today.
+3. AN `inconclusive` outcome SHALL change nothing, as today, except that a sent movement whose Sequence_Execution_Result says every step completed SHALL mark its capability Available, since the board reports every movement as `inconclusive`. (changed 2026-11-24)
 4. A Movement Validation SHALL still test movement as it does today.
 5. AN action whose registry entry says it is not a Mate's to ask for (`mate: false`), or whose entry speaks (`do: speak`, since a spoken line is never a test), SHALL be tested only by the owner's Try it: no other run of it SHALL change its capability's status.
 

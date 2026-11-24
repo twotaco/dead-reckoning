@@ -122,10 +122,8 @@ class SharedRuntimeTest(unittest.TestCase):
         shared.until_settled()
         session = shared.rig.session()
         self.assertEqual(session["phase"], PHASE_RETURNED)
-        # Return used only the zero origin and the ordered measured completions.
-        x, y, _ = integrate(session["stepCompletions"])
-        # Near the dock with its beacon in view, the Roomba's own Seek Dock finished the return.
-        self.assertLess(math.hypot(x, y), rd.DOCK_APPROACH_MM)
+        # The Roomba's own Seek Dock took it home; it drove no route of its own.
+        self.assertEqual(len(session["stepCompletions"]), 3)
         self.assertTrue(shared.roomba.sent(rd.OP_SEEK_DOCK))
         text = json.dumps(shared.rig.saved())
         for raw in ('"ticks"', '"left"', '"right"', '"pose"', '"waypoint"', '"conditions"'):
@@ -167,7 +165,11 @@ class SharedRuntimeTest(unittest.TestCase):
         self.assertEqual(events[first_zero][2], b"\x00\x00\x00\x00")
         self.assertLess(first_zero, first_write)
         session = shared.rig.session()
-        self.assertEqual(session["stepCompletions"], [])
+        # The part of the step it drove before the cliff is measured after the stop and saved.
+        self.assertEqual([c["sequence"] for c in session["stepCompletions"]], [1])
+        self.assertLess(session["stepCompletions"][0]["linearDistance"]["value"], 0)
+        self.assertTrue(result["stepMeasurements"][0]["partial"])
+        # Outside a loop, a guard stop still ends the movement and the Body returns.
         self.assertEqual(session["phase"], PHASE_RETURN_IN_PROGRESS)
         self.assertEqual(session["returnReason"], "guard_stop")
         self.assertEqual(len(session["causalReadings"]), 1)
@@ -205,7 +207,7 @@ class MovementCheckTest(unittest.TestCase):
         # The check starts before any Movement Validation exists for this key.
         shared.store.save(dict(shared.store.get(), validation=None))
         if not docks:
-            shared.roomba.values[17] = 0  # no beacon: the route ends short of a confirmed Home
+            shared.roomba.dock_at = float("inf")  # Seek Dock never finds the dock: no confirmed Home
         movement = animates_agent.BoundedMovement({"server": "http://x", "token": "t"}, Safety(shared),
                                                   store_path=shared.store.path, clock=FakeTime(shared.rig))
         self.assertEqual(movement.local().readiness, "validation_required")

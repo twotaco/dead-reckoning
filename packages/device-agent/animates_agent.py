@@ -56,7 +56,7 @@ try:  # A board's voice and sense of motion: speaker, microphones, button, light
 except ImportError:
     voice_and_motion = None  # type: ignore[assignment]
 
-VERSION = "0.6.2"
+VERSION = "0.7.0"
 SUPERVISE_SECONDS = 1  # well inside Safe Return Home's 5-second detection and start delays
 REST_CHECK_SECONDS = 5  # how often the board lets a Body at home go back to charging
 RETURN_SYNC_SECONDS = 60  # how often the board fetches the owner's return settings and reports status
@@ -1364,6 +1364,16 @@ class ActionRunner:
         if self.watcher.phase() == "charge":
             self.finish(claimed, "not_sent", "successful", "It was already on the dock.", keep_ledger)
             return True
+        if (not keep_ledger and self.supervisor is not None and return_home is not None
+                and return_home.waiting_session(self.supervisor) is not None):
+            # Away in a Movement_Loop: Safe Return Home ends the wait and takes it home with Seek Dock.
+            return_home.end_waiting(self.supervisor, "loop_ended")
+            if self.wait_for(lambda phase: phase == "charge", 240):
+                self.finish(claimed, "sent", "successful", "It went back to the dock.")
+                return True
+            self.finish(claimed, "sent", "inconclusive",
+                        f"Safe Return Home is taking it home, but it wasn't on the dock after 4 minutes (it was {self.describe_phase()}).")
+            return False
         self.watcher.asked = None
         # Ledgered before the command is sent, unless it ends a run whose own entry is still open (keep_ledger):
         # a restart from here reports it uncertain and never sends it again.
@@ -1519,8 +1529,9 @@ class ActionRunner:
     def loop_helper(self):
         """This Body's Movement_Loop helper: its camera, and Look_Agains sent straight to Animates."""
         facing = camera_facing(self.config)
+        driver = getattr(self._safety, "driver", None)
         return movement_loop.MovementLoop(self.supervisor, take_still if camera_present() else None,
-                                          self.deliver_observation, facing)
+                                          self.deliver_observation, facing, getattr(driver, "dock_nearby", None))
 
     def loop_sequence(self, claimed: dict, verification, executor) -> None:
         """One sequence in a Movement_Loop: stale check, the moves, the action's result, then its Look_Again."""

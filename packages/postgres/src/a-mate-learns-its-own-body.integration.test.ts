@@ -223,16 +223,24 @@ describeDatabase("PostgreSQL: a Mate learns its own Body, group 1 (every run is 
   });
 
   describe("every run is a test (Requirement 1)", () => {
-    it("marks a Mate's successful run Available and a failed one Not working, as Used by its Mate", async () => {
+    it("marks a Mate's successful run Available and a failed one it sent Not working, as Used by its Mate; one it didn't send changes nothing", async () => {
       await clearActions();
       await setStatus(PICTURE, "unverified");
       const looked = await mateRun(PICTURE);
       expect(await settle(looked, classified("successful", "Its picture came back after the command."))).toBe(true);
       expect(await capabilityOf(PICTURE)).toEqual({ status: "available", behavior_checked: "Used by its Mate", observed_result: "Its picture came back after the command." });
-      // A run that never reached the device fails when it finishes, and that tests it too.
+      // A run the board sent that failed tests it: Not working.
+      await setStatus(FIND, "unverified");
+      const tried = await mateRun(FIND);
+      expect(await settle(tried, classified("failed", "Nothing showed it ran."))).toBe(true);
+      expect(await capabilityOf(FIND)).toMatchObject({ status: "unavailable", behavior_checked: "Used by its Mate" });
+      await clearActions();
+      // A run that never reached the device (low battery, out of date, already docked) fails, but says nothing about the
+      // action: its status stays as it was (migration 083).
+      await setStatus(FIND, "available");
       const failed = await mateRun(FIND, "not_sent");
       expect((await pool.query("SELECT outcome FROM app.action_record WHERE id = $1", [failed])).rows[0].outcome).toBe("failed");
-      expect(await capabilityOf(FIND)).toMatchObject({ status: "unavailable", behavior_checked: "Used by its Mate" });
+      expect(await capabilityOf(FIND)).toMatchObject({ status: "available" });
     });
 
     it("changes nothing for an inconclusive outcome", async () => {

@@ -151,3 +151,8 @@ Rules that hold for every group:
   - [ ] 7.2 With the World Live, watch a camera Mate: its untried look runs on its own, it explores when invited, records Body_Facts citing its pictures, names a view, and is told when a capability changes. Check the device page shows what it learned and "Named by".
   - [ ] 7.3 Remove one Body_Fact and rename one Mate-named view from the device page.
   - [ ] 7.4 With nothing saved about where things are, ask a camera Mate in the Channel to look for something in the room. Watch it search: no picture or line per look in the Channel, the camera not turning back between looks, one line at the end with the picture that showed it, a Body_Fact or a view it named, and the Search on the device page. Then ask for something that is not there and see it give up.
+
+- [x] 9. Only a run the board sent is a test (24 November 2026)
+  - Built in migration `1762100000083_a_mate_roams_freely.sql` (with Mates Choose to Move's loop changes), not in 080: `app.finish_device_action` and `app.settle_action_outcome` change `provider_capability.status` only for an action whose `command_status` is `sent`. A sent movement whose `terminalReason` is `complete` marks its capability Available, though the board reports it `inconclusive`. The migration resets to `unverified` each capability marked `unavailable` whose latest finished action was `not_sent` or `uncertain`.
+  - Tests: `a-mate-learns-its-own-body.integration.test.ts` (a Mate's successful run marks Available and a failed one it sent Not working, as Used by its Mate; one it didn't send changes nothing).
+  - _Requirements: 1.1, 1.3_

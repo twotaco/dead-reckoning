@@ -40,7 +40,7 @@ describe("owner return requests", () => {
 
   it("refuses values outside the registry range, in another unit, or not finite", () => {
     for (const settings of [
-      { idleTimeout: { value: 121, unit: "seconds" } },
+      { idleTimeout: { value: 181, unit: "seconds" } },
       { idleTimeout: { value: 9, unit: "seconds" } },
       { returnDeadline: { value: 119, unit: "seconds" } },
       { idleTimeout: { value: 60_000, unit: "milliseconds" } },
@@ -74,8 +74,8 @@ describe("board status reports", () => {
     status.values[0]!.modelCeiling = 9999; // a board can't widen what the owner is shown
     const parsed = parseControllerReturnStatus({ appliedRevision: 2, status }, POLICY);
     expect(parsed.appliedRevision).toBe(2);
-    expect(parsed.status.values[0]).toEqual({ name: "idleTimeout", unit: "seconds", safeMinimum: 10, modelDefault: 60,
-      modelCeiling: 120, activeValue: 90 });
+    expect(parsed.status.values[0]).toEqual({ name: "idleTimeout", unit: "seconds", safeMinimum: 10, modelDefault: 120,
+      modelCeiling: 180, activeValue: 90 });
   });
 
   it("refuses unknown fields at every level, so no local detail rides along", () => {

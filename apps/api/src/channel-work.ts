@@ -1482,17 +1482,21 @@ function evidenceOf(reading: ChannelObservation, actionId: string, resultObserva
   };
 }
 
+/** How a sequence may end and leave its loop open, as the board's Look_Again names it. */
+const LOOP_GOES_ON: ReadonlySet<string> = new Set(["completed", "guard_failure"]);
+
 /**
- * A Look_Again links to the sequence it followed, and ends the loop when the sequence did not complete or the
- * look failed. The Moving_Mate is woken either way, so it can say what happened.
+ * A Look_Again links to the sequence it followed, and ends the loop when the sequence ended any way but completing
+ * every step or being stopped by a guard (the Body stopped where it was and waits for the Mate's next move). A failed
+ * look leaves the loop open: the Mate can move or look again. The Moving_Mate is woken either way, so it can say what
+ * happened.
  */
 async function settleLookAgain(repositories: TenantRepositories, environmentId: string, observation: ChannelObservation): Promise<void> {
   const fact = typeof observation.fact === "object" && observation.fact !== null ? observation.fact as Record<string, unknown> : {};
   try {
     if (typeof fact.askedFor === "string") await repositories.deviceActions.linkLookAgain(fact.askedFor, observation.id);
     const why = fact.terminalReason === "stale" ? "stale"
-      : typeof fact.terminalReason === "string" && fact.terminalReason !== "completed" ? "not_completed"
-      : fact.lookFailed === true ? "look_failed" : null;
+      : typeof fact.terminalReason === "string" && !LOOP_GOES_ON.has(fact.terminalReason) ? "not_completed" : null;
     if (why !== null) await repositories.deviceActions.closeLoop(environmentId, observation.providerId, why);
   } catch (error) {
     if (!(error instanceof DeviceActionError)) throw error;

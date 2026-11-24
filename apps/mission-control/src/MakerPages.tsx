@@ -826,7 +826,7 @@ export function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldV
   const [limited, setLimited] = useState(Boolean(view.world.hours));
   const [from, setFrom] = useState(view.world.hours?.from ?? "08:00");
   const [to, setTo] = useState(view.world.hours?.to ?? "18:00");
-  const [budget, setBudget] = useState(String(view.world.moveBudget ?? 10));
+  const [budget, setBudget] = useState(String(view.world.moveBudget ?? 20));
   // Empty means no alarm.
   const [alarm, setAlarm] = useState(view.world.spendAlarm == null ? "" : String(view.world.spendAlarm));
   const [state, save] = useSave(change);
@@ -834,7 +834,7 @@ export function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldV
     spendAlarm: alarm.trim() === "" ? null : Number(alarm) };
   const saved = { scenario: view.world.scenario, heartbeatMinutes: view.world.heartbeatMinutes,
     mode: view.world.mode ?? "setup", hours: view.world.hours ? { from: view.world.hours.from, to: view.world.hours.to } : null,
-    moveBudget: view.world.moveBudget ?? 10, spendAlarm: view.world.spendAlarm ?? null };
+    moveBudget: view.world.moveBudget ?? 20, spendAlarm: view.world.spendAlarm ?? null };
   const zone = view.world.timeZone;
   const yours = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return (
@@ -928,9 +928,9 @@ export function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldV
           <div className="wt-field-row">
             <div className="wt-field">
               <label htmlFor="director-move-budget">Moves in one search</label>
-              <input id="director-move-budget" type="number" min={1} max={20} step={1} required value={budget}
+              <input id="director-move-budget" type="number" min={1} max={50} step={1} required value={budget}
                 onChange={(event) => setBudget(event.target.value)} />
-              <p className="muted">The most short moves a Mate may make in one search before it has to stop and come home, from 1 to 20.</p>
+              <p className="muted">The most short moves a Mate may make in one search before it has to stop and come home, from 1 to 50.</p>
             </div>
             <div className="wt-field">
               <label htmlFor="director-spend-alarm">Daily model-use alarm (tokens)</label>

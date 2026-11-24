@@ -55,7 +55,7 @@ This story builds on the existing proposal, approval, authorization, action-ledg
 - **Movement_Effect**: A Driver effect that starts, continues, changes, or ends physical movement.
 - **Propulsive_Movement_Effect**: A Movement_Effect that starts, continues, or changes physical movement.
 - **Stop_Effect**: A Movement_Effect that ends current physical movement and produces no subsequent propulsion.
-- **Step_Completion**: The end of one Bounded_Step after measurements meet or cross planned travel and a Stop_Effect succeeds; the durable ordered fact includes measured linear distance and measured turn in registry-defined units.
+- **Step_Completion**: The end of one Bounded_Step after measurements meet or cross planned travel and a Stop_Effect succeeds; the durable ordered fact includes measured linear distance and measured turn in registry-defined units. A step a Guard_Failure stopped part-way is also measured after the stop and saved as a Step_Completion, marked partial in the Sequence_Execution_Result (Requirement 3.15). (changed 2026-11-24)
 - **Movement_Session**: The sole durable state record created and owned by the Safe_Return_Home_System at movement admission, received and referenced by the Bounded_Movement_System throughout one admitted movement.
 - **Directional_Guard_Rule**: A registry-owned definition of required guards, directions, value rules, freshness, response timing, monitoring timing, and safety classification.
 - **Guard_Reading**: A Driver-obtained guard value or response absence evaluated under a Directional_Guard_Rule.
@@ -118,7 +118,7 @@ This story builds on the existing proposal, approval, authorization, action-ledg
 #### Acceptance Criteria
 
 1. WHEN local Command_Digest verification and independent movement validation pass and the Safe_Return_Home_System admits movement and durably creates and owns exactly one Movement_Session, THE Bounded_Movement_System SHALL receive and reference that existing Movement_Session before requesting the first Propulsive_Movement_Effect.
-2. WHEN the Foundation_Action_Path dispatches a verified Canonical_Binding, THE Driver SHALL execute only the Bounded_Steps in the bound order and within the bound values.
+2. WHEN the Foundation_Action_Path dispatches a verified Canonical_Binding, THE Driver SHALL execute only the Bounded_Steps in the bound order and within the bound values. The one exception is undocking under Mates Choose to Move Requirement 4.9: a new sequence that starts on Home first runs a straight reverse and a turn as measured steps of their own, under the same guards, reported apart from the bound steps. (changed 2026-11-24)
 3. WHILE a Bounded_Step is active, THE Driver SHALL measure travel using the model-specific mechanism and registry-defined units and rules.
 4. WHEN Driver measurements first meet or cross the planned travel for the active Bounded_Step, THE Driver SHALL request a Stop_Effect as the next Movement_Effect.
 5. WHEN a Stop_Effect succeeds after planned travel, THE Bounded_Movement_System SHALL classify the Bounded_Step as Step_Completion.
@@ -131,6 +131,7 @@ This story builds on the existing proposal, approval, authorization, action-ledg
 12. IF a requested Stop_Effect fails or does not complete before the existing foundation hard deadline, THEN THE Bounded_Movement_System SHALL permit no later Propulsive_Movement_Effect for the Ordered_Bounded_Sequence and classify the sequence as terminal.
 13. WHEN an Ordered_Bounded_Sequence becomes terminal, THE Bounded_Movement_System SHALL produce a Sequence_Execution_Result containing factual requests, responses, effects, measurements, saved causal Guard_Readings, state transitions, times, and terminal reason.
 14. THE Sequence_Execution_Result SHALL leave physical success, failure, or uncertainty to the existing factual outcome-classification behavior.
+15. WHEN a Guard_Failure stops a Bounded_Step part-way, THE Bounded_Movement_System SHALL measure what the step did after the Stop_Effect, add it to the Sequence_Execution_Result marked partial, and save it in the existing Movement_Session as the step's Step_Completion, so that nothing after it plans from a guess. A failed save SHALL leave the measurement in the result and SHALL NOT permit further propulsion. (new 2026-11-24)
 
 ### Requirement 4: Stop on Directional Guard Failure Before Persistence
 
@@ -140,15 +141,17 @@ This story builds on the existing proposal, approval, authorization, action-ledg
 
 1. THE Device_Model_Registry_Entry SHALL define one Directional_Guard_Rule for every enabled movement direction.
 2. WHEN a Propulsive_Movement_Effect is pending, THE Driver SHALL obtain and evaluate every Guard_Reading required for the pending direction before performing the effect.
-3. IF a required pre-movement Guard_Reading is unavailable, stale, mismatched, invalid, late, or classified as unsafe, THEN THE Driver SHALL perform no pending Propulsive_Movement_Effect.
+3. IF a required pre-movement Guard_Reading is unavailable, stale, mismatched, invalid, late, or classified as unsafe, after the one re-read of criterion 12, THEN THE Driver SHALL perform no pending Propulsive_Movement_Effect. (changed 2026-11-24)
 4. WHEN a pre-movement Guard_Reading causes movement refusal, THE Bounded_Movement_System SHALL durably save the causal Guard_Reading and refusal state before reporting the refusal.
 5. WHILE a Propulsive_Movement_Effect is active, THE Driver SHALL complete and evaluate every required Guard_Reading within the registry-defined monitoring interval.
 6. WHILE a Propulsive_Movement_Effect is active, THE Bounded_Movement_System SHALL retain ordinary Guard_Readings in memory without durable persistence.
-7. WHILE a Propulsive_Movement_Effect is active, IF a Guard_Failure occurs, THEN THE Driver SHALL request a Stop_Effect as the next Movement_Effect without an intervening durable write or Propulsive_Movement_Effect.
+7. WHILE a Propulsive_Movement_Effect is active, IF a Guard_Failure occurs after the one re-read of criterion 12, THEN THE Driver SHALL request a Stop_Effect as the next Movement_Effect without an intervening durable write or Propulsive_Movement_Effect. (changed 2026-11-24)
 8. WHEN the Stop_Effect for a Guard_Failure completes or fails, THE Bounded_Movement_System SHALL durably save the causal Guard_Reading and resulting Movement_Session state transition.
 9. WHEN a Guard_Failure occurs, THE Bounded_Movement_System SHALL terminate the complete Ordered_Bounded_Sequence and permit no later Bounded_Step or Propulsive_Movement_Effect for the sequence.
 10. IF a later Guard_Reading becomes valid or safe after a Guard_Failure, THEN THE Bounded_Movement_System SHALL retain the Ordered_Bounded_Sequence in the terminal state.
 11. THE Bounded_Movement_System SHALL durably persist only a Guard_Reading that causes movement refusal or Movement_Safety_Stop.
+12. IF a required Guard_Reading is late, stale, unavailable, mismatched, or invalid, THEN THE Driver SHALL read it once more before it refuses or stops movement, and SHALL act on the second reading. A Guard_Reading classified as unsafe SHALL NOT be read again. (new 2026-11-24)
+13. WHERE the Device_Model_Registry_Entry defines a turn-in-place guard, a Turn_Step SHALL use it; otherwise a Turn_Step SHALL use the forward guard. (new 2026-11-24)
 
 ### Requirement 5: End Terminal Sequences Through the Shared Movement Session and Show Owner Status
 
@@ -197,6 +200,6 @@ The shared first registry entry also defines these fixed, non-owner-adjustable v
 
 After a Missed_Return_Alert is created, the shared first registry entry fixes cloud alert delivery retries at 10 seconds, 30 seconds, 60 seconds, and then every 300 seconds without an attempt cap until acknowledgment. This cloud alert retry schedule applies only after a Missed_Return_Alert and is not a physical movement wait.
 
-The shared first registry entry declares a Sleep_Unavailability_Time of 300 seconds. Each physical wait of 500 milliseconds, 10 seconds, 50 milliseconds, 30 seconds, and 20 seconds is less than 300 seconds. Three self-return retries at 30-second intervals use 90 seconds, which is less than the 300-second return deadline. The idle bound is 120 + 5 + 5 = 130 seconds, which is less than 300 seconds. Together with the adjustable movement ranges, return ranges, methods, guards, timing rules, and retry schedules, these values fully specify the shared first Roomba registry entry.
+The shared first registry entry declares a Sleep_Unavailability_Time of 300 seconds. Each physical wait of 500 milliseconds, 10 seconds, 50 milliseconds, 30 seconds, and 20 seconds is less than 300 seconds. Three self-return retries at 30-second intervals use 90 seconds, which is less than the 300-second return deadline. The idle bound is 180 + 5 + 5 = 190 seconds, which is less than 300 seconds (changed 2026-11-24: the Idle_Timeout ceiling was 120 seconds; Safe Return Home's Initial Acceptance Proof gives the new return ranges). Together with the adjustable movement ranges, return ranges, methods, guards, timing rules, and retry schedules, these values fully specify the shared first Roomba registry entry.
 
-The initial Driver uses the verified USB Open Interface connection for movement, verified wheel encoders for measurement, and verified front and rear sensors for directional guards. The example can show Moulder completing one bounded ordered sequence before the Safe_Return_Home_System begins return processing in the same Movement_Session. The example establishes one concrete registry entry and Driver without making the device model, vendor mechanisms, packets, paths, or model-specific numbers normative platform requirements.
+The initial Driver uses the verified USB Open Interface connection for movement, verified wheel encoders for measurement, and verified front and rear sensors for directional guards. Since 2026-11-24 its turns use a turn-in-place guard (bumper, wheel drop and cliff, without the light bumper, since a round Body turning in place sweeps no new floor), and its Driver revision changed, so Movement_Validation must run again. The example can show Moulder completing one bounded ordered sequence before the Safe_Return_Home_System begins return processing in the same Movement_Session. The example establishes one concrete registry entry and Driver without making the device model, vendor mechanisms, packets, paths, or model-specific numbers normative platform requirements.

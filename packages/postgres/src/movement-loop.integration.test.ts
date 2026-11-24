@@ -155,11 +155,12 @@ describeDatabase("PostgreSQL movement loops (Mates choose to move, group 2)", ()
     const second = await propose();
     const a = await row(first);
     const b = await row(second);
-    expect(a).toMatchObject({ used: 2, budget: 10, continues_action_id: null, move_intended_result: "See the stool." });
+    // A World that doesn't say gets 20 moves (migration 083; was 10).
+    expect(a).toMatchObject({ used: 2, budget: 20, continues_action_id: null, move_intended_result: "See the stool." });
     expect(a.move_grounds).toEqual([{ id: mateMessage, label: "the request" }]);
     expect(b.loop_id).toBe(a.loop_id);
     expect(b.continues_action_id).toBe(first);
-    expect(b.command).toMatchObject({ loop: { id: a.loop_id, sequence: 2, budget: 10, continuesActionId: first } });
+    expect(b.command).toMatchObject({ loop: { id: a.loop_id, sequence: 2, budget: 20, continuesActionId: first } });
     // One open loop per Body, even for a writer that skips the function.
     await expect(pool.query(`
       INSERT INTO app.movement_loop (organization_id, environment_id, provider_id, mate_id, budget, approval)
@@ -175,7 +176,8 @@ describeDatabase("PostgreSQL movement loops (Mates choose to move, group 2)", ()
     await run(await propose());
     await expect(propose()).rejects.toMatchObject({ code: "not_allowed", message: expect.stringContaining("limit of 2") });
     expect((await openLoops())[0]).toMatchObject({ used: 2, budget: 2 });
-    await expect(setDirector({ moveBudget: 21 })).rejects.toMatchObject({ code: "23514" });
+    await expect(setDirector({ moveBudget: 51 })).rejects.toMatchObject({ code: "23514" });
+    await setDirector({ moveBudget: 50 });
     await expect(setDirector({ moveBudget: 0 })).rejects.toMatchObject({ code: "23514" });
     await expect(setDirector({ moveBudget: 2.5 })).rejects.toMatchObject({ code: "23514" });
     await reset();
@@ -235,10 +237,49 @@ describeDatabase("PostgreSQL movement loops (Mates choose to move, group 2)", ()
     expect(await row(failed)).toMatchObject({ loop_ended: true, end_reason: "not_completed" });
     expect(await row(next)).toMatchObject({ used: 1, continues_action_id: null });
     await run(next);
-    await pool.query("UPDATE app.action_record SET finished_at = now() - interval '200 seconds' WHERE id = $1", [next]);
+    await pool.query("UPDATE app.action_record SET finished_at = now() - interval '400 seconds' WHERE id = $1", [next]);
     const late = await propose();
     expect(await row(next)).toMatchObject({ loop_ended: true, end_reason: "idle_timeout" });
     expect(await row(late)).toMatchObject({ used: 1, continues_action_id: null });
+    await reset();
+  });
+
+  it("keeps the loop open for a photo between moves and after a guard stop, and ends it when the Mate goes home", async () => {
+    await reset();
+    await live();
+    for (const name of ["local.action.find", "local.action.dock"]) {
+      await pool.query(`
+        INSERT INTO app.provider_capability (organization_id, environment_id, provider_id, name, kind, status)
+        VALUES ($1, $2, $3, $4, 'physical_action', 'available')
+        ON CONFLICT (organization_id, environment_id, provider_id, name) DO UPDATE SET status = 'available', owner_enabled = true, removed_at = NULL
+      `, [seed.organization, seed.environment, ids.body, name]);
+    }
+    const proposeOther = (name: string) => runner.run(asAgent, (repositories) =>
+      repositories.deviceActions.propose(seed.environment, ids.mate, name, {}, "Between moves.", mateMessage, null));
+    const first = await propose();
+    await run(first);
+    // Another action between moves fits inside the loop and leaves it as it is.
+    const other = await proposeOther("local.action.find");
+    expect(await row(other)).toMatchObject({ loop_id: null });
+    expect(await openLoops()).toHaveLength(1);
+    await pool.query("UPDATE app.action_record SET finished_at = now(), command_status = 'sent' WHERE id = $1", [other]);
+    // The next move continues the loop from the last move, not from the other action.
+    const second = await propose();
+    expect(await row(second)).toMatchObject({ used: 2, continues_action_id: first });
+    // A move a guard stopped leaves the loop open too: the Mate chooses the next move from where it stopped.
+    const claimed = await runner.run(asBoard(board, "action_claim"), (repositories) => repositories.deviceActions.claimNext());
+    await runner.run(asBoard(board, "action_result"), (repositories) => repositories.deviceActions.finish(second, claimed!.claimId, {
+      sent: "sent", outcome: "inconclusive", response: { summary: "Stopped by a sensor.", sequenceExecutionResult: { terminalReason: "guard_stop" } },
+    }));
+    const third = await propose();
+    expect(await row(third)).toMatchObject({ used: 3, continues_action_id: second, loop_ended: false });
+    await run(third);
+    // Going home ends the loop.
+    const home = await proposeOther("local.action.dock");
+    expect(await row(home)).toMatchObject({ approval_status: "approved" });
+    expect(await openLoops()).toHaveLength(0);
+    expect(await row(third)).toMatchObject({ loop_ended: true, end_reason: "ended_by_mate" });
+    await pool.query("UPDATE app.action_record SET finished_at = now() WHERE id = $1", [home]);
     await reset();
   });
 
@@ -372,7 +413,7 @@ describeDatabase("PostgreSQL movement loops (Mates choose to move, group 2)", ()
     expect(await stored()).toBe("6");
     await save();
     expect(await stored()).toBe("6");
-    for (const bad of [0, 21, 2.5]) await expect(save(bad)).rejects.toMatchObject({ code: "invalid_input" });
+    for (const bad of [0, 51, 2.5]) await expect(save(bad)).rejects.toMatchObject({ code: "invalid_input" });
     expect(await stored()).toBe("6");
     await reset();
   });
@@ -474,7 +515,8 @@ describeDatabase("PostgreSQL movement loops (Mates choose to move, group 2)", ()
             continue;
           }
           expect(open).toBeNull();
-          const covered = loopApproval === "loop_request";
+          // A loop started by a Loop_Request or in a live World covers its own next moves (migration 083).
+          const covered = loopApproval === "loop_request" || loopApproval === "live_world";
           const expected = covered || next.asked || next.live ? "approved" : "pending";
           expect((await row(id)).approval_status).toBe(expected);
           if (loopApproval === null) loopApproval = next.asked ? "loop_request" : next.live ? "live_world" : "per_sequence";

@@ -340,12 +340,14 @@ The methods have these contracts.
 - Invokes the Driver Stop Effect as the next Movement Effect.
 - Performs no durable write between detecting the supplied Guard Reading and attempting Stop Effect.
 - After Stop Effect completes, fails, or exceeds its response time, atomically commits the causal Guard Reading and resulting session transition.
+- Changed 2026-11-24: on the way out, the resulting phase may be `moving`. The session then stays moving with `guardStopped` set, so `authorize_effect` refuses further propulsion in that sequence, and `movement_ended` decides whether a loop waits or the Body returns (Mates Choose to Move Requirement 9.7). A stop that did not take is recorded as `return_in_progress` instead, so it never leaves a loop waiting. On the way home, the resulting phase is `alerted` (a Blocked Return Path), as before.
 - If the reading establishes a Blocked Return Path, permits no later return propulsion and creates the session's one Missed Return Alert immediately after Stop Effect.
 - Treats an identical repeated call as the same stop record and transition.
 
 ### `movement_ended`
 
 - Acquires the movement lock and accepts completion, failure, hard-limit, or another terminal movement reason for the existing session.
+- With `loop="continue"` and a reason of `complete` or `guard_stop`, saves a `loop_waiting` transition and keeps the session away from Home instead of returning (Mates Choose to Move Requirement 9; `guard_stop` added 2026-11-24).
 - Idempotently maps repeated terminal notifications to the same first return transition.
 - Atomically commits `Return_In_Progress`, the terminal reason, first return time, and the one Absolute Return Deadline before return propulsion.
 - Begins or resumes the selected return strategy in the same process after that commit.
@@ -399,7 +401,13 @@ class DeviceDriver(object):
         ordered_step_completions: list,
         policy: Dict[str, Any],
     ) -> Dict[str, Any]:
-        """Derive the next bounded route operation from durable route facts."""
+        """Derive the next bounded route operation from durable route facts.
+
+        Changed 2026-11-24: the operation may be the Device Model's own return
+        command (``self_return``), sent from wherever the Body is. The Driver
+        still checks that the route facts can be read, and plans nothing when
+        they cannot.
+        """
 
     def read_home_contact(
         self,
@@ -591,7 +599,9 @@ A command acknowledgment, operation end, or generic charging status is not Home 
 
 At admission, the supervisor saves only the session-relative zero Departure Point. During outward movement, sibling modules append each required ordered Step Completion after stopping and measuring the step.
 
-At first return and after interruption or restart, the Driver reconstructs an equivalent bounded return plan from only the zero origin, ordered durable measured distance/turn completions, and policy. A typical implementation reverses completion order and inverts the measured transformations, but the mechanism remains model-specific. Every resulting operation stays within registry movement bounds and directional guard rules.
+At first return and after interruption or restart, the Driver derives the next return operation from only the zero origin, ordered durable measured distance/turn completions, and policy. A typical implementation reverses completion order and inverts the measured transformations, but the mechanism remains model-specific. Every resulting operation stays within registry movement bounds and directional guard rules.
+
+Changed 2026-11-24: a Driver may hand the return to the Device Model's own return command from wherever the Body is, as one `self_return` operation, after checking that the route facts can be read. The supervisor then resends it on the self-return retry count and interval. The Roomba 960 Driver does this (see First Implementation).
 
 If completions are missing, malformed, out of order, use incompatible units, or cannot produce a permitted guarded operation, the Driver does not guess. When no permitted return propulsion can proceed, the supervisor performs Stop Effect, commits the causal state, and creates the one Missed Return Alert immediately afterward.
 
@@ -600,6 +610,8 @@ If completions are missing, malformed, out of order, use incompatible units, or 
 ### Battery
 
 Admission always uses a fresh Battery Reading. While away from Home, the agent polls within registry intervals and keeps routine results in memory. A low, invalid, late, or unavailable reading during non-return movement causes a durable transition to return before another propulsion effect.
+
+Changed 2026-11-24 (Requirement 2.10): a late, unavailable or invalid reading, at admission, at a continuation's admission or while polling, is read once more (`_checked_battery`) before it refuses or stops anything, and the second reading decides. A reading below the floor is not read again.
 
 When registry policy requires an immediate battery stop, order is:
 
@@ -624,6 +636,8 @@ Guard failure detected
 ```
 
 A later safe reading cannot erase the causal record or revive a terminal sequence. A Blocked Return Path permits no later return propulsion and creates the one alert after Stop Effect.
+
+Changed 2026-11-24 (Requirement 3.15): a guard stop on the way out leaves the session moving with `guardStopped` set rather than entering return; see `record_guard_stop`.
 
 ## Home Contact and Missed Return Alerts
 
@@ -773,8 +787,10 @@ The first Device Model Registry Entry is fully specified. Its owner-adjustable d
 | Registry value | Unit | Safe Minimum | Model Default | Model Ceiling |
 |---|---|---:|---:|---:|
 | Battery floor | percent | 20 | 30 | 80 |
-| Idle Timeout | seconds | 10 | 60 | 120 |
+| Idle Timeout | seconds | 10 | 120 | 180 |
 | Return deadline | seconds | 120 | 300 | 300 |
+
+Changed 2026-11-24: the Idle Timeout was 10/60/120 and the return-deadline ceiling 300. A Mate's next move after each look takes two model calls, often 20 to 90 seconds; Seek Dock from about 1.2 m took 23 seconds, and a larger home may take minutes.
 
 Its fixed, non-owner-adjustable descriptors use equal Safe Minimum, Model Default, and Model Ceiling values:
 
@@ -806,8 +822,8 @@ The Requirement 1.6 invariant is:
 Idle Timeout Model Ceiling
 + Maximum Idle Detection Delay
 + Maximum Return Start Delay
-= 120 s + 5 s + 5 s
-= 130 s < 300 s Sleep Unavailability Time
+= 180 s + 5 s + 5 s
+= 190 s < 300 s Sleep Unavailability Time
 ```
 
 The fixed time descriptors are also bounded against Sleep Unavailability Time:
@@ -836,16 +852,18 @@ The first Driver uses:
 - Start/Passive for sensor access and Safe mode for direct movement;
 - Drive Direct opcode 145 for bounded wheel movement;
 - encoder packets 43 and 44 at 0.4446 mm per tick and the measured 235 mm wheelbase for transient step measurement;
-- Seek Dock opcode 143 and the existing local Wi-Fi dock command as declared return methods;
+- Seek Dock opcode 143 and the existing local Wi-Fi dock command as declared return methods; since 2026-11-24, Seek Dock is also how direct-drive route return gets home (below);
 - infrared packets 17 and 53 for dock visibility;
 - charging-sources packet 34 home-base bit for Home Contact;
 - front bumper, light-bumper, wheel-drop, and front-cliff sensors as forward guards;
+- bumper, wheel-drop and front-cliff sensors, without the light bumper, as the `turn` guard for turning in place (added 2026-11-24; the manifest maps left and right to `turn`, Driver revision `roomba-960-oi-2`);
 - rear floor packets 60 and 61 as reverse drop guards, without claiming rear obstacle detection;
-- short bounded reverse only as the registry-declared exception to forward route retracing;
 - songs opcode 140/141 and LEDs opcode 139 for the local alert signal; and
 - zero wheel speed plus model stop behavior for Stop Effects.
 
-Encoder values may initialize transient per-step measurement state. They are not the Departure Point and are not durable route facts. Direct-drive route return uses the session-relative zero origin plus ordered measured linear-distance/turn Step Completions. Wi-Fi cleaning may use the self-returning strategy and stores no route state. Packet 34 remains the required physical Home evidence for both.
+Encoder values may initialize transient per-step measurement state. They are not the Departure Point and are not durable route facts. Direct-drive route return checks the session-relative zero origin plus ordered measured linear-distance/turn Step Completions, then hands the way home to Seek Dock.
+
+Changed 2026-11-24: `reconstruct_return` no longer drives the measured route back (the forward-first planner and `DOCK_APPROACH_MM` are gone). In supervised tests that day, the route was stopped when the light bumper saw the dock, a wall or a cable, and a turn stopped part-way was missing from the route, so the Body ended beside the dock. Seek Dock docked every time: sent in Safe mode from 20 cm facing away (49 s), from about 1.2 m with the dock out of sight (23 s), and resent mid-dock (35 s). So from anywhere the Driver plans one `self_return` operation, and the fixed retries (3 × 30 s) resend it. The registry's return method id stays `drive_direct_return` (route-based). Wi-Fi cleaning may use the self-returning strategy and stores no route state. Packet 34 remains the required physical Home evidence for both.
 
 The Driver fails closed if the Roomba drops from Safe to Passive, a required sensor is unavailable, route facts are insufficient, or a guarded operation cannot proceed. It never uses Full mode to defeat cliff or wheel-drop protection.
 
@@ -984,13 +1002,14 @@ Use a fake monotonic/wall clock, fake Driver, atomic-store fake, and reference r
 
 Cover:
 
-- the complete approved Roomba proof table and `120 + 5 + 5 < 300`;
+- the complete approved Roomba proof table and `180 + 5 + 5 < 300`;
 - rejection when any declared away-from-Home idle-wait ceiling reaches 300 seconds;
 - strict registry diagnostics and atomic settings retention;
 - six-method `ReturnSupervisor` sibling contract;
 - optional guard execution immediately before effect under the lock;
 - session-relative zero Departure Point serialization with no raw counter fields;
-- route reconstruction from zero plus ordered measured completions only;
+- route reconstruction from zero plus ordered measured completions only; for the Roomba 960, Seek Dock from anywhere, resent on the fixed retries, and no plan from unreadable route facts;
+- a late or unavailable battery reading read once more before it refuses or stops anything;
 - self-returning sessions with absent route fields;
 - one guard failure proving Stop Effect precedes the first write;
 - one blocked-path alert and one deadline alert;
@@ -1020,7 +1039,7 @@ With manual stop access and bounded indoor conditions:
 5. Confirm forward guards and rear floor guards stop before a deliberately delayed persistence operation.
 6. Confirm Wi-Fi cleaning uses self-return with no route state.
 7. Confirm a short direct-drive sequence returns after process reconstruction from zero plus ordered measured completions only.
-8. Confirm forward-first retracing and the separately bounded reverse exception without claiming rear obstacle detection.
+8. Confirm direct-drive return hands the way home to Seek Dock from where the Body stopped, and that reverse steps claim no rear obstacle detection. (changed 2026-11-24: was forward-first retracing)
 9. Remove cloud access and confirm local policy, deadlines, and return continue.
 10. Restart during movement and confirm Safe Stop precedes every write and return resumes under the original deadline.
 11. In a supervised blocked-dock setup, confirm one durable alert, capped sound/light signal, and idempotent delivery after connectivity returns.
@@ -1043,6 +1062,7 @@ Any failed mechanism keeps the affected movement/return combination unavailable.
 | 3.5–3.6 | Durable route inputs and bounded self-return retries | Property 8; restart round trips |
 | 3.7 | Safe Stop before every restart write | Property 7; recovery integration |
 | 3.8–3.14 | Battery/guard monitoring, immediate guard seam, stop-first ordering, blocked path | Property 9; Driver trace tests |
+| 2.10, 3.15 | The one battery re-read; a guard stop on the way out blocks the sequence and leaves the choice to `movement_ended` (added 2026-11-24) | `test_return_supervisor.py`, `test_guard_supervision.py` |
 | 4.1–4.5 | Home evidence, return retention, unique alert persistence | Property 10; race/idempotence tests |
 | 4.6–4.8 | Model-declared local signal and restart-safe cap | Property 11; Driver fake and supervised check |
 | 4.9–4.11 | Durable retry, acknowledgment, and restart | Property 12; transport state tests |

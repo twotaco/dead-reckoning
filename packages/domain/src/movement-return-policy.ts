@@ -549,11 +549,12 @@ const _ROOMBA_960_RAW = {
       modelCeiling: 80,
       ownerAdjustable: true,
     },
+    // A Mate's next move takes two model calls after each look, often 20 to 90 seconds (2026-11-24).
     idleTimeout: {
       unit: "seconds",
       safeMinimum: 10,
-      modelDefault: 60,
-      modelCeiling: 120,
+      modelDefault: 120,
+      modelCeiling: 180,
       ownerAdjustable: true,
     },
     returnDeadline: {
@@ -684,6 +685,31 @@ const _ROOMBA_960_RAW = {
           "bumperContactLeft",
           "bumperContactRight",
           "lightBumperAboveThreshold",
+          "wheelDropLeft",
+          "wheelDropRight",
+          "wheelDropCaster",
+          "cliffFrontLeft",
+          "cliffFrontRight",
+          "cliffLeft",
+          "cliffRight",
+        ],
+      } as Record<string, unknown>,
+    },
+    // Turning in place: a round Body sweeps no new floor, so what its light bumper sees ahead (a wall, its dock, a
+    // cable) is not in its way. Bumps, wheel drops and cliffs still stop it.
+    turn: {
+      readMethods: [
+        "bumper",
+        "wheel_drop",
+        "cliff_front",
+      ] as const,
+      responseTimeValue: "guardReadingResponseTime",
+      freshnessValue: "guardFreshness",
+      monitoringIntervalValue: "movingGuardMonitoringInterval",
+      classification: {
+        stopConditions: [
+          "bumperContactLeft",
+          "bumperContactRight",
           "wheelDropLeft",
           "wheelDropRight",
           "wheelDropCaster",
