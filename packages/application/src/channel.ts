@@ -711,7 +711,7 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput, rescued: Re
   const searchAbility = searchAction !== null ? input.mate.actions.find((a) => a.id === searchAction) : undefined;
   const searchGoal = searchRaw !== null && typeof searchRaw.goal === "string" ? searchRaw.goal.trim() : "";
   const searchFirst = searchRaw !== null && Array.isArray(searchRaw.first) ? searchRaw.first : null;
-  const canSearch = searchAction !== null && ownActions.has(searchAction) && searchAbility?.forItself === true
+  const canSearch = searchAction !== null && ownActions.has(searchAction) && searchAbility !== undefined && searchable(searchAbility)
     && searchGoal.length >= 1 && searchGoal.length <= 200 && searchFirst !== null && searchFirst.length >= 1 && searchFirst.length <= 6;
   // A look proposed with the same action as a Search is the Search's first look: the Search goes ahead instead.
   const searchWins = canSearch && proposed !== null && proposed.action === searchAction;
@@ -876,6 +876,15 @@ const MAX_PROPOSED_SETTINGS = 8;
  * The first value for a name stays. A value for a setting of type number that is a number written as text becomes
  * that number; nothing else is checked here, because the database is the one place that checks a setting.
  */
+/**
+ * A Search varies its action's settings from use to use, so it is offered only for an action used for itself that has
+ * settings to vary: one with none would give back the same thing every time. A Body that moves to look searches with
+ * its movement loop instead, which a use for itself never is.
+ */
+function searchable(action: Ability): boolean {
+  return action.forItself === true && Object.keys(action.settings ?? {}).length > 0;
+}
+
 /** A value written as digits becomes a number, for settings checked without the action's own list of settings. */
 function numbersAsNumbers(settings: Record<string, string | number>): Record<string, string | number> {
   return Object.fromEntries(Object.entries(settings).map(([name, value]) =>
@@ -1425,7 +1434,7 @@ export function mateTurnSchema(input: MateTurnInput): object {
   // A Mate learns its own Body: offered only when it has an action or sense to learn about and something of its own Body to cite.
   const learned = learnedOffer(learnable(input.mate), citableIds(input), input.mate.bodyKnowledge ?? []);
   // A Mate searches with its Body: search is offered when it has at least one forItself-eligible action.
-  const searchIds = input.mate.actions.filter((action) => action.forItself === true).map((action) => action.id).filter((id): id is string => typeof id === "string");
+  const searchIds = input.mate.actions.filter(searchable).map((action) => action.id).filter((id): id is string => typeof id === "string");
   const searchOffer = searchIds.length > 0
     ? { search: { ...SEARCH_SCHEMA_BASE, properties: { ...SEARCH_SCHEMA_BASE.properties, action: { ...SEARCH_SCHEMA_BASE.properties.action, enum: searchIds } } } }
     : {};

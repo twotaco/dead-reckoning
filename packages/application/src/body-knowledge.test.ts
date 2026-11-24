@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { agoWords, mateSystem, mateTurnSchema, readingAge, validateMateTurn, type Ability, type MateTurnInput } from "./channel.js";
+import { agoWords, mateSystem, mateTurnSchema, readingAge, validateMateTurn, validateSearchStepResult, type Ability, type MateTurnInput } from "./channel.js";
 
 /** A Mate learns its own Body, group 2: Body_Knowledge in a Mate's turn (Requirements 3.1-3.5). */
 
@@ -9,6 +9,8 @@ const look: Ability = {
 };
 const turn_: Ability = { what: "Turns to a view.", working: true, id: "any.camera.look", use: "propose", forItself: true, returns: "picture", settings: {}, limits: [] };
 
+/** A picture action with settings to vary between uses, so a Search is offered for it. */
+const pannedLook = { ...look, settings: { pan: { type: "number" }, tilt: { type: "number" } } } as unknown as Ability;
 const base: MateTurnInput = {
   mate: {
     id: "mate-1", name: "Pip", identitySummary: "A small camera.", body: "Porch camera", senses: [], actions: [look, turn_],
@@ -24,6 +26,7 @@ const base: MateTurnInput = {
   unreported: [{ id: "obs-2", source: "Porch camera", at: "09:00", summary: "A picture." }],
 } as unknown as MateTurnInput;
 
+const searching = { ...base, mate: { ...base.mate, actions: [pannedLook, turn_] } } as MateTurnInput;
 const turn = (raw: Record<string, unknown>, input: MateTurnInput = base) => {
   const rescues: string[] = [];
   return { turn: validateMateTurn({ say: "", addressMateIds: [], showImage: false, picture: "", propose: { action: "", settings: [] }, ...raw }, input, (what) => rescues.push(what)), rescues };
@@ -144,7 +147,7 @@ describe("a Mate searches with its Body: search kept even when say is null (Requ
       say: null,
       propose: null,
       search: { action: "any.camera.take-picture", goal: "the red mug", first: [{ pan: 0, tilt: 0 }] },
-    });
+    }, searching);
     expect(rescues.filter((r) => r.includes("search"))).toEqual([]);
     expect(result.search).toMatchObject({ goal: "the red mug", action: "any.camera.take-picture" });
   });
@@ -155,7 +158,7 @@ describe("a Mate searches with its Body: search kept even when say is null (Requ
       say: "Looking for it now.",
       propose: { action: "any.camera.take-picture", settings: [], forItself: true },
       search: { action: "any.camera.take-picture", goal: "the red mug", first: [{ pan: 0, tilt: 0 }] },
-    });
+    }, searching);
     expect(result.propose).toBeNull();
     expect(result.search).toMatchObject({ goal: "the red mug", action: "any.camera.take-picture" });
     expect(rescues).toContain("proposed any.camera.take-picture and searched with it too, so only the Search goes ahead");
@@ -166,10 +169,23 @@ describe("a Mate searches with its Body: search kept even when say is null (Requ
       say: "Turning to the door.",
       propose: { action: "any.camera.look", settings: {} },
       search: { action: "any.camera.take-picture", goal: "the red mug", first: [{ pan: 0, tilt: 0 }] },
-    });
+    }, searching);
     expect(result.propose).toMatchObject({ action: "any.camera.look" });
     expect(result.search).toBeUndefined();
     expect(rescues).toContain("search was dropped because it also proposed any.camera.look");
+  });
+
+  it("offers no Search for an action with no settings to vary, and starts none with it", () => {
+    // A camera that cannot turn would take the same picture every time; a Body that moves searches by moving instead.
+    expect(mateTurnSchema(base)).not.toHaveProperty("properties.search");
+    expect((mateTurnSchema(searching) as { properties: { search: { properties: { action: { enum: string[] } } } } }).properties.search.properties.action.enum)
+      .toEqual(["any.camera.take-picture"]);
+    const { turn: result, rescues } = turn({
+      say: "Looking.",
+      search: { action: "any.camera.take-picture", goal: "the red mug", first: [{}] },
+    });
+    expect(result.search).toBeUndefined();
+    expect(rescues).toContain("search was given but could not be started (wrong action, bad goal, or bad first)");
   });
 });
 
@@ -179,5 +195,26 @@ describe("the instructions on Searching (Requirement 8)", () => {
     expect(text).toContain("When a person asks you to find something you cannot see yet, search instead (Searching).");
     expect(text).toContain("start a Search instead of proposing looks one at a time");
     expect(text).toContain("Propose a single look instead only when a person asks for that one look");
+  });
+});
+
+describe("a Search's settings reach the device (Requirement 8)", () => {
+  // A structured answer cannot fill an object whose keys it is not given: as bare objects, every use came back {} and
+  // ran with its defaults. Each use is written as name and value pairs, like a proposal's settings.
+  it("offers each use of the first step as name and value pairs, and keeps them as numbers", () => {
+    const offered = mateTurnSchema(searching) as { properties: { search: { properties: { first: { items: { type: string; items: { required: string[] } } } } } } };
+    expect(offered.properties.search.properties.first.items.type).toBe("array");
+    expect(offered.properties.search.properties.first.items.items.required).toEqual(["name", "value"]);
+    const { turn: result } = turn({
+      say: "Looking.",
+      search: { action: "any.camera.take-picture", goal: "the bbq", first: [[{ name: "pan", value: "-0.5" }, { name: "tilt", value: "0.2" }], [{ name: "pan", value: "0.5" }]] },
+    }, searching);
+    expect(result.search?.first).toEqual([{ pan: -0.5, tilt: 0.2 }, { pan: 0.5 }]);
+  });
+
+  it("keeps a next step's name and value pairs as numbers", () => {
+    const step = validateSearchStepResult(
+      { outcome: "next", note: "Further right.", nextSettings: [[{ name: "pan", value: "0.75" }, { name: "tilt", value: "-0.25" }]] }, [], "any.camera.look");
+    expect(step).toMatchObject({ outcome: "next", nextSettings: [{ pan: 0.75, tilt: -0.25 }] });
   });
 });
