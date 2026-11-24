@@ -560,13 +560,10 @@ class TestReporterProperties(unittest.TestCase):
 
     # Feature: tapo-plugs-and-lights-through-the-gateway, Property 4: No login or address leaves the Gateway
     #
-    # A real bug in the reporter, kept failing until it is fixed: make_reporter scrubs details as
-    # json.loads(redact(json.dumps(details))), and json.dumps escapes non-ASCII characters, quotes and backslashes, so a
-    # login holding one is not found in the JSON text and reaches Animates in the details unscrubbed. Smallest case:
-    # SECRETS {"pässwort1"}, details {"error": "bad pässwort1"} is queued as {"error": "bad pässwort1"}; the same for
-    # 'pa"ss1'. The summary and the value are scrubbed. Today's drivers put no unscrubbed text in details, so no
-    # running path is known to leak through it.
-    @unittest.expectedFailure
+    # Caught a real bug (fixed in Gateway 0.5.5): make_reporter scrubbed details as json.loads(redact(json.dumps(details))),
+    # and json.dumps escapes non-ASCII characters, quotes and backslashes, so a login holding one was not found in the
+    # JSON text and reached Animates in the details. Smallest case: SECRETS {"pässwort1"}, details
+    # {"error": "bad pässwort1"}; the same for 'pa"ss1'. The details are now scrubbed string by string.
     def test_a_login_with_a_quote_backslash_or_non_ascii_character_in_details_is_never_queued(self):
         def generate(rng):
             case = self.a_case(rng, LETTERS + AWKWARD)

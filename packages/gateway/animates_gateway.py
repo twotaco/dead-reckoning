@@ -46,7 +46,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.5.4"
+VERSION = "0.5.5"
 DEVICE_LOOP_SECONDS = 300
 # How often the gateway looks for a changed login between passes, so rerunning
 # `login` (say, after a camera moves to a new address) reconnects it in seconds.
@@ -73,6 +73,21 @@ def redact(text: str) -> str:
         if secret:
             text = text.replace(secret, "***")
     return text
+
+
+def redact_all(value: object) -> object:
+    """Every string inside a value (keys too), with each login removed.
+
+    The strings are scrubbed as they are, never as JSON text: JSON escapes quotes, backslashes
+    and non-ASCII characters, so a login holding one would not be found in it.
+    """
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, dict):
+        return {redact_all(key): redact_all(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [redact_all(item) for item in value]
+    return value
 
 
 def log(message: str) -> None:
@@ -2856,7 +2871,7 @@ def make_reporter(device: dict, outbox: Outbox):
             return
         fact = {"summary": redact(summary)}
         if details:
-            fact.update(json.loads(redact(json.dumps(details))))
+            fact.update(redact_all(details))
         if answers_action is not None:
             fact["answersAction"] = answers_action
         # Only a device that knows its own value, time or key passes them.
