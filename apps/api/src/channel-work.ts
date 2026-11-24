@@ -59,6 +59,7 @@ import {
   bodyChangesOf,
   bodyChangeText,
   netBodyChanges,
+  type SearchStepInput,
 } from "@dead-reckoning/application";
 import { randomUUID } from "node:crypto";
 import type {
@@ -335,6 +336,26 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
     // What it learned about its own Body and the view it named, after its words and before its proposal, whose refusal may
     // end this turn early; a look it proposes now may already ask for the view it just named.
     await learnAndName(job, as, mate, turn, input.moment);
+    // A Mate searches with its Body: starts a Search and proposes the first use in one transaction.
+    if (turn.search !== undefined) {
+      const { action, goal, first } = turn.search;
+      try {
+        await runner.run(as("character_write"), async (repositories) => {
+          const searchId = await repositories.deviceActions.startBodySearch(job.environmentId, mate.id, action, goal, first);
+          log(`${mate.name} started Search ${searchId} for "${goal}" using ${action}`);
+        });
+      } catch (error) {
+        if (!(error instanceof DeviceActionError)) throw error;
+        log(`${mate.name}'s search didn't start: ${error.message}`);
+        await runner.run(as("character_write"), async (repositories) => {
+          const told = { id: randomUUID(), kind: "result" as const, source: mate.body?.alias ?? mate.name, at: new Date(now()).toISOString(), from: "card" as const,
+            summary: `Search for "${goal}" didn't start. ${error.message}` };
+          if (input.moment === undefined) await deliver(repositories, job.environmentId, told, [mate.id]);
+          else if (input.moment.mateLines < MOMENT_CAP) await deliver(repositories, job.environmentId, told, [mate.id], input.moment);
+        });
+      }
+      return;
+    }
     // The proposal goes with the Channel line, else with the line said aloud; a use for itself may have neither.
     const proposedIn: string | null = posted.at(-1)?.id ?? null;
     const reason = turn.say ?? aloud ?? "Used for itself, to find something out.";
@@ -968,6 +989,27 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         // the Mate alone is told how it went, as the result of its own action.
         if (action.forItself === true) {
           if (out.mateId === null) return;
+          // A Mate searches with its Body: when a running Search claims this use, route it through the Search.
+          const search = await repositories.deviceActions.runningBodySearch(
+            job.environmentId, out.mateId, action.providerId, action.capability);
+          if (search !== null) {
+            const obs = settled.outcome !== "failed" && out.resultObservationId !== null
+              ? await repositories.channel.observation(job.environmentId, out.resultObservationId) : null;
+            const saw = obs !== null ? observationSummary(obs) : outcomeBody(action, settled.outcome, settled.reason);
+            const advance = await repositories.deviceActions.advanceBodySearchUse(
+              search.id, settled.outcome !== "failed" ? (out.resultObservationId ?? null) : null, saw.slice(0, 200));
+            if ("continue" in advance && advance.continue) {
+              await repositories.deviceActions.propose(job.environmentId, out.mateId, action.capability,
+                advance.nextSettings as Record<string, string | number>, `Search for: ${search.goal}`, null, null, { forItself: true });
+            } else if ("complete" in advance && advance.complete) {
+              await repositories.pendingWork.enqueue({
+                environmentId: job.environmentId, kind: "search_step",
+                payload: { searchId: search.id, mateId: out.mateId, results: advance.results },
+                dedupeKey: `search_step:${search.id}`,
+              });
+            }
+            return;
+          }
           const answered = commandStatus === "sent" && settled.outcome !== "failed" && out.resultObservationId !== null;
           if (answered) return;
           await deliver(repositories, job.environmentId, {
@@ -1273,6 +1315,17 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       await runner.run(as("character_write"), async (repositories) => {
         const mates = (await repositories.channel.crew(job.environmentId)).filter((mate) => mate.body?.providerId === read.providerId);
         if (mates.length === 0) return;
+        // A Mate searches with its Body: end any running Search whose capability was turned off or removed.
+        for (const mate of mates) {
+          for (const change of changes.filter((c) => c.change === "off" || c.change === "removed")) {
+            const search = await repositories.deviceActions.runningBodySearch(
+              job.environmentId, mate.id, read.providerId, change.capability);
+            if (search !== null) {
+              await repositories.deviceActions.endBodySearch(search.id, "stopped", `The capability was ${change.change}.`);
+              log(`body_change: ended search ${search.id} for ${mate.name} (${change.capability} ${change.change})`);
+            }
+          }
+        }
         // A removed capability is not in a Mate's Body any more: the registry still names it.
         const given = new Set(mates.flatMap((mate) => mate.body!.capabilities.map((capability) => capability.name)));
         const missing = [...new Set(changes.map((change) => change.capability).filter((name) => !given.has(name)))];
@@ -1288,6 +1341,63 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             summary: bodyChangeText(labelled), at: new Date(now()).toISOString(), from: "director",
           }, [mate.id]);
           log(`body change in ${job.environmentId}: told ${mate.name} ${changes.map((change) => `${change.capability} ${change.change}`).join(", ")}`);
+        }
+      });
+    },
+
+    // A Mate searches with its Body: when a Search step is complete, the model decides found/next/give_up privately.
+    search_step: async (job, as) => {
+      const searchId = text(job.payload.searchId);
+      const mateId = text(job.payload.mateId);
+      if (searchId === "" || mateId === "") return;
+      const rawResults = Array.isArray(job.payload.results) ? job.payload.results : [];
+      const results = rawResults.map((r) => {
+        const rec = typeof r === "object" && r !== null ? r as Record<string, unknown> : {};
+        return { observationId: typeof rec.observationId === "string" ? rec.observationId : null, saw: typeof rec.saw === "string" ? rec.saw : "" };
+      });
+      const { search, mate } = await runner.run(as("character_write"), async (repositories) => {
+        const s = await repositories.deviceActions.bodySearch(job.environmentId, searchId);
+        const m = s !== null ? (await repositories.channel.crew(job.environmentId)).find((c) => c.id === mateId) : undefined;
+        return { search: s, mate: m };
+      });
+      if (search === null || mate === undefined) return;
+      const ownCapability = mate.body?.capabilities.find((c) => c.name === search.capabilityName);
+      const input: SearchStepInput = {
+        mate: { name: mate.name },
+        search: {
+          goal: search.goal,
+          action: search.capabilityName,
+          actionSummary: ownCapability?.summary ?? search.capabilityName,
+          steps: search.steps as readonly Readonly<{ saw: readonly string[]; outcome: string; note: string }>[],
+          results,
+        },
+      };
+      const decision = await metered(as, job.environmentId, mateId, () => model.searchStep(input));
+      await runner.run(as("character_write"), async (repositories) => {
+        if (decision.outcome === "found" || decision.outcome === "give_up") {
+          const status = decision.outcome === "found" ? "found" : "gave_up";
+          const foundObs = decision.outcome === "found" ? (decision.observationId ?? null) : null;
+          await repositories.deviceActions.endBodySearch(searchId, status, decision.note, foundObs);
+          const summary = decision.outcome === "found"
+            ? `Your search for "${search.goal}" found what you were looking for. ${decision.note}`
+            : `Your search for "${search.goal}" ended without finding it. ${decision.note}`;
+          await deliver(repositories, job.environmentId, {
+            id: randomUUID(), kind: "result", source: ownCapability?.summary ?? search.capabilityName,
+            summary, at: new Date(now()).toISOString(), from: "card",
+          }, [mateId]);
+          log(`search_step ${searchId}: ${status} — ${decision.note}`);
+        } else {
+          await repositories.deviceActions.recordSearchStep(
+            searchId,
+            { saw: results.map((r) => r.saw), outcome: "next", note: decision.note },
+            decision.nextSettings,
+          );
+          await repositories.deviceActions.propose(
+            job.environmentId, mateId, search.capabilityName,
+            (decision.nextSettings[0] ?? {}) as Record<string, string | number>,
+            `Search for: ${search.goal}`, null, null, { forItself: true },
+          );
+          log(`search_step ${searchId}: next — ${decision.note}`);
         }
       });
     },

@@ -4,7 +4,7 @@ import { BoundedLimits, BoundedStatusBody, movementLimits, type MovementCapabili
 import { cardRows, type CardCapability } from "./card-rows.js";
 import { isDefaultLimits, useOf, type Use } from "./device-summary.js";
 import { returnLimits, ReturnLimits, ReturnStatusBody, type ReturnPolicyView } from "./ReturnSafety.js";
-import { formatWhen, readingAge, STATUS_LABELS, type WorldView } from "./Platform.js";
+import { formatWhen, readingAge, STATUS_LABELS, type BodySearchView, type WorldView } from "./Platform.js";
 import { apiRequest } from "./session.js";
 
 type Device = WorldView["smallWorld"]["devices"][number];
@@ -209,6 +209,27 @@ export function DeviceChannelFeed({ worldId, deviceId }: Readonly<{ worldId: str
   return <DeviceFeed state={state} onRetry={() => setAttempt((count) => count + 1)} />;
 }
 
+const SEARCH_STATUS_LABELS: Record<string, string> = {
+  running: "Running", found: "Found", gave_up: "Gave up", limit: "Reached limit", stopped: "Stopped",
+};
+
+/** A Mate searches with its Body: the Search activity list for the device page. */
+export function BodySearchList({ searches }: Readonly<{ searches: readonly BodySearchView[] }>) {
+  if (searches.length === 0) return null;
+  return (
+    <ul className="device-readings" aria-label="Searches">
+      {searches.map((search) => (
+        <li key={search.id}>
+          <strong>{SEARCH_STATUS_LABELS[search.status] ?? search.status}:</strong>{" "}
+          {search.goal}
+          {search.endedReason !== null && <span className="muted"> — {search.endedReason}</span>}
+          <span className="muted">{" · "}{search.uses} use{search.uses === 1 ? "" : "s"}{" · "}{formatWhen(search.startedAt)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** Activity: when it last reported, its newest readings, and its Cards in the Channel. */
 export function DeviceActivity({ device, feed }: Readonly<{
   device: Device;
@@ -235,6 +256,7 @@ export function DeviceActivity({ device, feed }: Readonly<{
           ))}
         </ul>
       )}
+      {(device.bodySearch ?? []).length > 0 && <BodySearchList searches={device.bodySearch ?? []} />}
       {feed}
     </Fold>
   );

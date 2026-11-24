@@ -399,6 +399,18 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
     ownershipNote: definerOnly,
   },
   {
+    // A Mate searches with its Body: a Search a Mate runs using one Body action repeatedly, written only by definer functions.
+    table: "body_search",
+    class: "world",
+    ownership: "world",
+    seed: `INSERT INTO app.body_search (id, organization_id, environment_id, mate_id, provider_id, capability_name, goal)
+      VALUES ({{id:body_search}}, {{org}}, {{env}}, {{id:mate}}, {{id:board_device}}, 'world-isolation', 'Find it {{W}}')`,
+    key: { id: "{{id:body_search}}" },
+    reader: read("administrator"),
+    writer: null,
+    ownershipNote: definerOnly,
+  },
+  {
     // Steer gateway cameras: the range the owner allows for a free look, written only by definer functions.
     table: "action_setting_range",
     class: "world",

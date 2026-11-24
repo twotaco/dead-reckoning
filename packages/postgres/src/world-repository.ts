@@ -106,6 +106,31 @@ function bodyFactsOf(value: unknown): DeviceBodyFact[] {
   }) : [];
 }
 
+/** One Search a Mate ran with this device, for the device page activity list. */
+export type DeviceBodySearch = Readonly<{
+  id: string;
+  mateId: string;
+  goal: string;
+  status: string;
+  endedReason: string | null;
+  uses: number;
+  startedAt: string;
+  endedAt: string | null;
+}>;
+
+function bodySearchesOf(value: unknown): DeviceBodySearch[] {
+  return Array.isArray(value) ? value.flatMap((item: unknown) => {
+    if (typeof item !== "object" || item === null) return [];
+    const s = item as Record<string, unknown>;
+    return [{
+      id: String(s.id), mateId: String(s.mateId), goal: String(s.goal), status: String(s.status),
+      endedReason: typeof s.endedReason === "string" ? s.endedReason : null,
+      uses: Number(s.uses), startedAt: new Date(s.startedAt as string).toISOString(),
+      endedAt: s.endedAt === null || s.endedAt === undefined ? null : new Date(s.endedAt as string).toISOString(),
+    }];
+  }) : [];
+}
+
 function voiceOf(row: Record<string, unknown>): DeviceVoice {
   const last = typeof row.last_spoken === "object" && row.last_spoken !== null ? row.last_spoken as Record<string, unknown> : null;
   return {
@@ -219,6 +244,8 @@ export type WorkspaceSnapshot = Readonly<{
      * Mate now: a Mate that left keeps its facts, but they are not about the Body it has. Absent from older snapshots.
      */
     bodyFacts?: readonly DeviceBodyFact[];
+    /** A Mate searches with its Body: all Searches on this device, newest first. Absent from older snapshots. */
+    bodySearches?: readonly DeviceBodySearch[];
   }>[];
   capabilities: readonly Readonly<{
     providerId: string;
@@ -343,6 +370,14 @@ export class PgWorldRepository implements WorldRepository {
                 JOIN app.embodiment AS em ON em.provider_id = f.provider_id AND em.mate_id = f.mate_id
                 WHERE f.organization_id = p.organization_id AND f.environment_id = p.environment_id AND f.provider_id = p.id
                   AND f.retired_at IS NULL) AS body_facts,
+               -- A Mate searches with its Body: all Searches on this device, newest first.
+               (SELECT jsonb_agg(jsonb_build_object('id', s.id, 'mateId', s.mate_id, 'goal', s.goal, 'status', s.status,
+                                                    'endedReason', s.ended_reason, 'uses', s.uses,
+                                                    'startedAt', s.started_at, 'endedAt', s.ended_at)
+                                 ORDER BY s.started_at DESC)
+                FROM app.body_search AS s
+                WHERE s.organization_id = p.organization_id AND s.environment_id = p.environment_id
+                  AND s.provider_id = p.id) AS body_searches,
                -- Read only for a device that turns (an action of its own or its parts' models takes a view or an owner
                -- range); each walks a small index of its own (migration 72).
                CASE WHEN st.steers THEN (SELECT max(o.received_at) FROM app.observation AS o
@@ -511,6 +546,7 @@ export class PgWorldRepository implements WorldRepository {
         steering: steeringOf(row),
         voice: voiceOf(row),
         bodyFacts: bodyFactsOf(row.body_facts),
+        bodySearches: bodySearchesOf(row.body_searches),
         found: row.inventory === null || row.inventory === undefined ? null : {
           inventory: row.inventory,
           reportedAt: isoTime(row.inventory_reported_at),

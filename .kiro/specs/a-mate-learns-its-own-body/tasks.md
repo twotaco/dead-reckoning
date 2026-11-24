@@ -137,13 +137,13 @@ Rules that hold for every group:
     - Accepted: a `body_change` for a paused device tells nobody. Once the device is unpaused, the Mate's Capability_Brief shows its Body as it is.
     - Changed tests: `body-knowledge.test.ts` (the parser keeps a long fact whole); `explore.test.ts` (a `high` action the Mate is still learning keeps its interval: it said the opposite); the 080 migration test (the new column and function); the five Down tests above (the helper replaces their `body_change` delete).
 
-- [ ] 8. A Mate searches with its Body (Requirement 8, added after tasks 1 to 6 were merged)
-  - [ ] 8.1 Migration, the next number free on `origin/main` (082 when written; never edit 080): `app.body_search` with its policies and the one-running-per-Body index; `app.start_body_search`, `app.record_search_step`, `app.end_body_search`; the `search_step` pending work kind; a copy of `app.mark_for_itself` with the Search branch (Requirements 8.1, 8.2, 8.5, 8.10). `MIGRATIONS.md` in the same commit.
-  - [ ] 8.2 The turn output's `search`, applied after the line with a private refusal; `MATE_SYSTEM_ACTIONS` gains Requirement 8.8 (Requirements 8.1, 8.8).
-  - [ ] 8.3 The loop in `channel-work.ts`: a result with a `searchId` goes to its Search, the step's next use is proposed, a complete step queues `search_step`; the `search_step` handler with `SEARCH_STEP_SYSTEM` and its schema, applying `learned` and `saveView` (Requirements 8.3, 8.4, 8.7).
-  - [ ] 8.4 Ending: found, give up, limit, a failed or refused use, a malformed answer, switched off or Not using (from the `body_change` handler) and paused; the one private end Perception with the found picture (Requirements 8.5, 8.6).
-  - [ ] 8.5 Mission Control: one activity row per Search on the device page (Requirement 8.9).
-  - [ ] 8.6 Tests as the design's Testing section lists for task 8, and the checks with the database tests on. Name the test files that prove each part.
+- [x] 8. A Mate searches with its Body (Requirement 8, added after tasks 1 to 6 were merged)
+  - [x] 8.1 Migration, the next number free on `origin/main` (082 when written; never edit 080): `app.body_search` with its policies and the one-running-per-Body index; `app.start_body_search`, `app.record_search_step`, `app.end_body_search`; the `search_step` pending work kind; a copy of `app.mark_for_itself` with the Search branch (Requirements 8.1, 8.2, 8.5, 8.10). `MIGRATIONS.md` in the same commit.
+  - [x] 8.2 The turn output's `search`, applied after the line with a private refusal; `MATE_SYSTEM_ACTIONS` gains Requirement 8.8 (Requirements 8.1, 8.8).
+  - [x] 8.3 The loop in `channel-work.ts`: a result with a `searchId` goes to its Search, the step's next use is proposed, a complete step queues `search_step`; the `search_step` handler with `SEARCH_STEP_SYSTEM` and its schema, applying `learned` and `saveView` (Requirements 8.3, 8.4, 8.7).
+  - [x] 8.4 Ending: found, give up, limit, a failed or refused use, a malformed answer, switched off or Not using (from the `body_change` handler) and paused; the one private end Perception with the found picture (Requirements 8.5, 8.6).
+  - [x] 8.5 Mission Control: one activity row per Search on the device page (Requirement 8.9).
+  - [x] 8.6 Tests as the design's Testing section lists for task 8, and the checks with the database tests on. Name the test files that prove each part.
   - _Requirements: 8_
 
 - [ ] 7. Live check (the owner)

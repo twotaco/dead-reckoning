@@ -190,6 +190,8 @@ function harness(options: Readonly<{
       latest: async () => options.actions ?? [],
       forItselfUses: async () => [],
       claimExploreInvitation: async () => true,
+      runningBodySearch: async () => null,
+      bodySearch: async () => null,
       propose: async (...args: unknown[]) => {
         proposed.push(args);
         if (typeof options.refuseProposal === "string") throw new DeviceActionError("invalid_input", options.refuseProposal);
