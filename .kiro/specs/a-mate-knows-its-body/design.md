@@ -86,7 +86,8 @@ sayAloud?: boolean;               // the speak capability: used through sayAloud
 
 | Condition | Limit sentence |
 |---|---|
-| status not available | "It is not working now." |
+| status unavailable (tried and failed), or a sense not available | "It is not working now." |
+| an action's status unverified (nobody has tried it yet) | "It has not been tried yet, so a person approves it first." |
 | owner switch off | "The owner has turned it off." |
 | needs approval (not `noApproval`, not `actsOnItsOwn`) | "It runs only once a person approves it." |
 | speak in quiet hours | "It is quiet hours, so nothing is said aloud now." |
