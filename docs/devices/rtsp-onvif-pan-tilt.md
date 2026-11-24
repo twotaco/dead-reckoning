@@ -39,11 +39,21 @@ Calls the program never makes: `tptz:SetPreset`, `tptz:RemovePreset`, `tptz:SetH
 | Positions reported | Pan 0.464286, 0.563492, 0.261905 (steps of 1/84, about 0.012) | Same |
 | Tilt | Read -1 throughout on 19 November; on 4 November tilt commands were accepted and no movement was seen | Same, and the Home Gateway design |
 | Patrol | The maker's patrol moves it on its own about every 10 minutes | Same |
-| Position_Tolerance shipped | 0.03 (two steps) | This story's registry entry; not yet verified |
-| Which way each end of pan and tilt points | Not yet verified | Live check |
-| Whether tilt moves | Not yet verified | Live check |
-| What the Gateway program reads for its spaces and presets | Not yet verified | Live check, task 6.1 |
+| Position_Tolerance shipped | 0.03 (two steps) | This story's registry entry. Positions read back within about 0.02 of the request in the live check, so 0.03 holds |
+| Which way each end of pan and tilt points | Tilt: 1 points down, -1 is the top of its range, where it rests. Pan: not yet recorded | Live check, 24 November 2026 |
+| Whether tilt moves | Yes: a Mate's looks at tilt -0.5 and 1 each read back where they were asked. It reads -1 at rest, which is why earlier reads never changed | Live check, 24 November 2026 |
+| What the Gateway program reads for its spaces and presets | The generic -1 to 1 spaces on both axes; looks across the whole range read back where they were asked | Live check, 23 and 24 November 2026 |
 
 ## Live check results
 
-Not yet run. Task 6 records here what the camera reported for its spaces and presets, the tolerance seen, which way each end of pan and tilt points, whether tilt moves, and each confirmation in Requirement 11.
+Run by the owner on 23 and 24 November 2026 at the cottage, on the Deck cam (Tapo C520WS) and the Indoor cottage camera (Tapo C200), both through the cottage iMac's Gateway (0.5.0 to 0.5.4). Read from the World's action records and the Gateway's log on 24 November.
+
+- **Take a picture (6.2).** The owner's Try it worked on both cameras: the Indoor camera at 00:24 and the Deck cam at 08:58 on 24 November, each "Its picture came back after the command." The Indoor camera's first two tries (00:21 and 00:22) sent nothing, because a camera just plugged in could not be tested for 30 minutes; fixed in Gateway 0.5.0 (Requirement 12). Mates have taken pictures with both since.
+- **Free look (6.3).** The owner's Try it worked on both: the Indoor camera to pan -0.08, tilt 0.08, and the Deck cam to pan -0.54, tilt -1, each confirmed by the position read back. Positions came back within about 0.02 of the request (-0.2, 0.4 read as -0.18, 0.38).
+- **Tilt moves, and 1 is down.** The Deck cam reads tilt -1 at rest. On 24 November at 18:56 to 18:59 its Mate looked at tilt -0.5, then -1, then 1; 1 pointed down. The look at -1 was "not sure it worked", correctly: the camera was already there. The Mate first thought -1 was down, and has learned it since. The Indoor camera tilts from -0.5 to 0.4.
+- **Saved views (6.4).** The Indoor camera has Kitchen and Living Room Sofa; the Deck cam has East hill and Backyard. Mates' looks at Kitchen (01:41), The hill (09:04, since renamed East hill) and Backyard (13:24) each worked, confirmed by the position read back. The owner's own Try it on Kitchen at 00:40 was "not sure it worked": a Tapo reports IDLE while still turning, so the still was taken before the move. Fixed in Gateway 0.5.1, which waits for the position to settle.
+- **A Mate's looks (6.5).** Mates asked for about 25 free looks and three views in the Channel, each approved, and every one after 0.5.1 worked. With no narrowed range saved, a Mate's free look may point anywhere the camera turns (Requirement 4.5 as changed on 24 November); the Deck cam's saved range is the whole -1 to 1.
+- **Turning back.** Each look ended with "Turned back after looking at …". Once, at 16:29 on the Indoor camera, the turn back reached pan 1.00 but stayed at tilt 0.38 ("but it did not get there"). The camera stayed there, so every later look started from tilt 0.4 and turned back to it, as Requirement 7 asks. The look before it had begun during the previous hold, and the Gateway kept the first look's way back, as designed; the camera itself did not finish the tilt. The owner decided on 24 November not to retry a missed turn back: the Gateway says when it happens.
+- **The patrol (6.6).** The Deck cam's own patrol shows up about every 10 minutes as "Moved on its own." At 09:00 on 24 November a patrol move during a hold ended it with "Moved on its own while holding … so it was not turned back", as Requirement 7 asks. No motion was reported during the Indoor camera's run of turns from 15:59 to 16:34.
+- **No login anywhere (6.7).** Every saved login value of the iMac's six devices was compared with `gateway.log` and `camera-events.jsonl`: none appears, nor any address on the home network or a stream address with credentials. The owner saw no login detail on either camera's card.
+- **Confirmed by the owner on 24 November:** the free look's directions, a Mate's free look refused while its switch is Off and kept inside a narrowed range, and the card's note that the Deck cam moves on its own.
