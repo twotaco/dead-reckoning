@@ -42,6 +42,8 @@ export interface ReturnPolicyRepository {
   }>): Promise<number>;
   /** A paired board's own device, and no other. */
   controllerState(): Promise<ReturnPolicyState | null>;
+  /** A Moving_Mate's own Body's last reported Safe Return Home status, for the character agent; null when none is reported. */
+  mateReturnStatus(environmentId: string, mateId: string): Promise<Readonly<Record<string, unknown>> | null>;
   /** The board's bounded status for its own device. */
   reportStatus(reportedRevision: number, status: Readonly<Record<string, unknown>>): Promise<void>;
 }
@@ -93,6 +95,12 @@ export class PgReturnPolicyRepository implements ReturnPolicyRepository {
       [this.context.organizationId, environmentId, providerId]);
     const row = result.rows[0];
     return row === undefined ? null : toState(row);
+  }
+
+  async mateReturnStatus(environmentId: string, mateId: string): Promise<Readonly<Record<string, unknown>> | null> {
+    const result = await this.#call<{ status: unknown }>("SELECT app.mate_return_status($1, $2) AS status", [environmentId, mateId]);
+    const status = result.rows[0]?.status;
+    return status !== null && typeof status === "object" && !Array.isArray(status) ? status as Record<string, unknown> : null;
   }
 
   async request(input: Parameters<ReturnPolicyRepository["request"]>[0]): Promise<number> {

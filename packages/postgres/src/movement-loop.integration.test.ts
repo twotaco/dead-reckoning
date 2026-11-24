@@ -147,6 +147,16 @@ describeDatabase("PostgreSQL movement loops (Mates choose to move, group 2)", ()
     await setDirector({});
   };
 
+  it("lets the character agent read its own Mate's movement readiness and return status, which the tables hide from it", async () => {
+    // The tables are the members' and the board's to read: the character agent finds no row there.
+    const direct = await runner.run(asAgent, async (repositories) => repositories.movementCapability.state(seed.environment, ids.body));
+    expect(direct?.config ?? null).toBeNull();
+    // Through the Mate's own functions it sees what the board reported.
+    const inputs = await runner.run(asAgent, (repositories) => repositories.movementCapability.proposalInputs(seed.environment, ids.mate));
+    expect(inputs).toMatchObject({ readiness: "available", enabledApplied: true });
+    expect(await runner.run(asAgent, (repositories) => repositories.returnPolicy.mateReturnStatus(seed.environment, ids.mate))).toBeNull();
+  });
+
   it("links sequences into one loop and records the grounds and intended result", async () => {
     await reset();
     await live();

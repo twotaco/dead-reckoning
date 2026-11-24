@@ -1,6 +1,6 @@
 import type { DirectorChoice, MateTurnInput, StepKindRule, StepRules } from "@dead-reckoning/application";
 import { BOUNDED_MOVEMENT_CAPABILITY, type BoundedMovementPolicy } from "@dead-reckoning/domain";
-import type { ChannelMate, TenantRepositories } from "@dead-reckoning/postgres";
+import type { ChannelMate, MovementCapabilityState, MovementProposalInputs, TenantRepositories } from "@dead-reckoning/postgres";
 
 import { movementCapabilityView, movementPolicyFor, type MovementLoopView } from "./movement-capability.js";
 import { memberStillPath } from "./skin-images.js";
@@ -20,11 +20,14 @@ export async function movementFor(repositories: TenantRepositories, environmentI
   if (body === null || !body.capabilities.some((capability) => capability.name === BOUNDED_MOVEMENT_CAPABILITY && capability.kind === "physical_action")) {
     return undefined;
   }
-  const state = await repositories.movementCapability.state(environmentId, body.providerId);
+  // Read the way a Mate's own proposal is: the board's reports are not the character agent's to read directly, so
+  // reading the tables found nothing and every Mate was told "not ready" and "unknown" (fixed 2026-11-24).
+  const inputs = await repositories.movementCapability.proposalInputs(environmentId, mate.id);
+  const state = inputs === null ? null : stateFromInputs(inputs);
   const view = state === null ? null : movementCapabilityView(state);
   const loop = await repositories.deviceActions.openLoop(environmentId, body.providerId);
-  const returned = await repositories.returnPolicy.state(environmentId, body.providerId);
-  const bodyState = bodyStateOf(returned?.reportedStatus ?? null, loop !== null && loop.sequences.every((sequence) => sequence.finished));
+  const reported = await repositories.returnPolicy.mateReturnStatus(environmentId, mate.id);
+  const bodyState = bodyStateOf(reported, loop !== null && loop.sequences.every((sequence) => sequence.finished));
   const policy = state === null ? null : movementPolicyFor(state.modelSlug);
   const steps = policy === null || view === null ? null : stepRules(policy, new Map(view.settings.map((setting) => [setting.name, setting.activeValue])));
   return {
@@ -39,6 +42,31 @@ export async function movementFor(repositories: TenantRepositories, environmentI
       used: loop.used,
       budget: loop.budget,
       moves: loop.sequences.filter((sequence) => sequence.finished).map((sequence, index) => moveWords(index + 1, sequence.response)),
+    },
+  };
+}
+
+/**
+ * A Body's movement state from what a Mate's own proposal reads (app.movement_proposal_inputs): readiness, the applied
+ * settings and whether the validation for them passed. Null when the owner has not set movement up for the device.
+ */
+export function stateFromInputs(inputs: MovementProposalInputs): MovementCapabilityState | null {
+  if (inputs.ownerRequestRevision === null) return null;
+  const settings = inputs.activeSettings ?? {};
+  const readiness = inputs.readiness === "available" || inputs.readiness === "unavailable" || inputs.readiness === "validation_required"
+    ? inputs.readiness : null;
+  return {
+    providerId: inputs.providerId,
+    modelSlug: inputs.modelSlug,
+    config: {
+      ownerRequestRevision: inputs.ownerRequestRevision, enabledRequested: inputs.enabledRequested,
+      selectedSettings: {}, requestedSettings: settings,
+      appliedRevision: inputs.appliedRevision ?? -1, enabledApplied: inputs.enabledApplied, activeSettings: inputs.activeSettings,
+      registryRevision: inputs.registryRevision, driverRevision: inputs.driverRevision, validationKey: inputs.validationKey,
+      validationResult: inputs.passedValidationKey !== null && inputs.passedValidationKey === inputs.validationKey ? "passed" : null,
+      compatibleReturnCapabilityId: inputs.compatibleReturnCapabilityId,
+      readiness: inputs.paused ? "unavailable" : readiness,
+      reportedStatus: null, requestedAt: new Date(0).toISOString(), appliedAt: null, reportedAt: null,
     },
   };
 }

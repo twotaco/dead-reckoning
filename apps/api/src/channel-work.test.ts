@@ -974,7 +974,8 @@ describe("the Channel's work", () => {
           driverRevision: "driver-v1", validationKey: "k", compatibleReturnCapabilityId: "ret", readiness: "available", passedValidationKey: "k",
         }),
       },
-      returnPolicy: { state: async () => ({ reportedStatus: { movement: { phase: "moving" } } }) },
+      // Read through app.mate_return_status: the character agent can't read the board's report directly.
+      returnPolicy: { mateReturnStatus: async () => ({ movement: { phase: "moving" } }) },
     };
     const sequence = { steps: [{ kind: "turn", direction: "left", headingChange: { value: 47, unit: "degrees" }, speed: { value: 50, unit: "mm/s" } }] };
 
@@ -1058,7 +1059,7 @@ describe("the Channel's work", () => {
     it("tells a Mate whether its Body is home or returning, and that it has no open loop", async () => {
       for (const [status, expected] of [[{ movement: { phase: "return_in_progress" } }, "returning"], [{ movement: { phase: "returned" } }, "home"], [null, "unknown"]] as const) {
         const { run, model } = harness({ crew: cast, extra: {
-          ...body, returnPolicy: { state: async () => ({ reportedStatus: status }) }, deviceActions: { openLoop: async () => null },
+          ...body, returnPolicy: { mateReturnStatus: async () => status }, deviceActions: { openLoop: async () => null },
         } });
         await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
         expect(model.speak.mock.calls[0]![0].mate.movement).toMatchObject({ bodyState: expected, loop: null });
