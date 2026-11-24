@@ -24,8 +24,8 @@ export type ActionSettingEntry =
     note?: string;
   }>;
 
-/** What a Mate is told when its device has no views yet. */
-export const NO_VIEWS_NOTE = "no views saved yet; the owner saves them on the device's page";
+/** What a Mate is told when its device has no views yet. Its own Mate names views too (A Mate learns its own Body, 5.1). */
+export const NO_VIEWS_NOTE = "no views saved yet; the owner saves them on the device's page, and you can name one from a picture of yours that says where you pointed";
 
 /**
  * An entry as one device's Mate is given it (Steer gateway cameras, Requirement 4.3): a view setting gets that
@@ -123,6 +123,32 @@ export type ActionEntry = Readonly<{
 
 /** The shortest time between two For_Itself uses of one action by one Mate, when its entry gives none (app.mark_for_itself). */
 export const DEFAULT_USE_INTERVAL_SECONDS = 60;
+
+/**
+ * A Mate learns its own Body: what can go wrong when a physical action runs, from its registry definition (`risk`).
+ * `none` changes nothing in the world, `low` changes something harmless that is put back or easily undone, `high` could
+ * cause harm or cannot be safely undone by the device itself.
+ */
+export type Risk = "none" | "low" | "high";
+
+const RISKS: readonly Risk[] = ["none", "low", "high"];
+
+/** A capability definition's Risk: the one it gives, or `high` when it gives none (or one that is not a Risk). */
+export function riskOf(definition: unknown): Risk {
+  const risk = isRecord(definition) ? definition.risk : undefined;
+  return typeof risk === "string" && (RISKS as readonly string[]).includes(risk) ? risk as Risk : "high";
+}
+
+/** The riskiest of several Risks, as when more than one entry gives one capability; none given is `high`. */
+export function riskiest(risks: readonly Risk[]): Risk {
+  if (risks.length === 0 || risks.includes("high")) return "high";
+  return risks.includes("low") ? "low" : "none";
+}
+
+/** Whether a Mate may run an action of this Risk on its own in a live World inside its hours, tested or not. */
+export function actsWithoutAPerson(risk: Risk): boolean {
+  return risk === "none" || risk === "low";
+}
 
 /** Whether a Mate is given this action: every entry is, unless it says `mate: false`. */
 export function forMate(entry: ActionEntry | undefined): boolean {

@@ -1,4 +1,4 @@
-import { ACTIVE_MEMORIES_MAX, FACT_HISTORY_GIVEN as MEMORY_FACT_HISTORY_GIVEN, mateSystem, MOMENT_CAP, noteModelUsage, THINK_SYSTEM } from "@dead-reckoning/application";
+import { ACTIVE_MEMORIES_MAX, FACT_HISTORY_GIVEN as MEMORY_FACT_HISTORY_GIVEN, mateSystem, mateTurnSchema, MOMENT_CAP, noteModelUsage, THINK_SYSTEM, thinkSchema } from "@dead-reckoning/application";
 import fc from "fast-check";
 import type {
   ChannelModel, Consolidation, ConsolidationInput, DirectorChoice, EstablishInput, Established, DirectorInput, MateThought, MateTurn, MateTurnInput, Reflection, ReflectionInput, SpeechService, SummaryInput, ThoughtInput,
@@ -15,11 +15,11 @@ import type {
 import { describe, expect, it, vi } from "vitest";
 
 import { channelEntry } from "./animates-world.js";
-import { agoText, cardText, channelWorkHandlers, crewMember, deviceOutput, heardSummary, LATEST_EVENT_MINUTES, latestOf } from "./channel-work.js";
+import { agoText, cardText, channelWorkHandlers, crewMember, deviceOutput, exploreInvitation, heardSummary, LATEST_EVENT_MINUTES, latestOf } from "./channel-work.js";
 import { SILENT_SPEAKER_MARK } from "@dead-reckoning/application";
 
 import { measureScene } from "../scripts/scene-measures.js";
-import { citedObservations } from "./perceptions.js";
+import { citedObservations, platformPerceptionId } from "./perceptions.js";
 
 const ENV = "f6f357b8-490c-437a-83ea-f0fb88a421de";
 const as = (operation: string) => ({
@@ -189,6 +189,7 @@ function harness(options: Readonly<{
     deviceActions: {
       latest: async () => options.actions ?? [],
       forItselfUses: async () => [],
+      claimExploreInvitation: async () => true,
       propose: async (...args: unknown[]) => {
         proposed.push(args);
         if (typeof options.refuseProposal === "string") throw new DeviceActionError("invalid_input", options.refuseProposal);
@@ -2100,7 +2101,8 @@ describe("a Mate knows its Body: Capability_Briefs in a turn", () => {
     purpose: "Look at where you are.",
     action: { label: "taking a picture", does: "Takes one picture.", do: "take-picture", settings: {}, returns: "picture" as const, within: 30 },
   };
-  const voiced: ChannelMate = { ...crew[0]!, body: { ...roomba, capabilities: [...roomba.capabilities, SPEAKER, LIGHTS, LOOK] } };
+  // It has learned 3 things about its look, so the look's interval holds (A Mate learns its own Body, Requirement 4.4).
+  const voiced: ChannelMate = { ...crew[0]!, body: { ...roomba, capabilities: [...roomba.capabilities, SPEAKER, LIGHTS, { ...LOOK, bodyFacts: 3 }] } };
   const cast = [voiced, crew[1]!, crew[2]!];
 
   it("gives the Mate its own Body as briefs, with the speaker's and its uses' limits, and another Mate's Body never", async () => {
@@ -2592,7 +2594,7 @@ describe("a Mate knows its Body: each sense's latest reading, and senses that ar
     expect(senses.get("What a person said.")).toMatchObject({ latest: "Someone last spoke to you 1 minute ago." });
     expect(senses.get("A still.")).toMatchObject({ latest: "Last picture taken 5 minutes ago." });
     // Off: told it is off, in those words, and never its reading.
-    expect(senses.get("The lock.")).toEqual({ what: "The lock.", working: true, use: "automatic", limits: ["It is off."] });
+    expect(senses.get("The lock.")).toEqual({ what: "The lock.", working: true, id: LOCKED.name, use: "automatic", limits: ["It is off."] });
     expect(JSON.stringify(model.speak.mock.calls[0]![0].mate)).not.toContain("secret words");
     expect(JSON.stringify(model.speak.mock.calls[0]![0])).not.toContain("owner has turned");
     // The others are never given a sense of this Body that is off.
@@ -2604,5 +2606,512 @@ describe("a Mate knows its Body: each sense's latest reading, and senses that ar
     expect(others).not.toContain("The lock.");
     // Giving the readings wakes no one: nothing is queued for them.
     expect(queued.filter((work) => work.kind === "perceive")).toEqual([]);
+  });
+});
+
+describe("a Mate learns its own Body: Body_Knowledge in a turn (group 2, Requirements 3.1-3.5)", () => {
+  const LOOK = {
+    name: "any.camera.take-picture", kind: "physical_action", summary: "Take a picture now.", status: "available" as const,
+    action: { label: "taking a picture", does: "Takes one picture.", do: "take-picture", settings: {}, returns: "picture" as const, within: 30 },
+  };
+  const NOW = Date.parse("2026-11-07T03:00:00.000Z");
+  const knowing: ChannelMate = {
+    ...crew[0]!,
+    body: { ...roomba, capabilities: [...roomba.capabilities, LOOK], knowledge: [
+      { id: "fact-2", capability: LOOK.name, fact: "My pictures face the hall.", at: "2026-11-07T02:55:00.000Z" },
+      { id: "fact-1", capability: LOOK.name, fact: "It is dark before six.", at: "2026-11-06T23:00:00.000Z" },
+    ] },
+  };
+  const cast = [knowing, crew[1]!, crew[2]!];
+  const turn = (over: Partial<MateTurn>): MateTurn => ({ say: null, addressMateIds: [], showImage: false, picture: null, propose: null, ...over });
+  const owner = { id: "l2", kind: "told" as const, source: "Owner", summary: "Anyone awake?", at: "2026-11-07T01:01:00.000Z", from: "member" as const };
+  const speaks = (name: string) => async (input: ThoughtInput): Promise<MateThought> => ({
+    urgeStep: input.mate.name === name ? "new_and_matters_now" : "nothing", urge: input.mate.name === name ? 0.9 : 0, importance: 3, reason: "r", text: "t", cites: [],
+  });
+  const fact = (over: Record<string, unknown> = {}) => ({ capability: LOOK.name, fact: "The hall light is on at night.", cites: ["obs-9"], ...over });
+  /** A harness whose database records what was learned, refusing any fact whose words are in `refuse`. */
+  const world = (refuse: Readonly<Record<string, string>> = {}, order: string[] = []) => {
+    const learned: unknown[][] = [];
+    const built = harness({ crew: cast, now: () => NOW, extra: { deviceActions: {
+      learnBodyFact: async (...args: unknown[]) => {
+        const given = args[1] as { fact: string };
+        order.push(`learn:${given.fact}`);
+        if (refuse[given.fact] !== undefined) throw new DeviceActionError("invalid_input", refuse[given.fact]!);
+        learned.push(args);
+        return `learned-${learned.length}`;
+      },
+    } } });
+    return { ...built, learned };
+  };
+
+  it("gives a Mate what it learned about its Body, newest first, with how long ago, in its turn and its Thought (3.4)", async () => {
+    const { run, model } = world();
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    const given = model.speak.mock.calls[0]![0].mate.bodyKnowledge;
+    expect(given).toEqual([
+      { id: "fact-2", capability: LOOK.name, fact: "My pictures face the hall.", ago: "5 minutes ago" },
+      { id: "fact-1", capability: LOOK.name, fact: "It is dark before six.", ago: "4 hours ago" },
+    ]);
+    // Beside the briefs, never inside them (Requirement 7.3).
+    expect(JSON.stringify(model.speak.mock.calls[0]![0].mate.actions)).not.toContain("My pictures face the hall.");
+    const thinking = world();
+    thinking.model.think.mockImplementation(speaks("Nobody"));
+    await thinking.run("perceive", { perception: owner, receiverMateIds: ["moulder"], momentId: "moment-1", mateLines: 0 });
+    expect(thinking.model.think.mock.calls[0]![0].mate.bodyKnowledge).toEqual(given);
+    // A Mate that has learned nothing is given none.
+    const plain = harness({ crew });
+    await plain.run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(plain.model.speak.mock.calls[0]![0].mate).not.toHaveProperty("bodyKnowledge");
+  });
+
+  it("lets a Mate cite the picture its own use for itself gave back", async () => {
+    // The picture a look for itself returned reaches its Mate as something its Body sensed.
+    const picture = { id: "obs-look", providerId: "p-roomba", providerAlias: "Moulder's chassis", observationType: "pi.camera.frame-observation",
+      fact: { summary: "A picture taken when asked.", answersAction: "a1" }, at: "2026-11-07T02:59:00.000Z", mediaIds: ["media-9"] };
+    const seen = harness({ crew: cast, now: () => NOW, observations: [picture as ChannelObservation], extra: { deviceActions: { recordActionResult: async () => undefined } } });
+    await seen.run("observation", { observationId: "obs-look" });
+    const delivered = seen.queued.find((work) => work.kind === "perceive")!.payload;
+    const { run, model } = harness({ crew: cast, now: () => NOW, observations: [picture as ChannelObservation] });
+    model.think.mockImplementation(speaks("Moulder"));
+    await run("perceive", delivered);
+    const input = model.speak.mock.calls[0]![0];
+    expect(input.sensed?.id).toBe("obs-look");
+    const offered = mateTurnSchema(input) as { properties: { learned?: { items: { properties: { cites: { items: { enum: string[] } } } } } } };
+    expect(offered.properties.learned?.items.properties.cites.items.enum).toContain("obs-look");
+  });
+
+  it("records each thing learned after the Mate's line, as its own, with what it cites and replaces (3.1, 3.3)", async () => {
+    const order: string[] = [];
+    const { run, model, learned, posted } = world({}, order);
+    model.speak.mockResolvedValueOnce(turn({ say: "The hall light stays on.", learned: [fact({ replaces: "fact-1" }), fact({ fact: "Second thing." })] }));
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(posted).toEqual([expect.objectContaining({ body: "The hall light stays on." })]);
+    expect(order).toEqual(["learn:The hall light is on at night.", "learn:Second thing."]);
+    expect(learned).toEqual([
+      [ENV, { mateId: "moulder", capability: LOOK.name, fact: "The hall light is on at night.", observationIds: ["obs-9"], replaces: "fact-1" }],
+      [ENV, { mateId: "moulder", capability: LOOK.name, fact: "Second thing.", observationIds: ["obs-9"], replaces: null }],
+    ]);
+  });
+
+  it("keeps what a Mate learned in a turn that says nothing, whether it was asked or perceived something", async () => {
+    const asked = world();
+    asked.model.speak.mockResolvedValueOnce(turn({ learned: [fact()] }));
+    await asked.run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(asked.learned).toHaveLength(1);
+    expect(asked.posted).toEqual([]);
+    expect(asked.queued).toEqual([expect.objectContaining({ kind: "wrap_up" })]);
+    const perceived = world();
+    perceived.model.think.mockImplementation(speaks("Moulder"));
+    perceived.model.speak.mockResolvedValueOnce(turn({ learned: [fact()] }));
+    await perceived.run("perceive", { perception: owner, receiverMateIds: ["moulder"], momentId: "moment-1", mateLines: 0 });
+    expect(perceived.learned).toHaveLength(1);
+    expect(perceived.posted).toEqual([]);
+  });
+
+  it("tells a refused fact to the Mate alone, with the reason, never in the Channel, and keeps its other fact (3.2)", async () => {
+    const reason = "7d800000-0000-4000-8000-000000000009 is more than 24 hours old; cite what you sensed since.";
+    const { run, model, learned, posted, queued } = world({ "Old news.": reason });
+    model.speak.mockResolvedValueOnce(turn({ say: "Huh.", learned: [fact({ fact: "Old news." }), fact()] }));
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(learned).toHaveLength(1);
+    expect(posted).toEqual([expect.objectContaining({ body: "Huh." })]);
+    expect(queued.filter((work) => work.kind === "perceive")).toEqual([expect.objectContaining({ payload: expect.objectContaining({
+      receiverMateIds: ["moulder"],
+      perception: expect.objectContaining({ kind: "result", from: "card", source: "Moulder's chassis",
+        summary: `What you learned about taking a picture wasn't kept. ${reason}` }),
+    }) })]);
+  });
+
+  it("counts a turn that only learned toward the Moment's cap, so a refusal cannot loop", async () => {
+    const order: string[] = [];
+    const full = world({ "Old news.": "Too old." }, order);
+    full.model.think.mockImplementation(speaks("Moulder"));
+    full.model.speak.mockResolvedValueOnce(turn({ learned: [fact({ fact: "Old news." })] }));
+    await full.run("perceive", { perception: owner, receiverMateIds: ["moulder"], momentId: "moment-1", mateLines: MOMENT_CAP - 1 });
+    expect(order).toEqual(["learn:Old news."]);
+    expect(full.queued.filter((work) => work.kind === "perceive")).toEqual([]);
+    const room = world({ "Old news.": "Too old." });
+    room.model.think.mockImplementation(speaks("Moulder"));
+    room.model.speak.mockResolvedValueOnce(turn({ learned: [fact({ fact: "Old news." })] }));
+    await room.run("perceive", { perception: owner, receiverMateIds: ["moulder"], momentId: "moment-1", mateLines: 1 });
+    expect(room.queued.filter((work) => work.kind === "perceive")).toEqual([expect.objectContaining({ payload: expect.objectContaining({
+      receiverMateIds: ["moulder"], momentId: "moment-1", mateLines: 2,
+    }) })]);
+  });
+});
+
+describe("a Mate learns its own Body: Explore (group 3, Requirement 4)", () => {
+  const LOOK = {
+    name: "any.camera.look", kind: "physical_action", summary: "Turn to look at a view.", status: "unverified" as const, risk: "low" as const,
+    action: { label: "looking at a view", does: "Turns to look, then turns back.", do: "camera-look", settings: {}, returns: "picture" as const, within: 30 },
+  };
+  const PICTURE = {
+    name: "any.camera.take-picture", kind: "physical_action", summary: "Take a picture now.", status: "available" as const, risk: "none" as const,
+    action: { label: "taking a picture", does: "Takes one picture.", do: "take-picture", settings: {}, returns: "picture" as const, within: 30 },
+  };
+  const explorer = (...capabilities: Record<string, unknown>[]): ChannelMate =>
+    ({ ...crew[0]!, body: { ...roomba, capabilities: [...roomba.capabilities, ...capabilities] } as ChannelMate["body"] });
+  const live = (mates: ChannelMate[], more: Parameters<typeof harness>[0] = {}, acts = true) => harness({ ...more, crew: mates, extra: { ...more.extra, channel: {
+    direction: async () => ({ name: "Cottage", description: "A cottage.", scenario: "", heartbeatMinutes: 30, timeZone: "Asia/Tokyo", actsOnItsOwn: acts }),
+  } } });
+  const invitations = (queued: Record<string, unknown>[]) => queued.filter((work) => work.kind === "perceive").map((work) => work.payload as Record<string, unknown>);
+
+  it("invites each Mate with an Unexplored action privately, once, naming one action, and posts nothing (4.3)", async () => {
+    const { run, queued, posted, model } = live([explorer(PICTURE, LOOK), crew[1]!, crew[2]!]);
+    await run("heartbeat", {});
+    const sent = invitations(queued);
+    expect(sent).toEqual([{
+      perception: {
+        id: platformPerceptionId("explore", "job", "moulder"), kind: "told", source: "Moulder's chassis", from: "director", at: expect.any(String),
+        summary: exploreInvitation("looking at a view"),
+      },
+      receiverMateIds: ["moulder"], momentId: expect.any(String), mateLines: 0, heartbeat: true,
+    }]);
+    // The first Unexplored by id, not all of them: "any.camera.look" comes before "any.camera.take-picture".
+    expect(exploreInvitation("looking at a view")).toBe("Your Body has something you have not explored yet: looking at a view. Explore it for yourself when nothing more pressing is going on.");
+    expect(posted).toEqual([]);
+    // It ran though the Director's own heartbeat did not: this World has no Scenario.
+    expect(model.heartbeat).not.toHaveBeenCalled();
+    expect(queued.filter((work) => work.kind === "perceive").map((work) => work.dedupeKey)).toEqual([`perceive:${platformPerceptionId("explore", "job", "moulder")}`]);
+  });
+
+  it("gives a retried heartbeat the same Perception, so a Mate is invited once", () => {
+    expect(platformPerceptionId("explore", "job", "moulder")).toBe(platformPerceptionId("explore", "job", "moulder"));
+    expect(platformPerceptionId("explore", "job", "moulder")).not.toBe(platformPerceptionId("explore", "job-2", "moulder"));
+    expect(platformPerceptionId("explore", "job", "moulder")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u);
+  });
+
+  it("invites nobody in a World that does not act on its own, and no Mate whose action is waiting or running (4.3)", async () => {
+    const quiet = live([explorer(LOOK), crew[1]!, crew[2]!], {}, false);
+    await quiet.run("heartbeat", {});
+    expect(invitations(quiet.queued)).toEqual([]);
+    const busy = live([explorer(LOOK), crew[1]!, crew[2]!], { actions: [{
+      id: "a1", providerId: "p-roomba", label: "looking at a view", approvalStatus: "approved", commandStatus: "claimed", finishedAt: null,
+    }] });
+    await busy.run("heartbeat", {});
+    expect(invitations(busy.queued)).toEqual([]);
+  });
+
+  it("invites no Mate whose actions are learned, high Risk, Off, give nothing back, or only the owner's (4.1)", async () => {
+    for (const capability of [
+      { ...LOOK, bodyFacts: 1 },
+      { ...LOOK, risk: "high" as const },
+      { ...LOOK, risk: undefined },
+      { ...LOOK, ownerEnabled: false },
+      { ...LOOK, action: { ...LOOK.action, returns: "nothing" as const } },
+      { ...LOOK, action: { ...LOOK.action, mate: false } },
+    ]) {
+      const { run, queued } = live([explorer(capability), crew[1]!, crew[2]!]);
+      await run("heartbeat", {});
+      expect(invitations(queued), JSON.stringify(capability)).toEqual([]);
+    }
+  });
+
+  it("skips an action whose last run failed, or that it has explored 10 times this hour, and invites to the next (review fix)", async () => {
+    const SIDE = { ...LOOK, name: "any.camera.side-look", action: { ...LOOK.action, label: "looking to the side" } };
+    const failed = live([explorer({ ...LOOK, status: "unavailable" }, SIDE), crew[1]!, crew[2]!]);
+    await failed.run("heartbeat", {});
+    expect(invitations(failed.queued).map((sent) => (sent.perception as { summary: string }).summary)).toEqual([exploreInvitation("looking to the side")]);
+    const NOW = Date.now();
+    const uses = (capability: string, count: number, minutesAgo = 5) => Array.from({ length: count }, () =>
+      ({ providerId: "p-roomba", mateId: "moulder", capability, createdAt: new Date(NOW - minutesAgo * 60_000).toISOString() }));
+    const spent = live([explorer(LOOK, SIDE), crew[1]!, crew[2]!], { extra: { deviceActions: { forItselfUses: async () => uses(LOOK.name, 10) } } });
+    await spent.run("heartbeat", {});
+    expect(invitations(spent.queued).map((sent) => (sent.perception as { summary: string }).summary)).toEqual([exploreInvitation("looking to the side")]);
+    // Nine this hour, or ten more than an hour ago, are not spent.
+    for (const earlier of [uses(LOOK.name, 9), uses(LOOK.name, 10, 61)]) {
+      const fresh = live([explorer(LOOK, SIDE), crew[1]!, crew[2]!], { extra: { deviceActions: { forItselfUses: async () => earlier } } });
+      await fresh.run("heartbeat", {});
+      expect(invitations(fresh.queued).map((sent) => (sent.perception as { summary: string }).summary)).toEqual([exploreInvitation("looking at a view")]);
+    }
+    // With every action spent or failed, nobody is invited.
+    const none = live([explorer({ ...LOOK, status: "unavailable" }, SIDE), crew[1]!, crew[2]!], { extra: { deviceActions: { forItselfUses: async () => uses(SIDE.name, 10) } } });
+    await none.run("heartbeat", {});
+    expect(invitations(none.queued)).toEqual([]);
+  });
+
+  it("invites a Mate at most once in 6 hours: only when the database grants the claim, in the same transaction (review fix)", async () => {
+    const claimed: string[] = [];
+    const refused = live([explorer(LOOK), crew[1]!, crew[2]!], { extra: { deviceActions: {
+      claimExploreInvitation: async (_env: string, mateId: string) => { claimed.push(mateId); return false; },
+    } } });
+    await refused.run("heartbeat", {});
+    expect(claimed).toEqual(["moulder"]);
+    expect(invitations(refused.queued)).toEqual([]);
+    // Nobody to invite: nothing is claimed.
+    const quiet = live([explorer({ ...LOOK, bodyFacts: 1 }), crew[1]!, crew[2]!], { extra: { deviceActions: {
+      claimExploreInvitation: async (_env: string, mateId: string) => { claimed.push(`again:${mateId}`); return true; },
+    } } });
+    await quiet.run("heartbeat", {});
+    expect(claimed).toEqual(["moulder"]);
+  });
+
+  it("marks the Unexplored action in the Mate's turn, and gives it the Explore instructions (4.1, 4.2)", async () => {
+    const { run, model } = live([explorer(LOOK, { ...PICTURE, bodyFacts: 2 }), crew[1]!, crew[2]!]);
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    const actions = model.speak.mock.calls[0]![0].mate.actions;
+    expect(actions.find((action) => action.id === LOOK.name)).toMatchObject({ unexplored: true, forItself: true });
+    expect(actions.find((action) => action.id === PICTURE.name)).not.toHaveProperty("unexplored");
+    expect(mateSystem(model.speak.mock.calls[0]![0].mate)).toContain("An action marked unexplored is one you have not learned yet: when nothing more pressing is going on, use it for yourself several times with different settings");
+  });
+
+  describe("learning from a Thought (task 3.6)", () => {
+    const owner = { id: "l2", kind: "told" as const, source: "Owner", summary: "Anyone awake?", at: "2026-11-07T01:01:00.000Z", from: "member" as const };
+    const fact = (over: Record<string, unknown> = {}) => ({ capability: LOOK.name, fact: "Left is negative pan.", cites: ["obs-9"], ...over });
+    const thought = (urge: number, learned?: unknown[]): MateThought => ({
+      urgeStep: urge >= 0.9 ? "new_and_matters_now" : "nothing", urge, importance: 3, reason: "r", text: "t", cites: [], ...(learned === undefined ? {} : { learned }),
+    } as MateThought);
+    const world = (refuse: Readonly<Record<string, string>> = {}) => {
+      const learned: unknown[][] = [];
+      const built = harness({ crew: [explorer(LOOK), crew[1]!, crew[2]!], extra: { deviceActions: {
+        learnBodyFact: async (...args: unknown[]) => {
+          const given = args[1] as { fact: string };
+          if (refuse[given.fact] !== undefined) throw new DeviceActionError("invalid_input", refuse[given.fact]!);
+          learned.push(args);
+          return `learned-${learned.length}`;
+        },
+      } } });
+      return { ...built, learned };
+    };
+
+    it("keeps what a Mate learned in its Thought though it does not speak, and posts nothing", async () => {
+      const { run, model, learned, posted } = world();
+      model.think.mockImplementation(async (input: ThoughtInput) => thought(0.1, input.mate.id === "moulder" ? [fact()] : undefined));
+      await run("perceive", { perception: owner, receiverMateIds: ["moulder", "deep-focus"], momentId: "moment-1", mateLines: 0 });
+      expect(model.speak).not.toHaveBeenCalled();
+      expect(learned).toEqual([[ENV, { mateId: "moulder", capability: LOOK.name, fact: "Left is negative pan.", observationIds: ["obs-9"], replaces: null }]]);
+      expect(posted).toEqual([]);
+    });
+
+    it("leaves out the line's learned when its Thought already learned, so one fact is not kept twice", async () => {
+      const { run, model, learned } = world();
+      model.think.mockImplementation(async (input: ThoughtInput) => thought(input.mate.id === "moulder" ? 0.9 : 0, input.mate.id === "moulder" ? [fact()] : undefined));
+      model.speak.mockResolvedValueOnce({ say: "Left is negative.", addressMateIds: [], showImage: false, picture: null, propose: null,
+        learned: [fact({ fact: "Negative pan turns me left." })] });
+      await run("perceive", { perception: owner, receiverMateIds: ["moulder"], momentId: "moment-1", mateLines: 0 });
+      expect(learned.map((args) => (args[1] as { fact: string }).fact)).toEqual(["Left is negative pan."]);
+      // A Thought that learned nothing leaves the line's own.
+      const plain = world();
+      plain.model.think.mockImplementation(async (input: ThoughtInput) => thought(input.mate.id === "moulder" ? 0.9 : 0));
+      plain.model.speak.mockResolvedValueOnce({ say: "Left is negative.", addressMateIds: [], showImage: false, picture: null, propose: null, learned: [fact()] });
+      await plain.run("perceive", { perception: owner, receiverMateIds: ["moulder"], momentId: "moment-1", mateLines: 0 });
+      expect(plain.learned).toHaveLength(1);
+    });
+
+    it("tells a Thought's refused fact to that Mate alone, inside the Moment", async () => {
+      const { run, model, learned, posted, queued } = world({ "Left is negative pan.": "Too old." });
+      model.think.mockImplementation(async (input: ThoughtInput) => thought(0.1, input.mate.id === "moulder" ? [fact()] : undefined));
+      await run("perceive", { perception: owner, receiverMateIds: ["moulder"], momentId: "moment-1", mateLines: 1 });
+      expect(learned).toEqual([]);
+      expect(posted).toEqual([]);
+      expect(invitations(queued)).toEqual([expect.objectContaining({
+        receiverMateIds: ["moulder"], momentId: "moment-1", mateLines: 2,
+        perception: expect.objectContaining({ kind: "result", from: "card", summary: "What you learned about looking at a view wasn't kept. Too old." }),
+      })]);
+    });
+  });
+});
+
+describe("a Mate learns its own Body: a Mate names its own views (group 4, Requirement 5)", () => {
+  const LOOK = {
+    name: "any.camera.look", kind: "physical_action", summary: "Turn to look at a view.", status: "available" as const, risk: "low" as const,
+    action: { label: "looking at a view", does: "Turns to look, then turns back.", do: "camera-look",
+      settings: { view: { type: "view" as const, label: "View", choices: ["The gate"] } }, returns: "picture" as const, within: 30 },
+  };
+  const NOW = Date.parse("2026-11-07T03:00:00.000Z");
+  const camera: ChannelMate = { ...crew[0]!, body: { ...roomba, capabilities: [...roomba.capabilities, LOOK] } as ChannelMate["body"] };
+  const cast = [camera, crew[1]!, crew[2]!];
+  const turn = (over: Partial<MateTurn>): MateTurn => ({ say: null, addressMateIds: [], showImage: false, picture: null, propose: null, ...over });
+  const owner = { id: "l2", kind: "told" as const, source: "Owner", summary: "Anyone awake?", at: "2026-11-07T01:01:00.000Z", from: "member" as const };
+  const thought = (urge: number, saveView?: MateThought["saveView"]): MateThought => ({
+    urgeStep: urge >= 0.9 ? "new_and_matters_now" : "nothing", urge, importance: 3, reason: "r", text: "t", cites: [], ...(saveView === undefined ? {} : { saveView }),
+  });
+  const hill = { name: "The hill", picture: "obs-9" };
+  /** A harness whose database saves the views a Mate names, refusing any name in `refuse`, and records the order of each step. */
+  const world = (refuse: Readonly<Record<string, string>> = {}, more: Parameters<typeof harness>[0] = {}) => {
+    const named: unknown[][] = [];
+    const order: string[] = [];
+    const built = harness({ ...more, crew: cast, now: () => NOW, extra: { deviceActions: {
+      learnBodyFact: async (_env: string, fact: { fact: string }) => { order.push(`learn:${fact.fact}`); return "fact-1"; },
+      mateSaveView: async (...args: unknown[]) => {
+        const given = args[1] as { name: string };
+        order.push(`view:${given.name}`);
+        if (refuse[given.name] !== undefined) throw new DeviceActionError("invalid_input", refuse[given.name]!);
+        named.push(args);
+        return `view-${named.length}`;
+      },
+      propose: async (...args: unknown[]) => { order.push(`propose:${String(args[2])}`); return "action-1"; },
+    } } });
+    return { ...built, named, order };
+  };
+
+  it("offers saveView for the picture its own Body sensed that says where it pointed", async () => {
+    const picture = { id: "obs-look", providerId: "p-roomba", providerAlias: "Moulder's chassis", observationType: "pi.camera.frame-observation",
+      fact: { summary: "A picture taken when asked.", answersAction: "a1", position: { pan: -0.4, tilt: 0.2 } }, at: "2026-11-07T02:59:00.000Z", mediaIds: ["media-9"] };
+    const seen = harness({ crew: cast, now: () => NOW, observations: [picture as ChannelObservation], extra: { deviceActions: { recordActionResult: async () => undefined } } });
+    await seen.run("observation", { observationId: "obs-look" });
+    const delivered = seen.queued.find((work) => work.kind === "perceive")!.payload;
+    const { run, model } = harness({ crew: cast, now: () => NOW, observations: [picture as ChannelObservation] });
+    model.think.mockImplementation(async (input: ThoughtInput) => thought(input.mate.id === "moulder" ? 0.9 : 0));
+    await run("perceive", delivered);
+    const offered = (schema: object) => (schema as { properties: { saveView?: { properties: { picture: { enum: string[] } } } } }).properties.saveView;
+    expect(offered(mateTurnSchema(model.speak.mock.calls[0]![0]))?.properties.picture.enum).toEqual(["", "obs-look"]);
+    // Its Thought about the picture is offered it too, so a quiet look can name what it found.
+    const thinking = model.think.mock.calls.map((call) => call[0]).find((input) => input.mate.id === "moulder")!;
+    expect(thinking.perception).toMatchObject({ id: "obs-look", kind: "sensed" });
+    expect(offered(thinkSchema(thinking))?.properties.picture.enum).toEqual(["", "obs-look"]);
+  });
+
+  it("saves the view after the line and what it learned, before its proposal, so a look may ask for it at once (5.1, 5.5)", async () => {
+    const { run, model, named, order, posted } = world();
+    model.speak.mockResolvedValueOnce(turn({
+      say: "That's the hill.", saveView: hill, learned: [{ capability: LOOK.name, fact: "Left is negative pan.", cites: ["obs-9"] }],
+      propose: { action: LOOK.name, settings: { view: "The hill" } },
+    }));
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(posted).toEqual([expect.objectContaining({ body: "That's the hill." })]);
+    expect(named).toEqual([[ENV, { mateId: "moulder", name: "The hill", observationId: "obs-9" }]]);
+    expect(order).toEqual(["learn:Left is negative pan.", "view:The hill", `propose:${LOOK.name}`]);
+  });
+
+  it("keeps a view named in a turn that says nothing, whether it was asked or perceived something", async () => {
+    const asked = world();
+    asked.model.speak.mockResolvedValueOnce(turn({ saveView: hill }));
+    await asked.run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(asked.named).toHaveLength(1);
+    expect(asked.posted).toEqual([]);
+    const perceived = world();
+    perceived.model.think.mockImplementation(async (input: ThoughtInput) => thought(input.mate.id === "moulder" ? 0.9 : 0));
+    perceived.model.speak.mockResolvedValueOnce(turn({ saveView: hill }));
+    await perceived.run("perceive", { perception: owner, receiverMateIds: ["moulder"], momentId: "moment-1", mateLines: 0 });
+    expect(perceived.named).toHaveLength(1);
+    expect(perceived.posted).toEqual([]);
+  });
+
+  it("tells a refused view to the Mate alone, with the reason, never in the Channel, and keeps its line (5.3)", async () => {
+    const reason = "This device already has a view called The hill.";
+    const { run, model, named, posted, queued } = world({ "The hill": reason });
+    model.speak.mockResolvedValueOnce(turn({ say: "The hill again.", saveView: hill }));
+    await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    expect(named).toEqual([]);
+    expect(posted).toEqual([expect.objectContaining({ body: "The hill again." })]);
+    expect(queued.filter((work) => work.kind === "perceive")).toEqual([expect.objectContaining({ payload: expect.objectContaining({
+      receiverMateIds: ["moulder"],
+      perception: expect.objectContaining({ kind: "result", from: "card", source: "Moulder's chassis", summary: `The view you named "The hill" wasn't saved. ${reason}` }),
+    }) })]);
+  });
+
+  it("tells every refusal of one step in one private Perception: what it learned and the view it named (review fix)", async () => {
+    const built = harness({ crew: cast, now: () => NOW, extra: { deviceActions: {
+      learnBodyFact: async (_env: string, fact: { fact: string }) => {
+        throw new DeviceActionError("invalid_input", fact.fact.length > 300 ? "What you learned is 400 characters; say it in at most 300." : "Too old.");
+      },
+      mateSaveView: async () => { throw new DeviceActionError("invalid_input", "That picture is outside where the owner allows it to look."); },
+    } } });
+    built.model.speak.mockResolvedValueOnce(turn({ say: "Huh.", saveView: hill, learned: [
+      { capability: LOOK.name, fact: "w".repeat(400), cites: ["obs-9"] }, { capability: LOOK.name, fact: "Left is negative pan.", cites: ["obs-9"] },
+    ] }));
+    await built.run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+    const told = built.queued.filter((work) => work.kind === "perceive");
+    expect(told).toHaveLength(1);
+    expect(told[0]!.payload).toMatchObject({ receiverMateIds: ["moulder"], perception: { kind: "result", from: "card", summary: [
+      "What you learned about looking at a view wasn't kept. What you learned is 400 characters; say it in at most 300.",
+      "What you learned about looking at a view wasn't kept. Too old.",
+      "The view you named \"The hill\" wasn't saved. That picture is outside where the owner allows it to look.",
+    ].join(" ") } });
+    expect(built.posted).toEqual([expect.objectContaining({ body: "Huh." })]);
+  });
+
+  it("keeps a view named in a Thought though the Mate does not speak, and refuses it privately inside the Moment", async () => {
+    const quiet = world();
+    quiet.model.think.mockImplementation(async (input: ThoughtInput) => thought(0.1, input.mate.id === "moulder" ? hill : undefined));
+    await quiet.run("perceive", { perception: owner, receiverMateIds: ["moulder", "deep-focus"], momentId: "moment-1", mateLines: 0 });
+    expect(quiet.model.speak).not.toHaveBeenCalled();
+    expect(quiet.named).toEqual([[ENV, { mateId: "moulder", name: "The hill", observationId: "obs-9" }]]);
+    expect(quiet.posted).toEqual([]);
+    const refused = world({ "The hill": "A device has at most 20 views; the owner removes one first." });
+    refused.model.think.mockImplementation(async (input: ThoughtInput) => thought(0.1, input.mate.id === "moulder" ? hill : undefined));
+    await refused.run("perceive", { perception: owner, receiverMateIds: ["moulder"], momentId: "moment-1", mateLines: 1 });
+    expect(refused.queued.filter((work) => work.kind === "perceive").map((work) => work.payload)).toEqual([expect.objectContaining({
+      receiverMateIds: ["moulder"], momentId: "moment-1", mateLines: 2,
+      perception: expect.objectContaining({ kind: "result", summary: "The view you named \"The hill\" wasn't saved. A device has at most 20 views; the owner removes one first." }),
+    })]);
+  });
+
+  it("leaves out the line's view when its Thought already named one, so one step names one view", async () => {
+    const { run, model, named } = world();
+    model.think.mockImplementation(async (input: ThoughtInput) => thought(input.mate.id === "moulder" ? 0.9 : 0, input.mate.id === "moulder" ? hill : undefined));
+    model.speak.mockResolvedValueOnce(turn({ say: "The hill.", saveView: { name: "Hill", picture: "obs-9" } }));
+    await run("perceive", { perception: owner, receiverMateIds: ["moulder"], momentId: "moment-1", mateLines: 0 });
+    expect(named.map((args) => (args[1] as { name: string }).name)).toEqual(["The hill"]);
+  });
+});
+
+describe("a Mate learns its own Body: Body changes reach the Mate (group 5, Requirement 6)", () => {
+  const changed = (more: Parameters<typeof harness>[0] = {}) => {
+    const asked: unknown[][] = [];
+    const built = harness({ ...more, extra: { ...more.extra, channel: {
+      capabilityDefinitions: async (...args: unknown[]) => {
+        asked.push(args);
+        return [{ name: "gone.thing", summary: "A gone thing." }];
+      },
+    } } });
+    return { ...built, asked };
+  };
+  const perceptions = (queued: Record<string, unknown>[]) => queued.filter((work) => work.kind === "perceive");
+
+  it("tells the Mate of that Body privately, in plain words naming each capability as its brief does, and posts nothing (6.1, 6.2)", async () => {
+    const { run, queued, posted, model, asked } = changed();
+    await run("body_change", { providerId: "p-roomba", changes: [
+      { capability: "local.action.bounded-start-stop", change: "stopped", reason: "The board did not answer." },
+      { capability: "local.telemetry.robot-state", change: "off" },
+      { capability: "gone.thing", change: "removed" },
+    ] });
+    const sent = perceptions(queued);
+    expect(sent).toEqual([{
+      environmentId: ENV, kind: "perceive", dedupeKey: `perceive:${platformPerceptionId("body-change", "job", "moulder")}`,
+      payload: {
+        perception: {
+          id: platformPerceptionId("body-change", "job", "moulder"), kind: "told", source: "Moulder's chassis", from: "director", at: expect.any(String),
+          summary: "Your Body changed. A 45-second run, then back to the dock stopped working: The board did not answer. Battery and mission state is off now. A gone thing is gone: your Body no longer has it.",
+        },
+        receiverMateIds: ["moulder"], momentId: expect.any(String), mateLines: 0,
+      },
+    }]);
+    // A removed capability is not in the Body any more: the registry names it. The others come from the Body as given.
+    expect(asked).toEqual([[ENV, "p-roomba", ["gone.thing"]]]);
+    expect(posted).toEqual([]);
+    expect(model.think).not.toHaveBeenCalled();
+    expect(model.speak).not.toHaveBeenCalled();
+  });
+
+  it("is thought about like any other Perception, by that Mate alone, which may say nothing (6.2)", async () => {
+    const { run, queued, posted, model } = changed();
+    await run("body_change", { providerId: "p-roomba", changes: [{ capability: "local.action.bounded-start-stop", change: "works" }] });
+    const delivered = perceptions(queued)[0]!.payload as Record<string, unknown>;
+    expect(delivered).not.toHaveProperty("heartbeat");
+    await run("perceive", delivered);
+    expect(model.think).toHaveBeenCalledTimes(1);
+    expect(model.think.mock.calls[0]![0].mate.name).toBe("Moulder");
+    expect(posted).toEqual([]);
+  });
+
+  it("tells a retried job's change once, keeps only the last change of each part, and tells no one about a device with no Mate", async () => {
+    const { run, queued, asked } = changed();
+    const payload = { providerId: "p-roomba", changes: [
+      { capability: "local.telemetry.robot-state", change: "off" },
+      { capability: "local.telemetry.robot-state", change: "on" },
+    ] };
+    await run("body_change", payload);
+    await run("body_change", payload, 2);
+    const keys = perceptions(queued).map((work) => work.dedupeKey);
+    expect(new Set(keys).size).toBe(1);
+    expect((perceptions(queued)[0]!.payload as { perception: { summary: string } }).perception.summary).toBe("Your Body changed. Battery and mission state is on now.");
+    expect(asked).toEqual([]);
+    const none = changed();
+    await none.run("body_change", { providerId: "p-humidity", changes: [{ capability: "tuya.reading.humidity", change: "works" }] });
+    await none.run("body_change", { changes: [] });
+    expect(perceptions(none.queued)).toEqual([]);
+    expect(none.asked).toEqual([]);
   });
 });

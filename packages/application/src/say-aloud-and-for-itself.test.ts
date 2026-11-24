@@ -175,7 +175,7 @@ describe("the owner's decisions (A Mate knows its Body)", () => {
       { name: "any.action.run", kind: "physical_action", status: "available", summary: "Run.", action: { label: "a run", do: "bounded-run", settings: {}, returns: "nothing" }, ...off },
       { name: "any.speaker.speak", kind: "physical_action", status: "available", summary: "Speak.", action: { label: "speaking", do: "speak", settings: {}, returns: "nothing", mate: false }, ...off },
     ], now);
-    expect(briefs.senses[0]).toEqual({ what: "The lock.", working: true, use: "automatic", limits: ["It is off."] });
+    expect(briefs.senses[0]).toEqual({ what: "The lock.", working: true, id: "any.reading.lock", use: "automatic", limits: ["It is off."] });
     expect(briefs.actions.map((action) => action.limits)).toEqual([["It is off."], ["It is off."]]);
     expect(JSON.stringify(briefs)).not.toMatch(/owner/u);
   });

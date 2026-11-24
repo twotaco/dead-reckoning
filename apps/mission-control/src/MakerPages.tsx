@@ -21,6 +21,7 @@ import {
   AdvancedFold, Connection, ConnectionTest, DeviceActivity, DeviceChannelFeed, DeviceTabBar, DeviceTabPanel, Fold, SafetyStatus,
   useDeviceTab, WhatItCanDo, type SetUse,
 } from "./DevicePage.js";
+import { BodyKnowledge } from "./BodyKnowledge.js";
 import { MovesOnItsOwnNote, ViewsSection, WhereItMayLook } from "./CameraSteering.js";
 import { VoiceAndHearing } from "./VoiceAndHearing.js";
 import { DeviceAlerts, useReturnPolicy, type ReturnPolicyView } from "./ReturnSafety.js";
@@ -1801,6 +1802,7 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
       <DeviceTabPanel id="can-do" tab={tab} label="What it can do">
         <WhatItCanDo device={device} showAges={tuya} {...(owner ? { setUse } : {})} permission={permission} />
         <ViewsSection device={device} owner={owner} change={change} />
+        <BodyKnowledge device={device} mateName={mate?.name} owner={owner} change={change} />
         <WhereItMayLook device={device} owner={owner} change={change} />
         <VoiceAndHearing device={device} mate={mate} voices={voices} owner={owner} change={change} />
         {device.capabilities.some((capability) => capability.name === REMOTE_UNLOCK) && <RemoteUnlockNote />}

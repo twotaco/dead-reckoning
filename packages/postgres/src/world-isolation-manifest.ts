@@ -372,13 +372,28 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
     ownershipNote: appendOnly,
   },
   {
-    // Steer gateway cameras: a camera's Saved_Views, written only by definer functions.
+    // Steer gateway cameras: a camera's Saved_Views, written only by definer functions. Seeded as named by a Mate (A Mate
+    // learns its own Body), so its saved_by_mate_id key is probed.
     table: "device_view",
     class: "world",
     ownership: "world",
-    seed: `INSERT INTO app.device_view (id, organization_id, environment_id, provider_id, name, pan, tilt, source, still_observation_id)
-      VALUES ({{id:device_view}}, {{org}}, {{env}}, {{id:gateway_device}}, 'The gate {{W}}', 0.5, -0.2, 'still', {{id:observation}})`,
+    seed: `INSERT INTO app.device_view (id, organization_id, environment_id, provider_id, name, pan, tilt, source, still_observation_id, saved_by_mate_id)
+      VALUES ({{id:device_view}}, {{org}}, {{env}}, {{id:gateway_device}}, 'The gate {{W}}', 0.5, -0.2, 'still', {{id:observation}}, {{id:mate}})`,
     key: { id: "{{id:device_view}}" },
+    reader: read("administrator"),
+    writer: null,
+    ownershipNote: definerOnly,
+  },
+  {
+    // A Mate learns its own Body: what a Mate learned about its own Body, written only by definer functions.
+    table: "body_fact",
+    class: "world",
+    ownership: "world",
+    seed: `INSERT INTO app.body_fact (id, organization_id, environment_id, mate_id, provider_id, capability_name, fact, observation_ids, replaces)
+      VALUES ({{id:body_fact}}, {{org}}, {{env}}, {{id:mate}}, {{id:board_device}}, 'world-isolation', 'Left is left {{W}}',
+        ARRAY[{{id:observation}}], {{id:body_fact}})`,
+    // Replaces itself, so the replaces key can be probed.
+    key: { id: "{{id:body_fact}}" },
     reader: read("administrator"),
     writer: null,
     ownershipNote: definerOnly,

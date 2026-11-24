@@ -68,6 +68,8 @@ export type DeviceViewRecord = Readonly<{
   /** The preset's own name on the camera, for a view taken from one. */
   presetName: string | null;
   stillMediaId: string | null;
+  /** A Mate learns its own Body: the name of the Mate that saved it, when a Mate did. */
+  namedBy?: string;
 }>;
 
 /** The range the owner allows for one setting marked ownerRange. */
@@ -81,6 +83,28 @@ export type DeviceSteering = Readonly<{
   /** Its latest stills that carry the position they were taken at, newest first: what the owner saves a view from. */
   recentStills?: readonly Readonly<{ observationId: string; at: string; pan: number; tilt: number; mediaId: string }>[];
 }>;
+
+/** One active Body_Fact of a device's Mate, as its device page shows it. */
+export type DeviceBodyFact = Readonly<{
+  id: string;
+  capability: string;
+  fact: string;
+  /** The first picture among the Observations it cites, when one has one. */
+  pictureMediaId: string | null;
+  createdAt: string;
+}>;
+
+function bodyFactsOf(value: unknown): DeviceBodyFact[] {
+  return Array.isArray(value) ? value.flatMap((item: unknown) => {
+    if (typeof item !== "object" || item === null) return [];
+    const fact = item as Record<string, unknown>;
+    return [{
+      id: String(fact.id), capability: String(fact.capability), fact: String(fact.fact),
+      pictureMediaId: typeof fact.pictureMediaId === "string" ? fact.pictureMediaId : null,
+      createdAt: new Date(fact.createdAt as string).toISOString(),
+    }];
+  }) : [];
+}
 
 function voiceOf(row: Record<string, unknown>): DeviceVoice {
   const last = typeof row.last_spoken === "object" && row.last_spoken !== null ? row.last_spoken as Record<string, unknown> : null;
@@ -104,6 +128,7 @@ function steeringOf(row: Record<string, unknown>): DeviceSteering {
       source: view.source === "camera_preset" ? "camera_preset" as const : "still" as const,
       presetName: typeof view.presetName === "string" ? view.presetName : null,
       stillMediaId: typeof view.stillMediaId === "string" ? view.stillMediaId : null,
+      ...(typeof view.namedBy === "string" ? { namedBy: view.namedBy } : {}),
     })),
     ranges: list(row.ranges).map((range) => ({
       capability: String(range.capability), setting: String(range.setting), smallest: Number(range.smallest), largest: Number(range.largest),
@@ -189,6 +214,11 @@ export type WorkspaceSnapshot = Readonly<{
     steering?: DeviceSteering;
     /** A board's voice and sense of motion: the owner's voice and hearing settings. Absent from older snapshots. */
     voice?: DeviceVoice;
+    /**
+     * A Mate learns its own Body: what the device's Mate has learned about it and still holds, newest first. Only its
+     * Mate now: a Mate that left keeps its facts, but they are not about the Body it has. Absent from older snapshots.
+     */
+    bodyFacts?: readonly DeviceBodyFact[];
   }>[];
   capabilities: readonly Readonly<{
     providerId: string;
@@ -290,11 +320,29 @@ export class PgWorldRepository implements WorldRepository {
                 ORDER BY a.finished_at DESC LIMIT 1) AS last_spoken,
                -- Steer gateway cameras: the device's Saved_Views, the ranges its owner set, and its last move of its own.
                (SELECT jsonb_agg(jsonb_build_object('id', v.id, 'name', v.name, 'pan', v.pan, 'tilt', v.tilt, 'source', v.source,
-                                                    'presetName', v.preset_name, 'stillMediaId', v.still_media_id) ORDER BY v.name)
+                                                    'presetName', v.preset_name, 'stillMediaId', v.still_media_id,
+                                                    -- A Mate learns its own Body: the Mate that named it, when one did.
+                                                    'namedBy', (SELECT m.display_name FROM app.mate AS m
+                                                                WHERE m.organization_id = v.organization_id AND m.environment_id = v.environment_id
+                                                                  AND m.id = v.saved_by_mate_id)) ORDER BY v.name)
                 FROM app.device_view AS v WHERE v.provider_id = p.id AND v.removed_at IS NULL) AS views,
                (SELECT jsonb_agg(jsonb_build_object('capability', r.capability_name, 'setting', r.setting,
                                                     'smallest', r.smallest, 'largest', r.largest) ORDER BY r.capability_name, r.setting)
                 FROM app.action_setting_range AS r WHERE r.provider_id = p.id) AS ranges,
+               -- A Mate learns its own Body: what the device's Mate now has learned about it and still holds.
+               (SELECT jsonb_agg(jsonb_build_object('id', f.id, 'capability', f.capability_name, 'fact', f.fact,
+                                                    'createdAt', f.created_at,
+                                                    'pictureMediaId', (SELECT o.media_ids->>0
+                                                      FROM unnest(f.observation_ids) WITH ORDINALITY AS cited(id, position)
+                                                      JOIN app.observation AS o ON o.organization_id = f.organization_id
+                                                        AND o.environment_id = f.environment_id AND o.id = cited.id
+                                                      WHERE jsonb_typeof(o.media_ids->0) = 'string'
+                                                      ORDER BY cited.position LIMIT 1))
+                                 ORDER BY f.created_at DESC, f.id DESC)
+                FROM app.body_fact AS f
+                JOIN app.embodiment AS em ON em.provider_id = f.provider_id AND em.mate_id = f.mate_id
+                WHERE f.organization_id = p.organization_id AND f.environment_id = p.environment_id AND f.provider_id = p.id
+                  AND f.retired_at IS NULL) AS body_facts,
                -- Read only for a device that turns (an action of its own or its parts' models takes a view or an owner
                -- range); each walks a small index of its own (migration 72).
                CASE WHEN st.steers THEN (SELECT max(o.received_at) FROM app.observation AS o
@@ -462,6 +510,7 @@ export class PgWorldRepository implements WorldRepository {
         },
         steering: steeringOf(row),
         voice: voiceOf(row),
+        bodyFacts: bodyFactsOf(row.body_facts),
         found: row.inventory === null || row.inventory === undefined ? null : {
           inventory: row.inventory,
           reportedAt: isoTime(row.inventory_reported_at),

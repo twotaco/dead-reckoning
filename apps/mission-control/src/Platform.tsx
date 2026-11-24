@@ -206,6 +206,8 @@ export type WorldView = Readonly<{
       steering?: SteeringView | null;
       /** A board's voice: its speaker and microphones and the owner's settings; null or absent without them, and for the public. */
       voice?: VoiceView | null;
+      /** What its Mate has learned about its Body, newest first; null or absent with no Mate, and for the public. */
+      bodyKnowledge?: readonly BodyFactView[] | null;
     }>[];
     /** The World's Channel: its newest lines, oldest first. */
     channel: readonly ChannelEntry[];
@@ -599,9 +601,21 @@ export type VoiceView = Readonly<{
   lastFailed: Readonly<{ at: string; reason: string }> | null;
 }>;
 
+/** One thing a device's Mate has learned about its Body: the capability, its words, when, and a picture it cites. */
+export type BodyFactView = Readonly<{
+  id: string;
+  capability: string;
+  label: string;
+  fact: string;
+  learnedAt: string;
+  pictureUrl: string | null;
+}>;
+
 export type SteeringView = Readonly<{
   views: readonly Readonly<{
     id: string; name: string; pan: number; tilt: number; source: "still" | "camera_preset"; presetName: string | null; stillUrl: string | null;
+    /** A Mate learns its own Body: the Mate that named it, when a Mate did. */
+    namedBy?: string;
   }>[];
   ranges: readonly Readonly<{ capability: string; setting: string; smallest: number; largest: number }>[];
   position: Readonly<{ pan: number; tilt: number }> | null;

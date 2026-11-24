@@ -91,10 +91,15 @@ export function readingAge(reading: ReadingTime, now: number, limitMinutes = OLD
   const when = Date.parse(fact.deviceTime === "reported" ? reading.sourceTime ?? reading.at ?? "" : reading.at ?? "");
   if (Number.isNaN(when)) return null;
   const minutes = Math.max(0, Math.floor((now - when) / 60_000));
+  return { text: agoWords(when, now), old: reading.event !== true && fact.deviceTime === "reported" && minutes > limitMinutes };
+}
+
+/** How long ago a moment was, in plain words: "just now", "5 minutes ago", "3 hours ago", "2 days ago". */
+export function agoWords(when: number, now: number): string {
+  const minutes = Math.max(0, Math.floor((now - when) / 60_000));
   const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"} ago`;
-  const text = minutes < 1 ? "just now" : minutes < 60 ? count(minutes, "minute")
+  return minutes < 1 ? "just now" : minutes < 60 ? count(minutes, "minute")
     : minutes < 2880 ? count(Math.floor(minutes / 60), "hour") : count(Math.floor(minutes / 1440), "day");
-  return { text, old: reading.event !== true && fact.deviceTime === "reported" && minutes > limitMinutes };
 }
 
 /** Mates named in a message, matched as whole words regardless of case. */
@@ -122,7 +127,10 @@ export type ImageSenseFacing = "forward" | "rear" | "left" | "right" | "up" | "d
 export type Ability = Readonly<{
   what: string;
   working: boolean;
-  /** For its own actions: the id it proposes them by. */
+  /**
+   * For its own actions: the id it proposes them by. For its own senses (A Mate learns its own Body), the id what it
+   * learned names; a sense is never proposed.
+   */
   id?: string;
   /** For a sense that takes pictures: which way it points relative to the Body's front, when its configuration says. */
   facing?: ImageSenseFacing;
@@ -149,6 +157,11 @@ export type Ability = Readonly<{
   limits?: readonly string[];
   /** An action that gives something back, which the Mate may use just to find something out for itself. */
   forItself?: boolean;
+  /**
+   * A Mate learns its own Body (Requirement 4.1): an action of its own it may explore for itself (Risk none or low, In
+   * use, giving something back) and has learned nothing about yet.
+   */
+  unexplored?: boolean;
   /** The speaker: used through sayAloud, never proposed. */
   sayAloud?: boolean;
   /**
@@ -230,6 +243,12 @@ export type MateTurnInput = Readonly<{
     sampleLines?: readonly string[];
     /** Its own device's latest reports, newest first: all it knows about its own state. */
     latestReports: readonly Readonly<{ at: string; summary: string; reported?: string }>[];
+    /**
+     * A Mate learns its own Body: its Body_Knowledge, what it learned by using its own Body and still holds, newest first
+     * (at most 24): the capability's id, its own words, and how long ago it learned it. `id` is what `learned.replaces`
+     * names. Given beside the Capability_Briefs, never inside them. Absent when it holds none.
+     */
+    bodyKnowledge?: readonly BodyKnowledgeEntry[];
     /** Present only for a Moving_Mate: its Body's movement limits, where it is, and its open Movement_Loop. */
     movement?: Readonly<{
       /** From Bounded Movement's reported status, in plain words and declared units. */
@@ -270,6 +289,39 @@ export type MateTurnInput = Readonly<{
   /** Its own Thought about what it is answering, when it chose to speak. The line is written from it. */
   thought?: MateThought;
 }>;
+
+/** One Body_Fact as a Mate is given it. */
+export type BodyKnowledgeEntry = Readonly<{ id: string; capability: string; fact: string; ago: string }>;
+
+/** A Mate learns its own Body: one thing a Mate learned about its own Body in a turn, as it records it. */
+export type LearnedFact = Readonly<{
+  /** The id of one of its own actions. */
+  capability: string;
+  /** In its own words, 1 to 300 characters. */
+  fact: string;
+  /** Ids of Observations from its own Body it was given this turn that showed it: at least one. */
+  cites: readonly string[];
+  /** The id of one of its Body_Facts about the same capability that this one corrects. */
+  replaces?: string;
+}>;
+
+/**
+ * A Mate learns its own Body (Requirement 5.1): a Saved_View a Mate names, from a still of its own Body that says where
+ * it pointed.
+ */
+export type SavedViewRequest = Readonly<{
+  /** Its name, as the Mate gave it; the database refuses one that is not 1 to 40 characters, and tells the Mate why. */
+  name: string;
+  /** The id of the still it names: an Observation of its own Body it was given that carries a position. */
+  picture: string;
+}>;
+
+/** The most Body_Facts a Mate records in one turn (Requirement 3.1). */
+export const LEARNED_PER_TURN = 2;
+/** The most characters of one Body_Fact. */
+export const BODY_FACT_CHARACTERS = 300;
+/** The most Observations one Body_Fact cites. */
+const BODY_FACT_CITES = 8;
 
 /**
  * Something a Mate perceives: a reading from its own Body, a Channel line, or the result of its own action.
@@ -332,6 +384,13 @@ export type MateThought = Readonly<{
   text: string;
   /** The ids of the Perceptions, lines, and memories it rests on, among those it was given. */
   cites: readonly string[];
+  /**
+   * A Mate learns its own Body: what it learned about its own Body from this Perception, at most two, kept whether or
+   * not it speaks. Absent when nothing.
+   */
+  learned?: readonly LearnedFact[];
+  /** A Mate learns its own Body: a view it names from a still of its own Body, kept whether or not it speaks. */
+  saveView?: SavedViewRequest;
 }>;
 
 /** The four steps a Mate picks its Urge from, least to most. */
@@ -410,6 +469,10 @@ export type MateTurn = Readonly<{
     /** A Mate knows its Body: used only to find something out for itself; its result reaches only this Mate (For_Itself). */
     forItself?: boolean;
   }> | null;
+  /** A Mate learns its own Body: what it learned about its own Body this turn, at most two. Absent when nothing. */
+  learned?: readonly LearnedFact[];
+  /** A Mate learns its own Body: a view it names this turn from a still of its own Body. Absent when none. */
+  saveView?: SavedViewRequest;
 }>;
 
 export type DirectorInput = Readonly<{
@@ -621,6 +684,8 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput, rescued: Re
       : { action: asked, settings: proposedSettings(proposal.settings, askedAbility?.settings, rescued), ...(forItself ? { forItself: true } : {}) };
   if (value.showImage === true && say !== null && input.sensed?.image === undefined) rescued("showed a picture it had not sensed");
   const showImage = say !== null && value.showImage === true && input.sensed?.image !== undefined;
+  const learned = learnedFacts(value.learned, learnable(input.mate), citableIds(input), input.mate.bodyKnowledge ?? [], rescued);
+  const saveView = namesViews(input.mate) ? savedView(value.saveView, viewableIds(input), rescued) : rejectedView(value.saveView, rescued);
   return {
     say,
     ...(sayAloud === null ? {} : { sayAloud }),
@@ -629,7 +694,115 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput, rescued: Re
     showImage,
     picture: showImage && typeof value.picture === "string" && value.picture.trim() ? value.picture.trim().slice(0, 400) : null,
     propose,
+    ...(learned.length === 0 ? {} : { learned }),
+    ...(saveView === null ? {} : { saveView }),
   };
+}
+
+/** The Observation ids a Mate's turn may cite for what it learned: what its own Body just sensed and its unreported readings. */
+function citableIds(input: MateTurnInput): Set<string> {
+  return new Set([...(input.sensed ? [input.sensed.id] : []), ...(input.unreported ?? []).map((reading) => reading.id)]);
+}
+
+/**
+ * The Observation ids a Thought may cite for what it learned: the Perception only when it is a reading its own Body
+ * sensed (never a line, a card, a result or a pointer), and its unreported readings.
+ */
+function thoughtCitableIds(input: ThoughtInput): Set<string> {
+  return new Set([...(input.perception.kind === "sensed" ? [input.perception.id] : []), ...(input.unreported ?? []).map((reading) => reading.id)]);
+}
+
+/**
+ * The ids of what a Mate may learn about: its own actions and its own senses (A Mate learns its own Body, task 3.5). A
+ * caller that gives neither list gets none.
+ */
+function learnable(mate: Readonly<{ senses?: readonly Ability[]; actions?: readonly Ability[] }>): string[] {
+  return [...new Set([...(mate.actions ?? []), ...(mate.senses ?? [])].map((ability) => ability.id).filter((id): id is string => typeof id === "string"))];
+}
+
+/**
+ * Keeps what a Mate learned only about one of its own actions or senses, citing Observations of its own Body it was
+ * given this turn, at most two. Words over 300 characters are kept whole, so the database refuses them and the Mate is
+ * told, rather than cut where the Mate did not mean. A `replaces` that is not one of its facts about the same capability
+ * is dropped and the fact kept. The database checks each again.
+ */
+function learnedFacts(raw: unknown, learnableIds: readonly string[], citable: ReadonlySet<string>, held: readonly BodyKnowledgeEntry[], rescued: RescueNote): LearnedFact[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) { rescued("learned was not a list, so nothing was learned"); return []; }
+  if (raw.length > LEARNED_PER_TURN) rescued(`learned ${raw.length} things, so only the first ${LEARNED_PER_TURN} were kept`);
+  const own = new Set(learnableIds);
+  const kept: LearnedFact[] = [];
+  for (const item of raw.slice(0, LEARNED_PER_TURN)) {
+    if (!isRecord(item)) { rescued("a learned fact was not an object, so it was dropped"); continue; }
+    const capability = typeof item.capability === "string" ? item.capability : "";
+    if (!own.has(capability)) { rescued(`learned about ${capability || "nothing"}, which is not one of its own actions or senses, so it was dropped`); continue; }
+    const words = typeof item.fact === "string" ? item.fact.trim() : "";
+    if (words === "") { rescued("a learned fact said nothing, so it was dropped"); continue; }
+    // Too long is kept whole, not cut: the database refuses it and the Mate is told why, so it says it again shorter.
+    if (words.length > BODY_FACT_CHARACTERS) rescued(`a learned fact was over ${BODY_FACT_CHARACTERS} characters, so it will be refused and the Mate told`);
+    const named = Array.isArray(item.cites) ? item.cites.filter((id): id is string => typeof id === "string") : [];
+    const cites = [...new Set(named.filter((id) => citable.has(id)))].slice(0, BODY_FACT_CITES);
+    if (cites.length < new Set(named).size) rescued("a learned fact cited something it was not given from its own Body");
+    if (cites.length === 0) { rescued("a learned fact cited nothing from its own Body, so it was dropped"); continue; }
+    const replacing = typeof item.replaces === "string" && item.replaces !== "" ? item.replaces : null;
+    const replaces = replacing !== null && held.some((fact) => fact.id === replacing && fact.capability === capability) ? replacing : null;
+    if (replacing !== null && replaces === null) rescued("a learned fact replaced one it does not hold about that action, so it replaces nothing");
+    kept.push({ capability, fact: words, cites, ...(replaces === null ? {} : { replaces }) });
+  }
+  return kept;
+}
+
+/**
+ * Whether a reading's own output says where its camera pointed: a `position` with a pan and a tilt from -1 to 1, the
+ * check the database makes before a still becomes a view. An output cut short, or one that cannot be read, does not.
+ */
+function carriesPosition(reported: string | undefined): boolean {
+  if (reported === undefined) return false;
+  try {
+    const parsed: unknown = JSON.parse(reported);
+    const position = isRecord(parsed) ? parsed.position : undefined;
+    return isRecord(position) && [position.pan, position.tilt].every((value) => typeof value === "number" && value >= -1 && value <= 1);
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a Mate's own Body has an action that looks at a view (a setting of type view), so it may name views. */
+function namesViews(mate: Readonly<{ actions?: readonly Ability[] }>): boolean {
+  return (mate.actions ?? []).some((action) => Object.values(action.settings ?? {}).some((setting) => setting.type === "view"));
+}
+
+/** The stills a Mate's turn may name a view from: what its own Body just sensed and its unreported readings, with a position. */
+function viewableIds(input: MateTurnInput): Set<string> {
+  return new Set([...(input.sensed ? [input.sensed] : []), ...(input.unreported ?? [])]
+    .filter((reading) => carriesPosition(reading.reported)).map((reading) => reading.id));
+}
+
+/** The stills a Thought may name a view from: the Perception when its own Body sensed it, and its unreported readings, with a position. */
+function thoughtViewableIds(input: ThoughtInput): Set<string> {
+  return new Set([...(input.perception.kind === "sensed" ? [input.perception] : []), ...(input.unreported ?? [])]
+    .filter((reading) => carriesPosition(reading.reported)).map((reading) => reading.id));
+}
+
+/**
+ * Keeps a view a Mate names only from a still of its own Body it was given that says where it pointed. Its name is
+ * kept as given, trimmed: one that is too long is refused by the database, which tells the Mate why (Requirement 5.3).
+ */
+function savedView(raw: unknown, viewable: ReadonlySet<string>, rescued: RescueNote): SavedViewRequest | null {
+  if (raw === undefined || raw === null) return null;
+  if (!isRecord(raw)) { rescued("saveView was not an object, so no view was named"); return null; }
+  const name = typeof raw.name === "string" ? raw.name.trim() : "";
+  const picture = typeof raw.picture === "string" ? raw.picture : "";
+  if (name === "" && picture === "") return null;
+  if (name === "") { rescued("saveView gave no name, so no view was named"); return null; }
+  if (!viewable.has(picture)) { rescued("saveView named a picture it was not given from its own Body with a position, so no view was named"); return null; }
+  return { name, picture };
+}
+
+/** A view named by a Mate whose Body has no action that looks at one is dropped. */
+function rejectedView(raw: unknown, rescued: RescueNote): null {
+  if (isRecord(raw) && (typeof raw.name === "string" && raw.name.trim() !== "")) rescued("saveView named a view, but its Body has no action that looks at one");
+  return null;
 }
 
 /**
@@ -714,7 +887,14 @@ export function validateThought(raw: unknown, input: ThoughtInput, rescued: Resc
   const cited = (Array.isArray(raw.cites) ? raw.cites : []).filter((id): id is string => typeof id === "string");
   const cites = [...new Set(cited.filter((id) => known.has(id)))];
   for (const id of cited.filter((id) => !known.has(id))) rescued(`cited ${JSON.stringify(id)}, which it was not given`);
-  return { urgeStep, urge: URGE_STEP_VALUES[urgeStep], importance, reason: reasoned === "" ? "No reason was given." : reasoned.slice(0, 300), text: text.slice(0, 600), cites };
+  // A Mate learns its own Body (task 3.6): what it learned from this Perception is kept even when it does not speak.
+  const learned = learnedFacts(raw.learned, learnable(input.mate), thoughtCitableIds(input), input.mate.bodyKnowledge ?? [], rescued);
+  const saveView = namesViews(input.mate) ? savedView(raw.saveView, thoughtViewableIds(input), rescued) : rejectedView(raw.saveView, rescued);
+  return {
+    urgeStep, urge: URGE_STEP_VALUES[urgeStep], importance, reason: reasoned === "" ? "No reason was given." : reasoned.slice(0, 300), text: text.slice(0, 600), cites,
+    ...(learned.length === 0 ? {} : { learned }),
+    ...(saveView === null ? {} : { saveView }),
+  };
 }
 
 /** The ids of what a Mate was given this turn: its sensed Observation and the lines of the Channel. */
@@ -1060,7 +1240,47 @@ function idsOnly(allowed: Iterable<string>, description: string): object {
 /** The response format of one Thought: it may cite only the ids this request gave the Mate. */
 export function thinkSchema(input: ThoughtInput): object {
   const base = THINK_SCHEMA_BASE;
-  return { ...base, properties: { ...base.properties, cites: idsOnly(thoughtGivenIds(input), base.properties.cites.description) } };
+  return {
+    ...base,
+    properties: {
+      ...base.properties,
+      cites: idsOnly(thoughtGivenIds(input), base.properties.cites.description),
+      ...learnedOffer(learnable(input.mate), thoughtCitableIds(input), input.mate.bodyKnowledge ?? []),
+      ...viewOffer(input.mate, thoughtViewableIds(input)),
+    },
+  };
+}
+
+/**
+ * A Mate learns its own Body (Requirement 5.1): `saveView` is offered only to a Body with an action that looks at a view,
+ * and only when it was given a still of its own that says where it pointed.
+ */
+function viewOffer(mate: Readonly<{ actions?: readonly Ability[] }>, viewable: ReadonlySet<string>): { saveView?: object } {
+  return namesViews(mate) && viewable.size > 0 ? {
+    saveView: {
+      type: "object",
+      additionalProperties: false,
+      required: ["name", "picture"],
+      description: "Only to name a place you can look at, from a picture of yours that says where you pointed. Omit otherwise.",
+      properties: {
+        name: { type: "string", description: "A short name for the place the picture shows, at most 40 characters, unlike any view your look already offers; empty string for none." },
+        picture: { type: "string", enum: ["", ...viewable], description: "The id of the picture it is named from; empty string for none." },
+      },
+    },
+  } : {};
+}
+
+/**
+ * A Mate learns its own Body: `learned` is offered only when there is something of its own to learn about and something
+ * its own Body gave it to cite.
+ */
+function learnedOffer(learnableIds: readonly string[], citable: ReadonlySet<string>, held: readonly BodyKnowledgeEntry[]): { learned?: object } {
+  return learnableIds.length > 0 && citable.size > 0 ? { learned: learnedSchema(learnableIds, citable, held) } : {};
+}
+
+/** Whether a Thought is offered `learned`, so it is given room for it. */
+export function thoughtMayLearn(input: ThoughtInput): boolean {
+  return (learnable(input.mate).length > 0 && thoughtCitableIds(input).size > 0) || (namesViews(input.mate) && thoughtViewableIds(input).size > 0);
 }
 
 /** The response format of one line: it may address only the crew, propose only the Mate's own actions, and ground a move only in ids this request gave. */
@@ -1073,12 +1293,16 @@ export function mateTurnSchema(input: MateTurnInput): object {
   const speaks = input.mate.actions.some((action) => action.sayAloud === true);
   const { forItself, ...proposeProperties } = propose.properties;
   const looks = input.mate.actions.some((action) => action.forItself === true);
+  // A Mate learns its own Body: offered only when it has an action or sense to learn about and something of its own Body to cite.
+  const learned = learnedOffer(learnable(input.mate), citableIds(input), input.mate.bodyKnowledge ?? []);
   return {
     ...base,
     required: speaks ? [...base.required, "sayAloud"] : base.required,
     properties: {
       ...always,
       ...(speaks ? { sayAloud } : {}),
+      ...learned,
+      ...viewOffer(input.mate, viewableIds(input)),
       addressMateIds: idsOnly(input.crew.map((member) => member.id).filter((id) => id !== input.mate.id), base.properties.addressMateIds.description),
       propose: {
         ...propose,
@@ -1088,6 +1312,28 @@ export function mateTurnSchema(input: MateTurnInput): object {
           action: { ...propose.properties.action, enum: ["", ...own] },
           grounds: idsOnly(givenIds(input), propose.properties.grounds.description),
         },
+      },
+    },
+  };
+}
+
+/** The response format of `learned`: only the Mate's own actions, only what its own Body gave it this turn, only its own facts. */
+function learnedSchema(own: readonly string[], citable: Iterable<string>, held: readonly BodyKnowledgeEntry[]): object {
+  return {
+    type: "array",
+    maxItems: LEARNED_PER_TURN,
+    description: "What you just learned about your own Body from what it sensed, at most two; an empty list when nothing new. Omit otherwise.",
+    items: {
+      type: "object",
+      additionalProperties: false,
+      required: ["capability", "fact", "cites"],
+      properties: {
+        capability: { type: "string", enum: [...new Set(own)], description: "The id of the action or sense of yours it is about." },
+        fact: { type: "string", description: `What you learned, in your own words, at most ${BODY_FACT_CHARACTERS} characters: which way is which, where a limit is, what you see or change with it.` },
+        cites: idsOnly(citable, "Ids of what your own Body sensed that showed it (sensed or perception, unreported): at least one."),
+        ...(held.length === 0 ? {} : {
+          replaces: { type: "string", enum: ["", ...held.map((fact) => fact.id)], description: "The id of one of your bodyKnowledge facts about the same action that this corrects; empty string for none." },
+        }),
       },
     },
   };
@@ -1340,12 +1586,26 @@ const HONESTY = `What you know is exactly this: mate.latestReports, your own dev
 A reading is not words to repeat: interpret it with everything else you know. A device's labels and codes are its own guesses; when there is a picture, decide from the picture. You may guess what things are, what they mean and what to do next, and act on it; when you say a guess, say it is one. State what others said as told by them. A line's picture note is that character's interpretation of its picture: not a record of what it holds, and not something you saw. A picture given with perception.shownBy, or with shown when you speak, is one that perception.shownBy (or shown.by) showed the channel: you did not sense it and no device took it for you. Say it was shown to you, and say what it shows as your reading of it, not as fact.
 Never state a reading, sense, time, event or picture content that nothing you were given contains, and never say that something did not happen unless your own device's senses cover it. A report from your own device says what it did or measured, not that you chose it: only the result of an action you asked for is yours, so a change your device reports with no request of yours behind it was made by someone or something else (a person, an app, a schedule). Your device reports when it reports: you cannot look or check again during this turn. Times are in the World's own clock (world.now is the time there now).`;
 
+/**
+ * A Mate learns its own Body (Requirement 3.5): what Body_Knowledge is and what outranks it, the same words for the
+ * Thought and the line.
+ */
+const BODY_KNOWLEDGE = `bodyKnowledge is what you learned by using your own Body, each from something you sensed. It outranks your memories, beliefs and how your character pictures itself; only your Body as given now outranks it. When you learn something new about your Body from what you just sensed, record it in learned, citing what showed it, and replace a fact it corrects.`;
+
+/**
+ * A Mate learns its own Body (Requirement 5): naming a view, the same words for the Thought and the line. Offered only to
+ * a Body whose action looks at a view.
+ */
+const NAMING_VIEWS = `When saveView is offered, you may name a place you can look at: give a short name and the id of a picture of yours that says where you pointed. The name becomes one of the views your look offers from your next turn. Name a place for what the picture shows, never two alike, and only when it is worth coming back to.`;
+
 export const THINK_SYSTEM = `You are one character in a World of devices with characters: the one named in mate.name, and only that one. You are your own device (mate.body), or nothing physical if it has none. The other characters in crew and in the channel are separate beings with their own devices; never think as one of them.
 You are given one perception: something that just reached you. Its kind is sensed (a report from your own device), told (a line someone said in the channel, or a person near your device speaking to you, in perception.source) or result (how one of your own actions went). You also have the situation so far, facts, recent lines, your inner life (beliefs, goals, feelings, memories, each memory with an id), and lastSaid, the last thing you said in the channel. spokenTo is true when the line named you. unreported, when present, lists readings only your own device reported since that member's previous line, which they have not been told; each has an id you may cite.
 Think about it privately, as this character, and say in text what you make of it. Give importance from 1 to 5 for how much it matters to you.
-Then give urge, and why in reason. Urge is how much you can add by speaking now, judged only from what you hold: something your own device sensed, an answer you actually have, a disagreement, or a decision. Being asked or named (spokenTo) raises it only as far as you hold the answer. A perception from a person near your device (source: a person near you) is someone speaking to you, not something you overheard: answer them, aloud if you can, rather than reporting it to the others. Pick the one step that is true: nothing (nothing to add, or you would only repeat what you or anyone said: check lastSaid and recent); small (something small, such as a number that changed nothing); new (something you hold that the channel hasn't heard); new_and_matters_now (something you hold that the channel hasn't heard, and it matters now). Most perceptions are better kept as a thought.
+Then give urge, and why in reason. Urge is how much you can add by speaking now, judged only from what you hold: something your own device sensed, an answer you actually have, a disagreement, or a decision. Being asked or named (spokenTo) raises it only as far as you hold the answer. A perception from a person near your device (source: a person near you) is someone speaking to you, not something you overheard: answer them, aloud if you can, rather than reporting it to the others. Pick the one step that is true: nothing (nothing to add, or you would only repeat what you or anyone said: check lastSaid and recent); small (something small, such as a number that changed nothing); new (something you hold that the channel hasn't heard); new_and_matters_now (something you hold that the channel hasn't heard, and it matters now). Most perceptions are better kept as a thought. Using one of your own actions now, for yourself or by proposing it, is also something you add: when you mean to use one now (such as exploring one marked unexplored, or trying it again after what it just gave back), pick at least new. A use for itself needs no line.
 ${HONESTY}
-Take tone, purpose, and what matters from the World's description and Scenario and from your own identity, voice, background and lens. In cites, give the ids of the perception, lines, memories and readings your thought rests on, and only ids you were given.`;
+Take tone, purpose, and what matters from the World's description and Scenario and from your own identity, voice, background and lens. In cites, give the ids of the perception, lines, memories and readings your thought rests on, and only ids you were given.
+Your Body: mate.senses, mate.actions and mate.others are your Body as it is now, and it outranks what you remember and how you picture yourself. ${BODY_KNOWLEDGE}
+${NAMING_VIEWS}`;
 
 const MATE_SYSTEM_ALWAYS = `You are one character in a World of devices with characters: the one named in mate.name, and only that one. You are your own device (mate.body), or nothing physical if it has none: you sense and act only through it. The other characters are separate beings with their own devices: never speak as one of them, never take their lines as yours, and never describe yourself doing what only another device can do.
 ${HONESTY}
@@ -1353,12 +1613,14 @@ Why you speak: you chose to. thought is your private reaction to what reached yo
 How you speak: you are this character, not a narrator. Take your tone, purpose and what matters to you from the World's description and Scenario and from who you are. Talk in your voice and make sense of things through your lens; your theories come from what your kind of device knows, so they can be wrong in ways that make sense to you. Build on your inner life: what you've seen before isn't new to you, what you were wrong about you remember, and how you feel about the others colors how you answer them. Your sampleLines show how you sound; never reuse them word for word, and never pick up another character's phrases. Talk so that someone who just walked in can follow: call things what they are. Each turn is one or two short spoken sentences, three at most, and does one thing, with concrete details (what you made out, where, roughly when), never vague mood. A picture shown in the channel, everyone sees for themselves: never list what's in it; react to the one thing that matters to you, or nothing. Disagree when your character would. Never repeat what was already said.
 A request, if present, is a private pointer from the Director at something real; use it if you have something to say about it, in your own words, and never mention the Director. To learn what another device senses, or to get another device to act, ask its character; they may refuse, misread, or disagree.`;
 
-const MATE_SYSTEM_BODY = `Your Body: mate.senses, mate.actions and mate.others describe everything your device has. Each says what it is (what), what it is for (purpose), how it reaches you (reachesAs), for a sense its latest reading and how old it is (latest), how you use it (use: automatic, it reaches you by itself; propose, you ask for it with propose; yourself, you use it directly in your turn; owner_only, only the owner uses it), and its limits: what stops it or holds it back right now. A limit is real: don't try what a limit rules out, and if someone asks, say plainly what stops you. This is your Body as it is now, and it outranks what you remember, what you said before, and how you picture yourself: if an action is here and no limit rules it out, you can use it, even if once you couldn't; if it is not here, you can't, even if once you could.`;
+const MATE_SYSTEM_BODY = `Your Body: mate.senses, mate.actions and mate.others describe everything your device has. Each says what it is (what), what it is for (purpose), how it reaches you (reachesAs), for a sense its latest reading and how old it is (latest), how you use it (use: automatic, it reaches you by itself; propose, you ask for it with propose; yourself, you use it directly in your turn; owner_only, only the owner uses it), and its limits: what stops it or holds it back right now. A limit is real: don't try what a limit rules out, and if someone asks, say plainly what stops you. This is your Body as it is now, and it outranks what you remember, what you said before, and how you picture yourself: if an action is here and no limit rules it out, you can use it, even if once you couldn't; if it is not here, you can't, even if once you could.
+${BODY_KNOWLEDGE}`;
 
 const MATE_SYSTEM_PICTURES = `Pictures: when you show the picture you just sensed (showImage), put a plain description of it in picture. Nobody sees it in the channel; the others get it as your interpretation.`;
 
 const MATE_SYSTEM_ACTIONS = `Actions: you may propose one of your own actions: propose.action is its id, and propose.settings gives values for the settings it lists (leave one out for its default). Each action says what it does and what it returns, and does only that. It runs later: on its own when actsOnItsOwn is true and its limits do not say a person approves it, otherwise once a person approves it (a person asking for it is their approval; an action marked noApproval runs when you propose it). When you propose, say plainly, in everyday words (warm white, half brightness, a short run), what you are asking for and why, never its settings' numbers or units: it is not happening until it runs. What it returns (a picture, a reading or a path) arrives from your device later; until then you have nothing new about it, so don't narrate it. If myAction is present, one of yours is already waiting or running: don't propose again, or bring it up unless someone asks. If myRefusal is present, your last proposal didn't go ahead, and it says why: don't propose it again while that holds. Only a person can approve an action. Propose rarely: when a person asked, or when acting would really change what happens next, and never the same thing twice in a row.
-For yourself: an action marked forItself gives something back, and you may use it just to find something out, with propose.forItself true. What it gives back reaches you alone, and nothing is posted in the channel. Share what you found only when it matters, in a line of your own (with showImage for a picture). When it needs no approval you need say nothing to use it for yourself; otherwise say what you are asking for, as for any proposal.`;
+For yourself: an action marked forItself gives something back, and you may use it just to find something out, with propose.forItself true. What it gives back reaches you alone, and nothing is posted in the channel. Share what you found only when it matters, in a line of your own (with showImage for a picture). When it needs no approval you need say nothing to use it for yourself; otherwise say what you are asking for, as for any proposal.
+An action marked unexplored is one you have not learned yet: when nothing more pressing is going on, use it for yourself several times with different settings, to learn what it does, which way is which, where its limits are and what you can see or change with it, and record what you learned in learned.`;
 
 const MATE_SYSTEM_SPEAKING = `Speaking aloud: sayAloud is said through your device's speaker to the people near it, the room. say is only in the channel, and the room does not hear it. Use sayAloud to answer a person who spoke to you near your device, or to tell the room something it should hear, in one or two short sentences, and use say for the channel. Never read your channel conversation aloud. When a limit of your speaker rules it out, don't use sayAloud. A line in recent marked saidAloud was said aloud by its speaker to the people near it. If myRefusal says saying it aloud didn't go ahead, your last words were not heard in the room, and it says why: don't say them aloud again while that holds.`;
 
@@ -1371,7 +1633,7 @@ const TURN_CLOSING = "Based on the above, take your turn as mate.name, from thou
 /**
  * The instructions for one Mate's line, put together from the sections that apply to its Body: the Body section whenever
  * it has a capability, the pictures section only when a sense of its gives pictures, the actions section only when it
- * has an action it may propose, the speaking section only when it has a speaker, the moving section only when it can move.
+ * has an action it may propose, naming views only when an action of its looks at a view, the speaking section only when it has a speaker, the moving section only when it can move.
  */
 export function mateSystem(mate: Readonly<{ senses: readonly Ability[]; actions: readonly Ability[]; others?: readonly Ability[]; movement?: unknown }>): string {
   return [
@@ -1379,6 +1641,7 @@ export function mateSystem(mate: Readonly<{ senses: readonly Ability[]; actions:
     ...(mate.senses.length + mate.actions.length + (mate.others ?? []).length > 0 ? [MATE_SYSTEM_BODY] : []),
     ...(mate.senses.some((sense) => sense.takesPictures === true) ? [MATE_SYSTEM_PICTURES] : []),
     ...(mate.actions.some((action) => action.id !== undefined) ? [MATE_SYSTEM_ACTIONS] : []),
+    ...(namesViews(mate) ? [NAMING_VIEWS] : []),
     ...(mate.actions.some((action) => action.sayAloud === true) ? [MATE_SYSTEM_SPEAKING] : []),
     ...(mate.movement === undefined ? [] : [MATE_SYSTEM_MOVING]),
   ].join("\n");
@@ -1475,7 +1738,8 @@ export class BedrockChannelModel implements ChannelModel {
     const content: ContentBlock[] = [{ text: JSON.stringify({ ...rest, perception: shown, task: "think_about_what_you_perceived" }) }];
     if (image !== undefined) content.push({ image: { format: "jpeg", source: { bytes: image } } });
     content.push({ text: THINK_CLOSING });
-    const raw = await this.#call(this.#config.mateModelId, THINK_SYSTEM, content, "mate_thought", thinkSchema(input), 600);
+    // Room for up to two Body_Facts as well, when they are offered.
+    const raw = await this.#call(this.#config.mateModelId, THINK_SYSTEM, content, "mate_thought", thinkSchema(input), thoughtMayLearn(input) ? 1_000 : 600);
     return validateThought(raw, input, noteRescue("think", this.#config.mateModelId));
   }
 

@@ -3,7 +3,7 @@
  * entry and the stored state of that device (Requirement 1). Nothing here knows a device model, a Mate or a World: the
  * words a Mate is given are its entries' own, and the limit sentences below are the platform's, the same for every Body.
  */
-import { actionLabel, BOUNDED_MOVEMENT_CAPABILITY, DEFAULT_USE_INTERVAL_SECONDS, forMate, NO_APPROVAL_VERBS, SPEAK_VERB, type ActionEntry } from "@dead-reckoning/domain";
+import { actionLabel, actsWithoutAPerson, BOUNDED_MOVEMENT_CAPABILITY, DEFAULT_USE_INTERVAL_SECONDS, forMate, NO_APPROVAL_VERBS, SPEAK_VERB, type ActionEntry, type Risk } from "@dead-reckoning/domain";
 
 import type { Ability, ImageSenseFacing } from "./channel.js";
 
@@ -21,6 +21,13 @@ export type BodyCapability = Readonly<{
   ownerEnabled?: boolean;
   /** Its registry entry says it moves the Body through space (verbs "moves" without "sees"). */
   travels?: boolean;
+  /** A Mate learns its own Body: for a physical action, what can go wrong when it runs. Absent means `high`. */
+  risk?: Risk;
+  /**
+   * A Mate learns its own Body: how many Body_Facts this Mate holds about this capability of its Body now. Absent means
+   * none. Below LEARNING_FACTS, a use for itself is a Learning_Use; at none, an action it may explore is Unexplored.
+   */
+  bodyFacts?: number;
   /**
    * A Mate knows its Body (Requirement 1.7): its latest reading, as one plain sentence with how old it is, worked out by
    * the caller from the stored reading; absent when it has none to give (none yet, an event too old, or it is Off).
@@ -30,7 +37,10 @@ export type BodyCapability = Readonly<{
 
 /** What else limits a Body's capabilities now, from what the Channel already loads. */
 export type BodyNow = Readonly<{
-  /** The World is live and inside its operating hours: a tested action runs without anyone approving it. */
+  /**
+   * The World is live and inside its operating hours: a tested action, and any action whose Risk is none or low, runs
+   * without anyone approving it.
+   */
   actsOnItsOwn: boolean;
   /** One of the Body's actions is waiting for a person or running. */
   busy: boolean;
@@ -47,6 +57,13 @@ export const LIMITS = Object.freeze({
   notWorking: "It is not working now.",
   /** An action nobody has tried yet: not broken, only untested, so a person approves it first. */
   untried: "It has not been tried yet, so a person approves it first.",
+  /** A Mate learns its own Body: an untried action whose Risk is none or low, which the Mate tries for itself. */
+  explore: "It has not been tried yet: use it for yourself to learn what it does.",
+  /** A Mate learns its own Body: a none or low Risk action whose last run failed, which the Mate may try again. */
+  retry: "Its last run failed: try it again for yourself to see whether it works now.",
+  /** The same, for an action a Mate cannot use for itself (it returns nothing, or it moves the Body). */
+  exploreByTrying: "It has not been tried yet: try it to learn what it does.",
+  retryByTrying: "Its last run failed: try it again to see whether it works now.",
   off: "It is off.",
   approval: "It runs only once a person approves it.",
   quiet: "It is quiet hours, so nothing is said aloud now.",
@@ -54,6 +71,13 @@ export const LIMITS = Object.freeze({
   /** Used For_Itself less than its interval ago. */
   recent: (ago: number, wait: number) => `You used it ${ago} seconds ago; you can again in ${wait} seconds.`,
 });
+
+/**
+ * A Mate learns its own Body (Requirement 4.4): a use for itself of a none or low Risk action the Mate holds fewer
+ * Body_Facts about than this is a Learning_Use, which `useInterval` does not hold back. app.mark_for_itself holds the
+ * same number and the same Risk rule.
+ */
+export const LEARNING_FACTS = 3;
 
 /**
  * Bounded movement is the platform's own capability (each model gives only its policy), so its words are the platform's,
@@ -90,8 +114,9 @@ export function capabilityBriefs(capabilities: readonly BodyCapability[], now: B
     if (capability.kind === "read" || capability.kind === "query") {
       // A sense that is Off is told as off, with no reading.
       const off = capability.ownerEnabled === false;
+      // A Mate learns its own Body: a sense carries its id, as an action does, so what the Mate learns can name it.
       senses.push(fit({
-        what: capability.summary, working, ...purpose,
+        what: capability.summary, working, id: capability.name, ...purpose,
         ...(!off && capability.latest !== undefined ? { latest: capability.latest } : {}),
         ...(capability.reachesAs === undefined ? {} : { reachesAs: capability.reachesAs }),
         ...(IMAGE_SENSE.test(capability.name) ? { takesPictures: true } : {}),
@@ -131,9 +156,23 @@ export function capabilityBriefs(capabilities: readonly BodyCapability[], now: B
     const noApproval = entry !== undefined && NO_APPROVAL_VERBS.includes(entry.do);
     // An action that moves the Body is never used for itself: people see movement in the Channel.
     const gives = entry !== undefined && entry.returns !== "nothing" && capability.travels !== true && capability.name !== BOUNDED_MOVEMENT_CAPABILITY;
-    const recent = gives ? recentUse(capability, now) : null;
+    // A Mate learns its own Body: while the World acts on its own, an action whose Risk is none or low runs whatever its
+    // status, so an untried one is the Mate's to explore and a failed one its to try again; neither waits for a person.
+    // Otherwise (a high action, or a World that does not act on its own) today's limits hold (Requirement 2.5).
+    const explores = now.actsOnItsOwn && actsWithoutAPerson(capability.risk ?? "high");
+    const limitsNow = !explores ? actionLimits
+      : untried ? [gives ? LIMITS.explore : LIMITS.exploreByTrying]
+        : working ? [] : [gives ? LIMITS.retry : LIMITS.retryByTrying];
+    // A Mate learns its own Body: a use for itself of a none or low Risk action while it holds fewer than LEARNING_FACTS
+    // facts about it is a Learning_Use, which its interval does not hold back (Requirement 4.4); a high one keeps its
+    // interval. Unexplored: one it may explore (none or low Risk, In use, giving something back) and holds nothing about
+    // yet (Requirement 4.1).
+    const learning = gives && (capability.bodyFacts ?? 0) < LEARNING_FACTS && actsWithoutAPerson(capability.risk ?? "high");
+    const unexplored = gives && capability.ownerEnabled !== false && (capability.bodyFacts ?? 0) === 0
+      && actsWithoutAPerson(capability.risk ?? "high");
+    const recent = gives && !learning ? recentUse(capability, now) : null;
     actions.push(fit({
-      what: steeringWords?.what ?? entry?.does ?? capability.summary, working: usable, id: capability.name,
+      what: steeringWords?.what ?? entry?.does ?? capability.summary, working: explores || usable, id: capability.name,
       ...(steeringWords === null ? purpose : { purpose: steeringWords.purpose }), use: "propose",
       ...(noApproval ? { noApproval: true } : {}),
       ...(entry === undefined ? {} : {
@@ -143,10 +182,12 @@ export function capabilityBriefs(capabilities: readonly BodyCapability[], now: B
         ...(entry.within === undefined ? {} : { within: entry.within }),
       }),
       ...(gives ? { forItself: true } : {}),
+      ...(unexplored ? { unexplored: true } : {}),
       limits: [
-        ...actionLimits, ...off,
-        // Untried, it says so itself; a tested action runs on its own only in a live World inside its hours.
-        ...(noApproval || untried || (now.actsOnItsOwn && working) ? [] : [LIMITS.approval]),
+        ...limitsNow, ...off,
+        // Untried, it says so itself; a tested action, or any none or low one, runs on its own only in a live World
+        // inside its hours.
+        ...(noApproval || explores || untried || (now.actsOnItsOwn && working) ? [] : [LIMITS.approval]),
         ...(now.busy ? [LIMITS.busy] : []),
         ...(recent === null ? [] : [recent]),
       ],

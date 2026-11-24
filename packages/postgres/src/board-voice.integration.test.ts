@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Pool, type PoolClient } from "pg";
 
 import { PgTenantTransactionRunner, type VerifiedPrincipalContext } from "./transaction-runner.js";
+import { clearKindsTheDownDoesNotKnow } from "./older-down.testing.js";
 
 const databaseUrl = process.env.POSTGRES_TEST_DATABASE_URL;
 const describeDatabase = databaseUrl ? describe : describe.skip;
@@ -454,6 +455,8 @@ describeDatabase("PostgreSQL: a board's voice and sense of motion (the database)
     try {
       await client.query("BEGIN");
       const before = await definitions(client);
+      // Jobs of kinds newer migrations added, which other test files leave behind, go first: this Down's check refuses them.
+      await clearKindsTheDownDoesNotKnow(client, down);
       await client.query(down);
       const after = await definitions(client);
       // The bodies after Down are those of the migrations each came from.

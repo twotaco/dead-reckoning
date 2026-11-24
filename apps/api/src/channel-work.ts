@@ -13,6 +13,7 @@ import {
   MOMENT_CAP,
   evaluateTrigger,
   readingAge,
+  agoWords,
   scaleUrge,
   mergeDecision,
   type CheckedDecision,
@@ -42,6 +43,7 @@ import {
   type InnerLife,
   type TurnInnerLife,
   type MateTurnInput,
+  type BodyKnowledgeEntry,
   collectModelUsage,
   type ModelCallUsage,
   type Reflection,
@@ -54,6 +56,9 @@ import {
   voiceLatencyLine,
   spokenText,
   type SpeechService,
+  bodyChangesOf,
+  bodyChangeText,
+  netBodyChanges,
 } from "@dead-reckoning/application";
 import { randomUUID } from "node:crypto";
 import type {
@@ -79,7 +84,7 @@ import { DeviceActionError, MovementCapabilityError, readTalkativeness, VoiceErr
 
 import { movementPolicyFor } from "./movement-capability.js";
 import { LOOK_AGAIN, askPointer, asksToStop, groundLabels, movementFor } from "./movement-loop-view.js";
-import { citedObservations, deliver, deliverMessage, lineText, readingsTheLinesCover, receiversOf, untoldReadings } from "./perceptions.js";
+import { citedObservations, deliver, deliverMessage, lineText, platformPerceptionId, readingsTheLinesCover, receiversOf, untoldReadings } from "./perceptions.js";
 import { socialWorkHandlers, type SocialWorkDependencies } from "./social-post-work.js";
 import type { WorkHandler } from "./worker.js";
 
@@ -310,6 +315,9 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
     const saidAloud = aloud === null ? undefined : posted[0];
     if (saidAloud !== undefined) await queueSpeaking(job, as, mate, saidAloud.id);
     if (turn.sayAloudRefused !== undefined) await tellUnsaid(job, as, mate, turn.sayAloudRefused);
+    // What it learned about its own Body and the view it named, after its words and before its proposal, whose refusal may
+    // end this turn early; a look it proposes now may already ask for the view it just named.
+    await learnAndName(job, as, mate, turn, input.moment);
     // The proposal goes with the Channel line, else with the line said aloud; a use for itself may have neither.
     const proposedIn: string | null = posted.at(-1)?.id ?? null;
     const reason = turn.say ?? aloud ?? "Used for itself, to find something out.";
@@ -381,6 +389,102 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         });
       }
     }
+  }
+
+  /**
+   * A Mate learns its own Body: what it learned and the view it named in one step (a turn, or a Thought), each recorded in
+   * its own transaction, so a refusal never costs it its words, its other fact or its proposal. Every refusal of the step
+   * is told to the Mate alone in one Perception, as the result of its own action from its own device, the way a refused
+   * use for itself is, and never shown in the Channel; inside a Moment it counts toward the cap like any line.
+   */
+  async function learnAndName(
+    job: ClaimedWork, as: (operation: string) => VerifiedPrincipalContext, mate: ChannelMate,
+    turn: Readonly<{ learned?: MateTurn["learned"]; saveView?: MateTurn["saveView"] }>,
+    moment?: Readonly<{ momentId: string; mateLines: number }>,
+  ): Promise<void> {
+    const refused = [...await learnFrom(job, as, mate, turn), ...await nameViewFrom(job, as, mate, turn)];
+    if (refused.length === 0) return;
+    await runner.run(as("character_write"), async (repositories) => {
+      const told = { id: randomUUID(), kind: "result" as const, source: mate.body?.alias ?? mate.name, at: new Date(now()).toISOString(), from: "card" as const,
+        summary: refused.join(" ") };
+      if (moment === undefined) await deliver(repositories, job.environmentId, told, [mate.id]);
+      else if (moment.mateLines < MOMENT_CAP) await deliver(repositories, job.environmentId, told, [mate.id], moment);
+    });
+  }
+
+  /**
+   * A Mate learns its own Body: each thing it learned is recorded in its own transaction, so a refused fact never costs
+   * it its other fact. Returns what to tell the Mate about each refusal.
+   */
+  async function learnFrom(
+    job: ClaimedWork, as: (operation: string) => VerifiedPrincipalContext, mate: ChannelMate, turn: Readonly<{ learned?: MateTurn["learned"] }>,
+  ): Promise<string[]> {
+    const refused: string[] = [];
+    for (const learned of turn.learned ?? []) {
+      try {
+        await runner.run(as("character_write"), (repositories) => repositories.deviceActions.learnBodyFact(job.environmentId, {
+          mateId: mate.id, capability: learned.capability, fact: learned.fact, observationIds: learned.cites, replaces: learned.replaces ?? null,
+        }));
+      } catch (error) {
+        if (!(error instanceof DeviceActionError)) throw error;
+        log(`${mate.name} didn't keep what it learned about ${learned.capability}: ${error.message}`);
+        const own = mate.body?.capabilities.find((capability) => capability.name === learned.capability);
+        const what = actionLabel({ name: learned.capability, ...(own === undefined ? {} : { summary: own.summary, action: own.action }) }, {});
+        refused.push(`What you learned about ${what} wasn't kept. ${error.message}`);
+      }
+    }
+    return refused;
+  }
+
+  /**
+   * A Mate learns its own Body (Requirement 5): the view a Mate named from a still of its own Body is saved in its own
+   * transaction. Returns what to tell the Mate when it is refused (20 views, a name taken, a name too long, outside the
+   * owner's range).
+   */
+  async function nameViewFrom(
+    job: ClaimedWork, as: (operation: string) => VerifiedPrincipalContext, mate: ChannelMate, turn: Readonly<{ saveView?: MateTurn["saveView"] }>,
+  ): Promise<string[]> {
+    const view = turn.saveView;
+    if (view === undefined) return [];
+    try {
+      await runner.run(as("character_write"), (repositories) => repositories.deviceActions.mateSaveView(job.environmentId, {
+        mateId: mate.id, name: view.name, observationId: view.picture,
+      }));
+      return [];
+    } catch (error) {
+      if (!(error instanceof DeviceActionError)) throw error;
+      log(`${mate.name} didn't name a view: ${error.message}`);
+      return [`The view you named "${view.name.slice(0, 40)}" wasn't saved. ${error.message}`];
+    }
+  }
+
+  /**
+   * A Mate learns its own Body (Requirement 4.3): on each heartbeat of a World that acts on its own, each Mate with an
+   * Unexplored action it can explore now and none of its actions waiting or running is given one private Perception
+   * naming one, inviting it to explore it, at most once in EXPLORE_INVITATION_HOURS. It comes from the platform: no
+   * Channel line is posted and no other Mate receives it. Like the Director's pointer it is addressed to that Mate (its
+   * Urge is not scaled) and is given as the turn's request, which the Mate may ignore. The invitation is claimed in the
+   * database (`app.claim_explore_invitation`) in the same transaction it is delivered in, so a retried heartbeat, or two
+   * at once, invites once. It runs whether or not the Director's own heartbeat goes ahead.
+   */
+  async function inviteToExplore(
+    job: ClaimedWork, as: (operation: string) => VerifiedPrincipalContext,
+    scene: Readonly<{ crew: readonly ChannelMate[]; actions: readonly DeviceActionSummary[]; actsOnItsOwn: boolean; now: number }>,
+  ): Promise<void> {
+    if (explorations({ ...scene, uses: [] }).size === 0) return;
+    await runner.run(as("character_write"), async (repositories) => {
+      // Its uses for itself this hour, read only when some Mate may be invited: an action explored 10 times is spent.
+      const invited = explorations({ ...scene, uses: await repositories.deviceActions.forItselfUses(job.environmentId) });
+      for (const [mateId, action] of invited) {
+        if (!await repositories.deviceActions.claimExploreInvitation(job.environmentId, mateId)) continue;
+        const mate = scene.crew.find((member) => member.id === mateId)!;
+        await deliver(repositories, job.environmentId, {
+          id: platformPerceptionId("explore", job.id, mateId), kind: "told", source: mate.body?.alias ?? mate.name,
+          summary: exploreInvitation(action.label), at: new Date(now()).toISOString(), from: "director",
+        }, [mateId], undefined, true);
+        log(`heartbeat in ${job.environmentId}: invited ${mate.name} to explore ${action.id}`);
+      }
+    });
   }
 
   /**
@@ -620,6 +724,18 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           held.push({ ...saved, text: saved.text });
         }
       });
+      // A Mate learns its own Body (task 3.6): what each Mate learned in its Thought is kept whether or not it speaks, right
+      // after the Thought is, since a retry thinks again only for the Mates with no Thought. A refusal is told to that Mate
+      // alone, inside this Moment.
+      // The same holds for a view it named (Requirement 5).
+      const learnedInThought = new Set<string>();
+      const namedInThought = new Set<string>();
+      for (const { mate, thought } of thinking) {
+        if (thought === null) continue;
+        if ((thought.learned ?? []).length > 0) learnedInThought.add(mate.id);
+        if (thought.saveView !== undefined) namedInThought.add(mate.id);
+        await learnAndName(job, as, mate, thought, { momentId, mateLines: mateLines + 1 });
+      }
       // The Thoughts that worked are kept; the job fails so the worker thinks again only for the Mates that failed.
       const failed = thinking.filter((result) => result.failed).map((result) => result.mate.name);
       if (failed.length > 0 && !lastAttempt) throw new Error(`${failed.join(", ")} could not think about ${perception.id}`);
@@ -660,11 +776,24 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
         return;
       }
+      // One step learns from one Perception: when the speaker's Thought already recorded what it learned, the line's
+      // `learned` is left out, so the same fact in other words is not kept twice (task 3.6).
+      if (learnedInThought.has(mate.id) && (turn.learned ?? []).length > 0) {
+        log(`${mate.name}'s line learned again what its Thought about ${perception.id} learned, so the line's was left out`);
+        turn = withoutLearned(turn);
+      }
+      if (namedInThought.has(mate.id) && turn.saveView !== undefined) {
+        log(`${mate.name}'s line named a view again after its Thought about ${perception.id} named one, so the line's was left out`);
+        turn = withoutSaveView(turn);
+      }
       if (isSilent(turn)) {
         // What a board heard is never logged (Requirement 8.6): only which Perception it was.
         log(silentSpeaker(mate.name, turn, perception.kind === "told" && perception.from === "reading"
           ? `${perception.id} (something its board heard)` : `${perception.id}: ${perception.summary}`, thought));
         if (turn.sayAloudRefused !== undefined) await tellUnsaid(job, as, mate, turn.sayAloudRefused);
+        // A turn that only learned something or named a view says nothing, but what it learned and named is kept. It counts
+        // as one line toward the Moment's cap, as a use for itself with no line does, so a Mate refused again and again stops.
+        await learnAndName(job, as, mate, turn, { momentId, mateLines: mateLines + 1 });
         await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
         return;
       }
@@ -930,6 +1059,8 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       if (isSilent(turn)) {
         log(silentSpeaker(mate.name, turn, text(job.payload.request) || `woken by ${wake}`));
         if (turn.sayAloudRefused !== undefined) await tellUnsaid(job, as, mate, turn.sayAloudRefused);
+        // A turn that only learned something or named a view says nothing, but what it learned and named is kept.
+        await learnAndName(job, as, mate, turn);
         // Nothing to add: this exchange is winding down.
         await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
         return;
@@ -1098,6 +1229,41 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       if (gathered.lines.length === 120) await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job, 0));
     },
 
+    // A Mate learns its own Body (Requirement 6): each Mate of a Body is told privately what changed in it, whoever changed
+    // it (its own run too, 6.3). One job holds every change to one device in one transaction, so a check or a new part
+    // that changes many capabilities at once is one Perception. Like any Perception it is thought about, and the Mate
+    // decides whether to say anything (6.2); nothing is posted in the Channel. Its id comes from the job and the Mate, so
+    // a retried job tells it once.
+    body_change: async (job, as) => {
+      const read = bodyChangesOf(job.payload);
+      if (read === null) {
+        log(`body_change ${job.id} names no device`);
+        return;
+      }
+      const changes = netBodyChanges(read.changes);
+      if (changes.length === 0) return;
+      await runner.run(as("character_write"), async (repositories) => {
+        const mates = (await repositories.channel.crew(job.environmentId)).filter((mate) => mate.body?.providerId === read.providerId);
+        if (mates.length === 0) return;
+        // A removed capability is not in a Mate's Body any more: the registry still names it.
+        const given = new Set(mates.flatMap((mate) => mate.body!.capabilities.map((capability) => capability.name)));
+        const missing = [...new Set(changes.map((change) => change.capability).filter((name) => !given.has(name)))];
+        const definitions = missing.length === 0 ? [] : await repositories.channel.capabilityDefinitions(job.environmentId, read.providerId, missing);
+        for (const mate of mates) {
+          const labelled = changes.map((change) => {
+            const known = mate.body!.capabilities.find((capability) => capability.name === change.capability)
+              ?? definitions.find((definition) => definition.name === change.capability);
+            return { ...change, label: actionLabel({ name: change.capability, ...(known === undefined ? {} : { summary: known.summary, action: known.action }) }) };
+          });
+          await deliver(repositories, job.environmentId, {
+            id: platformPerceptionId("body-change", job.id, mate.id), kind: "told", source: mate.body!.alias,
+            summary: bodyChangeText(labelled), at: new Date(now()).toISOString(), from: "director",
+          }, [mate.id]);
+          log(`body change in ${job.environmentId}: told ${mate.name} ${changes.map((change) => `${change.capability} ${change.change}`).join(", ")}`);
+        }
+      });
+    },
+
     // The World's periodic check under its Scenario. Usually nothing happens.
     heartbeat: async (job, as) => {
       const scene = await runner.run(as("character_write"), async (repositories) => ({
@@ -1112,6 +1278,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           for (const member of overdue) await enqueue(repositories, job, "consolidate", { mateId: member.id }, `consolidate:${member.id}`);
         });
       }
+      await inviteToExplore(job, as, scene);
       if (scene.scenario === "" || scene.crew.length === 0) return;
       // A conversation is going on: let it carry on instead of starting another beside it.
       const spoken = scene.lines.filter((line) => line.kind !== "director").at(-1);
@@ -1155,6 +1322,61 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       });
     },
   };
+}
+
+/**
+ * A Mate learns its own Body (Requirement 4.3): what one heartbeat may invite a Mate to explore, by Mate id. Only in a
+ * World that acts on its own, only a Mate with an Unexplored action in its brief and none of its actions waiting or
+ * running, and one action each: the first by id that it can explore now, so it is not told about all of them at once. An
+ * action whose last run failed is not offered (its brief asks the Mate to try it again), nor one it has already used for
+ * itself LEARNING_USES_PER_HOUR times in the last hour, which app.mark_for_itself would refuse. Whether the Mate was
+ * invited in the last EXPLORE_INVITATION_HOURS is the database's to say, when the invitation is claimed.
+ */
+export function explorations(
+  scene: Readonly<{ crew: readonly ChannelMate[]; actions: readonly DeviceActionSummary[]; actsOnItsOwn: boolean; now: number; uses: readonly ForItselfUse[] }>,
+): Map<string, Readonly<{ id: string; label: string }>> {
+  const invited = new Map<string, Readonly<{ id: string; label: string }>>();
+  if (!scene.actsOnItsOwn) return invited;
+  const hourAgo = scene.now - 3_600_000;
+  for (const mate of scene.crew) {
+    if (mate.body === null || openAction(scene.actions, mate).myAction !== undefined) continue;
+    const body = mate.body;
+    const spent = (capability: string) => scene.uses.filter((use) => use.mateId === mate.id && use.providerId === body.providerId
+      && use.capability === capability && Date.parse(use.createdAt) > hourAgo).length >= LEARNING_USES_PER_HOUR;
+    const failed = (capability: string) => body.capabilities.some((own) => own.name === capability && own.status === "unavailable");
+    const unexplored = ownBody(mate, { actions: scene.actions, actsOnItsOwn: scene.actsOnItsOwn, now: scene.now }).actions
+      .filter((action): action is typeof action & { id: string } => action.unexplored === true && typeof action.id === "string")
+      .filter((action) => !failed(action.id) && !spent(action.id))
+      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const first = unexplored[0];
+    if (first !== undefined) invited.set(mate.id, { id: first.id, label: first.label ?? first.what });
+  }
+  return invited;
+}
+
+/** A Mate learns its own Body (Requirement 4.4): the Learning_Uses of one action a Mate may make in any hour; app.mark_for_itself holds the same number. */
+export const LEARNING_USES_PER_HOUR = 10;
+
+/** A Mate learns its own Body (Requirement 4.3): a Mate is invited to explore at most once in this many hours; app.claim_explore_invitation holds the same number. */
+export const EXPLORE_INVITATION_HOURS = 6;
+
+/** A turn without the view it named. */
+function withoutSaveView(turn: MateTurn): MateTurn {
+  const kept: { -readonly [K in keyof MateTurn]?: MateTurn[K] } = { ...turn };
+  delete kept.saveView;
+  return kept as MateTurn;
+}
+
+/** A turn without what it learned. */
+function withoutLearned(turn: MateTurn): MateTurn {
+  const kept: { -readonly [K in keyof MateTurn]?: MateTurn[K] } = { ...turn };
+  delete kept.learned;
+  return kept as MateTurn;
+}
+
+/** The words of the private Explore Perception (Requirement 4.3). */
+export function exploreInvitation(label: string): string {
+  return `Your Body has something you have not explored yet: ${label}. Explore it for yourself when nothing more pressing is going on.`;
 }
 
 /** Speaking in the Channel as a member: everyone hears it, and each Mate chooses whether to answer. It starts a new Moment. */
@@ -1408,7 +1630,16 @@ function mateSide(scene: Scene, mate: ChannelMate, recalled: RecallSet, movement
     ...(typeof profile.background === "string" && profile.background.trim() ? { background: profile.background.trim() } : {}),
     ...(strings(profile.sampleLines).length > 0 ? { sampleLines: strings(profile.sampleLines) } : {}),
     latestReports: (mate.body?.latest ?? []).map((report) => ({ at: scene.clock(report.at), summary: observationSummary(report, scene.now), ...deviceOutput(report) })),
+    ...bodyKnowledge(mate, scene.now),
     ...(movement === undefined ? {} : { movement }),
+  };
+}
+
+/** A Mate learns its own Body: what it learned about the Body it has now and still holds, newest first; absent when nothing. */
+function bodyKnowledge(mate: ChannelMate, now: number): { bodyKnowledge?: BodyKnowledgeEntry[] } {
+  const held = mate.body?.knowledge ?? [];
+  return held.length === 0 ? {} : {
+    bodyKnowledge: held.map((fact) => ({ id: fact.id, capability: fact.capability, fact: fact.fact, ago: agoWords(Date.parse(fact.at), now) })),
   };
 }
 

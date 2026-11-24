@@ -30,3 +30,4 @@ export * from "./scenario-draft.js";
 export * from "./social-credentials.js";
 export * from "./speech.js";
 export * from "./capability-brief.js";
+export * from "./body-change.js";

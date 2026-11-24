@@ -6,6 +6,7 @@ import { Pool, type PoolClient } from "pg";
 
 import { establishContext, PgTenantTransactionRunner, type VerifiedPrincipalContext } from "./transaction-runner.js";
 import type { PostDrafts } from "./episode-repository.js";
+import { clearKindsTheDownDoesNotKnow } from "./older-down.testing.js";
 
 const databaseUrl = process.env.POSTGRES_TEST_DATABASE_URL;
 const describeDatabase = databaseUrl ? describe : describe.skip;
@@ -525,6 +526,8 @@ describeDatabase("PostgreSQL: accounts and posts for shared episodes", () => {
       try {
         await client.query("BEGIN");
         await client.query("SET LOCAL lock_timeout = '10s'");
+        // Jobs of kinds newer migrations added, which other test files leave behind, go first: this Down's check refuses them.
+        await clearKindsTheDownDoesNotKnow(client, down!);
         await client.query(down!);
         expect((await client.query("SELECT count(*)::int AS n FROM app.pending_work WHERE kind LIKE 'social_%'")).rows[0].n).toBe(0);
         await expect(client.query("INSERT INTO app.pending_work (organization_id, environment_id, kind) VALUES ($1, $2, 'social_post')",

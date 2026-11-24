@@ -39,8 +39,8 @@ describe("Capability_Briefs (A Mate knows its Body, Requirement 1)", () => {
   it("gives each capability what it is, its purpose, how it reaches the Mate and how it is used, senses first", () => {
     const body = capabilityBriefs([look, transcript, speaker, frames, lights, home], calm);
     expect(body.senses).toEqual([
-      { what: transcript.summary, working: true, purpose: transcript.purpose, reachesAs: transcript.reachesAs, use: "automatic", limits: [] },
-      { what: "A still.", working: true, takesPictures: true, facing: "rear", use: "automatic", limits: [] },
+      { what: transcript.summary, working: true, id: transcript.name, purpose: transcript.purpose, reachesAs: transcript.reachesAs, use: "automatic", limits: [] },
+      { what: "A still.", working: true, id: frames.name, takesPictures: true, facing: "rear", use: "automatic", limits: [] },
     ]);
     expect(body.actions.map((action) => [action.id, action.use])).toEqual([[look.name, "propose"], [undefined, "yourself"], [home.name, "propose"]]);
     expect(body.actions[0]).toMatchObject({ what: "Takes one picture.", purpose: "Look at where you are.", forItself: true, returns: "picture", label: "taking a picture" });
@@ -74,12 +74,14 @@ describe("Capability_Briefs (A Mate knows its Body, Requirement 1)", () => {
     expect(capabilityBriefs([{ ...look, status: "unavailable" }], { ...calm, actsOnItsOwn: true }).actions[0]).toMatchObject({ working: false, limits: [LIMITS.notWorking, LIMITS.approval] });
     expect(capabilityBriefs([home], calm).actions[0]!.limits).toEqual([]);
     expect(capabilityBriefs([home], { ...calm, busy: true }).actions[0]!.limits).toEqual([LIMITS.busy]);
-    // Used for itself 30 seconds ago, with a 90-second interval; and not once the interval has passed.
+    // Used for itself 30 seconds ago, with a 90-second interval; and not once the interval has passed. (A Mate learns its
+    // own Body, Requirement 4.4: the interval holds once the Mate has learned 3 things about the action.)
+    const known = { ...look, bodyFacts: 3 };
     const used = { ...calm, actsOnItsOwn: true, uses: [{ capability: look.name, at: new Date(NOW - 30_000).toISOString() }] };
-    expect(capabilityBriefs([look], used).actions[0]!.limits).toEqual(["You used it 30 seconds ago; you can again in 60 seconds."]);
-    expect(capabilityBriefs([look], { ...used, now: NOW + 61_000 }).actions[0]!.limits).toEqual([]);
+    expect(capabilityBriefs([known], used).actions[0]!.limits).toEqual(["You used it 30 seconds ago; you can again in 60 seconds."]);
+    expect(capabilityBriefs([known], { ...used, now: NOW + 61_000 }).actions[0]!.limits).toEqual([]);
     // Without an interval of its own, the platform's 60 seconds.
-    const plain = { ...look, action: { ...look.action!, useInterval: undefined } };
+    const plain = { ...known, action: { ...look.action!, useInterval: undefined } };
     expect(capabilityBriefs([plain], { ...used, now: NOW + 31_000 }).actions[0]!.limits).toEqual([]);
   });
 
@@ -127,6 +129,71 @@ describe("Capability_Briefs (A Mate knows its Body, Requirement 1)", () => {
     expect(over.actions).toHaveLength(3);
     expect(over.senses.filter((brief) => brief.working)).toHaveLength(4);
     expect(over.senses.filter((brief) => !brief.working)).toHaveLength(BRIEF_COUNT - 3 - 4);
+  });
+});
+
+describe("Risk in the Capability_Brief (A Mate learns its own Body, Requirement 2.4)", () => {
+  const live: BodyNow = { ...calm, actsOnItsOwn: true };
+  const brief = (risk: BodyCapability["risk"], status: BodyCapability["status"], now: BodyNow, extra: Partial<BodyCapability> = {}) =>
+    capabilityBriefs([{ ...look, ...(risk === undefined ? {} : { risk }), status, ...extra }], now).actions[0]!;
+
+  it("gives an untried none or low action the Explore limit and a failed one the retry limit, never a person, in a live World", () => {
+    for (const risk of ["none", "low"] as const) {
+      expect(brief(risk, "unverified", live)).toMatchObject({ working: true, limits: [LIMITS.explore] });
+      expect(brief(risk, "unavailable", live)).toMatchObject({ working: true, limits: [LIMITS.retry] });
+      expect(brief(risk, "available", live)).toMatchObject({ working: true, limits: [] });
+      for (const status of ["unverified", "unavailable", "available"] as const) {
+        expect(brief(risk, status, live).limits).not.toContain(LIMITS.approval);
+        expect(brief(risk, status, live).limits).not.toContain(LIMITS.untried);
+      }
+    }
+  });
+
+  it("keeps today's limits for a none or low action while the World does not act on its own (Requirement 2.5)", () => {
+    for (const risk of ["none", "low"] as const) {
+      expect(brief(risk, "unverified", calm)).toMatchObject({ working: true, limits: [LIMITS.untried] });
+      expect(brief(risk, "unavailable", calm)).toMatchObject({ working: false, limits: [LIMITS.notWorking, LIMITS.approval] });
+      expect(brief(risk, "available", calm).limits).toEqual([LIMITS.approval]);
+    }
+  });
+
+  it("asks a Mate to try, not to use for itself, an action it cannot use for itself", () => {
+    const sound: BodyCapability = {
+      name: "any.action.find", kind: "physical_action", status: "unverified", summary: "Play a sound.", risk: "low",
+      action: { label: "playing its sound", does: "Plays its sound.", do: "find", settings: {}, returns: "nothing" },
+    };
+    expect(capabilityBriefs([sound], live).actions[0]).toMatchObject({ working: true, limits: [LIMITS.exploreByTrying] });
+    expect(capabilityBriefs([{ ...sound, status: "unavailable" }], live).actions[0]).toMatchObject({ working: true, limits: [LIMITS.retryByTrying] });
+    expect(capabilityBriefs([sound], live).actions[0]).not.toHaveProperty("forItself");
+    for (const limit of [LIMITS.exploreByTrying, LIMITS.retryByTrying]) expect(limit).not.toMatch(/for yourself/u);
+  });
+
+  it("keeps today's limits for a high action, and for an action that gives no Risk", () => {
+    for (const risk of ["high", undefined] as const) {
+      expect(brief(risk, "unverified", live)).toMatchObject({ working: true, limits: [LIMITS.untried] });
+      expect(brief(risk, "unavailable", live)).toMatchObject({ working: false, limits: [LIMITS.notWorking, LIMITS.approval] });
+      expect(brief(risk, "available", live).limits).toEqual([]);
+      expect(brief(risk, "available", calm).limits).toEqual([LIMITS.approval]);
+    }
+  });
+
+  it("keeps the owner's switch, busy and the use interval for every Risk", () => {
+    expect(brief("low", "unverified", live, { ownerEnabled: false }).limits).toEqual([LIMITS.explore, LIMITS.off]);
+    expect(brief("low", "available", { ...live, busy: true }).limits).toEqual([LIMITS.busy]);
+    const used = { ...live, uses: [{ capability: look.name, at: new Date(NOW - 30_000).toISOString() }] };
+    expect(brief("none", "available", used, { bodyFacts: 3 }).limits).toEqual(["You used it 30 seconds ago; you can again in 60 seconds."]);
+  });
+
+  it("lets a Learning_Use skip the use interval only for a none or low action (Requirement 4.4)", () => {
+    const used = { ...live, uses: [{ capability: look.name, at: new Date(NOW - 30_000).toISOString() }] };
+    for (const risk of ["none", "low"] as const) expect(brief(risk, "available", used, { bodyFacts: 2 }).limits, risk).toEqual([]);
+    for (const risk of ["high", undefined] as const) {
+      expect(brief(risk, "available", used, { bodyFacts: 0 }).limits, String(risk)).toEqual(["You used it 30 seconds ago; you can again in 60 seconds."]);
+    }
+  });
+
+  it("leaves an owner-only action's limits as they are, whatever its Risk", () => {
+    expect(capabilityBriefs([{ ...lights, risk: "low", status: "unverified" }], live).others[0]!.limits).toEqual([LIMITS.untried]);
   });
 });
 

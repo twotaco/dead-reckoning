@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Pool, type PoolClient } from "pg";
 
 import { PgTenantTransactionRunner, type VerifiedPrincipalContext } from "./transaction-runner.js";
+import { clearKindsTheDownDoesNotKnow } from "./older-down.testing.js";
 
 const databaseUrl = process.env.POSTGRES_TEST_DATABASE_URL;
 const describeDatabase = databaseUrl ? describe : describe.skip;
@@ -455,6 +456,8 @@ describeDatabase("PostgreSQL: general actions (the database)", () => {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
+      // Jobs of kinds newer migrations added, which other test files leave behind, go first: this Down's check refuses them.
+      await clearKindsTheDownDoesNotKnow(client, down);
       await client.query(down);
       // 057's function: the run is shortened, not refused, and the camera has no action.
       const shortened = await client.query("SELECT app.bounded_command($1, '{\"seconds\": 500}'::jsonb) AS command", [RUN]);

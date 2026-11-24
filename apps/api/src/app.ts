@@ -775,6 +775,11 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
     "/api/worlds/:environmentId/devices/:providerId/views/:viewId",
     (request, reply) => send(reply, () => users.removeDeviceView(bearerToken(request), request.params.environmentId, request.params.viewId)),
   );
+  // A Mate learns its own Body: the owner removes one thing a device's Mate learned about it.
+  api.delete<{ Params: WorldParams & { providerId: string; factId: string } }>(
+    "/api/worlds/:environmentId/devices/:providerId/body-facts/:factId",
+    (request, reply) => send(reply, () => users.removeBodyFact(bearerToken(request), request.params.environmentId, request.params.factId)),
+  );
   api.put<{ Params: WorldParams & { providerId: string; capability: string; setting: string }; Body: Record<string, unknown> }>(
     "/api/worlds/:environmentId/devices/:providerId/ranges/:capability/:setting",
     (request, reply) => send(reply, () => users.setSettingRange(bearerToken(request), request.params.environmentId,
