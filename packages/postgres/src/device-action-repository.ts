@@ -242,13 +242,13 @@ export interface DeviceActionRepository {
   outcomeOf(environmentId: string, actionId: string): Promise<ActionOutcomeInput | null>;
   latest(environmentId: string): Promise<readonly DeviceActionSummary[]>;
   /** A Mate searches with its Body: starts a Search and returns its id. */
-  startBodySearch(environmentId: string, mateId: string, capability: string, goal: string, first: readonly Readonly<Record<string, unknown>>[]): Promise<string>;
+  startBodySearch(environmentId: string, mateId: string, capability: string, goal: string, first: readonly Readonly<Record<string, unknown>>[], askedIn?: string | null): Promise<string>;
   /** The running Search for this Mate and provider's capability, or null when none is running. */
   runningBodySearch(environmentId: string, mateId: string, providerId: string, capabilityName: string): Promise<RunningBodySearch | null>;
   /** The running Search by its id, with its prior step decisions, for the search_step job. */
   bodySearch(environmentId: string, searchId: string): Promise<BodySearchRecord | null>;
   /** Records one use's result; returns whether to continue the step or the step is complete. */
-  advanceBodySearchUse(searchId: string, observationId: string | null, saw: string): Promise<AdvanceBodySearchResult>;
+  advanceBodySearchUse(searchId: string, observationId: string | null, saw: string, actionId?: string | null): Promise<AdvanceBodySearchResult>;
   /** Records the model's step decision; when nextSettings is given, sets up the next step. */
   recordSearchStep(searchId: string, step: Readonly<Record<string, unknown>>, nextSettings?: readonly Readonly<Record<string, unknown>>[]): Promise<void>;
   /** Closes the Search with its final status. */
@@ -310,7 +310,9 @@ export type RunningBodySearch = Readonly<{
 /** advance_body_search_use returns either continue (with next settings) or complete (with all step results). */
 export type AdvanceBodySearchResult =
   | Readonly<{ continue: true; nextSettings: Readonly<Record<string, unknown>> }>
-  | Readonly<{ complete: true; results: readonly Readonly<{ observationId: string | null; saw: string }>[] }>;
+  | Readonly<{ complete: true; results: readonly Readonly<{ observationId: string | null; saw: string }>[] }>
+  /** This action was already counted: an action is reported more than once, and counts as one use once. */
+  | Readonly<{ duplicate: true }>;
 
 /** One body_search entry for the device page activity list. */
 export type BodySearchActivity = Readonly<{
@@ -808,11 +810,12 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
     return result.rows.map(summary);
   }
 
-  async startBodySearch(environmentId: string, mateId: string, capability: string, goal: string, first: readonly Readonly<Record<string, unknown>>[]): Promise<string> {
+  async startBodySearch(environmentId: string, mateId: string, capability: string, goal: string, first: readonly Readonly<Record<string, unknown>>[], askedIn: string | null = null): Promise<string> {
     this.#assertScope(environmentId);
+    // The member's message the turn answered: a person's ask lets the Search run when the World isn't live or in hours.
     const result = await this.#call<{ id: string }>(
-      "SELECT app.start_body_search($1, $2, $3, $4, $5::jsonb) AS id",
-      [environmentId, mateId, capability, goal, JSON.stringify(first)],
+      "SELECT app.start_body_search($1, $2, $3, $4, $5::jsonb, $6::uuid) AS id",
+      [environmentId, mateId, capability, goal, JSON.stringify(first), askedIn],
     );
     const id = result.rows[0]?.id;
     if (!id) throw new DeviceActionError("not_found", "Search could not be started.");
@@ -872,14 +875,15 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
     };
   }
 
-  async advanceBodySearchUse(searchId: string, observationId: string | null, saw: string): Promise<AdvanceBodySearchResult> {
+  async advanceBodySearchUse(searchId: string, observationId: string | null, saw: string, actionId: string | null = null): Promise<AdvanceBodySearchResult> {
     const result = await this.#call<{ result: unknown }>(
-      "SELECT app.advance_body_search_use($1, $2, $3) AS result",
-      [searchId, observationId, saw],
+      "SELECT app.advance_body_search_use($1, $2, $3, $4::uuid) AS result",
+      [searchId, observationId, saw, actionId],
     );
     const raw = result.rows[0]?.result;
     if (typeof raw !== "object" || raw === null) throw new DeviceActionError("not_found", "Search advance failed.");
     const r = raw as Record<string, unknown>;
+    if (r.duplicate === true) return { duplicate: true };
     if (r.continue === true) {
       return { continue: true, nextSettings: (r.nextSettings ?? {}) as Readonly<Record<string, unknown>> };
     }

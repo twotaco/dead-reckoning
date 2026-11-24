@@ -999,6 +999,71 @@ describeDatabase("PostgreSQL: a Mate learns its own Body, group 1 (every run is 
       await clearActions();
     });
 
+    it("a person's ask starts a Search outside the World's hours and covers each of its uses; without one it is refused", async () => {
+      await clearSearches();
+      await clearActions();
+      await setDirector({ ...live, hours: { from: "00:00", to: "00:01" } });
+      try {
+        await expect(startSearch("Find the bbq")).rejects.toMatchObject({ code: "invalid_input" });
+        const asked = await pool.query<{ id: string }>(`
+          INSERT INTO app.channel_message (organization_id, environment_id, sender_kind, sender_user_id, sender_label, body)
+          VALUES ($1, $2, 'member', $3, 'Owner', 'Search for the bbq.') RETURNING id
+        `, [seed.organization, seed.environment, seed.owner]);
+        const askedIn = asked.rows[0]!.id;
+        const askFor = (goal: string) => runner.run(asAgent, (repositories) =>
+          repositories.deviceActions.startBodySearch(seed.environment, ids.mate, PICTURE, goal, [{}, {}], askedIn));
+        const searchId = await askFor("Find the bbq");
+        const row = (await pool.query<{ asked_in_message_id: string | null }>(
+          "SELECT asked_in_message_id FROM app.body_search WHERE id = $1", [searchId])).rows[0];
+        expect(row?.asked_in_message_id).toBe(askedIn);
+        const uses = async () => (await pool.query<{ approval_status: string; how: string | null }>(
+          "SELECT approval_status, approval->>'how' AS how FROM app.action_record WHERE provider_id = $1 ORDER BY created_at", [ids.robot])).rows;
+        expect(await uses()).toEqual([{ approval_status: "approved", how: "covered by its Search, asked in the Channel" }]);
+        // The next use, outside the hours, is covered by the same ask.
+        await closeAll();
+        await forItself();
+        expect((await uses()).at(-1)).toEqual({ approval_status: "approved", how: "covered by its Search, asked in the Channel" });
+        // One ask starts one Search.
+        await runner.run(asAgent, (repositories) => repositories.deviceActions.endBodySearch(searchId, "gave_up", "Not here.", null));
+        await closeAll();
+        await expect(askFor("Find it again")).rejects.toMatchObject({ code: "invalid_input" });
+      } finally {
+        await setDirector(live);
+        await clearSearches();
+        await clearActions();
+      }
+    });
+
+    it("a use for itself with no Search still needs a live World inside its hours", async () => {
+      await clearSearches();
+      await clearActions();
+      await setDirector({ ...live, hours: { from: "00:00", to: "00:01" } });
+      try {
+        await expect(forItself()).rejects.toMatchObject({ code: "invalid_input" });
+      } finally {
+        await setDirector(live);
+        await clearActions();
+      }
+    });
+
+    it("counts each action as one use once, however often it is reported", async () => {
+      await clearSearches();
+      await clearActions();
+      const searchId = await startSearch("Count once", [{}, {}]);
+      const [use] = (await pool.query<{ id: string }>("SELECT id FROM app.action_record WHERE provider_id = $1", [ids.robot])).rows;
+      const report = (saw: string) => runner.run(asAgent, (repositories) =>
+        repositories.deviceActions.advanceBodySearchUse(searchId, null, saw, use!.id));
+      expect(await report("the reading")).toEqual(expect.objectContaining({ continue: true }));
+      expect(await report("the view")).toEqual({ duplicate: true });
+      const row = (await pool.query<{ uses: number; current_step: { pending: unknown[]; results: unknown[] } }>(
+        "SELECT uses, current_step FROM app.body_search WHERE id = $1", [searchId])).rows[0];
+      expect(row?.uses).toBe(1);
+      expect(row?.current_step.pending).toHaveLength(0);
+      expect(row?.current_step.results).toHaveLength(1);
+      await clearSearches();
+      await clearActions();
+    });
+
     it("body_search entries appear in the device page's world snapshot for a device with a Mate", async () => {
       await clearSearches();
       const searchId = await startSearch("Find the lamp", [{}]);

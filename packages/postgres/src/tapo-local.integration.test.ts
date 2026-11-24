@@ -363,6 +363,8 @@ describeDatabase("PostgreSQL: Tapo plugs and lights through the Gateway (the dat
     url.pathname = `/${name}`;
     execFileSync("npx", ["node-pg-migrate", "up", "--migrations-dir", "migrations", "--database-url-var", "TAPO_DOWN_CHECK_URL"], {
       cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, TAPO_DOWN_CHECK_URL: url.toString() }, stdio: "pipe",
+      // Every migration prints its SQL; together they are more than the default 1 MB.
+      maxBuffer: 64 * 1024 * 1024,
     });
 
     const sql = readFileSync(MIGRATION, "utf8");

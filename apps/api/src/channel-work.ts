@@ -341,7 +341,8 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const { action, goal, first } = turn.search;
       try {
         await runner.run(as("character_write"), async (repositories) => {
-          const searchId = await repositories.deviceActions.startBodySearch(job.environmentId, mate.id, action, goal, first);
+          // A person's ask lets it run when the World isn't live or inside its hours, and covers each of its uses.
+          const searchId = await repositories.deviceActions.startBodySearch(job.environmentId, mate.id, action, goal, first, askedIn);
           log(`${mate.name} started Search ${searchId} for "${goal}" using ${action}`);
         });
       } catch (error) {
@@ -1040,11 +1041,21 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
               }, [out.mateId]);
               return;
             }
+            // What the use gave back is what the Search judges: until it arrives, wait once for it, until its time has
+            // passed. Its arrival reports the action again, and then the wait does; the first of them counts the use.
+            if (returns !== "nothing" && out.resultObservationId === null && commandStatus === "sent" && job.payload.waited !== true) {
+              await repositories.pendingWork.enqueue({
+                environmentId: job.environmentId, kind: "action_outcome", payload: { actionId, waited: true },
+                dedupeKey: `outcome:${actionId}:wait`, runAfter: new Date(Date.parse(finishedAt) + ((entry?.within ?? 0) + 30) * 1_000),
+              });
+              return;
+            }
             const obs = out.resultObservationId !== null
               ? await repositories.channel.observation(job.environmentId, out.resultObservationId) : null;
             const saw = obs !== null ? observationSummary(obs) : outcomeBody(action, settled.outcome, settled.reason);
+            // An action is reported more than once; the Search counts it as one use once, and a repeat does nothing.
             const advance = await repositories.deviceActions.advanceBodySearchUse(
-              search.id, out.resultObservationId ?? null, saw.slice(0, 200));
+              search.id, out.resultObservationId ?? null, saw.slice(0, 200), actionId);
             if ("continue" in advance && advance.continue) {
               // propose runs in its own transaction after this one commits; return the info needed.
               return {

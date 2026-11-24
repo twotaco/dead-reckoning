@@ -529,6 +529,8 @@ describeDatabase("PostgreSQL: Steer gateway cameras (the database)", () => {
     url.pathname = `/${DOWN_CHECK_DATABASE}`;
     execFileSync("npx", ["node-pg-migrate", "up", "--migrations-dir", "migrations", "--database-url-var", "STEER_DOWN_CHECK_URL"], {
       cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, STEER_DOWN_CHECK_URL: url.toString() }, stdio: "pipe",
+      // Every migration prints its SQL; together they are more than the default 1 MB.
+      maxBuffer: 64 * 1024 * 1024,
     });
     const sql = readFileSync(MIGRATION, "utf8");
     const down = sql.slice(sql.indexOf("-- Down Migration"));
