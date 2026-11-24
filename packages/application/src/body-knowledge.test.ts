@@ -137,3 +137,28 @@ describe("how long ago, in plain words", () => {
     expect(readingAge({ fact: { deviceTime: "unknown" }, at: new Date(now - 3 * 3_600_000).toISOString() }, now)?.text).toBe("3 hours ago");
   });
 });
+
+describe("a Mate searches with its Body: search kept even when say is null (Requirement 8, issue 9)", () => {
+  it("keeps a valid search when say is null — a Mate may search without speaking", () => {
+    const { turn: result, rescues } = turn({
+      say: null,
+      propose: null,
+      search: { action: "any.camera.take-picture", goal: "the red mug", first: [{ pan: 0, tilt: 0 }] },
+    });
+    expect(rescues.filter((r) => r.includes("search"))).toEqual([]);
+    expect(result.search).toMatchObject({ goal: "the red mug", action: "any.camera.take-picture" });
+  });
+
+  it("drops search silently when a valid forItself propose is also set — propose wins, no rescue for search", () => {
+    // A forItself propose with say null is allowed (quietly=true), so propose is set.
+    // With propose non-null, search is silently skipped (no rescue fires for it).
+    const { turn: result, rescues } = turn({
+      say: null,
+      propose: { action: "any.camera.take-picture", settings: [], forItself: true },
+      search: { action: "any.camera.take-picture", goal: "the red mug", first: [{ pan: 0, tilt: 0 }] },
+    });
+    expect(result.propose).not.toBeNull();
+    expect(result.search).toBeUndefined();
+    expect(rescues.filter((r) => r.includes("search"))).toEqual([]);
+  });
+});

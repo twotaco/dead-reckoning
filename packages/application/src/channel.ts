@@ -702,10 +702,10 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput, rescued: Re
   const searchFirst = searchRaw !== null && Array.isArray(searchRaw.first) ? searchRaw.first : null;
   const canSearch = searchAction !== null && ownActions.has(searchAction) && searchAbility?.forItself === true
     && searchGoal.length >= 1 && searchGoal.length <= 200 && searchFirst !== null && searchFirst.length >= 1 && searchFirst.length <= 6;
-  const search = canSearch && propose === null && say !== null
+  const search = canSearch && propose === null
     ? { goal: searchGoal.slice(0, 200), action: searchAction!, first: searchFirst!.map((s) => proposedSettings(s, searchAbility?.settings, rescued)) }
     : undefined;
-  if (searchRaw !== null && search === undefined && propose === null && say !== null) rescued("search was given but could not be started (wrong action, bad goal, or bad first)");
+  if (searchRaw !== null && search === undefined && propose === null) rescued("search was given but could not be started (wrong action, bad goal, or bad first)");
   return {
     say,
     ...(sayAloud === null ? {} : { sayAloud }),
@@ -1685,7 +1685,7 @@ export type SearchStepInput = Readonly<{
 
 export type SearchStepResult =
   | Readonly<{ outcome: "found"; observationId: string | null; note: string; learned?: readonly LearnedFact[]; saveView?: SavedViewRequest }>
-  | Readonly<{ outcome: "next"; nextSettings: readonly Readonly<Record<string, unknown>>[]; note: string; learned?: readonly LearnedFact[]; saveView?: SavedViewRequest }>
+  | Readonly<{ outcome: "next"; nextSettings: readonly Record<string, string | number>[]; note: string; learned?: readonly LearnedFact[]; saveView?: SavedViewRequest }>
   | Readonly<{ outcome: "give_up"; note: string; learned?: readonly LearnedFact[]; saveView?: SavedViewRequest }>;
 
 function searchStepSchema(capabilityId: string, citableIds: readonly string[], held: readonly BodyKnowledgeEntry[]): object {
@@ -1724,7 +1724,7 @@ export function validateSearchStepResult(
   }
   if (outcome === "next") {
     const next = Array.isArray(raw.nextSettings) ? raw.nextSettings : [];
-    const nextSettings = next.slice(0, 6).filter((s): s is Readonly<Record<string, unknown>> => isRecord(s));
+    const nextSettings = next.slice(0, 6).filter(isRecord).map((s) => proposedSettings(s, undefined, rescued));
     if (nextSettings.length === 0) return { outcome: "give_up", note: note || "gave nothing to try next", ...learnedOut };
     return { outcome: "next", nextSettings, note, ...learnedOut };
   }

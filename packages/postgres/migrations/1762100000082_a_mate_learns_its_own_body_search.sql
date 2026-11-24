@@ -243,6 +243,9 @@ BEGIN
           AND app.operation_is('character_write')) THEN
     RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'only the character agent records search steps';
   END IF;
+  IF search.status <> 'running' THEN                                                                      -- changed
+    RETURN;                                                                                               -- changed
+  END IF;                                                                                                 -- changed
   UPDATE app.body_search
   SET steps = steps || jsonb_build_array(p_step),
       current_step = CASE
@@ -292,6 +295,9 @@ BEGIN
   IF p_status NOT IN ('found', 'gave_up', 'limit', 'stopped') THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'status must be found, gave_up, limit or stopped';
   END IF;
+  IF search.status <> 'running' THEN                                                                      -- changed
+    RETURN;                                                                                               -- changed
+  END IF;                                                                                                 -- changed
   UPDATE app.body_search
   SET status = p_status,
       ended_reason = p_ended_reason,
@@ -364,6 +370,23 @@ BEGIN
   END IF;
   SELECT max(CASE WHEN jsonb_typeof(e.value->'action'->'useInterval') = 'number' THEN (e.value->'action'->>'useInterval')::integer ELSE 60 END)
   INTO wait_seconds FROM jsonb_array_elements(entries) AS e(value);
+  -- Search lookup first so a Search use skips the Learning_Use cap (Requirement 8.2).        -- changed
+  SELECT s.id, s.uses, s.started_at < now() - interval '4 minutes'                                        -- changed
+  INTO search_id, search_uses, search_expired                                                              -- changed
+  FROM app.body_search AS s                                                                                -- changed
+  WHERE s.environment_id = target_environment_id AND s.mate_id = mate                                     -- changed
+    AND s.provider_id = proposed.provider_id                                                              -- changed
+    AND s.capability_name = (SELECT c2.name FROM app.provider_capability AS c2                            -- changed
+                              WHERE c2.id = proposed.capability_id)                                       -- changed
+    AND s.status = 'running' LIMIT 1 FOR UPDATE;                                                          -- changed
+  IF search_id IS NOT NULL THEN                                                                            -- changed
+    IF search_uses >= 12 OR search_expired IS TRUE THEN                                                   -- changed
+      RAISE EXCEPTION USING ERRCODE = '22023',                                                            -- changed
+        MESSAGE = 'the Search has reached its limit';                                                     -- changed
+    END IF;                                                                                               -- changed
+    UPDATE app.action_record SET for_itself = true, updated_at = now(), version = version + 1 WHERE id = proposed.id; -- changed
+    RETURN;                                                                                               -- changed
+  END IF;                                                                                                 -- changed
   SELECT count(*) < 3 AND app.action_risk(proposed.provider_id, c.name) IN ('none', 'low')                -- changed
   INTO learning FROM app.provider_capability AS c                                                          -- changed
   LEFT JOIN app.body_fact AS f ON f.mate_id = mate AND f.provider_id = proposed.provider_id                -- changed
@@ -378,24 +401,6 @@ BEGIN
         MESSAGE = 'you have explored it 10 times this hour; record what you learned';                      -- changed
     END IF;                                                                                                -- changed
   END IF;                                                                                                  -- changed
-  SELECT s.id, s.uses, s.started_at < now() - interval '4 minutes'                                        -- changed
-  INTO search_id, search_uses, search_expired                                                              -- changed
-  FROM app.body_search AS s                                                                                -- changed
-  WHERE s.environment_id = target_environment_id AND s.mate_id = mate                                     -- changed
-    AND s.provider_id = proposed.provider_id                                                              -- changed
-    AND s.capability_name = (SELECT c2.name FROM app.provider_capability AS c2                            -- changed
-                              WHERE c2.id = proposed.capability_id)                                       -- changed
-    AND s.status = 'running' LIMIT 1 FOR UPDATE;                                                          -- changed
-  IF search_id IS NOT NULL THEN                                                                            -- changed
-    IF search_uses >= 11 OR search_expired IS TRUE THEN                                                   -- changed
-      UPDATE app.body_search SET status = 'limit', ended_at = now(), updated_at = now()                   -- changed
-      WHERE id = search_id;                                                                               -- changed
-      RAISE EXCEPTION USING ERRCODE = '22023',                                                            -- changed
-        MESSAGE = 'the Search has reached its limit and has ended';                                       -- changed
-    END IF;                                                                                               -- changed
-    UPDATE app.action_record SET for_itself = true, updated_at = now(), version = version + 1 WHERE id = proposed.id; -- changed
-    RETURN;                                                                                               -- changed
-  END IF;                                                                                                 -- changed
   SELECT max(a.created_at) INTO last_use FROM app.action_record AS a
   WHERE a.provider_id = proposed.provider_id AND a.mate_id = mate AND a.capability_id = proposed.capability_id
     AND a.for_itself AND a.id <> proposed.id AND a.created_at > now() - make_interval(secs => wait_seconds);
@@ -417,18 +422,16 @@ ALTER TABLE app.pending_work ADD CONSTRAINT pending_work_kind_check
                   'consolidate', 'perceive', 'action_outcome', 'social_post', 'social_post_check', 'social_refresh',
                   'speak', 'body_change', 'search_step'));
 
--- ── Group 6, Search: for_itself actions (Search uses) do not count as "one open action" ──────────────
--- Rebuilt from 1762100000074's version with AND NOT for_itself added so a Search can propose its first
--- use even when a previous Search's for_itself action is still open (Requirement 8).
+-- ── Group 6, Search: index restored to original — only one open non-for-itself action per device ─────
+-- Requirement 8 does not need to bypass this invariant; each Search step runs its use to completion
+-- before proposing the next, so there is never more than one open for-itself action at a time.
 DROP INDEX app.action_record_one_open_per_device_idx;
 CREATE UNIQUE INDEX action_record_one_open_per_device_idx ON app.action_record (provider_id)
   WHERE finished_at IS NULL AND approval_status IN ('pending', 'approved') AND coalesce(command->>'action', '') <> 'dock'
-    AND coalesce(command->>'action', '') <> 'speak'
-    AND NOT for_itself;                                                                                       -- changed
+    AND coalesce(command->>'action', '') <> 'speak';
 
--- ── Group 6, Search: for_itself actions do not block a new proposal ───────────────────────────────────────────────────
--- A copy of 1762100000080's app.propose_device_action(), with: for_itself actions (Search uses, already open from a
--- previous or ended Search) do not count as a busy device; a new Search or propose may still go through (Requirement 8).
+-- ── Group 6, Search: propose_device_action restored — busy check reverted to include for-itself actions ─────────────
+-- Each step uses one action at a time (run to completion before proposing the next), so the original invariant holds.
 CREATE OR REPLACE FUNCTION app.propose_device_action(target_environment_id uuid, proposing_mate_id uuid, capability_name text,
                                           requested jsonb, reason text, message_id uuid, asked_in uuid,
                                           proposal_id uuid, bounds_id uuid, approved_json text, approved_sha text,
@@ -520,7 +523,6 @@ BEGIN
       AND coalesce(command->>'action', '') NOT IN ('dock', 'end-movement-loop', 'speak');
   END IF;
   IF EXISTS (SELECT 1 FROM app.action_record WHERE provider_id = body.id AND finished_at IS NULL
-             AND NOT for_itself                                                                                             -- changed
              AND coalesce(command->>'action', '') <> 'speak'
              AND (NOT (homeward OR ending) OR command->>'action' IN ('dock', 'end-movement-loop'))) THEN
     RAISE EXCEPTION USING ERRCODE = '55006', MESSAGE = CASE WHEN homeward THEN 'it is already on its way home'

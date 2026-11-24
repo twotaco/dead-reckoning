@@ -1010,8 +1010,20 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             const advance = await repositories.deviceActions.advanceBodySearchUse(
               search.id, out.resultObservationId ?? null, saw.slice(0, 200));
             if ("continue" in advance && advance.continue) {
-              await repositories.deviceActions.propose(job.environmentId, out.mateId, action.capability,
-                advance.nextSettings as Record<string, string | number>, `Search for: ${search.goal}`, null, null, { forItself: true });
+              try {
+                await repositories.deviceActions.propose(job.environmentId, out.mateId, action.capability,
+                  advance.nextSettings as Record<string, string | number>, `Search for: ${search.goal}`, null, null, { forItself: true });
+              } catch {
+                // propose refused (limit reached, device paused, capability off): end the Search (Requirement 8.4)
+                await repositories.deviceActions.endBodySearch(search.id, "stopped", "The next use was refused.");
+                await deliver(repositories, job.environmentId, {
+                  id: platformPerceptionId("search-end", search.id),
+                  kind: "told", from: "director",
+                  source: out.deviceAlias,
+                  summary: `Your search for "${search.goal}" ended: stopped. The next use could not run.`,
+                  at: new Date(now()).toISOString(),
+                }, [out.mateId]);
+              }
             } else if ("complete" in advance && advance.complete) {
               await repositories.pendingWork.enqueue({
                 environmentId: job.environmentId, kind: "search_step",
@@ -1328,7 +1340,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         if (mates.length === 0) return;
         // A Mate searches with its Body: end any running Search whose capability was turned off or removed.
         for (const mate of mates) {
-          for (const change of changes.filter((c) => c.change === "off" || c.change === "removed")) {
+          for (const change of changes.filter((c) => c.change === "off" || c.change === "removed" || c.change === "stopped")) {
             const search = await repositories.deviceActions.runningBodySearch(
               job.environmentId, mate.id, read.providerId, change.capability);
             if (search !== null) {
@@ -1400,6 +1412,19 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           const status = decision.outcome === "found" ? "found" : "gave_up";
           const foundObs = decision.outcome === "found" ? (decision.observationId ?? null) : null;
           await repositories.deviceActions.endBodySearch(searchId, status, decision.note, foundObs);
+          // Deliver the found picture as a sensed Perception so the Mate may share it (Requirement 8.4).
+          if (foundObs !== null) {
+            const foundObservation = await repositories.channel.observation(job.environmentId, foundObs);
+            if (foundObservation !== null) {
+              await deliver(repositories, job.environmentId, {
+                id: foundObservation.id, kind: "sensed",
+                source: mate.body?.alias ?? search.capabilityName,
+                summary: observationSummary(foundObservation),
+                ...deviceOutput(foundObservation),
+                at: foundObservation.at, from: "reading",
+              }, [mateId]);
+            }
+          }
           const summary = decision.outcome === "found"
             ? `Your search for "${search.goal}" found what you were looking for. ${decision.note}`
             : `Your search for "${search.goal}" ended without finding it. ${decision.note}`;
@@ -1416,11 +1441,23 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             { saw: results.map((r) => r.saw), outcome: "next", note: decision.note },
             decision.nextSettings,
           );
-          await repositories.deviceActions.propose(
-            job.environmentId, mateId, search.capabilityName,
-            (decision.nextSettings[0] ?? {}) as Record<string, string | number>,
-            `Search for: ${search.goal}`, null, null, { forItself: true },
-          );
+          try {
+            await repositories.deviceActions.propose(
+              job.environmentId, mateId, search.capabilityName,
+              decision.nextSettings[0] ?? {},
+              `Search for: ${search.goal}`, null, null, { forItself: true },
+            );
+          } catch {
+            // propose refused (limit reached, device paused, capability off): end the Search (Requirement 8.4)
+            await repositories.deviceActions.endBodySearch(searchId, "stopped", "The next use was refused.");
+            await deliver(repositories, job.environmentId, {
+              id: platformPerceptionId("search-end", searchId),
+              kind: "told", from: "director",
+              source: mate.body?.alias ?? search.capabilityName,
+              summary: `Your search for "${search.goal}" ended: stopped. The next use could not run.`,
+              at: new Date(now()).toISOString(),
+            }, [mateId]);
+          }
           log(`search_step ${searchId}: next — ${decision.note}`);
         }
       });
