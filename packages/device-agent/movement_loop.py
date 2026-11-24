@@ -75,7 +75,8 @@ DOCK_WORDS = {
 
 
 def look_again_fact(action_id: str, terminal: str, result: Dict[str, Any], facing: Optional[str],
-                    picture: bool, look_failed: bool, dock: Optional[str] = None) -> Dict[str, Any]:
+                    picture: bool, look_failed: bool, dock: Optional[str] = None,
+                    moves_left: Optional[int] = None) -> Dict[str, Any]:
     """The Look_Again's facts: how the sequence ended and what was measured. What the picture shows is the Mate's to say."""
     distance, turn = measured_totals(result)
     ending = {
@@ -84,6 +85,8 @@ def look_again_fact(action_id: str, terminal: str, result: Dict[str, Any], facin
         "hard_limit": "it reached the hard time limit",
         "execution_failure": "it stopped after a failure",
         "stale": "it did not run: the Body was no longer where the move was planned from",
+        "returning": ("it did not run, and its wheels were not tried: it is on its way home, and takes no new move "
+                      "until it is home or its way home gives up within 5 minutes"),
     }.get(terminal, terminal)
     if terminal == "guard_failure" and result.get("homeZone"):
         ending = "it stopped short of its home: it was too close to turn or move nearer"
@@ -92,6 +95,10 @@ def look_again_fact(action_id: str, terminal: str, result: Dict[str, Any], facin
     partial = any(step.get("partial") for step in result.get("stepMeasurements") or [] if isinstance(step, dict))
     stopped_part_way = " The step it stopped in was measured part-way." if partial else ""
     near = DOCK_WORDS.get(dock or "", "")
+    if moves_left == 0:
+        near += " That was the last move this search allows: it is going home by itself now."
+    elif moves_left is not None and moves_left <= 3:
+        near += " %d move%s left in this search; after the last one it goes home by itself." % (moves_left, "" if moves_left == 1 else "s")
     fact = {
         "capability": LOOK_AGAIN,
         "askedFor": action_id,
@@ -159,6 +166,7 @@ class MovementLoop(object):
         sequence, budget = loop.get("sequence"), loop.get("budget")
         last = isinstance(sequence, int) and isinstance(budget, int) and sequence >= budget
         intent = return_home.LOOP_END if (not loop or last) else return_home.LOOP_CONTINUE
+        moves_left = budget - sequence if isinstance(sequence, int) and isinstance(budget, int) else None
         looked = {}  # type: Dict[str, Any]
 
         def look(result: Dict[str, Any]) -> bool:
@@ -175,6 +183,8 @@ class MovementLoop(object):
             return not looked["failed"]
 
         result = execute(continues, intent, look)
+        if loop and last:
+            result["lastMove"] = True
         moved = any(effect.get("effect") == "propulsion" for effect in result.get("requestedEffects") or []
                     if isinstance(effect, dict))
         # A movement is never claimed successful: what it found is for the Look_Again and the Mate.
@@ -182,11 +192,13 @@ class MovementLoop(object):
         terminal = TERMINAL.get(str(result.get("terminalReason")), "execution_failure")
         if str(result.get("terminalReason", "")).startswith("admission refused: " + return_home.STALE_CONTINUATION):
             terminal = "stale"
+        if "another Movement Session is active" in str(result.get("terminalReason", "")):
+            terminal = "returning"
         if "result" not in looked:
             # The executor ended without running the hook (nothing was admitted): look now, nothing is moving.
             look(result)
         fact = look_again_fact(action_id, terminal, result, self._facing, looked.get("jpeg") is not None,
-                               looked.get("failed") is True, self._dock())
+                               looked.get("failed") is True, self._dock(), moves_left)
         delivered = False
         for _ in range(2):  # one retry: a dropped connection shouldn't end the outing
             try:

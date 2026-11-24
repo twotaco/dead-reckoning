@@ -79,6 +79,8 @@ WAKE_POLL_SECONDS = 0.2
 # After entering Safe for a step, wait this long for the floor sensors to wake (they read
 # normally about 0.6 s after Safe on the dock).
 SENSOR_WAKE_SECONDS = 0.6
+# After a wake by Wi-Fi, wait this long before Start (the Roomba boots its Open Interface).
+WAKE_BY_OTHER_SECONDS = 6.0
 # After Safe, wait this long before a song or LEDs, or the Roomba drops them.
 MODE_SETTLE_SECONDS = 0.2
 # The Roomba charges only in Passive: entering Safe stops charging at once, and
@@ -103,13 +105,21 @@ DOCK_SAMPLES = 5
 BATTERY_MIN_MV, BATTERY_MAX_MV = 10000, 18000
 CHARGING_FAULT = 5
 
-# The way home. Driving the measured route back failed on the 960: its light bumpers
-# read the dock, a wall or a cable as a blocked path, and a turn stopped part-way was
-# left out of the route, so it ended beside the dock rather than on it. Its own Seek
-# Dock (op 143) docked every time in supervised tests on 2026-11-24: sent in Safe
-# mode, from 20 cm facing away (49 s), from about 1.2 m after a turn with the dock out
-# of sight (23 s), and with the command sent again mid-dock (35 s). So the route home
-# is handed to Seek Dock from wherever the Body is; Safe Return Home's retries resend it.
+# The way home: retrace, then dock. Seek Dock (op 143) only finds the dock when its beacon
+# is close: it docked every time from within about 1.2 m on 2026-11-24, but from 6 m it
+# searched back and forth and gave up 2 to 3 m short, because a Roomba driven over the Open
+# Interface keeps no map of where it is. The board does know: every step's measured
+# distance and turn. So the way home drives back through the outing's own waypoints, in
+# reverse (a path already driven, so clear), facing forward under the forward guards, and
+# hands over to Seek Dock once it is within HANDOVER_MM of where the outing began.
+RETRACE_ARRIVED_MM = 80.0      # a waypoint counts as reached within this distance
+RETRACE_MERGE_MM = 50.0        # waypoints closer together than this are one (a turn moves nothing)
+HANDOVER_MM = 1000.0           # within this of the start, Seek Dock finds the beacon
+RETURN_LEG_MM = 1000.0         # one bounded return drive at most
+TURN_TOLERANCE_DEG = 3.0
+RETURN_STRAIGHT_MM_PER_S = 150.0
+RETURN_TURN_MM_PER_S = 100.0
+SLOW_ZONE_MM = 150.0
 
 
 # ---------------------------------------------------------------------------
@@ -186,6 +196,29 @@ def _drive_bytes(right: int, left: int) -> bytes:
     return bytes([OP_DRIVE_DIRECT]) + (right & 0xFFFF).to_bytes(2, "big") + (left & 0xFFFF).to_bytes(2, "big")
 
 
+def route_poses(completions: List[Dict[str, Any]]) -> List[Tuple[float, float, float]]:
+    """The pose at the zero origin and after each completion: each turns (degrees, left positive), then drives."""
+    x = y = heading = 0.0
+    poses = [(x, y, heading)]
+    for entry in completions:
+        heading += math.radians(float(entry["turn"]["value"]))
+        linear = float(entry["linearDistance"]["value"])
+        x += linear * math.cos(heading)
+        y += linear * math.sin(heading)
+        poses.append((x, y, heading))
+    return poses
+
+
+def retrace_path(outward_poses: List[Tuple[float, float, float]]) -> List[Tuple[float, float]]:
+    """The outing's waypoints in reverse, ending at the origin, without the point the return starts from."""
+    points = []  # type: List[Tuple[float, float]]
+    for px, py, _ in outward_poses:
+        if not points or math.hypot(px - points[-1][0], py - points[-1][1]) > RETRACE_MERGE_MM:
+            points.append((px, py))
+    points[0] = (0.0, 0.0)
+    return list(reversed(points[:-1])) if len(points) > 1 else [(0.0, 0.0)]
+
+
 def integrate(completions: List[Dict[str, Any]]) -> Tuple[float, float, float]:
     """Each completion turns (degrees, left positive) and then drives (mm, forward positive)."""
     x = y = 0.0
@@ -228,6 +261,10 @@ class Roomba960Driver(DeviceDriver):
         self._driving = False  # Safe mode was entered for propulsion
         self._resync = False  # a reply came late; its bytes may still arrive
         self._safe_at = None  # type: Optional[float]  # when Safe mode was last entered or used
+        self._alert_lights = False  # the missed-return alert's red lights are on
+        # Wakes a sleeping Roomba some other way (its Wi-Fi), set by the agent: an idle Roomba off its dock falls
+        # asleep, and nothing on USB wakes it. Called without the serial lock held for long: it only queues a command.
+        self.wake_by_other = None  # type: Optional[Callable[[], None]]
         # Safe Return Home's supervision and a bounded movement's monitoring run in
         # different threads over one serial link: one query or command at a time.
         self._io = threading.RLock()
@@ -475,17 +512,49 @@ class Roomba960Driver(DeviceDriver):
         policy: Dict[str, Any],
     ) -> Dict[str, Any]:
         """
-        The Roomba's own Seek Dock, from wherever it is: it finds the dock by its
-        infrared and docks itself. The route facts are still checked, so a session
-        whose measurements can't be read doesn't return blind.
+        Back along the outing's own waypoints, then the Roomba's own Seek Dock. ``policy``
+        may give ``outwardSteps``, how many of the completions were the outing (the rest are
+        the return so far), and ``guards``, the policy's guard names.
         """
         try:
-            integrate(ordered_step_completions)
+            poses = route_poses(ordered_step_completions)
         except (KeyError, TypeError, ValueError):
             return {"valid": False, "reason": "the route facts could not be read"}
+        x, y, heading = poses[-1]
+        if math.hypot(x, y) <= HANDOVER_MM:
+            return {"valid": True, "operations": [{
+                "kind": EFFECT_PROPULSION, "purpose": PURPOSE_RETURN, "direction": "self_return",
+                "parameters": {"dock": True}}]}
+        outward = policy.get("outwardSteps") if isinstance(policy, dict) else None
+        if isinstance(outward, bool) or not isinstance(outward, int) or not 0 <= outward <= len(ordered_step_completions):
+            outward = len(ordered_step_completions)
+        path = retrace_path(poses[:outward + 1])
+        reached = 0
+        for px, py, _ in poses[outward:]:
+            while reached < len(path) and math.hypot(px - path[reached][0], py - path[reached][1]) <= RETRACE_ARRIVED_MM:
+                reached += 1
+        tx, ty = path[reached] if reached < len(path) else (0.0, 0.0)
+        guards = policy.get("guards") if isinstance(policy, dict) else None
+        turn_guard = "turn" if isinstance(guards, (list, tuple)) and "turn" in guards else "forward"
+        dx, dy = tx - x, ty - y
+        distance = math.hypot(dx, dy)
+        bearing = math.atan2(dy, dx)
+        delta = math.degrees(math.atan2(math.sin(bearing - heading), math.cos(bearing - heading)))
+        if abs(delta) > TURN_TOLERANCE_DEG:
+            degrees = min(abs(delta), 180.0)
+            speed = max(30.0, min(RETURN_TURN_MM_PER_S, degrees * 2.0))
+            arc = math.radians(degrees) * WHEELBASE_MM / 2.0
+            return {"valid": True, "operations": [{
+                "kind": EFFECT_PROPULSION, "purpose": PURPOSE_RETURN,
+                "direction": "left" if delta > 0 else "right",
+                "parameters": {"targetTurnDegrees": round(degrees, 1), "speedMmPerS": speed,
+                               "maxSeconds": round(arc / speed * 2.0 + 2.0, 1), "guardDirection": turn_guard}}]}
+        leg = min(max(distance, 1.0), RETURN_LEG_MM)
+        speed = RETURN_STRAIGHT_MM_PER_S if leg > SLOW_ZONE_MM else max(30.0, leg)
         return {"valid": True, "operations": [{
-            "kind": EFFECT_PROPULSION, "purpose": PURPOSE_RETURN, "direction": "self_return",
-            "parameters": {"dock": True}}]}
+            "kind": EFFECT_PROPULSION, "purpose": PURPOSE_RETURN, "direction": "forward",
+            "parameters": {"targetLinearMm": round(leg, 1), "speedMmPerS": speed,
+                           "maxSeconds": round(leg / speed * 2.0 + 2.0, 1)}}]}
 
     def _dock_visible(self) -> bool:
         values = self._query([17, 53], 0.05)
@@ -523,6 +592,7 @@ class Roomba960Driver(DeviceDriver):
         if "lights" in outputs:
             # Check-robot LED on, power light full red at full intensity.
             ok = self._write(bytes([OP_LEDS, 0x08, 255, 255])) and ok
+            self._alert_lights = True
         return {"played": ok, "outputs": list(outputs)}
 
     def dock_nearby(self) -> Optional[str]:
@@ -545,6 +615,29 @@ class Roomba960Driver(DeviceDriver):
         values = self._query([34], 0.1)
         return values is not None and bool(values[34] & 0x02)
 
+    @_serialized
+    def settle_away(self) -> Dict[str, Any]:
+        """
+        Away from the dock with nothing moving or signalling (the caller has checked), the Roomba stays in Safe mode,
+        so the board keeps control: an idle Passive Roomba off the dock falls asleep and USB can't wake it. But it
+        should not look broken: the alert's red lights go back to the normal green power light. Left as it was on
+        2026-11-24, it showed a red ! until someone lifted it. Never opens the link.
+        """
+        if self._link is None or self._driving:
+            return {}
+        if self._safe_at is not None and self._monotonic() - self._safe_at < REST_AFTER_SECONDS:
+            return {}
+        values = self._query([34, 35], 0.1)
+        if values is None or values[35] != MODE_SAFE or values[34] & 0x02:
+            return {}
+        done = {}  # type: Dict[str, Any]
+        if self._alert_lights:
+            if self._write(bytes([OP_LEDS, 0x00, 0, 255])):  # check-robot off, power light green
+                self._alert_lights = False
+                done["lights"] = "normal"
+            self._safe_at = None  # an LED write is not use of Safe mode for resting
+        return done
+
     def dock_visibility(self) -> Optional[Dict[str, int]]:
         """Raw infrared values, for the supervised validation only."""
         values = self._query([17, 53], 0.05)
@@ -552,9 +645,24 @@ class Roomba960Driver(DeviceDriver):
 
     @_serialized
     def wake(self) -> Dict[str, Any]:
-        """Opens the link (Start, then up to WAKE_SECONDS for an answer) if it isn't open yet."""
+        """
+        Opens the link (Start, then up to WAKE_SECONDS for an answer) if it isn't open yet. If the Roomba doesn't
+        answer (asleep away from its dock), wakes it another way when one is set, then Start again and wait.
+        """
         try:
-            self._connection()
+            link = self._connection()
+            if self._resync or self._query_locked([35], 0.2) is None:
+                if self.wake_by_other is None:
+                    return {"awake": False}
+                self.wake_by_other()
+                self._sleep(WAKE_BY_OTHER_SECONDS)
+                link.discard_input()
+                link.write(bytes([OP_START]))
+                self._resync = False
+                self._await_wake(link)
+                if self._resync:
+                    return {"awake": False, "wokenByOther": True}
+                return {"awake": True, "wokenByOther": True}
         except OSError:
             self._drop_link()
             return {"awake": False}

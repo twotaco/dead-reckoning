@@ -1964,6 +1964,11 @@ class ReturnSupervisor(object):
         if session.get("loopWaiting") is True:
             session["loopWaiting"] = False  # a returning session never takes another sequence
         session["returnReason"] = reason
+        # The outing's own Step Completions end here; return's own follow (route retrace), numbered on from them:
+        # a loop's sequence offset applies to its outward sequences only (2026-11-24: left in place, it refused
+        # the first return step as out of order, and the return halted where it stood).
+        session["returnFromStep"] = len(session["stepCompletions"])
+        session.pop("loopStepOffset", None)
         session["firstReturnAt"] = _iso(now)
         session["absoluteReturnDeadline"] = _iso(now + deadline_seconds)
         session["transitions"].append(
@@ -2292,7 +2297,36 @@ class ReturnSupervisor(object):
         self._last_self_return = now
         self._perform(effect)
 
+    def _can_self_return(self) -> bool:
+        """Whether the model has a return of its own (Seek Dock) to fall back on when its route is blocked."""
+        return any(method.get("kind") == "self_returning" for method in self._snapshot.parsed_policy.return_methods)
+
+    def _route_blocked(self, session: Dict[str, Any], reading: Dict[str, Any], problem: str,
+                       stop_response: Optional[Dict[str, Any]] = None) -> None:
+        """
+        A guard blocked the route home. With a return of the model's own, stop, record the cause, and hand the
+        rest of the way to it (the deadline alert still follows if that fails too); without one, it is a
+        Blocked Return Path, as before.
+        """
+        if not self._can_self_return():
+            if stop_response is None:
+                self._guard_stop(session, reading, PURPOSE_RETURN, problem)
+            else:
+                self._stop_then_record_guard(session, dict(reading, problem=problem), PHASE_ALERTED, problem,
+                                             stop_response=stop_response)
+                self._return_halted_reason = "the return path is blocked"
+            return
+        self._stop_then_record_guard(session, dict(reading, problem=problem), PHASE_RETURN_IN_PROGRESS, problem,
+                                     stop_response=stop_response)
+        current = self._active_session()
+        if current is not None and current.get("routeBlocked") is not True:
+            self._commit_session(current, lambda s: s.__setitem__("routeBlocked", True), stop_on_failure=False)
+
     def _advance_route_return(self, session: Dict[str, Any]) -> None:
+        if session.get("routeBlocked") is True:
+            # The route home was blocked: the model's own return from here (Seek Dock and its retries).
+            self._advance_self_return(session)
+            return
         completions = session["stepCompletions"]
         problem = _route_facts_problem(session.get("departurePoint"), completions)
         if problem is not None:
@@ -2333,8 +2367,8 @@ class ReturnSupervisor(object):
         reading = self._read_guard(guard_direction, rule)
         problem = self._guard_problem(reading["reading"], guard_direction, rule, reading["elapsed"])
         if problem is not None:
-            # Stop first; then save the cause, the alerted transition, and the alert.
-            self._guard_stop(session, reading["reading"], PURPOSE_RETURN, problem)
+            # Stop first; then save the cause, and either hand over to the model's own return or alert.
+            self._route_blocked(session, reading["reading"], problem)
             return
         target = _operation_target(effect)
         if target is None:
@@ -2404,11 +2438,9 @@ class ReturnSupervisor(object):
             current = self._active_session()
             if current is not None:
                 try:
-                    self._stop_then_record_guard(current, dict(guard_failure[0], problem=guard_failure[1]),
-                                                 PHASE_ALERTED, guard_failure[1], stop_response=stop)
+                    self._route_blocked(current, guard_failure[0], guard_failure[1], stop_response=stop)
                 except OSError:
-                    pass  # propulsion stays frozen; the deadline alert follows
-            self._return_halted_reason = "the return path is blocked"
+                    self._return_halted_reason = "the return path is blocked"  # propulsion stays frozen; the deadline alert follows
             return
         if not stopped:
             failure = failure or "the return step could not be stopped"
@@ -2430,11 +2462,14 @@ class ReturnSupervisor(object):
         return float(linear["value"]), float(turn["value"])
 
     def _route_policy(self, session: Dict[str, Any]) -> Dict[str, Any]:
+        outward = session.get("returnFromStep")
         return {
             "deviceModelId": self._snapshot.parsed_policy.device_model_id,
             "returnMethod": session["returnMethod"],
             "units": {"linearDistance": ROUTE_LINEAR_UNIT, "turn": ROUTE_TURN_UNIT},
             "settings": dict(self._snapshot.owner_settings.values),
+            "guards": sorted(self._snapshot.parsed_policy.directional_guards),
+            **({"outwardSteps": outward} if isinstance(outward, int) and not isinstance(outward, bool) else {}),
         }
 
     def _read_guard(self, direction: str, rule: Dict[str, Any]) -> Dict[str, Any]:
@@ -2986,6 +3021,13 @@ def route_so_far(supervisor: ReturnSupervisor, movement_session_id: str) -> Dict
         session = supervisor._require_session(movement_session_id)  # noqa: SLF001
         return {"departedHome": session.get("departedHome") is True,
                 "completions": copy.deepcopy(session["stepCompletions"])}
+
+
+def returning_session(supervisor: ReturnSupervisor) -> Optional[str]:
+    """The Movement Session being taken home right now (Return_In_Progress), or None."""
+    with supervisor._lock:  # noqa: SLF001
+        session = supervisor._active_session()  # noqa: SLF001
+        return session["sessionId"] if session is not None and session["phase"] == PHASE_RETURN_IN_PROGRESS else None
 
 
 def end_waiting(supervisor: ReturnSupervisor, reason: str) -> bool:

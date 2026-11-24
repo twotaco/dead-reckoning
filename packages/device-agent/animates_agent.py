@@ -59,6 +59,7 @@ except ImportError:
 VERSION = "0.7.0"
 SUPERVISE_SECONDS = 1  # well inside Safe Return Home's 5-second detection and start delays
 REST_CHECK_SECONDS = 5  # how often the board lets a Body at home go back to charging
+SETTLE_SECONDS = 5  # how often, idle away from home, the board settles the Roomba's lights
 RETURN_SYNC_SECONDS = 60  # how often the board fetches the owner's return settings and reports status
 MOVEMENT_SYNC_SECONDS = 60  # how often the board fetches the owner's movement settings and reports status
 # The hard limit on one bounded movement action, the same cap a run has. A sequence's
@@ -1027,12 +1028,43 @@ class SafeReturnHome:
             log(f"Couldn't report return safety yet: {error}")
 
     def rest(self) -> None:
-        """At home with nothing moving, the Driver puts the Body back where it charges."""
+        """
+        With nothing moving, the Driver puts the Body back in its own hands: on the dock it charges; away from it,
+        once no Movement Session runs and any alert has finished signalling, its buttons work and the red lights clear.
+        """
         try:
             if self.driver.rest_at_home().get("rested"):
                 log("Back on the dock with nothing moving: the Roomba can charge again.")
         except Exception as error:  # noqa: BLE001 - resting is best effort; supervision goes on
             log(f"Couldn't let the Body rest at home: {error}")
+
+    def idle_away(self) -> bool:
+        """No Movement Session runs and no alert is still signalling: the Body is idle, wherever it is."""
+        state = self.store.get_state() or {}
+        active = state.get("activeSession")
+        if isinstance(active, dict) and active.get("phase") not in ("returned", "alerted"):
+            return False
+        return not any((alert.get("localSignal") or {}).get("reservedRepetitions", 0) < (alert.get("localSignal") or {}).get("cap", 0)
+                       for alert in state.get("pendingAlerts") or [])
+
+    def settle(self) -> None:
+        """Idle away from home: the alert's red lights go back to normal (see the Driver's settle_away)."""
+        settle_away = getattr(self.driver, "settle_away", None)
+        if settle_away is None or self.supervisor is None or not self.idle_away():
+            return
+        try:
+            done = settle_away()
+        except Exception as error:  # noqa: BLE001 - best effort; supervision goes on
+            log(f"Couldn't settle the Body: {error}")
+            return
+        if done.get("lights"):
+            log("Idle away from home: the alert's red lights are off.")
+
+    def settle_forever(self) -> None:
+        """While idle away from home, puts the Body's lights back to normal once its alert has finished."""
+        while True:
+            self.settle()
+            self.clock.sleep(SETTLE_SECONDS)
 
     def forever(self) -> None:
         last_sync = last_rest = None
@@ -1052,6 +1084,41 @@ class SafeReturnHome:
             self.clock.sleep(SUPERVISE_SECONDS)
 
 
+# The Roomba's own missions: while one runs it is awake, and a Wi-Fi "stop" would end it (its docking, say).
+ROOMBA_MISSION_PHASES = ("run", "hmUsrDock", "hmMidMsn", "hmPostMsn", "evac")
+
+
+def wake_roomba_by_wifi() -> None:
+    """
+    Wakes a sleeping Roomba over its Wi-Fi with "stop", which moves nothing. Asleep away from its dock, it answers
+    nothing on USB, not even Start; one Wi-Fi "stop" woke it and Start then worked (verified on 2026-11-24, with
+    nobody near it). Never sent while the Roomba runs a mission of its own.
+    """
+    watcher = ROOMBA_WATCHER
+    if watcher is not None and watcher.connected:
+        if watcher.phase() in ROOMBA_MISSION_PHASES:
+            return
+        log("The Roomba didn't answer over USB: waking it over Wi-Fi.")
+        watcher.send_command("stop")
+        return
+    login = roomba_login()
+    if login is None:
+        return
+    robot = Roomba(login)
+    try:
+        robot.connect()
+        robot.read(2)
+        if ((robot.state.get("cleanMissionStatus") or {}).get("phase")) in ROOMBA_MISSION_PHASES:
+            return
+        log("The Roomba didn't answer over USB: waking it over Wi-Fi.")
+        robot.command("stop")
+        robot.read(2)
+    except Exception as error:  # noqa: BLE001 - best effort: the caller still finds it asleep and says so
+        log(f"Couldn't wake the Roomba over Wi-Fi: {error}")
+    finally:
+        robot.close()
+
+
 def start_safe_return_home(config: dict, port: str | None = None, driver=None, store_path: str | None = None):
     """Safe Return Home for a Roomba wired by USB, started and recovered; None when it can't run here."""
     if return_home is None or roomba_960_driver is None:
@@ -1065,6 +1132,7 @@ def start_safe_return_home(config: dict, port: str | None = None, driver=None, s
         wired = port
         driver = roomba_960_driver.Roomba960Driver(
             lambda: roomba_960_driver.SerialTransport(usb_open_interface_port() or wired))
+        driver.wake_by_other = wake_roomba_by_wifi
     safety = SafeReturnHome(config, driver, store_path)
     safety.start()
     return safety
@@ -1371,6 +1439,13 @@ class ActionRunner:
         if self.watcher.phase() == "charge":
             self.finish(claimed, "not_sent", "successful", "It was already on the dock.", keep_ledger)
             return True
+        returning = self._returning_session()
+        if not keep_ledger and returning is not None:
+            # Safe Return Home is already taking it home: nothing to send, and nothing to wait for here, so the Mate's
+            # other actions aren't held up for 4 minutes (2026-11-24).
+            self.finish(claimed, "not_sent", "inconclusive",
+                        "It's already on its way home: Safe Return Home is taking it, and gives up within 5 minutes if it can't get there.")
+            return False
         if (not keep_ledger and self.supervisor is not None and return_home is not None
                 and return_home.waiting_session(self.supervisor) is not None):
             # Away in a Movement_Loop: Safe Return Home ends the wait and takes it home with Seek Dock.
@@ -1393,6 +1468,12 @@ class ActionRunner:
         self.finish(claimed, "sent", "inconclusive",
                     f"It was sent home, but wasn't on the dock after 4 minutes (it was {self.describe_phase()}).", keep_ledger)
         return False
+
+    def _returning_session(self) -> str | None:
+        """The Movement Session Safe Return Home is taking home right now, if any."""
+        if self.supervisor is None or return_home is None:
+            return None
+        return return_home.returning_session(self.supervisor)
 
     def run_for(self, seconds: int, each_second=None) -> dict | None:
         """Lets a run go on for its time unless someone sends it home first; returns that request.
@@ -1889,6 +1970,7 @@ def main() -> int:
         log("Safe Return Home is running" + (" and governing movement." if safety.supervisor is not None else
                                              "; it governs movement once the owner saves return settings."))
         start_background(safety.forever)
+        start_background(safety.settle_forever)
     movement = None
     if safety is not None and bounded_movement is not None:
         movement = BoundedMovement(config, safety)

@@ -1293,11 +1293,20 @@ def result_response(result: Dict[str, Any], summary: str) -> Dict[str, Any]:
     return response
 
 
+def _own_steps_done(result: Dict[str, Any]) -> int:
+    """The Mate's own steps saved, not counting the undock's (its steps come first in the session)."""
+    return max(0, len(result.get("durableStepCompletionIds") or []) - len(result.get("undock") or []))
+
+
 def describe_result(result: Dict[str, Any], steps: int) -> str:
     """One plain sentence of facts: what was asked, what was done, how it ended. No claim it got anywhere."""
-    done = len(result.get("durableStepCompletionIds") or [])
+    done = _own_steps_done(result)
     reason = result.get("terminalReason") or "unknown"
     if result.get("movementSessionId") is None:
+        if "another Movement Session is active" in reason:
+            # 2026-11-24: told only "Nothing moved", a Mate concluded its wheels were jammed. Its wheels were never tried.
+            return ("Nothing moved, and its wheels were not tried: it is on its way home (Safe Return Home is taking it), "
+                    "and takes no new move until it is home, or until its way home gives up within 5 minutes.")
         return "Nothing moved: %s." % reason
     ending = {
         END_COMPLETE: "all steps were stopped, measured and saved",
@@ -1305,14 +1314,15 @@ def describe_result(result: Dict[str, Any], steps: int) -> str:
         END_HARD_LIMIT: "it reached the hard time limit",
         END_FAILURE: "it stopped after a failure",
     }.get(reason, reason)
-    return ("Ran %d of %d steps; %s. Safe Return Home now takes it home." % (done, steps, ending))
+    why = " That was the last move this search allows." if result.get("lastMove") else ""
+    return ("Ran %d of %d steps; %s.%s Safe Return Home now takes it home." % (done, steps, ending, why))
 
 
 def describe_loop_result(result: Dict[str, Any], steps: int, phase: Optional[str]) -> str:
     """The same facts as describe_result, for a sequence in a Movement_Loop: it may wait for the next one."""
     if result.get("movementSessionId") is None or phase != "moving":
         return describe_result(result, steps)
-    done = len(result.get("durableStepCompletionIds") or [])
+    done = _own_steps_done(result)
     return "Ran %d of %d steps; all steps were stopped, measured and saved. It waits where it stopped for the next move." % (done, steps)
 
 

@@ -566,3 +566,31 @@ class LookAgainWords(unittest.TestCase):
         self.assertNotIn("dock", plain)
         self.assertNotIn("dock", plain["summary"])
         self.assertIn("signal", movement_loop.look_again_fact("a-1", "completed", {}, None, True, False, "in view")["summary"])
+
+
+class LastMovesAndRefusals(unittest.TestCase):
+    def test_the_last_moves_are_counted_down_and_the_last_one_says_it_goes_home(self):
+        for left, words in ((5, None), (3, "3 moves left"), (1, "1 move left"), (0, "last move this search allows")):
+            fact = movement_loop.look_again_fact("a-1", "completed", {}, None, True, False, None, left)
+            if words is None:
+                self.assertNotIn("left in this search", fact["summary"])
+            else:
+                self.assertIn(words, fact["summary"])
+
+    def test_a_move_refused_while_it_goes_home_says_why_and_that_its_wheels_were_not_tried(self):
+        import bounded_movement as bm
+        said = bm.describe_result({"movementSessionId": None,
+                                   "terminalReason": "admission refused: another Movement Session is active for this Body"}, 1)
+        self.assertIn("wheels were not tried", said)
+        self.assertIn("on its way home", said)
+        self.assertIn("last move this search allows",
+                      bm.describe_result({"movementSessionId": "s", "terminalReason": "complete", "lastMove": True,
+                                          "durableStepCompletionIds": ["s:1"]}, 1))
+
+
+class StepCountWords(unittest.TestCase):
+    def test_the_undock_steps_are_not_counted_as_the_mates_own(self):
+        import bounded_movement as bm
+        result = {"movementSessionId": "s", "terminalReason": "complete", "undock": [{}, {}],
+                  "durableStepCompletionIds": ["s:1", "s:2", "s:3"]}
+        self.assertTrue(bm.describe_loop_result(result, 1, "moving").startswith("Ran 1 of 1 steps"))

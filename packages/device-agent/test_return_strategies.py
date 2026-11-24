@@ -264,7 +264,8 @@ class TestProperty8StrategyInputs(unittest.TestCase):
                 # Only the zero origin, ordered measured facts, and policy.
                 self.assertEqual(origin, session["departurePoint"])
                 self.assertEqual(facts, session["stepCompletions"][:len(facts)])
-                self.assertEqual(policy_keys, ["deviceModelId", "returnMethod", "settings", "units"])
+                # (guards and outwardSteps let the Driver retrace the outing: still only the policy and these facts.)
+                self.assertEqual(policy_keys, ["deviceModelId", "guards", "outwardSteps", "returnMethod", "settings", "units"])
             rig.driver.reconstruct_calls.clear()
         x, y, _ = integrate(rig.session()["stepCompletions"])
         self.assertLess(math.hypot(x, y), 5.0)
@@ -433,10 +434,14 @@ class TestReturnAndRecovery(unittest.TestCase):
         rig.sup.movement_ended(sid, "complete")
         self.assertEqual(return_effects(rig.trace), [])
         tail = [t for t in rig.trace if t[0] in ("effect", "write")]
-        self.assertEqual(tail[-2:], [("effect", "stop", None), ("write",)])
+        # Stop first, then the cause is saved (and that the route is blocked).
+        stop = tail.index(("effect", "stop", None))
+        self.assertEqual(tail[stop + 1:], [("write",), ("write",)])
         self.assertEqual(rig.session()["causalReadings"][-1]["kind"], "guard")
+        # It never drives the blocked route; the model's own return takes over from where it stopped.
         tick_for(rig, 10)
-        self.assertEqual(return_effects(rig.trace), [])
+        self.assertTrue(rig.session()["routeBlocked"])
+        self.assertEqual(rig.session()["phase"], PHASE_RETURN_IN_PROGRESS)
 
     def test_malformed_route_facts_halt_without_guessing(self):
         rig = Rig(driver_cls=RouteDriver)
@@ -466,7 +471,7 @@ class TestReturnAndRecovery(unittest.TestCase):
         self.assertEqual(return_effects(rig.trace), [])
         self.assertFalse(rig.sup.authorize_effect(sid, drive("return"))["performed"])
 
-    def test_a_guard_failure_mid_step_stops_then_saves_the_partial_step_then_alerts(self):
+    def test_a_guard_failure_mid_step_stops_then_saves_the_partial_step_then_hands_over_to_its_own_return(self):
         rig = Rig(driver_cls=RouteDriver)
         sid = outward(rig, [completion(1, 800.0, 0.0), completion(2, 0.0, 180.0)])  # out, then turned to face home
         rig.driver.samples = 0
@@ -477,12 +482,15 @@ class TestReturnAndRecovery(unittest.TestCase):
         start = moves.index(("effect", "propulsion", "return"))
         # Stop is the next effect after the start; only then the writes.
         self.assertEqual(moves[start + 1], ("effect", "stop", None))
-        self.assertEqual(moves[start + 2:], [("write",), ("write",)])
+        self.assertTrue(all(t == ("write",) for t in moves[start + 2:]))
         session = rig.session()
         partial = session["stepCompletions"][-1]
         self.assertGreater(partial["linearDistance"]["value"], 0)  # what really moved is saved
         self.assertLess(partial["linearDistance"]["value"], 800)
-        self.assertEqual(session["phase"], "alerted")
+        # The model has a return of its own: the blocked route hands over to it, and only the deadline alerts.
+        self.assertEqual(session["phase"], PHASE_RETURN_IN_PROGRESS)
+        self.assertTrue(session["routeBlocked"])
+        self.assertEqual(rig.saved().get("pendingAlerts", []), [])
 
     def test_a_step_that_overruns_its_time_cap_stops_and_halts(self):
         class SlowRoute(RouteDriver):
@@ -547,3 +555,25 @@ class TestReturnAndRecovery(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LoopThenRouteReturnTest(unittest.TestCase):
+    def test_after_a_loop_of_several_sequences_the_route_home_saves_its_own_steps(self):
+        # 2026-11-24: a loop's sequence offset stayed on the session, so the first return step was refused as out of
+        # order ("the next Step Completion is sequence 28") and the return halted where it stood.
+        rig = Rig(driver_cls=RouteDriver)
+        sid = rig.sup.admit({"actionId": "a1"}, *ROUTE)
+        rig.sup.append_state_transition(sid, {"phase": "moving", "reason": "bounded movement sequence"})
+        assert rig.sup.authorize_effect(sid, drive())["performed"]
+        rig.sup.append_step_completion(sid, completion(1, 600.0, 0.0))
+        rig.sup.movement_ended(sid, "complete", loop="continue")
+        self.assertEqual(rig.sup.admit({"actionId": "a2", "continuesActionId": "a1"}, *ROUTE), sid)
+        assert rig.sup.authorize_effect(sid, drive())["performed"]
+        rig.sup.append_step_completion(sid, completion(1, 600.0, 90.0))  # its own step 1: the session's step 2
+        rig.sup.movement_ended(sid, "complete", loop="end")
+        tick_for(rig, 30)
+        session = rig.session()
+        self.assertEqual(session["returnFromStep"], 2)
+        self.assertGreater(len(session["stepCompletions"]), 2)
+        self.assertEqual([c["sequence"] for c in session["stepCompletions"]], list(range(1, len(session["stepCompletions"]) + 1)))
+        self.assertIsNone(rig.sup._return_halted_reason)  # noqa: SLF001

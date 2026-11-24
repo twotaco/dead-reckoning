@@ -366,15 +366,17 @@ class TestImmediateGuardAndStopOrder(unittest.TestCase):
         self.assertEqual(len(alerts(later)), 1)
         self.assertEqual(later.session()["phase"], PHASE_ALERTED)
 
-    def test_route_return_guard_failure_is_a_blocked_path(self):
+    def test_route_return_guard_failure_hands_over_to_the_models_own_return(self):
         rig = Rig(driver_cls=RouteDriver)
         sid = outward(rig, [completion(1, 500.0, 0.0)])
         rig.driver.guard_safe = False
         rig.trace.clear()
         rig.sup.movement_ended(sid, "complete")
         self.assertEqual(return_effects(rig.trace), [])
-        self.assertEqual(rig.session()["phase"], PHASE_ALERTED)
-        self.assertEqual(len(alerts(rig)), 1)
+        # A model with a return of its own (Seek Dock) takes it from there; the alert waits for the deadline.
+        self.assertEqual(rig.session()["phase"], PHASE_RETURN_IN_PROGRESS)
+        self.assertTrue(rig.session()["routeBlocked"])
+        self.assertEqual(alerts(rig), [])
 
     def test_record_guard_stop_blocked_from_outward_movement_sets_deadline_then_alerts(self):
         rig = Rig()

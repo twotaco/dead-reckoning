@@ -450,17 +450,39 @@ class TestMeasurement(unittest.TestCase):
         roomba.ticks = [8000.0, 8000.0]  # about 3.5 m in one step
         self.assertFalse(driver.measure_step_completion(start, {})["valid"])
 
-    def test_the_way_home_is_seek_dock_from_anywhere(self):
-        # 2026-11-24: driving the route back read the dock, walls and cables as a blocked path;
-        # Seek Dock docked from 20 cm and from about 1.2 m out with the dock out of sight.
+    def test_near_its_start_the_way_home_is_seek_dock(self):
+        # Within about 1 m Seek Dock found the beacon every time on 2026-11-24.
         driver, roomba, _ = make()
         for out in ([completion(1, 600.0, 0.0), completion(2, 300.0, 90.0)], [completion(1, 10.0, 0.0)], [],
                     [completion(1, -106.9, 0.1), completion(2, 1.1, 33.1), completion(3, 107.6, 0.2)]):
-            for beacon in (0, 161):
-                roomba.values[17] = beacon
-                plan = driver.reconstruct_return({}, out, {})
-                self.assertTrue(plan["valid"])
-                self.assertEqual([op["direction"] for op in plan["operations"]], ["self_return"])
+            plan = driver.reconstruct_return({}, out, {"outwardSteps": len(out)})
+            self.assertEqual([op["direction"] for op in plan["operations"]], ["self_return"])
+
+    def test_far_out_it_retraces_the_outing_through_its_own_waypoints_then_docks(self):
+        # From 6 m Seek Dock searched blind and gave up 2 to 3 m short: the board retraces the path it drove.
+        driver, roomba, _ = make()
+        out = [completion(1, 1500.0, 0.0), completion(2, 0.0, 90.0), completion(3, 1500.0, 0.0)]  # out, left, out
+        done = list(out)
+        visited = []
+        for _ in range(20):
+            plan = driver.reconstruct_return({}, done, {"outwardSteps": len(out), "guards": ["forward", "reverse", "turn"]})
+            op = plan["operations"][0]
+            if op["direction"] == "self_return":
+                break
+            params = op["parameters"]
+            if op["direction"] == "forward":
+                done.append(completion(len(done) + 1, params["targetLinearMm"], 0.0))
+                visited.append(rd.route_poses(done)[-1][:2])
+            else:
+                self.assertEqual(params["guardDirection"], "turn")
+                sign = 1.0 if op["direction"] == "left" else -1.0
+                done.append(completion(len(done) + 1, 0.0, sign * params["targetTurnDegrees"]))
+        else:
+            self.fail("it never handed over to Seek Dock")
+        # It went back through the corner it drove, not across it, and handed over within 1 m of the start.
+        self.assertTrue(any(math.hypot(x - 1500.0, y) < 100 for x, y in visited), visited)
+        x, y, _ = rd.route_poses(done)[-1]
+        self.assertLessEqual(math.hypot(x, y), rd.HANDOVER_MM + 1)
 
     def test_unreadable_route_facts_are_not_planned(self):
         driver, _, _ = make()
@@ -681,3 +703,57 @@ class TestFixedDescriptorsAndValidation(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SettleAwayTest(unittest.TestCase):
+    """Idle away from the dock after a missed return: normal lights, still in Safe mode."""
+
+    def alerted(self):
+        driver, roomba, clock = make()
+        roomba.values[34] = 0  # away from the dock
+        driver.play_local_alert({"patternId": "missed_return_alert"}, ["sound", "lights"])
+        clock.mono += rd.REST_AFTER_SECONDS
+        return driver, roomba, clock
+
+    def test_the_alert_lights_go_back_to_normal_and_it_stays_in_safe_mode(self):
+        driver, roomba, clock = self.alerted()
+        self.assertEqual(driver.settle_away(), {"lights": "normal"})
+        self.assertEqual(roomba.sent(rd.OP_LEDS)[-1], [rd.OP_LEDS, 0, 0, 255])
+        self.assertEqual(roomba.mode, rd.MODE_SAFE)  # never Passive away from the dock: it would fall asleep
+        self.assertEqual(driver.settle_away(), {})  # once
+
+    def test_nothing_on_the_dock_or_while_driving(self):
+        driver, roomba, clock = self.alerted()
+        roomba.values[34] = 0x02
+        self.assertEqual(driver.settle_away(), {})
+        roomba.values[34] = 0
+        driver.perform_effect({"kind": "propulsion", "purpose": "movement", "direction": "forward",
+                               "parameters": {"speedMmPerS": 100}})
+        self.assertEqual(driver.settle_away(), {})
+
+
+class WakeByOtherTest(unittest.TestCase):
+    """Asleep away from its dock, a Roomba answers nothing on USB; its Wi-Fi wakes it (verified 2026-11-24)."""
+
+    def test_a_sleeping_roomba_is_woken_another_way_then_taken_back(self):
+        driver, roomba, clock = make()
+        driver._connection()  # noqa: SLF001 - the link is open, as the agent keeps it
+        roomba.asleep = 10 ** 6  # it fell asleep: nothing on USB answers
+        woken = []
+
+        def by_wifi():
+            woken.append(True)
+            roomba.asleep = 0
+
+        driver.wake_by_other = by_wifi
+        self.assertEqual(driver.wake(), {"awake": True, "wokenByOther": True})
+        self.assertEqual(woken, [True])
+        # Awake: no second wake.
+        self.assertEqual(driver.wake(), {"awake": True})
+        self.assertEqual(woken, [True])
+
+    def test_without_another_way_it_says_it_is_asleep(self):
+        driver, roomba, clock = make()
+        driver._connection()  # noqa: SLF001
+        roomba.asleep = 10 ** 6
+        self.assertEqual(driver.wake(), {"awake": False})

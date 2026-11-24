@@ -149,3 +149,15 @@ class OutingActivityTest(unittest.TestCase):
                 runner.handlers = lambda: {"bounded-movement-sequence": lambda c, command: None}
                 runner.run(claimed({"action": "bounded-movement-sequence"}))
             self.assertEqual(len(noted), 2)
+
+
+class GoHomeWhileReturningTest(unittest.TestCase):
+    def test_going_home_while_safe_return_home_takes_it_home_answers_at_once(self):
+        watcher = Watcher()
+        runner = Runner(watcher)
+        runner._supervisor = object()  # noqa: SLF001
+        with mock.patch.object(animates_agent.return_home, "returning_session", lambda supervisor: "s-1"):
+            runner.run(claimed({"action": "dock"}))
+        self.assertEqual(watcher.sent, [])
+        self.assertEqual(runner.finished[-1][:2], ("not_sent", "inconclusive"))
+        self.assertIn("already on its way home", runner.finished[-1][2])
