@@ -2060,6 +2060,16 @@ class TestTapoReadings(TapoCase):
         self.driver().read_pass()
         self.assertEqual(self.features_reported(), ["state:device_on"])
 
+    def test_a_bulb_in_colour_mode_reads_as_colour_mode_and_not_as_zero_kelvin(self):
+        driver = self.driver()
+        driver.read_pass()
+        self.reports.clear()
+        self.fake._state.update({"hue": 320, "saturation": 100, "color_temp": 0})
+        driver.read_pass()
+        white = [r for r in self.reports if r["feature"] == "state:color_temp"]
+        self.assertEqual([(r["value"], r["summary"]) for r in white], [(0, "White temperature off: the light is in colour mode")])
+        self.assertNotIn("0 K", " ".join(r["summary"] for r in self.reports))
+
     def test_a_state_changed_by_hand_is_reported_on_the_next_read(self):
         driver = self.driver()
         driver.read_pass()

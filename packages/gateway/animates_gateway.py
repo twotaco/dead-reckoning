@@ -46,7 +46,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.5.3"
+VERSION = "0.5.4"
 DEVICE_LOOP_SECONDS = 300
 # How often the gateway looks for a changed login between passes, so rerunning
 # `login` (say, after a camera moves to a new address) reconnects it in seconds.
@@ -2460,6 +2460,9 @@ class TapoLocalDriver:
         label = str(capability).split(".")[-1].replace("-", " ").capitalize()
         if isinstance(value, bool):
             return f"{label} is {'on' if value else 'off'}"
+        if field == "color_temp" and value == 0:
+            # A bulb in colour mode reports color_temp 0. "0 K" reads like a fault; the value itself is still sent.
+            return f"{label} off: the light is in colour mode"
         unit = TAPO_UNITS.get(field)
         return f"{label} {value}{' ' + unit if unit else ''}"
 

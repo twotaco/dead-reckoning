@@ -1,5 +1,13 @@
 # Requirements Document
 
+## Replaced requirements
+
+Requirements here that a later story has taken over. The story named in a row is the only place that requirement is now edited. Stories add their own rows; nothing else in this spec changes.
+
+| Requirement | Replaced by | Date |
+|---|---|---|
+| 2.8 (a contributor adds a Tapo model in the "Add a device model" form) | The registry fills itself, item (1), in the [Devices and bodies epic](../../../docs/epics/devices-and-bodies.md): the form is removed, and a model enters the registry from the device itself. That story has no spec yet. | 2026-11-21 |
+
 ## Introduction
 
 Tapo Plugs and Lights Through the Gateway lets a maker bring their TP-Link Tapo smart plugs and bulbs into a World. A Mate can switch a plug, and set a light's power, brightness, white temperature and colour. Each device is an ordinary device with its own card and capabilities, and it can have its own Mate or stay a plain tool. The first two devices are a colour bulb (Tapo L530E) and a plug (Tapo P105). The colour bulb is the new device the hackathon video shows joining the crew through Kiro.

@@ -29,7 +29,7 @@ Ask Kiro something like "add my camera to my World". Kiro:
 4. proposes a Mate for it, and waits again;
 5. tells you to verify the device on its page in Animates.
 
-If your device's model is not in the registry, Kiro tells you to add it in the Animates web form and stops.
+If your device's model is not in the registry yet, Kiro says it can't be added from here, asks you to ask the Animates team to add it, and stops.
 
 ## What it adds
 
