@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import type { ChannelMessageRecord, PerceivePayload, TenantRepositories } from "@dead-reckoning/postgres";
 
@@ -65,6 +65,16 @@ export async function deliver(
   await repositories.pendingWork.enqueue({
     environmentId, kind: "perceive", payload, dedupeKey: `perceive:${perception.id}`,
   });
+}
+
+/**
+ * The id of a Perception the platform gives a Mate privately, worked out from what it is for (such as the job and the
+ * Mate), so a retried job delivers it once: its dedupe key is perceive:<id>. A UUID in form, from a SHA-256 of the parts.
+ */
+export function platformPerceptionId(...parts: readonly string[]): string {
+  const hex = createHash("sha256").update(parts.join("\u0000"), "utf8").digest("hex");
+  // Version 5 and the RFC 4122 variant, so it reads as any other UUID.
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${((parseInt(hex.slice(16, 18), 16) & 0x3f) | 0x80).toString(16)}${hex.slice(18, 20)}-${hex.slice(20, 32)}`;
 }
 
 /** Delivers a Channel line to whoever receives it. */

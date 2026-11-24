@@ -168,6 +168,28 @@ export interface DeviceActionRepository {
   /** The owner sets the range an ownerRange setting accepts on one device, or removes it with two nulls. */
   setRange(environmentId: string, providerId: string, capability: string, setting: string,
     smallest: number | null, largest: number | null): Promise<void>;
+  /**
+   * A Mate learns its own Body: the character agent records one thing a Mate learned about one capability of its own
+   * Body, citing Observations from that Body in the last 24 hours, optionally replacing one of its active facts about the
+   * same capability. Returns the new fact's id. A refusal is a DeviceActionError with the reason the Mate is told.
+   */
+  learnBodyFact(environmentId: string, fact: NewBodyFact): Promise<string>;
+  /** The owner removes one thing a Mate learned about its Body. */
+  removeBodyFact(environmentId: string, factId: string): Promise<void>;
+  /**
+   * A Mate learns its own Body: the character agent saves a Saved_View for a Mate from a still of its own Body that says
+   * where it pointed (Requirement 5.1). Returns the view's id; the same name from the same still, already saved by that
+   * Mate, returns that one. A refusal is a DeviceActionError with the reason the Mate is told.
+   */
+  mateSaveView(environmentId: string, view: Readonly<{ mateId: string; name: string; observationId: string }>): Promise<string>;
+  /**
+   * A Mate learns its own Body (Requirement 4.3): the character agent claims one Explore invitation for a Mate. True, and
+   * the time is kept, when the Mate has not been invited in the last 6 hours; false otherwise. Deliver the invitation in
+   * the same transaction.
+   */
+  claimExploreInvitation(environmentId: string, mateId: string): Promise<boolean>;
+  /** What the Mates of one device have learned about it and still hold, newest first, with what each cites. */
+  bodyFacts(environmentId: string, providerId: string): Promise<readonly BodyFactRecord[]>;
   /** The Gateway reports a camera's own presets; returns how many it left out (no position, removed, or full). */
   recordPresets(providerId: string, presets: readonly CameraPreset[]): Promise<number>;
   /** A Mate proposes one of its own body's actions; it waits for an owner or operator, unless one just asked for it in askedIn. */
@@ -229,6 +251,31 @@ export type ProposeOptions = Readonly<{ forItself?: boolean }>;
 
 /** One For_Itself use of an action by a Mate. */
 export type ForItselfUse = Readonly<{ providerId: string; mateId: string; capability: string; createdAt: string }>;
+
+/** A Mate learns its own Body: one thing a Mate learned about one capability of its own Body, as it records it. */
+export type NewBodyFact = Readonly<{
+  mateId: string;
+  capability: string;
+  /** In its own words, 1 to 300 characters. */
+  fact: string;
+  /** Observation ids from its own Body, in the last 24 hours: at least one. */
+  observationIds: readonly string[];
+  /** One of its active facts about the same capability that this one replaces. */
+  replaces?: string | null;
+}>;
+
+/** One active Body_Fact of a device's Mate, as the owner sees it on the device page. */
+export type BodyFactRecord = Readonly<{
+  id: string;
+  mateId: string;
+  mateName: string;
+  capability: string;
+  fact: string;
+  observationIds: readonly string[];
+  /** The first picture among the Observations it cites, when one has one. */
+  pictureMediaId: string | null;
+  createdAt: string;
+}>;
 
 /** One of a device's Saved_Views, as a proposal to look at it shows: its name and the still it was saved from. */
 export type SavedViewStill = Readonly<{ providerId: string; name: string; stillMediaId: string | null }>;
@@ -342,6 +389,58 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
     this.#assertScope(environmentId);
     await this.#call("SELECT app.set_action_setting_range($1, $2, $3, $4, $5, $6)",
       [environmentId, providerId, capability, setting, smallest, largest]);
+  }
+
+  async learnBodyFact(environmentId: string, fact: NewBodyFact): Promise<string> {
+    this.#assertScope(environmentId);
+    // A cited id that is not even an id is not an Observation from its Body; the database checks everything else.
+    const bad = [...fact.observationIds, ...(fact.replaces == null ? [] : [fact.replaces])].find((id) => !UUID.test(id));
+    if (bad !== undefined) throw new DeviceActionError("invalid_input", `${bad} is not one of your Body's Observations or facts.`);
+    const result = await this.#call<{ id: string }>("SELECT app.learn_body_fact($1, $2, $3, $4, $5::uuid[], $6) AS id",
+      [environmentId, fact.mateId, fact.capability, fact.fact, [...fact.observationIds], fact.replaces ?? null]);
+    return String(result.rows[0]!.id);
+  }
+
+  async mateSaveView(environmentId: string, view: Readonly<{ mateId: string; name: string; observationId: string }>): Promise<string> {
+    this.#assertScope(environmentId);
+    if (!UUID.test(view.observationId)) throw new DeviceActionError("not_found", `${view.observationId} is not a picture your own Body took.`);
+    const result = await this.#call<{ id: string }>("SELECT app.mate_save_device_view($1, $2, $3, $4) AS id",
+      [environmentId, view.mateId, view.name, view.observationId]);
+    return String(result.rows[0]!.id);
+  }
+
+  async claimExploreInvitation(environmentId: string, mateId: string): Promise<boolean> {
+    this.#assertScope(environmentId);
+    const result = await this.#call<{ claimed: boolean }>("SELECT app.claim_explore_invitation($1, $2) AS claimed", [environmentId, mateId]);
+    return result.rows[0]!.claimed === true;
+  }
+
+  async removeBodyFact(environmentId: string, factId: string): Promise<void> {
+    this.#assertScope(environmentId);
+    if (!UUID.test(factId)) throw new DeviceActionError("not_found", "That is not something a Mate still holds about its Body.");
+    await this.#call("SELECT app.remove_body_fact($1, $2)", [environmentId, factId]);
+  }
+
+  async bodyFacts(environmentId: string, providerId: string): Promise<readonly BodyFactRecord[]> {
+    this.#assertScope(environmentId);
+    if (!UUID.test(providerId)) return [];
+    const result = await this.client.query<Row>(`
+      SELECT f.id, f.mate_id, m.display_name, f.capability_name, f.fact, f.observation_ids, f.created_at,
+        (SELECT o.media_ids->>0 FROM unnest(f.observation_ids) WITH ORDINALITY AS cited(id, position)
+         JOIN app.observation AS o ON o.organization_id = f.organization_id AND o.environment_id = f.environment_id AND o.id = cited.id
+         WHERE jsonb_typeof(o.media_ids->0) = 'string'
+         ORDER BY cited.position LIMIT 1) AS picture_media_id
+      FROM app.body_fact AS f
+      JOIN app.mate AS m ON m.organization_id = f.organization_id AND m.environment_id = f.environment_id AND m.id = f.mate_id
+      WHERE f.organization_id = $1 AND f.environment_id = $2 AND f.provider_id = $3 AND f.retired_at IS NULL
+      ORDER BY f.created_at DESC, f.id DESC
+    `, [this.context.organizationId, environmentId, providerId]);
+    return result.rows.map((row) => ({
+      id: String(row.id), mateId: String(row.mate_id), mateName: String(row.display_name), capability: String(row.capability_name),
+      fact: String(row.fact), observationIds: (row.observation_ids as unknown[] | null ?? []).map(String),
+      pictureMediaId: typeof row.picture_media_id === "string" ? row.picture_media_id : null,
+      createdAt: new Date(row.created_at as string).toISOString(),
+    }));
   }
 
   async recordPresets(providerId: string, presets: readonly CameraPreset[]): Promise<number> {

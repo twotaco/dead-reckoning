@@ -80,8 +80,15 @@ describe("the Views section (Requirements 3.1 to 3.6)", () => {
 
   it("says when there are no views, and is not drawn for a device that does not turn", () => {
     expect(html(<ViewsSection device={camera({ steering: steering({ views: [] }) }) as unknown as Device} owner change={change} />))
-      .toContain("No views saved yet. A Mate can only turn to a view you saved.");
+      .toContain("No views saved yet. A Mate turns only to a saved view: save one from a still, or let its Mate name one from what it sees.");
     expect(html(<ViewsSection device={camera({ steering: null }) as unknown as Device} owner change={change} />)).toBe("");
+  });
+
+  it("says which Mate named a view it saved, and lets the owner rename and remove it as any other (A Mate learns its own Body, 5.2, 5.4)", () => {
+    const named = steering({ views: [{ id: "v3", name: "The hill", pan: -0.4, tilt: 0.2, source: "still", presetName: null, stillUrl: null, namedBy: "Moulder" }] });
+    const shown = html(<ViewsSection device={camera({ steering: named }) as unknown as Device} owner change={change} />);
+    for (const text of ["The hill", "Named by Moulder", "Rename", "Remove"]) expect(shown, text).toContain(text);
+    expect(html(<ViewsSection device={camera() as unknown as Device} owner change={change} />)).not.toContain("Named by");
   });
 
   it("offers Save as a view only on a still that carries a position", () => {

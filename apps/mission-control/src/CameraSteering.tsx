@@ -20,7 +20,8 @@ export function positionWords(position: Readonly<{ pan: number; tilt: number }>)
 /** The plain words for the camera's generic numbers. */
 export const GENERIC_WORDS = "-1 is one end of its turn and 1 the other; 0 is the middle.";
 
-function Thumb({ url, alt }: Readonly<{ url: string | null; alt: string }>) {
+/** A still as a small picture, loaded with the member's session; an empty box when there is none. */
+export function Thumb({ url, alt }: Readonly<{ url: string | null; alt: string }>) {
   const src = useStill(url);
   return src === null
     ? <span className="view-still view-still-empty" aria-hidden="true" />
@@ -37,6 +38,7 @@ function ViewRow({ device, view, owner, change }: Readonly<{
       <div className="view-caption">
         <strong>{view.name}</strong>
         <span className="muted">{positionWords(view)}{view.source === "camera_preset" ? ` · from the camera${view.presetName ? ` (${view.presetName})` : ""}` : ""}</span>
+        {view.namedBy !== undefined && <span className="muted">Named by {view.namedBy}</span>}
         {owner && renaming === null && (
           <span className="view-tools">
             <button type="button" className="link-button" onClick={() => setRenaming(view.name)}>Rename</button>
@@ -91,7 +93,7 @@ export function ViewsSection({ device, owner, change }: Readonly<{ device: Devic
   return (
     <Fold title="Views" hint="The places its Mate may turn it to" label={`Views of ${device.alias}`} className="device-section">
       {steering.views.length === 0
-        ? <p className="muted">No views saved yet. A Mate can only turn to a view you saved.</p>
+        ? <p className="muted">No views saved yet. A Mate turns only to a saved view: save one from a still, or let its Mate name one from what it sees.</p>
         : <ul className="camera-views" aria-label="Saved views">{steering.views.map((view) => (
           <ViewRow key={view.id} device={device} view={view} owner={owner} change={change} />))}</ul>}
       {steering.views.length >= 20 && <p className="muted">That is the most a camera may have: remove one to save another.</p>}

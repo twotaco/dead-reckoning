@@ -1,5 +1,5 @@
 import type { QueryResultRow } from "pg";
-import { actionEntryOf, entryForDevice, type ActionEntry } from "@dead-reckoning/domain";
+import { actionEntryOf, entryForDevice, riskiest, riskOf, type ActionEntry, type Risk } from "@dead-reckoning/domain";
 
 import type { RepositoryTransactionClient } from "./repositories.js";
 import type { VerifiedPrincipalContext } from "./transaction-runner.js";
@@ -58,6 +58,16 @@ export type ChannelCapability = Readonly<{
   /** A Mate knows its Body: for a read, how what it senses reaches its Mate, as the start of a sentence. */
   reachesAs?: string;
   /**
+   * A Mate learns its own Body: for a physical action, what can go wrong when it runs, from its registry entries (the
+   * riskiest when more than one gives it; `high` when none gives one).
+   */
+  risk?: Risk;
+  /**
+   * A Mate learns its own Body: on a Mate's own Body (`crew`), how many active Body_Facts that Mate holds about this
+   * capability of this Body. Absent means none.
+   */
+  bodyFacts?: number;
+  /**
    * A Mate knows its Body: its registry entry says it moves the Body through space (verbs include "moves" and not
    * "sees"; a camera that only turns to look counts as looking). Such an action is never used For_Itself.
    */
@@ -87,8 +97,22 @@ export type ChannelMate = Readonly<{
     latest: readonly ChannelObservation[];
     /** A Mate knows its Body: the newest reading of each sense In use, one per sense. Absent from an older reader. */
     senseReadings?: readonly ChannelObservation[];
+    /**
+     * A Mate learns its own Body: its Body_Knowledge, what it learned about this Body and still holds, newest first, at
+     * most BODY_KNOWLEDGE_GIVEN. Absent from an older reader.
+     */
+    knowledge?: readonly BodyKnowledgeFact[];
   }> | null;
 }>;
+
+/** What the registry says of one capability, for naming it. */
+export type CapabilityDefinition = Readonly<{ name: string; summary?: string; action?: ActionEntry }>;
+
+/** One Body_Fact a Mate holds about a capability of its own Body, as its turn is given it. */
+export type BodyKnowledgeFact = Readonly<{ id: string; capability: string; fact: string; at: string }>;
+
+/** The most Body_Facts a Mate is given in a turn (A Mate learns its own Body, Requirement 3.4). */
+export const BODY_KNOWLEDGE_GIVEN = 24;
 
 export type ChannelObservation = Readonly<{
   id: string;
@@ -182,6 +206,12 @@ export interface ChannelRepository {
   /** Up to `limit` lines before a sequence, oldest first, and whether any earlier line is left. */
   channelBefore(environmentId: string, before: number, limit?: number): Promise<ChannelPage>;
   crew(environmentId: string): Promise<readonly ChannelMate[]>;
+  /**
+   * A Mate learns its own Body (Requirement 6): what the registry says of each named capability of one device, removed or
+   * not, so a Body_Change can name it as a brief does. From the device's own model and parts first; a capability whose
+   * part was taken off is read from any model that gives it; one no model gives is left out.
+   */
+  capabilityDefinitions(environmentId: string, providerId: string, names: readonly string[]): Promise<readonly CapabilityDefinition[]>;
   observation(environmentId: string, observationId: string): Promise<ChannelObservation | null>;
   routing(environmentId: string, providerId: string): Promise<ObservationRouting | null>;
   direction(environmentId: string): Promise<WorldDirection | null>;
@@ -631,13 +661,52 @@ export class PgChannelRepository implements ChannelRepository {
           alias: String(row.display_alias),
           // A Mate knows its Body: a sense that is Off is listed too, so its Mate is told it is off (the owner's decision,
           // replacing Device cards at a glance 7.3's "not as an ability"); its readings never are.
-          capabilities: await this.#capabilities(environmentId, providerId, true),
+          capabilities: await this.#withFactCounts(environmentId, String(row.id), providerId, await this.#capabilities(environmentId, providerId, true)),
           latest: await this.#latest(environmentId, providerId),
           senseReadings: await this.#senseReadings(environmentId, providerId),
+          knowledge: await this.#knowledge(environmentId, String(row.id), providerId),
         },
       });
     }
     return crew;
+  }
+
+  async capabilityDefinitions(environmentId: string, providerId: string, names: readonly string[]): Promise<readonly CapabilityDefinition[]> {
+    this.#assertScope(environmentId);
+    if (names.length === 0) return [];
+    const result = await this.client.query<Row>(`
+      SELECT wanted.name, coalesce(own.definition, anywhere.definition) AS definition
+      FROM unnest($4::text[]) AS wanted(name)
+      LEFT JOIN LATERAL (
+        SELECT item AS definition
+        FROM app.installed_device AS d
+        JOIN catalog.device_model AS m
+          ON m.id = d.device_model_id
+          OR m.id IN (SELECT part.device_model_id FROM app.installed_device_part AS part WHERE part.provider_id = d.provider_id)
+        CROSS JOIN LATERAL jsonb_array_elements(m.capability_definitions) AS item
+        WHERE d.organization_id = $1 AND d.environment_id = $2 AND d.provider_id = $3 AND item->>'name' = wanted.name
+        ORDER BY m.slug
+        LIMIT 1
+      ) AS own ON true
+      LEFT JOIN LATERAL (
+        SELECT item AS definition
+        FROM catalog.device_model AS m
+        CROSS JOIN LATERAL jsonb_array_elements(m.capability_definitions) AS item
+        WHERE item->>'name' = wanted.name
+        ORDER BY m.slug
+        LIMIT 1
+      ) AS anywhere ON own.definition IS NULL
+      WHERE coalesce(own.definition, anywhere.definition) IS NOT NULL
+    `, [this.context.organizationId, environmentId, providerId, [...names]]);
+    return result.rows.map((row) => {
+      const definition = isRecord(row.definition) ? row.definition : {};
+      const entry = actionEntryOf(definition);
+      return {
+        name: String(row.name),
+        ...(typeof definition.summary === "string" && definition.summary.trim() !== "" ? { summary: definition.summary } : {}),
+        ...(entry === undefined ? {} : { action: entry }),
+      };
+    });
   }
 
   async observation(environmentId: string, observationId: string): Promise<ChannelObservation | null> {
@@ -757,6 +826,35 @@ export class PgChannelRepository implements ChannelRepository {
     return result.rows.map(toObservation);
   }
 
+  /** A Mate's active Body_Facts about the Body it has now, newest first. */
+  async #knowledge(environmentId: string, mateId: string, providerId: string): Promise<BodyKnowledgeFact[]> {
+    const result = await this.client.query<Row>(`
+      SELECT f.id, f.capability_name, f.fact, f.created_at
+      FROM app.body_fact AS f
+      WHERE f.organization_id = $1 AND f.environment_id = $2 AND f.mate_id = $3 AND f.provider_id = $4 AND f.retired_at IS NULL
+      ORDER BY f.created_at DESC, f.id DESC
+      LIMIT $5
+    `, [this.context.organizationId, environmentId, mateId, providerId, BODY_KNOWLEDGE_GIVEN]);
+    return result.rows.map((row) => ({
+      id: String(row.id), capability: String(row.capability_name), fact: String(row.fact), at: new Date(row.created_at as string).toISOString(),
+    }));
+  }
+
+  /**
+   * A Mate learns its own Body: each capability with how many active Body_Facts the Mate holds about it on this Body,
+   * counted over all of them (not only the newest it is given), so an older capability's facts still count.
+   */
+  async #withFactCounts(environmentId: string, mateId: string, providerId: string, capabilities: ChannelCapability[]): Promise<ChannelCapability[]> {
+    const result = await this.client.query<Row>(`
+      SELECT f.capability_name, count(*)::int AS facts
+      FROM app.body_fact AS f
+      WHERE f.organization_id = $1 AND f.environment_id = $2 AND f.mate_id = $3 AND f.provider_id = $4 AND f.retired_at IS NULL
+      GROUP BY f.capability_name
+    `, [this.context.organizationId, environmentId, mateId, providerId]);
+    const counts = new Map(result.rows.map((row) => [String(row.capability_name), Number(row.facts)]));
+    return capabilities.map((capability) => counts.has(capability.name) ? { ...capability, bodyFacts: counts.get(capability.name)! } : capability);
+  }
+
   /**
    * A Mate knows its Body (Requirement 1.7): the newest reading of each of the Body's senses that is In use and not
    * folded away, so a quiet sense (a battery, a lock) is not pushed out by a busy one.
@@ -781,7 +879,7 @@ export class PgChannelRepository implements ChannelRepository {
 
   async #capabilities(environmentId: string, providerId: string, withOff = false): Promise<ChannelCapability[]> {
     const result = await this.client.query<Row>(`
-      SELECT c.name, c.kind, c.status, c.owner_enabled, definition AS definition
+      SELECT c.name, c.kind, c.status, c.owner_enabled, definition AS definition, risked.risks AS risks
       FROM app.provider_capability AS c
       LEFT JOIN LATERAL (
         SELECT item AS definition
@@ -793,6 +891,15 @@ export class PgChannelRepository implements ChannelRepository {
         WHERE d.provider_id = c.provider_id AND item->>'name' = c.name
         LIMIT 1
       ) AS found ON true
+      LEFT JOIN LATERAL (
+        SELECT coalesce(jsonb_agg(jsonb_build_object('risk', item->'risk')), '[]'::jsonb) AS risks
+        FROM app.installed_device AS d
+        JOIN catalog.device_model AS m
+          ON m.id = d.device_model_id
+          OR m.id IN (SELECT part.device_model_id FROM app.installed_device_part AS part WHERE part.provider_id = d.provider_id)
+        CROSS JOIN LATERAL jsonb_array_elements(m.capability_definitions) AS item
+        WHERE d.provider_id = c.provider_id AND item->>'name' = c.name AND item->>'kind' = 'physical_action'
+      ) AS risked ON c.kind = 'physical_action'
       WHERE c.organization_id = $1 AND c.environment_id = $2 AND c.provider_id = $3 AND c.removed_at IS NULL
         AND NOT c.hidden_by_owner AND (c.kind NOT IN ('read', 'query') OR c.owner_enabled OR $4)
       ORDER BY c.name
@@ -836,6 +943,8 @@ export class PgChannelRepository implements ChannelRepository {
         ...(row.owner_enabled === false ? { ownerEnabled: false } : {}),
         ...(Array.isArray(definition.verbs) && definition.verbs.includes("moves") && !definition.verbs.includes("sees") ? { travels: true as const } : {}),
         ...(definition.reports === "state" || definition.reports === "event" ? { reports: definition.reports } : {}),
+        ...(String(row.kind) === "physical_action"
+          ? { risk: riskiest((Array.isArray(row.risks) ? row.risks : []).map((given: unknown) => riskOf(given))) } : {}),
       };
     });
   }

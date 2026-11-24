@@ -29,7 +29,7 @@ A camera can provide vision. A robot can provide mobility. A sensor can report e
 
 **Who it is for:** makers, AI builders, and robotics and smart-home tinkerers, in the spirit of open source: hackable, collaborative, and built on each other's work. This is the brainstorming phase of AI robotics, so the message is experimenting and learning, not controlling distrust. A wider audience comes for the characters and serialized comedy.
 
-**Vocabulary:** each maker sets up self-contained **Worlds** of devices, data sources, and Mates; Animates hosts many of them. The **registry** is shared by all Worlds: people describe there what a device can do and how it connects. Inside the code a World is stored as an Environment, but users only ever see "World".
+**Vocabulary:** each maker sets up self-contained **Worlds** of devices, data sources, and Mates; Animates hosts many of them. The **registry** is shared by all Worlds: it holds what each device model can do, how it connects and how risky each action is, filled from what devices report about themselves. What a device means in its place, which way is which, what it can see, what it changes, its Mate learns by using it. Inside the code a World is stored as an Environment, but users only ever see "World".
 
 ## 3. The Dead Reckoning experience
 
@@ -154,7 +154,7 @@ The MVP is the working Animates platform, a reusable core and the web app that p
 
 Build order: prove two compelling characters on a recorded observation; establish hardware truth; complete the causal loop; polish clarity and the fictional world; then show reuse.
 
-Proportionate safety: each physical capability is set to Ask or Auto. Tested, low-risk bounded actions may run on their own, including when the cottage is empty; everything else asks first. Keep bounded actions, a hard time limit, a stop on restart, and honest logging, without over-engineering beyond them. Avoid hundreds of generated tests, a generalized plugin platform, elaborate event sourcing, or comprehensive cloud orchestration.
+Enable first. A Mate learns, tests and names its own Body, and the owner corrects rather than configures: setting up a device should not need measuring, mapping or approving everything by hand. Any run of an action is a test of it, whoever asked. Proportionate safety: what may run on its own depends on what can go wrong, from the registry's Risk for each action. Harmless actions (a picture, a camera that turns and turns back, a light's colour) run on their own in a Live World even before anyone has tried them, so a Mate can explore its Body; risky ones (moving a robot, switching a plug that may power anything) run on their own only once tested, and otherwise ask first. Keep bounded actions, a hard time limit, a stop on restart, and honest logging, without over-engineering beyond them. Avoid hundreds of generated tests, a generalized plugin platform, elaborate event sourcing, or comprehensive cloud orchestration.
 
 ## 10. Decision compass
 
@@ -163,6 +163,7 @@ Keep asking:
 - **Does this help agents interact meaningfully with a real environment?**
 - **Does this make the agents feel like recognizable, persisting characters rather than disposable chatbot sessions?**
 - **Does this make it more fun for a maker to add a device and see what the crew does?**
+- **Does this let a Mate find out and do more by itself, or does it add one more thing the owner must set, measure or approve?**
 
 New work should appear in the demo, protect physical safety or honesty, or be needed for judge access. Otherwise defer it.
 

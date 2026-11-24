@@ -117,6 +117,8 @@ export type WorldView = Readonly<{
       steering?: SteeringView | null;
       /** A board's voice and sense of motion: speaking and listening on a device with a speaker or microphones; null otherwise, and for the public. */
       voice?: VoiceView | null;
+      /** A Mate learns its own Body: what its Mate has learned about it, newest first; null for a device with no Mate, and for the public. */
+      bodyKnowledge?: readonly BodyFactView[] | null;
     }>[];
     timeline: readonly TimelineEntry[];
     /** The World's Channel, oldest first. */
@@ -197,6 +199,8 @@ export type SteeringView = Readonly<{
     source: "still" | "camera_preset"; presetName: string | null;
     /** The still it was saved from, when there is one. */
     stillUrl: string | null;
+    /** A Mate learns its own Body: the display name of the Mate that named it, when a Mate did. */
+    namedBy?: string;
   }>[];
   /** The range the owner allows for each ownerRange setting. */
   ranges: readonly Readonly<{ capability: string; setting: string; smallest: number; largest: number }>[];
@@ -209,6 +213,29 @@ export type SteeringView = Readonly<{
   /** Its latest stills that say where it pointed, newest first: each can be saved as a view. */
   recentStills: readonly Readonly<{ observationId: string; at: string; pan: number; tilt: number; url: string }>[];
 }>;
+
+/** One thing a device's Mate has learned about its Body and still holds, as its device page shows it. */
+export type BodyFactView = Readonly<{
+  id: string;
+  /** The capability it is about, by name, and as the device page names it. */
+  capability: string;
+  label: string;
+  /** The Mate's own words. */
+  fact: string;
+  learnedAt: string;
+  /** The first picture among the Observations it cites, when one has one. */
+  pictureUrl: string | null;
+}>;
+
+/**
+ * A capability as a Body_Fact's heading: the first sentence of its summary without the full stop, as "What it can do"
+ * names it; its name when the registry no longer gives it.
+ */
+function factLabel(name: string, definition: Readonly<{ summary?: unknown }> | undefined): string {
+  const summary = typeof definition?.summary === "string" ? definition.summary.trim() : "";
+  const first = (/^.*?[.!?](?=\s|$)/u.exec(summary)?.[0] ?? summary).replace(/[.\s]+$/u, "");
+  return first === "" ? name : first.charAt(0).toUpperCase() + first.slice(1);
+}
 
 /** A device turns when one of its actions takes a view or a setting limited by the owner (Steer gateway cameras). */
 export function steersByView(definitions: readonly unknown[]): boolean {
@@ -277,6 +304,7 @@ function steeringView(
     views: (steering?.views ?? []).map((view) => ({
       id: view.id, name: view.name, pan: view.pan, tilt: view.tilt, source: view.source, presetName: view.presetName,
       stillUrl: view.stillMediaId === null ? null : stillPath(view.stillMediaId),
+      ...(view.namedBy === undefined ? {} : { namedBy: view.namedBy }),
     })),
     ranges: steering?.ranges ?? [],
     position,
@@ -583,6 +611,8 @@ export class PgWorldService implements WorldService {
           steering: null,
           // So are a home's quiet hours and whether its microphones listen.
           voice: null,
+          // And what a Mate learned about its Body, with pictures from inside the home.
+          bodyKnowledge: null,
         })),
         episodes: episodes.flatMap((episode) => (episode.dayNumber === null || episode.title === null ? [] : [{
           id: episode.id,
@@ -758,6 +788,12 @@ export function projectWorld(
         snapshot.capabilities.find((item) => item.providerId === device.providerId && item.name === capability)?.latestValue ?? null,
       stillPath, now),
       voice: voiceView(device, defined, snapshot.capabilities.filter((capability) => capability.providerId === device.providerId)),
+      bodyKnowledge: mateByDevice.has(device.providerId)
+        ? (device.bodyFacts ?? []).map((fact) => ({
+          id: fact.id, capability: fact.capability, label: factLabel(fact.capability, definitionOf.get(fact.capability)), fact: fact.fact,
+          learnedAt: fact.createdAt, pictureUrl: fact.pictureMediaId === null ? null : stillPath(fact.pictureMediaId),
+        }))
+        : null,
     };
   });
 

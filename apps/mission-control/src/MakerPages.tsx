@@ -18,6 +18,7 @@ import {
 import { apiRequest, sendSignInLink, type SessionState } from "./session.js";
 import { BoundedPermission, useBoundedMovement } from "./BoundedMovement.js";
 import { ActivityAndChecks, AdvancedFold, Connection, DeviceChannelFeed, Fold, WhatItCanDo, type SetUse } from "./DevicePage.js";
+import { BodyKnowledge } from "./BodyKnowledge.js";
 import { MovesOnItsOwnNote, ViewsSection, WhereItMayLook } from "./CameraSteering.js";
 import { VoiceAndHearing } from "./VoiceAndHearing.js";
 import { DeviceAlerts, useReturnPolicy } from "./ReturnSafety.js";
@@ -1752,6 +1753,7 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
 
       <WhatItCanDo device={device} showAges={tuya} {...(owner ? { setUse } : {})} permission={permission} />
       <ViewsSection device={device} owner={owner} change={change} />
+      <BodyKnowledge device={device} mateName={mate?.name} owner={owner} change={change} />
       <WhereItMayLook device={device} owner={owner} change={change} />
       <VoiceAndHearing device={device} mate={mate} voices={voices} owner={owner} change={change} />
       {device.capabilities.some((capability) => capability.name === REMOTE_UNLOCK) && <RemoteUnlockNote />}

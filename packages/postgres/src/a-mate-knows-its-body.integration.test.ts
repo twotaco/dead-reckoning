@@ -289,6 +289,7 @@ describeDatabase("PostgreSQL: a Mate knows its Body (the database)", () => {
 
     it("refuses a second use within the entry's useInterval, and takes the proposal back with it", async () => {
       await clearActions();
+      await knowsPicture();
       await propose(PICTURE, true, ids.mate, lineId);
       await finishAll();
       const error = await refusal(propose(PICTURE, true, ids.mate, lineId));
@@ -335,8 +336,21 @@ describeDatabase("PostgreSQL: a Mate knows its Body (the database)", () => {
       }
     });
 
+    /**
+     * A Mate learns its own Body (Requirement 4.4): useInterval holds a use for itself once the Mate holds 3 Body_Facts
+     * about the action; before that, its use is a Learning_Use, which the interval does not hold back.
+     */
+    async function knowsPicture(): Promise<void> {
+      await pool.query(`INSERT INTO app.body_fact (organization_id, environment_id, mate_id, provider_id, capability_name, fact, observation_ids)
+                        SELECT $1, $2, $3, $4, $5, 'Something it learned ' || n, ARRAY[gen_random_uuid()]
+                        FROM generate_series(1, 3) AS n
+                        WHERE (SELECT count(*) FROM app.body_fact WHERE mate_id = $3 AND provider_id = $4 AND capability_name = $5 AND retired_at IS NULL) < 3`,
+      [seed.organization, seed.environment, ids.mate, ids.robot, PICTURE]);
+    }
+
     async function longestHolds(interval: number, ago: number, longest: number): Promise<void> {
       await clearActions();
+      await knowsPicture();
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
@@ -586,8 +600,11 @@ describeDatabase("PostgreSQL: a Mate knows its Body (the database)", () => {
           const from = inserted.indexOf("$$[", start) + 2;
           return JSON.parse(inserted.slice(from, inserted.indexOf("]$$", from) + 1)) as unknown[];
         };
+        // A Mate learns its own Body (migration 80) gave each physical action a `risk`, which 074 did not have.
+        const withoutRisk = (value: unknown) => typeof value === "object" && value !== null && !Array.isArray(value)
+          ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== "risk")) : value;
         for (const slug of ["respeaker-2mics-hat-v2", "adxl345"]) {
-          expect(shippedAfter.find((model) => model.slug === slug)!.definitions, slug).toEqual(literal(slug));
+          expect(shippedAfter.find((model) => model.slug === slug)!.definitions.map(withoutRisk), slug).toEqual(literal(slug));
         }
         expect((await client.query("SELECT to_regprocedure('app.mark_for_itself(uuid, uuid, uuid)') AS gone")).rows[0].gone).toBeNull();
         expect((await client.query("SELECT to_regprocedure('app.claim_device_action(text)') AS gone")).rows[0].gone).toBeNull();
@@ -616,6 +633,8 @@ async function cleanup(pool: Pool): Promise<void> {
   await pool.query("DELETE FROM app.action_record WHERE provider_id = ANY($1)", [[ids.robot, ids.plain]]);
   await pool.query("DELETE FROM app.observation WHERE provider_id = ANY($1)", [[ids.robot, ids.plain]]);
   await pool.query("DELETE FROM app.channel_message WHERE sender_mate_id = ANY($1)", [[ids.mate, ids.plainMate]]);
+  // What knowsPicture gave the Mate (A Mate learns its own Body).
+  await pool.query("DELETE FROM app.body_fact WHERE mate_id = ANY($1)", [[ids.mate, ids.plainMate]]);
   await pool.query("DELETE FROM app.embodiment WHERE provider_id = ANY($1)", [[ids.robot, ids.plain]]);
   await pool.query("DELETE FROM app.mate WHERE id = ANY($1)", [[ids.mate, ids.plainMate]]);
   for (const id of [ids.robot, ids.plain]) {

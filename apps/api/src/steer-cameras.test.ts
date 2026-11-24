@@ -212,6 +212,12 @@ describe("a camera that turns, on its card", () => {
     });
   });
 
+  it("says which Mate named a view, when one did (A Mate learns its own Body, 5.2)", () => {
+    const shown = card({ views: [{ id: "v3", name: "The hill", pan: -0.4, tilt: 0.2, source: "still", presetName: null, stillMediaId: null, namedBy: "Moulder" }],
+      ranges: [], lastOwnMoveAt: null });
+    expect(shown.steering?.views).toEqual([{ id: "v3", name: "The hill", pan: -0.4, tilt: 0.2, source: "still", presetName: null, stillUrl: null, namedBy: "Moulder" }]);
+  });
+
   it("says it moves on its own only after an own move in the last 24 hours (9.1, 9.2)", () => {
     expect(card({ views: [], ranges: [], lastOwnMoveAt: "2026-11-21T02:00:00.000Z" }).steering).toMatchObject({ movesOnItsOwn: true });
     expect(card({ views: [], ranges: [], lastOwnMoveAt: "2026-11-20T02:00:00.000Z" }).steering)

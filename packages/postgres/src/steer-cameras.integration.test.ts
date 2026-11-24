@@ -352,7 +352,7 @@ describeDatabase("PostgreSQL: Steer gateway cameras (the database)", () => {
         code: "invalid_input", message: "There is no view called The pond on this device; its views are: The gate, The gate 2." });
       await expect(tryIt(ids.camera, LOOK, {})).rejects.toMatchObject({ code: "invalid_input", message: "Say which view view is." });
       await expect(tryIt(ids.crowded, LOOK, { view: "Anything" })).rejects.toMatchObject({
-        message: "No views are saved on this device yet; the owner saves them on its page." });
+        message: "No views are saved on this device yet; the owner saves them on its page, and its Mate can name one from a picture it took." });
     });
 
     it("runs the look a renamed or removed view stored, not the view as it is now (4.7)", async () => {

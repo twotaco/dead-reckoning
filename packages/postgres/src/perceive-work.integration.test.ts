@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Pool } from "pg";
 
 import { PgTenantTransactionRunner, type VerifiedPrincipalContext } from "./transaction-runner.js";
+import { clearKindsTheDownDoesNotKnow } from "./older-down.testing.js";
 
 const databaseUrl = process.env.POSTGRES_TEST_DATABASE_URL;
 const describeDatabase = databaseUrl ? describe : describe.skip;
@@ -45,6 +46,8 @@ describeDatabase("PostgreSQL perceive work", () => {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
+      // Jobs of kinds newer migrations added, which other test files leave behind, go first: this Down's check refuses them.
+      await clearKindsTheDownDoesNotKnow(client, down!);
       await client.query(down!);
       expect((await client.query("SELECT count(*)::int AS n FROM app.pending_work WHERE kind = 'perceive'")).rows[0].n).toBe(0);
       await expect(client.query(

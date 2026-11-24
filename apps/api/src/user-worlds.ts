@@ -553,6 +553,12 @@ export class UserWorldsService {
     return this.#steer(accessToken, environmentId, (actions) => actions.removeView(environmentId, viewId));
   }
 
+  /** A Mate learns its own Body: the owner removes one thing a device's Mate learned about its Body. */
+  async removeBodyFact(accessToken: string | undefined, environmentId: string, factId: string): Promise<MemberWorldView> {
+    if (!DEVICE_ID.test(factId)) throw new UserWorldsError("not_found", "That isn't something a Mate in this world still holds.");
+    return this.#steer(accessToken, environmentId, (actions) => actions.removeBodyFact(environmentId, factId));
+  }
+
   /** The owner sets where a free look may point for one setting (`{ smallest, largest }`), or clears it with two nulls. */
   async setSettingRange(accessToken: string | undefined, environmentId: string, providerId: string, capability: string, setting: string,
     input: Readonly<{ smallest?: unknown; largest?: unknown }>): Promise<MemberWorldView> {

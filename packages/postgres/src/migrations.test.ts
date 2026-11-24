@@ -62,6 +62,7 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       { table_schema: "app", table_name: "agent_credential" },
       { table_schema: "app", table_name: "agent_security_event" },
       { table_schema: "app", table_name: "app_user" },
+      { table_schema: "app", table_name: "body_fact" },
       { table_schema: "app", table_name: "channel_message" },
       { table_schema: "app", table_name: "character_turn" },
       { table_schema: "app", table_name: "controller" },
@@ -328,18 +329,22 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
           },
           // A Mate knows its Body (migration 75): what a Mate may use it for.
           purpose: "Run for a short, bounded time and see the path your Body took.",
+          // A Mate learns its own Body (migration 80): what can go wrong when it runs.
+          risk: "high",
         },
         {
           name: "local.action.find", kind: "physical_action", summary: "Play a sound so it can be found (only off the dock).",
           verbs: ["sounds"],
           action: { label: "playing its sound", does: "Plays its sound so it can be found (only off the dock).", do: "find", settings: {}, returns: "nothing" },
           purpose: "Make a sound so the people near your Body can find it.",
+          risk: "low",
         },
         {
           name: "local.action.dock", kind: "physical_action", summary: "Stop and go back to the dock.",
           verbs: ["moves"],
           action: { label: "going back to the dock", does: "Stops and goes back to the dock.", do: "dock", settings: {}, returns: "nothing" },
           purpose: "Go back to the dock to charge, or to stop what your Body is doing and be safe.",
+          risk: "high",
         },
       ],
     }]);
@@ -474,8 +479,8 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       ORDER BY relation.relname
     `);
 
-    // 50 since People in the Channel (migration 73) added member_profile.
-    expect(tables.rows).toHaveLength(50);
+    // 51 since A Mate learns its own Body (migration 80) added body_fact.
+    expect(tables.rows).toHaveLength(51);
     for (const table of tables.rows) {
       expect(table, table.table_name).toMatchObject({
         row_security: true,
