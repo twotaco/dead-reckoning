@@ -123,6 +123,7 @@ describe("the instructions for a Mate's own Body (A Mate knows its Body)", () =>
     const text = mateSystem(briefs);
     expect(text).toContain("Your Body: mate.senses, mate.actions and mate.others describe everything your device has.");
     expect(text).toContain("A limit is real: don't try what a limit rules out");
+    expect(text).toContain("This is your Body as it is now, and it outranks what you remember, what you said before, and how you picture yourself");
     expect(text).toContain("propose.forItself true");
     expect(text).toContain("Speaking aloud: sayAloud is said through your device's speaker to the people near it");
     expect(text).toContain("say is only in the channel, and the room does not hear it.");

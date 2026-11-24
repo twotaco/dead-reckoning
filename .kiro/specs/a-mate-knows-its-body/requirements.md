@@ -54,6 +54,7 @@ This story builds on, and does not redefine:
 5. A Mate SHALL NOT be given a Capability_Brief for a Capability of another Mate's Body.
 6. THE Capability_Briefs SHALL stay short enough that a Body with many Capabilities does not crowd out what the Mate is perceiving. The design SHALL set the budget and the order.
 7. IN every turn, a Mate's Capability_Brief for each of its own Body's senses SHALL carry that sense's latest reading and how old it is, whether or not that reading woke it, and giving it SHALL NOT wake the Mate.
+8. A Mate's Capability_Briefs SHALL outrank its memory, its own earlier lines and its character's picture of its Body: THE Mate SHALL treat an action whose brief has no limit ruling it out as usable even if it once could not use it, and SHALL NOT claim a capability its briefs do not list.
 
 ### Requirement 2: Each Registry Entry Says What a Capability Is For
 
