@@ -333,8 +333,24 @@ export class UserWorldsService {
   /** Up to 60 Channel lines before a sequence, oldest first, with their proposals, for any member of the World. */
   async channelBefore(accessToken: string | undefined, environmentId: string, before: number): Promise<ChannelPageView> {
     const membership = await this.#membership(accessToken, environmentId);
+    return this.#channelPage(membership, environmentId, (channel) => channel.channelBefore(environmentId, before, CHANNEL_PAGE));
+  }
+
+  /**
+   * Up to 60 Channel lines after a sequence, oldest first, with their proposals, for any member of the World: how the
+   * Channel shows the Mates' replies as they come, without loading the whole World again (A quick Channel, Requirement 5).
+   */
+  async channelAfter(accessToken: string | undefined, environmentId: string, after: number): Promise<ChannelPageView> {
+    const membership = await this.#membership(accessToken, environmentId);
+    return this.#channelPage(membership, environmentId, (channel) => channel.channelAfter(environmentId, after, CHANNEL_PAGE));
+  }
+
+  async #channelPage(
+    membership: MemberWorld, environmentId: string,
+    read: (channel: TenantRepositories["channel"]) => Promise<Readonly<{ lines: readonly ChannelMessageRecord[]; more: boolean }>>,
+  ): Promise<ChannelPageView> {
     const { page, mates, proposals, views } = await this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => {
-      const page = await repositories.channel.channelBefore(environmentId, before, CHANNEL_PAGE);
+      const page = await read(repositories.channel);
       return {
         page,
         mates: await repositories.channel.crew(environmentId),
@@ -1309,7 +1325,24 @@ export class UserWorldsService {
    */
   async speak(accessToken: string | undefined, environmentId: string,
     input: Readonly<{ text?: unknown; mediaId?: unknown; clientId?: unknown }>): Promise<MemberWorldView> {
+    await this.#speak(await this.#membership(accessToken, environmentId), environmentId, input);
+    return this.getWorld(accessToken, environmentId);
+  }
+
+  /**
+   * A member speaks, and is answered with the Channel's lines after `after` (the newest line their page has), their own
+   * line among them, instead of the whole World: the line shows as sent as soon as it is stored (A quick Channel,
+   * Requirement 4).
+   */
+  async speakAndRead(accessToken: string | undefined, environmentId: string,
+    input: Readonly<{ text?: unknown; mediaId?: unknown; clientId?: unknown }>, after: number): Promise<ChannelPageView> {
     const membership = await this.#membership(accessToken, environmentId);
+    await this.#speak(membership, environmentId, input);
+    return this.#channelPage(membership, environmentId, (channel) => channel.channelAfter(environmentId, after, CHANNEL_PAGE));
+  }
+
+  async #speak(membership: MemberWorld, environmentId: string,
+    input: Readonly<{ text?: unknown; mediaId?: unknown; clientId?: unknown }>): Promise<void> {
     if (membership.role === "observer") {
       throw new UserWorldsError("forbidden", "Observers can watch this world but not speak in it.");
     }
@@ -1344,7 +1377,6 @@ export class UserWorldsService {
         ...(clientId === null ? {} : { clientId }),
       });
     });
-    return this.getWorld(accessToken, environmentId);
   }
 
   /** The signed-in member's current Membership of one World; not a member looks like no such World. */

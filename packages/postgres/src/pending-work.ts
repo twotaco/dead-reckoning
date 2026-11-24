@@ -80,13 +80,22 @@ export type ClaimedWork = Readonly<{
   attempts: number;
   /** The World's background agent, or null if the World has none. */
   agentPrincipalId: string | null;
+  /** When the job became ready to run, so the worker can say how long it waited (A quick Channel). */
+  readyAt?: string;
 }>;
+
+/**
+ * Which jobs a worker takes (A quick Channel, Requirement 3): "conversation" is the work a conversation waits on (a
+ * Perception, a line said aloud, an action's outcome, a new reading, a Body change), "background" is everything else
+ * (wrap-ups, consolidation, Heartbeats, social posts), and "all" is any job, conversation work first.
+ */
+export type WorkLane = "all" | "conversation" | "background";
 
 export type WorkOutcome = "done" | "pending" | "failed" | null;
 
 /** Claiming and finishing jobs across Worlds; used only by the web service's worker. */
 export interface PendingWorkQueue {
-  claim(workerId: string): Promise<ClaimedWork | null>;
+  claim(workerId: string, lane?: WorkLane): Promise<ClaimedWork | null>;
   /** Queues a Heartbeat for every World whose interval has passed; returns how many. */
   queueDueHeartbeats?(): Promise<number>;
   finish(jobId: string, workerId: string, result: Readonly<{ succeeded: boolean; error?: string; retrySeconds?: number }>): Promise<WorkOutcome>;
@@ -97,7 +106,7 @@ type Queryable = { query<Row extends QueryResultRow>(sql: string, values?: unkno
 export class PgPendingWorkQueue implements PendingWorkQueue {
   constructor(private readonly database: Queryable, private readonly leaseSeconds = 300) {}
 
-  async claim(workerId: string): Promise<ClaimedWork | null> {
+  async claim(workerId: string, lane: WorkLane = "all"): Promise<ClaimedWork | null> {
     const result = await this.database.query<{
       id: string;
       organization_id: string;
@@ -106,7 +115,8 @@ export class PgPendingWorkQueue implements PendingWorkQueue {
       payload: Record<string, unknown>;
       attempts: number;
       agent_principal_id: string | null;
-    }>("SELECT * FROM app.claim_pending_work($1, $2)", [workerId, this.leaseSeconds]);
+      ready_at: Date | string | null;
+    }>("SELECT * FROM app.claim_pending_work($1, $2, $3)", [workerId, this.leaseSeconds, lane]);
     const row = result.rows[0];
     if (row === undefined || row.id === null) return null;
     return {
@@ -117,6 +127,7 @@ export class PgPendingWorkQueue implements PendingWorkQueue {
       payload: row.payload ?? {},
       attempts: row.attempts,
       agentPrincipalId: row.agent_principal_id,
+      ...(row.ready_at === null || row.ready_at === undefined ? {} : { readyAt: new Date(row.ready_at).toISOString() }),
     };
   }
 

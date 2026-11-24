@@ -205,6 +205,8 @@ export interface ChannelRepository {
   recent(environmentId: string, limit?: number): Promise<readonly ChannelMessageRecord[]>;
   /** Up to `limit` lines before a sequence, oldest first, and whether any earlier line is left. */
   channelBefore(environmentId: string, before: number, limit?: number): Promise<ChannelPage>;
+  /** Up to `limit` lines after a sequence, oldest first; `more` says whether newer lines remain (A quick Channel). */
+  channelAfter(environmentId: string, after: number, limit?: number): Promise<ChannelPage>;
   crew(environmentId: string): Promise<readonly ChannelMate[]>;
   /**
    * A Mate learns its own Body (Requirement 6): what the registry says of each named capability of one device, removed or
@@ -333,6 +335,17 @@ export class PgChannelRepository implements ChannelRepository {
       ORDER BY sequence DESC LIMIT $4
     `, [this.context.organizationId, environmentId, before, size + 1]);
     return { lines: result.rows.slice(0, size).map(toMessage).reverse(), more: result.rows.length > size };
+  }
+
+  async channelAfter(environmentId: string, after: number, limit = 60): Promise<ChannelPage> {
+    this.#assertScope(environmentId);
+    const size = Math.max(1, Math.min(limit, 200));
+    const result = await this.client.query<Row>(`
+      SELECT * FROM app.channel_message
+      WHERE organization_id = $1 AND environment_id = $2 AND sequence > $3
+      ORDER BY sequence ASC LIMIT $4
+    `, [this.context.organizationId, environmentId, after, size + 1]);
+    return { lines: result.rows.slice(0, size).map(toMessage), more: result.rows.length > size };
   }
 
   async summary(environmentId: string): Promise<WorldSummary | null> {

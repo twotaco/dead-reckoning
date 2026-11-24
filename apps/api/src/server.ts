@@ -65,7 +65,9 @@ const databaseUrl = process.env.SUPABASE_RUNTIME_DATABASE_URL;
 const pool = databaseUrl
   ? new pg.Pool({
       connectionString: databaseUrl,
-      max: 6,
+      // A quick Channel: two workers and the site share this pool. DATABASE_POOL_MAX overrides it; keep it inside the
+      // Supabase pooler's limit for every running task together.
+      max: Math.max(2, Number.parseInt(process.env.DATABASE_POOL_MAX ?? "", 10) || 8),
       connectionTimeoutMillis: 10_000,
       idleTimeoutMillis: 30_000,
       application_name: "animates-web",
@@ -354,8 +356,8 @@ function channelModel(): BedrockChannelModel {
 const s3 = new S3Client({ region: awsRegion });
 const evidenceBucket = process.env.EVIDENCE_BUCKET;
 const queue = pool ? new PgPendingWorkQueue(pool) : undefined;
-const worker = queue && runner && process.env.ANIMATES_WORKER !== "off"
-  ? new PendingWorkWorker(queue, channelWorkHandlers({
+const handlers = queue && runner && process.env.ANIMATES_WORKER !== "off"
+  ? channelWorkHandlers({
       runner,
       model: channelModel(),
       social: {
@@ -372,7 +374,17 @@ const worker = queue && runner && process.env.ANIMATES_WORKER !== "off"
         },
       } : {}),
       log: (message) => console.log(`[worker] ${message}`),
-    }), {
+    })
+  : undefined;
+// A quick Channel, Requirement 3: one worker takes only the work a conversation waits on, looking for it often; the
+// other takes background work (wrap-ups, consolidation, Heartbeats, social posts) and runs the upkeep, so a reply never
+// waits behind a wrap-up.
+const conversationWorker = queue && handlers
+  ? new PendingWorkWorker(queue, handlers, { lane: "conversation", idleMs: 500, log: (message) => console.log(`[worker] ${message}`) })
+  : undefined;
+const worker = queue && handlers
+  ? new PendingWorkWorker(queue, handlers, {
+      lane: "background",
       idleTask: async () => {
         await queue.queueDueHeartbeats();
         // Each upkeep step runs even if another failed.
@@ -394,6 +406,7 @@ const worker = queue && runner && process.env.ANIMATES_WORKER !== "off"
 
 try {
   await api.listen({ host, port });
+  conversationWorker?.start();
   worker?.start();
 } catch (error: unknown) {
   api.log.error(error);
@@ -403,7 +416,7 @@ try {
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.once(signal, () => {
     void (async () => {
-      await worker?.stop();
+      await Promise.all([conversationWorker?.stop(), worker?.stop()]);
       await api.close();
       await pool?.end();
       process.exit(0);

@@ -5,6 +5,7 @@ import type {
   PendingWorkKind,
   PendingWorkQueue,
   VerifiedPrincipalContext,
+  WorkLane,
 } from "@dead-reckoning/postgres";
 
 /**
@@ -18,13 +19,35 @@ export type WorkHandler = (
 
 export type WorkerOptions = Readonly<{
   workerId?: string;
+  /** Which jobs this worker takes; "all" unless given (A quick Channel, Requirement 3). */
+  lane?: WorkLane;
   /** How long to wait before looking again when there is nothing to do. */
   idleMs?: number;
   /** Runs when the queue is empty, at most once per `idleTaskMs`; queues due Heartbeats. */
   idleTask?: () => Promise<unknown>;
   idleTaskMs?: number;
   log?: (message: string) => void;
+  /** The current time, in milliseconds; the real clock unless a test gives one. */
+  now?: () => number;
 }>;
+
+/** A job that waited or ran at least this long is logged with its timings (A quick Channel, Requirement 1). */
+export const SLOW_JOB_MS = 3_000;
+/** A job that failed only because no database connection came free is tried again this soon, not after the usual backoff. */
+export const CONNECTION_RETRY_SECONDS = 2;
+
+/** True when a job failed only because the database pool had no connection free in time, or one was dropped. */
+export function isConnectionWait(message: string): boolean {
+  return /timeout exceeded when trying to connect|Connection terminated unexpectedly/u.test(message);
+}
+
+/**
+ * The worker's timing line for one job (A quick Channel, Requirement 1): its kind and id, how long it waited after it
+ * was ready, and how long it ran. Never its payload, which can carry words.
+ */
+export function jobTimingLine(job: Pick<ClaimedWork, "kind" | "id">, waitedMs: number | null, ranMs: number, outcome: "done" | "failed"): string {
+  return `job timing: ${job.kind} ${job.id} waited ${waitedMs === null ? "?" : `${Math.max(0, Math.round(waitedMs))}ms`}, ran ${Math.round(ranMs)}ms, ${outcome}`;
+}
 
 /**
  * The web service's worker. It claims one job at a time from PostgreSQL,
@@ -34,6 +57,8 @@ export type WorkerOptions = Readonly<{
  */
 export class PendingWorkWorker {
   readonly workerId: string;
+  readonly #lane: WorkLane;
+  readonly #now: () => number;
   readonly #idleMs: number;
   readonly #log: (message: string) => void;
   readonly #idleTask: (() => Promise<unknown>) | undefined;
@@ -49,6 +74,8 @@ export class PendingWorkWorker {
     options: WorkerOptions = {},
   ) {
     this.workerId = options.workerId ?? `web-${randomUUID().slice(0, 8)}`;
+    this.#lane = options.lane ?? "all";
+    this.#now = options.now ?? Date.now;
     this.#idleMs = options.idleMs ?? 2_000;
     this.#log = options.log ?? (() => undefined);
     this.#idleTask = options.idleTask;
@@ -70,7 +97,7 @@ export class PendingWorkWorker {
 
   /** Claims and runs one job; returns whether there was one. */
   async runOnce(): Promise<boolean> {
-    const job = await this.queue.claim(this.workerId);
+    const job = await this.queue.claim(this.workerId, this.#lane);
     if (job === null) {
       if (this.#idleTask !== undefined && Date.now() - this.#idleTaskAt >= this.#idleTaskMs) {
         this.#idleTaskAt = Date.now();
@@ -96,15 +123,25 @@ export class PendingWorkWorker {
       environmentIds: [job.environmentId],
       operation,
     });
+    const started = this.#now();
+    const waited = job.readyAt === undefined ? null : started - Date.parse(job.readyAt);
+    const timing = (outcome: "done" | "failed") => {
+      const ran = this.#now() - started;
+      // Every Perception, and any other job that waited or ran long, so the logs show where a reply's time went.
+      if (job.kind === "perceive" || ran >= SLOW_JOB_MS || (waited ?? 0) >= SLOW_JOB_MS) this.#log(jobTimingLine(job, waited, ran, outcome));
+    };
     try {
       await handler(job, as);
+      timing("done");
       await this.queue.finish(job.id, this.workerId, { succeeded: true });
     } catch (error) {
+      timing("failed");
       const message = error instanceof Error ? error.message : String(error);
       const outcome = await this.queue.finish(job.id, this.workerId, {
         succeeded: false,
         error: message,
-        retrySeconds: 30 * job.attempts,
+        // A busy pool clears in moments; anything else, such as a model that failed, backs off as before.
+        retrySeconds: isConnectionWait(message) ? CONNECTION_RETRY_SECONDS : 30 * job.attempts,
       });
       this.#log(`${job.kind} ${job.id} attempt ${job.attempts} ${outcome === "failed" ? "failed for good" : "will retry"}: ${message}`);
     }

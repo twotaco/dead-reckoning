@@ -25,7 +25,7 @@ import {
   type MissionControlView,
   type SubmitObservationInput,
 } from "./mission-control.js";
-import { channelCursor, type WorldService } from "./animates-world.js";
+import { channelAfterCursor, channelCursor, type WorldService } from "./animates-world.js";
 import { UserWorldsError, type UserWorldsService } from "./user-worlds.js";
 import { AgentAccessError, type AgentAccessManagement } from "./agent-access.js";
 import type { AgentReviewManagement } from "./agent-review.js";
@@ -123,6 +123,9 @@ export type CreateApiOptions = Readonly<{
   fixtureMode?: boolean;
 }>;
 
+/** A request that took at least this long is logged with its route and time (A quick Channel, Requirement 1). */
+export const SLOW_REQUEST_MS = 1_000;
+
 export function createApi(options: CreateApiOptions = {}): FastifyInstance {
   const api = Fastify({
     logger: false,
@@ -130,6 +133,15 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
     // Fastify answers 414 to a path part over 100 characters before any handler runs; the switch route's own
     // 400 for an over-long capability name needs it to reach the handler.
     maxParamLength: 300,
+  });
+  // A quick Channel, Requirement 1: a request that took a second or more is logged with its route (never its ids,
+  // words or token) and how long it took. A claim that waits for work on purpose is left out.
+  api.addHook("onResponse", (request, reply, done) => {
+    const route = request.routeOptions.url ?? "unmatched";
+    if (reply.elapsedTime >= SLOW_REQUEST_MS && !route.endsWith("/claim")) {
+      console.log(`[api] slow request: ${request.method} ${route} ${reply.statusCode} ${Math.round(reply.elapsedTime)}ms`);
+    }
+    done();
   });
   const missionControl = options.missionControl ?? new LocalMissionControlService();
   // The typed fixture flow answers without sign-in only with the flag on and no sign-in boundary of any kind configured.
@@ -588,12 +600,25 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
 
   // A member speaks: words, a picture they showed (its id from the pictures route), or both.
   // `clientId` is the browser's id for the line (at most 64 characters): a retry with it within ten minutes isn't posted again.
-  api.post<{ Params: WorldParams; Body: { text?: unknown; mediaId?: unknown; clientId?: unknown } }>("/api/worlds/:environmentId/channel", (request, reply) =>
-    send(reply, () => users.speak(bearerToken(request), request.params.environmentId, request.body ?? {})));
+  // With `after` (the newest line the page has, 0 for none) the answer is the lines after it, the member's own among them
+  // (A quick Channel); without it, the whole World, as a page loaded before this change expects.
+  api.post<{ Params: WorldParams; Body: { text?: unknown; mediaId?: unknown; clientId?: unknown; after?: unknown } }>("/api/worlds/:environmentId/channel", (request, reply) =>
+    send(reply, () => {
+      const body = request.body ?? {};
+      if (body.after === undefined) return users.speak(bearerToken(request), request.params.environmentId, body);
+      const after = channelAfterCursor(body.after);
+      if (after === null) throw new UserWorldsError("invalid_input", "Say which line to read after.");
+      return users.speakAndRead(bearerToken(request), request.params.environmentId, body, after);
+    }));
 
-  // Earlier lines of the Channel, up to 60 before a sequence, oldest first.
-  api.get<{ Params: WorldParams; Querystring: { before?: string } }>("/api/worlds/:environmentId/channel", (request, reply) =>
+  // Lines of the Channel, up to 60, oldest first: before a sequence (earlier lines), or after one (new lines, A quick Channel).
+  api.get<{ Params: WorldParams; Querystring: { before?: string; after?: string } }>("/api/worlds/:environmentId/channel", (request, reply) =>
     send(reply, async () => {
+      if (request.query.after !== undefined) {
+        const after = channelAfterCursor(request.query.after);
+        if (after === null) throw new UserWorldsError("invalid_input", "Say which line to read after.");
+        return users.channelAfter(bearerToken(request), request.params.environmentId, after);
+      }
       const before = channelCursor(request.query.before);
       if (before === null) throw new UserWorldsError("invalid_input", "Say which line to read before.");
       return users.channelBefore(bearerToken(request), request.params.environmentId, before);

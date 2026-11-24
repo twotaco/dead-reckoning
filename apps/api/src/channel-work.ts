@@ -147,6 +147,23 @@ type Dependencies = Readonly<{
   log?: (message: string) => void;
 }>;
 
+/**
+ * Times the steps of one job, each from the end of the one before (A quick Channel, Requirement 1). The line it writes
+ * names only steps and durations, never what was said.
+ */
+export function stepTimes(clock: () => number): { mark: (name: string, note?: string) => void; line: (prefix: string) => string } {
+  let last = clock();
+  const steps: string[] = [];
+  return {
+    mark(name, note = "") {
+      const at = clock();
+      steps.push(`${name} ${Math.round(at - last)}ms${note}`);
+      last = at;
+    },
+    line: (prefix) => `${prefix}: ${steps.length === 0 ? "nothing timed" : steps.join(", ")}`,
+  };
+}
+
 /** The worker's handlers for a living World: routing, Mate turns, the Director, and the Heartbeat. */
 export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<PendingWorkKind, WorkHandler>> {
   const { runner, model } = dependencies;
@@ -614,6 +631,9 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
     },
     // One Perception: every Mate that receives it thinks, and the one that most wants to speak, if any, does.
     perceive: async (job, as) => {
+      // How long each step took, so the logs show where a reply's time went (A quick Channel, Requirement 1).
+      const steps = stepTimes(now);
+      try {
       const { perception, receiverMateIds, momentId, mateLines, heartbeat } = job.payload as unknown as PerceivePayload;
       const lastAttempt = job.attempts >= MAX_ATTEMPTS;
       const scene = await runner.run(as("character_write"), async (repositories) => {
@@ -675,6 +695,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         const shownBy = shownKey === null ? null : said!.senderLabel;
         return { ...loaded, receivers, movements, lastSaid, member, own, shownKey, shownBy };
       });
+      steps.mark("scene");
       // Someone already spoke for this Perception (a retry): no one speaks twice from one Perception.
       if (scene.thoughts.some((thought) => thought.spoke)) return;
       if (perception.from === "member") {
@@ -706,6 +727,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           return { mate, thought: null as MateThought | null, failed: true };
         }
       }));
+      steps.mark("think", ` (${thinking.length} Mates)`);
       const held: HeldThought[] = scene.thoughts.map((thought) => ({ ...thought }));
       await runner.run(as("character_write"), async (repositories) => {
         for (const { mate, thought } of thinking) {
@@ -747,6 +769,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         if (kept.spoke) spoken.set(kept.mateId, (spoken.get(kept.mateId) ?? 0) + 1);
       }
       const speakerId = chooseSpeaker(held, spoken);
+      steps.mark("record");
       const mate = scene.receivers.find((member) => member.id === speakerId);
       const thought = held.find((candidate) => candidate.mateId === speakerId);
       if (mate === undefined || thought === undefined) {
@@ -770,6 +793,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           ...(shownImage === null || scene.shownBy === null ? {} : { shown: { by: scene.shownBy, image: shownImage } }),
           ...(heartbeat === true ? { request: perception.summary } : {}),
         })), speaking);
+        steps.mark("speak");
       } catch (error) {
         if (!lastAttempt) throw error;
         log(`${mate.name} kept ${perception.id} with no line after ${job.attempts} attempts: ${error instanceof Error ? error.message : String(error)}`);
@@ -827,8 +851,12 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           await deliverMessage(repositories, job.environmentId, message, { momentId, mateLines: mateLines + lines });
         },
       });
+      steps.mark("post");
       // A use of an action for itself posts nothing: the exchange winds down until what it gives back arrives.
       if (posted === 0) await runner.run(as("character_write"), (repositories) => wrapUpLater(repositories, job));
+      } finally {
+        log(steps.line(`perceive timing: ${job.id}`));
+      }
     },
 
     // Left over from before Mates chose to speak: a queued director_turn only makes sure the member's message it followed was

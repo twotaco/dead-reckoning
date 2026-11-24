@@ -558,7 +558,11 @@ describe("the Channel's work", () => {
       silence: { stopReason: "MAX_TOKENS", answer: '{"say":""}' } });
     await run("perceive", { perception: owner, receiverMateIds: ["moulder", "deep-focus", "scullery"], momentId: "moment-1", mateLines: 0 });
     expect(posted).toEqual([]);
-    expect(logged).toEqual([`Deep Focus ${SILENT_SPEAKER_MARK} about l2: What did I miss?. Its Thought: urge 0.85, "only my camera saw the delivery". The model ended with MAX_TOKENS; it answered ${JSON.stringify('{"say":""}')}.`]);
+    // A quick Channel: every Perception also logs how long its steps took, with no words.
+    expect(logged.filter((line) => line.startsWith("perceive timing:"))).toEqual([
+      expect.stringMatching(/^perceive timing: \S+: scene \d+ms, think \d+ms \(3 Mates\), record \d+ms, speak \d+ms$/u),
+    ]);
+    expect(logged.filter((line) => !line.startsWith("perceive timing:"))).toEqual([`Deep Focus ${SILENT_SPEAKER_MARK} about l2: What did I miss?. Its Thought: urge 0.85, "only my camera saw the delivery". The model ended with MAX_TOKENS; it answered ${JSON.stringify('{"say":""}')}.`]);
     expect(measureScene({ lines: [], readings: [], thoughts: [], mates: [], log: [...logged, "Heartbeat: nobody"] }).chosenSaidNothing).toBe(1);
   });
 

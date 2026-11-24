@@ -563,6 +563,12 @@ export function channelCursor(value: unknown): number | null {
   return Number.isSafeInteger(sequence) ? sequence : null;
 }
 
+/** The sequence a newer-lines read starts after: a whole number, 0 for an empty Channel, or null for anything else (A quick Channel). */
+export function channelAfterCursor(value: unknown): number | null {
+  if (value === "0" || value === 0) return 0;
+  return channelCursor(value);
+}
+
 export class WorkspaceUnavailableError extends Error {
   constructor() {
     super("The workspace is not available to this viewer.");

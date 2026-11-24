@@ -1,7 +1,7 @@
 import type { ClaimedWork, PendingWorkQueue, WorkOutcome } from "@dead-reckoning/postgres";
 import { describe, expect, it, vi } from "vitest";
 
-import { PendingWorkWorker } from "./worker.js";
+import { CONNECTION_RETRY_SECONDS, isConnectionWait, jobTimingLine, PendingWorkWorker, SLOW_JOB_MS } from "./worker.js";
 
 const ORG = "6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 const ENV = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4e";
@@ -71,5 +71,49 @@ describe("pending work worker", () => {
     await vi.waitFor(() => expect(finished).toHaveLength(3));
     await worker.stop();
     expect(finished.every((item) => item.succeeded)).toBe(true);
+  });
+});
+
+describe("a quick Channel: the worker's lanes and timings", () => {
+  it("claims from its own lane, and from every lane when none is given", async () => {
+    const { queue } = queueOf([]);
+    await new PendingWorkWorker(queue, {}, { lane: "conversation" }).runOnce();
+    await new PendingWorkWorker(queue, {}).runOnce();
+    expect(vi.mocked(queue.claim).mock.calls.map((call) => call[1])).toEqual(["conversation", "all"]);
+  });
+
+  it("tries a job again in moments when it failed only for want of a database connection", async () => {
+    const { queue, finished } = queueOf([job({ attempts: 2 })]);
+    const worker = new PendingWorkWorker(queue, {
+      mate_turn: async () => { throw new Error("timeout exceeded when trying to connect"); },
+    });
+    await worker.runOnce();
+    expect(finished[0]?.retrySeconds).toBe(CONNECTION_RETRY_SECONDS);
+    expect(isConnectionWait("Connection terminated unexpectedly")).toBe(true);
+    expect(isConnectionWait("Gemini answered 500")).toBe(false);
+  });
+
+  it("logs how long a Perception waited and ran, and any other job only when it was slow", async () => {
+    let clock = Date.parse("2026-11-24T00:00:10.000Z");
+    const logged: string[] = [];
+    const { queue } = queueOf([
+      job({ id: "p1", kind: "perceive", readyAt: "2026-11-24T00:00:08.500Z" }),
+      job({ id: "m1" }),
+      job({ id: "m2", readyAt: "2026-11-24T00:00:00.000Z" }),
+    ]);
+    const worker = new PendingWorkWorker(queue, {
+      perceive: async () => { clock += 4_200; },
+      mate_turn: async () => { clock += 10; },
+    }, { now: () => clock, log: (line) => logged.push(line) });
+    await worker.runOnce();
+    await worker.runOnce();
+    await worker.runOnce();
+    expect(logged).toEqual([
+      "job timing: perceive p1 waited 1500ms, ran 4200ms, done",
+      // m1 was quick and waited for nothing known, so it is not logged; m2 waited long.
+      `job timing: mate_turn m2 waited ${clock - 10 - Date.parse("2026-11-24T00:00:00.000Z")}ms, ran 10ms, done`,
+    ]);
+    expect(SLOW_JOB_MS).toBe(3_000);
+    expect(jobTimingLine({ kind: "wrap_up", id: "w" }, null, 12, "failed")).toBe("job timing: wrap_up w waited ?, ran 12ms, failed");
   });
 });

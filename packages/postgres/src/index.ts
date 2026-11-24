@@ -160,6 +160,7 @@ export {
   type PerceivePayload,
   type PendingWorkQueue,
   type PendingWorkRepository,
+  type WorkLane,
   type WorkOutcome,
 } from "./pending-work.js";
 
