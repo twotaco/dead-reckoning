@@ -409,7 +409,7 @@ try {
   conversationWorker?.start();
   worker?.start();
 } catch (error: unknown) {
-  api.log.error(error);
+  console.error(`[api] could not start: ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`);
   process.exitCode = 1;
 }
 
