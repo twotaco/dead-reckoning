@@ -55,6 +55,15 @@ export const LIMITS = Object.freeze({
   recent: (ago: number, wait: number) => `You used it ${ago} seconds ago; you can again in ${wait} seconds.`,
 });
 
+/**
+ * Bounded movement is the platform's own capability (each model gives only its policy), so its words are the platform's,
+ * the same for every Body that can steer itself: what it is, how steps are written, and what it is for.
+ */
+export const STEERING = Object.freeze({
+  what: "Steer your Body yourself, step by step: a straight step goes forward or in reverse by a distance, and a turn step turns left or right by a headingChange, each at a speed. mate.movement gives the units and your limits.",
+  purpose: "Explore and go where you choose: move a little, look at the new picture, and decide your next move. Afterwards your Body goes back to its dock on its own.",
+});
+
 /** The most words one Capability_Brief's own text may take (Requirement 1.6). */
 export const BRIEF_WORDS = 60;
 /** Past this many Capability_Briefs, the owner's actions are left out first, then senses that do not work. */
@@ -93,6 +102,9 @@ export function capabilityBriefs(capabilities: readonly BodyCapability[], now: B
     }
     if (capability.kind !== "physical_action") continue;
     const entry = capability.action;
+    // Steering has no registry words of its own unless a model gives them: then it gets the platform's.
+    const steering = capability.name === BOUNDED_MOVEMENT_CAPABILITY;
+    const steeringWords = steering && capability.purpose === undefined ? STEERING : null;
     const off = capability.ownerEnabled === false ? [LIMITS.off] : [];
     if (entry?.do === SPEAK_VERB) {
       // The speaker: the Mate says its own words through it (Say_Aloud), never by proposing it.
@@ -121,7 +133,8 @@ export function capabilityBriefs(capabilities: readonly BodyCapability[], now: B
     const gives = entry !== undefined && entry.returns !== "nothing" && capability.travels !== true && capability.name !== BOUNDED_MOVEMENT_CAPABILITY;
     const recent = gives ? recentUse(capability, now) : null;
     actions.push(fit({
-      what: entry?.does ?? capability.summary, working: usable, id: capability.name, ...purpose, use: "propose",
+      what: steeringWords?.what ?? entry?.does ?? capability.summary, working: usable, id: capability.name,
+      ...(steeringWords === null ? purpose : { purpose: steeringWords.purpose }), use: "propose",
       ...(noApproval ? { noApproval: true } : {}),
       ...(entry === undefined ? {} : {
         label: actionLabel({ name: capability.name, summary: capability.summary, action: entry }),
