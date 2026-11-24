@@ -10,10 +10,18 @@ import type { ReturnPolicyView } from "./ReturnSafety.js";
 
 // The tree walker below calls components directly, outside React. The use switch keeps the position the owner chose
 // while it saves, so its state hook needs a stand-in there: the first value, never updated. Rendering to markup only
-// ever reads the first value too, so it is unchanged.
+// ever reads the first value too, so it is unchanged. A section reads whether it sits in a tab: inside React that is
+// React's own answer, and outside it the default, folded.
 vi.mock("react", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, useState: <T,>(initial: T | (() => T)) => [typeof initial === "function" ? (initial as () => T)() : initial, () => undefined] };
+  const useContext = actual.useContext as (context: unknown) => unknown;
+  return {
+    ...actual,
+    useState: <T,>(initial: T | (() => T)) => [typeof initial === "function" ? (initial as () => T)() : initial, () => undefined],
+    useContext: (context: { _currentValue: unknown }) => {
+      try { return useContext(context); } catch { return context._currentValue; }
+    },
+  };
 });
 
 const NOW = new Date("2026-11-20T12:00:00.000Z");
@@ -71,30 +79,88 @@ beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(NOW); });
 afterEach(() => { vi.useRealTimers(); });
 
 describe("the device page's layout (Requirements 6.1, 6.7)", () => {
-  const order = (html: string) => [...html.matchAll(/<(?:section|details)[^>]*?(?:aria-label="([^"]+)"|class="(device-advanced)")/gu)]
-    .map((match) => (match[1] ?? match[2]!).replace(/^(What|Activity and checks for) .*/u, (_, kind: string) => kind).replace(/ for .*| Device .*/u, ""));
+  /** Each tab's id, and the titles of the sections in it, in order. */
+  const tabs = (html: string) => [...html.matchAll(/<div class="device-tab-panel" id="device-tab-([^"]+)"[^>]*>(.*?)(?=<div class="device-tab-panel"|<p class="device-back">)/gsu)]
+    .map((match) => [match[1]!, [...match[2]!.matchAll(/<h3>([^<]+)<\/h3>|<summary><span>([^<]+)<\/span>/gu)].map((title) => title[1] ?? title[2]!)] as const);
 
-  it("shows the way back, the summary, What it can do, Activity and checks, Connection and Advanced, in that order", () => {
+  it("shows the way back, the summary, then the tabs Test it, What it can do, Activity and Setup, the first one open", () => {
     const v = view([lock()]);
     const html = page(v, "lock");
-    expect(html.indexOf("Back to Mates and devices")).toBeGreaterThan(-1);
-    const marks = ["Back to Mates and devices", "device-card-summary", "<span>What it can do</span>", "<span>Activity and checks</span>", "<span>Connection</span>", "<span>Advanced</span>"];
+    const marks = ["Back to Mates and devices", "device-card-summary", 'class="world-tabs device-tabs"', 'id="device-tab-test"',
+      'id="device-tab-can-do"', 'id="device-tab-activity"', 'id="device-tab-setup"'];
     const at = marks.map((mark) => html.indexOf(mark));
     expect(at.every((value) => value > -1)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
     expect(html).toContain('href="/worlds/cottage#crew"');
+    expect(html).toMatch(/<a href="#test" aria-current="page"[^>]*>Test it<\/a>/u);
+    // Every tab is drawn, so a half-typed form keeps its words; only the open one shows.
+    expect(html).toMatch(/id="device-tab-test" aria-label="Test it">/u);
+    for (const id of ["can-do", "activity", "setup"]) expect(html).toMatch(new RegExp(`id="device-tab-${id}"[^>]* hidden=""`, "u"));
+    expect(tabs(html)).toEqual([
+      ["test", ["Test it"]],
+      ["can-do", ["What it can do"]],
+      ["activity", ["Activity"]],
+      ["setup", ["The device", "Connection", "Advanced"]],
+    ]);
+    // Inside a tab a section is an open panel; Advanced alone stays folded.
+    expect(html).toContain('<details class="device-fold device-advanced" aria-label="Advanced">');
+    expect(html.match(/<details class="device-fold/gu)).toHaveLength(1);
+  });
+
+  it("gives a member who is not the owner no Test it tab, and opens on What it can do", () => {
+    const html = page(view([lock()]), "lock", false);
+    expect(html).not.toContain("Test it");
+    expect(html).not.toContain('id="device-tab-test"');
+    expect(html).toMatch(/<a href="#can-do" aria-current="page"[^>]*>What it can do<\/a>/u);
+    expect(html).toMatch(/id="device-tab-can-do" aria-label="What it can do">/u);
   });
 
   it("is laid out the same for a camera-shaped, a lock-shaped and a robot-shaped entry, with no device named in code", () => {
     const camera = device("camera", "Camera", [cap("see", "sense", "Sees the deck", { verbs: ["sees"] }), cap("pan", "action", "Pan the camera", { verbs: ["moves"] })]);
     const robot = device("robot", "Robot vacuum", [cap("drive", "action", "Drive a little", { verbs: ["moves"] }), cap("bumper", "sense", "Bumper", { verbs: ["measures"] })]);
     const v = view([camera, lock(), robot]);
-    const sections = (id: string) => [...page(v, id).matchAll(/<summary><span>([^<]+)<\/span>/gu)].map((match) => match[1]!)
-      .filter((title) => ["What it can do", "Activity and checks", "Connection"].includes(title));
-    expect(sections("camera")).toEqual(["What it can do", "Activity and checks", "Connection"]);
-    expect(sections("lock")).toEqual(sections("camera"));
-    expect(sections("robot")).toEqual(sections("camera"));
-    expect(order(page(v, "robot")).length).toBe(order(page(v, "camera")).length);
+    const shape = (id: string) => tabs(page(v, id));
+    expect(shape("camera").map(([tab]) => tab)).toEqual(["test", "can-do", "activity", "setup"]);
+    expect(shape("lock")).toEqual(shape("camera"));
+    expect(shape("robot")).toEqual(shape("camera"));
+  });
+});
+
+describe("the Test it tab", () => {
+  const withAction = (patch: Record<string, unknown> = {}) => device("robot", "Robot vacuum", [
+    cap("dock", "action", "Go back to the dock", { verbs: ["moves"], action: { label: "going back to the dock", does: "Stops and goes back to the dock.", settings: {} } }),
+    cap("beep", "action", "Play its sound", { action: { label: "playing its sound", does: "Plays its sound.", settings: {} } }),
+  ], patch);
+
+  it("lists the actions at once with Start and no Cancel, and no Try it to press first", () => {
+    const html = page(view([withAction()]), "robot");
+    const test = html.slice(html.indexOf('id="device-tab-test"'), html.indexOf('id="device-tab-can-do"'));
+    expect(test).toContain("going back to the dock");
+    expect(test).toContain("playing its sound");
+    expect(test).toMatch(/<button type="submit" class="small-button">Start<\/button>/u);
+    expect(test).not.toContain(">Cancel<");
+    expect(test).not.toContain(">Try it</button>");
+    expect(test).toContain("Connection test");
+  });
+
+  it("says why it can't be tried now, and Start is unavailable", () => {
+    const html = page(view([withAction({ paused: true })]), "robot");
+    const test = html.slice(html.indexOf('id="device-tab-test"'), html.indexOf('id="device-tab-can-do"'));
+    expect(test).toContain('<p class="try-unavailable" role="status">Paused: nothing acts through it.</p>');
+    expect(test).toMatch(/<button type="submit" class="small-button" disabled="">Start<\/button>/u);
+  });
+
+  it("shows a check that didn't work, and folds the ones that worked under a count", () => {
+    const found = { reportedAt: ago(5), needsConfirming: false, parts: [{ model: null, description: "Light", checks: [
+      { summary: "Brightness from 1 to 100 percent.", ok: true, result: "Brightness 100 percent" },
+      { summary: "Power", ok: false, result: "No answer", reason: "unreachable" },
+    ] }] };
+    const html = page(view([withAction({ found })]), "robot");
+    expect(html).toContain("1 of 2 worked, 5 min ago.");
+    expect(html).toMatch(/aria-label="Checks that didn&#x27;t work"><li><strong>Didn&#x27;t work:<\/strong> Power\. No answer/u);
+    expect(html).toContain("<summary>The 1 that worked</summary>");
+    // Its own full stop is not doubled.
+    expect(html).toContain("Brightness from 1 to 100 percent. Brightness 100 percent");
   });
 });
 
