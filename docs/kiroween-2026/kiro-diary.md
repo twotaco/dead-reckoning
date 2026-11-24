@@ -270,6 +270,30 @@ We have captured every request in a git-ignored inbox since November 13, one fil
 
 **What we learned.** A release that adds migrations isn't live until they have run, so a deploy should say when the database is behind the code. The Gateway's new event record is how we will learn what a pet alert looks like.
 
+## November 25, 2026
+
+### Voyager mode: a Mate's brain on a phone charger, two hours from anyone
+
+**The constraint.** Moulder's brain is a Raspberry Pi Zero W riding on the Roomba, powered by a phone-style power bank. It lasts about four days. The cottage is two hours' drive away, so every charge is a trip. We wanted ten days to two weeks, and the rule for the whole night was the one deep-space missions live by: assume nobody is coming.
+
+**What the Pi was doing for nobody.** Claude, in Claude Code, read the running board over SSH and found a headless robot paying for things it would never use:
+
+- An HDMI port powered and waiting for a screen.
+- Bluetooth on, and a login prompt drawn on that missing screen.
+- The driver for a microphone HAT we had removed days earlier, still loading at every boot.
+- Every request to Animates building a brand-new encrypted connection, 4 to 5 times a minute. Measured on the Pi: **1.24 s** for a request that had to set up the connection, **0.28 s** on a kept one. About a second of CPU and radio, every time.
+
+**Shedding the load, Voyager-style.** One reboot turned off what a headless body doesn't need: HDMI (the kernel's own switch, since the usual `hdmi_blanking` and `tvservice` don't work under the modern display stack), Bluetooth, the activity light, the stale driver, name discovery and the screen login. The camera and everything the Mate uses still work. Then the radio, the biggest drain: the board now keeps one encrypted connection open, asks Animates to hold each request up to 50 seconds instead of 20 (the load balancer allows 60), and checks its settings every 5 minutes instead of every minute once nothing has moved for 5 minutes. Commands and moves still arrive at once.
+
+**What we chose not to do, and why.**
+- Pin the CPU at its slowest. During a move the board reads its bumpers and cliff sensors 20 times a second with a 50 ms deadline, and the existing governor already idles at the slowest speed.
+- Keep logs in RAM only. If the power bank dies, so does the record of what killed it.
+- Power the Pi from the Roomba. The 960's only control port is micro-USB with the Pi as host, so power flows the wrong way.
+
+**The same night, the other half of "nobody is coming".** A Roomba left in normal mode off its dock falls asleep after about five minutes, and then answers nothing on USB, not even Start. With nobody near it, we let it sleep and tried its Wi-Fi: one "stop" command woke it without moving it, and the board took control again. The board now does that by itself whenever the Roomba stops answering. Every red "error" that evening turned out to be our own missed-return alarm, and the board now puts the lights back to normal once the alarm has played.
+
+**What we expect, and what we'll measure.** Our estimate is roughly a fifth less power from the first reboot and more from the radio changes, which would stretch four days to about five or six. Two weeks on this power bank needs either switching the Pi off between check-ins, which needs a small timer board, or a bigger bank. The open thread is a USB power meter reading before and after, so the write-up can give real numbers.
+
 ## Submission report checklist
 
 Run this once, when building is done and before the write-up is final. It turns what we already record into the numbers the write-up uses. Nothing here needs a scheduled job, and none of it adds a file to git except the first three items.
@@ -291,6 +315,7 @@ What to leave out of the committed evidence: per-model quality scores, review ro
 - Turn Moulder's camera to face the Roomba's front and fix it in place, so it drives toward what it sees with its bumper leading.
 - Move the look-and-move loop onto the platform, so a Mate can do what Claude did by hand.
 
+- Measure the Pi's power draw with a USB meter before and after the Voyager-mode changes, for the write-up.
 - Write tests for the foundation properties that have none.
 
 - Make the database tests fail loudly when a crew is expected to run them.
