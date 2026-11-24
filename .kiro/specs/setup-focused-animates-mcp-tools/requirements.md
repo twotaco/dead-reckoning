@@ -1,6 +1,6 @@
 # Requirements Document
 
-Replaces agent-world-permissions requirements 4.8.
+Replaces agent-world-permissions requirements 1.27, 4.8 and 4.11.
 
 ## Introduction
 
@@ -16,6 +16,12 @@ Everything an agent receives or sends passes the same boundary as before: one Wo
 
 Agent World Permissions requirement 4.8 is replaced by Requirement 1 of this story. Requirement 4.8 read: "WHEN an Access Manifest includes a granted Setup Permission, THE Access_Manifest SHALL identify Permission Availability for the corresponding Agent Operation as Implemented or Unavailable." The new wording is Requirement 1, criterion 1. The Agent World Permissions "Replaced requirements" table gets one row for it. Nothing else in that spec changes, and the frozen dead-reckoning spec is not touched.
 
+Agent World Permissions requirement 4.11 is replaced by Requirement 14 of this story (owner's change, 24 November 2026: revoked and expired keys piled up in the list with no way to clear them). Requirement 4.11 read: "WHEN an Agent Connection becomes Revoked or Expired, THE Animates_Web_Application SHALL retain the Agent Connection in connection history and identify the Agent Connection as inactive." An inactive connection now stays in the list, marked inactive, until an Administrator deletes it; deleting takes it off the list and keeps its record and Security Event history, so Requirement 5.7 still holds. The Agent World Permissions table gets a row for it.
+
+Agent World Permissions requirement 1.27 is replaced by Requirement 12 of this story, on the same date. Requirement 1.27 read: "THE Agent_World_Permissions_System SHALL limit each Agent Connection to the explicitly confirmed Granted Permission Set." The set an Administrator saves with Edit permissions is now the connection's Granted Permission Set; the connection is still limited to exactly that set. The table gets a row for it.
+
+Changing the expiry (Requirement 13) loosens one rule of the Agent World Permissions design: a credential's metadata was immutable except for being invalidated. Its expiry may now move, on the current credential only, and never past 30 days from when it was issued, the limit Agent World Permissions 1.11 and 2.2 set.
+
 ## Scope
 
 This story includes:
@@ -24,7 +30,8 @@ This story includes:
 - a least-role rule for each tool, checked on every request, and an Access Manifest that shows an unavailable tool with its reason;
 - Review Requests: stored, immutable proposals from an agent, with a web page where an Administrator approves or declines each one;
 - applying an approved proposal through the existing World setup code, in the maker's name; and
-- tool descriptions that tell the agent that text from the World and the registry is data, not instructions.
+- tool descriptions that tell the agent that text from the World and the registry is data, not instructions; and
+- managing an existing connection in the web app (added 24 November 2026): changing an active connection's permissions or its expiry, and deleting a revoked or expired connection from the list.
 
 This story excludes:
 
@@ -45,6 +52,7 @@ This story excludes:
 - **Review_Request_Status**: One of `awaiting_decision`, `superseded`, `approved` or `declined`.
 - **Approval_Binding**: The Review Request identifier, revision and digest that the web page sends back with a decision, as already defined in `packages/domain/src/agent-connection/review-request.ts`.
 - **Inactive_Connection**: An Agent Connection whose state is Revoked or Expired.
+- **Removed_Connection**: An Inactive_Connection that an Administrator deleted from the list. Its record, permissions, credential metadata and Security Events are kept.
 - **Pending_Limit**: The most Review Requests one Agent Connection may have in `awaiting_decision` at once. The initial value is 10.
 - **Untrusted_Text**: Any text from a World, a Mate, a device, the registry, or a proposer, which an agent must treat as data.
 
@@ -196,6 +204,50 @@ This story excludes:
 5. THE Animates_Web_Application SHALL keep a Decline control on such a request, so that the maker can clear it.
 6. IF an Inactive_Connection submits a draft, THEN THE Setup_Tools_System SHALL reject it as for any other request from an inactive connection.
 7. THE Setup_Tools_System SHALL NOT change a Review Request's status when its connection becomes inactive, and SHALL show the label from the connection's current state.
+
+### Requirement 12: Change an Active Connection's Permissions
+
+**User Story:** As a maker, I want to change what a connected agent may do without connecting it again, so that I can give it a new permission or take one away and keep the same credential.
+
+#### Acceptance Criteria
+
+1. WHEN an Administrator views an active Agent Connection they can manage, THE Animates_Web_Application SHALL show an Edit permissions control that lists every permission in the catalog, with the connection's current Granted Permission Set ticked.
+2. WHEN the Administrator saves a non-empty set of catalog permissions, THE Setup_Tools_System SHALL replace the Granted Permission Set and commit exactly one `permissions_changed` Security Event in the same transaction, while holding the connection's row lock.
+3. IF the saved set is empty or holds a value outside the catalog, THEN THE Setup_Tools_System SHALL reject it with a field message and change nothing.
+4. WHEN the saved set equals the current set, THE Setup_Tools_System SHALL change nothing and record no event.
+5. WHEN the change commits, THE Setup_Tools_System SHALL authorize each Agent Request that has not reached its Authorization_Linearization_Point against the new set, and the Access_Manifest SHALL show the new set.
+6. THE Setup_Tools_System SHALL keep the connection's credential, Connection Identifier, owner, World Scope and expiry unchanged.
+7. IF the connection is an Inactive_Connection, or its expiry has passed, THEN THE Setup_Tools_System SHALL refuse the change and change nothing, finalizing a lapsed connection as Expired.
+8. THE Setup_Tools_System SHALL allow this change only to an Interactive User with a current Administrator Membership of the connection's Organization, as for revocation.
+
+### Requirement 13: Change an Active Connection's Expiry
+
+**User Story:** As a maker, I want to move a connection's expiry earlier or later, so that I can end an agent's access on a date I choose without rotating its credential.
+
+#### Acceptance Criteria
+
+1. WHEN an Administrator views an active Agent Connection they can manage, THE Animates_Web_Application SHALL show a Change expiry control holding the current Credential Expiry Time in the maker's time zone, and the latest time it may be moved to.
+2. WHEN the Administrator saves a new time, THE Setup_Tools_System SHALL accept it only when it is at least 1 minute from now and at most 30 days after the current credential was issued.
+3. IF the new time is later than 30 days after the current credential was issued, THEN THE Setup_Tools_System SHALL reject it with a message that says a credential lasts at most 30 days from when it was issued and to rotate it to go further, and THE Animates_Web_Application SHALL show that message.
+4. WHEN the change is accepted, THE Setup_Tools_System SHALL set the Credential Expiry Time of the connection and of its current credential together, and commit exactly one `credential_expiry_changed` Security Event in the same transaction.
+5. THE Setup_Tools_System SHALL keep the credential itself; the agent keeps working with the credential it has.
+6. THE Setup_Tools_System SHALL allow only the current, not invalidated, credential's expiry to change, and SHALL keep every other credential field immutable.
+7. Requirements 12.4, 12.7 and 12.8 SHALL apply to this change as well.
+
+### Requirement 14: Delete an Inactive Connection from the List
+
+**User Story:** As a maker, I want to clear revoked and expired connections off the list, so that it shows the agents I am using without losing what happened.
+
+#### Acceptance Criteria
+
+1. WHEN an Administrator views an Inactive_Connection, THE Animates_Web_Application SHALL show a Delete control for it, with a confirmation that says its security history is kept.
+2. THE Animates_Web_Application SHALL show no Delete control on an active connection; the maker revokes it first.
+3. WHEN the Administrator confirms, THE Setup_Tools_System SHALL mark the connection as a Removed_Connection and commit exactly one `connection_removed` Security Event in the same transaction, finalizing a lapsed connection as Expired first.
+4. IF the connection is active, THEN THE Setup_Tools_System SHALL refuse with a message that says to revoke it first, and change nothing.
+5. THE Animates_Web_Application SHALL leave every Removed_Connection out of the connection list.
+6. THE Setup_Tools_System SHALL keep a Removed_Connection's record, permissions, credential metadata and every Security Event, and SHALL never make it active again.
+7. WHEN a Removed_Connection is deleted again, THE Setup_Tools_System SHALL change nothing and record no event.
+8. A Review Request from a Removed_Connection SHALL keep following Requirement 11.
 
 ## Non-Goals and Deferred Work
 

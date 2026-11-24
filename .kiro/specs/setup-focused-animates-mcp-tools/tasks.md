@@ -129,3 +129,17 @@ The accepted transport and authorization decisions stay as they are: stateless `
     - Set this story's line in `docs/epics/animates-mcp.md` to done, and list every changed existing test with its requirement in the PR.
     - _Requirements: Replaced requirements_
     - Done: the epic line is done, the agent-world-permissions row for 4.8 is correct, `design.md` names all three migrations, and the PR lists the changed tests.
+
+- [x] 7. Manage a connection (added 24 November 2026)
+  - [x] 7.1 Database
+    - Migration `1762100000082_manage_agent_keys.sql` with a Down section, and its line in `packages/postgres/MIGRATIONS.md`.
+    - _Requirements: 12.2, 13.4, 13.6, 14.3, 14.6_
+  - [x] 7.2 Service and routes
+    - `changePermissions`, `changeExpiry` and `remove` on `AgentConnectionService`; `listConnectionIds` leaves out removed connections; the three routes and `canDelete`.
+    - _Requirements: 12.2–12.8, 13.2–13.7, 14.3–14.7_
+  - [x] 7.3 Web page
+    - Edit permissions, Change expiry and Delete on the connection card; names for the new history events.
+    - _Requirements: 12.1, 13.1, 14.1, 14.2, 14.5_
+  - [x] 7.4 Tests
+    - `apps/api/src/agent-access.integration.test.ts` (database): a permission change with one event that the agent's next request sees, an empty or unknown set refused; an expiry move with the same credential still working, out-of-range and past-30-days times refused; Delete refused while active, then allowed after revoke, idempotent, gone from the list with its record and events kept; a lapsed connection finalized then deleted. `apps/mission-control/src/AgentAccess.test.tsx`: which controls show for active, inactive, manageable and not.
+    - _Requirements: 12–14_

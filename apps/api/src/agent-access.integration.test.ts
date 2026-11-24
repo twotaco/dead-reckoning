@@ -224,6 +224,107 @@ describePostgres("maker-facing Agent access API", () => {
     expect(rotate.statusCode).toBe(409);
   });
 
+  it("changes an active connection's permissions with one event, and the agent's next request uses them", async () => {
+    const created = await create("admin", { permissions: ["inspect_registry"] });
+    const id = created.body.connectionId as string;
+    const change = (permissions: unknown) => api.inject({ method: "POST", url: `${base}/${id}/permissions`, headers: as("admin"), payload: { permissions } });
+    const changed = await change(["inspect_world_setup", "read_channel"]);
+    expect(changed.statusCode).toBe(200);
+    expect(changed.body).not.toMatch(TOKEN_PATTERN);
+    expect(changed.json().connection.manifest.permissions.map((item: { id: string }) => item.id).sort()).toEqual(["inspect_world_setup", "read_channel"]);
+    // Saving the same set again changes nothing and records nothing.
+    expect((await change(["read_channel", "inspect_world_setup"])).statusCode).toBe(200);
+    const events = (await pool.query("SELECT event_kind FROM app.agent_security_event WHERE connection_id = $1 ORDER BY sequence", [id])).rows.map((row) => row.event_kind);
+    expect(events).toEqual(["connection_created", "connection_activated", "permissions_changed"]);
+    // The agent's own view of its access follows at once.
+    const introspected = await access.introspect({ credential: created.body.rawCredential.value });
+    expect(introspected.outcome).toBe("ok");
+    if (introspected.outcome === "ok") {
+      expect(introspected.authorization.grantedPermissions.slice().sort()).toEqual(["inspect_world_setup", "read_channel"]);
+    }
+    // An empty or unknown set is refused and changes nothing.
+    expect((await change([])).statusCode).toBe(400);
+    expect((await change(["everything"])).statusCode).toBe(400);
+    expect((await pool.query("SELECT permission FROM app.agent_connection_permission WHERE connection_id = $1 ORDER BY permission", [id])).rows.map((row) => row.permission))
+      .toEqual(["inspect_world_setup", "read_channel"]);
+  });
+
+  it("moves an active connection's expiry without a new credential, within 1 minute to 30 days", async () => {
+    const created = await create();
+    const id = created.body.connectionId as string;
+    const later = new Date(Date.now() + 10 * 24 * HOUR);
+    later.setMilliseconds(0);
+    const moved = await api.inject({ method: "POST", url: `${base}/${id}/expiry`, headers: as("admin"), payload: { credentialExpiresAt: later.toISOString() } });
+    expect(moved.statusCode).toBe(200);
+    expect(moved.json().connection.manifest.credentialExpiresAt).toBe(later.toISOString());
+    const credential = (await pool.query("SELECT expires_at, generation FROM app.agent_credential WHERE connection_id = $1 AND invalidated_at IS NULL", [id])).rows;
+    expect(credential).toHaveLength(1);
+    expect((credential[0].expires_at as Date).toISOString()).toBe(later.toISOString());
+    expect(credential[0].generation).toBe(1);
+    // The same credential still works.
+    const introspected = await access.introspect({ credential: created.body.rawCredential.value });
+    expect(introspected.outcome).toBe("ok");
+    if (introspected.outcome === "ok") expect(introspected.authorization.credentialExpiresAt.toISOString()).toBe(later.toISOString());
+    for (const bad of [expiry(-HOUR), expiry(31 * 24 * HOUR), "not a date"]) {
+      expect((await api.inject({ method: "POST", url: `${base}/${id}/expiry`, headers: as("admin"), payload: { credentialExpiresAt: bad } })).statusCode).toBe(400);
+    }
+    // Never past 30 days from when the credential was issued: a key issued 20 days ago can't move to 29 days from now.
+    await pool.query("ALTER TABLE app.agent_credential DISABLE TRIGGER agent_credential_immutable");
+    try {
+      await pool.query("UPDATE app.agent_credential SET issued_at = now() - interval '20 days' WHERE connection_id = $1", [id]);
+    } finally {
+      await pool.query("ALTER TABLE app.agent_credential ENABLE TRIGGER agent_credential_immutable");
+    }
+    const tooFar = await api.inject({ method: "POST", url: `${base}/${id}/expiry`, headers: as("admin"), payload: { credentialExpiresAt: expiry(29 * 24 * HOUR) } });
+    expect(tooFar.statusCode).toBe(400);
+    expect(tooFar.json().fields.credentialExpiresAt).toMatch(/Rotate it/u);
+    const events = (await pool.query("SELECT event_kind FROM app.agent_security_event WHERE connection_id = $1 ORDER BY sequence", [id])).rows.map((row) => row.event_kind);
+    expect(events).toEqual(["connection_created", "connection_activated", "credential_expiry_changed"]);
+  });
+
+  it("deletes only an inactive connection from the list, keeps its history, and refuses changes after revoke", async () => {
+    const created = await create();
+    const id = created.body.connectionId as string;
+    const remove = () => api.inject({ method: "DELETE", url: `${base}/${id}`, headers: as("admin") });
+    expect((await remove()).statusCode).toBe(409);
+    expect((await api.inject({ method: "GET", url: base, headers: as("admin") })).json().connections[0].connection.canDelete).toBe(false);
+    await api.inject({ method: "POST", url: `${base}/${id}/revoke`, headers: as("admin"), payload: {} });
+    expect((await api.inject({ method: "POST", url: `${base}/${id}/permissions`, headers: as("admin"), payload: { permissions: ["inspect_world_setup"] } })).statusCode).toBe(409);
+    expect((await api.inject({ method: "POST", url: `${base}/${id}/expiry`, headers: as("admin"), payload: { credentialExpiresAt: expiry() } })).statusCode).toBe(409);
+    expect((await api.inject({ method: "GET", url: base, headers: as("admin") })).json().connections[0].connection.canDelete).toBe(true);
+    expect((await remove()).statusCode).toBe(200);
+    expect((await remove()).statusCode).toBe(200);
+    expect((await api.inject({ method: "GET", url: base, headers: as("admin") })).json().connections).toEqual([]);
+    // The record and every event stay, with one deletion event.
+    expect((await pool.query("SELECT removed_at FROM app.agent_connection WHERE id = $1", [id])).rows[0].removed_at).not.toBeNull();
+    const events = (await pool.query("SELECT event_kind FROM app.agent_security_event WHERE connection_id = $1 ORDER BY sequence", [id])).rows.map((row) => row.event_kind);
+    expect(events).toEqual(["connection_created", "connection_activated", "connection_revoked", "connection_removed"]);
+    // Its history still reads as a revoked connection.
+    const read = await api.inject({ method: "GET", url: `${base}/${id}`, headers: as("admin") });
+    expect(read.statusCode).toBe(200);
+    expect(read.json().status).toBe("available");
+    expect(read.json().connection.manifest.state).toBe("revoked");
+    expect(read.json().connection.securityEvents.map((event: { eventKind: string }) => event.eventKind)).toContain("connection_removed");
+  });
+
+  it("deletes a connection that lapsed, finalizing its expiry first", async () => {
+    const created = await create();
+    const id = created.body.connectionId as string;
+    await pool.query("ALTER TABLE app.agent_credential DISABLE TRIGGER agent_credential_immutable");
+    try {
+      await pool.query("UPDATE app.agent_connection SET expires_at = now() - interval '1 minute' WHERE id = $1", [id]);
+      await pool.query(
+        "UPDATE app.agent_credential SET issued_at = now() - interval '2 hours', expires_at = now() - interval '1 minute' WHERE connection_id = $1",
+        [id],
+      );
+    } finally {
+      await pool.query("ALTER TABLE app.agent_credential ENABLE TRIGGER agent_credential_immutable");
+    }
+    expect((await api.inject({ method: "DELETE", url: `${base}/${id}`, headers: as("admin") })).statusCode).toBe(200);
+    const events = (await pool.query("SELECT event_kind FROM app.agent_security_event WHERE connection_id = $1 ORDER BY sequence", [id])).rows.map((row) => row.event_kind);
+    expect(events).toEqual(["connection_created", "connection_activated", "connection_expired", "connection_removed"]);
+  });
+
   it("denies Operators, Observers, inactive members, and foreign Organizations", async () => {
     const created = await create();
     const id = created.body.connectionId as string;
@@ -232,6 +333,9 @@ describePostgres("maker-facing Agent access API", () => {
       expect((await api.inject({ method: "POST", url: base, headers: as(who), payload: { ...setup(), setupSubmissionId: randomUUID() } })).statusCode).toBe(403);
       expect((await api.inject({ method: "POST", url: `${base}/${id}/rotate`, headers: as(who), payload: { rotationRequestId: randomUUID(), credentialExpiresAt: expiry() } })).statusCode).toBe(403);
       expect((await api.inject({ method: "POST", url: `${base}/${id}/revoke`, headers: as(who), payload: {} })).statusCode).toBe(403);
+      expect((await api.inject({ method: "POST", url: `${base}/${id}/permissions`, headers: as(who), payload: { permissions: ["inspect_world_setup"] } })).statusCode).toBe(403);
+      expect((await api.inject({ method: "POST", url: `${base}/${id}/expiry`, headers: as(who), payload: { credentialExpiresAt: expiry(2 * HOUR) } })).statusCode).toBe(403);
+      expect((await api.inject({ method: "DELETE", url: `${base}/${id}`, headers: as(who) })).statusCode).toBe(403);
       // They see only connections they own: none.
       expect((await api.inject({ method: "GET", url: base, headers: as(who) })).json().connections).toEqual([]);
       expect((await api.inject({ method: "GET", url: `${base}/${id}`, headers: as(who) })).statusCode).toBe(404);
@@ -240,7 +344,13 @@ describePostgres("maker-facing Agent access API", () => {
       expect((await api.inject({ method: "GET", url: base, headers: as(who) })).statusCode).toBe(404);
       expect((await api.inject({ method: "POST", url: base, headers: as(who), payload: { ...setup(), setupSubmissionId: randomUUID() } })).statusCode).toBe(404);
       expect((await api.inject({ method: "POST", url: `${base}/${id}/revoke`, headers: as(who), payload: {} })).statusCode).toBe(404);
+      expect((await api.inject({ method: "POST", url: `${base}/${id}/permissions`, headers: as(who), payload: { permissions: ["inspect_world_setup"] } })).statusCode).toBe(404);
+      expect((await api.inject({ method: "POST", url: `${base}/${id}/expiry`, headers: as(who), payload: { credentialExpiresAt: expiry(2 * HOUR) } })).statusCode).toBe(404);
+      expect((await api.inject({ method: "DELETE", url: `${base}/${id}`, headers: as(who) })).statusCode).toBe(404);
     }
+    // Nothing they tried changed the connection.
+    const events = (await pool.query("SELECT event_kind FROM app.agent_security_event WHERE connection_id = $1 ORDER BY sequence", [id])).rows.map((row) => row.event_kind);
+    expect(events).toEqual(["connection_created", "connection_activated"]);
     expect((await api.inject({ method: "GET", url: base })).statusCode).toBe(401);
     expect((await api.inject({ method: "GET", url: base, headers: { authorization: "Bearer nope" } })).statusCode).toBe(401);
   });

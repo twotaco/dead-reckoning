@@ -108,6 +108,14 @@ export interface AgentConnectionRepository {
     lifecycleVersion: number;
   }>): Promise<void>;
   readMetadata(connectionId: string): Promise<AgentConnectionMetadata | null>;
+  /** Replaces the connection's whole Granted Permission Set. */
+  replacePermissions(connectionId: string, permissions: readonly SetupPermission[], lifecycleVersion: number): Promise<void>;
+  /** Moves the expiry of the connection and of its current credential together. */
+  setExpiry(connectionId: string, expiresAt: Date, lifecycleVersion: number): Promise<void>;
+  /** Marks an inactive connection removed from the list. Its history stays. */
+  markRemoved(connectionId: string, at: Date): Promise<void>;
+  /** True when the connection was removed from the list. */
+  isRemoved(connectionId: string): Promise<boolean>;
   /**
    * Manifest facts for one connection, for an Interactive User. The source holds
    * no credential or digest column; the owner id is returned beside it so the
@@ -122,7 +130,7 @@ export interface AgentConnectionRepository {
   /** The caller's own manifest facts, for a validated Agent Client running introspection. */
   readOwnManifestSource(): Promise<ManifestSource | null>;
   /**
-   * Ids of one World's connections, newest first, for the maker list. With
+   * Ids of one World's connections, newest first, for the maker list, leaving out removed ones. With
    * `ownerUserId` set only that owner's connections are returned. Ids only:
    * every fact still comes from readManifestSource.
    */
@@ -340,6 +348,45 @@ export class PgAgentConnectionRepository implements AgentConnectionRepository {
     );
   }
 
+  async replacePermissions(connectionId: string, permissions: readonly SetupPermission[], lifecycleVersion: number): Promise<void> {
+    await this.client.query(
+      `DELETE FROM app.agent_connection_permission WHERE connection_id = $1 AND organization_id = $2`,
+      [connectionId, this.context.organizationId],
+    );
+    await this.insertPermissions(connectionId, permissions);
+    await this.client.query(
+      `UPDATE app.agent_connection SET lifecycle_version = $2 WHERE id = $1`,
+      [connectionId, lifecycleVersion],
+    );
+  }
+
+  async setExpiry(connectionId: string, expiresAt: Date, lifecycleVersion: number): Promise<void> {
+    await this.client.query(
+      `UPDATE app.agent_connection SET expires_at = $2, lifecycle_version = $3 WHERE id = $1`,
+      [connectionId, expiresAt, lifecycleVersion],
+    );
+    await this.client.query(
+      `UPDATE app.agent_credential SET expires_at = $2
+        WHERE connection_id = $1 AND invalidated_at IS NULL`,
+      [connectionId, expiresAt],
+    );
+  }
+
+  async markRemoved(connectionId: string, at: Date): Promise<void> {
+    await this.client.query(
+      `UPDATE app.agent_connection SET removed_at = $2 WHERE id = $1 AND removed_at IS NULL`,
+      [connectionId, at],
+    );
+  }
+
+  async isRemoved(connectionId: string): Promise<boolean> {
+    const result = await this.client.query<Row>(
+      `SELECT removed_at FROM app.agent_connection WHERE id = $1 AND organization_id = $2`,
+      [connectionId, this.context.organizationId],
+    );
+    return result.rows[0] !== undefined && result.rows[0].removed_at !== null;
+  }
+
   async readMetadata(connectionId: string): Promise<AgentConnectionMetadata | null> {
     const result = await this.client.query<Row>(
       `SELECT c.id, c.organization_id, c.environment_id, c.owner_user_id, c.name,
@@ -442,6 +489,7 @@ export class PgAgentConnectionRepository implements AgentConnectionRepository {
     const result = await this.client.query<Row>(
       `SELECT id FROM app.agent_connection
         WHERE environment_id = $1 AND organization_id = $2
+          AND removed_at IS NULL
           AND ($3::uuid IS NULL OR owner_user_id = $3::uuid)
         ORDER BY created_at DESC, id`,
       [environmentId, this.context.organizationId, ownerUserId],
