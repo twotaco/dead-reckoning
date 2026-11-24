@@ -118,6 +118,34 @@ At 07:10 a reading says the deck light is off and Porch cites it. The wrap-up ho
 - A `replaces` fact retired by another wrap-up since it was read: `replaceWorldFact` changes nothing and returns false. The step logs it.
 - A failure anywhere in the step is logged and costs the Mates nothing, as now.
 
+## Correctness properties
+
+Each is a fast-check property in `packages/application/src/world-facts.property.test.ts`.
+
+### Property 1: A Mate is never given more than Facts_Given facts, and is given all of them when there are no more
+
+Validates: Requirements 4.1, 6.2.
+
+### Property 2: A fact that matters more is never left out for one that matters less, and the facts come by importance, then the latest
+
+Validates: Requirement 4.1.
+
+### Property 3: The same facts give the same Given_Facts, in whatever order they are read
+
+Validates: Requirement 4.5.
+
+### Property 4: Each Given_Fact's history is its own chain: its length, and at most History_Given earlier States, newest first
+
+Validates: Requirements 4.2, 4.6.
+
+### Property 5: A wrap-up may name only the held facts it was given, as Replaces or to retire, and only 1 to 5 as importance
+
+Validates: Requirements 1.5, 2.5.
+
+### Property 6: A wrap-up keeps a Replaces only when the World holds that fact
+
+Validates: Requirement 2.2.
+
 ## Testing
 
 Existing tests change only where this story replaces what they check, and the pull request lists each one with the requirement that replaces it. Expected: tests that build `facts` as strings for a Thought or a turn input, and tests that check the text of `ESTABLISH_SYSTEM` or `HONESTY`.

@@ -70,3 +70,5 @@ Rules that hold for every group:
   - [x] 5.3 Needs the owner. Signed in, the chip shows the details. Show device activity brings the Cards back in place, and stays on after a reload.
   - [x] 5.4 Needs the owner. Pressing a Mate in the crew list opens its device. Its page lists the Cards it sent.
   - **Owner's results, 23 November 2026, on the live World.** Every check passed: chips inline and opening to what the Mate did, the Channel showing only talk when signed out, Show device activity bringing the Cards back and staying on after a reload, and the crew list opening a Mate's device with its Cards. On the same day the owner found the phone's site bar and breadcrumb took too much of the screen; fixed on main (b648c26) with a Menu button on phones and no breadcrumb on the Channel tab, which gives the Channel about 120 more pixels of height.
+
+- [x] 6. Property tests: Property 1 and Property 2 (`apps/mission-control/src/a-quiet-channel.property.test.ts`).

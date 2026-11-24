@@ -171,3 +171,17 @@ Database (with `POSTGRES_TEST_DATABASE_URL`):
 Browser (the screenshot harness):
 - 1440 and 390 wide, light and dark, the switch off and on, with a chip and its dialog open.
 - A long run of hidden Cards between two pages still loads earlier lines.
+
+## Correctness properties
+
+### Property 1: Hidden lines leave the Channel as if they were never there
+
+With Device activity off, wherever Cards and Director notes fall among the talk, the Channel's rows, runs, day dividers, New lines count and announcement are those of the talk alone. With it on, every line shows.
+
+Validates: Requirements 2.1, 2.2
+
+### Property 2: An Action is told in words, and its card says who did what and how it went
+
+For every Action past approval, the chip's state word is the one Requirement 1.2 lists, and the Action_Card's plain line names the speaker and what it did, then one sentence on how it went that depends only on the state and outcome.
+
+Validates: Requirements 1.2, 1.3

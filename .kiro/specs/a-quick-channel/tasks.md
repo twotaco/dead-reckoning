@@ -40,3 +40,5 @@ Rules:
   - [x] 5.1 Apply the migration to production, then deploy. (Done 24 November 2026.)
   - [x] 5.2 Post a line in the live World; check that it shows as sent within a second or two, and that each Mate's reply appears within a few seconds of being posted. (Done 24 November 2026: a member's post took 1.6 s, and each Mate's think 3.4–5.1 s after Priority PayGo; see the design's live test.)
   - [x] 5.3 After a day, compare the logs with the Baseline (the design's "After deploying" list) and record the results in the design. (Closed by the owner on 24 November 2026 without the day's comparison: the live test in the design already shows the Channel quick, and the owner found it "totally different".)
+
+- [x] 6. Property tests: Property 1 (`apps/mission-control/src/a-quick-channel.property.test.ts`) and Property 2 (`apps/api/src/a-quick-channel.property.test.ts`).

@@ -36,4 +36,17 @@ describe("the property evidence reporter", () => {
     const part = '  // Feature: steer-gateway-cameras, Property 2 (database half): nothing outside the range is stored\n  it("stores", () => {';
     expect(findPropertyTag(part, "stores", 2)).toMatchObject({ property: 2, title: "nothing outside the range is stored" });
   });
+
+  it("never takes the next test's tag", () => {
+    const source = [
+      '  it("first", () => {',
+      "    expect(1).toBe(1);",
+      "  });",
+      "  // Feature: some-spec, Property 2: the second",
+      '  it("second", () => {',
+      "  // Feature: some-spec, Property 3: in the body",
+    ].join("\n");
+    expect(findPropertyTag(source, "first", 1)).toBeNull();
+    expect(findPropertyTag(source, "second", 5)).toMatchObject({ property: 2 });
+  });
 });

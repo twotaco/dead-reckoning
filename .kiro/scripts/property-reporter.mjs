@@ -65,10 +65,17 @@ export function findPropertyTag(source, testName, line) {
     start = lines.findIndex((text) => text.includes(testName));
   }
   if (start < 0) return null;
-  // The tag sits on the test's own line, in the few lines after it, or in the comment just above it.
-  const order = [];
-  for (let index = start; index < Math.min(lines.length, start + 8); index += 1) order.push(index);
-  for (let index = start - 1; index >= Math.max(0, start - 3); index -= 1) order.push(index);
+  // The tag sits on the test's own line, in the comment just above it, or in the first lines of its body (never
+  // past the next test, whose own tag may sit just above it).
+  const opensTest = (text) => /^\s*(?:it|test)(?:\.\w+)*\(/.test(text);
+  const order = [start];
+  for (let index = start - 1; index >= Math.max(0, start - 3) && !opensTest(lines[index]); index -= 1) order.push(index);
+  const indent = lines[start].match(/^\s*/)[0].length;
+  const closesTest = (text) => /^\s*\}\)/.test(text) && text.match(/^\s*/)[0].length <= indent;
+  for (let index = start + 1; index < Math.min(lines.length, start + 8); index += 1) {
+    if (opensTest(lines[index]) || closesTest(lines[index])) break;
+    order.push(index);
+  }
   for (const index of order) {
     const tag = lines[index].match(/Feature:\s*([^,]+),\s*Property\s+(\d+)(?:\s*\([^)]*\))?:\s*([^"'`\n]+?)\s*(?:["'`]|$)/);
     if (tag) return { feature: tag[1].trim(), property: Number(tag[2]), title: tag[3].trim() };

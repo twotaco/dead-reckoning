@@ -23,6 +23,7 @@ const manyFacts = fc.uniqueArray(storedFact, { selector: (fact) => fact.id, maxL
   .map((facts) => facts.map((fact) => ({ ...fact, statement: `${fact.statement} ${fact.id}` })));
 
 describe("the facts a Mate is given", () => {
+  // Feature: merge-the-world-s-facts, Property 1: A Mate is never given more than Facts_Given facts, and is given all of them when there are no more
   it("never gives more than 12, and all of them when there are 12 or fewer", () => {
     fc.assert(fc.property(manyFacts, (facts) => {
       const given = givenFacts(facts, clock);
@@ -30,6 +31,7 @@ describe("the facts a Mate is given", () => {
     }));
   });
 
+  // Feature: merge-the-world-s-facts, Property 2: A fact that matters more is never left out for one that matters less, and the facts come by importance, then the latest
   it("never leaves out a fact for one that matters less, and orders by importance, then the latest", () => {
     fc.assert(fc.property(manyFacts, (facts) => {
       const given = givenFacts(facts, clock);
@@ -41,6 +43,7 @@ describe("the facts a Mate is given", () => {
     }));
   });
 
+  // Feature: merge-the-world-s-facts, Property 3: The same facts give the same Given_Facts, in whatever order they are read
   it("is the same for any order of the same facts", () => {
     fc.assert(fc.property(manyFacts, fc.integer(), (facts, seed) => {
       const shuffled = [...facts].sort((a, b) => ((a.id.charCodeAt(0) * seed) % 7) - ((b.id.charCodeAt(0) * seed) % 7));
@@ -48,6 +51,7 @@ describe("the facts a Mate is given", () => {
     }));
   });
 
+  // Feature: merge-the-world-s-facts, Property 4: Each Given_Fact's history is its own chain: its length, and at most History_Given earlier States, newest first
   it("gives each fact its chain's length and at most five earlier States, newest first as stored", () => {
     fc.assert(fc.property(manyFacts, (facts) => {
       for (const item of givenFacts(facts, clock)) {
@@ -82,6 +86,7 @@ describe("the format of a wrap-up's facts", () => {
     };
   };
 
+  // Feature: merge-the-world-s-facts, Property 5: A wrap-up may name only the held facts it was given, as Replaces or to retire, and only 1 to 5 as importance
   it("allows exactly the empty string and the held ids as replaces, exactly the held ids to retire, and only 1 to 5 as importance", () => {
     fc.assert(fc.property(fc.uniqueArray(fc.uuid(), { maxLength: 20 }), (ids) => {
       const schema = establishSchema(input(ids)) as Schema;
@@ -106,6 +111,7 @@ describe("the format of a wrap-up's facts", () => {
 describe("what a wrap-up returns", () => {
   const add = (more: Record<string, unknown>) => ({ add: [{ statement: "The deck light is on.", sources: [], ...more }], retire: [] });
 
+  // Feature: merge-the-world-s-facts, Property 6: A wrap-up keeps a Replaces only when the World holds that fact
   it("keeps a replaced fact only when the World holds it, and an importance only from 1 to 5", () => {
     const held = input(["f1"]);
     expect(validateEstablished(add({ replaces: "f1", importance: 2 }), held).add).toEqual([{ statement: "The deck light is on.", replaces: "f1", importance: 2, sources: [] }]);

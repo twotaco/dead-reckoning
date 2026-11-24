@@ -142,3 +142,17 @@ A live test about 30 minutes after the deploy: 14 Perceptions in production logs
 | Queue wait for a Perception | 14–18 ms | mostly under 0.3 s |
 
 The model is no longer the slow part. What is left in a Perception is `speak` (2.3–3.3 s) and `scene` (0.5–1.6 s). One Perception waited 5.2 s in the queue behind the one before it, because the conversation lane takes one job at a time.
+
+## Correctness properties
+
+### Property 1: Each line joins the Channel once and in order, and the copy that arrived last wins
+
+Whatever pages of New_Lines the page receives, and in whatever order, its Channel holds every line once, oldest first, and each line as its copy that arrived last.
+
+Validates: Requirements 5.2
+
+### Property 2: A post with a position that is not a whole number posts nothing
+
+A post whose `after` is not a whole number is refused, and nothing is posted or queued. A post with the page's newest line is answered with the lines after it, the member's own line among them, and one Perception is queued.
+
+Validates: Requirements 4.1, 4.2
