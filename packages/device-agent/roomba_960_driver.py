@@ -110,12 +110,17 @@ CHARGING_FAULT = 5
 # searched back and forth and gave up 2 to 3 m short, because a Roomba driven over the Open
 # Interface keeps no map of where it is. The board does know: every step's measured
 # distance and turn. So the way home drives back through the outing's own waypoints, in
-# reverse (a path already driven, so clear), facing forward under the forward guards, and
-# hands over to Seek Dock once it is within HANDOVER_MM of where the outing began.
+# reverse (a path already driven, so clear), facing forward under the forward guards, all the
+# way to where the outing began. An outing that began on the dock began with the undock (back
+# out, turn round), so it drives to the end of that back-out, in front of the dock, turns to
+# face the dock, and only then hands over to Seek Dock. Seek Dock follows the dock's beams,
+# which point out of its front: on 2026-11-25 a hand-over 1 m beside the dock searched for
+# 5 minutes and never found it.
 RETRACE_ARRIVED_MM = 80.0      # a waypoint counts as reached within this distance
 RETRACE_MERGE_MM = 50.0        # waypoints closer together than this are one (a turn moves nothing)
 RETRACE_SHORTCUT_MM = 600.0    # a waypoint this close may be driven to directly, skipping those before it
-HANDOVER_MM = 1000.0           # within this of the start, Seek Dock finds the beacon
+UNDOCK_BACK_OUT_MM = 150.0     # an outing that begins backing straight out at least this far,
+UNDOCK_TURN_MIN_DEG = 150.0    # then turning round on the spot at least this far, began with the undock
 RETURN_LEG_MM = 1000.0         # one bounded return drive at most
 TURN_TOLERANCE_DEG = 3.0
 RETURN_STRAIGHT_MM_PER_S = 150.0
@@ -227,6 +232,29 @@ def retrace_path(outward_poses: List[Tuple[float, float, float]]) -> List[Tuple[
             points.append((px, py))
     points[0] = (0.0, 0.0)
     return list(reversed(points[:-1])) if len(points) > 1 else [(0.0, 0.0)]
+
+
+def _undock_first(completions: List[Dict[str, Any]]) -> bool:
+    """Whether the outing began with the undock: straight back out of the dock, then a turn round on the spot."""
+    try:
+        back, turn = completions[0], completions[1]
+        return (float(back["linearDistance"]["value"]) <= -UNDOCK_BACK_OUT_MM and abs(float(back["turn"]["value"])) < 10.0
+                and abs(float(turn["linearDistance"]["value"])) < RETRACE_MERGE_MM
+                and abs(float(turn["turn"]["value"])) >= UNDOCK_TURN_MIN_DEG)
+    except (IndexError, KeyError, TypeError, ValueError):
+        return False
+
+
+def _turn_operation(delta: float, turn_guard: str) -> Dict[str, Any]:
+    """One bounded return turn on the spot by ``delta`` degrees (left positive)."""
+    degrees = min(abs(delta), 180.0)
+    speed = max(30.0, min(RETURN_TURN_MM_PER_S, degrees * 2.0))
+    arc = math.radians(degrees) * WHEELBASE_MM / 2.0
+    return {
+        "kind": EFFECT_PROPULSION, "purpose": PURPOSE_RETURN,
+        "direction": "left" if delta > 0 else "right",
+        "parameters": {"targetTurnDegrees": round(degrees, 1), "speedMmPerS": speed,
+                       "maxSeconds": round(arc / speed * 2.0 + 2.0, 1), "guardDirection": turn_guard}}
 
 
 def integrate(completions: List[Dict[str, Any]]) -> Tuple[float, float, float]:
@@ -531,14 +559,29 @@ class Roomba960Driver(DeviceDriver):
         except (KeyError, TypeError, ValueError):
             return {"valid": False, "reason": "the route facts could not be read"}
         x, y, heading = poses[-1]
-        if math.hypot(x, y) <= HANDOVER_MM:
-            return {"valid": True, "operations": [{
-                "kind": EFFECT_PROPULSION, "purpose": PURPOSE_RETURN, "direction": "self_return",
-                "parameters": {"dock": True}}]}
         outward = policy.get("outwardSteps") if isinstance(policy, dict) else None
         if isinstance(outward, bool) or not isinstance(outward, int) or not 0 <= outward <= len(ordered_step_completions):
             outward = len(ordered_step_completions)
+        guards = policy.get("guards") if isinstance(policy, dict) else None
+        turn_guard = "turn" if isinstance(guards, (list, tuple)) and "turn" in guards else "forward"
         path = retrace_path(poses[:outward + 1])
+        # Began on the dock: the origin is the dock itself. The way home ends where the undock's back-out ended,
+        # in front of the dock, facing it (the heading it had on the dock).
+        docked_start = _undock_first(ordered_step_completions[:outward])
+        if docked_start:
+            staging = poses[1][:2]
+            path = [p for p in path[:-1] if math.hypot(p[0] - staging[0], p[1] - staging[1]) > RETRACE_MERGE_MM]
+            path.append(staging)
+        else:
+            staging = (0.0, 0.0)
+        if math.hypot(x - staging[0], y - staging[1]) <= RETRACE_ARRIVED_MM:
+            if docked_start:
+                delta = math.degrees(math.atan2(math.sin(-heading), math.cos(-heading)))
+                if abs(delta) > TURN_TOLERANCE_DEG:
+                    return {"valid": True, "operations": [_turn_operation(delta, turn_guard)]}
+            return {"valid": True, "operations": [{
+                "kind": EFFECT_PROPULSION, "purpose": PURPOSE_RETURN, "direction": "self_return",
+                "parameters": {"dock": True}}]}
         reached = 0
         for px, py, _ in poses[outward:]:
             while reached < len(path) and math.hypot(px - path[reached][0], py - path[reached][1]) <= RETRACE_ARRIVED_MM:
@@ -556,22 +599,13 @@ class Roomba960Driver(DeviceDriver):
                 targets.append(i + 1)
         if targets:
             reached = max(reached, max(targets))
-        tx, ty = path[reached] if reached < len(path) else (0.0, 0.0)
-        guards = policy.get("guards") if isinstance(policy, dict) else None
-        turn_guard = "turn" if isinstance(guards, (list, tuple)) and "turn" in guards else "forward"
+        tx, ty = path[reached] if reached < len(path) else staging
         dx, dy = tx - x, ty - y
         distance = math.hypot(dx, dy)
         bearing = math.atan2(dy, dx)
         delta = math.degrees(math.atan2(math.sin(bearing - heading), math.cos(bearing - heading)))
         if abs(delta) > TURN_TOLERANCE_DEG:
-            degrees = min(abs(delta), 180.0)
-            speed = max(30.0, min(RETURN_TURN_MM_PER_S, degrees * 2.0))
-            arc = math.radians(degrees) * WHEELBASE_MM / 2.0
-            return {"valid": True, "operations": [{
-                "kind": EFFECT_PROPULSION, "purpose": PURPOSE_RETURN,
-                "direction": "left" if delta > 0 else "right",
-                "parameters": {"targetTurnDegrees": round(degrees, 1), "speedMmPerS": speed,
-                               "maxSeconds": round(arc / speed * 2.0 + 2.0, 1), "guardDirection": turn_guard}}]}
+            return {"valid": True, "operations": [_turn_operation(delta, turn_guard)]}
         leg = min(max(distance, 1.0), RETURN_LEG_MM)
         speed = RETURN_STRAIGHT_MM_PER_S if leg > SLOW_ZONE_MM else max(30.0, leg)
         # Driving back along a path it has already driven, under every guard but the light bumper (the turn guard):

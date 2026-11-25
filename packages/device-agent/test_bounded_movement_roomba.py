@@ -124,8 +124,13 @@ class SharedRuntimeTest(unittest.TestCase):
         shared.until_settled()
         session = shared.rig.session()
         self.assertEqual(session["phase"], PHASE_RETURNED)
-        # The Roomba's own Seek Dock took it home; it drove no route of its own.
-        self.assertEqual(len(session["stepCompletions"]), 5)  # the 2 undock steps, then the check's 3
+        # It drove back to the end of the undock's back-out, faced the dock, and Seek Dock took it the rest of the way.
+        returned = session["stepCompletions"][5:]
+        self.assertTrue(returned)  # the 2 undock steps and the check's 3, then its own way back
+        x, y, heading = rd.route_poses(session["stepCompletions"])[-1]
+        sx, sy, _ = rd.route_poses(session["stepCompletions"])[1]
+        self.assertLessEqual(math.hypot(x - sx, y - sy), rd.RETRACE_ARRIVED_MM)
+        self.assertLessEqual(abs(math.degrees(math.atan2(math.sin(heading), math.cos(heading)))), rd.TURN_TOLERANCE_DEG)
         self.assertTrue(shared.roomba.sent(rd.OP_SEEK_DOCK))
         text = json.dumps(shared.rig.saved())
         for raw in ('"ticks"', '"left"', '"right"', '"pose"', '"waypoint"', '"conditions"'):

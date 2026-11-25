@@ -450,13 +450,19 @@ class TestMeasurement(unittest.TestCase):
         roomba.ticks = [10000.0, 10000.0]  # about 4.4 m in one step: more than any step may travel
         self.assertFalse(driver.measure_step_completion(start, {})["valid"])
 
-    def test_near_its_start_the_way_home_is_seek_dock(self):
-        # Within about 1 m Seek Dock found the beacon every time on 2026-11-24.
+    def test_at_its_start_the_way_home_is_seek_dock(self):
         driver, roomba, _ = make()
-        for out in ([completion(1, 600.0, 0.0), completion(2, 300.0, 90.0)], [completion(1, 10.0, 0.0)], [],
-                    [completion(1, -106.9, 0.1), completion(2, 1.1, 33.1), completion(3, 107.6, 0.2)]):
+        for out in ([completion(1, 10.0, 0.0)], []):
             plan = driver.reconstruct_return({}, out, {"outwardSteps": len(out)})
             self.assertEqual([op["direction"] for op in plan["operations"]], ["self_return"])
+
+    def test_near_its_start_it_still_drives_back_to_it_first(self):
+        # 2026-11-25: a hand-over 1 m from the start, beside the dock, searched 5 minutes and never docked.
+        driver, roomba, _ = make()
+        out = [completion(1, 600.0, 0.0), completion(2, 300.0, 90.0)]
+        done = drive_home(self, driver, out, {})
+        x, y, _ = rd.route_poses(done)[-1]
+        self.assertLessEqual(math.hypot(x, y), rd.RETRACE_ARRIVED_MM)
 
     def test_far_out_it_retraces_the_outing_through_its_own_waypoints_then_docks(self):
         # From 6 m Seek Dock searched blind and gave up 2 to 3 m short: the board retraces the path it drove.
@@ -480,10 +486,10 @@ class TestMeasurement(unittest.TestCase):
         else:
             self.fail("it never handed over to Seek Dock")
         # It went back by the corner it drove, cutting it by no more than the shortcut allows, not straight across
-        # the room, and handed over within 1 m of the start.
+        # the room, and handed over at the start.
         self.assertTrue(any(math.hypot(x - 1500.0, y) <= rd.RETRACE_SHORTCUT_MM for x, y in visited), visited)
         x, y, _ = rd.route_poses(done)[-1]
-        self.assertLessEqual(math.hypot(x, y), rd.HANDOVER_MM + 1)
+        self.assertLessEqual(math.hypot(x, y), rd.RETRACE_ARRIVED_MM)
 
     def test_unreadable_route_facts_are_not_planned(self):
         driver, _, _ = make()
@@ -509,7 +515,7 @@ class TestThroughTheSupervisor(unittest.TestCase):
         rig.roomba = roomba
         return rig
 
-    def test_the_way_home_is_the_roombas_own_seek_dock(self):
+    def test_the_way_home_drives_back_to_the_start_then_seek_dock(self):
         rig = self.rig()
         sid = rig.sup.admit({"actionId": "a"}, *ROUTE)
         # Drive out one step through the supervisor, as Bounded Movement will.
@@ -524,13 +530,17 @@ class TestThroughTheSupervisor(unittest.TestCase):
                                              "turn": out["turn"]})
         drives = len(rig.roomba.sent(rd.OP_DRIVE_DIRECT))
         rig.sup.movement_ended(sid, "complete")
-        for _ in range(5):
+        for _ in range(30):
             rig.clock.wall += 1.0
             rig.clock.mono += 1.0
             supervise(rig.sup)
+            if rig.roomba.sent(rd.OP_SEEK_DOCK):
+                break
         self.assertEqual(len(rig.roomba.sent(rd.OP_SEEK_DOCK)), 1)
-        # No drive of its own on the way home: only Seek Dock.
-        self.assertTrue(all(c == [145, 0, 0, 0, 0] for c in rig.roomba.sent(rd.OP_DRIVE_DIRECT)[drives:]))
+        # It drove back to where it started (turned round, then forward) before handing over to Seek Dock.
+        self.assertTrue(any(c != [145, 0, 0, 0, 0] for c in rig.roomba.sent(rd.OP_DRIVE_DIRECT)[drives:]))
+        x, y, _ = rd.route_poses(rig.session()["stepCompletions"])[-1]
+        self.assertLessEqual(math.hypot(x, y), rd.RETRACE_ARRIVED_MM)
         # Home only when packet 34 says so.
         self.assertEqual(rig.session()["phase"], PHASE_RETURN_IN_PROGRESS)
         rig.roomba.values[34] = 0x02
@@ -760,6 +770,53 @@ class WakeByOtherTest(unittest.TestCase):
         self.assertEqual(driver.wake(), {"awake": False})
 
 
+def drive_home(case: unittest.TestCase, driver: Roomba960Driver, out: List[Dict[str, Any]], extra: Dict[str, Any]):
+    """Follows the driver's return plan step by step, each step driven exactly, until it hands over to Seek Dock."""
+    done = list(out)
+    policy = dict({"outwardSteps": len(out), "guards": ["forward", "reverse", "turn"]}, **extra)
+    for _ in range(40):
+        op = driver.reconstruct_return({}, done, policy)["operations"][0]
+        if op["direction"] == "self_return":
+            return done
+        params = op["parameters"]
+        case.assertEqual(params.get("guardDirection"), "turn")
+        if op["direction"] == "forward":
+            done.append(completion(len(done) + 1, params["targetLinearMm"], 0.0))
+        else:
+            done.append(completion(len(done) + 1, 0.0, (1 if op["direction"] == "left" else -1) * params["targetTurnDegrees"]))
+    case.fail("it never handed over to Seek Dock")
+
+
+# 2026-11-25's real outing from the dock: the undock (back 256 mm, turn round), then a Mate's moves with six bumps.
+# It ended 96 cm from the start, beside the dock, where Seek Dock never found it.
+REAL_OUTING = [(-256.3, -0.3), (0.0, -186.2), (1507.2, 0.0), (-0.2, -63.2), (728.5, 0.1), (-161.4, 0.2), (0.7, 48.2),
+               (173.2, -0.1), (-108.5, 0.0), (0.7, 40.6), (609.5, 0.0), (0.7, -40.6), (50.2, 0.4), (-130.5, -0.1),
+               (0.4, -59.8), (296.1, 0.0), (-161.6, 0.1), (0.7, -48.2), (211.2, 0.2), (-161.8, 0.0), (0.4, -94.3),
+               (806.9, 0.0), (0.2, 25.5), (1213.3, 0.2), (0.2, -17.7), (1200.2, -0.3)]
+
+
+class HandOverInFrontOfTheDockTest(unittest.TestCase):
+    def test_from_the_dock_it_hands_over_where_the_undock_ended_facing_the_dock(self):
+        driver, _, _ = make()
+        out = [completion(i + 1, linear, turn) for i, (linear, turn) in enumerate(REAL_OUTING)]
+        done = drive_home(self, driver, out, {})
+        x, y, heading = rd.route_poses(done)[-1]
+        sx, sy, _ = rd.route_poses(out)[1]  # the end of the undock's back-out
+        self.assertLessEqual(math.hypot(x - sx, y - sy), rd.RETRACE_ARRIVED_MM)
+        facing = math.degrees(math.atan2(math.sin(heading), math.cos(heading)))
+        self.assertLessEqual(abs(facing), rd.TURN_TOLERANCE_DEG)  # the heading it had on the dock: facing the dock
+        self.assertLessEqual(len(done) - len(out), 12)
+
+    def test_without_an_undock_it_hands_over_at_the_start(self):
+        driver, _, _ = make()
+        out = [completion(1, 800.0, 0.0), completion(2, 0.0, 90.0), completion(3, 800.0, 0.0)]
+        backed = [completion(1, -250.0, 0.0), completion(2, 0.0, 30.0), completion(3, 800.0, 0.0)]  # back, but no turn round
+        for trip in (out, backed):
+            done = drive_home(self, driver, trip, {})
+            x, y, _ = rd.route_poses(done)[-1]
+            self.assertLessEqual(math.hypot(x, y), rd.RETRACE_ARRIVED_MM)
+
+
 class RetraceShortcutTest(unittest.TestCase):
     def test_an_outing_that_wandered_out_and_back_is_not_driven_out_and_back_again(self):
         # Out 3 m, then back 1.5 m: home is 1.5 m away along the way it came, not 4.5 m.
@@ -777,4 +834,4 @@ class RetraceShortcutTest(unittest.TestCase):
             else:
                 done.append(completion(len(done) + 1, 0.0, (1 if op["direction"] == "left" else -1) * params["targetTurnDegrees"]))
         driven = sum(c["linearDistance"]["value"] for c in done[len(out):])
-        self.assertLessEqual(driven, 1000.0)  # one leg to the 1 m hand-over (it was 3.5 m), never the 3 m excursion again
+        self.assertLessEqual(driven, 1600.0)  # back to the start (1.5 m), never the 3 m excursion again (it was 4.5 m)
