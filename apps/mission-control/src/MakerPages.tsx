@@ -433,8 +433,10 @@ export function WorldPage({ session, navigate, address, initialWorld, deviceId }
     window.scrollTo(0, 0);
   };
   const portraits = new Map(view.smallWorld.mates.map((mate) => [mate.id, mate.portraitUrl ?? null]));
-  const tabs = WORLD_TABS.filter((item) => (item.id !== "settings" && item.id !== "access") || member?.world.canEdit === true);
-  const shown = tabs.some((item) => item.id === tab) ? tab : "channel";
+  // The Channel is for the World's members; a visitor who is not signed in sees the Mates, devices and episodes.
+  const tabs = WORLD_TABS.filter((item) => ((item.id !== "settings" && item.id !== "access") || member?.world.canEdit === true)
+    && (item.id !== "channel" || member !== undefined));
+  const shown = tabs.some((item) => item.id === tab) ? tab : tabs[0]!.id;
   return (
     <Skinned theme={preview === undefined ? view.theme : preview}>
       {member !== undefined && <p className="breadcrumb"><a href="/my-worlds" onClick={navigate("/my-worlds")}>My worlds</a> / {view.smallWorld.name}</p>}

@@ -601,23 +601,19 @@ export class PgWorldService implements WorldService {
   ) {}
 
   async getWorld(): Promise<WorldView> {
-    const { snapshot, episodes, actions } = await this.runner.run(this.viewer, async (repositories) => {
-      const snapshot = await repositories.world.loadWorkspace(this.environmentId);
-      return {
-        snapshot,
-        // The public only sees episodes the owner approved.
-        episodes: await repositories.episodes.list(this.environmentId, { approvedOnly: true }),
-        actions: await publicActionsOf(snapshot?.channel ?? [], (messageIds) =>
-          repositories.deviceActions.proposals(this.environmentId, messageIds)),
-      };
-    });
+    const { snapshot, episodes } = await this.runner.run(this.viewer, async (repositories) => ({
+      snapshot: await repositories.world.loadWorkspace(this.environmentId),
+      // The public only sees episodes the owner approved.
+      episodes: await repositories.episodes.list(this.environmentId, { approvedOnly: true }),
+    }));
     if (snapshot === null) throw new WorkspaceUnavailableError();
     const world = projectWorld(snapshot, publicImagePath);
     return {
       ...world,
       smallWorld: {
         ...world.smallWorld,
-        channel: world.smallWorld.channel.map((entry) => withPublicAction(entry, actions)),
+        // The Channel is for the World's members: a visitor who is not signed in sees the Mates, devices and episodes.
+        channel: [],
         // A Mate's background is its owner's notes, for the World's members.
         mates: world.smallWorld.mates.map((mate) => ({ ...mate, character: null })),
         // What a board found is for the owner's setup screen.
@@ -668,22 +664,11 @@ export class PgWorldService implements WorldService {
     return key === null ? null : this.images.readStill(key);
   }
 
-  async channelBefore(before: number): Promise<ChannelPageView> {
-    const { page, mates, actions } = await this.runner.run(this.viewer, async (repositories) => {
-      const page = await repositories.channel.channelBefore(this.environmentId, before, CHANNEL_PAGE);
-      return {
-        page,
-        mates: await repositories.channel.crew(this.environmentId),
-        // Only the actions made on this page's Mate lines.
-        actions: await publicActionsOf(page.lines, (messageIds) => repositories.deviceActions.proposals(this.environmentId, messageIds)),
-      };
-    });
-    const mateNames = new Map(mates.map((mate) => [mate.id, mate.name]));
-    return {
-      entries: page.lines.map((message) => withPublicAction(channelEntry(message, mateNames, publicStillPath), actions)),
-      more: page.more,
-    };
+  async channelBefore(): Promise<ChannelPageView> {
+    // The Channel is for the World's members, as in getWorld.
+    return { entries: [], more: false };
   }
+
 
   async episodeVideo(episodeId: string, download: boolean): Promise<Readonly<{ url: string; expiresInSeconds: number }>> {
     const record = await this.runner.run(this.viewer, (repositories) =>
@@ -896,12 +881,6 @@ export function projectWorld(
     })),
     protocols: snapshot.protocols ?? [],
   };
-}
-
-/** A public line with its action, when it is a Mate's line with one past approval. */
-function withPublicAction(entry: ChannelEntry, actions: ReadonlyMap<string, PublicActionView>): ChannelEntry {
-  const action = entry.kind === "mate" ? actions.get(entry.id) : undefined;
-  return action === undefined ? entry : { ...entry, action };
 }
 
 /**
