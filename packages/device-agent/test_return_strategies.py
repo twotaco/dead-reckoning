@@ -577,3 +577,29 @@ class LoopThenRouteReturnTest(unittest.TestCase):
         self.assertGreater(len(session["stepCompletions"]), 2)
         self.assertEqual([c["sequence"] for c in session["stepCompletions"]], list(range(1, len(session["stepCompletions"]) + 1)))
         self.assertIsNone(rig.sup._return_halted_reason)  # noqa: SLF001
+
+
+class BumpOnTheWayHomeTest(unittest.TestCase):
+    def test_a_bump_is_backed_off_and_retried_then_handed_over_after_three(self):
+        rig = Rig(driver_cls=RouteDriver)
+        sid = outward(rig, [completion(1, 800.0, 0.0), completion(2, 0.0, 180.0)])
+        rig.driver.guard_conditions = ["bumperContactLeft"]
+        rig.sup.movement_ended(sid, "complete")
+        session = rig.session()
+        self.assertEqual(session.get("routeBumps"), 1)
+        self.assertTrue(session.get("routeBackOff"))
+        self.assertNotEqual(session.get("routeBlocked"), True)
+        for _ in range(12):
+            advance(rig, 1.0)
+            supervise(rig.sup)
+        # Still bumping every time: after three tries the model's own return takes over.
+        self.assertEqual(rig.session().get("routeBumps"), 3)
+        self.assertTrue(rig.session().get("routeBlocked"))
+
+    def test_an_edge_is_never_retried(self):
+        rig = Rig(driver_cls=RouteDriver)
+        sid = outward(rig, [completion(1, 800.0, 0.0), completion(2, 0.0, 180.0)])
+        rig.driver.guard_conditions = ["cliffFrontLeft"]
+        rig.sup.movement_ended(sid, "complete")
+        self.assertIsNone(rig.session().get("routeBumps"))
+        self.assertTrue(rig.session().get("routeBlocked"))

@@ -114,6 +114,7 @@ CHARGING_FAULT = 5
 # hands over to Seek Dock once it is within HANDOVER_MM of where the outing began.
 RETRACE_ARRIVED_MM = 80.0      # a waypoint counts as reached within this distance
 RETRACE_MERGE_MM = 50.0        # waypoints closer together than this are one (a turn moves nothing)
+RETRACE_SHORTCUT_MM = 600.0    # a waypoint this close may be driven to directly, skipping those before it
 HANDOVER_MM = 1000.0           # within this of the start, Seek Dock finds the beacon
 RETURN_LEG_MM = 1000.0         # one bounded return drive at most
 TURN_TOLERANCE_DEG = 3.0
@@ -207,6 +208,15 @@ def route_poses(completions: List[Dict[str, Any]]) -> List[Tuple[float, float, f
         y += linear * math.sin(heading)
         poses.append((x, y, heading))
     return poses
+
+
+def _segment_distance(point: Tuple[float, float], a: Tuple[float, float], b: Tuple[float, float]) -> float:
+    """How far a point is from the straight leg a to b."""
+    (px, py), (ax, ay), (bx, by) = point, a, b
+    dx, dy = bx - ax, by - ay
+    length2 = dx * dx + dy * dy
+    t = 0.0 if length2 == 0 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / length2))
+    return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
 
 
 def retrace_path(outward_poses: List[Tuple[float, float, float]]) -> List[Tuple[float, float]]:
@@ -533,6 +543,19 @@ class Roomba960Driver(DeviceDriver):
         for px, py, _ in poses[outward:]:
             while reached < len(path) and math.hypot(px - path[reached][0], py - path[reached][1]) <= RETRACE_ARRIVED_MM:
                 reached += 1
+        # Shortcut: the furthest-along waypoint within RETRACE_SHORTCUT_MM of where it is now. An outing that wandered
+        # out and back (2026-11-25: out to 4 m, back to 2.8 m) isn't driven out and back again, and a slight overshoot
+        # never turns it round; it never jumps far across floor it hasn't driven.
+        # The same for a leg of the route: on (or near) the leg into waypoint i+1, it heads for i+1.
+        targets = []  # type: List[int]
+        for i in range(reached, len(path)):
+            gap = math.hypot(x - path[i][0], y - path[i][1])
+            if gap <= RETRACE_SHORTCUT_MM:
+                targets.append(i + 1 if gap <= RETRACE_ARRIVED_MM else i)
+            if i + 1 < len(path) and _segment_distance((x, y), path[i], path[i + 1]) <= RETRACE_SHORTCUT_MM:
+                targets.append(i + 1)
+        if targets:
+            reached = max(reached, max(targets))
         tx, ty = path[reached] if reached < len(path) else (0.0, 0.0)
         guards = policy.get("guards") if isinstance(policy, dict) else None
         turn_guard = "turn" if isinstance(guards, (list, tuple)) and "turn" in guards else "forward"
@@ -551,10 +574,14 @@ class Roomba960Driver(DeviceDriver):
                                "maxSeconds": round(arc / speed * 2.0 + 2.0, 1), "guardDirection": turn_guard}}]}
         leg = min(max(distance, 1.0), RETURN_LEG_MM)
         speed = RETURN_STRAIGHT_MM_PER_S if leg > SLOW_ZONE_MM else max(30.0, leg)
+        # Driving back along a path it has already driven, under every guard but the light bumper (the turn guard):
+        # the light bumper reads furniture, walls and cables beside the path as a blocked way home (2026-11-25, 14 cm
+        # into a 2.9 m retrace). A bump, an edge or a lifted wheel still stops it.
         return {"valid": True, "operations": [{
             "kind": EFFECT_PROPULSION, "purpose": PURPOSE_RETURN, "direction": "forward",
             "parameters": {"targetLinearMm": round(leg, 1), "speedMmPerS": speed,
-                           "maxSeconds": round(leg / speed * 2.0 + 2.0, 1)}}]}
+                           "maxSeconds": round(leg / speed * 2.0 + 2.0, 1),
+                           **({"guardDirection": turn_guard} if turn_guard != "forward" else {})}}]}
 
     def _dock_visible(self) -> bool:
         values = self._query([17, 53], 0.05)

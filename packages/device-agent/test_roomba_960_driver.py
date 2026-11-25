@@ -479,8 +479,9 @@ class TestMeasurement(unittest.TestCase):
                 done.append(completion(len(done) + 1, 0.0, sign * params["targetTurnDegrees"]))
         else:
             self.fail("it never handed over to Seek Dock")
-        # It went back through the corner it drove, not across it, and handed over within 1 m of the start.
-        self.assertTrue(any(math.hypot(x - 1500.0, y) < 100 for x, y in visited), visited)
+        # It went back by the corner it drove, cutting it by no more than the shortcut allows, not straight across
+        # the room, and handed over within 1 m of the start.
+        self.assertTrue(any(math.hypot(x - 1500.0, y) <= rd.RETRACE_SHORTCUT_MM for x, y in visited), visited)
         x, y, _ = rd.route_poses(done)[-1]
         self.assertLessEqual(math.hypot(x, y), rd.HANDOVER_MM + 1)
 
@@ -757,3 +758,23 @@ class WakeByOtherTest(unittest.TestCase):
         driver._connection()  # noqa: SLF001
         roomba.asleep = 10 ** 6
         self.assertEqual(driver.wake(), {"awake": False})
+
+
+class RetraceShortcutTest(unittest.TestCase):
+    def test_an_outing_that_wandered_out_and_back_is_not_driven_out_and_back_again(self):
+        # Out 3 m, then back 1.5 m: home is 1.5 m away along the way it came, not 4.5 m.
+        driver, roomba, _ = make()
+        out = [completion(1, 3000.0, 0.0), completion(2, 0.0, 180.0), completion(3, 1500.0, 0.0)]
+        done = list(out)
+        for _ in range(20):
+            op = driver.reconstruct_return({}, done, {"outwardSteps": len(out), "guards": ["forward", "reverse", "turn"]})["operations"][0]
+            if op["direction"] == "self_return":
+                break
+            params = op["parameters"]
+            self.assertEqual(params.get("guardDirection"), "turn")  # never the light bumper on the way home
+            if op["direction"] == "forward":
+                done.append(completion(len(done) + 1, params["targetLinearMm"], 0.0))
+            else:
+                done.append(completion(len(done) + 1, 0.0, (1 if op["direction"] == "left" else -1) * params["targetTurnDegrees"]))
+        driven = sum(c["linearDistance"]["value"] for c in done[len(out):])
+        self.assertLessEqual(driven, 1000.0)  # one leg to the 1 m hand-over (it was 3.5 m), never the 3 m excursion again

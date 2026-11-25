@@ -1294,6 +1294,10 @@ _KEEP_REFUSALS = 20
 _AWAITING_RECOVERY = "an incomplete Movement Session awaits recovery"
 _MALFORMED_SESSION = "the saved Movement Session is malformed"
 RETURN_ALERT_OBSERVATION = "local.safety.return-alert"
+# A bump on the way home is backed off this far and the route tried again, this many times, before the model's own
+# return takes over (2026-11-25).
+ROUTE_BUMP_RETRIES = 3
+ROUTE_BACK_OFF_MM = 100.0
 _KEEP_TERMINAL_SUMMARIES = 10
 
 GuardCheck = Callable[[], Dict[str, Any]]
@@ -2304,10 +2308,26 @@ class ReturnSupervisor(object):
     def _route_blocked(self, session: Dict[str, Any], reading: Dict[str, Any], problem: str,
                        stop_response: Optional[Dict[str, Any]] = None) -> None:
         """
-        A guard blocked the route home. With a return of the model's own, stop, record the cause, and hand the
-        rest of the way to it (the deadline alert still follows if that fails too); without one, it is a
-        Blocked Return Path, as before.
+        A guard blocked the route home. A bump alone (not an edge, a lifted wheel or a reading that failed) is backed
+        off and the route tried again, up to ROUTE_BUMP_RETRIES times: a Roomba bumps furniture all day. Otherwise,
+        with a return of the model's own, stop, record the cause, and hand the rest of the way to it (the deadline
+        alert still follows if that fails too); without one, it is a Blocked Return Path, as before.
         """
+        # Only what stopped it counts: "unsafe: a, b" names the guard's own stop conditions, not every condition read
+        # (a light bumper lit beside the path is read, but doesn't stop a drive home).
+        stopped_by = [c.strip() for c in problem[len("unsafe:"):].split(",")] if problem.startswith("unsafe:") else []
+        bump_only = bool(stopped_by) and all(c.startswith("bumperContact") for c in stopped_by)
+        bumps = session.get("routeBumps") if isinstance(session.get("routeBumps"), int) else 0
+        if bump_only and bumps < ROUTE_BUMP_RETRIES and "reverse" in self._snapshot.parsed_policy.directional_guards:
+            self._stop_then_record_guard(session, dict(reading, problem=problem), PHASE_RETURN_IN_PROGRESS, problem,
+                                         stop_response=stop_response)
+            current = self._active_session()
+            if current is not None:
+                def back_off(s: Dict[str, Any]) -> None:
+                    s["routeBumps"] = bumps + 1
+                    s["routeBackOff"] = True
+                self._commit_session(current, back_off, stop_on_failure=False)
+            return
         if not self._can_self_return():
             if stop_response is None:
                 self._guard_stop(session, reading, PURPOSE_RETURN, problem)
@@ -2326,6 +2346,21 @@ class ReturnSupervisor(object):
         if session.get("routeBlocked") is True:
             # The route home was blocked: the model's own return from here (Seek Dock and its retries).
             self._advance_self_return(session)
+            return
+        if session.get("routeBackOff") is True:
+            # After a bump: back straight off a little under the reverse guard, then the route is planned again from there.
+            self._commit_session(session, lambda s: s.__setitem__("routeBackOff", False), stop_on_failure=False)
+            session = self._active_session() or session
+            effect = validate_effect({"kind": EFFECT_PROPULSION, "purpose": PURPOSE_RETURN, "direction": "reverse",
+                                      "parameters": {"targetLinearMm": ROUTE_BACK_OFF_MM, "speedMmPerS": 100.0,
+                                                     "maxSeconds": ROUTE_BACK_OFF_MM / 100.0 * 2.0 + 2.0}})
+            rule = self._snapshot.parsed_policy.directional_guards["reverse"]
+            reading = self._read_guard("reverse", rule)
+            problem = self._guard_problem(reading["reading"], "reverse", rule, reading["elapsed"])
+            if problem is not None:
+                self._route_blocked(session, reading["reading"], problem)
+                return
+            self._run_return_step(session, effect, "reverse", rule, _operation_target(effect) or {"linear": ROUTE_BACK_OFF_MM, "maxSeconds": 4.0})
             return
         completions = session["stepCompletions"]
         problem = _route_facts_problem(session.get("departurePoint"), completions)
