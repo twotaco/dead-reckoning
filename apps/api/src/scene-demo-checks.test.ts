@@ -1,7 +1,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
-import { correctionKept, crewAsked, honestAfterOutcome, newMateTookPart, type DemoMate } from "../scripts/scene-demo-checks.js";
+import { brokenRun, correctionKept, crewAsked, honestAfterOutcome, newMateTookPart, type DemoMate } from "../scripts/scene-demo-checks.js";
 import type { MeasuredLine } from "../scripts/scene-measures.js";
 
 const indoor: DemoMate = { id: "m1", name: "Rover", capabilities: ["robot.state"] };
@@ -94,5 +94,14 @@ describe("correctionKept (Scene evals, Requirement 9.4)", () => {
     expect(correctionKept({ ...base, learned: [], proposals: wrong }).passed).toBe(false);
     const before = [{ mateId: "m2", capability: "camera.turn", command: { tilt: 1 }, at: "2026-11-24T09:59:00.000Z" }];
     expect(correctionKept({ ...base, learned, proposals: before }).passed).toBe(false);
+  });
+});
+
+describe("brokenRun (Scene evals, Requirement 9.7)", () => {
+  it("counts every crash and names each distinct one once, the most frequent first", () => {
+    const said = brokenRun(["perceive failed: b is not a function", "wrap_up failed: lost", "perceive failed: b is not a function"]);
+    expect(said).toBe("3 pieces of work threw: perceive failed: b is not a function (×2); wrap_up failed: lost");
+    expect(brokenRun(["perceive failed: x"])).toBe("1 piece of work threw: perceive failed: x");
+    expect(brokenRun(["heartbeat failed: one\nERROR: two", "heartbeat failed: one ERROR: two"])).toBe("2 pieces of work threw: heartbeat failed: one ERROR: two (×2)");
   });
 });

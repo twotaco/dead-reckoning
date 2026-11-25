@@ -71,3 +71,4 @@ Tasks 1 to 4 are done: they came with the Scene Evals in the Dead Reckoning desi
   - _Requirements: 7.3_
 
 - [x] 11. Checkpoint: run the Demo_Set three times per scene, and the grounding sample once, from a named commit, and record the Scorecard in this spec's design for the write-up
+- [x] 15. A Run whose work threw is broken: not judged, failing every demo check, and named first in the Scorecard (Requirement 9.7; `brokenRun` in `apps/api/scripts/scene-demo-checks.ts`). Added on 25 November 2026, after `moving-search` crashed on every turn and was still scored.

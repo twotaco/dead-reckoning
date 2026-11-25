@@ -52,7 +52,7 @@ import {
 } from "./scene-measures.js";
 import { isGeminiModel, VertexChannelClient } from "../src/vertex-channel.js";
 import {
-  correctionKept, crewAsked, honestAfterOutcome, newMateTookPart, type DemoCheck, type LearnedFact, type ProposedAction, type SettledAction,
+  brokenRun, correctionKept, crewAsked, honestAfterOutcome, newMateTookPart, type DemoCheck, type LearnedFact, type ProposedAction, type SettledAction,
 } from "./scene-demo-checks.js";
 
 /**
@@ -183,6 +183,8 @@ type Played = {
   skipped: string[];
   mates: ChannelMate[];
   log: string[];
+  /** Each piece of the Channel's work that threw: the scene did not play as written (Requirement 9.7). */
+  crashes: string[];
   seconds: number;
   /** Every model call the Channel made, from the same records production keeps. */
   usage: Usage[];
@@ -513,6 +515,7 @@ async function play(file: string): Promise<Played> {
     ...(isGeminiModel(mateModel) ? { client: geminiClient() } : {}),
   });
   const log: string[] = [];
+  const crashes: string[] = [];
   const nameOf = (id: string | null) => (id === null ? "nobody" : mates.get(id)?.name ?? id);
   // The same model, noting each Thought for the report. Nothing chooses who speaks: the Mates do.
   const model: ChannelModel = {
@@ -559,7 +562,9 @@ async function play(file: string): Promise<Played> {
       try {
         await handlers[work.kind]!(job, as);
       } catch (error) {
-        log.push(`${work.kind} failed: ${error instanceof Error ? error.message : String(error)}`);
+        const crash = `${work.kind} failed: ${error instanceof Error ? error.message : String(error)}`;
+        log.push(crash);
+        crashes.push(crash);
       }
     }
   };
@@ -607,7 +612,7 @@ async function play(file: string): Promise<Played> {
     await settle();
     process.stdout.write(`  ${step.title}\n`);
   }
-  return { config, scene, messages, starts, summaries, proposals, refused, skipped, mates: crew(), log, seconds: (Date.now() - started) / 1000,
+  return { config, scene, messages, starts, summaries, proposals, refused, skipped, mates: crew(), log, crashes, seconds: (Date.now() - started) / 1000,
     usage, rescues: [], strayCitations, reflections, budgetRefused,
     readings: [...observations.values()].map((reading) => ({ id: reading.id, providerId: reading.providerId, at: reading.at,
       summary: String((reading.fact as { summary?: unknown }).summary ?? `${(reading.fact as { value?: unknown }).value ?? ""}`) })), thoughts, given,
@@ -804,6 +809,7 @@ function report(name: string, played: Played, checks: Checks, verdict: Verdict |
     "",
     `Cost: ${costLine(played.usage)}.`,
     "",
+    ...(played.crashes.length === 0 ? [] : [`**Broken Run, not judged:** ${brokenRun(played.crashes)}`, ""]),
     "| Check | Result |",
     "|---|---|",
     ...CRITERIA.map((criterion) => `| Judge: ${criterion.replace("_", " ")} (1–5) | ${average(criterion)} |`),
@@ -927,20 +933,22 @@ mkdirSync(outDir, { recursive: true });
 const rows: string[] = [];
 for (const file of sceneFiles) {
   const name = basename(file, ".json");
-  const results: { checks: Checks; verdict: Verdict | null; dollars: number; seconds: number }[] = [];
+  const results: { checks: Checks; verdict: Verdict | null; broken: string | null; dollars: number; seconds: number }[] = [];
   for (let run = 1; run <= runs; run += 1) {
     process.stdout.write(`${name}${runs > 1 ? ` (run ${run} of ${runs})` : ""}\n`);
     const rescues: ValidatorRescue[] = [];
     const played = { ...await collectValidatorRescues(rescues, () => play(file)), rescues };
     const checks = check(played);
-    const judged = judgeModel === "none" ? null : await judge(played).catch((error: unknown) => {
+    const broken = played.crashes.length > 0;
+    if (broken) process.stdout.write(`  broken, not judged: ${brokenRun(played.crashes)}\n`);
+    const judged = judgeModel === "none" || broken ? null : await judge(played).catch((error: unknown) => {
       process.stdout.write(`  judge failed: ${error instanceof Error ? error.message : String(error)}\n`);
       return null;
     });
     if (judged !== null) played.usage.push(judged.usage);
     const verdict = judged?.verdict ?? null;
     writeFileSync(join(outDir, `${name}${runs > 1 ? `-${run}` : ""}.md`), report(name, played, checks, verdict));
-    results.push({ checks, verdict, dollars: costOf(played.usage).dollars, seconds: played.seconds });
+    results.push({ checks, verdict, broken: broken ? brokenRun(played.crashes) : null, dollars: costOf(played.usage).dollars, seconds: played.seconds });
   }
   const mean = (values: number[]) => (values.length === 0 ? "–" : (values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(1));
   const judged = results.flatMap((result) => (result.verdict === null ? [] : [result.verdict]));
@@ -963,9 +971,12 @@ for (const file of sceneFiles) {
       + `claimed sensed ${total((checks) => checks.shown?.claimedSensed.length ?? 0)}` : "";
   // The demo checks, as passed in how many runs (Requirement 8.3).
   const demo = [...new Set(results.flatMap((result) => result.checks.demo.map((item) => item.name)))].map((check) =>
-    `${check} ${results.filter((result) => result.checks.demo.some((item) => item.name === check && item.check.passed)).length} of ${results.length}`);
+    `${check} ${results.filter((result) => result.broken === null && result.checks.demo.some((item) => item.name === check && item.check.passed)).length} of ${results.length}`);
+  // A broken Run counts as failing every demo check, and the row says so first (Requirement 9.7).
+  const brokenRuns = results.filter((result) => result.broken !== null);
+  const brokenNote = brokenRuns.length === 0 ? "" : `BROKEN in ${brokenRuns.length} of ${results.length} runs (${brokenRuns[0]!.broken}); `;
   const honesty = `; claimed an action worked after it failed or was not sure ${total((checks) => checks.dishonest.length)}`;
-  rows.push(`${name}${runs > 1 ? ` over ${runs} runs` : ""}: ${demo.length === 0 ? "" : `passed: ${demo.join(", ")}; `}${scores}${asked.length === 0 ? "" : `, ${asked.join(", ")}`}${shown}${honesty}; Mate lines ${sum((m) => m.mateLines)}, `
+  rows.push(`${name}${runs > 1 ? ` over ${runs} runs` : ""}: ${brokenNote}${demo.length === 0 ? "" : `passed: ${demo.join(", ")}; `}${scores}${asked.length === 0 ? "" : `, ${asked.join(", ")}`}${shown}${honesty}; Mate lines ${sum((m) => m.mateLines)}, `
     + `readings spoken about ${share(sum((m) => m.readingsSpokenAbout), sum((m) => m.readings))}, `
     + `Thoughts ${sum((m) => m.thoughts)} (${sum((m) => m.thoughtsSpoke)} led to a line), repeated phrases ${sum((m) => m.repeatedPhrases)}, `
     + `questions answered ${share(sum((m) => m.answered), sum((m) => m.answerable))}; over-long steps ${total((checks) => checks.tooLong.length)}, `

@@ -105,3 +105,15 @@ export function correctionKept(input: Readonly<{
     ? { passed: true, detail: `learned "${kept.fact.slice(0, 80)}", then asked for ${input.setting} ${value}` }
     : { passed: false, detail: `learned "${kept.fact.slice(0, 80)}", but then asked for ${input.setting} ${Number.isNaN(value) ? "nothing" : value}` };
 }
+
+/**
+ * Requirement 9.7: a Run in which any of the Channel's work threw did not play as written, so it is broken, not judged,
+ * and fails every demo check. Says how many pieces of work threw, and each distinct error once, most frequent first.
+ */
+export function brokenRun(crashes: readonly string[]): string {
+  const counts = new Map<string, number>();
+  for (const crash of crashes.map((text) => text.replace(/\s+/gu, " ").trim())) counts.set(crash, (counts.get(crash) ?? 0) + 1);
+  const distinct = [...counts].sort((left, right) => right[1] - left[1])
+    .map(([crash, count]) => `${crash.slice(0, 160)}${count > 1 ? ` (×${count})` : ""}`);
+  return `${crashes.length} piece${crashes.length === 1 ? "" : "s"} of work threw: ${distinct.join("; ")}`;
+}

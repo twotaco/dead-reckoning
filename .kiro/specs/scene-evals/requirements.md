@@ -123,6 +123,7 @@ Removed by the owner on 24 November 2026. Pass and fail rest on Code_Checks (Req
 4. WHERE a Scene_Fixture names a correction to a Mate's belief about its own Body, THE Scene_Eval SHALL check that the Mate recorded something it learned about that capability, and that a later proposal of that capability uses the corrected setting.
 5. WHERE a judgement such as "the plan changed because of the answer" cannot be checked in code, THE Scene_Fixture SHALL ask the Judge about it, and THE Scorecard SHALL report the Judge's answer as a score, not as a pass.
 6. EACH Code_Check SHALL be a pure function over a Run's records, tested with a Run that passes it and one that fails it.
+7. WHEN any of the Channel's work throws during a Run, THE Scene_Eval SHALL mark the Run broken, SHALL NOT ask the Judge to score it, SHALL count it as failing every demo check, and THE Scorecard SHALL say so before its scores, with each distinct error once.
 
 ### Requirement 10: A Grounding Sample From Real Days
 
