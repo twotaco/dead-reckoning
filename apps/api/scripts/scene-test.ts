@@ -396,7 +396,11 @@ async function play(file: string): Promise<Played> {
         registryRevision: ROOMBA_960_BOUNDED_MOVEMENT_POLICY.registryRevision, driverRevision: "driver-v1", validationKey: "k",
         compatibleReturnCapabilityId: "return-v1", readiness: "available", passedValidationKey: "k" }),
     },
-    returnPolicy: { state: async () => ({ reportedStatus: loopOpen ? { movement: { phase: "moving" } } : null }) },
+    returnPolicy: {
+      state: async () => ({ reportedStatus: loopOpen ? { movement: { phase: "moving" } } : null }),
+      // A Moving_Mate's own read of its Body's return status, as the loop view asks for it.
+      mateReturnStatus: async () => (loopOpen ? { movement: { phase: "moving" } } : null),
+    },
     deviceActions: {
       // A Mate learns its own Body: a scene keeps what a Mate learned, and gives it back to that Mate as the database does
       // (one that replaces another retires it); it keeps no named views and invites no one to explore.

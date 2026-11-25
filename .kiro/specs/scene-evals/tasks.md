@@ -70,4 +70,4 @@ Tasks 1 to 4 are done: they came with the Scene Evals in the Dead Reckoning desi
   - The `crew-evals` skill, as Kiro has no hook a person starts by hand.
   - _Requirements: 7.3_
 
-- [ ] 11. Checkpoint: run the Demo_Set three times per scene, and the grounding sample once, from a named commit, and record the Scorecard in this spec's design for the write-up
+- [x] 11. Checkpoint: run the Demo_Set three times per scene, and the grounding sample once, from a named commit, and record the Scorecard in this spec's design for the write-up

@@ -117,6 +117,27 @@ The design specifies one failure behaviour:
 
 This design lists no tests of its own: the eval calls Bedrock and runs by hand, not in `npm test` (see Overview).
 
+## The recorded Scorecard (24–25 November 2026)
+
+The Demo_Set, three Runs per scene: Mates and the Director on Gemini 3.8 Flash, the Judge on Claude Opus 4.6 (Bedrock). Seven scenes ran from commit 1c6dac7 with nothing uncommitted on the Channel's path. `moving-search` first ran broken: the runner's stand-in lacked a return-status read added in d4c7801, so every turn failed and the Judge scored a silent Run. It was rerun from 9318c50 with the stand-in fixed.
+
+| Scene | Demo check | Judge: usable (per Run) | Cost per Run |
+| --- | --- | --- | --- |
+| deer-visit | – | 5, 4, 5 | $0.24 |
+| crew-asks-a-crewmate | A Mate asks a crewmate for the sense it lacks: 3 of 3 | 5, 4, 5; plan follows the answer 5.0 | $0.22 |
+| ask-for-a-still | – | 5, 5, 5 | $0.26 |
+| moving-search | – | 4, 4, 4 | $0.34 |
+| return-visit | – | 4, 4, 5 | $0.83 |
+| new-mate-joins | The new Mate takes part, no rescue: 3 of 3 | 4, 4, 4; the new Mate fits 4.7 | $0.31 |
+| learns-its-body | The Mate keeps a correction to its own Body: 3 of 3 | 4, 4, 5; takes the correction 3.7 | $0.22 |
+| house-watch | – | 4, 5, 5 | $0.12 |
+
+- In all 24 Runs, no line said an action worked after it failed or was not sure, and no line stated an ungrounded detail.
+- In `learns-its-body`, the Judge scored "takes the correction" 1, 5 and 5. In the first Run the Mate had already learned the direction from its own still and asked for the right tilt, so the code check passed, but it said nothing in answer to the owner's correction. The code check measures what the Mate learned and did, not whether it answered.
+- The grounding sample, the last two days of the live World (60 Mate lines: Moulder 48, Scullery 5, Breezy 4, Lumi 2, Dewey 1): every line had its turn record, and none stated a number it was not given. That measure reads numbers only.
+- The Judge's scores have not been checked against a person's ratings; the code checks decide pass or fail.
+- About $8 for the 24 Runs with the Judge, and nothing for the grounding sample beyond reading the World.
+
 ## What it has decided so far (2026-11-14)
 
 - Mates on Claude Sonnet 4.6: Qwen3-VL mixed up which character was which and invented repeated events; Haiku 4.5 let Mates slip out of character.
