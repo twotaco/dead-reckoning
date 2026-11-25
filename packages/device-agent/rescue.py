@@ -10,7 +10,8 @@ what the Roomba senses now:
 3. Not seen: drive a short leg forward and look again. A bump backs off and turns; an edge backs off and turns
    further; a lifted wheel ends the round. Driving never uses the light bumper (it reads furniture beside the
    path as blocked).
-4. Last: the Roomba's own Wi-Fi dock, its firmware's own way home.
+First and last: the Roomba's own Wi-Fi dock, its firmware's own way home, left to finish (up to 10 minutes). In the
+rescues of 2026-11-25 it found the dock where the infrared search never heard it.
 
 A round runs only when nothing else moves the Roomba. The agent runs rounds by itself after a missed-return alert,
 and whenever the file RESCUE_FLAG appears (so a person or a maintainer can start one remotely, without a password).
@@ -80,6 +81,13 @@ class Rescue(object):
         if battery is not None and battery < MIN_BATTERY_PERCENT:
             self._log("Rescue: the battery is at %d%%, too low to search; staying put." % battery)
             return NOT_HOME
+        # First the Roomba's own Wi-Fi dock: in the rescues of 2026-11-25 it found the dock where the infrared search
+        # never heard it (once from across a cleared room, in 2 min 40 s).
+        first = self._ask_wifi_dock("first")
+        if first in (HOME, "running"):
+            return HOME if first == HOME else NOT_HOME
+        if wake is not None:
+            wake()  # its own run ended away from the dock; it may have dozed off meanwhile
         for leg in range(MAX_LEGS + 1):
             seen = self._look()
             if seen == LIFTED:
@@ -97,12 +105,9 @@ class Rescue(object):
                 return LIFTED
             if outcome == HOME:
                 return HOME
-        if self._wifi_dock is not None:
-            self._log("Rescue: no dock found by infrared; asking the Roomba's own Wi-Fi dock.")
-            if self._wifi_docked():
-                self._log("Rescue: its own dock run got it home.")
-                self._moved = False
-                return HOME
+        # Then its own Wi-Fi dock once more, from wherever the search left it.
+        if self._ask_wifi_dock("again") == HOME:
+            return HOME
         self._log("Rescue: not home this round.")
         return NOT_HOME
 
@@ -245,28 +250,39 @@ class Rescue(object):
                 return True
         return False
 
-    def _wifi_docked(self) -> bool:
+    def _ask_wifi_dock(self, when: str) -> str:
+        """The Roomba's own Wi-Fi dock: HOME, "ended" (its run ended away from the dock, or none), or "running"."""
+        if self._wifi_dock is None:
+            return "ended"
+        self._log("Rescue: asking the Roomba's own Wi-Fi dock (%s)." % when)
+        outcome = self._wifi_docked()
+        if outcome == HOME:
+            self._log("Rescue: its own dock run got it home.")
+            self._moved = False
+        return outcome
+
+    def _wifi_docked(self) -> str:
         self._moved = True
         release = getattr(self._driver, "release", None)
         if release is not None:
             release()  # Passive: the Roomba's own missions only run outside Safe mode
         try:
             self._wifi_dock()
-        except Exception as error:  # noqa: BLE001 - best effort; the next round tries again
+        except Exception as error:  # noqa: BLE001 - best effort; the search goes on
             self._log("Rescue: the Wi-Fi dock couldn't be sent: %s" % error)
-            return False
+            return "ended"
         started = self._monotonic()
         while self._monotonic() - started < WIFI_DOCK_WAIT_SECONDS:
             self._sleep(2.0)
             if self._home():
-                return True
+                return HOME
             phase = self._wifi_phase() if self._wifi_phase is not None else None
             if self._monotonic() - started > WIFI_DOCK_START_SECONDS and phase not in WIFI_DOCK_PHASES:
                 self._log("Rescue: its own dock run ended without the dock (it says %s)." % phase)
-                return False
+                return "ended"
         self._log("Rescue: its own dock run is still going after %d s; leaving it be." % WIFI_DOCK_WAIT_SECONDS)
         self._moved = False  # never stop the Roomba's own run: Safe mode would end it
-        return False
+        return "running"
 
     # ------------------------------------------------------------ readings
 

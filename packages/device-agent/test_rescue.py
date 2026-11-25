@@ -67,7 +67,7 @@ class RescueRoundTest(unittest.TestCase):
     def test_nothing_in_view_explores_then_asks_its_own_wifi_dock(self):
         worker, _, roomba, _, lines, asked = rig()
         self.assertEqual(worker.round(), rescue.NOT_HOME)
-        self.assertEqual(asked, ["dock"])
+        self.assertEqual(asked, ["dock", "dock"])  # its own Wi-Fi dock first, and again after the search
         explored = [line for line in lines if line.startswith("Rescue: explored")]
         self.assertEqual(len(explored), rescue.MAX_LEGS)
         self.assertEqual(roomba.speeds, [0, 0])  # stopped at the end
@@ -109,7 +109,7 @@ class RescueRoundTest(unittest.TestCase):
         roomba.values[7] = 0x04
         self.assertEqual(worker.round(), rescue.LIFTED)
         self.assertEqual(roomba.speeds, [0, 0])
-        self.assertEqual(asked, [])
+        self.assertEqual(asked, ["dock"])  # its own run first; the search stops at the lifted wheel
 
     def test_a_low_battery_stays_put(self):
         worker, _, roomba, _, _, asked = rig()
@@ -123,6 +123,26 @@ class RescueRoundTest(unittest.TestCase):
         roomba.values[45] = 0x3F
         worker.round()
         self.assertFalse(any("(bump)" in line for line in lines))
+
+
+class WifiDockFirstTest(unittest.TestCase):
+    def test_its_own_dock_run_is_asked_first_and_nothing_else_moves_if_it_gets_home(self):
+        worker, _, roomba, clock, lines, asked = rig()
+        roomba.dock_at = clock.mono + 100.0
+        worker._wifi_phase = lambda: "hmUsrDock"
+        self.assertEqual(worker.round(), rescue.HOME)
+        self.assertEqual(asked, ["dock"])
+        self.assertEqual([c for c in roomba.sent(rd.OP_DRIVE_DIRECT) if c != [145, 0, 0, 0, 0]], [])
+        self.assertEqual(roomba.sent(rd.OP_SEEK_DOCK), [])
+        self.assertEqual(roomba.sent(rd.OP_SAFE), [])  # never ended its own run
+
+    def test_still_running_after_the_wait_it_is_left_alone(self):
+        worker, _, roomba, _, lines, asked = rig()
+        worker._wifi_phase = lambda: "hmUsrDock"
+        self.assertEqual(worker.round(), rescue.NOT_HOME)
+        self.assertEqual(asked, ["dock"])
+        self.assertEqual([c for c in roomba.sent(rd.OP_DRIVE_DIRECT) if c != [145, 0, 0, 0, 0]], [])
+        self.assertEqual(roomba.sent(rd.OP_SAFE), [])
 
 
 class SteeringTest(unittest.TestCase):
