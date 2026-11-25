@@ -16,6 +16,13 @@ export default tseslint.config(
     },
   },
   {
+    // Docs screenshot script runs directly under Node via tsx.
+    files: ["apps/docs/scripts/**/*.ts"],
+    languageOptions: {
+      globals: { process: "readonly", console: "readonly", setTimeout: "readonly", clearTimeout: "readonly" },
+    },
+  },
+  {
     files: ["**/*.{ts,tsx}"],
     rules: {
       "@typescript-eslint/consistent-type-imports": "error",

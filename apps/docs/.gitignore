@@ -19,3 +19,6 @@ pnpm-debug.log*
 
 # macOS-specific files
 .DS_Store
+
+# screenshot PNGs (run npm run screenshots to regenerate)
+src/assets/screenshots/*.png
