@@ -54,6 +54,10 @@ try:  # Bounded movement from Mates runs through Safe Return Home, so it needs t
 except ImportError:
     bounded_movement = None  # type: ignore[assignment]
     movement_loop = None  # type: ignore[assignment]
+try:  # Getting a stranded Roomba back onto its dock with nobody there.
+    import rescue
+except ImportError:
+    rescue = None  # type: ignore[assignment]
 try:  # A board's voice and sense of motion: speaker, microphones, button, lights and accelerometer, when present.
     import voice_and_motion
 except ImportError:
@@ -1415,6 +1419,18 @@ class ActionRunner:
         handler = self.handlers().get(command.get("action"))
         if handler is None:
             return self.finish(claimed, "not_sent", "failed", "This board doesn't know that action.")
+        if command.get("action") in MOVING_VERBS:
+            if RESCUING.is_set():
+                return self.finish(claimed, "not_sent", "failed",
+                                   "It's being rescued back to its dock right now; ask again once it's home.")
+            MOVING_NOW.set()
+            try:
+                return self._run_handler(claimed, command, handler)
+            finally:
+                MOVING_NOW.clear()
+        return self._run_handler(claimed, command, handler)
+
+    def _run_handler(self, claimed: dict, command: dict, handler) -> None:
         # The board's own movement shakes its accelerometer: no motion is reported meanwhile, or for a few seconds after.
         moving = VOICE is not None and command.get("action") in MOVING_VERBS
         if moving:
@@ -1922,6 +1938,77 @@ def roomba_moving() -> bool:
     return phase == "run" or phase in HOME_PHASES
 
 
+# A rescue and a Mate's movement never run at once: each checks the other's flag.
+MOVING_NOW = threading.Event()
+RESCUING = threading.Event()
+RESCUE_FLAG = os.path.expanduser(os.environ.get("ANIMATES_RESCUE_FLAG", "~/.animates/rescue-now"))
+RESCUE_TICK_SECONDS = 5
+
+
+def start_rescue(safety) -> None:
+    """
+    Rescue rounds for a Roomba stranded off its dock (see rescue.py): by themselves after a missed-return alert, and
+    whenever RESCUE_FLAG appears (``touch ~/.animates/rescue-now`` over ssh starts one; no password needed).
+    """
+    if rescue is None or safety is None or getattr(safety.driver, "dock_code", None) is None:
+        return
+    watcher = ROOMBA_WATCHER
+
+    def wifi_dock() -> None:
+        if watcher is None or not watcher.connected:
+            raise AgentError(0, "the Roomba's Wi-Fi isn't connected")
+        watcher.send_command("dock")
+
+    worker = rescue.Rescue(safety.driver, log, wifi_dock=wifi_dock if watcher is not None else None,
+                           wifi_phase=(lambda: watcher.phase()) if watcher is not None else None)
+
+    class Guarded(object):
+        def round(self) -> str:
+            RESCUING.set()
+            try:
+                if MOVING_NOW.is_set():
+                    return rescue.NOT_HOME
+                if VOICE is not None:
+                    VOICE.moving(True)
+                try:
+                    return worker.round()
+                finally:
+                    if VOICE is not None:
+                        VOICE.moving(False)
+            finally:
+                RESCUING.clear()
+
+    def stranded() -> bool:
+        if safety.supervisor is None:
+            return False
+        state = safety.store.get_state() or {}
+        return bool(state.get("pendingAlerts")) and safety.idle_away()
+
+    def clear_flag() -> None:
+        try:
+            os.remove(RESCUE_FLAG)
+        except OSError:
+            pass
+
+    keeper = rescue.Keeper(Guarded(), stranded, busy=lambda: MOVING_NOW.is_set() or roomba_moving(),
+                           flag_present=lambda: os.path.exists(RESCUE_FLAG), clear_flag=clear_flag, log=log)
+
+    def forever() -> None:
+        while True:
+            try:
+                keeper.tick()
+            except Exception as error:  # noqa: BLE001 - a failed round is logged; the keeper carries on
+                log(f"Rescue: {type(error).__name__}: {error}")
+                try:
+                    safety.driver.perform_effect({"kind": "stop", "reason": "the rescue failed"})
+                except Exception:  # noqa: BLE001
+                    pass
+            time.sleep(RESCUE_TICK_SECONDS)
+
+    start_background(forever)
+    log("Rescue is ready: it starts by itself if the Roomba is stranded off its dock.")
+
+
 def start_background(target) -> None:
     threading.Thread(target=target, daemon=True).start()
 
@@ -2040,6 +2127,7 @@ def main() -> int:
                                              "; it governs movement once the owner saves return settings."))
         start_background(safety.forever)
         start_background(safety.settle_forever)
+        start_rescue(safety)
     movement = None
     if safety is not None and bounded_movement is not None:
         movement = BoundedMovement(config, safety)

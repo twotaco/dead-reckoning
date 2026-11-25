@@ -1,0 +1,162 @@
+"""Rescue rounds for a Roomba stranded off its dock, against the simulated Roomba."""
+
+from __future__ import annotations
+
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import rescue  # noqa: E402
+import roomba_960_driver as rd  # noqa: E402
+from test_roomba_960_driver import make  # noqa: E402
+
+
+def rig():
+    driver, roomba, clock = make()
+    lines = []
+    asked = []
+
+    def sleep(seconds: float) -> None:
+        clock.mono += seconds
+        clock.wall += seconds
+
+    worker = rescue.Rescue(driver, lines.append, wifi_dock=lambda: asked.append("dock"), wifi_phase=lambda: "stop",
+                           monotonic=clock.monotonic, sleep=sleep)
+    return worker, driver, roomba, clock, lines, asked
+
+
+class RescueRoundTest(unittest.TestCase):
+    def test_on_the_dock_it_does_nothing(self):
+        worker, _, roomba, _, _, asked = rig()
+        roomba.values[34] = 0x02
+        self.assertEqual(worker.round(), rescue.HOME)
+        for op in (rd.OP_SAFE, rd.OP_DRIVE_DIRECT, rd.OP_SEEK_DOCK):
+            self.assertEqual(roomba.sent(op), [])
+        self.assertEqual(asked, [])
+
+    def test_the_dock_in_view_hands_over_to_seek_dock(self):
+        worker, _, roomba, clock, lines, _ = rig()
+        roomba.values[17] = 168  # a buoy
+        roomba.dock_at = clock.mono + 30.0
+        self.assertEqual(worker.round(), rescue.HOME)
+        self.assertEqual(len(roomba.sent(rd.OP_SEEK_DOCK)), 1)
+        self.assertTrue(any("Seek Dock" in line for line in lines))
+
+    def test_it_turns_round_looking_before_it_drives_anywhere(self):
+        worker, driver, roomba, clock, _, _ = rig()
+        seen = {"turned": 0.0}
+        real = driver.dock_code
+
+        def dock_code() -> bool:
+            # The dock comes into view once it has turned about a quarter circle.
+            left, right = roomba.ticks
+            seen["turned"] = abs(right - left) * rd.MM_PER_TICK / rd.WHEELBASE_MM * 57.3
+            return seen["turned"] > 90.0 or real()
+        driver.dock_code = dock_code
+        roomba.dock_at = clock.mono + 1000.0
+        worker.round()
+        forward = [c for c in roomba.sent(rd.OP_DRIVE_DIRECT) if c[1:3] == c[3:5] and c != [145, 0, 0, 0, 0]]
+        self.assertTrue(roomba.sent(rd.OP_SEEK_DOCK))
+        self.assertTrue(seen["turned"] > 90.0)
+        first_seek = next(i for i, c in enumerate(roomba.log) if c == [rd.OP_SEEK_DOCK])
+        first_forward = next((i for i, c in enumerate(roomba.log) if c in forward), len(roomba.log))
+        self.assertLess(first_seek, first_forward)  # it looked before it explored
+
+    def test_nothing_in_view_explores_then_asks_its_own_wifi_dock(self):
+        worker, _, roomba, _, lines, asked = rig()
+        self.assertEqual(worker.round(), rescue.NOT_HOME)
+        self.assertEqual(asked, ["dock"])
+        explored = [line for line in lines if line.startswith("Rescue: explored")]
+        self.assertEqual(len(explored), rescue.MAX_LEGS)
+        self.assertEqual(roomba.speeds, [0, 0])  # stopped at the end
+
+    def test_a_bump_backs_off_and_turns(self):
+        worker, driver, roomba, _, lines, _ = rig()
+        calls = {"n": 0}
+        real = driver.read_guards
+
+        def read_guards(direction, rule, timeout):
+            reading = real(direction, rule, timeout)
+            if direction == "forward":
+                calls["n"] += 1
+                if calls["n"] == 5:
+                    reading["conditions"] = ["bumperContactLeft"]
+            return reading
+        driver.read_guards = read_guards
+        worker.round()
+        self.assertTrue(any("(bump)" in line for line in lines), lines)
+        reverse = [c for c in roomba.sent(rd.OP_DRIVE_DIRECT) if c[1] >= 0x80 and c[3] >= 0x80]
+        self.assertTrue(reverse)
+
+    def test_a_lifted_wheel_ends_the_round_stopped(self):
+        worker, _, roomba, _, _, asked = rig()
+        roomba.values[7] = 0x04
+        self.assertEqual(worker.round(), rescue.LIFTED)
+        self.assertEqual(roomba.speeds, [0, 0])
+        self.assertEqual(asked, [])
+
+    def test_a_low_battery_stays_put(self):
+        worker, _, roomba, _, _, asked = rig()
+        roomba.values[25] = 300  # about 9 %
+        self.assertEqual(worker.round(), rescue.NOT_HOME)
+        self.assertEqual(roomba.sent(rd.OP_DRIVE_DIRECT), [])
+        self.assertEqual(asked, [])
+
+    def test_the_light_bumper_never_stops_it(self):
+        worker, _, roomba, clock, lines, _ = rig()
+        roomba.values[45] = 0x3F
+        worker.round()
+        self.assertFalse(any("(bump)" in line for line in lines))
+
+
+class KeeperTest(unittest.TestCase):
+    def keeper(self, stranded=True, busy=False):
+        now = {"t": 0.0}
+        flag = {"on": False}
+        rounds = []
+
+        class Fake(object):
+            def round(self):
+                rounds.append(now["t"])
+                return rescue.NOT_HOME
+        state = {"stranded": stranded, "busy": busy}
+        keeper = rescue.Keeper(Fake(), lambda: state["stranded"], lambda: state["busy"], lambda: flag["on"],
+                               lambda: flag.__setitem__("on", False), lambda line: None, monotonic=lambda: now["t"])
+        return keeper, now, flag, rounds, state
+
+    def test_stranded_it_waits_then_rescues_then_repeats_up_to_the_cap(self):
+        keeper, now, _, rounds, _ = self.keeper()
+        for t in range(0, 4 * 3600, 5):
+            now["t"] = float(t)
+            keeper.tick()
+        self.assertEqual(len(rounds), rescue.Keeper.MAX_AUTO_ROUNDS)
+        self.assertGreaterEqual(rounds[0], rescue.Keeper.FIRST_DELAY)
+        self.assertGreaterEqual(rounds[1] - rounds[0], rescue.Keeper.INTERVAL)
+
+    def test_the_flag_starts_a_round_at_once_and_is_cleared(self):
+        keeper, now, flag, rounds, state = self.keeper(stranded=False)
+        flag["on"] = True
+        keeper.tick()
+        self.assertEqual(rounds, [0.0])
+        self.assertFalse(flag["on"])
+
+    def test_nothing_runs_while_something_else_moves(self):
+        keeper, now, flag, rounds, state = self.keeper(busy=True)
+        flag["on"] = True
+        for t in range(0, 600, 5):
+            now["t"] = float(t)
+            keeper.tick()
+        self.assertEqual(rounds, [])
+
+    def test_not_stranded_nothing_runs(self):
+        keeper, now, _, rounds, _ = self.keeper(stranded=False)
+        for t in range(0, 3600, 5):
+            now["t"] = float(t)
+            keeper.tick()
+        self.assertEqual(rounds, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

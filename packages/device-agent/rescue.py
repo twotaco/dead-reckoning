@@ -1,0 +1,335 @@
+"""
+Rescue: getting a stranded Roomba back onto its dock with nobody there.
+
+When a trip home ends in a missed-return alert, the board's record of where the Roomba is can no longer be trusted
+(on 2026-11-25 Seek Dock drove it about for 5 minutes and none of that was measured). So a rescue uses nothing but
+what the Roomba senses now:
+
+1. Look: turn a full circle on the spot, reading the dock's infrared (packets 17 and 53) all the way round.
+2. Seen: hand over to the Roomba's own Seek Dock, and wait for the home base (packet 34).
+3. Not seen: drive a short leg forward and look again. A bump backs off and turns; an edge backs off and turns
+   further; a lifted wheel ends the round. Driving never uses the light bumper (it reads furniture beside the
+   path as blocked).
+4. Last: the Roomba's own Wi-Fi dock, its firmware's own way home.
+
+A round runs only when nothing else moves the Roomba. The agent runs rounds by itself after a missed-return alert,
+and whenever the file RESCUE_FLAG appears (so a person or a maintainer can start one remotely, without a password).
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from typing import Any, Callable, Dict, Optional, Tuple
+
+LOOK_STEP_DEG = 45.0          # the circle is turned in steps, looking after each
+LOOK_SPEED = 80.0             # mm/s at each wheel while turning
+LEG_MM = 600.0                # one exploring leg
+LEG_SPEED = 150.0
+BACK_OFF_MM = 100.0
+MAX_LEGS = 8                  # legs per round
+SEEK_DOCK_WAIT_SECONDS = 90.0
+WIFI_DOCK_START_SECONDS = 20.0
+WIFI_DOCK_WAIT_SECONDS = 600.0   # its own dock run is left to finish: cut off at 3 minutes on 2026-11-25
+WIFI_DOCK_PHASES = ("hmUsrDock", "hmMidMsn", "hmPostMsn", "charge")
+POLL_SECONDS = 0.05
+MIN_BATTERY_PERCENT = 15.0
+
+HOME = "home"
+NOT_HOME = "not_home"
+LIFTED = "lifted"
+
+
+class Rescue(object):
+    """One rescue round at a time over the Roomba Driver. ``wifi_dock`` asks the Roomba's own Wi-Fi dock and
+    ``wifi_phase`` reads its mission phase (both may be None); ``log`` takes one line."""
+
+    def __init__(self, driver: Any, log: Callable[[str], None],
+                 wifi_dock: Optional[Callable[[], None]] = None,
+                 wifi_phase: Optional[Callable[[], Optional[str]]] = None,
+                 monotonic: Callable[[], float] = time.monotonic,
+                 sleep: Callable[[float], None] = time.sleep) -> None:
+        self._driver = driver
+        self._log = log
+        self._wifi_dock = wifi_dock
+        self._wifi_phase = wifi_phase
+        self._monotonic = monotonic
+        self._sleep = sleep
+        self._turn_side = "left"
+        self._moved = False
+        self._ir_heard = set()  # type: set
+
+    # ------------------------------------------------------------ the round
+
+    def round(self) -> str:
+        """One rescue round. HOME when it ends on the dock; NOT_HOME or LIFTED otherwise. Always stopped after."""
+        self._moved = False
+        try:
+            return self._round()
+        finally:
+            if self._moved:
+                self._stop("the rescue round ended")
+
+    def _round(self) -> str:
+        if self._home():
+            return HOME
+        wake = getattr(self._driver, "wake", None)
+        if wake is not None:
+            wake()
+        battery = self._battery()
+        if battery is not None and battery < MIN_BATTERY_PERCENT:
+            self._log("Rescue: the battery is at %d%%, too low to search; staying put." % battery)
+            return NOT_HOME
+        for leg in range(MAX_LEGS + 1):
+            seen = self._look()
+            if seen == LIFTED:
+                return LIFTED
+            if seen:
+                self._log("Rescue: the dock's infrared is in view; Seek Dock takes it from here.")
+                if self._seek_dock():
+                    self._log("Rescue: it's on the dock.")
+                    return HOME
+                self._log("Rescue: Seek Dock didn't reach the dock; searching on.")
+            if leg == MAX_LEGS:
+                break
+            outcome = self._explore()
+            if outcome == LIFTED:
+                return LIFTED
+            if outcome == HOME:
+                return HOME
+        if self._wifi_dock is not None:
+            self._log("Rescue: no dock found by infrared; asking the Roomba's own Wi-Fi dock.")
+            if self._wifi_docked():
+                self._log("Rescue: its own dock run got it home.")
+                self._moved = False
+                return HOME
+        self._log("Rescue: not home this round.")
+        return NOT_HOME
+
+    # ------------------------------------------------------------ the steps
+
+    def _look(self) -> Any:
+        """A full circle in LOOK_STEP_DEG steps; True as soon as the dock's infrared is seen."""
+        self._ir_heard = set()
+        if self._dock_seen():
+            return True
+        for _ in range(int(round(360.0 / LOOK_STEP_DEG))):
+            outcome, _ = self._move("left", LOOK_STEP_DEG, LOOK_SPEED, watch_dock=True)
+            if outcome == "dock":
+                return True
+            if outcome == LIFTED:
+                return LIFTED
+            if outcome == "failed":
+                self._log("Rescue: a look was cut short (a turn failed).")
+                return False
+            if self._dock_seen():
+                return True
+        self._log("Rescue: a full circle, no dock; infrared heard: %s." % (sorted(self._ir_heard) or "nothing"))
+        return False
+
+    def _explore(self) -> str:
+        """One leg forward; a bump or an edge backs off and turns. "dock" stops it early: the next look sees it."""
+        outcome, travelled = self._move("forward", LEG_MM, LEG_SPEED, watch_dock=True)
+        self._log("Rescue: explored %d mm (%s)." % (round(travelled), outcome))
+        if outcome == LIFTED:
+            return LIFTED
+        if outcome in ("bump", "edge"):
+            back, _ = self._move("reverse", BACK_OFF_MM, 100.0, watch_dock=False)
+            if back == LIFTED:
+                return LIFTED
+            self._turn_side = "right" if self._turn_side == "left" else "left"
+            turned, _ = self._move(self._turn_side, 135.0 if outcome == "edge" else 90.0, LOOK_SPEED, watch_dock=False)
+            if turned == LIFTED:
+                return LIFTED
+        if self._home():
+            return HOME
+        return outcome
+
+    def _move(self, direction: str, amount: float, speed: float, watch_dock: bool) -> Tuple[str, float]:
+        """
+        One guarded move: "done", "dock" (infrared seen), "bump", "edge", LIFTED, or "failed"; and how far it went
+        (mm, or degrees for a turn). Always stopped before it returns.
+        """
+        driver = self._driver
+        self._moved = True
+        base = driver.begin_step_measurement({})
+        if not isinstance(base, dict) or base.get("valid") is not True:
+            return "failed", 0.0
+        turning = direction in ("left", "right")
+        expected = (math.radians(amount) * 235.0 / 2.0 if turning else amount) / speed
+        response = driver.perform_effect({"kind": "propulsion", "purpose": "return", "direction": direction,
+                                          "parameters": {"speedMmPerS": speed}})
+        outcome, done = "failed", 0.0
+        if response.get("performed"):
+            started = self._monotonic()
+            while True:
+                self._sleep(POLL_SECONDS)
+                reading = driver.read_guards(direction, {}, 0.1)
+                if not reading.get("available") or not reading.get("valid"):
+                    outcome = "failed"
+                    break
+                hazard = _hazard(direction, reading.get("conditions") or [])
+                if hazard is not None:
+                    outcome = hazard
+                    break
+                measured = driver.measure_step_completion(base, {})
+                if measured.get("valid") is not True:
+                    outcome = "failed"
+                    break
+                done = abs(measured["turn"]["value"] if turning else measured["linearDistance"]["value"])
+                if done >= amount:
+                    outcome = "done"
+                    break
+                if watch_dock and self._dock_code():
+                    outcome = "dock"
+                    break
+                if self._monotonic() - started > expected * 2.0 + 2.0:
+                    outcome = "failed"
+                    break
+        self._stop("rescue move %s" % outcome)
+        return outcome, done
+
+    def _seek_dock(self) -> bool:
+        self._moved = True
+        self._driver.perform_effect({"kind": "propulsion", "purpose": "return", "direction": "self_return",
+                                     "parameters": {"dock": True}})
+        deadline = self._monotonic() + SEEK_DOCK_WAIT_SECONDS
+        while self._monotonic() < deadline:
+            self._sleep(1.0)
+            if self._home():
+                return True
+        return False
+
+    def _wifi_docked(self) -> bool:
+        self._moved = True
+        release = getattr(self._driver, "release", None)
+        if release is not None:
+            release()  # Passive: the Roomba's own missions only run outside Safe mode
+        try:
+            self._wifi_dock()
+        except Exception as error:  # noqa: BLE001 - best effort; the next round tries again
+            self._log("Rescue: the Wi-Fi dock couldn't be sent: %s" % error)
+            return False
+        started = self._monotonic()
+        while self._monotonic() - started < WIFI_DOCK_WAIT_SECONDS:
+            self._sleep(2.0)
+            if self._home():
+                return True
+            phase = self._wifi_phase() if self._wifi_phase is not None else None
+            if self._monotonic() - started > WIFI_DOCK_START_SECONDS and phase not in WIFI_DOCK_PHASES:
+                self._log("Rescue: its own dock run ended without the dock (it says %s)." % phase)
+                return False
+        self._log("Rescue: its own dock run is still going after %d s; leaving it be." % WIFI_DOCK_WAIT_SECONDS)
+        self._moved = False  # never stop the Roomba's own run: Safe mode would end it
+        return False
+
+    # ------------------------------------------------------------ readings
+
+    def _home(self) -> bool:
+        try:
+            return self._driver.on_home_base() is True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _dock_seen(self) -> bool:
+        try:
+            return self._driver.dock_nearby() is not None
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _dock_code(self) -> bool:
+        raw = getattr(self._driver, "infrared", None)
+        if raw is not None:
+            try:
+                values = raw()
+            except Exception:  # noqa: BLE001
+                values = None
+            if values:
+                self._ir_heard.update(v for v in values if v)
+        read = getattr(self._driver, "dock_code", None)
+        try:
+            return bool(read()) if read is not None else False
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _battery(self) -> Optional[float]:
+        try:
+            reading = self._driver.read_battery({}, 0.5)
+        except Exception:  # noqa: BLE001
+            return None
+        percent = reading.get("percent") if isinstance(reading, dict) and reading.get("valid") else None
+        return float(percent) if isinstance(percent, (int, float)) else None
+
+    def _stop(self, why: str) -> None:
+        try:
+            self._driver.perform_effect({"kind": "stop", "reason": why})
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _hazard(direction: str, conditions: Any) -> Optional[str]:
+    """What stops a rescue move: a lifted wheel ends the round; an edge or a bump is backed away from."""
+    if any(c.startswith("wheelDrop") for c in conditions):
+        return LIFTED
+    edges = [c for c in conditions if c.startswith("cliff")] if direction != "reverse" else \
+        [c for c in conditions if c.startswith("rearFloor")]
+    if edges:
+        return "edge"
+    if direction == "forward" and any(c.startswith("bumperContact") for c in conditions):
+        return "bump"
+    return None
+
+
+class Keeper(object):
+    """
+    Decides when a rescue round runs: by itself, FIRST_DELAY after the Roomba is found stranded (a missed-return
+    alert, idle, off the dock), then every INTERVAL, up to MAX_AUTO_ROUNDS per stranding; and at once whenever the
+    flag file appears. ``stranded`` and ``busy`` are the agent's own checks.
+    """
+
+    FIRST_DELAY = 60.0
+    INTERVAL = 15 * 60.0
+    MAX_AUTO_ROUNDS = 8
+
+    def __init__(self, rescue: Rescue, stranded: Callable[[], bool], busy: Callable[[], bool],
+                 flag_present: Callable[[], bool], clear_flag: Callable[[], None],
+                 log: Callable[[str], None], monotonic: Callable[[], float] = time.monotonic) -> None:
+        self._rescue = rescue
+        self._stranded = stranded
+        self._busy = busy
+        self._flag_present = flag_present
+        self._clear_flag = clear_flag
+        self._log = log
+        self._monotonic = monotonic
+        self._since = None  # type: Optional[float]
+        self._rounds = 0
+        self._last = None  # type: Optional[float]
+
+    def tick(self) -> Optional[str]:
+        """Runs a round if one is due; returns its outcome, or None when none ran."""
+        asked = self._flag_present()
+        if asked:
+            self._clear_flag()
+        if self._busy():
+            return None
+        stranded = self._stranded()
+        now = self._monotonic()
+        if not stranded:
+            self._since, self._rounds, self._last = None, 0, None
+            if not asked:
+                return None
+        elif self._since is None:
+            self._since = now
+            self._log("Rescue: it's stranded off its dock; a rescue starts in %d s if nobody else does." % self.FIRST_DELAY)
+        due = stranded and self._rounds < self.MAX_AUTO_ROUNDS and (
+            (self._last is None and now - self._since >= self.FIRST_DELAY)
+            or (self._last is not None and now - self._last >= self.INTERVAL))
+        if not asked and not due:
+            return None
+        if not asked:
+            self._rounds += 1
+        self._log("Rescue: round %s starts." % ("asked for" if asked else "%d of %d" % (self._rounds, self.MAX_AUTO_ROUNDS)))
+        outcome = self._rescue.round()
+        self._last = self._monotonic()
+        self._log("Rescue: round ended: %s." % outcome)
+        return outcome

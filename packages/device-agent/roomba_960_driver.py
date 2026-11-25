@@ -671,6 +671,27 @@ class Roomba960Driver(DeviceDriver):
             return None
         return "close" if any(code & DOCK_FORCE_FIELD_BIT for code in codes) else "in view"
 
+    def dock_code(self) -> bool:
+        """One quick read: whether the dock's infrared (buoys or force field) is seen right now. For the rescue."""
+        values = self._query([17, 53], 0.05)
+        return values is not None and (values[17] in DOCK_IR_CODES or values[53] in DOCK_IR_CODES)
+
+    def infrared(self) -> Optional[List[int]]:
+        """The raw infrared characters (packets 17 and 53) right now, for the rescue's log."""
+        values = self._query([17, 53], 0.05)
+        return None if values is None else [values[17], values[53]]
+
+    @_serialized
+    def release(self) -> bool:
+        """Back to Passive (Start) with the wheels stopped, so the Roomba's own missions (its Wi-Fi dock) can run."""
+        if self._link is None:
+            return False
+        stopped = self._write(_drive_bytes(0, 0))
+        released = self._write(bytes([OP_START]))
+        self._driving = False
+        self._safe_at = None
+        return stopped and released
+
     def on_home_base(self) -> bool:
         """True when packet 34 says it's on its home base; False when not, or when it doesn't answer."""
         values = self._query([34], 0.1)
