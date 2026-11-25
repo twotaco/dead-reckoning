@@ -2,161 +2,146 @@
 
 ## Introduction
 
-A Mate learns its way around gives a World a map of its places, built by its Mates from what they see, and lets a Mate whose Body moves go back to a place it has found before.
+A Mate learns its way around gives a World a map of its space that its Mates build together and read in their own words. It starts as a rough sketch from what the cameras see, and becomes more certain as Mates look again and a Body that moves drives through it and measures it.
 
-Today a Mate whose Body moves starts every outing from nothing. Asked to go to the kitchen, it leaves Home, looks, moves, looks again, and may find it. Asked again an hour later, it searches the same way, because nothing it found was kept: the cloud keeps the loop and its actions but never the route, and the board keeps only the current outing's steps, to get home. A camera's Mate is a little further on: it names Saved_Views, and A Mate learns its own Body calls that building its own map. But a view is one device's angle with a name. Nothing says that the "Kitchen" view of one camera and the kitchen a moving Mate found are the same place, or that the hallway leads to it.
+Today a World knows its space only in pieces. A camera's Mate names Saved_Views, but a view is one device's angle with a name. A moving Mate starts every outing from nothing: asked to go to the kitchen, it leaves Home, looks, moves, looks again and may find it. Asked again an hour later, it searches the same way, because nothing it found was kept. Nothing says how big the living room is, which doorway leads to the kitchen, or that the "Kitchen" view of one camera and the kitchen a moving Mate found are the same room.
 
-So this story adds the World's **Places**: rooms, hallways and other parts of the space that every Mate of the World shares, each one standing on evidence. A camera's views can show a Place. A moving Mate that recognizes a Place in its own picture keeps the **Route** that got it there from Home, and next time it drives that Route and checks with a picture that it arrived. A Route that stops working is learned again. The first time may take several tries; after that it goes straight there.
+So a World keeps a **World_Map**: its rooms, hallways and other spaces, how big each one is, what is in it, where its openings lead, which cameras see it, where Home is, and the Ways a moving Body has driven between them. It is written in short words and numbers, for a Mate to read and reason about. Every part of it says how it is known:
 
-Nothing here gives a Mate a new kind of movement or more freedom to move. Every move is still an Ordered_Bounded_Sequence under today's limits, approvals, guards and return home. What changes is what a Mate knows before it moves.
+- **guessed**: from one picture or one estimate. A camera's picture of a room gives a rough size and its doorways.
+- **seen**: several pictures or a person agree.
+- **measured**: a Body drove it. "From Home, ahead 2.1 m, turn left, ahead 1.4 m reaches the kitchen doorway" was measured by the wheels, and a bump found the chair the cameras could not see.
+
+Mates add what they notice as Map_Notes, each citing what showed it. A Map_Keeper folds the notes and the moving Body's trips into the map, the way the wrap-up keeps the World's facts. The owner sees the map drawn as it is revealed: unknown space dark, guessed space dim, seen space brighter and measured space lit, with each trip's trail.
+
+Nothing here gives a Mate a new kind of movement or more freedom to move. The map grows from what Mates already look at and the trips they already make. Every move is still an Ordered_Bounded_Sequence under today's limits, approvals, guards and return home. What changes is what a Mate knows before it moves.
 
 **Replaced requirements:**
 
 | Story | Requirement | Now |
 |---|---|---|
-| Mates choose to move | Design, "The loop row and the action columns above are the only new persistent data … The cloud only knows the loop and its actions, never the route." | Animates also keeps a Route to a Place, built from the measured steps it already stores with each action (Requirement 5). The board stores nothing new. |
+| Mates choose to move | Design: "The loop row and the action columns above are the only new persistent data … The cloud only knows the loop and its actions, never the route." | Animates also keeps each outing as a Trip and folds it into the World_Map (Requirement 3). The board stores nothing new. |
+| Bounded movement from Mates | Requirement 3.13, what a Sequence_Execution_Result contains | It also reports what the Body's bumpers, light bumper and cliff sensors found along each step (Requirement 3.1). |
 
 This story builds on, and does not redefine:
 
-- **Bounded movement from Mates** (`.kiro/specs/bounded-movement-from-mates/`). It owns the Ordered_Bounded_Sequence, its step limits, its guards and the Sequence_Execution_Result with its measured steps.
-- **Mates choose to move** (`.kiro/specs/mates-choose-to-move/`). It owns the Movement_Loop, Look_Again, Move_Grounds, the Move_Budget, Home and the undock. A Route is replayed through them unchanged.
-- **Safe return home** (`.kiro/specs/safe-return-home/`). It owns what the board stores and how the Body gets home. Every outing in this story still ends at Home, and the board's storage rules are unchanged.
-- **Steer gateway cameras** (`.kiro/specs/steer-gateway-cameras/`). It owns Saved_Views and Positions. A view showing a Place is wording only, as a view's name is (its Requirement 2.3).
-- **A Mate learns its own Body** (`.kiro/specs/a-mate-learns-its-own-body/`). It owns Risk, Body_Knowledge, a Mate naming its own views (its Requirement 5) and Search (its Requirement 8). Driving stays Risk `high` and is never used in a Search.
-- **Classify outcomes from post-action evidence** (`.kiro/specs/classify-outcomes-from-post-action-evidence/`). It owns an action's outcome. Recognizing a Place is never an outcome.
-- **Grounded memory and continuity** and **Merge the World's facts** (`.kiro/specs/grounded-memory-and-continuity/`, `.kiro/specs/merge-the-world-s-facts/`). They own memories, beliefs and World_Facts, including where a thing is. A Place is the space itself, not where a thing is.
+- **Bounded movement from Mates**, **Mates choose to move** and **Safe return home** (`.kiro/specs/…`). They own every move, the Movement_Loop and its Look_Again, Move_Grounds, the Move_Budget, Home, and what the board stores.
+- **Steer gateway cameras** and **A Mate learns its own Body**. They own Saved_Views, a Mate naming its own views, Search and Risk. Driving stays Risk `high` and is never used in a Search.
+- **Classify outcomes from post-action evidence**. It owns an action's outcome. Nothing on the map is an outcome.
+- **Grounded memory and continuity** and **Merge the World's facts**. They own memories, beliefs and World_Facts, and the wrap-up the Map_Keeper is modelled on. Where a small thing is ("the stool is in the hallway") stays a World_Fact. The map holds the space and what shapes it: walls, openings and large furniture.
 
 ## Glossary
 
-- **Place**: a named part of a World's space, such as a room, a hallway or a corner of a deck, shared by every Mate of the World and standing on Place_Evidence.
-- **Place_Evidence**: what shows that a Place is what its name says: an Observation from the citing Mate's own Body, a picture another Mate showed in the Channel, or a member's words in the Channel. An inference is never Place_Evidence.
-- **Arrival**: a moving Mate's reading that the picture of a Look_Again shows a Place, citing that picture. It is the Mate's reading, not an action outcome.
-- **Route**: for one Body and one Place, the sequences that took that Body from Home to an Arrival at that Place, as its board measured them, with how often driving it since has ended in an Arrival there and how often it has not.
-- **From_Home**: a Route's straight-line distance and direction from Home, worked out from its measured steps. It is always called an estimate, because measured wheel distances drift.
-- **Connection**: two Places that lead into each other, standing on Place_Evidence.
-- **Go_To**: a person's ask, or a Mate's own choice, to take a moving Body to a named Place.
+- **World_Map**: The World's shared map of its space, made of Places and Ways. Every item in it carries a How_Known and the evidence it stands on.
+- **Place**: A named part of the World's space, such as a room, a hallway or a corner of a deck. It has an estimated size, what is in it, its openings and where they lead, and the Saved_Views that show it.
+- **Way**: How a moving Body got from Home, or from one Place, to a Place or an opening: the moves it drove as its wheels measured them, and what it found along them.
+- **How_Known**: `guessed`, `seen` or `measured`, as in the Introduction.
+- **Map_Note**: What a Mate noticed about the space, in its own words, citing a picture it was given or a member's words.
+- **Trip**: One outing of a moving Body from Home, as its board measured it: each move, what its sensors found along it, the pictures of its looks, and the Places its Mate recognized in them.
+- **Map_Keeper**: The step that folds new Map_Notes and Trips into the World_Map.
+- **Go_To**: A person's ask, or a Mate's own choice, to take a moving Body to a Place.
 
 ## Requirements
 
-### Requirement 1: The World's Places
+### Requirement 1: The World_Map
 
-**User Story:** As a maker, I want my World to know its rooms and spaces as places that all its Mates share, so that what one Mate finds helps the others.
-
-#### Acceptance Criteria
-
-1. A Mate SHALL be able to name a new Place in a turn, giving its name (1 to 40 characters) and an optional description (up to 200 characters), citing at least one item of Place_Evidence (Requirement 2). A Mate SHALL name at most one new Place per turn.
-2. A Place's name SHALL be unique within its World, ignoring case. A Mate that names a Place whose name is taken SHALL be refused and told so privately, with the existing Place's description, so it can add its evidence to that Place (Requirement 2.3) or choose a name that tells the two apart.
-3. A World SHALL hold at most 30 Places. When it is full, a Mate's new Place SHALL be refused and the Mate told privately.
-4. A Place SHALL belong to one World under row-level security, and SHALL never appear in a registry entry.
-5. A Place's name and description SHALL never be taken from a device's private setup, such as its placement or address. They come only from what a Mate or a member said.
-6. A Mate SHALL NOT be able to rename, merge or remove a Place. Only a member who may change the World's setup can (Requirement 9).
-
-### Requirement 2: A Place Stands on Evidence
-
-**User Story:** As a maker, I want every place my Mates know to show why they think it is there, so that a wrong guess can be seen and corrected.
+**User Story:** As a maker, I want my World to keep one map of its space that every Mate shares and can read, so that what one Mate learns about the space helps the others.
 
 #### Acceptance Criteria
 
-1. Each item of Place_Evidence SHALL be one of: an Observation from the citing Mate's own Body that it was given; a picture another Mate showed in the Channel; or a member's message in the Channel. Each item SHALL be kept with the Mate or member who cited it and its time.
-2. A Place SHALL keep at most 6 items of Place_Evidence, newest first. A seventh SHALL replace the oldest, except that the item the Place was named with SHALL be kept.
-3. A Mate SHALL be able to add Place_Evidence to an existing Place in a turn, citing it as in 2.1.
-4. Every Body of a World SHALL be treated as being in one shared space, so each Place belongs to all of them. A Saved_View or a Route of any Body in the World SHALL be able to show or reach any of its Places.
+1. THE World_Map SHALL hold the World's Places and Ways, shared by every Mate of the World. Each Place SHALL have a name, unique in the World, and MAY have an estimated size, a short description of what is in it, its openings and where each leads, and the Saved_Views that show it.
+2. Every size, opening, Way and item in the World_Map SHALL carry its How_Known and the evidence it stands on. A size or distance that is not `measured` SHALL be given as an estimate.
+3. THE World_Map SHALL be written in words and numbers that a Mate reads in its turn, and SHALL fit within a fixed size (set in the design) when given to a Mate.
+4. Nothing in the World_Map SHALL come from a device's private setup, such as its placement or address. It comes only from what Mates sensed and noted, what their Bodies measured, and what members said.
+5. THE World_Map SHALL belong to one World under row-level security, and SHALL never appear in a registry entry.
+6. Every Body of a World SHALL be treated as being in one shared space.
 
-### Requirement 3: A Camera's Views Show Places
+### Requirement 2: Mates Note What They See
 
-**User Story:** As a maker, I want a camera's saved views to say which place they show, so that a Mate looking for the kitchen knows which camera already sees it.
-
-#### Acceptance Criteria
-
-1. A Mate SHALL be able to say that one of its own Body's Saved_Views shows a Place, citing an Observation taken at that view. A member who may save that view SHALL be able to say so too.
-2. A Saved_View SHALL show at most one Place. A Place MAY be shown by several Saved_Views of several devices.
-3. Which Place a Saved_View shows SHALL be wording only: it SHALL NOT change a Look's command, its stored view, or its outcome (Steer gateway cameras Requirements 2.3 and 4.7).
-4. Removing a Saved_View SHALL remove only its tie to the Place, never the Place.
-
-### Requirement 4: Arriving Is Read from a Picture
-
-**User Story:** As a maker, I want a moving Mate to say where it is only from what its camera shows, so that a route it drove is never mistaken for proof that it got there.
+**User Story:** As a maker, I want my Mates to sketch the space from what their cameras show, so that the World has a rough map before anything has driven anywhere.
 
 #### Acceptance Criteria
 
-1. WHEN a moving Mate is given a Look_Again (Mates choose to move Requirement 4.3), THE Mate SHALL be able to give an Arrival: the Place its picture shows, citing that picture.
-2. An Arrival SHALL NOT be an action outcome, SHALL NOT change how the sequence was settled, and SHALL NOT be given because a Route was driven. Only a Look_Again's picture can show an Arrival.
-3. A Mate SHALL be able to name a new Place with its Arrival in one turn, citing the same picture (Requirement 1.1).
-4. A member SHALL be able to mark an Arrival wrong. A wrong Arrival SHALL no longer count, and any Route or Connection that stands on it SHALL be removed (Requirements 5 and 7).
+1. A Mate given a picture of the space, whether its own camera's still, a Look_Again, or a picture shown in the Channel, SHALL be able to add a Map_Note in its turn or Thought, citing that picture. Examples: a room's rough size, its doorways and what they seem to lead to, its large furniture, or that a view shows a Place.
+2. A Mate SHALL be able to add a Map_Note citing a member's words in the Channel about the space.
+3. A Map_Note SHALL be the Mate's reading of what it was given, never an outcome. It SHALL be given to the Map_Keeper with its citation.
+4. Noting the map SHALL NOT start a Look, a move or a Search. Mates note what they already see.
 
-### Requirement 5: A Moving Body Keeps Its Route to a Place
+### Requirement 3: Moving Bodies Measure
 
-**User Story:** As a maker, I want my moving Mate to keep the way it found to a place, so that the next time I ask, it doesn't have to search everywhere again.
-
-#### Acceptance Criteria
-
-1. WHEN a Mate gives an Arrival in a Movement_Loop that started at Home, THE Dead_Reckoning_System SHALL keep a Route for that Body to that Place: each sequence of the loop up to that Look_Again, in order, as its Sequence_Execution_Result measured it (Bounded movement from Mates Requirement 3.13). A step a guard stopped SHALL be kept as measured, as `partial`.
-2. A Route SHALL be kept in Animates only, from what each action already records. The board SHALL store nothing new (Safe return home Requirement 2).
-3. A Body SHALL keep at most one Route per Place. A newer Route SHALL replace the kept one only when the kept one has been marked to learn again (5.6) or the newer one's measured distance is shorter.
-4. A Route SHALL keep its From_Home, worked out from its measured steps, and SHALL always present it as an estimate.
-5. A Route SHALL count each Go_To that drove it: one that ended in an Arrival at its Place, and one that did not.
-6. A Route whose last two Go_Tos did not end in an Arrival at its Place SHALL be marked to learn again, and its Mate told privately. A Route marked to learn again SHALL still be given, as marked.
-7. A Route SHALL belong to its Body and World under row-level security, and SHALL never appear in a registry entry.
-
-### Requirement 6: Going to a Place
-
-**User Story:** As a maker, I want to say "go to the kitchen" and have my moving Mate go straight there when it knows the way, and look for it when it does not.
+**User Story:** As a maker, I want my moving Mate's trips to measure the space and find what the cameras could not see, so that the rough sketch becomes a map I can trust.
 
 #### Acceptance Criteria
 
-1. WHEN a moving Mate has a Go_To for a Place its Body has a Route to, THE Mate SHALL be given that Route as something it may cite as Move_Grounds (Mates choose to move Requirement 2.1), and SHALL be able to propose the Route's sequences in order, one per sequence of its Movement_Loop.
-2. Every sequence of a Go_To SHALL be an Ordered_Bounded_Sequence under today's rules: approval (A Mate learns its own Body Requirement 2.3), the Move_Budget (Mates choose to move Requirement 5.1), the step limits and guards (Bounded movement from Mates Requirements 2 and 4), and return home (Safe return home). A Route SHALL NOT be driven in any other way.
-3. A Mate SHALL be able to change or leave a Route at any Look_Again, as in any Movement_Loop, when its picture shows the way differs.
-4. WHEN a Go_To has no Route, or its Route is marked to learn again, THE Mate SHALL look for the Place in an ordinary Movement_Loop, given the World's Places, their descriptions and Connections, and which of its World's Saved_Views show the Place. No new kind of movement is added for this.
-5. A Go_To SHALL end with the outing's ordinary return home.
+1. THE board SHALL report, with each step's measurement, where along the step its bumpers, light bumper or cliff sensors found something and on which side. Reporting SHALL change no guard, stop, limit or return. The board SHALL store nothing new. Every step's measurement SHALL be kept within the result's size limit before any of these reports is.
+2. WHEN an outing that started at Home ends, THE system SHALL keep it as a Trip: its moves as measured, what was found along each, its looks' pictures, and the Places its Mate recognized in them, in order.
+3. A Mate given a Look_Again SHALL be able to say which Place its picture shows, citing that picture. Only a picture SHALL say where the Body is. A distance driven SHALL NOT.
+4. Each Trip SHALL be given to the Map_Keeper.
 
-### Requirement 7: Places That Connect
+### Requirement 4: The Map_Keeper
 
-**User Story:** As a maker, I want my Mates to learn which places lead into which, so that a moving Mate can plan a way through a place it already knows.
-
-#### Acceptance Criteria
-
-1. WHEN one Movement_Loop has an Arrival at one Place and then, with only that loop's sequences between them, an Arrival at another, THE Dead_Reckoning_System SHALL keep a Connection between the two, standing on both Arrivals' pictures.
-2. A Mate SHALL be able to give a Connection citing a member's message in the Channel that says the two Places connect.
-3. A Connection SHALL be given to Mates as Place_Evidence that the two Places connect, and never as a Route.
-
-### Requirement 8: What a Mate Is Given
-
-**User Story:** As a maker, I want each Mate to be given the places it needs in a turn, so that it plans from what it knows without being buried in it.
+**User Story:** As a maker, I want the map kept tidy and honest as notes and trips come in, so that it gets more certain over time without anyone drawing it.
 
 #### Acceptance Criteria
 
-1. Each Mate turn SHALL be given its World's Places: each name and description, which of the Mate's own Saved_Views show it, and its Connections, at most 20 Places, those with the newest Place_Evidence first.
-2. A moving Mate's turn SHALL also be given its Body's Routes: the Place, the number of sequences, the measured distance, its From_Home estimate, its counts of Arrivals and misses, and whether it is marked to learn again; and, in a Movement_Loop, its latest Arrival in that loop.
-3. Places and Routes SHALL outrank a memory or belief about where a space is (Grounded memory and continuity). A World_Fact about where a thing is SHALL stay a World_Fact.
-4. No Place, Route or instruction of this story SHALL name a particular Mate, World or device (A Mate learns its own Body Requirement 7.4).
+1. THE Map_Keeper SHALL fold new Map_Notes and Trips into the World_Map, adding, refining or correcting Places and Ways. Each change SHALL cite the notes or Trips it rests on.
+2. An item SHALL become `seen` only when two or more pictures, or a member, agree. It SHALL become `measured` only from a Trip. A measurement SHALL outrank an estimate from a picture.
+3. WHEN evidence disagrees, THE Map_Keeper SHALL keep the item marked unsure with both readings, rather than choose one silently. A later measurement settles it.
+4. A Way SHALL be kept from a Trip whose Mate recognized a Place in a look's picture, together with the measured moves that got it there. A shorter measured Way to the same Place SHALL replace a longer one. A Way that two Go_Tos in a row failed to follow SHALL be marked unsure.
+5. THE Map_Keeper SHALL NOT invent a Place, size, opening or Way that no cited evidence shows.
+6. THE Map_Keeper SHALL run only when there are new notes or Trips, and at most once in a set interval (set in the design). Its calls SHALL be counted in the World's spend like the wrap-up's.
 
-### Requirement 9: The Owner Sees and Corrects
+### Requirement 5: Mates Use the Map
 
-**User Story:** As a maker, I want to see the map my Mates built and fix what is wrong, without having to draw it myself.
+**User Story:** As a maker, I want my Mates to plan from the map, so that the next time I say "go to the kitchen" my moving Mate goes straight there.
 
 #### Acceptance Criteria
 
-1. THE World's page SHALL list its Places, each with its Place_Evidence (pictures shown), the Saved_Views that show it, its Connections, and each Body's Route with its counts.
-2. A member who may change the World's setup SHALL be able to rename a Place, merge two Places into one, remove a Place, remove a Connection, remove a Route, and mark an Arrival wrong (Requirement 4.4). Each change SHALL tell the affected Mates privately.
-3. Nothing in this story SHALL need the owner to set up a Place, a Route or a Connection first. The Mates build the map; the owner corrects it.
+1. Each Mate turn and Thought SHALL be given the World_Map (Requirement 1.3). It SHALL outrank a memory or belief about where a space is.
+2. A moving Mate with a Go_To SHALL be able to cite the World_Map's Way or layout as Move_Grounds (Mates choose to move Requirement 2.1), and plan its sequences from it.
+3. Every sequence of a Go_To SHALL be an Ordered_Bounded_Sequence under today's rules: approval, the Move_Budget, the step limits and guards, and return home. A Way SHALL NOT be driven in any other way. The Mate SHALL be able to change course at any Look_Again when its picture shows the way differs.
+4. WHEN the World_Map has no Way to the Place, THE Mate SHALL look for it in an ordinary Movement_Loop, using what the map holds: rough layout, openings, which cameras see the Place.
+5. Only a picture SHALL say a Go_To arrived.
+6. No instruction of this story SHALL name a particular Mate, World or device.
 
-### Requirement 10: Going Straight There Is Measured
+### Requirement 6: The Owner Watches the Map Revealed and Corrects It
+
+**User Story:** As a maker, I want to watch the map light up as my Mates explore, and fix what they got wrong, without having to draw it myself.
+
+#### Acceptance Criteria
+
+1. THE World's page SHALL draw the World_Map:
+   - each Place as a shape of its estimated size, placed by its openings and Ways;
+   - shaded by its How_Known, with unknown space dark, `guessed` dim, `seen` brighter and `measured` lit;
+   - Home;
+   - each Trip's trail, newest first.
+2. THE World's page SHALL list each Place and Way with its How_Known and evidence (pictures shown).
+3. A member who may change the World's setup SHALL be able to rename, merge or remove a Place, correct or remove an item or a Way, and clear the World_Map. A member's correction SHALL count as `seen` evidence and outrank a Mate's note. Each correction SHALL be told to the Mates privately.
+4. Nothing SHALL need the owner to set up the map first. The Mates build it; the owner corrects it.
+
+### Requirement 7: The Map Is Shown to Help
 
 **User Story:** As a maker, I want to know whether the map helps, so that "the next time it goes straight there" is shown, not assumed.
 
 #### Acceptance Criteria
 
-1. Each Go_To SHALL record the Place, whether a Route was given and which one, the number of sequences the outing used, and whether it ended in an Arrival at the Place.
-2. The live check SHALL ask a moving Mate to go to the same Place at least twice, the first time with no Route, and SHALL report, for each Go_To, the sequences used and whether it arrived.
-3. The story SHALL count as working when the Go_Tos that had a Route arrived in fewer sequences, on average, than the first ones, and arrived at least as often.
+1. Each Go_To SHALL record the Place asked for, whether the World_Map held a Way to it, the number of sequences used, and whether it arrived.
+2. The live check SHALL:
+   - start from an empty World_Map;
+   - report the map after the cameras alone have sketched it;
+   - ask a moving Mate to go to the same Place at least twice;
+   - report each Go_To and the map after each.
+3. The story SHALL count as working when:
+   - the cameras' sketch holds the rooms they can see;
+   - the Go_Tos that had a Way arrived in fewer sequences, on average, than the first, and arrived at least as often.
 
 ## Not in this story
 
-- A floor plan or grid of coordinates. Measured wheel distances drift too far for one, so this story keeps places, the ways between them and the measured routes from Home.
-- Storing positions, poses or routes on the board.
-- Driving from one Place to another without starting at Home, or staying at a Place after an outing ends.
+- A precise grid or measured floor plan of every centimetre. The map is as exact as its evidence, and says so.
+- A survey or wall-following action, or any outing or Look made only to map (owner, 25 November 2026).
+- Correcting wheel drift by matching what is sensed against what the map already holds.
+- Storing positions, poses or the map on the board.
 - Any new movement, freedom to move, approval rule or limit.
-- A Mate using another Mate's Body or camera to find its way.
-- Where a thing is ("the stool is in the hallway"). That stays a World_Fact.
-- A World whose Bodies are in more than one space, such as two buildings, or Worlds connected to each other. For now a World is one space; knowing which space a Body is in is a later story.
+- A Mate using another Mate's Body or camera.
+- Where a small thing is. That stays a World_Fact.
+- A World whose Bodies are in more than one space, such as two buildings, or Worlds connected to each other. For now a World is one space.
