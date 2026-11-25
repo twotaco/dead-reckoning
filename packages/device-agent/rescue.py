@@ -181,7 +181,8 @@ class Rescue(object):
             back, _ = self._move("reverse", BACK_OFF_MM, 100.0, watch_dock=False)
             if back == LIFTED:
                 return LIFTED
-            self._turn_side = "right" if self._turn_side == "left" else "left"
+            # Always the same way: alternating left and right swung it between the same two headings and into the
+            # same obstacle again (2026-11-25). Turning one way, four bumps try all four directions.
             turned, _ = self._move(self._turn_side, 135.0 if outcome == "edge" else 90.0, LOOK_SPEED, watch_dock=False)
             if turned == LIFTED:
                 return LIFTED

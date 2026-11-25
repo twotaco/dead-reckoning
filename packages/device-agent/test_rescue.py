@@ -90,6 +90,20 @@ class RescueRoundTest(unittest.TestCase):
         reverse = [c for c in roomba.sent(rd.OP_DRIVE_DIRECT) if c[1] >= 0x80 and c[3] >= 0x80]
         self.assertTrue(reverse)
 
+    def test_bump_after_bump_it_turns_on_round_never_back(self):
+        worker, driver, roomba, _, _, _ = rig()
+        real = driver.read_guards
+
+        def read_guards(direction, rule, timeout):
+            reading = real(direction, rule, timeout)
+            if direction == "forward":
+                reading["conditions"] = ["bumperContactLeft"]  # boxed in: every leg bumps at once
+            return reading
+        driver.read_guards = read_guards
+        worker.round()
+        right_turns = [c for c in roomba.sent(rd.OP_DRIVE_DIRECT) if c[1] >= 0x80 and c[3] < 0x80 and c != [145, 0, 0, 0, 0]]
+        self.assertEqual(right_turns, [])  # every turn the same way (left), so the heading moves on round
+
     def test_a_lifted_wheel_ends_the_round_stopped(self):
         worker, _, roomba, _, _, asked = rig()
         roomba.values[7] = 0x04
