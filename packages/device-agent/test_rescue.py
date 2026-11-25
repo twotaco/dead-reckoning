@@ -111,6 +111,48 @@ class RescueRoundTest(unittest.TestCase):
         self.assertFalse(any("(bump)" in line for line in lines))
 
 
+class SteeringTest(unittest.TestCase):
+    def test_moves_are_driven_and_measured(self):
+        worker, _, roomba, _, _, _ = rig()
+        result = worker.drive([{"left": 90}, {"forward": 500}])
+        self.assertEqual([m["outcome"] for m in result["moves"]], ["done", "done"])
+        self.assertGreaterEqual(result["moves"][0]["went"], 90)
+        self.assertGreaterEqual(result["moves"][1]["went"], 500)
+        self.assertEqual(roomba.speeds, [0, 0])
+        self.assertFalse(result["onDock"])
+        self.assertIsNone(result["then"])
+
+    def test_a_bump_stops_the_rest(self):
+        worker, driver, roomba, _, _, _ = rig()
+        real = driver.read_guards
+
+        def read_guards(direction, rule, timeout):
+            reading = real(direction, rule, timeout)
+            if direction == "forward":
+                reading["conditions"] = ["bumperContactRight"]
+            return reading
+        driver.read_guards = read_guards
+        result = worker.drive([{"forward": 500}, {"left": 90}])
+        self.assertEqual([m["outcome"] for m in result["moves"]], ["bump"])
+        self.assertEqual(roomba.speeds, [0, 0])
+
+    def test_then_seek_dock(self):
+        worker, _, roomba, clock, _, _ = rig()
+        roomba.dock_at = clock.mono + 20.0
+        result = worker.drive([{"forward": 200}], then="seek_dock")
+        self.assertEqual(result["then"], "home")
+        self.assertEqual(len(roomba.sent(rd.OP_SEEK_DOCK)), 1)
+
+    def test_bad_moves_are_refused_without_moving(self):
+        for moves in ([], [{"forward": 1500}], [{"reverse": 400}], [{"left": 200}], [{"up": 10}],
+                      [{"forward": 100, "left": 10}], [{"forward": True}], "forward 100", [{"forward": 100}] * 7):
+            worker, _, roomba, _, _, _ = rig()
+            self.assertIn("refused", worker.drive(moves), moves)
+            self.assertEqual(roomba.sent(rd.OP_DRIVE_DIRECT), [])
+        worker, _, roomba, _, _, _ = rig()
+        self.assertIn("refused", worker.drive([{"forward": 100}], then="fly"))
+
+
 class KeeperTest(unittest.TestCase):
     def keeper(self, stranded=True, busy=False):
         now = {"t": 0.0}

@@ -1943,6 +1943,10 @@ MOVING_NOW = threading.Event()
 RESCUING = threading.Event()
 RESCUE_FLAG = os.path.expanduser(os.environ.get("ANIMATES_RESCUE_FLAG", "~/.animates/rescue-now"))
 RESCUE_TICK_SECONDS = 5
+# Steering from afar: a maintainer writes moves to DRIVE_FILE over ssh; the result and a photo appear beside it.
+DRIVE_FILE = os.path.expanduser(os.environ.get("ANIMATES_DRIVE_FILE", "~/.animates/drive.json"))
+DRIVE_RESULT = os.path.join(os.path.dirname(DRIVE_FILE), "drive-result.json")
+DRIVE_STILL = os.path.join(os.path.dirname(DRIVE_FILE), "drive-still.jpg")
 
 
 def start_rescue(safety) -> None:
@@ -1993,8 +1997,59 @@ def start_rescue(safety) -> None:
     keeper = rescue.Keeper(Guarded(), stranded, busy=lambda: MOVING_NOW.is_set() or roomba_moving(),
                            flag_present=lambda: os.path.exists(RESCUE_FLAG), clear_flag=clear_flag, log=log)
 
+    def steer() -> None:
+        """Runs the moves in DRIVE_FILE, if any, and writes what happened and a photo beside it."""
+        try:
+            with open(DRIVE_FILE, encoding="utf-8") as handle:
+                asked = json.load(handle)
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError) as error:
+            asked = {"unreadable": str(error)}
+        try:
+            os.remove(DRIVE_FILE)
+        except OSError:
+            pass
+        if "unreadable" in asked or not isinstance(asked, dict):
+            result = {"refused": "the drive file isn't JSON like {\"moves\": [{\"forward\": 500}], \"then\": null}"}
+        elif MOVING_NOW.is_set() or roomba_moving() or RESCUING.is_set() or not safety.idle_away():
+            result = {"refused": "something else is moving it (a Mate's outing, its own run, or a rescue)"}
+        else:
+            log(f"Steering from afar: {json.dumps(asked)[:200]}")
+            RESCUING.set()
+            try:
+                if MOVING_NOW.is_set():
+                    result = {"refused": "a Mate's move started first"}
+                else:
+                    result = worker.drive(asked.get("moves"), asked.get("then"))
+            finally:
+                RESCUING.clear()
+            log(f"Steering: {json.dumps(result)[:300]}")
+        result["at"] = iso_now()
+        jpeg = take_still()
+        if jpeg is not None:
+            try:
+                with open(DRIVE_STILL, "wb") as handle:
+                    handle.write(jpeg)
+                result["photo"] = DRIVE_STILL
+            except OSError:
+                pass
+        try:
+            with open(DRIVE_RESULT, "w", encoding="utf-8") as handle:
+                json.dump(result, handle, indent=1)
+        except OSError as error:
+            log(f"Steering: couldn't write the result: {error}")
+
     def forever() -> None:
         while True:
+            try:
+                steer()
+            except Exception as error:  # noqa: BLE001 - a failed steer is logged and stopped; the keeper carries on
+                log(f"Steering: {type(error).__name__}: {error}")
+                try:
+                    safety.driver.perform_effect({"kind": "stop", "reason": "steering failed"})
+                except Exception:  # noqa: BLE001
+                    pass
             try:
                 keeper.tick()
             except Exception as error:  # noqa: BLE001 - a failed round is logged; the keeper carries on

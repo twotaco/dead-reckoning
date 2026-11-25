@@ -106,6 +106,50 @@ class Rescue(object):
         self._log("Rescue: not home this round.")
         return NOT_HOME
 
+    # ------------------------------------------------------------ steering by hand
+
+    def drive(self, moves: Any, then: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Moves someone steering from afar asked for, each guarded like a rescue move, then optionally Seek Dock or a
+        rescue round. ``moves`` is a list of {"forward": mm} / {"reverse": mm} / {"left": degrees} / {"right": degrees}.
+        Returns what happened: each move's outcome and distance, then whether the dock is in view and it's home.
+        """
+        problem = check_moves(moves)
+        if problem is not None or then not in (None, "seek_dock", "rescue"):
+            return {"refused": problem or "then must be seek_dock, rescue or nothing"}
+        self._moved = False
+        self._ir_heard = set()
+        done = []  # type: list
+        try:
+            wake = getattr(self._driver, "wake", None)
+            if wake is not None:
+                wake()
+            for move in moves:
+                (direction, amount), = move.items()
+                turning = direction in ("left", "right")
+                speed = LOOK_SPEED if turning else (LEG_SPEED if direction == "forward" else 100.0)
+                outcome, went = self._move(direction, float(amount), speed, watch_dock=False)
+                done.append({"move": direction, "asked": amount, "went": round(went, 1), "outcome": outcome})
+                if outcome != "done":
+                    break
+            after = None
+            if then == "seek_dock" and all(d["outcome"] == "done" for d in done):
+                after = "home" if self._seek_dock() else "seek dock didn't reach the dock"
+            elif then == "rescue" and all(d["outcome"] == "done" for d in done):
+                after = self._round()
+        finally:
+            if self._moved:
+                self._stop("steering ended")
+        infrared = None
+        raw = getattr(self._driver, "infrared", None)
+        if raw is not None:
+            try:
+                infrared = raw()
+            except Exception:  # noqa: BLE001
+                infrared = None
+        return {"moves": done, "then": after, "dockInView": self._dock_seen(), "infrared": infrared,
+                "onDock": self._home(), "battery": self._battery()}
+
     # ------------------------------------------------------------ the steps
 
     def _look(self) -> Any:
@@ -265,6 +309,25 @@ class Rescue(object):
             self._driver.perform_effect({"kind": "stop", "reason": why})
         except Exception:  # noqa: BLE001
             pass
+
+
+MAX_STEER_MOVES = 6
+MAX_STEER = {"forward": 1000.0, "reverse": 300.0, "left": 180.0, "right": 180.0}
+
+
+def check_moves(moves: Any) -> Optional[str]:
+    """Why a list of steering moves can't be driven, or None when it can."""
+    if not isinstance(moves, list) or not 1 <= len(moves) <= MAX_STEER_MOVES:
+        return "give 1 to %d moves" % MAX_STEER_MOVES
+    for move in moves:
+        if not isinstance(move, dict) or len(move) != 1:
+            return "each move is one of forward, reverse, left or right with its amount"
+        (direction, amount), = move.items()
+        if direction not in MAX_STEER:
+            return "%r isn't a move (forward, reverse, left, right)" % direction
+        if isinstance(amount, bool) or not isinstance(amount, (int, float)) or not 0 < amount <= MAX_STEER[direction]:
+            return "%s takes more than 0 and at most %d" % (direction, MAX_STEER[direction])
+    return None
 
 
 def _hazard(direction: str, conditions: Any) -> Optional[str]:
