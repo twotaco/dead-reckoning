@@ -1,6 +1,6 @@
 # Animates Docs
 
-Status: proposed
+Status: active
 
 ## The epic
 
@@ -18,7 +18,7 @@ It matters now because Animates has grown past what a homepage and a README can 
 
 ## Stories
 
-- The Animates docs site — planned. An Astro Starlight site in the repository, in the Animates look with a dark Kiroween mode, with a first set of beginner pages: what Animates is, creating a World, adding a device, giving it a Mate, the Channel and episodes, and setting it up from Kiro with the Animates power. Pages are written from what is built, not from plans. One command opens the screenshot World with the owner's saved sign-in and captures every screenshot the pages use, so the pictures can be refreshed whenever the screens change. It only looks; it never changes anything in the World. Published at its own address once the owner deploys it. What the build needs to know, so nothing is guessed:
+- [The Animates docs site](../../.kiro/specs/the-animates-docs-site/) — in progress. An Astro Starlight site in the repository, in the Animates look with a dark Kiroween mode, with a first set of beginner pages: what Animates is, creating a World, adding a device, giving it a Mate, the Channel and episodes, and setting it up from Kiro with the Animates power. Pages are written from what is built, not from plans. One command opens the screenshot World with the owner's saved sign-in and captures every screenshot the pages use, so the pictures can be refreshed whenever the screens change. It only looks; it never changes anything in the World. Published at its own address once the owner deploys it. What the build needs to know, so nothing is guessed:
   - **Where it lives.** `apps/docs`, created from the Starlight template (`npm create astro@latest -- --template starlight`), as its own npm package with its own `package-lock.json`. Do not add it to the root `workspaces` list: the root `Dockerfile` copies each workspace's `package.json` before `npm ci`, so a new workspace breaks the web app's deploy. Root `npm run build`, `npm run lint` and `npm test` must still pass; if ESLint reaches the docs app's generated files, add `apps/docs/.astro/**` to the ignores in `eslint.config.js`.
   - **The look.** Colours from `apps/mission-control/src/platform-look.css`: background `#FFFFFF`, card `#F7F4EF`, text `#17152B`, soft text `#55526E`, rules `#E6E1D8`, accent `#F2A541`. Fonts: Fraunces for headings, Figtree for body text. Starlight's dark mode is the Kiroween look.
   - **What to write from.** `.kiro/steering/product-vision.md`, the epics in `docs/epics/`, the specs in `.kiro/specs/` whose stories are done, and the Animates power in `powers/animates-onboarding/` for the Kiro page. Describe only what is built.
