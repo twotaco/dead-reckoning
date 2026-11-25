@@ -4,7 +4,7 @@ import tseslint from "typescript-eslint";
 export default tseslint.config(
   {
     // Evidence is a frozen record and is not linted. Agent worktrees under .claude/ are other checkouts of this repo.
-    ignores: ["**/dist/**", "**/coverage/**", "node_modules/**", "docs/kiroween-2026/evidence/**", ".claude/**"],
+    ignores: ["**/dist/**", "**/coverage/**", "node_modules/**", "docs/kiroween-2026/evidence/**", ".claude/**", "apps/docs/.astro/**"],
   },
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
