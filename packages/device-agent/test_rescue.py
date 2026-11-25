@@ -27,6 +27,12 @@ def rig():
     return worker, driver, roomba, clock, lines, asked
 
 
+def safe_after_release(roomba):
+    """Safe mode sent after the board handed the Roomba to its own run (Start): that would end the run."""
+    starts = [i for i, c in enumerate(roomba.log) if c == [rd.OP_START]]
+    return [c for c in roomba.log[starts[-1]:] if c == [rd.OP_SAFE]] if starts else []
+
+
 class RescueRoundTest(unittest.TestCase):
     def test_on_the_dock_it_does_nothing(self):
         worker, _, roomba, _, _, asked = rig()
@@ -109,7 +115,7 @@ class RescueRoundTest(unittest.TestCase):
         roomba.values[7] = 0x04
         self.assertEqual(worker.round(), rescue.LIFTED)
         self.assertEqual(roomba.speeds, [0, 0])
-        self.assertEqual(asked, ["dock"])  # its own run first; the search stops at the lifted wheel
+        self.assertEqual(asked, [])  # a lifted wheel is found before anything moves
 
     def test_a_low_battery_stays_put(self):
         worker, _, roomba, _, _, asked = rig()
@@ -125,7 +131,58 @@ class RescueRoundTest(unittest.TestCase):
         self.assertFalse(any("(bump)" in line for line in lines))
 
 
+class EdgeTest(unittest.TestCase):
+    def test_at_an_edge_it_backs_straight_away_before_anything_else(self):
+        worker, driver, roomba, _, lines, asked = rig()
+        reads = {"n": 0}
+        real = driver.read_guards
+
+        def read_guards(direction, rule, timeout):
+            reading = real(direction, rule, timeout)
+            reads["n"] += 1
+            if reads["n"] == 1:
+                reading["conditions"] = ["cliffFrontRight"]  # over the hearth's edge, until it backs off
+            return reading
+        driver.read_guards = read_guards
+        worker.round()
+        moves = [c for c in roomba.sent(rd.OP_DRIVE_DIRECT) if c != [145, 0, 0, 0, 0]]
+        self.assertTrue(moves[0][1] >= 0x80 and moves[0][3] >= 0x80, moves[0])  # the first move is straight back
+        self.assertTrue(any("backing straight away" in line for line in lines))
+        self.assertEqual(asked[:1], ["dock"])  # then its own dock run, as usual
+
+    def test_an_edge_that_never_clears_stays_put(self):
+        worker, _, roomba, _, lines, asked = rig()
+        roomba.values[11] = 1  # cliff front right, whatever it does: dirty sensors or a dark floor
+        self.assertEqual(worker.round(), rescue.NOT_HOME)
+        reverse = [c for c in roomba.sent(rd.OP_DRIVE_DIRECT) if c != [145, 0, 0, 0, 0]]
+        self.assertEqual(len(reverse), rescue.EDGE_BACK_OFFS)
+        self.assertTrue(all(c[1] >= 0x80 and c[3] >= 0x80 for c in reverse))  # only ever straight back
+        self.assertEqual(asked, [])
+        self.assertTrue(any("staying put" in line for line in lines))
+
+    def test_a_cliff_with_the_roomba_dropped_to_passive_is_an_edge_not_a_failure(self):
+        worker, driver, roomba, _, _, _ = rig()
+        real = driver.read_guards
+
+        def read_guards(direction, rule, timeout):
+            reading = real(direction, rule, timeout)
+            if direction == "forward":
+                reading["conditions"] = ["cliffFrontLeft"]
+                reading["valid"] = False  # the Roomba left Safe mode by itself at the cliff
+            return reading
+        driver.read_guards = read_guards
+        self.assertEqual(worker._move("forward", 500, 150, watch_dock=False)[0], "edge")
+
+
 class WifiDockFirstTest(unittest.TestCase):
+    def test_the_dock_in_view_at_the_start_goes_straight_to_seek_dock(self):
+        worker, _, roomba, clock, _, asked = rig()
+        roomba.values[17] = 164
+        roomba.dock_at = clock.mono + 15.0
+        self.assertEqual(worker.round(), rescue.HOME)
+        self.assertEqual(asked, [])  # no Wi-Fi dock run when the dock is in view
+        self.assertEqual(len(roomba.sent(rd.OP_SEEK_DOCK)), 1)
+
     def test_its_own_dock_run_is_asked_first_and_nothing_else_moves_if_it_gets_home(self):
         worker, _, roomba, clock, lines, asked = rig()
         roomba.dock_at = clock.mono + 100.0
@@ -134,7 +191,7 @@ class WifiDockFirstTest(unittest.TestCase):
         self.assertEqual(asked, ["dock"])
         self.assertEqual([c for c in roomba.sent(rd.OP_DRIVE_DIRECT) if c != [145, 0, 0, 0, 0]], [])
         self.assertEqual(roomba.sent(rd.OP_SEEK_DOCK), [])
-        self.assertEqual(roomba.sent(rd.OP_SAFE), [])  # never ended its own run
+        self.assertEqual(safe_after_release(roomba), [])  # never ended its own run
 
     def test_still_running_after_the_wait_it_is_left_alone(self):
         worker, _, roomba, _, lines, asked = rig()
@@ -142,7 +199,7 @@ class WifiDockFirstTest(unittest.TestCase):
         self.assertEqual(worker.round(), rescue.NOT_HOME)
         self.assertEqual(asked, ["dock"])
         self.assertEqual([c for c in roomba.sent(rd.OP_DRIVE_DIRECT) if c != [145, 0, 0, 0, 0]], [])
-        self.assertEqual(roomba.sent(rd.OP_SAFE), [])
+        self.assertEqual(safe_after_release(roomba), [])
 
 
 class SteeringTest(unittest.TestCase):

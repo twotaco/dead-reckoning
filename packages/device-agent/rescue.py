@@ -28,6 +28,8 @@ LOOK_SPEED = 80.0             # mm/s at each wheel while turning
 LEG_MM = 600.0                # one exploring leg
 LEG_SPEED = 150.0
 BACK_OFF_MM = 100.0
+EDGE_BACK_OFF_MM = 150.0      # straight back from an edge: the front cliff sensors come off the drop
+EDGE_BACK_OFFS = 2
 MAX_LEGS = 8                  # legs per round
 SEEK_DOCK_WAIT_SECONDS = 90.0
 WIFI_DOCK_START_SECONDS = 20.0
@@ -81,6 +83,21 @@ class Rescue(object):
         if battery is not None and battery < MIN_BATTERY_PERCENT:
             self._log("Rescue: the battery is at %d%%, too low to search; staying put." % battery)
             return NOT_HOME
+        # Off an edge before anything else: from the hearth on 2026-11-25 the Roomba's own run met the same edge
+        # (its Error 6), and every turn and forward move was refused.
+        cleared = self._clear_edge()
+        if cleared == LIFTED:
+            return LIFTED
+        if cleared == "stuck":
+            return NOT_HOME
+        # The dock's infrared already in view: Seek Dock straight away (2026-11-25: a round asked its own Wi-Fi dock
+        # first and it searched for minutes, while the dock was in view where it stood).
+        if self._dock_seen():
+            self._log("Rescue: the dock's infrared is in view; Seek Dock takes it from here.")
+            if self._seek_dock():
+                self._log("Rescue: it's on the dock.")
+                return HOME
+            self._log("Rescue: Seek Dock didn't reach the dock; trying the other ways.")
         # First the Roomba's own Wi-Fi dock: in the rescues of 2026-11-25 it found the dock where the infrared search
         # never heard it (once from across a cleared room, in 2 min 40 s).
         first = self._ask_wifi_dock("first")
@@ -153,6 +170,7 @@ class Rescue(object):
             except Exception:  # noqa: BLE001
                 infrared = None
         return {"moves": done, "then": after, "dockInView": self._dock_seen(), "infrared": infrared,
+                "sensors": self._conditions(),
                 "onDock": self._home(), "battery": self._battery()}
 
     # ------------------------------------------------------------ the steps
@@ -171,10 +189,50 @@ class Rescue(object):
             if outcome == "failed":
                 self._log("Rescue: a look was cut short (a turn failed).")
                 return False
+            if outcome == "edge":
+                cleared = self._clear_edge()
+                if cleared != "clear":
+                    return LIFTED if cleared == LIFTED else False
             if self._dock_seen():
                 return True
         self._log("Rescue: a full circle, no dock; infrared heard: %s." % (sorted(self._ir_heard) or "nothing"))
         return False
+
+    def _clear_edge(self) -> str:
+        """
+        Backs straight away from an edge a front or side cliff sensor sees: a straight reverse is guarded by the rear
+        floor sensors and moves the front ones off the drop. "clear", LIFTED, or "stuck" when a cliff still reads
+        after EDGE_BACK_OFFS back-offs (dirty cliff sensors or a very dark floor read as a drop: the Roomba's Error 6).
+        """
+        for attempt in range(EDGE_BACK_OFFS + 1):
+            conditions = self._conditions()
+            if conditions is None:
+                return "clear"  # nothing to judge by; the moves after are guarded anyway
+            if any(c.startswith("wheelDrop") for c in conditions):
+                return LIFTED
+            if not any(c.startswith("cliff") for c in conditions):
+                return "clear"
+            if attempt == EDGE_BACK_OFFS:
+                break
+            self._log("Rescue: an edge under its front (%s); backing straight away from it."
+                      % ", ".join(c for c in conditions if c.startswith("cliff")))
+            outcome, _ = self._move("reverse", EDGE_BACK_OFF_MM, 100.0, watch_dock=False)
+            if outcome == LIFTED:
+                return LIFTED
+        self._log("Rescue: it still reads an edge after backing away twice (dirty cliff sensors or a very dark floor?);"
+                  " staying put.")
+        return "stuck"
+
+    def _conditions(self) -> Optional[list]:
+        try:
+            # Safe mode first: the floor sensors only report reliably while awake (on the dock they read as drops
+            # until Safe mode wakes them, seen on the 960).
+            self._driver.begin_step_measurement({})
+            self._moved = True
+            reading = self._driver.read_guards("reverse", {}, 0.1)
+        except Exception:  # noqa: BLE001
+            return None
+        return list(reading.get("conditions") or []) if reading.get("available") else None
 
     def _explore(self) -> str:
         """One leg forward; a bump or an edge backs off and turns. "dock" stops it early: the next look sees it."""
@@ -215,12 +273,17 @@ class Rescue(object):
             while True:
                 self._sleep(POLL_SECONDS)
                 reading = driver.read_guards(direction, {}, 0.1)
-                if not reading.get("available") or not reading.get("valid"):
+                if not reading.get("available"):
                     outcome = "failed"
                     break
+                # At a cliff the Roomba drops to Passive by itself, which makes the reading invalid: the cliff it
+                # names still decides (an edge is backed away from; a plain failure is not) (2026-11-25, the hearth).
                 hazard = _hazard(direction, reading.get("conditions") or [])
                 if hazard is not None:
                     outcome = hazard
+                    break
+                if not reading.get("valid"):
+                    outcome = "failed"
                     break
                 measured = driver.measure_step_completion(base, {})
                 if measured.get("valid") is not True:

@@ -1986,7 +1986,12 @@ def start_rescue(safety) -> None:
         if safety.supervisor is None:
             return False
         state = safety.store.get_state() or {}
-        return bool(state.get("pendingAlerts")) and safety.idle_away()
+        if not safety.idle_away():
+            return False
+        # A missed-return alert, or the Roomba itself saying it's stuck (any error of its own, such as Error 6 at an
+        # edge) while nothing of ours moves it: both are a Body stranded off its dock.
+        stuck = watcher is not None and watcher.connected and watcher.phase() == "stuck"
+        return bool(state.get("pendingAlerts")) or stuck
 
     def clear_flag() -> None:
         try:
