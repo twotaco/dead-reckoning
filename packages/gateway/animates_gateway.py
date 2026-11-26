@@ -46,7 +46,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.5.5"
+VERSION = "0.5.6"
 DEVICE_LOOP_SECONDS = 300
 # How often the gateway looks for a changed login between passes, so rerunning
 # `login` (say, after a camera moves to a new address) reconnects it in seconds.
@@ -275,6 +275,22 @@ def upload_still_for_device(server: str, token: str, device_id: str, jpeg: bytes
         return json.loads(_open_animates(server, request, 60).decode("utf-8"))["mediaId"]
     except urllib.error.HTTPError as error:
         raise _answered_with(server, error.code, f"Animates answered {error.code} to the picture.") from None
+
+
+def upload_clip_for_device(server: str, token: str, device_id: str, obs_id: str | None, mp4_path: str) -> str:
+    with open(mp4_path, "rb") as f:
+        mp4 = f.read()
+    route = f"/api/gateway/devices/{device_id}/clips"
+    if obs_id:
+        route += f"?observationId={urllib.parse.quote(obs_id)}"
+    request = urllib.request.Request(server.rstrip("/") + route, data=mp4, method="POST")
+    request.add_header("user-agent", f"animates-gateway/{VERSION}")
+    request.add_header("content-type", "video/mp4")
+    request.add_header("authorization", f"Bearer {token}")
+    try:
+        return json.loads(_open_animates(server, request, 120).decode("utf-8"))["mediaId"]
+    except urllib.error.HTTPError as error:
+        raise _answered_with(server, error.code, f"Animates answered {error.code} to the clip.") from None
 
 
 # -------------------------------------------------------------- config ---
@@ -663,6 +679,186 @@ def cmd_tools(offer: bool, ask=input, which=shutil.which, run=subprocess.run, de
     return 0
 
 
+# ------------------------------------------------------ clip recorder ---
+
+_CLIP_TEMP_DIR = os.path.join(CONFIG_DIR, "clips")
+
+
+class ClipRecorder:
+    """Records one mp4 clip per detection from the camera's sub-stream and uploads it."""
+
+    _WATCHDOG_INTERVAL = 1.0
+
+    def __init__(self, device_id: str, clip_stream_path: str, clip_seconds: int,
+                 max_clip_megabytes: int, clip_megabytes_per_day: int,
+                 address: str, username: str, password: str, stream_port: int,
+                 server: str, token: str, is_steering) -> None:
+        self._device_id = device_id
+        self._clip_stream_path = clip_stream_path
+        self._clip_seconds = max(10, clip_seconds)
+        self._max_clip_bytes = max_clip_megabytes * 1_048_576
+        self._budget_bytes = clip_megabytes_per_day * 1_048_576
+        self._address = address
+        self._username = username
+        self._password = password
+        self._stream_port = stream_port
+        self._server = server
+        self._token = token
+        self._is_steering = is_steering
+
+        self._lock = threading.Lock()
+        self._ffmpeg_proc: subprocess.Popen | None = None
+        self._start_at: float = 0.0
+        self._end_at: float = 0.0
+        self._obs_id: str | None = None
+        self._temp_path: str | None = None
+        self._bytes_today: int = 0
+        self._today: str = ""
+        self._stop_event = threading.Event()
+
+        os.makedirs(_CLIP_TEMP_DIR, exist_ok=True)
+        threading.Thread(target=self._watchdog_loop, daemon=True).start()
+
+    def detection(self, obs_id: str | None) -> None:
+        """Called when a motion observation is confirmed (obs_id from the server).
+        Starts a clip recording, or extends the current one if already running."""
+        if self._budget_bytes == 0:
+            return
+        if self._is_steering():
+            return
+        with self._lock:
+            today = time.strftime("%Y-%m-%d")
+            if today != self._today:
+                self._today = today
+                self._bytes_today = 0
+            if self._bytes_today >= self._budget_bytes:
+                return
+            now = time.monotonic()
+            if self._ffmpeg_proc is None:
+                self._start_recording(now, obs_id)
+            else:
+                # Extend the clip, capped at 5× clip_seconds from start.
+                cap = self._start_at + 5 * self._clip_seconds
+                self._end_at = min(now + self._clip_seconds, cap)
+
+    def stop(self) -> None:
+        """Shut down the recorder; called when the driver stops."""
+        self._stop_event.set()
+        with self._lock:
+            proc = self._ffmpeg_proc
+            temp = self._temp_path
+            self._ffmpeg_proc = None
+            self._temp_path = None
+        if proc is not None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+        if temp is not None:
+            try:
+                os.unlink(temp)
+            except OSError:
+                pass
+
+    def _start_recording(self, now: float, obs_id: str | None) -> None:
+        """Must be called with self._lock held."""
+        fd, path = tempfile.mkstemp(suffix=".mp4", dir=_CLIP_TEMP_DIR)
+        os.close(fd)
+        rtsp_url = (f"rtsp://{urllib.parse.quote(self._username, safe='')}:"
+                    f"{urllib.parse.quote(self._password, safe='')}@"
+                    f"{self._address}:{self._stream_port}/{self._clip_stream_path}")
+        try:
+            proc = subprocess.Popen(
+                ["ffmpeg", "-y", "-rtsp_transport", "tcp",
+                 "-i", rtsp_url, "-t", str(self._clip_seconds),
+                 "-c", "copy", path],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            return
+        self._ffmpeg_proc = proc
+        self._temp_path = path
+        self._obs_id = obs_id
+        self._start_at = now
+        self._end_at = now + self._clip_seconds
+
+    def _watchdog_loop(self) -> None:
+        while not self._stop_event.is_set():
+            self._stop_event.wait(self._WATCHDOG_INTERVAL)
+            with self._lock:
+                if self._ffmpeg_proc is None:
+                    continue
+                if time.monotonic() < self._end_at:
+                    continue
+                proc = self._ffmpeg_proc
+                path = self._temp_path
+                obs_id = self._obs_id
+                self._ffmpeg_proc = None
+                self._temp_path = None
+                self._obs_id = None
+            # Stop ffmpeg outside the lock.
+            try:
+                proc.terminate()
+                proc.wait(timeout=10)
+            except OSError:
+                pass
+            if path is not None:
+                threading.Thread(
+                    target=self._finish, args=(path, obs_id), daemon=True
+                ).start()
+
+    def _finish(self, temp_path: str, obs_id: str | None) -> None:
+        """Upload the clip, retrying for up to 6 hours, then clean up."""
+        # Truncate if the file exceeds the per-clip cap.
+        try:
+            size = os.path.getsize(temp_path)
+        except OSError:
+            return
+        if size == 0:
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
+            return
+        if size > self._max_clip_bytes:
+            try:
+                with open(temp_path, "r+b") as f:
+                    f.truncate(self._max_clip_bytes)
+                size = self._max_clip_bytes
+            except OSError:
+                pass
+
+        deadline = time.monotonic() + 6 * 3600
+        delay = 5
+        while time.monotonic() < deadline:
+            try:
+                upload_clip_for_device(self._server, self._token, self._device_id, obs_id, temp_path)
+                with self._lock:
+                    self._bytes_today += size
+                break
+            except (GatewayError, urllib.error.URLError, OSError) as error:
+                if isinstance(error, GatewayError) and error.status < 500 and error.status != 401:
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                time.sleep(min(delay, remaining))
+                delay = min(delay * 2, 300)
+        else:
+            log(f"Clip upload gave up after 6 hours for device {self._device_id}; deleting temp file.")
+
+        try:
+            os.unlink(temp_path)
+        except OSError:
+            pass
+
+
 # --------------------------------------------------- rtsp-onvif driver ---
 
 
@@ -681,7 +877,8 @@ class RtspOnvifDriver:
     #: _claim_one passes who asked for it: the owner's own Try it is held to the registry's range, not the owner's.
     wants_requester = True
 
-    def __init__(self, device: dict, login: dict, settings: dict, report, soap=None, clock=None, sleep=None) -> None:
+    def __init__(self, device: dict, login: dict, settings: dict, report,
+                 soap=None, clock=None, sleep=None, server: str = "", token: str = "") -> None:
         self._device = device
         self._login = login
         self._settings = settings
@@ -719,6 +916,20 @@ class RtspOnvifDriver:
         self._hold_lock = threading.Lock()
         self._quiet_until = 0.0
         self._wake = threading.Event()
+        self._clip_recorder = ClipRecorder(
+            device_id=device["id"],
+            clip_stream_path=str(settings.get("clipStreamPath", "stream2")),
+            clip_seconds=int(settings.get("clipSeconds", 10)),
+            max_clip_megabytes=int(settings.get("maxClipMegabytes", 10)),
+            clip_megabytes_per_day=int(settings.get("clipMegabytesPerDay", 200)),
+            address=str(login.get("address", "")),
+            username=str(login.get("username", "")),
+            password=str(login.get("password", "")),
+            stream_port=int(login.get("streamPort", 554)),
+            server=server,
+            token=token,
+            is_steering=lambda: self._hold is not None,
+        )
 
     # ------------------------------------------------------------------ login helpers
 
@@ -833,6 +1044,7 @@ class RtspOnvifDriver:
         """Stops the loops. A hold's turn back is cancelled with them, and the camera is not moved."""
         self._stop_event.set()
         self._wake.set()
+        self._clip_recorder.stop()
 
     # ------------------------------------------------------------------ motion
 
@@ -980,7 +1192,8 @@ class RtspOnvifDriver:
         if jpeg is None:
             summary += " The picture didn't come."
         details = {"detection": name, "topic": message["topic"], "source": message["source"], "data": message["data"], **position}
-        self._report("motion", summary, jpeg, details)
+        self._report("motion", summary, jpeg, details,
+                     on_sent=lambda obs_id: self._clip_recorder.detection(obs_id))
 
     # ------------------------------------------------------------------ routine stills
 
@@ -2786,8 +2999,10 @@ class Outbox:
 
     def enqueue(self, device_id: str, observation_type: str, fact: dict,
                 picture: bytes | None = None, value: object = None,
-                source_time: str | None = None, key: str | None = None) -> None:
-        """Queue one Observation. value, source_time and key are for devices that know their own."""
+                source_time: str | None = None, key: str | None = None,
+                on_sent=None) -> None:
+        """Queue one Observation. value, source_time and key are for devices that know their own.
+        on_sent(obs_id) is called after the observation POST succeeds, with the server-assigned id."""
         with self._lock:
             self._count += 1
             made_key = f"{int(time.time() * 1000)}-{self._count}"
@@ -2800,6 +3015,7 @@ class Outbox:
             "fact": fact,
             "key": key or made_key,
             "_still": picture,
+            "_on_sent": on_sent,
         }
         try:
             self._queue.put_nowait(item)
@@ -2816,6 +3032,7 @@ class Outbox:
             item = self._queue.get()
             device_id = item.pop("device_id")
             picture = item.pop("_still", None)
+            on_sent = item.pop("_on_sent", None)
             delay = 5
             while True:
                 try:
@@ -2828,10 +3045,17 @@ class Outbox:
                             if not already_reported(error):
                                 log(f"Couldn't upload picture: {redact(str(error))}. Sending without it.")
                         picture = None
-                    call(self.server, "POST",
-                         f"/api/gateway/devices/{device_id}/observations",
-                         item, token=self.token)
+                    response = call(self.server, "POST",
+                                    f"/api/gateway/devices/{device_id}/observations",
+                                    item, token=self.token)
                     log(f"Sent: {item['fact'].get('summary', item['observationType'])}")
+                    if on_sent is not None:
+                        obs_id = response.get("observationId") if isinstance(response, dict) else None
+                        if obs_id is not None:
+                            try:
+                                on_sent(obs_id)
+                            except Exception:  # noqa: BLE001
+                                pass
                     break
                 except GatewayError as error:
                     if not already_reported(error):
@@ -2865,7 +3089,7 @@ def make_reporter(device: dict, outbox: Outbox):
 
     def report(feature: str, summary: str, picture: bytes | None = None, details: dict | None = None,
                value: object = None, source_time: str | None = None, key: str | None = None,
-               answers_action: str | None = None) -> None:
+               answers_action: str | None = None, on_sent=None) -> None:
         capability = features.get(feature)
         if capability is None:
             return
@@ -2877,7 +3101,7 @@ def make_reporter(device: dict, outbox: Outbox):
         # Only a device that knows its own value, time or key passes them.
         extra = {name: given for name, given in (("value", redact(value) if isinstance(value, str) else value),
                                                  ("source_time", source_time), ("key", key)) if given is not None}
-        outbox.enqueue(device_id, capability, fact, picture, **extra)
+        outbox.enqueue(device_id, capability, fact, picture, on_sent=on_sent, **extra)
 
     return report
 
@@ -3043,7 +3267,9 @@ def sync_drivers(config: dict, devices: list, outbox: Outbox,
             settings = load_settings(device_id) or device_settings(device)
             reporter = make_reporter(device, outbox)
             try:
-                driver = driver_class(device, login, settings, reporter)
+                extra = ({"server": config.get("server", ""), "token": config.get("token", "")}
+                         if driver_class is RtspOnvifDriver else {})
+                driver = driver_class(device, login, settings, reporter, **extra)
                 driver.start()
                 running[device_id] = driver
                 in_use[device_id] = login

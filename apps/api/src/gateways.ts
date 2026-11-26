@@ -23,7 +23,7 @@ type QueryExecutor = {
 
 /** One protocol field a Gateway asks the owner for, with the model's default merged in. Never a value. */
 export type GatewayConnectionField = Readonly<{ label: string; required?: boolean; secret?: boolean; default?: unknown }>;
-export type GatewaySetting = Readonly<{ label: string; unit: string; min: number; max: number; default: number }>;
+export type GatewaySetting = Readonly<{ label: string; unit: string; min?: number; max?: number; default: number | string }>;
 
 /** What a Gateway needs to reach one assigned device. It holds no login: Animates has none. */
 export type GatewayDevice = Readonly<{
@@ -165,6 +165,21 @@ export class GatewayService {
   async addStill(token: string | undefined, deviceId: string, jpeg: Uint8Array): Promise<string> {
     const { scope } = await this.#device(token, deviceId, "media_upload");
     return this.controllers.addStillFor(scope, jpeg);
+  }
+
+  async addClip(token: string | undefined, deviceId: string, observationId: string | undefined, mp4: Uint8Array): Promise<string> {
+    const { scope } = await this.#device(token, deviceId, "media_upload");
+    if (observationId !== undefined) {
+      if (!UUID.test(observationId)) throw new ControllerError("invalid_input", "That isn't an observation id.");
+      const result = await this.database.query<{ id: string }>(
+        "SELECT id FROM app.observation WHERE id = $1 AND provider_id = $2 AND environment_id = $3",
+        [observationId.toLowerCase(), deviceId, scope.context.environmentIds[0]],
+      );
+      if (result.rows.length === 0) {
+        throw new ControllerError("invalid_input", "That observation doesn't belong to this device.");
+      }
+    }
+    return this.controllers.addClipFor(scope, mp4, observationId);
   }
 
   #digest(token: string | undefined): Buffer {

@@ -101,7 +101,7 @@ class CapturingOutbox:
     def __init__(self):
         self.items = []
 
-    def enqueue(self, device_id, observation_type, fact, picture=None, value=None, source_time=None, key=None):
+    def enqueue(self, device_id, observation_type, fact, picture=None, value=None, source_time=None, key=None, on_sent=None):
         self.items.append({"device_id": device_id, "observationType": observation_type, "fact": fact, "value": value,
                            "at": source_time, "key": key})
 

@@ -87,6 +87,9 @@ export type StillStore = Readonly<{ put(objectKey: string, jpeg: Uint8Array): Pr
 /** The largest still a board may send. */
 export const MAX_STILL_BYTES = 1_500_000;
 
+/** The largest clip a gateway may send (enforced at the HTTP layer). */
+export const MAX_CLIP_BYTES = 100 * 1_048_576;
+
 /** A board's voice: what one recording became, once it was heard. */
 export type HeardResult = Readonly<{ observationId: string | null }>;
 
@@ -261,6 +264,19 @@ export class ControllerService {
     await stills.put(objectKey, jpeg);
     await this.runner.run(context, (repositories) => repositories.controller.registerStill({
       mediaId, objectKey, byteSize: jpeg.length, sha256: createHash("sha256").update(jpeg).digest("hex"), capturedAt: new Date(),
+    }));
+    return mediaId;
+  }
+
+  async addClipFor({ context }: DeviceScope, mp4: Uint8Array, observationId?: string): Promise<string> {
+    if (this.stills === undefined) throw new ControllerError("invalid_input", "This server doesn't keep media.");
+    if (mp4.length === 0) throw new ControllerError("invalid_input", "A clip must not be empty.");
+    const mediaId = randomUUID();
+    const objectKey = `org/${context.organizationId}/env/${context.environmentIds[0]}/clips/${mediaId}.mp4`;
+    await this.stills.put(objectKey, mp4);
+    await this.runner.run(context, (repositories) => repositories.controller.registerClip({
+      mediaId, objectKey, byteSize: mp4.length, sha256: createHash("sha256").update(mp4).digest("hex"),
+      capturedAt: new Date(), ...(observationId !== undefined ? { observationId } : {}),
     }));
     return mediaId;
   }

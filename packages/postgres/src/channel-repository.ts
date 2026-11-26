@@ -221,6 +221,10 @@ export interface ChannelRepository {
   sharedReadings(environmentId: string): Promise<readonly ChannelObservation[]>;
   /** The private storage key of an available still, for showing a Mate its own picture. */
   stillKey(environmentId: string, mediaIds: readonly string[]): Promise<string | null>;
+  /** The object key of the first available clip among the given media ids, or null. */
+  clipKey(environmentId: string, mediaIds: readonly string[]): Promise<string | null>;
+  /** The object key of the first available clip linked to a detection Observation via observation_id, or null. */
+  clipKeyForObservation(environmentId: string, observationId: string): Promise<string | null>;
   /** The World's running summary, or null before the first one. */
   summary(environmentId: string): Promise<WorldSummary | null>;
   /**
@@ -815,6 +819,29 @@ export class PgChannelRepository implements ChannelRepository {
         AND media_kind = 'still' AND mime_type = 'image/jpeg' AND status = 'available'
       ORDER BY captured_at DESC NULLS LAST LIMIT 1
     `, [this.context.organizationId, environmentId, [...mediaIds]]);
+    return result.rows[0] ? String(result.rows[0].object_key) : null;
+  }
+
+  async clipKey(environmentId: string, mediaIds: readonly string[]): Promise<string | null> {
+    this.#assertScope(environmentId);
+    if (mediaIds.length === 0) return null;
+    const result = await this.client.query<Row>(`
+      SELECT object_key FROM app.media_object
+      WHERE organization_id = $1 AND environment_id = $2 AND id = ANY($3::uuid[])
+        AND media_kind = 'clip' AND mime_type = 'video/mp4' AND status = 'available'
+      ORDER BY captured_at DESC NULLS LAST LIMIT 1
+    `, [this.context.organizationId, environmentId, [...mediaIds]]);
+    return result.rows[0] ? String(result.rows[0].object_key) : null;
+  }
+
+  async clipKeyForObservation(environmentId: string, observationId: string): Promise<string | null> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT object_key FROM app.media_object
+      WHERE organization_id = $1 AND environment_id = $2
+        AND observation_id = $3 AND media_kind = 'clip' AND status = 'available'
+      LIMIT 1
+    `, [this.context.organizationId, environmentId, observationId]);
     return result.rows[0] ? String(result.rows[0].object_key) : null;
   }
 

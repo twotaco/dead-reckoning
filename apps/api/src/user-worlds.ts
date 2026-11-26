@@ -1264,6 +1264,20 @@ export class UserWorldsService {
     return { url: await this.episodes.media.videoUrl(record.videoKey, download), expiresInSeconds: 300 };
   }
 
+  async clipVideo(
+    accessToken: string | undefined,
+    environmentId: string,
+    clipId: string,
+  ): Promise<Readonly<{ url: string; expiresInSeconds: number }>> {
+    const membership = await this.#membership(accessToken, environmentId);
+    const objectKey = await this.runner.run(contextFor(membership, "tenant_read"), (repositories) =>
+      repositories.channel.clipKey(environmentId, [clipId]));
+    if (objectKey === null || this.episodes.media === undefined) {
+      throw new UserWorldsError("not_found", "That clip isn't available.");
+    }
+    return { url: await this.episodes.media.signedLink(objectKey, 300), expiresInSeconds: 300 };
+  }
+
   async reviewEpisode(
     accessToken: string | undefined,
     environmentId: string,
