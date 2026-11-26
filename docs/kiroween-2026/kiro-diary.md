@@ -296,17 +296,12 @@ We have captured every request in a git-ignored inbox since November 13, one fil
 
 ## Submission report checklist
 
-Run this once, when building is done and before the write-up is final. It turns what we already record into the numbers the write-up uses. Nothing here needs a scheduled job, and none of it adds a file to git except the first three items.
+Run this once, when building is done and before the write-up is final.
 
-1. Recount `evidence/crew-activity.json` from Crew's own records and GitHub, including the served model per session if Crew records it.
-2. Copy any new property-test catches from the crew machine's checkout into `evidence/property-catches.jsonl`.
-3. Run `npm run kiro:usage` to regenerate `kiro-usage-log.md`.
-4. Count merged pull requests by builder from `gh` and the commit trailers (`Built with Kiro Crew`, `Co-Authored-By: Claude …`). Mark the early pull requests, which carry no builder marker, as inferred. Put the table in the write-up and do not commit it as a separate file.
-5. Count specs, steering files, hooks, agents, skills, epics and powers from `.kiro/`, `docs/epics/` and `powers/`.
-6. Note the Kiro credits used from the usage screen, with the date.
-7. Leave `.goodvibes/` and `~/.claude/` in place until every step above is done.
+1. Copy any new property-test catches from the crew machine's checkout into `evidence/property-catches.jsonl`.
+2. Note the Kiro credits used from the usage screen, with the date.
 
-What to leave out of the committed evidence: per-model quality scores, review rounds or defects per model, per-pull-request costs, and anything copied from chat. State the reason for each change of tool once, in the write-up.
+The write-up shows Kiro use through what a judge can open: `.kiro/`, the epics, the evidence folders and this diary. It carries no counts of who built what. `npm run kiro:usage` still writes `kiro-usage-log.md` for internal use; it and `evidence/crew-activity.json` are kept out of git. Leave `.goodvibes/` and `~/.claude/` in place.
 
 ## Open threads
 

@@ -14,7 +14,7 @@ inclusion: always
 - **Dead Reckoning — the primary experience:** forgotten devices discovering the world through real observations.
 - **Cottage Guardian — the secondary experience:** a separate World with its own sensors and data, set up to keep a house safe. It is configuration, not code, and setting it up is a form of testing.
 
-We are submitting **one coherent Kiroween project called Dead Reckoning, powered by the first Animates MVP**. Dead Reckoning runs inside the Animates web app; we are not building two independent applications.
+We are submitting **one Kiroween project called Animates, with Dead Reckoning as its showcase World**. Dead Reckoning runs inside the Animates web app; we are not building two independent applications.
 
 - **Animates.world:** Give devices and information sources a place in a living world of persistent AI characters that can observe, learn, collaborate, and act.
 - **Dead Reckoning:** In a remote Japanese forest cottage, forgotten machines mysteriously awaken and try to understand the strange world around them. *The scariest thing isn't what's lurking outside. It's not knowing what anything is.*
@@ -39,7 +39,7 @@ They discover the world through limited senses. Their original purposes shape th
 
 **The central creative question: what happens when forgotten machines come alive in a world they don't understand?**
 
-**The magic is a continuing life, not an animated chat transcript.** The characters carry on when no human is watching. Someone returning to Mission Control might find an unexpected encounter, an argument, a new theory, or a changed belief. We are creating characters whose lives are shaped by the real world, not merely a system that investigates events.
+**The magic is a continuing life, not an animated chat transcript.** The characters carry on when no human is watching. Someone returning to the World might find an unexpected encounter, an argument, a new theory, or a changed belief. We are creating characters whose lives are shaped by the real world, not merely a system that investigates events.
 
 The story premise stays flexible. We don't predetermine how many physical robots participate or where the story ends.
 
@@ -55,14 +55,14 @@ A character may call a deer an "outdoor vacuum cleaner." The record must remain 
 
 Devices share what they sense so others can act on it, and the records exist so people can learn from, replay, and build on each run. Present this as a learning and experimentation feature rather than a safety message.
 
-**Daily episodes make the continuing life watchable.** At the end of each day, Animates assembles a vertical short for Instagram Reels and YouTube Shorts from the day's real clips, stills, and sensor readings, narrated by the crew in their own voices, led by Moulder and Scullery. Each one is a "Day N" diary entry, so the storyline progresses with real events. They are what people follow, our building-in-public channel, and the best raw material for the judges' video. The owner approves each draft before posting, or turns on automatic posting for an account. Format and template: `daily-episodes.md`.
+**Daily episodes make the continuing life watchable.** At the end of each day, Animates assembles a vertical short for Instagram Reels and YouTube Shorts from the day's real clips, stills, and sensor readings, narrated by the crew in their own voices. Each one is a "Day N" diary entry, so the storyline progresses with real events. They are what people follow, our building-in-public channel, and the best raw material for the judges' video. The owner approves each draft before posting, or turns on automatic posting for an account. Format and template: `daily-episodes.md`.
 
 ## 4. Two contrasting demonstrations
 
 | | Dead Reckoning | Cottage Guardian |
 |---|---|---|
 | **Input** | Genuine physical observation | External event, as a clearly labeled historical replay |
-| **Agents** | Moulder and Scullery | Same agent framework, with a plain-spoken identity by default |
+| **Agents** | The cottage crew of seven Mates | Same agent framework, with a plain-spoken identity by default |
 | **Reasoning** | Different interpretations | Relevance of the event and the available evidence |
 | **Device action** | One real physical response | Optional, not required |
 | **Result** | Verified outcome and continuity across days | Practical assessment and report |
@@ -109,12 +109,12 @@ These boundaries are deliberate and should survive implementation changes:
 
 ## 7. Competition strategy
 
-**Submission:** Dead Reckoning, Kiroween 2026. **Primary category:** Frankenstein: retired cleaning robotics, cameras, physical actions, model-driven personalities, persistent memory, and agent collaboration stitched into one creation. Resurrection informs the fiction but is not the entered category.
+**Submission:** Animates, Kiroween 2026, with Dead Reckoning as the World it shows. **Category:** Frankenstein: a retired Roomba with a Pi on its back, cameras, smart plugs, a bulb, sensors, a home gateway and model-driven characters stitched into one World where they work together. The lightning that wakes the cottage's machines is Frankenstein's own spark. Resurrection informs the fiction but is not the entered category, since the devices aren't truly dead technology. The Devpost draft, with the elevator pitch, is `docs/kiroween-2026/devpost-submission.md`.
 
 Judges score five equal criteria and may rely only on the text, images, and video. Technical implementation is scored through how well we use Kiro, so infrastructure earns little directly. A judge should see within a short demo:
 
 - A new, genuine physical observation.
-- Moulder and Scullery's *separate* evidence-based perspectives, and a Mate asking another for what its own Body cannot sense.
+- Two Mates' *separate* evidence-based perspectives, and a Mate asking another for what its own Body cannot sense.
 - A decision changed by their cooperation or disagreement.
 - One bounded physical response on a real device, with a character asking for it, even though tested low-risk actions may run on their own.
 - Post-action observation, with success, failure, or uncertainty reported honestly.
@@ -129,16 +129,17 @@ Kiro development features and runtime Kiro Crew integration are different claims
 
 The target is a real intermittently occupied cottage near Lake Yamanaka, with a sunroom, big windows, deck, and visiting wildlife. Development and physical validation can start at home in Tokyo. Treat every capability as unproven until tested on the exact unit.
 
-- **Moulder:** iRobot Roomba 960. Driving it directly is unproven: sources suggest the 900 series lacks the serial Open Interface, so test what its USB port offers. Local Wi-Fi control may be limited to basic commands.
-- **Raspberry Pi Zero W revision 1.1:** rides on the Roomba, wired to its USB port, and is part of Moulder's Body. Limited resources: a bridge and sensor host, not a model host.
-- **Roomba-mounted camera:** part of Moulder's Body, his own low-level view, if connected through the Pi.
-- **TP-Link Tapo C520WS:** outdoor wildlife camera, the Mate Deep Focus. Local RTSP/ONVIF, so it needs the gateway. Validate stills, events, and PTZ separately.
-- **Tuya sensors and devices:** an indoor temperature and humidity sensor, a smart door lock and a smoke or fire alarm through Tuya, plain tools with no character unless the owner gives one a Mate. Animates builds to whatever each device allows, and the World's owner decides what is used: a lock reports its state, and locking and unlocking stay off until the owner turns them on, then start as Ask like any physical capability.
-- **TP-Link Tapo L530E colour bulb:** the new device that joins the crew in the demo, connected through the gateway.
-- **Smart light switches:** owned but not yet installed.
+The live World is the record of which devices have Mates; `dead-reckoning-world.md` describes the cast. As of 26 November 2026:
+
+- **Moulder:** iRobot Roomba 960. Its micro-USB port speaks the serial Open Interface at 115200 baud, with full per-wheel steering, and reports bumps, objects close ahead, cliff edges and wheels off the floor (verified 13 November 2026). Wi-Fi can start, stop and dock it, and wakes it when USB stops answering.
+- **Raspberry Pi Zero W revision 1.1:** rides on the Roomba, wired to its USB port, and is part of Moulder's Body, with a camera. Limited resources: a bridge and sensor host, not a model host. It runs on a power bank. A microphone, speaker and accelerometer were fitted and worked, then removed in late November 2026 to save power while the cottage is empty.
+- **TP-Link Tapo C520WS:** outdoor deck camera, the Mate Deep Focus. Local RTSP/ONVIF through the gateway: stills, detection events and pan/tilt all verified.
+- **TP-Link Tapo C200:** indoor camera on a beam over the kitchen and living room, the Mate Scullery. Through the gateway, with pan/tilt.
+- **TP-Link Tapo P105 smart plugs:** one runs a small fan (the Mate Breezy), one a night light (the Mate Wick).
+- **TP-Link Tapo L530E colour bulb:** the kitchen light, the Mate Lumi.
+- **Tuya devices:** the temperature and humidity sensor (the Mate Dewey), and a smart door lock and a smoke or fire alarm, plain tools with no Mate. Animates builds to whatever each device allows, and the World's owner decides what is used: a lock reports its state, and locking and unlocking stay off until the owner turns them on, then start as Ask like any physical capability.
 - **Older 27-inch iMac:** the always-on gateway, not the brain and not a Mate for now. It could become one later.
 - **Docomo HR02 / IIJmio network:** cottage connectivity, not assumed perfect. Prefer events and snapshots over continuous streaming.
-- **Scullery:** planned to be a Braava, bought once the Roomba is confirmed controllable. Until then she is a Mate with no connected Body: she can converse, but cannot sense or act.
 - **3D printer:** occasional mounts, not a required feature.
 
 The Roomba stays indoors in the sunroom. Outdoor scenes, if any, must be supervised; unattended outdoor operation is not an objective.

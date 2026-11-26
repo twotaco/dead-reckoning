@@ -10,3 +10,7 @@ __pycache__/
 .goodvibes/
 scene-results/
 .claude/settings.local.json
+
+# Internal Kiro usage counts, generated locally (npm run kiro:usage), not published
+docs/kiroween-2026/kiro-usage-log.md
+docs/kiroween-2026/evidence/crew-activity.json
