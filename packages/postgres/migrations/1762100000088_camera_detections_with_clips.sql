@@ -41,7 +41,7 @@ END;
 $$;
 
 CREATE TRIGGER media_object_observation_scope
-  BEFORE INSERT OR UPDATE OF observation_id ON app.media_object
+  BEFORE INSERT OR UPDATE OF observation_id, organization_id, environment_id ON app.media_object
   FOR EACH ROW EXECUTE FUNCTION app.media_object_observation_scope();
 
 -- Down Migration
