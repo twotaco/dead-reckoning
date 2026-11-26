@@ -13,10 +13,10 @@ const loaded: MateContinuityView = {
     { text: "Should I stay quiet?", reason: "Internal", spoke: false, at: "2026-11-22T09:00:00.000Z" },
   ],
   beliefs: [
-    { summary: "The world is good", disposition: "positive", reason: "Evidence A" },
+    { summary: "The world is good", disposition: "supported", reason: "Evidence A" },
   ],
   relationships: [{ otherName: "Spark", summary: "Friendly", reason: "They talked" }],
-  people: [{ name: "Sam", learned: ["Likes tea"] }],
+  people: [{ name: "Sam", learned: ["Likes tea", "Dislikes cold", "Loves puzzles"] }],
   memories: [{ title: "Memory alpha", createdAt: "2026-11-01T00:00:00.000Z" }],
   embodiment: { label: "Lamp", status: "available", reason: "Device is connected." },
   actions: [{ capability: "lamp.colour", state: "done", outcome: "successful", summary: "Colour set.", at: "2026-11-22T09:04:00.000Z" }],
@@ -41,7 +41,7 @@ describe("MateMindPanelDisplay", () => {
     expect(html).toContain("Spoke");
     expect(html).toContain("Kept");
     expect(html).toContain("The world is good");
-    expect(html).toContain("positive");
+    expect(html).toContain("Supported");
     expect(html).toContain("Spark");
     expect(html).toContain("Friendly");
     expect(html).toContain("Sam");
@@ -50,7 +50,48 @@ describe("MateMindPanelDisplay", () => {
     expect(html).toContain("Lamp");
     expect(html).toContain("Device is connected.");
     expect(html).toContain("Colour set.");
-    expect(html).toContain("done");
+    expect(html).toContain("Worked");
+  });
+
+  it("shows thought time (at) in Thinking section", () => {
+    const html = renderToStaticMarkup(<MateMindPanelDisplay mateName="Pebble" state={loaded} onRefresh={noop} onClose={noop} />);
+    expect(html).toContain('dateTime="2026-11-22T09:01:00.000Z"');
+    expect(html).toContain('dateTime="2026-11-22T09:00:00.000Z"');
+  });
+
+  it("shows belief reason in Believes section", () => {
+    const html = renderToStaticMarkup(<MateMindPanelDisplay mateName="Pebble" state={loaded} onRefresh={noop} onClose={noop} />);
+    expect(html).toContain("Evidence A");
+  });
+
+  it("shows relationship reason in Knows section", () => {
+    const html = renderToStaticMarkup(<MateMindPanelDisplay mateName="Pebble" state={loaded} onRefresh={noop} onClose={noop} />);
+    expect(html).toContain("They talked");
+  });
+
+  it("shows all learned items for a person, not just the last", () => {
+    const html = renderToStaticMarkup(<MateMindPanelDisplay mateName="Pebble" state={loaded} onRefresh={noop} onClose={noop} />);
+    expect(html).toContain("Likes tea");
+    expect(html).toContain("Dislikes cold");
+    expect(html).toContain("Loves puzzles");
+  });
+
+  it("shows action capability, readable outcome word, and time in Actions section", () => {
+    const html = renderToStaticMarkup(<MateMindPanelDisplay mateName="Pebble" state={loaded} onRefresh={noop} onClose={noop} />);
+    expect(html).toContain("lamp.colour");
+    expect(html).toContain("Worked");
+    expect(html).toContain('dateTime="2026-11-22T09:04:00.000Z"');
+  });
+
+  it("renders 'Didn't run' for lapsed actions and 'Unresolved' for unresolved beliefs", () => {
+    const state: MateContinuityView = {
+      ...loaded,
+      beliefs: [{ summary: "Unclear belief", disposition: "unresolved", reason: "" }],
+      actions: [{ capability: "lamp.colour", state: "lapsed", outcome: null, summary: "Didn't fire.", at: "2026-11-22T09:06:00.000Z" }],
+    };
+    const html = renderToStaticMarkup(<MateMindPanelDisplay mateName="Pebble" state={state} onRefresh={noop} onClose={noop} />);
+    expect(html).toContain("Unresolved");
+    expect(html).toContain("Didn&#x27;t run");
   });
 
   it("shows 'Nothing yet.' for every empty section", () => {

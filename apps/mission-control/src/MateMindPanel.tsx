@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
+import { clockTime } from "./channel-lines.js";
 import { apiRequest } from "./session.js";
 
 export type MateContinuityView = Readonly<{
@@ -20,11 +21,23 @@ export type MateContinuityView = Readonly<{
 
 type PanelState = "loading" | { error: string } | MateContinuityView;
 
+function dispositionLabel(d: string): string {
+  return d.charAt(0).toUpperCase() + d.slice(1);
+}
+
+function actionLabel(state: "waiting" | "running" | "done" | "lapsed", outcome: "successful" | "failed" | "inconclusive" | null): string {
+  if (state === "done") return outcome === "successful" ? "Worked" : outcome === "failed" ? "Didn't work" : "Not sure";
+  if (state === "running") return "Doing it";
+  if (state === "lapsed") return "Didn't run";
+  return "Waiting";
+}
+
 /** The panel's content given its loaded state. Split for testability. */
-export function MateMindPanelDisplay({ mateName, state, deviceHref, onRefresh, onClose }: Readonly<{
+export function MateMindPanelDisplay({ mateName, state, deviceHref, timeZone, onRefresh, onClose }: Readonly<{
   mateName: string;
   state: PanelState;
   deviceHref?: string | undefined;
+  timeZone?: string | undefined;
   onRefresh: () => void;
   onClose: () => void;
 }>) {
@@ -53,7 +66,7 @@ export function MateMindPanelDisplay({ mateName, state, deviceHref, onRefresh, o
                     <li key={index} className="mmp-thought">
                       <p className="mmp-thought-text">{thought.text}</p>
                       <span className="mmp-thought-meta muted">
-                        {thought.spoke ? "Spoke" : "Kept"} · {thought.reason}
+                        {thought.spoke ? "Spoke" : "Kept"} · {thought.reason} · <time dateTime={thought.at}>{clockTime(thought.at, timeZone)}</time>
                       </span>
                     </li>
                   ))}
@@ -68,8 +81,9 @@ export function MateMindPanelDisplay({ mateName, state, deviceHref, onRefresh, o
               : <ul className="mmp-belief-list">
                   {state.beliefs.map((belief, index) => (
                     <li key={index} className="mmp-belief">
-                      <span className={`mmp-disposition mmp-disposition-${belief.disposition}`}>{belief.disposition}</span>
+                      <span className={`mmp-disposition mmp-disposition-${belief.disposition}`}>{dispositionLabel(belief.disposition)}</span>
                       <span>{belief.summary}</span>
+                      {belief.reason !== "" && <span className="muted mmp-belief-reason">{belief.reason}</span>}
                     </li>
                   ))}
                 </ul>
@@ -87,6 +101,7 @@ export function MateMindPanelDisplay({ mateName, state, deviceHref, onRefresh, o
                         <li key={index} className="mmp-knows-item">
                           <strong>{rel.otherName}</strong>
                           <span className="muted">{rel.summary}</span>
+                          {rel.reason !== "" && <span className="muted mmp-rel-reason">{rel.reason}</span>}
                         </li>
                       ))}
                     </ul>
@@ -100,7 +115,11 @@ export function MateMindPanelDisplay({ mateName, state, deviceHref, onRefresh, o
                         <li key={index} className="mmp-knows-item">
                           <strong>{person.name}</strong>
                           {person.learned.length > 0 && (
-                            <span className="muted">{person.learned[person.learned.length - 1]}</span>
+                            <ul className="mmp-learned-list">
+                              {person.learned.map((item, i) => (
+                                <li key={i} className="muted">{item}</li>
+                              ))}
+                            </ul>
                           )}
                         </li>
                       ))}
@@ -142,8 +161,10 @@ export function MateMindPanelDisplay({ mateName, state, deviceHref, onRefresh, o
               : <ul className="mmp-action-list">
                   {state.actions.map((action, index) => (
                     <li key={index} className="mmp-action">
-                      <span className={`mmp-action-state mmp-action-${action.state}${action.state === "done" && action.outcome !== null && action.outcome !== "successful" ? `-${action.outcome}` : ""}`}>{action.state === "done" && action.outcome !== null ? action.outcome === "successful" ? "done" : action.outcome === "failed" ? "failed" : "unclear" : action.state}</span>
+                      <span className={`mmp-action-state mmp-action-${action.state}`}>{actionLabel(action.state, action.outcome)}</span>
+                      <span className="mmp-action-capability muted">{action.capability}</span>
                       <span>{action.summary}</span>
+                      <span className="muted"><time dateTime={action.at}>{clockTime(action.at, timeZone)}</time></span>
                     </li>
                   ))}
                 </ul>
@@ -156,11 +177,12 @@ export function MateMindPanelDisplay({ mateName, state, deviceHref, onRefresh, o
 }
 
 /** Loads and displays a Mate's inner life. */
-export function MateMindPanel({ worldId, mateId, mateName, deviceHref, onClose }: Readonly<{
+export function MateMindPanel({ worldId, mateId, mateName, deviceHref, timeZone, onClose }: Readonly<{
   worldId: string;
   mateId: string;
   mateName: string;
   deviceHref?: string | undefined;
+  timeZone?: string | undefined;
   onClose: () => void;
 }>) {
   const [state, setState] = useState<PanelState>("loading");
@@ -177,5 +199,5 @@ export function MateMindPanel({ worldId, mateId, mateName, deviceHref, onClose }
 
   useEffect(() => { void load(); }, [load]);
 
-  return <MateMindPanelDisplay mateName={mateName} state={state} deviceHref={deviceHref} onRefresh={() => { void load(); }} onClose={onClose} />;
+  return <MateMindPanelDisplay mateName={mateName} state={state} deviceHref={deviceHref} timeZone={timeZone} onRefresh={() => { void load(); }} onClose={onClose} />;
 }

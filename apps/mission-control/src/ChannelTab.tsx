@@ -360,6 +360,7 @@ export function ChannelTab({ view, member, environmentId, change, setView, portr
                   mateId={selectedMateId}
                   mateName={selectedMate?.name ?? "Mate"}
                   deviceHref={deviceHref}
+                  timeZone={view.timeZone ?? member?.world.timeZone ?? undefined}
                   onClose={() => setSelectedMateId(null)}
                 />
               );
