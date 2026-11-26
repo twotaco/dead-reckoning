@@ -72,12 +72,14 @@ function makeApi(opts: {
   const thoughtsAsked: [string, string, number][] = opts.thoughtsAsked ?? [];
   const actionsAsked: [string, string, number][] = opts.actionsAsked ?? [];
   const crew = opts.crew ?? mateCrew();
-  const thoughts = opts.thoughts ?? [thought("1"), thought("2")];
+  // Newest first, as the DB returns them (ORDER BY created_at DESC).
+  const thoughts = opts.thoughts ?? [thought("2"), thought("1")];
   const actions = opts.actions ?? [mateAction("act-1")];
 
   const repositories: Partial<TenantRepositories> = {
     channel: {
       crew: async () => crew,
+      mateById: async (_environmentId: string, id: string) => (crew as ReturnType<typeof mateCrew>).find((m) => m.id === id) ?? null,
       recentThoughtsFor: async (environmentId: string, mateId: string, limit: number) => {
         thoughtsAsked.push([environmentId, mateId, limit]);
         return thoughts;
@@ -113,9 +115,9 @@ describe("Character continuity views", () => {
     });
     expect(response.statusCode).toBe(200);
     const body = response.json();
-    // Thoughts
+    // Thoughts: newest first (mock returns thought("2") first)
     expect(body.thoughts).toHaveLength(2);
-    expect(body.thoughts[0]).toMatchObject({ text: "Thought 1", reason: "Reason 1", spoke: false });
+    expect(body.thoughts[0]).toMatchObject({ text: "Thought 2", reason: "Reason 2", spoke: false });
     expect(body.thoughts[0]).toHaveProperty("at");
     // Beliefs: retired one excluded
     expect(body.beliefs).toHaveLength(1);
@@ -212,6 +214,38 @@ describe("Character continuity views", () => {
       headers: { authorization: "Bearer owner-token" },
     });
     expect(response.statusCode).toBe(404);
+    await api.close();
+  });
+
+  it("returns the continuity of a Mate whose device is paused (not excluded by the crew pause filter)", async () => {
+    // A paused Mate is absent from crew() but mateById() finds it. The endpoint must use mateById, not crew.
+    const full = mateCrew();
+    const paused = { ...full[0]!, body: { ...full[0]!.body, alias: "PausedLamp" } };
+    const crewWithoutPaused = full.filter((m) => m.id !== MATE_A);
+    const repos: Partial<TenantRepositories> = {
+      channel: {
+        crew: async () => crewWithoutPaused,
+        mateById: async (_e: string, id: string) => (id === MATE_A ? paused : null),
+        recentThoughtsFor: async () => [],
+      } as unknown as TenantRepositories["channel"],
+      deviceActions: { recentActionsForMate: async () => [] } as unknown as TenantRepositories["deviceActions"],
+    };
+    const runner: TenantTransactionRunner = { run: async (_ctx, op) => op(repos as TenantRepositories) };
+    const membership = (userId: string, envId: string): MemberWorld =>
+      ({ userId, organizationId: ORG, environmentId: envId, slug: "attic", name: "Attic", description: null, experience: null, role: "administrator", personal: false });
+    const verifier: SessionVerifier = { verify: async (token) => ({ subject: token }) };
+    const directory: WorldDirectory = {
+      listWorlds: async (subject) => (subject === "owner-token" ? [membership(OWNER, WORLD)] : []),
+      createWorld: async () => { throw new Error("not used"); },
+    };
+    const api = createApi({ missionControl: new LocalMissionControlService(), users: new UserWorldsService(verifier, directory, runner) });
+    const response = await api.inject({
+      method: "GET",
+      url: `/api/worlds/${WORLD}/mates/${MATE_A}/continuity`,
+      headers: { authorization: "Bearer owner-token" },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().embodiment).toMatchObject({ label: "PausedLamp" });
     await api.close();
   });
 

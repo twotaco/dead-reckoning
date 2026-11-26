@@ -391,12 +391,13 @@ export class UserWorldsService {
   async getMateInnerLife(accessToken: string | undefined, environmentId: string, mateId: string): Promise<MateContinuityView> {
     const membership = await this.#membership(accessToken, environmentId);
     return this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => {
-      const crew = await repositories.channel.crew(environmentId);
-      const mate = crew.find((m) => m.id === mateId);
-      if (mate === undefined) throw new UserWorldsError("not_found", "Mate not found.");
-
-      const thoughts = await repositories.channel.recentThoughtsFor(environmentId, mateId, 10);
-      const actionRows = await repositories.deviceActions.recentActionsForMate(environmentId, mateId, 5);
+      const [mate, crew, thoughts, actionRows] = await Promise.all([
+        repositories.channel.mateById(environmentId, mateId),
+        repositories.channel.crew(environmentId),
+        repositories.channel.recentThoughtsFor(environmentId, mateId, 10),
+        repositories.deviceActions.recentActionsForMate(environmentId, mateId, 5),
+      ]);
+      if (mate === null) throw new UserWorldsError("not_found", "Mate not found.");
 
       const continuity = mate.continuity as Record<string, unknown>;
       const rawBeliefs = Array.isArray(continuity.beliefs) ? (continuity.beliefs as unknown[]) : [];
@@ -420,13 +421,14 @@ export class UserWorldsService {
         });
 
       const relationships = rawRelationships
-        .filter(isRec)
+        .filter((r) => isRec(r) && !isRetired(r))
         .map((r) => {
-          const other = crew.find((m) => m.id === r.otherMateId);
+          const rel = r as Record<string, unknown>;
+          const other = crew.find((m) => m.id === rel.otherMateId);
           return {
             otherName: other?.name ?? "A Mate",
-            summary: typeof r.summary === "string" ? r.summary : "",
-            reason: typeof r.reason === "string" ? r.reason : "",
+            summary: typeof rel.summary === "string" ? rel.summary : "",
+            reason: typeof rel.reason === "string" ? rel.reason : "",
           };
         });
 

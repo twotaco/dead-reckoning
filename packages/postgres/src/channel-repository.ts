@@ -208,6 +208,8 @@ export interface ChannelRepository {
   /** Up to `limit` lines after a sequence, oldest first; `more` says whether newer lines remain (A quick Channel). */
   channelAfter(environmentId: string, after: number, limit?: number): Promise<ChannelPage>;
   crew(environmentId: string): Promise<readonly ChannelMate[]>;
+  /** A single Mate by ID, including those whose device is paused; null if not found in this World. */
+  mateById(environmentId: string, mateId: string): Promise<ChannelMate | null>;
   /**
    * A Mate learns its own Body (Requirement 6): what the registry says of each named capability of one device, removed or
    * not, so a Body_Change can name it as a brief does. From the device's own model and parts first; a capability whose
@@ -695,6 +697,33 @@ export class PgChannelRepository implements ChannelRepository {
       });
     }
     return crew;
+  }
+
+  async mateById(environmentId: string, mateId: string): Promise<ChannelMate | null> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT m.id, m.display_name, m.profile, m.continuity, m.version, e.provider_id, p.display_alias
+      FROM app.mate AS m
+      LEFT JOIN app.embodiment AS e ON e.mate_id = m.id
+      LEFT JOIN app.provider AS p ON p.id = e.provider_id AND p.removed_at IS NULL
+      WHERE m.organization_id = $1 AND m.environment_id = $2 AND m.id = $3
+    `, [this.context.organizationId, environmentId, mateId]);
+    if (result.rows.length === 0) return null;
+    const row = result.rows[0]!;
+    const providerId = row.provider_id === null || row.display_alias === null ? null : String(row.provider_id);
+    return {
+      id: String(row.id),
+      name: String(row.display_name),
+      profile: isRecord(row.profile) ? row.profile : {},
+      continuity: isRecord(row.continuity) ? row.continuity : {},
+      version: Number(row.version ?? 0),
+      body: providerId === null ? null : {
+        providerId,
+        alias: String(row.display_alias),
+        capabilities: await this.#capabilities(environmentId, providerId),
+        latest: [],
+      },
+    };
   }
 
   async capabilityDefinitions(environmentId: string, providerId: string, names: readonly string[]): Promise<readonly CapabilityDefinition[]> {

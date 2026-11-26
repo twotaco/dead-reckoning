@@ -820,6 +820,7 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
       JOIN app.provider_capability AS c ON c.id = a.capability_id
       ${DEFINITION_JOIN}
       WHERE a.organization_id = $1 AND a.environment_id = $2 AND a.mate_id = $3
+        AND a.requested_by = 'mate'
       ORDER BY a.created_at DESC, a.id DESC
       LIMIT $4
     `, [this.context.organizationId, environmentId, mateId, limit]);
