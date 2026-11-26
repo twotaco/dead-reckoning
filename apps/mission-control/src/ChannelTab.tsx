@@ -139,6 +139,7 @@ export function ChannelTab({ view, member, environmentId, change, setView, portr
   const owner = member?.world.canEdit === true;
   const [activityOn, setActivityOn] = useState(() => readDeviceActivity(environmentId));
   useEffect(() => { setActivityOn(readDeviceActivity(environmentId)); }, [environmentId]);
+  useEffect(() => { setSelectedMateId(null); }, [environmentId]);
   const switchActivity = (on: boolean) => {
     setActivityOn(on);
     writeDeviceActivity(environmentId, on);
@@ -351,9 +352,10 @@ export function ChannelTab({ view, member, environmentId, change, setView, portr
               const device = selectedMate?.bodyDeviceId === null || selectedMate?.bodyDeviceId === undefined
                 ? undefined
                 : view.smallWorld.devices.find((d) => d.id === selectedMate.bodyDeviceId);
-              const deviceHref = device === undefined ? undefined : `/worlds/${view.worldSlug}/devices/${device.id}`;
+              const deviceHref = owner && device !== undefined ? `/worlds/${view.worldSlug}/devices/${device.id}` : undefined;
               return (
                 <MateMindPanel
+                  key={environmentId + selectedMateId}
                   worldId={environmentId}
                   mateId={selectedMateId}
                   mateName={selectedMate?.name ?? "Mate"}

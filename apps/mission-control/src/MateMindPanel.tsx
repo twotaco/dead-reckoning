@@ -142,7 +142,7 @@ export function MateMindPanelDisplay({ mateName, state, deviceHref, onRefresh, o
               : <ul className="mmp-action-list">
                   {state.actions.map((action, index) => (
                     <li key={index} className="mmp-action">
-                      <span className={`mmp-action-state mmp-action-${action.state}`}>{action.state}</span>
+                      <span className={`mmp-action-state mmp-action-${action.state}${action.state === "done" && action.outcome !== null && action.outcome !== "successful" ? `-${action.outcome}` : ""}`}>{action.state === "done" && action.outcome !== null ? action.outcome === "successful" ? "done" : action.outcome === "failed" ? "failed" : "unclear" : action.state}</span>
                       <span>{action.summary}</span>
                     </li>
                   ))}

@@ -878,6 +878,8 @@
 .world-skin .mmp-action { display: flex; align-items: baseline; gap: var(--s2); }
 .world-skin .mmp-action-state { font-size: 0.75rem; font-weight: 600; padding: 0.125rem 0.5rem; border-radius: 999px; border: 1px solid var(--border); color: var(--text-soft); }
 .world-skin .mmp-action-done { color: var(--positive); border-color: var(--positive); }
+.world-skin .mmp-action-done-failed { color: var(--caution); border-color: var(--caution); }
+.world-skin .mmp-action-done-inconclusive { color: var(--muted); }
 .world-skin .wt-crew-select { background: none; border: none; padding: 0; color: var(--text); cursor: pointer; text-align: left; font: inherit; }
 .world-skin .wt-crew-select:hover strong { text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 0.2em; }
 
