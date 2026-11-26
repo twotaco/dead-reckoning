@@ -62,19 +62,32 @@ function mateCrew() {
   ];
 }
 
+function makeWorkspaceSnapshot(deviceStatus: "active" | "inactive" | "none" = "active") {
+  if (deviceStatus === "none") return { devices: [] };
+  return {
+    devices: [{
+      providerId: "prov-1", alias: "Lamp", status: deviceStatus,
+      gateway: null, found: null, paused: false,
+      modelId: "", placement: null, partModelIds: [],
+    }],
+  };
+}
+
 function makeApi(opts: {
   crew?: unknown[];
   thoughts?: MateThoughtRecord[];
   actions?: DeviceActionSummary[];
   thoughtsAsked?: [string, string, number][];
   actionsAsked?: [string, string, number][];
+  deviceStatus?: "active" | "inactive" | "none";
 }) {
   const thoughtsAsked: [string, string, number][] = opts.thoughtsAsked ?? [];
   const actionsAsked: [string, string, number][] = opts.actionsAsked ?? [];
   const crew = opts.crew ?? mateCrew();
-  // Newest first, as the DB returns them (ORDER BY created_at DESC).
+  // Newest first, as the DB returns them (ORDER BY after_sequence DESC, created_at DESC).
   const thoughts = opts.thoughts ?? [thought("2"), thought("1")];
   const actions = opts.actions ?? [mateAction("act-1")];
+  const snapshot = makeWorkspaceSnapshot(opts.deviceStatus ?? "active");
 
   const repositories: Partial<TenantRepositories> = {
     channel: {
@@ -91,6 +104,9 @@ function makeApi(opts: {
         return actions;
       },
     } as unknown as TenantRepositories["deviceActions"],
+    world: {
+      loadWorkspace: async () => snapshot,
+    } as unknown as TenantRepositories["world"],
   };
   const runner: TenantTransactionRunner = { run: async (_context, operation) => operation(repositories as TenantRepositories) };
 
@@ -166,17 +182,20 @@ describe("Character continuity views", () => {
     await api.close();
   });
 
-  it("returns embodiment unverified when no capability is available but some are unverified", async () => {
-    const crew = mateCrew();
-    crew[0] = {
-      ...crew[0]!, body: {
-        ...(crew[0]! as ReturnType<typeof mateCrew>[0]).body,
-        capabilities: [
-          { name: "lamp.colour", kind: "action", summary: "Colour", status: "unverified" },
-        ],
-      },
-    };
-    const { api } = makeApi({ crew });
+  it("returns embodiment unavailable when board device is inactive", async () => {
+    const { api } = makeApi({ deviceStatus: "inactive" });
+    const response = await api.inject({
+      method: "GET",
+      url: `/api/worlds/${WORLD}/mates/${MATE_A}/continuity`,
+      headers: { authorization: "Bearer owner-token" },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().embodiment).toMatchObject({ status: "unavailable" });
+    await api.close();
+  });
+
+  it("returns embodiment unverified when device is not found in workspace snapshot", async () => {
+    const { api } = makeApi({ deviceStatus: "none" });
     const response = await api.inject({
       method: "GET",
       url: `/api/worlds/${WORLD}/mates/${MATE_A}/continuity`,
@@ -229,6 +248,7 @@ describe("Character continuity views", () => {
         recentThoughtsFor: async () => [],
       } as unknown as TenantRepositories["channel"],
       deviceActions: { recentActionsForMate: async () => [] } as unknown as TenantRepositories["deviceActions"],
+      world: { loadWorkspace: async () => makeWorkspaceSnapshot("active") } as unknown as TenantRepositories["world"],
     };
     const runner: TenantTransactionRunner = { run: async (_ctx, op) => op(repos as TenantRepositories) };
     const membership = (userId: string, envId: string): MemberWorld =>

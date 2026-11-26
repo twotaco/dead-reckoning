@@ -1025,7 +1025,7 @@ function projectFound(
  * A board's device is connected as it always was: its board is paired and active. A Gateway's device is connected
  * while its Gateway is online and its last Check_Round had a passing check. Decided from what is stored, with no flag.
  */
-function deviceConnected(device: WorkspaceSnapshot["devices"][number], now: Date): boolean {
+export function deviceConnected(device: WorkspaceSnapshot["devices"][number], now: Date): boolean {
   if (device.gateway === undefined || device.gateway === null) return device.status === "active";
   const online = device.gateway.lastSeenAt !== null && now.getTime() - Date.parse(device.gateway.lastSeenAt) < GATEWAY_ONLINE_MS;
   const inventory = (device.found?.inventory ?? {}) as { parts?: unknown };

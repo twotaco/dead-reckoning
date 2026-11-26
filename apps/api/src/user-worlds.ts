@@ -22,7 +22,7 @@ import { draftPost, fitsLimit, PLATFORMS, PLATFORM_NAMES, PostError, type Platfo
 import type { ChannelMessageRecord, PostMode } from "@dead-reckoning/postgres";
 
 import {
-  CHANNEL_PAGE, channelEntry, deviceActionView, GATEWAY_ONLINE_MS, projectWorld, proposalView, viewPicture,
+  CHANNEL_PAGE, channelEntry, deviceActionView, deviceConnected, GATEWAY_ONLINE_MS, projectWorld, proposalView, viewPicture,
   type ChannelPageView, type MateContinuityView, type ProposalView, type WorldView,
 } from "./animates-world.js";
 import { installCommand, MAX_STILL_BYTES, newPairingCode } from "./controllers.js";
@@ -391,11 +391,12 @@ export class UserWorldsService {
   async getMateInnerLife(accessToken: string | undefined, environmentId: string, mateId: string): Promise<MateContinuityView> {
     const membership = await this.#membership(accessToken, environmentId);
     return this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => {
-      const [mate, crew, thoughts, actionRows] = await Promise.all([
+      const [mate, crew, thoughts, actionRows, snapshot] = await Promise.all([
         repositories.channel.mateById(environmentId, mateId),
         repositories.channel.crew(environmentId),
         repositories.channel.recentThoughtsFor(environmentId, mateId, 10),
         repositories.deviceActions.recentActionsForMate(environmentId, mateId, 5),
+        repositories.world.loadWorkspace(environmentId),
       ]);
       if (mate === null) throw new UserWorldsError("not_found", "Mate not found.");
 
@@ -460,12 +461,18 @@ export class UserWorldsService {
       const embodiment: MateContinuityView["embodiment"] = mate.body === null
         ? { label: "No device", status: "unavailable", reason: "This Mate has no Body yet." }
         : (() => {
-            const caps = mate.body!.capabilities;
-            const hasAvailable = caps.some((c) => c.status === "available");
-            const hasUnverified = caps.some((c) => c.status === "unverified");
-            const status: "available" | "unavailable" | "unverified" = hasAvailable ? "available" : hasUnverified ? "unverified" : "unavailable";
-            const reason = hasAvailable ? "Device is connected." : hasUnverified ? "Device connection not yet verified." : "Device is not connected.";
-            return { label: mate.body!.alias, status, reason };
+            const device = snapshot?.devices.find((d) => d.providerId === mate.body!.providerId);
+            if (device === undefined) {
+              return { label: mate.body!.alias, status: "unverified" as const, reason: "Device status could not be determined." };
+            }
+            const connected = deviceConnected(device, new Date());
+            if (connected) {
+              return { label: mate.body!.alias, status: "available" as const, reason: "Device is online." };
+            }
+            const reason = (device.gateway != null)
+              ? "Device is offline or not responding."
+              : "Board is not paired or active.";
+            return { label: mate.body!.alias, status: "unavailable" as const, reason };
           })();
 
       const actions = actionRows.map((a) => {

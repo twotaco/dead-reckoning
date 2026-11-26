@@ -568,7 +568,7 @@ export class PgChannelRepository implements ChannelRepository {
     const result = await this.client.query<Row>(`
       SELECT * FROM app.mate_thought
       WHERE organization_id = $1 AND environment_id = $2 AND mate_id = $3
-      ORDER BY created_at DESC, id DESC
+      ORDER BY after_sequence DESC, created_at DESC, id DESC
       LIMIT $4
     `, [this.context.organizationId, environmentId, mateId, limit]);
     return result.rows.map(toThought);
