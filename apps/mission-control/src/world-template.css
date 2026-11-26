@@ -840,6 +840,47 @@
 .world-skin .wt-rename-buttons { display: flex; align-items: center; gap: var(--s3); }
 .world-skin .wt-rename .form-error { flex: 1 1 100%; margin: 0; }
 
+/* Mate Mind panel: a Mate's inner life shown in the crew column. */
+.world-skin .mate-mind-panel { display: flex; flex-direction: column; gap: 0; padding: var(--s5); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); }
+.world-skin .mmp-header { display: flex; align-items: center; gap: var(--s3); padding-bottom: var(--s4); border-bottom: 1px solid var(--rule); margin-bottom: var(--s4); }
+.world-skin .mmp-name { flex: 1; font-size: 1.125rem; font-family: var(--font-heading); margin: 0; }
+.world-skin .mmp-actions { display: flex; align-items: center; gap: var(--s2); }
+.world-skin .mmp-refresh,
+.world-skin .mmp-close { background: none; border: 1px solid var(--border); border-radius: var(--r-inner); padding: 0.25rem 0.625rem; color: var(--text); cursor: pointer; font-size: 0.875rem; }
+.world-skin .mmp-refresh:hover,
+.world-skin .mmp-close:hover { background: var(--tint); }
+.world-skin .mmp-loading,
+.world-skin .mmp-error { margin: 0; }
+.world-skin .mmp-error { color: var(--caution); }
+.world-skin .mmp-body { display: flex; flex-direction: column; gap: var(--s5); }
+.world-skin .mmp-section { display: flex; flex-direction: column; gap: var(--s3); }
+.world-skin .mmp-section h4 { margin: 0; font-size: 0.8125rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-family: var(--font-body); }
+.world-skin .mmp-empty { margin: 0; }
+.world-skin .mmp-thought-list,
+.world-skin .mmp-belief-list,
+.world-skin .mmp-knows-list,
+.world-skin .mmp-memory-list,
+.world-skin .mmp-action-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--s3); }
+.world-skin .mmp-thought { display: flex; flex-direction: column; gap: var(--s1); padding: var(--s3); background: var(--field); border-radius: var(--r-inner); }
+.world-skin .mmp-thought-text { margin: 0; }
+.world-skin .mmp-thought-meta { font-size: 0.8125rem; }
+.world-skin .mmp-disposition { display: inline-block; padding: 0.125rem 0.5rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; border: 1px solid var(--border); color: var(--text-soft); margin-right: var(--s2); }
+.world-skin .mmp-disposition-positive { color: var(--positive); border-color: var(--positive); }
+.world-skin .mmp-belief { display: flex; align-items: baseline; gap: var(--s2); }
+.world-skin .mmp-knows-item { display: flex; flex-direction: column; gap: var(--s1); }
+.world-skin .mmp-knows-divider { margin: var(--s2) 0; border: none; border-top: 1px solid var(--rule); }
+.world-skin .mmp-memory { color: var(--text-soft); font-size: 0.9375rem; }
+.world-skin .mmp-status { display: inline-block; padding: 0.125rem 0.5rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; border: 1px solid var(--border); color: var(--text-soft); }
+.world-skin .mmp-status-available { color: var(--positive); border-color: var(--positive); }
+.world-skin .mmp-status-unverified { color: var(--muted); }
+.world-skin .mmp-device-link { display: inline-block; margin-top: var(--s2); color: var(--text); text-decoration: underline; text-decoration-color: var(--border); }
+.world-skin .mmp-device-link:hover { text-decoration-color: currentColor; }
+.world-skin .mmp-action { display: flex; align-items: baseline; gap: var(--s2); }
+.world-skin .mmp-action-state { font-size: 0.75rem; font-weight: 600; padding: 0.125rem 0.5rem; border-radius: 999px; border: 1px solid var(--border); color: var(--text-soft); }
+.world-skin .mmp-action-done { color: var(--positive); border-color: var(--positive); }
+.world-skin .wt-crew-select { background: none; border: none; padding: 0; color: var(--text); cursor: pointer; text-align: left; font: inherit; }
+.world-skin .wt-crew-select:hover strong { text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 0.2em; }
+
 /* On a narrow screen the crew moves under the Channel, and Send is an arrow. */
 @media (max-width: 60rem) {
   .world-skin .wt-channel-layout { grid-template-columns: minmax(0, 1fr); }
