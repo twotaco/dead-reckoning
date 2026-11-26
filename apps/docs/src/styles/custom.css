@@ -1,0 +1,36 @@
+/* Light -- Animates_Look */
+:root {
+  --sl-color-accent:        #F2A541;
+  --sl-color-accent-high:   #B5650A;
+  --sl-color-white:         #17152B;
+  --sl-color-gray-1:        #17152B;
+  --sl-color-gray-2:        #55526E;
+  --sl-color-gray-3:        #E6E1D8;
+  --sl-color-gray-4:        #F7F4EF;
+  --sl-color-gray-5:        #F7F4EF;
+  --sl-color-gray-6:        #FFFFFF;
+  --sl-color-black:         #FFFFFF;
+  --sl-font:                "Figtree", system-ui, sans-serif;
+  --sl-font-system:         "Figtree", system-ui, sans-serif;
+}
+
+/* Dark -- Kiroween_Look */
+[data-theme="dark"] {
+  --sl-color-accent:        #FF9A3C;
+  --sl-color-accent-high:   #FF9A3C;
+  --sl-color-white:         #F3F0FF;
+  --sl-color-gray-1:        #F3F0FF;
+  --sl-color-gray-2:        #B9B5D6;
+  --sl-color-gray-3:        #262A4A;
+  --sl-color-gray-4:        #171A33;
+  --sl-color-gray-5:        #171A33;
+  --sl-color-gray-6:        #0E1022;
+  --sl-color-black:         #0E1022;
+}
+
+/* Fraunces for headings */
+.sl-markdown-content :is(h1, h2, h3, h4),
+.site-title,
+h1#_top {
+  font-family: "Fraunces", Georgia, serif;
+}
