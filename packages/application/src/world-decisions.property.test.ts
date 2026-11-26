@@ -70,7 +70,8 @@ describe("the decisions a Mate is given", () => {
   // Property 4: The same decisions give the same Given_Decisions, in whatever order they are read
   it("is the same for any order of the same decisions", () => {
     fc.assert(fc.property(manyDecisions, fc.integer(), (decisions, seed) => {
-      const shuffled = [...decisions].sort((a, b) => ((a.id.charCodeAt(0) * seed) % 7) - ((b.id.charCodeAt(0) * seed) % 7));
+      const hash = (id: string) => [...id].reduce((h, c) => ((h * 2654435761 + c.charCodeAt(0)) | 0), seed);
+      const shuffled = [...decisions].sort((a, b) => hash(a.id) - hash(b.id));
       expect(givenDecisions(shuffled, clock)).toEqual(givenDecisions(decisions, clock));
     }));
   });

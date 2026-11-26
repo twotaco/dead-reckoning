@@ -185,7 +185,7 @@ export type WorldDecision = Readonly<{
 /** What a new decision is saved with; importance is 3 when not given. */
 export type NewWorldDecision = Readonly<{
   statement: string; status: "open" | "standing"; agreedBy: readonly string[]; sources: readonly unknown[];
-  importance?: number; supersedes?: string; changes?: number; firstAt?: string;
+  importance?: number;
 }>;
 
 /** Active World decisions a World holds at most. */

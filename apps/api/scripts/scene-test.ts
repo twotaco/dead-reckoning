@@ -334,12 +334,12 @@ async function play(file: string): Promise<Played> {
           sources: decision.sources, establishedAt: now(), importance: decision.importance ?? 3, history: [], changes: 0, firstAt: now() });
         return [];
       },
-      supersedWorldDecision: async (_env: string, supersededId: string, decision: { statement: string; status: "open" | "standing"; agreedBy: readonly string[]; sources: readonly unknown[]; importance?: number; changes?: number; firstAt?: string }) => {
+      supersedWorldDecision: async (_env: string, supersededId: string, decision: { statement: string; status: "open" | "standing"; agreedBy: readonly string[]; sources: readonly unknown[]; importance?: number }) => {
         const at = worldDecisions.findIndex((held) => held.id === supersededId);
         if (at < 0) return false;
         const [superseded] = worldDecisions.splice(at, 1);
         worldDecisions.push({ id: `decision-${++decisionCount}`, statement: decision.statement, status: decision.status, agreedBy: decision.agreedBy,
-          sources: decision.sources, establishedAt: now(), importance: decision.importance ?? superseded!.importance,
+          sources: decision.sources, establishedAt: now(), importance: decision.importance ?? 3,
           changes: superseded!.changes + 1, firstAt: superseded!.firstAt,
           history: [{ statement: superseded!.statement, status: superseded!.status, establishedAt: superseded!.establishedAt, retiredAt: now() }, ...superseded!.history].slice(0, DECISION_HISTORY_GIVEN) });
         return true;
