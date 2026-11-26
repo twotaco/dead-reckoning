@@ -1,0 +1,47 @@
+---
+title: "Set up with Kiro"
+description: "How to install the Animates power in Kiro, create an Agent Connection, and use Kiro to add a device and its Mate."
+---
+
+The Animates power for Kiro lets you add a device and its Mate to your World by asking Kiro in plain words. Kiro proposes each step; you approve it in Animates.
+
+Kiro can only propose. It cannot approve, decline, or apply any proposal. You decide every step in the **Agent access** tab of your World.
+
+## Install the Animates power
+
+1. In Kiro, open the **Powers** panel.
+2. Choose **Add Custom Power**.
+3. Choose **Import power from a folder** and pick the `powers/animates-onboarding/` folder from a local copy of the repository.
+
+## Create an Agent Connection
+
+1. In the Animates web app, open your World and go to the **Agent access** tab.
+2. Create a new Agent Connection.
+3. Give it these four permissions: `inspect_world_setup`, `inspect_registry`, `draft_device_setup`, and `draft_mate_onboarding`.
+4. Copy the credential that appears. It is shown once — copy it now.
+
+![The Agent access tab of a World, showing connections and their permissions](../../assets/screenshots/world-access-light.png)
+
+## Store the credential
+
+Store the credential as `ANIMATES_AGENT_TOKEN` in the environment Kiro starts from:
+
+```sh
+export ANIMATES_AGENT_TOKEN=<your-credential>
+```
+
+Never put the credential in a file you commit to a repository.
+
+Start Kiro from the same terminal after you set the variable. If Kiro is already running, quit it and start it again — a running Kiro does not see variables set after it started.
+
+## Ask Kiro to add a device
+
+Ask Kiro something like "add my camera to my World". Kiro will:
+
+1. check the connection and confirm which World it is working in;
+2. look at what the World already has and find your model in the registry;
+3. propose the device — you approve it in Animates;
+4. propose a Mate for the device — you approve that too;
+5. tell you to open the device page in Animates and verify the capabilities.
+
+If your device model is not in the registry yet, Kiro will say so and stop. New devices are added to a World during its setup, and their models then show up in the registry.
