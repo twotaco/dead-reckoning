@@ -2,25 +2,24 @@
 
 ## Overview
 
-The story adds one recording loop per camera to the Gateway's existing detection path, a clip upload endpoint that parallels the existing stills endpoint, a link-clip API to append the clip's `mediaId` to its Observation, a signed-URL playback route, and clip rendering in Mission Control.
+The story adds one recording loop per camera to the Gateway's existing detection path, a clip upload endpoint that parallels the existing stills endpoint, a signed-URL playback route, and clip rendering in Mission Control.
 
 What stays the same:
 
-- **Detection observation path.** The Gateway sends the still and the Observation the moment a detection fires, exactly as now. The clip is linked afterwards and does not delay the Mate's wake.
-- **`app.media_object` schema.** The table already carries `media_kind IN ('still', 'clip', 'audio')` and `mime_type IN ('image/jpeg', 'image/png', 'video/mp4', 'audio/L16')`, so no column or constraint change is needed.
+- **Detection observation path.** The Gateway sends the still and the Observation the moment a detection fires, exactly as now. The clip is uploaded afterwards and does not delay the Mate's wake. The Observation is never modified after it is written.
+- **`app.media_object` schema.** The table already carries `media_kind IN ('still', 'clip', 'audio')` and `mime_type IN ('image/jpeg', 'image/png', 'video/mp4', 'audio/L16')`, so no column or constraint change to those values is needed.
 - **Daily Episode assembly.** The episodes repository already queries `media_kind IN ('still', 'clip')` and the assembler already renders clip items. A registered available clip is automatically available to the next episode.
-- **Agent read path.** The `read_events_since` tool already returns `mediaIds` on Observation events. A clip mediaId in that array is returned like any other, and the `see_pictures` permission already extends to include signed URLs for media the response lists.
+- **Agent read path.** The `read_events_since` tool already returns `mediaIds` on Observation events. Clips are added to this list by querying `app.media_object WHERE observation_id = obs_id AND media_kind = 'clip' AND status = 'available'`.
 
 What is new:
 
-- One Protocol_Setting pair on `rtsp-onvif` (`clipSeconds`, `maxClipMegabytes`), and the Gateway's handling of them.
-- A `ClipRecorder` class in `animates_gateway.py` that uses ffmpeg to capture a fixed-length segment from the RTSP stream.
-- `POST /api/gateway/devices/:deviceId/clips` — clip upload, symmetric with the stills endpoint.
-- `POST /api/gateway/devices/:deviceId/observations/:observationId/clips` — link a clip to an Observation.
+- Three Protocol_Settings on `rtsp-onvif` (`clipStreamPath`, `clipSeconds`, `maxClipMegabytes`) and two new ones (`clipMegabytesPerDay`), handled by the Gateway.
+- An `observation_id` nullable column on `app.media_object`, linking a clip to its detection Observation without modifying the Observation after it is written.
+- A `ClipRecorder` class in `animates_gateway.py` that uses ffmpeg to capture a fixed-length segment from the camera's sub-stream.
+- `POST /api/gateway/devices/:deviceId/clips?observationId=:id` — clip upload, symmetric with the stills endpoint.
 - `GET /api/worlds/:environmentId/clips/:clipId` — time-limited signed URL for playback.
 - `clipUrl: string | null` on `ChannelEntry` and on the device-page observation view, computed at read time.
 - `Clip_Player` component in Mission Control.
-- DB function `app.link_clip_to_observation` and its RLS grant.
 
 ## Architecture
 
@@ -30,101 +29,86 @@ The `RtspOnvifDriver` already calls `_on_detection_start` when a detection fires
 
 `ClipRecorder` behaviour:
 
-- **No open recording:** start ffmpeg in the background (`subprocess.Popen`), set `_end_at = time.monotonic() + clip_seconds`, save the detection's Observation id.
+- **No open recording:** check the daily budget (`_bytes_today >= clip_megabytes_per_day * 1_048_576`); if over budget, skip clip (log once per day) and return. Otherwise start ffmpeg in the background (`subprocess.Popen`), set `_end_at = time.monotonic() + clip_seconds`, save the detection's Observation id.
 - **Open recording:** extend `_end_at = min(time.monotonic() + clip_seconds, _start_at + 5 * clip_seconds)`; no new ffmpeg process.
 - **A watchdog thread** (one per driver, already running in the motion-event thread group) checks every second: if `time.monotonic() >= _end_at`, it sends SIGTERM to ffmpeg, waits up to 5 s, then calls `_finish()`.
 
 `_finish()`:
 1. Checks the clip's byte size; if it exceeds `max_clip_megabytes * 1_048_576`, truncates the file (by moving to a size-capped copy) and logs.
-2. Calls `upload_clip_for_device()` → `POST /api/gateway/devices/:deviceId/clips` → returns `mediaId`.
-3. Calls `link_clip_to_observation()` → `POST /api/gateway/devices/:deviceId/observations/:observationId/clips` → no body, returns `{ status: "ok" }`.
-4. Both calls go through the outbox on failure, same as Observations.
-5. Deletes the temp file.
+2. Calls `upload_clip_for_device()` → `POST /api/gateway/devices/:deviceId/clips?observationId=<obs_id>` → returns `mediaId`.
+3. On success, adds the clip's byte size to the per-camera daily counter.
+4. Both the upload and any retry go through the outbox on failure, same as Observations. The temp file is kept for up to 6 hours; after that it is deleted and a warning is logged.
+5. Deletes the temp file on success.
+
+**To disable clip recording without a Gateway update:** set `clipMegabytesPerDay` to 0 in the device's protocol settings via Mission Control. The Gateway reads this setting on startup and on each assignment refresh; a value of 0 means no clips are recorded for that camera.
 
 **ffmpeg command for clip recording:**
 ```
-ffmpeg -rtsp_transport tcp -i rtsp://USERNAME:PASSWORD@ADDRESS:STREAMPORT/STREAMPATH
+ffmpeg -rtsp_transport tcp -i rtsp://USERNAME:PASSWORD@ADDRESS:STREAMPORT/CLIPSTREAMPATH
        -t CLIP_SECONDS -c copy -movflags +faststart -y /tmp/animates-gateway/clip-DEVICE_ID-TIMESTAMP.mp4
 ```
 
 - `-c copy`: no re-encode (Requirement 1.2).
 - `-movflags +faststart`: places the MP4 index at the front so playback starts quickly.
 - `-t CLIP_SECONDS`: stops at the target duration; the watchdog also stops it if the size limit is hit first (Requirement 1.5).
+- `CLIPSTREAMPATH` comes from the `clipStreamPath` Protocol_Setting (default `stream2`), not from the main `stream_path` used for stills.
 - The URL carries the camera credentials; the same redact path that guards stills applies here (Requirement 4.3 of Home Gateway).
 - ffmpeg is already a declared dependency; no new tool check is needed (Requirement 2.7 of Home Gateway).
 
+**ffmpeg connection delay.** ffmpeg needs 1–3 seconds to connect to the RTSP stream after launch. The clip therefore does not start at the exact moment of detection. `captured_at` on `app.media_object` is set to the ffmpeg launch time (when `_finish()` runs). The detection timestamp is `app.observation.created_at`. Readers can compute the delay as `media_object.captured_at − observation.created_at`; it is typically 1–3 s. The Daily Episode and Channel should not imply the clip shows the moment of detection.
+
+**Daily bandwidth sizing (Dead Reckoning World, Nov 25 2026):** Production logs showed 146 total observation worker jobs and 128 slow still uploads (>1 s) in one day. Gateway detection observation POSTs complete in under 1 second and do not appear in the slow-request log, so the exact camera detection count is not directly observable from logs; estimated at ~40 camera ONVIF detections per day for the cottage deck camera. The Tapo C520WS sub-stream runs at approximately 512 Kbps at 640×360, yielding ~640 KB per 10-second clip. At 40 detections per day: 40 × 640 KB ≈ 25 MB, well within the 200 MB daily budget default. Setting `clipMegabytesPerDay = 0` disables clips entirely without a Gateway update.
+
 Pan-tilt guard: `ClipRecorder.detection()` checks the driver's `_steering_hold` flag (already set during pan-tilt moves). If the flag is set, the clip is not started (Requirement 1.7).
 
-### Database (migration 087)
+### Database (migration 1762100000088)
 
 **`catalog.connection_protocol` update:**
 ```sql
 UPDATE catalog.connection_protocol
 SET version = 2,
     settings = settings
-      || '{"clipSeconds":{"unit":"seconds","min":10,"max":300,"default":10},
-           "maxClipMegabytes":{"unit":"megabytes","min":1,"max":100,"default":50}}'::jsonb
+      || '{"clipStreamPath":{"unit":"path","default":"stream2"},
+           "clipSeconds":{"unit":"seconds","min":10,"max":300,"default":10},
+           "maxClipMegabytes":{"unit":"megabytes","min":1,"max":100,"default":10},
+           "clipMegabytesPerDay":{"unit":"megabytes","min":0,"max":2000,"default":200}}'::jsonb
 WHERE slug = 'rtsp-onvif';
 ```
 
 The `check_gateway_ways()` trigger validates that model-level defaults for new settings are in range, so no trigger change is required.
 
-**`app.link_clip_to_observation`:**
+**`observation_id` column on `app.media_object`:**
 ```sql
-CREATE FUNCTION app.link_clip_to_observation(
-  p_token_hash bytea,
-  p_device_id  uuid,
-  p_obs_id     uuid,
-  p_media_id   uuid
-) RETURNS void LANGUAGE plpgsql SECURITY DEFINER ...
+ALTER TABLE app.media_object
+  ADD COLUMN observation_id uuid REFERENCES app.observation(id) ON DELETE SET NULL;
 ```
 
-The function:
-1. Calls `app.resolve_gateway_device(p_token_hash, p_device_id)` and checks the result is non-null.
-2. Checks `app.media_object WHERE id = p_media_id AND media_kind = 'clip' AND status = 'available' AND environment_id = (resolved environment)`.
-3. Checks `app.observation WHERE id = p_obs_id AND provider_id = (resolved device)`.
-4. `UPDATE app.observation SET media_ids = array_append(media_ids, p_media_id) WHERE id = p_obs_id`.
-5. Raises `22023` if any check fails.
+This column is nullable. Stills and periodic media objects leave it null. When a clip is uploaded with an `?observationId` query parameter, the API validates that the observation belongs to the same device as the uploading gateway token and stores the value. The existing INSERT RLS policy on `app.media_object` already permits the gateway to INSERT rows; no new RLS policy on the Observation table is needed.
 
-Row-level security on `app.observation` already allows `environment_gateway` principals to INSERT observations. The UPDATE for appending a clip `mediaId` is a narrower operation and is added as a separate `media_upload` policy on UPDATE, so existing insert policies are unchanged.
-
-**Migration number:** `1762100000087_camera_detections_with_clips.sql`. Confirm this is the next free number on `origin/main` before writing the migration.
+**Migration number:** `1762100000088_camera_detections_with_clips.sql`. Confirm this is the next free number on `origin/main` before writing the migration.
 
 ### API
 
-#### `POST /api/gateway/devices/:deviceId/clips`
+#### `POST /api/gateway/devices/:deviceId/clips?observationId=:observationId`
 
-Symmetric with `POST /api/gateway/devices/:deviceId/stills`. 
+Symmetric with `POST /api/gateway/devices/:deviceId/stills`.
 
 - Content-type: `video/mp4`.
-- Body limit: `MAX_CLIP_BYTES = maxClipMegabytes * 1_048_576`. Because `maxClipMegabytes` is a per-device setting, a fixed server-side cap of 100 MiB (the maximum allowed value) is used for the HTTP body limit; the Gateway enforces the per-device cap before uploading.
-- Handler: `gateways.addClip(token, deviceId, mp4Bytes)`.
+- Body limit: `MAX_CLIP_BYTES = 100 * 1024 * 1024`. The Gateway enforces the per-device cap before uploading.
+- Query param `observationId` (UUID, optional — if present, the endpoint verifies the observation belongs to the device before storing it).
+- Handler: `gateways.addClip(token, deviceId, observationId, mp4Bytes)`.
 - `addClip` mirrors `addStill` but uses `media_kind = 'clip'` and stores under `org/{org}/env/{env}/clips/{mediaId}.mp4`.
 - Returns `{ mediaId: string }`.
 
 ```
-POST /api/gateway/devices/:deviceId/clips
+POST /api/gateway/devices/:deviceId/clips?observationId=<uuid>
 Content-Type: video/mp4
 ← 200 { mediaId: "..." }
 ```
 
-#### `POST /api/gateway/devices/:deviceId/observations/:observationId/clips`
-
-Links a clip to an Observation. No request body.
-
-- Path params: `deviceId` (UUID), `observationId` (UUID).
-- Query param: `clipId` (UUID of the uploaded clip's mediaId).
-- Handler calls `app.link_clip_to_observation(tokenHash, deviceId, observationId, clipId)`.
-- Returns `{ status: "ok" }` on success; 404 when the observation or clip is not found; 403 when the gateway doesn't own the device.
-
-```
-POST /api/gateway/devices/:deviceId/observations/:observationId/clips?clipId=<uuid>
-← 200 { status: "ok" }
-```
-
 #### `GET /api/worlds/:environmentId/clips/:clipId`
 
-Returns a time-limited signed URL. Available to environment members. 
+Returns a time-limited signed URL. Available to environment members.
 
 - Checks `app.media_object WHERE id = clipId AND environment_id = environmentId AND media_kind = 'clip' AND status = 'available'`.
 - Generates a pre-signed S3 `GetObject` URL valid for 300 seconds (5 minutes, same as episodes).
@@ -135,7 +119,7 @@ The same route exists on the agent-connection side under `/api/world/clips/:clip
 
 ### Channel view: `clipUrl` on entries and observations
 
-`channelEntry` in `animates-world.ts` already calls `stillKey()` to get the first available JPEG from the message's `mediaIds`. A parallel `clipKey()` function looks for the first available MP4:
+`channelEntry` in `animates-world.ts` already calls `stillKey()` to get the first available JPEG from the message's `mediaIds`. A parallel `clipKey()` function looks for the first available MP4 among the message's `mediaIds`:
 
 ```ts
 async clipKey(environmentId: string, mediaIds: readonly string[]): Promise<string | null>
@@ -145,15 +129,15 @@ async clipKey(environmentId: string, mediaIds: readonly string[]): Promise<strin
   // LIMIT 1
 ```
 
+For the **device-page observation view**, clips are found differently: by querying `app.media_object WHERE observation_id = obs_id AND media_kind = 'clip' AND status = 'available' LIMIT 1`. This uses the new `observation_id` column.
+
 `ChannelEntry` gains an optional field:
 ```ts
 clipUrl: string | null;
 ```
 computed by calling the new `GET /api/worlds/:environmentId/clips/:clipId` route with the first clip mediaId found in the message's `mediaIds`.
 
-The device-page Observation view similarly gets a `clipUrl` field.
-
-The `read_events_since` response already returns `mediaIds` on Observation events. With `see_pictures`, the event's picture URL is a signed still URL. Clip URLs are added alongside it, via the same `clips` route, also under `see_pictures`.
+The `read_events_since` response already returns `mediaIds` on Observation events. Clip mediaIds are added to this array by looking up `app.media_object WHERE observation_id = obs_id AND media_kind = 'clip' AND status = 'available'`. With `see_pictures`, the event's picture URL is a signed still URL; clip URLs are added alongside it via the same `clips` route, also under `see_pictures`.
 
 ### Mission Control: `ClipPlayer` component
 
@@ -161,7 +145,7 @@ A `ClipPlayer` component wraps a `<video>` element. It is styled like the `Episo
 
 It respects `prefers-reduced-motion` by showing static controls without auto-advance animation.
 
-**Device page:** in the observation list, below the still thumbnail, when `observation.clipUrl !== null`, a `<ClipPlayer>` is rendered.
+**Device page:** in the observation list, below the still thumbnail, when a clip exists for the observation (found via `observation_id`), a `<ClipPlayer>` is rendered.
 
 **Channel:** in `ChannelTab` and `Platform.tsx`, when `entry.clipUrl !== null`, a `<ClipPlayer>` is rendered below the picture (or in the picture's position when there is no still).
 
@@ -174,38 +158,35 @@ A message that shows a clip also sets `showedPicture = true` for the existing "s
 | Addition | Description |
 |---|---|
 | `ClipRecorder` class | Per-device clip recording state machine; `detection(obs_id)`, `extend()`, `_finish()`, `stop()` |
-| `upload_clip_for_device()` | Like `upload_still_for_device()` but POST to `/clips` with `video/mp4` |
-| `link_clip_to_observation()` | POST to `/observations/:id/clips?clipId=:mediaId` |
+| `upload_clip_for_device()` | Like `upload_still_for_device()` but POST to `/clips?observationId=...` with `video/mp4` |
 | `RtspOnvifDriver._on_detection_start` | Calls `self._clip_recorder.detection(obs_id)` after sending the observation |
 | `GATEWAY_PROGRAM_VERSION` bump | Required any time the program changes (Requirement 9.11 of Home Gateway) |
 
-### `packages/postgres/migrations/1762100000087_camera_detections_with_clips.sql`
+### `packages/postgres/migrations/1762100000088_camera_detections_with_clips.sql`
 
 | Change | Reason |
 |---|---|
-| `UPDATE catalog.connection_protocol ... SET settings += {clipSeconds, maxClipMegabytes}` | Requirement 7.1, 7.2 |
-| `CREATE FUNCTION app.link_clip_to_observation(...)` | Requirement 2.1, 2.3 |
-| `CREATE POLICY observation_update_clip ON app.observation FOR UPDATE ...` | Authorises the gateway to append a clip mediaId |
+| `UPDATE catalog.connection_protocol ... SET settings += {clipStreamPath, clipSeconds, maxClipMegabytes, clipMegabytesPerDay}` | Requirements 7.1–7.4 |
+| `ALTER TABLE app.media_object ADD COLUMN observation_id uuid REFERENCES app.observation(id) ON DELETE SET NULL` | Requirements 2.1, 2.3; observation immutability |
 
 ### `packages/postgres/src/channel-repository.ts`
 
 | Addition | Description |
 |---|---|
-| `clipKey(environmentId, mediaIds)` | Finds the first available clip's object key |
+| `clipKey(environmentId, mediaIds)` | Finds the first available clip's object key from a media_ids array |
+| `clipKeyForObservation(environmentId, observationId)` | Finds the first available clip via `observation_id` column |
 
 ### `apps/api/src/gateways.ts`
 
 | Addition | Description |
 |---|---|
-| `addClip(token, deviceId, mp4)` | Uploads clip to S3 and registers it |
-| `linkClip(token, deviceId, observationId, clipId)` | Calls `app.link_clip_to_observation` |
+| `addClip(token, deviceId, observationId, mp4)` | Uploads clip to S3, verifies observationId if present, registers it |
 
 ### `apps/api/src/app.ts`
 
 | Addition | Description |
 |---|---|
-| `POST /api/gateway/devices/:deviceId/clips` | Clip upload route |
-| `POST /api/gateway/devices/:deviceId/observations/:observationId/clips` | Link-clip route |
+| `POST /api/gateway/devices/:deviceId/clips` | Clip upload route (accepts optional `?observationId`) |
 | `GET /api/worlds/:environmentId/clips/:clipId` | Clip play route (member) |
 | `GET /api/world/clips/:clipId` | Clip play route (agent MCP) |
 
@@ -222,28 +203,28 @@ A message that shows a clip also sets `showedPicture = true` for the existing "s
 |---|---|
 | `ClipPlayer.tsx` | Shared clip player component |
 | `ChannelTab.tsx` | Renders `<ClipPlayer>` when `entry.clipUrl !== null` |
-| `DevicePage.tsx` | Renders `<ClipPlayer>` on observation cards with a clip |
+| `DevicePage.tsx` | Renders `<ClipPlayer>` on observation cards with a clip (found via `observation_id`) |
 | `Platform.tsx` / related tests | Updated to include `clipUrl` field in fixture data |
 
 ## Data Models
 
-### `app.media_object` (unchanged)
+### `app.media_object` (new column only)
 
-Already supports `media_kind = 'clip'` and `mime_type = 'video/mp4'`. Clips are stored with `status = 'available'` and `captured_at` from the ffmpeg start time.
+Already supports `media_kind = 'clip'` and `mime_type = 'video/mp4'`. Clips are stored with `status = 'available'` and `captured_at` from the ffmpeg launch time. The new `observation_id` column (nullable uuid FK to `app.observation`) is set at clip upload time when the gateway passes `?observationId`.
 
-### `app.observation.media_ids` (unchanged column, new update path)
+### `app.observation.media_ids` (unchanged)
 
-An existing `uuid[]` column. The new `app.link_clip_to_observation` function appends a clip's `mediaId` to it after recording. The existing insert path still sets `media_ids` from the initial still upload; the array may contain both a still mediaId and a clip mediaId after linking.
+An existing `uuid[]` column. Stills continue to be linked here via the existing insert path. The clip is **not** appended to this array; it is found via `media_object.observation_id` instead, keeping the Observation immutable after it is first written.
 
 ### `catalog.connection_protocol` (updated, not new)
 
-The `rtsp-onvif` row's `settings` JSONB is extended with `clipSeconds` and `maxClipMegabytes`. The row's `version` is incremented to 2.
+The `rtsp-onvif` row's `settings` JSONB is extended with `clipStreamPath`, `clipSeconds`, `maxClipMegabytes`, and `clipMegabytesPerDay`. The row's `version` is incremented to 2.
 
 ## Correctness Properties
 
 ### Property 1: A clip only links to an Observation the same Gateway owns
 
-For any Gateway token, any device, and any observation id, `app.link_clip_to_observation` succeeds only when the observation belongs to the same device the Gateway is currently assigned to, the clip belongs to the same World, and the clip is `available`.
+For any Gateway token, any device, and any observation id, the clip upload endpoint stores `observation_id` only when the observation belongs to the same device the Gateway is currently assigned to and the clip belongs to the same World.
 
 **Validates: Requirement 2.3, 2.4.**
 
@@ -263,10 +244,11 @@ For any detection, the Observation and its still are sent before clip recording 
 
 - **ffmpeg missing:** existing `tool_missing_message` path; every still check and clip attempt fails with the install line. Already covered by Home Gateway Requirement 2.7.
 - **ffmpeg crash during recording:** `ClipRecorder._finish()` notices the process returned non-zero; logs the error; does not upload; deletes the temp file.
-- **Clip upload fails:** retried via the outbox; the Observation is already sent; the clip is simply absent from the Observation until the retry succeeds.
-- **Link-clip call fails:** retried via the outbox; the Observation and its still remain visible.
+- **Clip upload fails:** retried via the outbox for up to 6 hours; the Observation and its still remain visible. After 6 hours the temp file is deleted and a warning is logged.
 - **Size limit hit:** clip is stopped early, uploaded as-is, logged.
 - **Pan-tilt move in progress:** clip not started; detection Observation still sent with still (Requirement 1.7).
+- **Daily budget reached:** clip not started; detection Observation still sent with still; logged once per day (Requirement 1.8).
+- **To disable clips without a Gateway update:** set `clipMegabytesPerDay` to 0 in the device's protocol settings via Mission Control. The Gateway reads this on startup and on each assignment refresh.
 - **Device unassigned after recording starts:** `ClipRecorder.stop()` is called by the driver's `stop()`; ongoing ffmpeg is terminated; temp file deleted (Requirement 8.4).
 - **403 on clip play route:** returned when the caller has no environment access.
 - **404 on clip play route:** returned when no available clip with that id exists in that environment.
@@ -274,28 +256,28 @@ For any detection, the Observation and its still are sent before clip recording 
 ## Testing Strategy
 
 **Database** (`POSTGRES_TEST_DATABASE_URL` required):
-- `app.link_clip_to_observation` links successfully for an observation and clip in the same World assigned to the same Gateway; refuses for a clip in another World; refuses a still-kind media item; refuses a non-available clip; refuses an observation from a different device.
-- The observation `UPDATE` policy denies a non-gateway principal.
+- The `observation_id` column is nullable; inserting a clip with and without it succeeds; inserting with an `observation_id` from a different environment fails at the application-verification layer.
 - The migration applies on a fresh database; the Down section restores the earlier state.
 - `packages/postgres/MIGRATIONS.md` and `migrations.test.ts` are updated; existing tests pass.
 
 **API** (`apps/api/src/camera-detections.test.ts`, `apps/api/src/camera-detections.integration.test.ts`):
 - Clip upload: authenticated gateway returns `mediaId`; refused for bad token; refused for 413 on over-size body; correct S3 key form; `media_kind = 'clip'` and `status = 'available'` after upload.
-- Link-clip: succeeds for a valid observation and clip; refused for a clip not in the World; refused for an observation from a different device.
+- Clip upload with valid `observationId`: stores `observation_id` in `app.media_object`; refuses when observation belongs to a different device.
 - Clip play: member gets a signed URL; non-member gets 403; non-existent clip gets 404.
 - `channelEntry()` returns `clipUrl: null` when no clip is in `mediaIds`; returns a URL when one is.
+- `clipKeyForObservation()` returns the clip's key when one is linked via `observation_id`.
 
 **Gateway** (`packages/gateway/test_animates_gateway.py`):
 - `ClipRecorder.detection()` starts ffmpeg on first call, extends `_end_at` on second call, does not exceed 5 × `clip_seconds`.
 - `ClipRecorder` does not start when pan-tilt hold is active.
-- `upload_clip_for_device()` sends a `video/mp4` POST and returns the `mediaId`.
-- `link_clip_to_observation()` sends the right route with the right query param.
-- The settings command accepts `clipSeconds` and `maxClipMegabytes` within range and refuses out-of-range values.
+- `ClipRecorder` does not start when daily budget is exhausted; logs once per day.
+- `upload_clip_for_device()` sends a `video/mp4` POST with `?observationId=...` and returns the `mediaId`.
+- The settings command accepts `clipStreamPath`, `clipSeconds`, `maxClipMegabytes`, and `clipMegabytesPerDay` within range and refuses out-of-range values.
 
 **Mission Control** (`apps/mission-control/src/`):
 - `ClipPlayer` renders a `<video>` after the link is fetched; shows "Play" before the fetch.
 - Channel entry with `clipUrl` renders the player; one without does not.
-- Device observation card with `clipUrl` renders the player.
+- Device observation card with a linked clip renders the player.
 
 **Live check** (Group 3, owner only):
 - Confirm on the deck camera that a nightly visitor triggers a Clip_Recording.
