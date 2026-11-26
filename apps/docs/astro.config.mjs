@@ -9,7 +9,6 @@ export default defineConfig({
 	integrations: [
 		starlight({
 			title: 'Animates Docs',
-			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/twotaco/dead-reckoning' }],
 			customCss: ['./src/styles/custom.css'],
 			head: [
 				{ tag: 'link', attrs: { rel: 'preconnect', href: 'https://fonts.googleapis.com' } },

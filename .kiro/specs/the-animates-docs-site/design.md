@@ -75,9 +75,13 @@ Starlight exposes its own CSS variables on `:root` and `[data-theme="dark"]`. Th
   --sl-color-black:         #FFFFFF;
   --sl-font:                "Figtree", system-ui, sans-serif;
   --sl-font-system:         "Figtree", system-ui, sans-serif;
-  --sl-text-h1:             "Fraunces", Georgia, serif;
-  --sl-text-h2:             "Fraunces", Georgia, serif;
-  --sl-text-h3:             "Fraunces", Georgia, serif;
+}
+
+/* Fraunces for headings */
+.sl-markdown-content :is(h1, h2, h3, h4),
+.site-title,
+h1#_top {
+  font-family: "Fraunces", Georgia, serif;
 }
 
 /* Dark — Kiroween_Look */
@@ -123,17 +127,19 @@ head: [
 Flow:
 
 1. Open headless Chromium. Load the Saved_Session from `/home/ec2-user/animates-session.json`.
-2. Open `https://animates.world/` and check: if the sign-in page appears, print an expiry message and exit 1.
+2. For public pages (`/`, `/sign-in`, `/registry`): navigate without loading the saved session (signed out).
 3. For each Screenshot_Page, in this order:
-   a. Set `animates.kiroween` to `off` in localStorage (via `page.evaluate`).
+   a. Set `animates.kiroween` to `off` in localStorage (via `page.evaluate`) **before** navigating to the page.
    b. Navigate to the page and wait for content (`networkidle` or the expected selector).
    c. Capture `<page>-light.png` at 1440 × 900.
-   d. Set `animates.kiroween` to `on` in localStorage.
+   d. Set `animates.kiroween` to `on` in localStorage **before** the next navigation.
    e. Reload the page and wait.
    f. Capture `<page>-dark.png` at 1440 × 900.
 4. For the `#crew` tab, collect all device links from the tab, then visit each device page and its four tabs (`#test`, `#can-do`, `#activity`, `#setup`), capturing each.
 5. After all pages, save the browser context's storage state back to `/home/ec2-user/animates-session.json`.
 6. Close the browser and exit 0.
+
+Screenshots are committed to the repository in `src/assets/screenshots/`.
 
 The script never presses a button, fills a field, or makes a request other than navigation.
 

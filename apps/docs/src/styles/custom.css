@@ -12,9 +12,6 @@
   --sl-color-black:         #FFFFFF;
   --sl-font:                "Figtree", system-ui, sans-serif;
   --sl-font-system:         "Figtree", system-ui, sans-serif;
-  --sl-text-h1:             "Fraunces", Georgia, serif;
-  --sl-text-h2:             "Fraunces", Georgia, serif;
-  --sl-text-h3:             "Fraunces", Georgia, serif;
 }
 
 /* Dark -- Kiroween_Look */
@@ -29,4 +26,11 @@
   --sl-color-gray-5:        #171A33;
   --sl-color-gray-6:        #0E1022;
   --sl-color-black:         #0E1022;
+}
+
+/* Fraunces for headings */
+.sl-markdown-content :is(h1, h2, h3, h4),
+.site-title,
+h1#_top {
+  font-family: "Fraunces", Georgia, serif;
 }
