@@ -33,19 +33,21 @@ It builds on:
 
 #### Acceptance criteria
 
-1. WHEN a signed-in member of a World views the Channel tab and clicks a Mate in the crew list, THE Dead_Reckoning_System SHALL open the Mind panel for that Mate.
+1. WHEN a signed-in member of a World views the Channel tab and clicks a Mate in the crew list, THE Dead_Reckoning_System SHALL open the Mind panel for that Mate. The crew list row opens the Mind panel for every signed-in member; the panel's Body section shows an "Open device" link in place of the row link that A quiet Channel Requirement 5 placed on each row (see Replaced requirements below).
 2. The Mind panel SHALL show, for the selected Mate:
    a. Its most recent Thoughts, newest first, up to 10, each showing the thought text, the reason behind it, whether it spoke from that thought, and when it was formed.
    b. Its active Beliefs (not retired), each showing its summary, disposition, and reason.
    c. Its Relationships with other Mates, each showing the other Mate's name and the relationship summary and reason.
    d. Its Person records, each showing the person's name and the most recent three learned items.
    e. Its Memory titles (not retired), newest first, up to 20.
-   f. Its embodiment status: whether its Body (device) is available, unavailable, or unverified, with its reason.
+   f. Its embodiment status: whether its Body (device) is available, unavailable, or unverified, with its reason. WHEN the Mate has a device, the Body section SHALL include an "Open device" link to that device's page (the same destination as the row link described in A quiet Channel Requirement 5).
    g. Its most recent device Actions, newest first, up to 5, each showing the capability name, state, outcome, summary, and time.
 3. THE Dead_Reckoning_System SHALL NOT show the Mind panel to public visitors who are not signed-in members of the World.
 4. WHEN no Beliefs, Relationships, Person records, Memories, or Actions exist yet, the panel SHALL say so clearly rather than showing empty sections.
 5. The panel SHALL have a close control that returns the right column to the crew list.
 6. WHEN the panel is open, THE Dead_Reckoning_System SHALL load its data from a new API endpoint and SHALL NOT send continuity in the World's main World view.
+7. The panel SHALL be legible under the World's own skin (custom CSS properties) and under the default look, with no hardcoded colors or fonts.
+8. The panel SHALL be usable on a phone-width screen (320 px and up): when the Channel stacks vertically, the panel SHALL be accessible as a full-width overlay or by scrolling, and all text SHALL remain readable without horizontal scrolling.
 
 ### Requirement 2: API endpoint for a Mate's inner life
 
@@ -54,7 +56,7 @@ It builds on:
 #### Acceptance criteria
 
 1. `GET /api/worlds/:environmentId/mates/:mateId/continuity` SHALL return a `MateContinuityView` for the named Mate.
-2. The endpoint SHALL require a valid member session for the World named by `environmentId`.
+2. The endpoint SHALL require a valid member session for the World named by `environmentId`. A request with no session or a session for a different World SHALL receive 403.
 3. WHEN `mateId` is not a Mate in the named World, the endpoint SHALL return 404.
 4. The `MateContinuityView` SHALL contain:
    - `thoughts`: the Mate's most recent Thoughts from `app.mate_thought`, newest first, up to 10, each with `text`, `reason`, `spoke`, and `at`.
@@ -63,6 +65,12 @@ It builds on:
    - `people`: each with `name` (the person's display name) and `learned` (the person's most recent three entries, oldest first).
    - `memories`: non-retired Memory titles, newest first, up to 20, each with `title` and `createdAt`.
    - `embodiment`: the Mate's Body's `label`, `status` (`"available" | "unavailable" | "unverified"`), and `reason`.
-   - `actions`: the Mate's most recent device Actions from `app.action_record`, newest first, up to 5, each using `DeviceActionView` fields: `capability`, `state`, `outcome`, `summary`, and `at`.
+   - `actions`: the Mate's most recent device Actions from `app.action_record` where `mate_id` matches the requested Mate (Mate-initiated actions only; "Try it" owner actions, which carry `requested_by = 'owner'` and no `mate_id`, are excluded), newest first, up to 5, each using `DeviceActionView` fields: `capability`, `state`, `outcome`, `summary`, and `at`.
 5. The `relationships` field SHALL resolve each `otherMateId` to that Mate's `display_name` from the same World; WHEN no matching Mate is found, the name SHALL fall back to `"A Mate"`.
 6. WHEN a Mate has no Body (no row in `app.embodiment`), `embodiment.status` SHALL be `"unavailable"` and `embodiment.label` SHALL say the Mate has no device.
+
+## Replaced requirements
+
+| Story | Requirement | What it said | How this story replaces it |
+|---|---|---|---|
+| A quiet Channel | Requirement 5 | Each Mate's row in the crew list links to that Mate's device page (for the owner) or to the Mates & devices tab. | This story turns every crew-list row into a Mind panel button for all signed-in members. The device-page link moves into the panel's Body section (Requirement 1.2f above). The behavior for public (non-member) visitors is unchanged: they see no link and no panel. |
