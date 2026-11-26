@@ -1,5 +1,5 @@
 import type { Belief, Memory } from "@dead-reckoning/domain";
-import type { GivenFact } from "./channel.js";
+import type { GivenDecision, GivenFact } from "./channel.js";
 
 /**
  * The grounded shapes of what a Mate remembers, and the pure functions that keep them
@@ -255,6 +255,61 @@ export function givenFacts(facts: readonly StoredFact[], clock: (iso: string) =>
       })),
     };
   });
+}
+
+/** The most World decisions one Mate's Thought or line is given. */
+export const DECISIONS_GIVEN_MAX = 8;
+
+/** How many open decisions a Mate is given at most. */
+export const OPEN_DECISIONS_GIVEN = 3;
+
+/** The most earlier states given with one decision. The same number as the repository reads. */
+export const DECISION_HISTORY_GIVEN_D = 3;
+
+/** An active World decision as the repository reads it. */
+export type StoredDecision = Readonly<{
+  id: string; statement: string; status: "open" | "standing"; agreedBy: readonly string[];
+  establishedAt: string; importance: number; changes: number; firstAt: string;
+  history: readonly Readonly<{ statement: string; status: "open" | "standing"; establishedAt: string; retiredAt: string | null }>[];
+}>;
+
+/**
+ * The Sources a World decision may rest on. Decisions allow sensed, told_by_mate, and told_by_member;
+ * anything else is dropped. No Sources left means the decision is not saved.
+ */
+export function checkDecisionSources(claims: readonly SourceClaim[], exchange: ExchangeRecords): readonly Source[] {
+  return checkSources(
+    claims.filter((claim) => claim.kind === "sensed" || claim.kind === "told_by_mate" || claim.kind === "told_by_member"),
+    exchange,
+  ).sources.filter((source) => source.kind === "sensed" || source.kind === "told_by_mate" || source.kind === "told_by_member");
+}
+
+/**
+ * What a Mate is given of the World's decisions: at most DECISIONS_GIVEN_MAX, by importance highest first then
+ * newest then id, with at most OPEN_DECISIONS_GIVEN open decisions (excess open decisions are skipped in order).
+ */
+export function givenDecisions(decisions: readonly StoredDecision[], clock: (iso: string) => string): readonly GivenDecision[] {
+  const order = (a: StoredDecision, b: StoredDecision) =>
+    b.importance - a.importance || Date.parse(b.establishedAt) - Date.parse(a.establishedAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const sorted = [...decisions].sort(order);
+  const result: GivenDecision[] = [];
+  let openCount = 0;
+  for (const decision of sorted) {
+    if (result.length >= DECISIONS_GIVEN_MAX) break;
+    if (decision.status === "open" && openCount >= OPEN_DECISIONS_GIVEN) continue;
+    if (decision.status === "open") openCount++;
+    const since = clock(decision.establishedAt);
+    result.push({
+      text: decision.statement, status: decision.status, agreed_by: decision.agreedBy,
+      importance: decision.importance, since, changes: decision.changes,
+      first: decision.changes === 0 ? since : clock(decision.firstAt),
+      before: decision.history.slice(0, DECISION_HISTORY_GIVEN_D).map((earlier) => ({
+        text: earlier.statement, status: earlier.status,
+        from: clock(earlier.establishedAt), until: clock(earlier.retiredAt ?? decision.establishedAt),
+      })),
+    });
+  }
+  return result;
 }
 
 /** What a Mate learned about one member, after its Sources were checked. */

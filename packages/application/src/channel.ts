@@ -220,6 +220,18 @@ export type GivenFact = Readonly<{
   before: readonly Readonly<{ text: string; from: string; until: string }>[];
 }>;
 
+/** One World decision as a Mate is given it: agreed text, status, who agreed, and what it was before. */
+export type GivenDecision = Readonly<{
+  text: string;
+  status: "open" | "standing";
+  agreed_by: readonly string[];
+  importance: number;
+  since: string;
+  changes: number;
+  first: string;
+  before: readonly Readonly<{ text: string; status: "open" | "standing"; from: string; until: string }>[];
+}>;
+
 export type MateTurnInput = Readonly<{
   /** The World, and the time there now in its own clock. */
   world: Readonly<{ name: string; description: string; now?: string }>;
