@@ -12,6 +12,8 @@ Kiro's requirements, design and tasks are a good shape for a feature. A product 
 - **Not in this epic:** what is deliberately left out.
 - **Stories:** the Kiro specs that deliver it, each with a link and a status.
 
+Stories are grouped by status, in this order: in progress, planned, unplanned, done. Within each group they are listed in priority order, the most important first.
+
 The page is short, but it comes out of a discussion. The agent first reads the vision, the other epics and what is already built, says what it sees, and asks a few open questions before it writes anything.
 
 ## One place for every requirement
