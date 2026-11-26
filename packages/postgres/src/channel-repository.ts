@@ -258,6 +258,8 @@ export interface ChannelRepository {
   thoughtsInMoment(environmentId: string, momentId: string): Promise<readonly MateThoughtRecord[]>;
   /** A Mate's Thoughts saved after a Channel message, oldest first. */
   thoughtsFor(environmentId: string, mateId: string, sinceSequence: number): Promise<readonly MateThoughtRecord[]>;
+  /** A Mate's most recent Thoughts, newest first, up to `limit`. */
+  recentThoughtsFor(environmentId: string, mateId: string, limit: number): Promise<readonly MateThoughtRecord[]>;
   /** The World's Thoughts no wrap-up has reflected on yet (newer than the summary's `thoughts_through`), oldest first. */
   unreflectedThoughts(environmentId: string): Promise<readonly MateThoughtRecord[]>;
   /** The last thing a Mate said in the Channel, or null if it has said nothing. */
@@ -556,6 +558,17 @@ export class PgChannelRepository implements ChannelRepository {
       WHERE organization_id = $1 AND environment_id = $2 AND mate_id = $3 AND after_sequence > $4
       ORDER BY created_at, id
     `, [this.context.organizationId, environmentId, mateId, sinceSequence]);
+    return result.rows.map(toThought);
+  }
+
+  async recentThoughtsFor(environmentId: string, mateId: string, limit: number): Promise<readonly MateThoughtRecord[]> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT * FROM app.mate_thought
+      WHERE organization_id = $1 AND environment_id = $2 AND mate_id = $3
+      ORDER BY created_at DESC, id DESC
+      LIMIT $4
+    `, [this.context.organizationId, environmentId, mateId, limit]);
     return result.rows.map(toThought);
   }
 

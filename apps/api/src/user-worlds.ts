@@ -14,7 +14,7 @@ import type {
 } from "@dead-reckoning/postgres";
 
 import {
-  MATE_BRIEF_MAX, MateDraftError, SCENARIO_BRIEF_MAX, SCENARIO_MAX, type MateDraft, type MateDrafter, type ScenarioDrafter,
+  isRetired, MATE_BRIEF_MAX, MateDraftError, SCENARIO_BRIEF_MAX, SCENARIO_MAX, type MateDraft, type MateDrafter, type ScenarioDrafter,
   matePortraitPrompt, MAX_MEMBER_PORTRAIT_DESCRIPTION, memberPortraitPrompt, mentionedMates, parseWorldTheme, PortraitError, seal, signState, validateWorldTheme, verifyState, WorldThemeError,
   type PortraitPainter, type WorldTheme, type WorldThemeDesign,
 } from "@dead-reckoning/application";
@@ -23,7 +23,7 @@ import type { ChannelMessageRecord, PostMode } from "@dead-reckoning/postgres";
 
 import {
   CHANNEL_PAGE, channelEntry, deviceActionView, GATEWAY_ONLINE_MS, projectWorld, proposalView, viewPicture,
-  type ChannelPageView, type ProposalView, type WorldView,
+  type ChannelPageView, type MateContinuityView, type ProposalView, type WorldView,
 } from "./animates-world.js";
 import { installCommand, MAX_STILL_BYTES, newPairingCode } from "./controllers.js";
 import {
@@ -385,6 +385,94 @@ export class UserWorldsService {
       repositories.channel.deviceCards(environmentId, deviceId, DEVICE_ACTIVITY));
     if (cards === null) throw new UserWorldsError("not_found", "Device not found.");
     return { entries: cards.map((card) => ({ id: card.id, at: card.createdAt, text: card.body })) };
+  }
+
+  /** A Mate's inner life: its thoughts, beliefs, relationships, people, memories, embodiment, and recent actions. */
+  async getMateInnerLife(accessToken: string | undefined, environmentId: string, mateId: string): Promise<MateContinuityView> {
+    const membership = await this.#membership(accessToken, environmentId);
+    return this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => {
+      const crew = await repositories.channel.crew(environmentId);
+      const mate = crew.find((m) => m.id === mateId);
+      if (mate === undefined) throw new UserWorldsError("not_found", "Mate not found.");
+
+      const thoughts = await repositories.channel.recentThoughtsFor(environmentId, mateId, 10);
+      const actionRows = await repositories.deviceActions.recentActionsForMate(environmentId, mateId, 5);
+
+      const continuity = mate.continuity as Record<string, unknown>;
+      const rawBeliefs = Array.isArray(continuity.beliefs) ? (continuity.beliefs as unknown[]) : [];
+      const rawRelationships = Array.isArray(continuity.relationships) ? (continuity.relationships as unknown[]) : [];
+      const rawPeople = Array.isArray(continuity.people) ? (continuity.people as unknown[]) : [];
+      const rawMemories = Array.isArray(continuity.memories) ? (continuity.memories as unknown[]) : [];
+
+      function isRec(v: unknown): v is Record<string, unknown> {
+        return typeof v === "object" && v !== null && !Array.isArray(v);
+      }
+
+      const beliefs = rawBeliefs
+        .filter((b) => isRec(b) && !isRetired(b))
+        .map((b) => {
+          const belief = b as Record<string, unknown>;
+          return {
+            summary: typeof belief.summary === "string" ? belief.summary : "",
+            disposition: typeof belief.disposition === "string" ? belief.disposition : "unresolved",
+            reason: typeof belief.reason === "string" ? belief.reason : "",
+          };
+        });
+
+      const relationships = rawRelationships
+        .filter(isRec)
+        .map((r) => {
+          const other = crew.find((m) => m.id === r.otherMateId);
+          return {
+            otherName: other?.name ?? "A Mate",
+            summary: typeof r.summary === "string" ? r.summary : "",
+            reason: typeof r.reason === "string" ? r.reason : "",
+          };
+        });
+
+      const people = rawPeople
+        .filter(isRec)
+        .map((p) => ({
+          name: typeof p.name === "string" ? p.name : "",
+          learned: Array.isArray(p.learned)
+            ? (p.learned as unknown[]).slice(-3).map((e) => (isRec(e) && typeof e.text === "string" ? e.text : String(e)))
+            : [],
+        }));
+
+      const memories = rawMemories
+        .filter((m) => isRec(m) && !isRetired(m))
+        .sort((a, b) => {
+          const ta = typeof (a as Record<string, unknown>).createdAt === "string" ? Date.parse((a as Record<string, unknown>).createdAt as string) : 0;
+          const tb = typeof (b as Record<string, unknown>).createdAt === "string" ? Date.parse((b as Record<string, unknown>).createdAt as string) : 0;
+          return tb - ta;
+        })
+        .slice(0, 20)
+        .map((m) => {
+          const mem = m as Record<string, unknown>;
+          return {
+            title: typeof mem.title === "string" ? mem.title : "",
+            createdAt: typeof mem.createdAt === "string" ? mem.createdAt : "",
+          };
+        });
+
+      const embodiment: MateContinuityView["embodiment"] = mate.body === null
+        ? { label: "No device", status: "unavailable", reason: "This Mate has no Body yet." }
+        : (() => {
+            const caps = mate.body!.capabilities;
+            const hasAvailable = caps.some((c) => c.status === "available");
+            const hasUnverified = caps.some((c) => c.status === "unverified");
+            const status: "available" | "unavailable" | "unverified" = hasAvailable ? "available" : hasUnverified ? "unverified" : "unavailable";
+            const reason = hasAvailable ? "Device is connected." : hasUnverified ? "Device connection not yet verified." : "Device is not connected.";
+            return { label: mate.body!.alias, status, reason };
+          })();
+
+      const actions = actionRows.map((a) => {
+        const view = deviceActionView(a);
+        return { capability: view.capability, state: view.state, outcome: view.outcome, summary: view.summary, at: view.at };
+      });
+
+      return { thoughts: thoughts.map((t) => ({ text: t.text, reason: t.reason, spoke: t.spoke, at: t.createdAt })), beliefs, relationships, people, memories, embodiment, actions };
+    });
   }
 
   // ── The signed-in member's name, portrait and pictures ─────────────────────
