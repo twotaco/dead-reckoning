@@ -34,6 +34,7 @@ async function cleanup(pool: Pool) {
   await pool.query("DELETE FROM app.provider_capability WHERE provider_id = $1", [ids.camera]);
   await pool.query("DELETE FROM app.installed_device WHERE provider_id = $1", [ids.camera]);
   await pool.query("DELETE FROM app.provider WHERE id = $1", [ids.camera]);
+  await pool.query("DELETE FROM app.environment WHERE id = $1", [ids.otherEnv]);
 }
 
 describeDatabase("Camera detections with clips — database", () => {
@@ -55,8 +56,13 @@ describeDatabase("Camera detections with clips — database", () => {
     );
     await pool.query(
       `INSERT INTO app.provider_capability (organization_id, environment_id, provider_id, name, kind)
-       VALUES ($1, $2, $3, 'onvif.event-observation', 'event')`,
+       VALUES ($1, $2, $3, 'onvif.event-observation', 'read')`,
       [seed.organization, seed.environment, ids.camera],
+    );
+    // A second environment (same org) used for the isolation test.
+    await pool.query(
+      "INSERT INTO app.environment (id, organization_id, name) VALUES ($1, $2, $3)",
+      [ids.otherEnv, seed.organization, `${NAME} other env`],
     );
   });
 
@@ -81,7 +87,7 @@ describeDatabase("Camera detections with clips — database", () => {
     const mediaId = randomUUID();
     await pool.query(
       `INSERT INTO app.media_object (id, organization_id, environment_id, object_key, media_kind, mime_type, byte_size, sha256, captured_at, status, observation_id)
-       VALUES ($1, $2, $3, $4, 'clip', 'video/mp4', 1024, 'abc', NOW(), 'available', $5)`,
+       VALUES ($1, $2, $3, $4, 'clip', 'video/mp4', 1024, NULL, NOW(), 'available', $5)`,
       [mediaId, seed.organization, seed.environment, objectKey, observationId],
     );
     return mediaId;
@@ -99,7 +105,7 @@ describeDatabase("Camera detections with clips — database", () => {
     const key = `org/${seed.organization}/env/${seed.environment}/clips/${mediaId}.mp4`;
     await pool.query(
       `INSERT INTO app.media_object (id, organization_id, environment_id, object_key, media_kind, mime_type, byte_size, sha256, captured_at, status, observation_id)
-       VALUES ($1, $2, $3, $4, 'clip', 'video/mp4', 2048, 'def', NOW(), 'available', $5)`,
+       VALUES ($1, $2, $3, $4, 'clip', 'video/mp4', 2048, NULL, NOW(), 'available', $5)`,
       [mediaId, seed.organization, seed.environment, key, obsId],
     );
 
@@ -117,12 +123,12 @@ describeDatabase("Camera detections with clips — database", () => {
     expect(result).toBeNull();
   });
 
-  it("clipKeyForObservation returns null when queried from the wrong environment (tenant isolation)", async () => {
+  it("clipKeyForObservation rejects when queried from the wrong environment (tenant isolation)", async () => {
     const obsId = await insertObservation();
     const key = `org/${seed.organization}/env/${seed.environment}/clips/${randomUUID()}.mp4`;
     await pool.query(
       `INSERT INTO app.media_object (id, organization_id, environment_id, object_key, media_kind, mime_type, byte_size, sha256, captured_at, status, observation_id)
-       VALUES ($1, $2, $3, $4, 'clip', 'video/mp4', 512, 'ghi', NOW(), 'available', $5)`,
+       VALUES ($1, $2, $3, $4, 'clip', 'video/mp4', 512, NULL, NOW(), 'available', $5)`,
       [randomUUID(), seed.organization, seed.environment, key, obsId],
     );
 
@@ -131,10 +137,11 @@ describeDatabase("Camera detections with clips — database", () => {
       ...owner,
       environmentIds: [ids.otherEnv],
     };
-    const result = await runner.run(wrongEnvCtx, (repositories) =>
-      repositories.channel.clipKeyForObservation(seed.environment, obsId),
-    );
-    expect(result).toBeNull();
+    await expect(
+      runner.run(wrongEnvCtx, (repositories) =>
+        repositories.channel.clipKeyForObservation(seed.environment, obsId),
+      ),
+    ).rejects.toThrow("outside the current principal scope");
   });
 
   it("clipKey returns the object key for a media id with a matching clip, and null for none", async () => {
@@ -143,7 +150,7 @@ describeDatabase("Camera detections with clips — database", () => {
     const key = `org/${seed.organization}/env/${seed.environment}/clips/${mediaId}.mp4`;
     await pool.query(
       `INSERT INTO app.media_object (id, organization_id, environment_id, object_key, media_kind, mime_type, byte_size, sha256, captured_at, status, observation_id)
-       VALUES ($1, $2, $3, $4, 'clip', 'video/mp4', 512, 'jkl', NOW(), 'available', $5)`,
+       VALUES ($1, $2, $3, $4, 'clip', 'video/mp4', 512, NULL, NOW(), 'available', $5)`,
       [mediaId, seed.organization, seed.environment, key, obsId],
     );
 
@@ -169,6 +176,8 @@ describeDatabase("Camera detections with clips — database", () => {
       await client.query("BEGIN");
 
       // Apply Down Migration (destructive steps in a transaction we always roll back).
+      await client.query(`DROP TRIGGER IF EXISTS media_object_observation_scope ON app.media_object`);
+      await client.query(`DROP FUNCTION IF EXISTS app.media_object_observation_scope()`);
       await client.query(`DROP INDEX IF EXISTS app.media_object_observation_idx`);
       await client.query(`ALTER TABLE app.media_object DROP COLUMN IF EXISTS observation_id`);
       await client.query(`

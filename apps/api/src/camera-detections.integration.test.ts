@@ -97,7 +97,7 @@ describeDatabase("Camera detections clip API against PostgreSQL", () => {
     expect(row.rows[0]).toMatchObject({
       media_kind: "clip",
       mime_type: "video/mp4",
-      byte_size: 2048,
+      byte_size: "2048",
       status: "available",
       observation_id: null,
     });
@@ -146,14 +146,14 @@ describeDatabase("Camera detections clip API against PostgreSQL", () => {
     const objectKey = `org/${seed.organization}/env/${seed.environment}/clips/${clipId}.mp4`;
     await pool.query(
       `INSERT INTO app.media_object (id, organization_id, environment_id, object_key, media_kind, mime_type, byte_size, sha256, captured_at, status)
-       VALUES ($1, $2, $3, $4, 'clip', 'video/mp4', 512, 'abc', NOW(), 'available')`,
+       VALUES ($1, $2, $3, $4, 'clip', 'video/mp4', 512, NULL, NOW(), 'available')`,
       [clipId, seed.organization, seed.environment, objectKey],
     );
     clipIds.push(clipId);
 
     const verifier: SessionVerifier = {
       verify: async (token) => {
-        if (token === "owner-token") return { subject: "voice-api-admin" };
+        if (token === "owner-token") return { subject: "8ea3fef8-9471-42e1-a559-cf521c974f86" };
         throw new Error("bad token");
       },
     };
@@ -179,7 +179,7 @@ describeDatabase("Camera detections clip API against PostgreSQL", () => {
       method: "GET", url: `/api/worlds/${seed.environment}/clips/${clipId}`,
       headers: { authorization: "Bearer bad-token" },
     });
-    expect(stranger.statusCode).toBe(403);
+    expect(stranger.statusCode).toBe(401);
 
     const missing = await api.inject({
       method: "GET", url: `/api/worlds/${seed.environment}/clips/00000000-0000-4000-8000-000000000099`,

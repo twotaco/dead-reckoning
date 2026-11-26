@@ -769,6 +769,10 @@ export const UNSCOPED_REFERENCES: Readonly<Record<string, Readonly<{ reason: str
     reason: "An account belongs to no one Organization; a membership is what ties it to one.",
     coveredBy: "membership_insert",
   },
+  "media_object.observation_id": {
+    reason: "Nullable: periodic stills carry no observation_id. When set, the trigger enforces the observation belongs to the same World.",
+    coveredBy: "media_object_observation_scope",
+  },
 };
 
 export type TemplateValues = Readonly<{ world: WorldKey }>;
