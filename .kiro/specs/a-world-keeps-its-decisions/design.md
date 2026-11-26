@@ -12,7 +12,7 @@ World decisions are a new shared record for agreements and open questions, built
                ├─ add with supersedes: d3 ─────────────────▶ supersedWorldDecision (retire d3 + add, one change)
                └─ withdraw d5 (contradicted, nothing new) ──▶ retireWorldDecision
 
- loadScene ── worldDecisions (active, each with its chain) ──▶ givenDecisions (8 by importance, then newest; fields, World clock)
+ loadScene ── worldDecisions (active, each with its chain) ──▶ givenDecisions (8 by importance, at most 3 open; fields, World clock)
                                                                 └─▶ Thought input and turn input
 ```
 
@@ -77,7 +77,7 @@ Down, in order: drop the trigger; drop the function; drop the table (which remov
 
 - `WorldDecision = Readonly<{ id: string; statement: string; status: "open" | "standing"; agreedBy: readonly string[]; sources: unknown; establishedAt: string; importance: number; changes: number; firstAt: string; history: readonly WorldDecisionBefore[] }>`, where `WorldDecisionBefore = Readonly<{ statement: string; status: "open" | "standing"; establishedAt: string; retiredAt: string | null }>`.
 - `worldDecisions(environmentId): Promise<readonly WorldDecision[]>`: reads all active decisions with their chains, mirroring `worldFacts`. `history` follows `supersedes` at most `DECISION_HISTORY_GIVEN_D` steps, one recursive query scoped by Organization and World.
-- `addWorldDecision(environmentId, decision: NewWorldDecision): Promise<readonly string[]>`: mirrors `addWorldFact`. `NewWorldDecision = Readonly<{ statement: string; status: "open" | "standing"; agreedBy: readonly string[]; sources: readonly unknown[]; importance?: number; supersedes?: string; changes?: number; firstAt?: string }>`. Applies the advisory lock keyed `world_decision:` + environmentId. Applies WORLD_DECISIONS_MAX.
+- `addWorldDecision(environmentId, decision: NewWorldDecision): Promise<readonly string[]>`: mirrors `addWorldFact`. `NewWorldDecision = Readonly<{ statement: string; status: "open" | "standing"; agreedBy: readonly string[]; sources: readonly unknown[]; importance?: number; supersedes?: string; changes?: number; firstAt?: string }>`. Applies the advisory lock keyed `world_decision:` + environmentId. When the active count is at WORLD_DECISIONS_MAX, retires the active decision with the lowest `importance`, oldest by `established_at` first, with reason "Made room for a newer decision.", then inserts the new one.
 - `supersedWorldDecision(environmentId, supersededId: string, decision: NewWorldDecision): Promise<boolean>`: mirrors `replaceWorldFact`. Retires the superseded decision ("Superseded by a newer decision.") and adds the new one with `supersedes = supersededId`, `changes` one more than the superseded decision's and `first_at` the superseded decision's, as one transaction. Returns false if the superseded decision is not active.
 - `retireWorldDecision(environmentId, decisionId: string, reason: string): Promise<boolean>`: mirrors `retireWorldFact`.
 
@@ -101,14 +101,14 @@ You are given an exchange from the channel (lines, each with its id, who spoke, 
 A decision is an agreement the whole cast or its people reached together — a conclusion they voiced, a plan they made, or a question they raised but have not settled. A single character stating an opinion is not a decision; a decision needs clear agreement from more than one participant (Mates and/or members), or a question directly raised. Never put a time or a date in a decision's words; its sources carry when it was settled.
 Add a decision only when the exchange shows clear agreement or a clear open question. A standing decision is settled: it has a status of standing, and you give who agreed as agreed_by (names of Mates and/or members), and cite the lines or readings that show the agreement, by id. An open decision is a question raised but not yet answered: it has a status of open, agreed_by is empty, and you cite the lines where it was raised.
 When the exchange settles or changes a held decision, add the new decision and give the held decision's id as supersedes; otherwise supersedes is empty. Withdraw a held decision only when the exchange shows it was wrong or no longer relevant and nothing takes its place: name it by id and say what shows it.
-Give importance from 1 to 5 for this World: how much the decision matters to the home and the people it knows, on what the World is for, and how likely the cast is to need it later. Most exchanges add and withdraw nothing; then return empty lists. Never invent agreements, visitors, or events.
+Give importance from 1 to 5 for this World: how much the decision matters to the home and the people it knows, on what the World is for, and how likely the cast is to need it later. A decision records what was agreed in the exchange, not that it is true; the World's facts and each Mate's own senses and Body reports take precedence. An open question is something the cast may return to when new evidence arrives, not something to keep raising. Most exchanges add and withdraw nothing; then return empty lists. Never invent agreements, visitors, or events.
 ```
 
 - `GivenDecision = Readonly<{ text: string; status: "open" | "standing"; agreed_by: readonly string[]; importance: number; since: string; changes: number; first: string; before: readonly Readonly<{ text: string; status: "open" | "standing"; from: string; until: string }>[] }>`. `ThoughtInput.decisions` and `MateTurnInput.decisions` are added as `readonly GivenDecision[]`.
 - In `HONESTY`, after the `facts` clause, add, word for word:
 
 ```text
-decisions (what the cast has agreed and what questions they have left open: each has text; status, open or standing; agreed_by, who said so; importance; since; changes; first; and before, the latest earlier decisions, newest first, each with text, status, from and until. Take standing ones as agreed, though new evidence may change them. Open ones are questions not yet settled)
+decisions (what the cast has agreed and what questions they have left open — decisions record agreement, not truth; World facts and your own senses take precedence: each has text; status, open or standing; agreed_by, who said so; importance; since; changes; first; and before, the latest earlier decisions, newest first, each with text, status, from and until. Standing ones are what the cast agreed; new evidence may change them. Open ones are questions to revisit when evidence arrives, not to keep raising)
 ```
 
   `.kiro/specs/mates-choose-when-to-speak/prompts.md` changes in the same commit, so the two stay word for word.
@@ -117,7 +117,7 @@ decisions (what the cast has agreed and what questions they have left open: each
 
 `apps/api/src/channel-work.ts`:
 
-- `givenDecisions(decisions, clock)` (pure, new, in `packages/application/src/memory.ts`): mirrors `givenFacts`. Sorts by `importance` highest first, then `establishedAt` newest first, then id; takes `DECISIONS_GIVEN_MAX = 8`; writes each as a `GivenDecision` with every time through `clock`.
+- `givenDecisions(decisions, clock)` (pure, new, in `packages/application/src/memory.ts`): mirrors `givenFacts`. Sorts by `importance` highest first, then `establishedAt` newest first, then id; walks the sorted list and selects up to `DECISIONS_GIVEN_MAX = 8`, skipping any `open` decision once `OPEN_DECISIONS_GIVEN = 3` open decisions have been selected. Writes each selected decision as a `GivenDecision` with every time through `clock`.
 - `loadScene` passes `givenDecisions(decisions, clock)` alongside `givenFacts`.
 - `turnInputsJson` lists each given decision as `{ kind: "decision", status, text }`.
 - In the wrap-up, after the facts step: a `decide` step calls `model.decide`, checks sources with `checkDecisionSources`, and saves the result:
@@ -131,14 +131,15 @@ decisions (what the cast has agreed and what questions they have left open: each
 | Name | Value | Where |
 |---|---|---|
 | `DECISIONS_GIVEN_MAX` | 8 | `memory.ts` |
+| `OPEN_DECISIONS_GIVEN` | 3 | `memory.ts` |
 | `DECISION_HISTORY_GIVEN_D` | 3 | `memory.ts`, read by the repository |
 | `WORLD_DECISIONS_MAX` | 20 | `channel-repository.ts` |
 
 ## Data flow for a question raised and then settled
 
-Night 1: Moulder and Scullery discuss a strange sound. The wrap-up returns `add: [{ statement: "What is making the sound under the deck?", status: "open", agreed_by: [], supersedes: "", importance: 3, sources: [told_by_mate m12, told_by_mate m13] }]`. After `checkDecisionSources`, both are valid. `addWorldDecision` stores d1 (open, importance 3).
+Turn 1: Two indoor Mates discuss a strange sound outside. The wrap-up returns `add: [{ statement: "What is making the sound outside?", status: "open", agreed_by: [], supersedes: "", importance: 3, sources: [told_by_mate m12, told_by_mate m13] }]`. After `checkDecisionSources`, both are valid. `addWorldDecision` stores d1 (open, importance 3).
 
-Night 2: Deep Focus hears the same sound from outside and says it is the anaguma. The wrap-up returns `add: [{ statement: "The sound under the deck is the anaguma (Japanese badger).", status: "standing", agreed_by: ["Moulder", "Scullery", "Deep Focus"], supersedes: "d1", importance: 3, sources: [sensed r18, told_by_mate m20] }]`. `supersedWorldDecision` retires d1 ("Superseded by a newer decision.") and adds d2 with `supersedes = d1`, `changes = 1`, `first_at = d1.established_at`. Every Mate is given `{ text: "The sound under the deck is the anaguma…", status: "standing", agreed_by: ["Moulder","Scullery","Deep Focus"], importance: 3, since: "Wed 26 Nov 02:14", changes: 1, first: "Tue 25 Nov 23:04", before: [{ text: "What is making the sound under the deck?", status: "open", from: "Tue 25 Nov 23:04", until: "Wed 26 Nov 02:14" }] }`.
+Turn 2: An outdoor camera Mate spots the source; two Mates confirm in the Exchange. The wrap-up returns `add: [{ statement: "The sound outside is an animal crossing the deck.", status: "standing", agreed_by: ["outdoor camera Mate", "first indoor Mate", "second indoor Mate"], supersedes: "d1", importance: 3, sources: [sensed r18, told_by_mate m20] }]`. `supersedWorldDecision` retires d1 ("Superseded by a newer decision.") and adds d2 with `supersedes = d1`, `changes = 1`, `first_at = d1.established_at`. Every Mate is given `{ text: "The sound outside is an animal crossing the deck.", status: "standing", agreed_by: ["outdoor camera Mate", "first indoor Mate", "second indoor Mate"], importance: 3, since: "Wed 26 Nov 02:14", changes: 1, first: "Tue 25 Nov 23:04", before: [{ text: "What is making the sound outside?", status: "open", from: "Tue 25 Nov 23:04", until: "Wed 26 Nov 02:14" }] }`.
 
 ## Error handling
 
@@ -166,6 +167,10 @@ Validates: Requirement 4.5.
 
 Validates: Requirements 4.2, 4.6.
 
+### Property 7: At most Open_Decisions_Given of the given decisions have status `open`
+
+Validates: Requirement 4.1.
+
 ### Property 5: A decide response may name only the held decisions it was given, as Supersedes or to withdraw, and only 1 to 5 as importance, and only open/standing as status
 
 Validates: Requirements 1.5, 1.6, 2.5.
@@ -180,7 +185,7 @@ Existing tests change only where this story replaces what they check. Expected c
 
 Property tests (`packages/application`):
 
-- **Given decisions.** `givenDecisions` never returns more than 8, returns all when there are 8 or fewer, never leaves out a decision for one of lower importance, is ordered by importance then newest, is the same for any input order, and gives each decision `changes` equal to its chain's length and at most 3 in `before`.
+- **Given decisions.** `givenDecisions` never returns more than 8, returns all when there are 8 or fewer, never leaves out a decision for one of lower importance, includes at most 3 with status `open` (skipping excess open decisions in order), is ordered by importance then newest within that constraint, is the same for any input order, and gives each decision `changes` equal to its chain's length and at most 3 in `before`.
 - **Schema.** For any held ids, `decideSchema` allows exactly `""` and those ids as `supersedes`, exactly those ids to withdraw, only 1 to 5 as importance, and only `open` and `standing` as status.
 
 Unit tests (`apps/api/src/channel-work.test.ts`, or a new `channel-work.decisions.test.ts`):
@@ -203,6 +208,7 @@ Database integration tests (`packages/postgres/src/world-decision.integration.te
 1. **Decisions follow the same pattern as facts, separately.** A single wrap-up call that returns both facts and decisions would halve the step count, but the two records are different in content and source rules (decisions allow `told_by_mate`; facts do not), and separating them keeps each call small and each failure isolated.
 2. **`told_by_mate` is a valid source for decisions, not for facts.** An agreement is expressed in dialogue, so a Mate's line is evidence for it. A physical state is not established by what a Mate says, only by what a device sensed or a person confirmed.
 3. **8 decisions with 3 earlier states each.** Both are starting guesses, checked with the measures in task 5. Decisions change less often than lights, so a shorter history is enough to show when an answer changed.
-4. **20 active decisions.** A World accumulates fewer agreements than state changes (a light toggles many times; a decision about the light's purpose is made once). 20 is more than enough for most Worlds, and the cap stops a stale World from filling the input.
+4. **20 active decisions, retire-lowest when full.** A World accumulates fewer agreements than state changes. 20 is more than enough for most Worlds. Without age retirement, a World could reach 20 standing decisions and block new ones permanently. The cap is handled like the facts cap: when a new decision would exceed WORLD_DECISIONS_MAX, `addWorldDecision` retires the active decision with the lowest importance, oldest by `established_at` first, before inserting the new one.
 5. **Status is `open` or `standing`, not a third state.** Superseded and withdrawn decisions are retired (not active), so active decisions are either open or standing. A retired decision is kept with its reason.
-6. **Migration number.** The next free number at build time, 1762100000087 at the time of writing. Confirm before writing.
+6. **Migration number.** 1762100000087 is assigned to this story. 1762100000088 is reserved for Camera detections with clips, and 1762100000089 for A Mate learns its way around. Confirm before writing that the number is free on `origin/main` and in every open PR.
+7. **Decisions go after facts, before any future fields.** `ThoughtInput.decisions` and `MateTurnInput.decisions` are added after `facts`. A Mate learns its way around will add a `places` block after `decisions` when it rebases onto this branch; that field order is therefore: `facts`, `decisions`, `places`.

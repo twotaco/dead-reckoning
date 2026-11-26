@@ -2,7 +2,7 @@
 
 ## Introduction
 
-A World keeps a shared list of facts its cast has settled from evidence, and every Mate is given the list on every turn. World facts keep states of the home — where a thing is, whether a device is on. For a World run around shared decisions rather than a story, that is not enough: when Moulder and Scullery agree that the deck visitor is a deer, and Deep Focus settles the question two nights later, the cast should remember. When a question has been raised and no answer has arrived, the cast should know it is still open.
+A World keeps a shared list of facts its cast has settled from evidence, and every Mate is given the list on every turn. World facts keep states of the home — where a thing is, whether a device is on. For a World run around shared decisions rather than a story, that is not enough: when two Mates agree on what an outdoor visitor is, and a third settles the question the next night, the cast should remember. When a question has been raised and no answer has arrived, the cast should know it is still open.
 
 This story adds a second shared record: the World's decisions. A decision is what the cast and its people agreed together — a conclusion they voiced, a plan they made, or a question they raised but have not settled. It is not a physical state; it is an agreement, or the absence of one. It follows the same pattern as Merge the World's facts: a wrap-up step, evidence-grounded sources, a chain linking a newer decision to what it changed, and a cap on what a Mate is given per turn.
 
@@ -42,6 +42,7 @@ This story excludes:
 - **Given_Decision**: What a Mate is given for one active World_Decision: `text`, `status`, `agreed_by`, `importance`, `since`, `changes`, `first` and `before` (Requirement 4.2).
 - **Decisions_Given**: The most World_Decisions one Mate's Thought or line is given: 8.
 - **History_Given_D**: The most earlier decisions given with one decision: 3.
+- **Open_Decisions_Given**: The most `open` World_Decisions one Mate's Thought or line is given of the Decisions_Given: 3.
 
 ## Requirements
 
@@ -58,6 +59,9 @@ This story excludes:
 5. THE response format SHALL allow only the whole numbers 1 to 5 as a Decision_Importance.
 6. THE response format SHALL allow only `open` and `standing` as a decision's status.
 7. THE exact instructions SHALL be the text in the design, so a change to them is a change to this spec.
+8. THE instructions SHALL say that a decision records what was agreed in the exchange, not that it is true; the World's facts and each Mate's own senses and Body reports take precedence over any decision.
+9. THE instructions SHALL say that an open question is something the cast may return to when new evidence arrives, not something to keep raising.
+10. An open question is retired only when the Exchange shows it was settled or no longer relevant. Age alone does not retire it.
 
 ### Requirement 2: A decision can supersede a held one
 
@@ -89,7 +93,7 @@ This story excludes:
 
 #### Acceptance Criteria
 
-1. THE system SHALL give each Mate's Thought and each Mate's line at most Decisions_Given active World_Decisions, the higher Decision_Importance first, then the latest `since`, then by id. A decision that matters more is never left out for one that matters less.
+1. THE system SHALL give each Mate's Thought and each Mate's line at most Decisions_Given active World_Decisions, the higher Decision_Importance first, then the latest `since`, then by id. A decision that matters more is never left out for one that matters less. Of the given decisions, at most Open_Decisions_Given SHALL have status `open`; when more than Open_Decisions_Given active decisions are open, the Open_Decisions_Given newest by `since` are given and the rest are skipped in that selection pass.
 2. EACH Given_Decision SHALL have these fields, with every time in the World's own clock:
    - `text`: the decision's words;
    - `status`: `open` or `standing`;
@@ -99,7 +103,7 @@ This story excludes:
    - `changes`: how many decisions its Decision_History holds, 0 when it superseded none;
    - `first`: when the oldest decision of its Decision_History was established, and `since` when it has none;
    - `before`: at most History_Given_D of its Decision_History, newest first, each with `text`, `status`, `from` (when it was established) and `until` (when it was retired).
-3. THE instructions every Mate is given SHALL name these fields where they name the decisions, with the exact text in the design.
+3. THE instructions every Mate is given SHALL name these fields where they name the decisions, with the exact text in the design. The instructions SHALL also say that decisions record what was agreed, not that it is true, and that the World's facts and a Mate's own senses take precedence.
 4. THE decisions SHALL be given after the facts in the same turn input, and SHALL be listed in the turn's input record, each with its kind, `status` and `text`.
 5. THE system SHALL give a Mate the same Given_Decisions for the same state of the World, so a retried turn is given what the first try was.
 6. THE system SHALL compute `changes`, `first` and `before` from the stored decisions only, and SHALL NOT ask a model for them.
@@ -113,7 +117,7 @@ This story excludes:
 
 1. THE system SHALL keep World decisions private to their World and Organization, with row-level security policies and grants that match those on `app.world_fact`.
 2. Supersedes SHALL be a reference that includes the Organization and the World, in the style of "Prove every World's data stays separate" (`.kiro/specs/prove-every-world-s-data-stays-separate/`), so a decision can never point at another World's decision.
-3. THE WORLD_DECISIONS_MAX limit of 20 active decisions SHALL be the last guard when a decision is added.
+3. WHEN adding a decision would exceed WORLD_DECISIONS_MAX, THE system SHALL retire the active decision with the lowest Decision_Importance, oldest first, with the reason "Made room for a newer decision.", and then add the new one, so a World is never permanently blocked from recording new agreements.
 
 ### Requirement 6: The result is measured
 
@@ -122,7 +126,9 @@ This story excludes:
 #### Acceptance Criteria
 
 1. THE story SHALL include a check in code that, over a seeded run where a question is raised, then settled, then changed again, the World holds one active decision for it, whose `changes` counts every earlier decision, and whose `before` holds at most History_Given_D.
-2. THE story SHALL include a check in code that no Thought or turn input carries more than Decisions_Given facts.
-3. THE owner SHALL record, for a day of the live World before deploy and a day after: the number of active decisions, how many are open, and how many are standing, read through the Animates MCP's turn facts.
-4. THE owner SHALL run the scene evals after the change and compare them with the last run.
-5. A measure that cannot be taken SHALL be reported as not taken, with the reason, and SHALL NOT be reported as passed.
+2. THE story SHALL include a check in code that no Thought or turn input carries more than Decisions_Given decisions, and no more than Open_Decisions_Given of them have status `open`.
+3. THE owner SHALL run the Demo_Set scene evals three times and confirm all pass before deploy.
+4. THE owner SHALL record the extra wrap-up model call added by this story in calls and cost per day for the live World before and after deploy.
+5. THE owner SHALL record, for a day of the live World before deploy and a day after: the number of active decisions, how many are open, and how many are standing, read through the Animates MCP's turn facts.
+6. THE owner SHALL run the full scene evals after deploy and compare them with the last run.
+7. A measure that cannot be taken SHALL be reported as not taken, with the reason, and SHALL NOT be reported as passed.
